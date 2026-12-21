@@ -137,7 +137,7 @@ impl QualifiedBoundedMonitor {
             formula,
             context.profile,
             max_states,
-            filament_exact::Meter::new(super::UNMETERED),
+            filament_exact::Cancel::new(),
         )?;
         Ok(Self {
             translation,

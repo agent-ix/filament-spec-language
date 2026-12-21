@@ -7,7 +7,8 @@ use filament_checked::node::{EndSide, NodeKind};
 use filament_contract_model::CheckedTerm;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    EffectiveId, FieldValue, Meter, ObjectId, ObjectReference, Outcome, UniverseId, Value as Scalar,
+    EffectiveId, FieldValue, ObjectId, ObjectReference, Outcome, SemanticStop, Stop, UniverseId,
+    Value as Scalar,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use filament_semantic_value::relationship_extent::{
@@ -17,7 +18,7 @@ use filament_semantic_value::relationship_extent::{
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation, PopulationEnumerationFailure,
@@ -46,16 +47,20 @@ fn with_domain(
         inputs,
         case.supplies,
         |checked, emission, admitted| {
-            let mut budget = V2ReadLimits::bounded(16_777_216).native_join_budget();
-            let identities = fsl_package::identity_rows(emission, admitted, &mut budget).unwrap();
-            let equality = fsl_package::equality_witness(emission, admitted, &mut budget).unwrap();
+            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let storage = fsl_replay_base::test_support::fixture_storage();
+            let identities = fsl_package::identity_rows(emission, admitted, bounds, storage)
+                .expect("emitted identity rows fit fixture bounds");
+            let equality = fsl_package::equality_witness(emission, admitted, bounds, storage)
+                .expect("emitted equality rows fit fixture bounds");
             let bare = BarePackage::new(admitted)
                 .with_supply(
                     BareSupply {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut budget,
+                    bounds,
+                    storage,
                 )
                 .unwrap();
             run(checked, &bare);
@@ -77,18 +82,23 @@ fn owner(package: &CheckedPackage, name: &str) -> EffectiveId {
 }
 
 fn reference(package: &CheckedPackage, clause: &str, name: &str, key: &str) -> ObjectReference {
-    ObjectReference::new(
-        UniverseId::new(
-            package
-                .checked()
-                .state_clause(clause)
-                .unwrap()
-                .identity()
-                .clone(),
-        ),
-        owner(package, name),
-        ObjectId::new(key.to_owned()).unwrap(),
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let universe = UniverseId::construct(
+        package
+            .checked()
+            .state_clause(clause)
+            .unwrap()
+            .identity()
+            .clone(),
+        bounds,
+        storage,
     )
+    .expect("the clause universe fits fixture bounds");
+    let object = ObjectId::construct(key.to_owned(), bounds, storage)
+        .expect("the object identifier fits fixture bounds");
+    ObjectReference::construct(universe, owner(package, name), object, bounds, storage)
+        .expect("the object reference fits fixture bounds")
 }
 
 fn observations(
@@ -139,15 +149,13 @@ fn decide(
     expected: bool,
 ) {
     let facts = observations(checked, name, object, environment);
-    let clause = QualifiedName::unqualified(name).unwrap();
-    let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-    let source = checked
-        .evaluate_clause(&clause, &facts, &mut source_meter)
-        .unwrap();
-    let package = bare
-        .evaluate_clause(&clause, &facts, &mut package_meter)
-        .unwrap();
+    let clause = QualifiedName::unqualified(name, fixture_bounds(), fixture_storage()).unwrap();
+    let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        checked.evaluate_clause(&clause, &facts, ctx).unwrap()
+    });
+    let package = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+    });
     for answer in [source, package] {
         assert!(
             matches!(answer.evaluation.outcome,
@@ -156,11 +164,6 @@ fn decide(
             answer.evaluation.outcome
         );
     }
-    assert_eq!(
-        source_meter.admitted_charges(),
-        package_meter.admitted_charges(),
-        "{name}"
-    );
 }
 
 fn model_key(path: &str) -> DeclarationKey {
@@ -217,6 +220,8 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                     (b.clone(), vec![]),
                 ],
                 &[],
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .unwrap();
             let end = RelationshipEnd {
@@ -226,8 +231,14 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                 multi_valued: false,
             };
             let mut populations = Orders(Some(
-                PopulationEntry::try_new(model_key("orders"), [end.object_type.clone()], true)
-                    .unwrap(),
+                PopulationEntry::try_new(
+                    model_key("orders"),
+                    [end.object_type.clone()],
+                    true,
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .unwrap(),
             ));
             let links = [
                 ("relationship/Order-link-Order", &a),
@@ -247,9 +258,16 @@ invariant Trail using v on M::Order at current {{ reaches(self, self, trail) }}"
                     positions: Default::default(),
                 }],
             });
-            let extents =
-                RelationshipExtents::admit(types, navigation, extents, &mut populations, 1)
-                    .unwrap();
+            let extents = RelationshipExtents::admit(
+                types,
+                navigation,
+                extents,
+                &mut populations,
+                1,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap();
             let environment = ObjectEnvironment::new(closure).with_extents(extents);
             run(checked, bare, &a, &b, &environment);
         },
@@ -266,7 +284,9 @@ fn relationship_direction_and_field_cycles_use_different_edges() {
             ("Litter", EndSide::Source, false),
         ] {
             let key = checked.checked().state_clause(name).unwrap().identity();
-            let clause = bare.project_state_clause(key, name).unwrap();
+            let clause = bare
+                .project_state_clause(key, name, fixture_bounds(), fixture_storage())
+                .unwrap();
             let projection = clause.projection();
             assert!(
                 (0..projection.nodes.len()).any(|index| matches!(
@@ -278,7 +298,9 @@ fn relationship_direction_and_field_cycles_use_different_edges() {
             );
         }
         let key = checked.checked().state_clause("NoLoop").unwrap().identity();
-        let clause = bare.project_state_clause(key, "NoLoop").unwrap();
+        let clause = bare
+            .project_state_clause(key, "NoLoop", fixture_bounds(), fixture_storage())
+            .unwrap();
         let projection = clause.projection();
         assert!((0..projection.nodes.len()).any(|index| matches!(
             projection.kind(index),
@@ -315,7 +337,9 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
             };
             for name in ["NoLoop", "Trail", "SkipEnd", "SkipField"] {
                 let key = checked.checked().state_clause(name).unwrap().identity();
-                let term = bare.project_state_clause(key, name).unwrap();
+                let term = bare
+                    .project_state_clause(key, name, fixture_bounds(), fixture_storage())
+                    .unwrap();
                 let projection = term.projection();
                 assert_eq!(
                     (0..projection.nodes.len())
@@ -326,19 +350,21 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                 );
                 decide(checked, bare, name, a, &observed(2), true);
                 let funded = |facts: &AdmittedObservations| {
-                    let owner = fsl_foundation::budget::DiagnosticBudget::new(
-                        1_000_000,
-                        SCALAR_LIMITS_UNLIMITED,
-                        &filament_exact::Cancel::new(),
-                    );
-                    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-                    let (_, evaluation) = fsl_eval::value::evaluate_funded_state_clause(
-                        bare, name, facts, &owner, &mut meter,
-                    )
-                    .unwrap();
-                    (evaluation, meter)
+                    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                        let bounds = ctx.bounds().clone();
+                        let storage = ctx.builder().clone();
+                        fsl_eval::value::evaluate_funded_state_clause(
+                            bare,
+                            name,
+                            facts,
+                            (&bounds, &storage),
+                            ctx,
+                        )
+                        .unwrap()
+                        .1
+                    })
                 };
-                let (at_limit, _) = funded(&observations(checked, name, a, &observed(2)));
+                let at_limit = funded(&observations(checked, name, a, &observed(2)));
                 assert!(
                     matches!(
                         at_limit.outcome,
@@ -359,21 +385,19 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                     facts.pre = Some(other.clone());
                     other.environment = observed(5);
                     facts.post = Some(other);
-                    let clause = QualifiedName::unqualified(name).unwrap();
-                    let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-                    let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-                    let source = checked
-                        .evaluate_clause(&clause, &facts, &mut source_meter)
-                        .unwrap();
-                    let package = bare
-                        .evaluate_clause(&clause, &facts, &mut package_meter)
-                        .unwrap();
-                    for (answer, meter) in [
-                        (source.evaluation, source_meter),
-                        (package.evaluation, package_meter),
-                        funded(&facts),
-                    ] {
-                        let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = answer.outcome
+                    let clause =
+                        QualifiedName::unqualified(name, fixture_bounds(), fixture_storage())
+                            .unwrap();
+                    let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                        checked.evaluate_clause(&clause, &facts, ctx).unwrap()
+                    });
+                    let package = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                        bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+                    });
+                    for answer in [source.evaluation, package.evaluation, funded(&facts)] {
+                        let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                            SemanticStop::Refused(refusal),
+                        ))) = answer.outcome
                         else {
                             panic!("{name} {instant}: {:?}", answer.outcome);
                         };
@@ -387,7 +411,6 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
                             },
                             "{name} {instant}"
                         );
-                        assert!(meter.admitted_charges().is_empty(), "{name} {instant}");
                     }
                 }
             }
@@ -400,7 +423,9 @@ invariant SkipField using v on M::Order at current { true or reaches(self, self,
 fn upcast_keeps_the_let_bound_child_reference() {
     with_model("reference-upcast", str::to_owned, |checked, bare| {
         let key = checked.checked().state_clause("Invoke").unwrap().identity();
-        let clause = bare.project_state_clause(key, "Invoke").unwrap();
+        let clause = bare
+            .project_state_clause(key, "Invoke", fixture_bounds(), fixture_storage())
+            .unwrap();
         let projection = clause.projection();
         let Some(NodeKind::Let { slot, body, .. }) = projection.kind(projection.root()) else {
             panic!("the child is bound before dispatch");
@@ -446,6 +471,8 @@ fn upcast_keeps_the_let_bound_child_reference() {
                 (other.clone(), vec![]),
             ],
             &[],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .unwrap();
         let environment = ObjectEnvironment::new(closure);
@@ -477,14 +504,16 @@ fn missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body() {
         let CheckedPackageDispatchResult::AdmittedV2(admitted) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
             panic!("an absent row is distinct from an ill-formed table")
         };
-        let mut budget = limits.native_join_budget();
-        let identities = fsl_package::identity_rows(emission, &admitted, &mut budget).unwrap();
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
+        let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
+            .expect("the emitted identity rows fit fixture bounds");
         let bare = BarePackage::new(&admitted).with_supply(BareSupply {
             identities: &identities,
             equality: None,
-        }, &mut budget).unwrap();
+        }, bounds, storage).unwrap();
         let clause = checked.checked().state_clause("Invoke").unwrap().identity();
-        let refusal = bare.project_state_clause(clause, "Invoke").err().unwrap();
+        let refusal = bare.project_state_clause(clause, "Invoke", bounds, storage).err().unwrap();
         assert!(matches!(&refusal, fsl_package::BareSelectionFailure::Unsupported(view)
             if matches!(view.reason(), fsl_package::UnsupportedReason::MissingOperationProjection { operation }
                 if operation == "filament.op.model.dispatch_call")), "{refusal:?}");
@@ -516,8 +545,11 @@ fn history_projects_the_exact_member_of_an_executable_refinement() {
             .iter()
             .find(|row| row.node_id == *target)
             .unwrap();
+        let bounds = fixture_bounds();
+        let storage = fixture_storage();
+        let world = bare.world(bounds, storage).unwrap();
         let projection = bare
-            .project_refinement_row(term, &source.regions[0], &bare.world().unwrap())
+            .project_refinement_row(term, &source.regions[0], &world, bounds, storage)
             .unwrap();
         let Some(NodeKind::History {
             object_type, field, ..

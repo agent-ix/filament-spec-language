@@ -18,36 +18,63 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
-use filament_exact::{Integer, Rational, ScalarLimits};
+use filament_exact::{Bounds, Origin, Rational, Role, StorageBudget};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict};
-use fsl_foundation::SourceIdentity;
+use fsl_foundation::{identity_text::WireLimits, SourceIdentity};
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::{ExactReplay, HybridReplayMeter};
+use fsl_replay::{ExactReplay, HybridReplayBounds};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_identifier, fixture_storage, prelude::*,
+};
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze_with_providers, Run, Workspace};
 
+fn copied_hybrid_occurrence(
+    identity: &filament_exact::NodeKey,
+    claim: &filament_exact::Origin,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    let role = Role::construct(claim.role().as_str().to_owned(), bounds, storage)
+        .expect("fixture hybrid role copies within bounds");
+    let origin = Origin::construct(role, claim.ordinal(), bounds, storage)
+        .expect("fixture hybrid origin copies within bounds");
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        fsl_foundation::node_wire::node_key_from_view(identity.view(), bounds, storage)
+            .expect("fixture hybrid identity copies within bounds"),
+        origin,
+    )
+}
+
 fn replay(
     wire: fsl_replay::ReplayRequestWire,
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("the replay fixture's model documents admit");
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the replay fixture's model documents admit");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
+        &mut exec,
         &mut output_owner,
+        fixture.storage(),
     ))
 }
 
@@ -403,17 +430,9 @@ fn inventory_hybrid_model_compares_the_certified_source_result() {
 
 #[test]
 #[trace("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
-fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
+fn package_hybrid_rechecks_enclosure() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
-    for (upper, extra, rule, exit) in [
-        ("19", json!({}), "a", 22),
-        (
-            "20",
-            json!({"limits": {"accounting": {"work_units": 1}}}),
-            "work-limit",
-            22,
-        ),
-    ] {
+    for (upper, extra, rule, exit) in [("19", json!({}), "a", 22)] {
         let providers = || {
             let certificate = inductive_entry(upper)["certificate"].clone();
             vec![
@@ -443,14 +462,7 @@ fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
         assert_eq!(item["certificate"]["rule"], rule);
         assert_eq!(item["certificate"]["at"], "/certificate/boxes/Moving");
         assert!(item["record"].get("certification").is_none());
-        assert_eq!(
-            item["record"]["result"],
-            if rule == "a" {
-                "inconclusive"
-            } else {
-                "incomplete"
-            }
-        );
+        assert_eq!(item["record"]["result"], "inconclusive");
     }
 }
 
@@ -458,15 +470,13 @@ fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
 #[trace("FR-447-AC-20", "FR-940-AC-67")]
 fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
-    use filament_contract_model::{
-        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_analyze::analyze::document::{settle_package_run, PackageRun, PackageRunError};
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SubjectBinding};
     use fsl_eval::simulation::model::PendingPackageForm;
     use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-    use fsl_package::BarePackage;
+    use fsl_package::{BarePackage, SelectedHybridReadError};
     let ws = Workspace::new("hybrid-original-preparation");
     let path = request(
         &ws,
@@ -491,7 +501,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
     let (engine, seen) = answering("hybrid-fixture", |_| panic!("preparation must stop"));
     let mut engines = Engines::fsl().unwrap();
     engines.with(engine).unwrap();
-    let run = |budget, cancel: &Cancel| {
+    let run = |cancel: &Cancel| {
         let result = settle_package_run(
             PackageRun {
                 package: &bare,
@@ -514,7 +524,6 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
                 items: Some(&selections),
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget,
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
@@ -522,18 +531,21 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
             &Fr290,
             cancel,
         );
-        let Err(PackageRunError::Input(PendingPackageForm::Preparation(original))) = result else {
-            panic!("expected the original preparation stop");
+        let original = match result {
+            Err(PackageRunError::Input(PendingPackageForm::Preparation(original))) => original,
+            Err(PackageRunError::Input(other)) => {
+                panic!("expected the original preparation stop, got input refusal {other:?}")
+            }
+            Err(error) => panic!("expected the original preparation stop, got {error:?}"),
+            Ok(_) => panic!("expected the original preparation stop, but the package run settled"),
         };
         assert_eq!(seen.calls(), 0);
-        original.stop().expect("preparation retained its stop")
+        original.stop().expect("preparation retained its stop").clone()
     };
-    let live = Cancel::new();
-    let storage = 1 << 24;
-    let mut complete = NativeJoinBudget::new(1 << 40, storage);
+    let fixture = FixtureContext::new();
     let mut context = InputPreparation::new(
-        Some(&mut complete),
-        &live,
+        fixture.bounds(),
+        fixture.storage(),
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "hybrid-claim-selection",
@@ -544,28 +556,38 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
         .select("Bounded", &mut context)
         .unwrap()
         .is_some());
-    let one_short = complete.consumed().work - 1;
-    for bound in [0, one_short] {
-        assert!(matches!(
-            run(NativeJoinBudget::new(bound, storage), &live),
-            InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                bound: original, denied, paid, ..
-            }) if original == bound && u128::from(paid.work) + denied.amount == u128::from(bound) + 1
-        ));
-    }
+    let storage = StorageBudget::new(StorageClass::Builder, 0);
+    let mut context = InputPreparation::new(
+        fixture.bounds(),
+        &storage,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "hybrid-claim-selection",
+        },
+    );
+    let refusal = bare
+        .hybrid_reader()
+        .select("Bounded", &mut context)
+        .expect_err("hybrid selection needs live storage");
+    let SelectedHybridReadError::Preparation(refusal) = refusal else {
+        panic!("the original preparation stop is retained: {refusal:?}");
+    };
+    assert!(matches!(
+        refusal.stop(),
+        Some(Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }))
+    ));
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        run(NativeJoinBudget::new(1 << 40, storage), &cancelled),
-        InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: CancelCause::Requested, paid, ..
-        }) if paid.work == 0
+        run(fixture.bounds().cancel()),
+        InputPreparationStop::Cancelled { cause: CancelCause::Requested }
     ));
 }
 
 #[test]
 #[trace("FR-447-AC-20")]
-fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() {
+fn hybrid_source_and_package_observe_cancellation_at_the_provider_return() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_exact::{Cancel, CancelCause};
     let ws = Workspace::new("hybrid-cancel-independent-check");
@@ -590,28 +612,12 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
             std::fs::remove_file(ws.path("unit.fsl")).unwrap();
             std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
         }
-        let returned = Arc::new(AtomicBool::new(false));
-        let polls = Arc::new(AtomicUsize::new(0));
-        let observer_token = Arc::new(Mutex::new(None::<Cancel>));
-        let cancel = Cancel::observing({
-            let returned = Arc::clone(&returned);
-            let polls = Arc::clone(&polls);
-            let observer_token = Arc::clone(&observer_token);
-            move || {
-                if returned.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
-                    observer_token
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .unwrap()
-                        .cancel(CancelCause::Requested);
-                }
-            }
-        });
-        *observer_token.lock().unwrap() = Some(cancel.clone());
+        let fixture = FixtureContext::new().with_cancel(Cancel::new());
+        let cancel = fixture.bounds().cancel();
+        let provider_cancel = cancel.clone();
         let (engine, seen) = answering("hybrid-fixture", move |_| {
             let certificate = inductive_entry("20")["certificate"].clone();
-            returned.store(true, Ordering::SeqCst);
+            provider_cancel.cancel(CancelCause::Requested);
             HybridAnswer {
                 verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
                     method: fsl_replay::SolverMethod::InductiveEnclosure,
@@ -626,11 +632,10 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
             &Fr290,
             vec![engine],
             &Default::default(),
-            &cancel,
+            cancel,
         ));
         assert_eq!(seen.calls(), 1, "{}", run.document());
-        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
-        assert!(polls.load(Ordering::SeqCst) >= 2);
+        assert_eq!(cancel.cause(), Some(CancelCause::Requested));
         assert_eq!(run.exit, 22, "{}", run.document());
         assert!(
             find(&run.document(), "certification").is_none(),
@@ -689,7 +694,13 @@ fn whole_package_simulation_still_refuses_a_hybrid_model() {
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
     let bare = BarePackage::new(compiled.admitted());
     assert!(matches!(
-        PackageModelInput::of(&bare, compiled.packages(), Default::default()),
+        PackageModelInput::of_bounded(
+            &bare,
+            compiled.packages(),
+            Default::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        ),
         Err(PendingPackageForm::Form {
             form: UnreadModelForm::Hybrid,
             ..
@@ -842,29 +853,25 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
 fn package_hybrid_process_validation_preserves_its_original_stops() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_contract_model::{
-        read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
-        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedTraversalBudgetError,
-        NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+        read_checked_package_bounded, CheckedPackageDispatchResult,
+        CheckedPackageEvidence, CheckedPackageReadLimits,
     };
-    use filament_exact::{Cancel, CancelCause};
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_analyze::analyze::document::{
-        settle_package_run, AnalyzeDocumentError, PackageRun, PackageRunError,
+        settle_package_run, PackageRun, PackageRunError,
     };
     use fsl_analyze::analyze::{
-        AnalyzeLimits, AnalyzeRefusal, BackendTool, DeadlineSupply, Engines, HybridExchangeError,
+        AnalyzeLimits, BackendTool, DeadlineSupply, Engines, HybridExchangeError,
         HybridProcessExchange, SubjectBinding,
     };
     use fsl_package::{
-        input_preparation::{InputPreparation, InputPreparationStop},
-        AdmittedDependencyPackage, BarePackage, DependencyArtifact, PackageAdmissionReaderFailure,
-        ReadEqualityRows, ReadIdentityRows,
+        AdmittedDependencyPackage, BarePackage, DependencyArtifact, ReadEqualityRows,
+        ReadIdentityRows,
     };
     const BACKEND: &str = "hybrid-transport-stop";
     #[derive(Debug, Default)]
     struct Transport {
-        polls: AtomicUsize,
-        exchange_at: AtomicUsize,
-        frame_bytes: AtomicUsize,
+        captured: std::sync::Mutex<Option<(usize, Value)>>,
     }
     #[derive(Debug)]
     struct Exchange(Arc<Transport>);
@@ -883,10 +890,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
             assert!(std::str::from_utf8(&bytes)
                 .unwrap()
                 .contains("transport-lib"));
-            self.0.frame_bytes.store(request.len(), Ordering::SeqCst);
-            self.0
-                .exchange_at
-                .store(self.0.polls.load(Ordering::SeqCst), Ordering::SeqCst);
+            *self.0.captured.lock().unwrap() = Some((request.len(), frame));
             Err(HybridExchangeError::TimedOut)
         }
     }
@@ -920,7 +924,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let dep_file =
         |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
-    let mut setup = NativeJoinBudget::new(1 << 40, 1 << 24).with_read_storage_limit(1 << 24);
+    let setup_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, setup_storage) = fsl_package_base::V2ReadLimits::fixture().execution_resources(setup_bounds.cancel());
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let dependency = AdmittedDependencyPackage::read(
@@ -928,21 +933,28 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         &evidence,
         &catalog,
         fsl_package_base::V2ReadLimits::bounded(1 << 24),
-        &mut setup,
+        setup_bounds,
+        &setup_storage,
     )
     .unwrap();
     let identity_bytes = dep_file("identities.json");
     let equality_bytes = dep_file("equality.json");
     let identity_rows =
-        ReadIdentityRows::read(&identity_bytes, dependency.package(), &mut setup).unwrap();
-    let equality_rows = ReadEqualityRows::read(&equality_bytes, dependency.package()).unwrap();
+        ReadIdentityRows::read(&identity_bytes, dependency.package(), setup_bounds, &setup_storage).unwrap();
+    let equality_rows = ReadEqualityRows::read(
+        &equality_bytes,
+        dependency.package(),
+        setup_bounds,
+        &setup_storage,
+    )
+    .expect("dependency equality rows admit");
     let dependencies = [DependencyArtifact::from_admission(
         dependency,
         (identity_bytes.into(), identity_rows),
         (equality_bytes.into(), equality_rows),
     )];
     let bare = BarePackage::new(compiled.admitted())
-        .with_dependency_artifacts(&dependencies, &mut setup)
+        .with_dependency_artifacts(&dependencies, setup_bounds, &setup_storage)
         .unwrap();
     let identities = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
@@ -952,25 +964,14 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         backend: Some(BACKEND.to_owned()),
         ..Default::default()
     }];
-    let run = |work, cancel_at| {
+    let run = |cancelled| {
         let tracked = Arc::new(Transport::default());
-        let token = Arc::new(Mutex::new(None::<Cancel>));
-        let cancel = Cancel::observing({
-            let tracked = Arc::clone(&tracked);
-            let token = Arc::clone(&token);
-            move || {
-                let poll = tracked.polls.fetch_add(1, Ordering::SeqCst);
-                if Some(poll) == cancel_at {
-                    token
-                        .lock()
-                        .unwrap()
-                        .take()
-                        .unwrap()
-                        .cancel(CancelCause::Requested);
-                }
-            }
-        });
-        *token.lock().unwrap() = Some(cancel.clone());
+        let cancel = Cancel::new();
+        if cancelled {
+            cancel.cancel(CancelCause::Requested);
+        }
+        let fixture = FixtureContext::new().with_cancel(cancel);
+        let cancel = fixture.bounds().cancel();
         let descriptor = descriptor_of(&json!({
             "backend": BACKEND, "dynamics": ["hybrid"],
             "advertises": [
@@ -1013,94 +1014,106 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 items: Some(&selections),
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget: NativeJoinBudget::new(work, 1 << 24).with_read_storage_limit(1 << 24),
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
             },
             &Fr290,
-            &cancel,
-        )
-        .map_err(|failure| match failure {
-            PackageRunError::Document(error) => match error {
-                AnalyzeDocumentError::Refused(refusal) => *refusal,
-                other => panic!("expected an original analyze refusal: {other:?}"),
-            },
-            other => panic!("expected the process validation boundary: {other:?}"),
-        });
-        let exchange_at = tracked.exchange_at.load(Ordering::SeqCst);
-        let frame_bytes = tracked.frame_bytes.load(Ordering::SeqCst);
-        token.lock().unwrap().take();
-        (result, exchange_at, frame_bytes)
+            cancel,
+        );
+        let captured = tracked.captured.lock().unwrap().take();
+        (result, captured)
     };
-    let (healthy, exchange_at, frame_bytes) = run(1 << 40, None);
-    let healthy = healthy.expect("a healthy transport budget admits");
+    let (healthy, captured) = run(false);
+    let (frame_bytes, frame) = captured.expect("the healthy route exchanges its request");
+    let healthy = healthy.expect("a healthy transport storage owner admits");
     assert!(
-        frame_bytes > bytes.len() && exchange_at > 5,
-        "frame bytes {frame_bytes}, polls before exchange {exchange_at}: {}",
+        frame_bytes > bytes.len(),
+        "frame bytes {frame_bytes}: {}",
         healthy.document,
     );
-    let cancel = Cancel::new();
-    let preparation_prefix = |budget: &mut NativeJoinBudget| {
-        bare.hybrid_reader()
-            .select(
-                "Bounded",
-                &mut InputPreparation::new(
-                    Some(budget),
-                    &cancel,
-                    NativeJoinLocus {
-                        source: NativeJoinLocusSource::Package,
-                        form: "hybrid-claim-selection",
-                    },
-                ),
-            )
-            .unwrap()
-            .unwrap();
-        InputPreparation::new(
-            Some(budget),
-            &cancel,
-            NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "task-product-selection",
-            },
-        )
-        .work(1)
-        .unwrap();
-    };
-    let mut initial = NativeJoinBudget::new(1 << 40, 1 << 24);
-    preparation_prefix(&mut initial);
-    let strict_bound = initial.consumed().work;
-    let mut expected_budget =
-        NativeJoinBudget::new(strict_bound, 1 << 24).with_read_storage_limit(1 << 24);
-    preparation_prefix(&mut expected_budget);
-    let expected = match read_checked_package_with_budget(
+    let fixture = FixtureContext::new();
+    let storage = StorageBudget::new(StorageClass::Builder, 0);
+    let expected = match read_checked_package_bounded(
         &dependencies[0].bytes,
         CheckedPackageReadLimits::bounded(),
         &evidence,
-        &mut expected_budget,
+        fixture.bounds(),
+        &storage,
     ) {
-        CheckedPackageBudgetedDispatchResult::BudgetIncomplete(original) => {
-            PackageAdmissionReaderFailure::BudgetIncomplete(original)
+        CheckedPackageDispatchResult::Stopped(original) => original,
+        other => panic!("expected the dependency's live-storage stop: {other:?}"),
+    };
+    assert!(matches!(
+        &expected,
+        Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. })
+    ));
+    let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+        setup_bounds,
+        &setup_storage,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "hybrid-process-validation",
+        },
+    );
+    let selected = bare
+        .hybrid_reader()
+        .select("Bounded", &mut preparation)
+        .expect("select the original hybrid claim")
+        .expect("the emitted request item has a claim");
+    let request = &frame["request"];
+    let [item] = request["items"].as_array().unwrap().as_slice() else {
+        panic!("the emitted frame has one request item");
+    };
+    let budget = item
+        .get("hybrid")
+        .map(fsl_replay::SolverBudget::read_hybrid)
+        .transpose()
+        .expect("the emitted solver budget admits")
+        .unwrap_or_default();
+    let item = fsl_replay::HybridProcessItem::new(
+        fsl_foundation::RequestIndex::new(0),
+        item["claim"].clone(),
+        item["extent"].clone(),
+        item["candidates"].clone(),
+        budget,
+    );
+    let mut context = fsl_replay::HybridProcessPackageContext::new();
+    context.support_feature("filament.value.complete/v1");
+    let refusal = fsl_replay::HybridProcessRequest::compose_selected(
+        &bytes,
+        &mut context,
+        request["deadline_ms"].as_u64().unwrap(),
+        &item,
+        frame["manifest"].as_array().unwrap(),
+        &dependencies,
+        &selected,
+        fixture.bounds(),
+        &storage,
+    )
+    .expect_err("the real dependency frame cannot admit with zero builder storage");
+    match refusal {
+        fsl_replay::HybridProcessRequestRefusal::Stopped(original) => {
+            assert_eq!(*original, expected);
         }
-        CheckedPackageBudgetedDispatchResult::Exhausted(original) => {
-            PackageAdmissionReaderFailure::Exhausted(original)
+        fsl_replay::HybridProcessRequestRefusal::Preparation(original) => {
+            assert_eq!(original.stop(), Some(&expected));
         }
-        other => panic!("expected the dependency's first unpaid strict read: {other:?}"),
+        other => panic!("the transport must preserve the original storage stop: {other:?}"),
+    }
+    let (cancelled, captured) = run(true);
+    assert!(captured.is_none());
+    let Err(PackageRunError::Input(
+        fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+    )) = cancelled else {
+        panic!("the selected hybrid preparation must preserve the original cancellation");
     };
-    let (limited, exchange, _) = run(strict_bound, None);
-    assert_eq!(exchange, 0);
-    let Err(AnalyzeRefusal::Package(original)) = limited else {
-        panic!("the strict transport byte read must reach its original native denial");
-    };
-    assert_eq!(original.reader_failure.as_deref(), Some(&expected));
-    let (cancelled, exchange, _) = run(1 << 40, Some(exchange_at - 5));
-    assert_eq!(exchange, 0);
-    let Err(AnalyzeRefusal::HybridProcessPreparation(original)) = cancelled else {
-        panic!("the selected transport validation must preserve the original cancellation");
-    };
-    assert!(matches!(original.stop(), Some(InputPreparationStop::Native(
-        CheckedTraversalBudgetError::Cancelled { cause: CancelCause::Requested, paid, .. }
-    )) if paid.work > strict_bound));
+    assert_eq!(
+        original.stop(),
+        Some(&Stop::Cancelled {
+            cause: CancelCause::Requested,
+        })
+    );
 }
 
 #[test]
@@ -1192,7 +1205,7 @@ fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
 #[trace("FR-447-AC-18", "FR-447-AC-21")]
 fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
     use fsl_package::{
         input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence,
     };
@@ -1224,11 +1237,10 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
     let bare = BarePackage::new(compiled.admitted());
     let reader = bare.hybrid_reader();
-    let cancel = filament_exact::Cancel::new();
-    let mut budget = NativeJoinBudget::new(1 << 40, 1 << 24);
+    let fixture = FixtureContext::new();
     let mut preparation = InputPreparation::new(
-        Some(&mut budget),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
         NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "hybrid-claim-selection",
@@ -1294,8 +1306,8 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
 fn braking_hybrid_occurrences_follow_construct_slot_order() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use filament_contract_model::{
-        read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-        CheckedPackageReadLimits, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
+        read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
+        CheckedPackageReadLimits, CheckedPackageV2, NativeJoinLocus,
         NativeJoinLocusSource,
     };
     use fsl_package::{
@@ -1317,15 +1329,14 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     let (_, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
     let graph = compiled.checked().checker_record();
-    let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new();
     let select = |admitted: &CheckedPackageV2| {
         let bare = BarePackage::new(admitted);
-        let mut budget = NativeJoinBudget::new(1 << 40, 1 << 24);
         bare.hybrid_reader().select(
             "Bounded",
             &mut InputPreparation::new(
-                Some(&mut budget),
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::Package,
                     form: "hybrid-claim-selection",
@@ -1432,7 +1443,13 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
         None
     );
 
-    let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let fixture = FixtureContext::new();
+    let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
+        &bytes,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the fixture package has wire identities");
     let key = wire.wire_value(&uses[0].node).unwrap();
     let unsupported = |ordinal| {
         json!({
@@ -1472,10 +1489,12 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
         {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        match read_checked_package(
+        match read_checked_package_bounded(
             &serde_json::to_vec(document).unwrap(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
+            fixture_bounds(),
+            fixture_storage(),
         ) {
             CheckedPackageDispatchResult::AdmittedV2(package) => package,
             other => panic!("the base reader admits the altered occurrence inventory: {other:?}"),
@@ -1609,10 +1628,12 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
             answering("hybrid-fixture", move |request| {
                 let mut trace = point_counterexample().trace;
                 trace.jumps[0].transition = 1;
+                let fixture = FixtureContext::new();
+                let bounds = HybridReplayBounds::new(1_000_000, fixture.bounds().cancel().clone());
                 let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
                     request.input,
                     &trace,
-                    &mut HybridReplayMeter::new(1_000_000),
+                    &bounds,
                 )
                 .expect("replay runs through the second transition") else {
                     panic!("the guard divides by zero at the jump")
@@ -1654,7 +1675,11 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
                         );
                     };
                     for locus in [exact, ambiguous] {
-                        refuses_locus(found.to_wire(request.input.model(), &|_| locus.clone()));
+                        refuses_locus(found.to_wire(
+                            request.input.model(),
+                            &|_| locus.clone(),
+                            &WireLimits::new(fixture.bounds(), fixture.storage()),
+                        ).expect("the fixture counterexample spells"));
                     }
                     if let Some(wire) = &published {
                         refuses_locus(wire.clone());
@@ -1730,8 +1755,15 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
         })
         .0
         .clone();
-    let graph = fsl_package_base::wire_id::WireGraph::of_package_value(&wire).unwrap();
-    let transition = graph.key_of_value(&transition).unwrap();
+    let graph = fsl_package_base::wire_id::WireGraph::of_package_value(
+        &wire,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the package graph admits");
+    let transition = graph
+        .key_of_value(&transition, fixture_bounds(), fixture_storage())
+        .expect("the transition identity admits");
     let rows: Vec<_> = wire["source_map"]
         .as_array_mut()
         .unwrap()
@@ -1739,7 +1771,7 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
         .filter(|row| {
             row["role"] == "expression"
                 && graph
-                    .key_of_value(&row["node_id"])
+                    .key_of_value(&row["node_id"], fixture_bounds(), fixture_storage())
                     .is_ok_and(|key| key == transition)
         })
         .collect();
@@ -1878,14 +1910,13 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
     }
 }
 
-/// Native hybrid context keeps the actual checked occurrence and the same
-/// invocation owner, including a pre-existing native stop and first denial.
+/// Native hybrid context keeps the actual checked occurrence and a pre-existing
+/// native stop through bounded settlement.
 #[test]
 #[trace("FR-289-AC-3", "FR-1051-AC-43")]
-fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
-    use filament_semantic_value::provenance::OccurrenceKey;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+fn hybrid_native_issuance_retains_original_claim_and_native_stop() {
     use fsl_replay::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
+    use fsl_replay::{HybridBounds, HybridCheckBounds, HybridCheckLimits};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
 
     let package =
@@ -1897,14 +1928,21 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
             .iter()
             .find(|site| site.name == name)
             .expect("actual checked hybrid occurrence");
-        OccurrenceKey::new(site.identity.clone(), site.claim.clone())
+        let fixture = FixtureContext::new();
+        copied_hybrid_occurrence(
+            &site.identity,
+            &site.claim,
+            fixture.bounds(),
+            fixture.storage(),
+        )
     };
     let proof = || {
         HybridVerdict::Solved(fsl_replay::SolverResult {
             method: fsl_replay::SolverMethod::DeltaComplete,
             outcome: fsl_replay::SolverOutcome::Unsat,
             coverage: fsl_replay::SolverCoverage::Bounded {
-                horizon: fsl_replay::SolverHorizon::new(exact(10)).expect("positive horizon"),
+                horizon: fsl_replay::SolverHorizon::new(exact(10), fixture_bounds(), fixture_storage())
+                    .expect("positive horizon"),
                 jumps: 1,
                 exhaustive: std::collections::BTreeSet::from([fsl_replay::BoundDimension::Time]),
             },
@@ -1913,14 +1951,21 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     let index = fsl_foundation::RequestIndex::new(7);
     let backend = fsl_foundation::BackendId::new("hybrid-original-owner");
     let selected = occurrence("SlowEnough");
-    let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 64,
-        output_bytes: 1_000_000,
-    });
-    output
-        .admit_work(7)
-        .expect("earlier original invocation work");
-    let mut meter = HybridReplayMeter::new(10_000);
+    let fixture = FixtureContext::new();
+    let replay = HybridReplayBounds::new(10_000, fixture.bounds().cancel().clone());
+    let check = HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: 10_000,
+            max_constraints: 10_000,
+            max_witnesses: 10_000,
+            max_coefficient_bits: fixture.bounds().limits().integer_bits,
+        },
+        fixture.bounds().cancel().clone(),
+    );
+    let bounds = HybridBounds {
+        replay: &replay,
+        check: &check,
+    };
     let (terminal, counterexample, certificate) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -1929,8 +1974,8 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         proof(),
         None,
         fsl_route::ProviderParty::FirstParty,
-        &mut meter,
-        &mut output,
+        bounds,
+        &crate::route::TestRoot::new().exec(),
     )
     .expect("funded native provider holding");
     assert_eq!(
@@ -1945,56 +1990,14 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     assert!(
         matches!(context.owner(), TransferOwner::Source(original) if Arc::ptr_eq(original, &package.shared_graph()))
     );
-    assert_eq!(output.work_units(), 8);
-    assert!(output.output_bytes() > 0);
-
-    // This separate invocation keeps its one already-spent owner through the
-    // same native settlement and the newly retained context.
-    let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 8,
-        output_bytes: 1_000_000,
-    });
-    denied
-        .admit_work(8)
-        .expect("original invocation already spent its work");
-    let mut meter = HybridReplayMeter::new(10_000);
-    let refusal = settle_hybrid_answer(
-        index,
-        backend.clone(),
-        fsl_replay::settle::hybrid::HybridTerminalSubject::Source(&package),
-        &selected,
-        proof(),
-        None,
-        fsl_route::ProviderParty::FirstParty,
-        &mut meter,
-        &mut denied,
-    )
-    .expect_err("first unpaid original context work");
-    let HybridTerminalRefusal::Retention(original, failure) = refusal else {
-        panic!("typed original context denial")
+    // An earlier real native stop remains the result. The bounded execution
+    // context carries the route limits while the hybrid replay bounds retain
+    // their own zero-step stop.
+    let stopped_replay = HybridReplayBounds::new(0, fixture.bounds().cancel().clone());
+    let stopped_bounds = HybridBounds {
+        replay: &stopped_replay,
+        check: &check,
     };
-    assert!(matches!(
-        failure,
-        OutputAdmissionFailure::Work {
-            limit: 8,
-            consumed: 8,
-            requested: 1
-        }
-    ));
-    assert_eq!(
-        original.value().certification(),
-        Some(fsl_replay::Certification::Uncertified)
-    );
-    assert!(original.counterexample().is_none() && original.certificate().is_none());
-    assert_eq!((denied.work_units(), denied.output_bytes()), (8, 0));
-
-    // An earlier real native stop remains the result, before any new context
-    // funding. No reset or replacement owner makes that stop decisive.
-    let mut stopped_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
-    let mut stopped_meter = HybridReplayMeter::new(0);
     let (stopped, counterexample, _) = settle_hybrid_answer(
         index,
         backend.clone(),
@@ -2003,41 +2006,29 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         HybridVerdict::Refuted(Box::new(point_counterexample())),
         None,
         fsl_route::ProviderParty::FirstParty,
-        &mut stopped_meter,
-        &mut stopped_output,
+        stopped_bounds,
+        &crate::route::TestRoot::new().exec(),
     )
-    .expect("original native work stop remains nondecisive");
+    .expect("original native visit stop remains nondecisive");
     assert!(matches!(
         stopped.value().incomplete_cause(),
-        Some(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits
-            },
-            value: 0,
-            required: None,
-        })
+        Some(fsl_replay::IncompleteCause::Stopped { stop })
+            if stop.setting == Some("hybrid.max_replay_steps") && stop.bound == Some(0)
     ));
     assert!(counterexample.is_none() && stopped.transfer_context().is_none());
-    assert_eq!(
-        (
-            stopped_output.work_units(),
-            stopped_output.output_bytes(),
-            stopped_meter.consumed()
-        ),
-        (0, 0, 0)
-    );
 
     let foreign = crate::counter::package_from_text(
         &crate::counter::document(false),
         &braking(&claim("Foreign", "always [0, 17] holds(h.v > 1)")),
     );
     let site = &foreign.checker_record().hybrid_claim_sites()[0];
-    let foreign_occurrence = OccurrenceKey::new(site.identity.clone(), site.claim.clone());
-    let mut foreign_output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
-    let mut foreign_meter = HybridReplayMeter::new(0);
+    let fixture = FixtureContext::new();
+    let foreign_occurrence = copied_hybrid_occurrence(
+        &site.identity,
+        &site.claim,
+        fixture.bounds(),
+        fixture.storage(),
+    );
     assert!(matches!(
         settle_hybrid_answer(
             index,
@@ -2047,19 +2038,11 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
             proof(),
             None,
             fsl_route::ProviderParty::FirstParty,
-            &mut foreign_meter,
-            &mut foreign_output
+            stopped_bounds,
+            &crate::route::TestRoot::new().exec()
         ),
         Err(HybridTerminalRefusal::ForeignClaim(_))
     ));
-    assert_eq!(
-        (
-            foreign_output.work_units(),
-            foreign_output.output_bytes(),
-            foreign_meter.consumed()
-        ),
-        (0, 0, 0)
-    );
 }
 
 /// FR-750-AC-6: an item's `options` reach the provider as the strings the
@@ -2122,7 +2105,7 @@ pub(crate) fn refuted_entry(trace: Value) -> Value {
 }
 
 fn exact(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fixture_rational(value, 1)
 }
 
 fn point_counterexample() -> fsl_replay::HybridCounterexample {
@@ -2137,7 +2120,8 @@ fn point_counterexample_with_acceleration(
         ExactInterval, HybridCounterexample, HybridCounterexampleKind, HybridTrace, TraceBefore,
         TraceJump, TraceState,
     };
-    let interval = |value| ExactInterval::point(exact(value));
+    let interval = |value| ExactInterval::point(exact(value), fixture_bounds(), fixture_storage())
+        .expect("the fixture point fits");
     let state = |mode, time, v| TraceState {
         mode: ModeIndex::new(mode),
         time: interval(time),
@@ -2177,18 +2161,22 @@ fn hybrid_replay_request_for(
     counterexample: fsl_replay::HybridCounterexample,
 ) -> fsl_replay::ReplayRequestWire {
     let source = SourceIdentity::new("agent-ix", "hybrid-replay");
-    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: source.clone(),
-            package_name: "hybrid-package".to_owned(),
-            path: "hybrid.native",
-            bytes: unit.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::StageLimits::default(),
-        fsl_replay::ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: source.clone(),
+                package_name: "hybrid-package".to_owned(),
+                path: "hybrid.native",
+                bytes: unit.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::StageLimits::default(),
+            fsl_replay::ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect("the hybrid unit compiles");
     fsl_replay::ReplayRequestWire {
         certificate: None,
@@ -2201,21 +2189,18 @@ fn hybrid_replay_request_for(
         dependencies: Vec::new(),
         replay_target: fsl_replay::RequestTargetWire::state_clause(
             fsl_replay::QualifiedName::new(vec![
-                filament_exact::Identifier::new(claim).expect("the claim name is an identifier")
+                fixture_identifier(claim),
             ])
             .expect("the claim name is qualified"),
         ),
-        source: fsl_replay::ReplaySource::Hybrid(Box::new(counterexample)),
+        source: Arc::new(fsl_replay::ReplaySource::Hybrid(Box::new(counterexample))),
         invocation: None,
         observation: None,
         source_invocation: None,
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "hybrid-fixture".to_owned(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: ScalarLimits {
-            work_units: 100_000,
-            ..crate::counter::UNLIMITED
-        },
+        value_limits: crate::route::value_limits(),
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -2339,31 +2324,6 @@ fn a_flowpipe_step_violating_picard_is_rejected() {
 #[trace("TC-705", "FR-250-AC-2")]
 fn a_delta_complete_proof_with_a_rejected_certificate_is_not_proved() {
     assert_rejected_picard("hybrid-250-2", &picard_violating_entry("delta-complete", 3));
-}
-
-/// FR-751-AC-3 and FSpec FR-652-AC-4: a check under a work limit of one unit
-/// is rejected `work-limit`, never accepted, and the item settles
-/// `incomplete` (FR-751-AC-8).
-#[test]
-#[trace("TC-2101", "FR-751-AC-3", "FR-751-AC-8")]
-#[trace("FSpec-TC-1605", "FSpec-FR-652-AC-4")]
-fn a_work_limited_certificate_check_is_rejected() {
-    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
-    let (_, item) = first_item(
-        "hybrid-751-3",
-        &unit,
-        named("Bounded", "hybrid-fixture"),
-        json!({"limits": {"accounting": {"work_units": 1}}}),
-        vec![hybrid_fixture("hybrid-fixture", &inductive_entry("20"))],
-    );
-    assert_eq!(item["certificate"]["accepted"], false, "{item}");
-    assert_eq!(item["certificate"]["rule"], "work-limit", "{item}");
-    assert_eq!(
-        item["certificate"]["at"], "/certificate/boxes/Moving",
-        "{item}"
-    );
-    assert_eq!(item["record"]["result"], "incomplete", "{item}");
-    assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
 }
 
 /// FSpec FR-652-AC-4: a `flowpipe` certificate on an `inductive-solver`
@@ -2674,11 +2634,13 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
                     counterexample.trace.end.is_some(),
                     "end survives wire read-back"
                 );
+                let fixture = FixtureContext::new();
+                let bounds = HybridReplayBounds::new(1_000_000, fixture.bounds().cancel().clone());
                 let replay = fsl_replay::exact_replay(
                     request.input.source_graph().unwrap(),
                     request.input.claim(),
                     &counterexample.trace,
-                    &mut HybridReplayMeter::new(1_000_000),
+                    &bounds,
                 );
                 let bad_prefix = counterexample
                     .trace
@@ -2720,7 +2682,7 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
 #[trace("TC-3035", "FR-750-AC-9")]
 fn an_undefined_evaluation_counterexample_reads_back() {
     use fsl_replay::{
-        ExactInterval, ExactReplay, HybridReplayMeter, HybridTrace, TraceBefore, TraceState,
+        ExactInterval, ExactReplay, HybridTrace, TraceBefore, TraceState,
     };
 
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
@@ -2732,7 +2694,8 @@ fn an_undefined_evaluation_counterexample_reads_back() {
          temporal Undefined using p over (h: Rising) clock \"model-time\" on origin {\n\
            always [0, 2] holds(1 / (h.v * h.v - 2) != 0)\n\
          }\n";
-    let point = |value| ExactInterval::point(exact(value));
+    let point = |value| ExactInterval::point(exact(value), fixture_bounds(), fixture_storage())
+        .expect("the fixture point fits");
     let (engine, _) = answering("hybrid-undefined-readback", move |request| {
         let claim_index = request
             .input
@@ -2760,7 +2723,7 @@ fn an_undefined_evaluation_counterexample_reads_back() {
             request.input.source_graph().unwrap(),
             request.input.claim(),
             &trace,
-            &mut HybridReplayMeter::new(1_000_000),
+            &HybridReplayBounds::new(1_000_000, FixtureContext::new().bounds().cancel().clone()),
         )
         .expect("the point trace replays exactly") else {
             panic!("the trace reaches the irrational undefined instant");
@@ -2777,7 +2740,9 @@ fn an_undefined_evaluation_counterexample_reads_back() {
             &at.locus,
         )
         .expect("the division has an emitted term locus");
-        let wire = found.to_wire(request.input.model(), &|_| locus.clone());
+        let wire = found.to_wire(request.input.model(), &|_| locus.clone(),
+            &WireLimits::new(fixture_bounds(), fixture_storage()))
+            .expect("the counterexample spells");
         let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0,
             "counterexamples": [wire]});
         let counterexamples = entry["counterexamples"]
@@ -2810,7 +2775,8 @@ fn grow_counterexample() -> fsl_replay::HybridCounterexample {
     use fsl_replay::{
         ExactInterval, HybridCounterexample, HybridCounterexampleKind, HybridTrace, TraceState,
     };
-    let point = |value| ExactInterval::point(exact(value));
+    let point = |value| ExactInterval::point(exact(value), fixture_bounds(), fixture_storage())
+        .expect("the fixture point fits");
     HybridCounterexample {
         kind: HybridCounterexampleKind::Formula,
         trace: HybridTrace {
@@ -2854,7 +2820,8 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
         )
         .expect("the Grow counterexample settles as a row");
         serde_json::from_str(
-            &replay_result_function_json(&result, Some(&mut output_owner))
+            &replay_result_function_json(&result, Some(&mut output_owner),
+                &WireLimits::new(fixture_bounds(), fixture_storage()))
                 .expect("the row serializes"),
         )
         .expect("the row is JSON")
@@ -2883,7 +2850,7 @@ fn a_witness_refuted_hybrid_item_replays_with_validated_witness() {
         );
     }
     let mut foreign = grow_replay(Some(grow_witness(9)));
-    foreign.source = fsl_replay::ReplaySource::Input(Vec::new());
+    foreign.source = Arc::new(fsl_replay::ReplaySource::Input(Vec::new()));
     let error = replay(foreign, fsl_replay::ReplayLimits::default())
         .expect_err("a certificate on a non-hybrid source is refused");
     assert_eq!(error.code(), fsl_foundation::Code::InvalidRuntimeInput);
@@ -2936,7 +2903,8 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
         filament_semantic_value::catalog::Category::Success
     );
     let wire: Value = serde_json::from_str(
-        &replay_result_function_json(&result, Some(&mut output_owner))
+        &replay_result_function_json(&result, Some(&mut output_owner),
+            &WireLimits::new(fixture_bounds(), fixture_storage()))
             .expect("the hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -2962,7 +2930,8 @@ fn a_refuted_hybrid_item_replays_through_fr_098() {
     )
     .expect("a valid trace that does not violate TooSlow settles as a row");
     let non_reproducing_wire: Value = serde_json::from_str(
-        &replay_result_function_json(&non_reproducing, Some(&mut output_owner))
+        &replay_result_function_json(&non_reproducing, Some(&mut output_owner),
+            &WireLimits::new(fixture_bounds(), fixture_storage()))
             .expect("the inconclusive hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -3125,10 +3094,11 @@ synthesis Reach using p grammar Tank domain Lengths
         recording_hybrid_engine(Arc::new(Mutex::new(None)), false, Arc::clone(&cancel_seen));
     let caller_cancel = filament_exact::Cancel::new();
     caller_cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(caller_cancel);
     let cancelled_result = fsl_command::command::run(&fsl_command::command::RunRequest {
         providers: vec![cancelled_engine],
         options: fsl_analyze::provider::ProviderOptions::default(),
-        cancel: Some(&caller_cancel),
+        cancel: Some(fixture.bounds().cancel()),
         ..fsl_command::command::RunRequest::new(&request, &crate::analyze_cli_support::Fr290)
     })
     .expect("caller cancellation becomes an incomplete plan outcome");
@@ -3253,8 +3223,13 @@ fn registered_exact_plan_answer(
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the checked plan emits");
-    let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-        .expect("the checked package has wire identities");
+    let fixture = FixtureContext::new();
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+        emission.package().bytes(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the checked package has wire identities");
     let graph = package.checker_record();
     let synthesis = &graph.hybrid_syntheses()[0];
     let fsl_semantics::check::HybridPlanGoal::FinalMode { mode, equal: true } = synthesis.goal()
@@ -3262,7 +3237,7 @@ fn registered_exact_plan_answer(
         panic!("the authored goal names its final mode");
     };
     let schedule = fsl_replay::HybridPlanSchedule {
-        dwells: vec![Rational::from_integer(Integer::from(dwell))],
+        dwells: vec![fixture_rational(dwell, 1)],
         target_modes: vec![*mode],
     };
     let request = fsl_replay::HybridPlanSolveRequest {
@@ -3627,11 +3602,12 @@ impl fsl_replay::HybridProvider for RecordingHybridPlanProvider {
         request: &fsl_replay::HybridPlanSolveRequest<'_>,
         cancel: &filament_exact::Cancel,
     ) -> fsl_replay::HybridPlanAnswer {
-        self.cancel_seen.store(cancel.poll(), Ordering::SeqCst);
+        self.cancel_seen.store(cancel.cause().is_some(), Ordering::SeqCst);
         *self
             .observed
             .lock()
-            .expect("provider observation lock is available") = request.schedule.to_wire();
+            .expect("provider observation lock is available") = request.schedule.to_wire()
+                .expect("the fixture schedule spells within the wire bounds");
         if self.malformed_trace {
             return fsl_replay::HybridPlanAnswer {
                 verdict: fsl_replay::HybridPlanVerdict::Validated,
@@ -3861,7 +3837,8 @@ fn exact_replay_decides_activation_state_claims() {
     )
     .expect("the hybrid counterexample replays");
     let wire: Value = serde_json::from_str(
-        &replay_result_function_json(&result, Some(&mut output_owner))
+        &replay_result_function_json(&result, Some(&mut output_owner),
+            &WireLimits::new(fixture_bounds(), fixture_storage()))
             .expect("the hybrid result serializes"),
     )
     .expect("the result row is JSON");
@@ -3871,7 +3848,8 @@ fn exact_replay_decides_activation_state_claims() {
 /// `Shuttle`'s point lasso `L` as a trace.
 fn shuttle_lasso_trace() -> fsl_replay::HybridTrace {
     use fsl_replay::{ExactInterval, HybridTrace, TraceBefore, TraceJump, TraceState};
-    let point = |value| ExactInterval::point(exact(value));
+    let point = |value| ExactInterval::point(exact(value), fixture_bounds(), fixture_storage())
+        .expect("the fixture point fits");
     let state = |time, v| TraceState {
         mode: ModeIndex::new(0),
         time: point(time),
@@ -3916,7 +3894,7 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
                 request.input.source_graph().unwrap(),
                 request.input.claim(),
                 &shuttle_lasso_trace(),
-                &mut HybridReplayMeter::new(1_000_000),
+                &HybridReplayBounds::new(1_000_000, FixtureContext::new().bounds().cancel().clone()),
             )
             .expect("the point lasso replays exactly") else {
                 panic!("the capture is out of range for some activation instant");
@@ -3932,7 +3910,9 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
                 &at.locus,
             )
             .expect("the capture has an emitted locus");
-            let mut wire = found.to_wire(request.input.model(), &|_| locus.clone());
+            let mut wire = found.to_wire(request.input.model(), &|_| locus.clone(),
+                &WireLimits::new(fixture_bounds(), fixture_storage()))
+                .expect("the counterexample spells");
             wire["kind"]["where"]["time"] = interval(time, time);
             let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0,
                 "counterexamples": [wire]});
@@ -4049,8 +4029,7 @@ fn braking_witness_missing_start() -> Value {
 }
 
 /// FR-750-AC-16: exact replay settles before any witness; a malformed
-/// witness refuses at its `/replay/certificate/...` pointer; a witness check
-/// the `work_units` bound stops writes the `incomplete` row; and the analyze
+/// witness refuses at its `/replay/certificate/...` pointer; and the analyze
 /// path records a certificate it does not rest on unchecked.
 #[test]
 #[trace("TC-3035", "FR-750-AC-16")]
@@ -4064,7 +4043,8 @@ fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
         let result = replay(wire, fsl_replay::ReplayLimits::default())
             .expect("the request settles as a row");
         serde_json::from_str(
-            &replay_result_function_json(&result, Some(&mut output_owner))
+            &replay_result_function_json(&result, Some(&mut output_owner),
+                &WireLimits::new(fixture_bounds(), fixture_storage()))
                 .expect("the row serializes"),
         )
         .expect("the row is JSON")
@@ -4112,11 +4092,6 @@ fn exact_replay_settles_before_any_witness_and_a_bad_witness_refuses() {
         error.pointer().as_deref(),
         Some("/replay/certificate/dwells")
     );
-
-    let mut limited = grow_replay(Some(grow_witness(9)));
-    limited.accounting_limits.work_units = 40;
-    let wire = row(limited);
-    assert_eq!(wire["category"], "incomplete", "{wire}");
 
     // A `bounded-solver` proof FR-193 settles `insufficient-horizon` records
     // its flowpipe unchecked: `form` and `identity`, no `accepted`.

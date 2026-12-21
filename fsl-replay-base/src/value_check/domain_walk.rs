@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Publicly assembled parameter-domain ownership, beyond the bounded producer.
 
-use core::{convert::Infallible, fmt, marker::PhantomData};
+use core::{fmt, marker::PhantomData};
 
-use filament_exact::UnionMember;
+use filament_exact::{Bounds, Stop, StorageBudget, UnionMember};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
@@ -73,20 +73,25 @@ enum Frame {
     Case(UnionMember),
 }
 
-struct Copier<'a>(PhantomData<&'a ParameterDomain>);
+struct Copier<'a, 'k> {
+    bounds: &'k Bounds,
+    storage: &'k StorageBudget,
+    shown: PhantomData<&'a ParameterDomain>,
+}
 
-impl<'a> Fold for Copier<'a> {
+impl<'a> Fold for Copier<'a, '_> {
     type Node = Shown<'a>;
     type Frame = Frame;
     type Out = Option<Copied>;
-    type Err = Infallible;
+    type Err = Stop;
 
     #[implements("FR-356-AC-14")]
     fn enter(
         &mut self,
         node: Self::Node,
         children: &mut Kids<'_, '_, Self::Node>,
-    ) -> Result<Entered<Frame, Self::Out>, Infallible> {
+    ) -> Result<Entered<Frame, Self::Out>, Stop> {
+        self.bounds.poll()?;
         Ok(match node {
             Shown::Case(member, domains) => {
                 let member = member.clone();
@@ -103,8 +108,26 @@ impl<'a> Fold for Copier<'a> {
             }
             Shown::Domain(domain) => Entered::Done(Some(Copied::Domain(match domain {
                 ParameterDomain::Boolean => ParameterDomain::Boolean,
-                ParameterDomain::Integers(interval) => ParameterDomain::Integers(interval.clone()),
-                ParameterDomain::Values(values) => ParameterDomain::Values(values.clone()),
+                ParameterDomain::Integers(interval) => ParameterDomain::Integers(
+                    interval
+                        .as_ref()
+                        .map(|interval| interval.checked_copy(self.bounds, self.storage))
+                        .transpose()?,
+                ),
+                ParameterDomain::Values(values) => {
+                    let mut copied = Vec::new();
+                    copied.try_reserve_exact(values.len()).map_err(|_| {
+                        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: values
+                                .len()
+                                .saturating_mul(core::mem::size_of::<filament_exact::Value>()),
+                        })
+                    })?;
+                    for value in values {
+                        copied.push(value.checked_copy(self.bounds, self.storage)?);
+                    }
+                    ParameterDomain::Values(copied)
+                }
                 ParameterDomain::Unbounded => ParameterDomain::Unbounded,
                 ParameterDomain::Unsupported(reason) => ParameterDomain::Unsupported(*reason),
                 ParameterDomain::Union(_) => unreachable!("unions open a fold frame"),
@@ -113,7 +136,7 @@ impl<'a> Fold for Copier<'a> {
     }
 
     #[implements("FR-356-AC-14")]
-    fn exit(&mut self, frame: Frame, children: &mut [Self::Out]) -> Result<Self::Out, Infallible> {
+    fn exit(&mut self, frame: Frame, children: &mut [Self::Out]) -> Result<Self::Out, Stop> {
         Ok(Some(match frame {
             Frame::Case(member) => Copied::Case(
                 member,
@@ -138,13 +161,21 @@ impl<'a> Fold for Copier<'a> {
     }
 }
 
-impl Clone for ParameterDomain {
+impl ParameterDomain {
+    /// A copy of the domain under the caller's bounds and storage, on a heap
+    /// fold of any depth.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied interval or value, or of the cancel.
     #[implements("FR-356-AC-14")]
-    fn clone(&self) -> Self {
-        let copied = fold(&mut Copier(PhantomData), Shown::Domain(self))
-            .unwrap_or_else(|error| match error {});
-        match copied {
-            Some(Copied::Domain(domain)) => domain,
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let mut copier = Copier {
+            bounds,
+            storage,
+            shown: PhantomData,
+        };
+        match fold(&mut copier, Shown::Domain(self))? {
+            Some(Copied::Domain(domain)) => Ok(domain),
             _ => unreachable!("the root of a domain fold is a domain"),
         }
     }
@@ -153,33 +184,33 @@ impl Clone for ParameterDomain {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::{IntegerInterval, NodeKey, PathSegment, Value};
+    use filament_exact::{IntegerInterval, PathSegment, Value};
     use ix_trace_rs::trace;
 
-    #[derive(Clone, Debug)]
+    #[derive(Debug)]
     #[expect(
         dead_code,
-        reason = "prior-derived oracle payloads are observed through Clone and Debug"
+        reason = "prior-derived oracle payloads are observed through Debug"
     )]
-    enum Derived {
+    enum Derived<'a> {
         Boolean,
-        Integers(Option<IntegerInterval>),
-        Values(Vec<Value>),
-        Union(Vec<(UnionMember, Vec<Self>)>),
+        Integers(&'a Option<IntegerInterval>),
+        Values(&'a Vec<Value>),
+        Union(Vec<(&'a UnionMember, Vec<Self>)>),
         Unbounded,
         Unsupported(super::super::UnsupportedDomain),
     }
 
-    fn mirrored(value: &ParameterDomain) -> Derived {
+    fn mirrored(value: &ParameterDomain) -> Derived<'_> {
         match value {
             ParameterDomain::Boolean => Derived::Boolean,
-            ParameterDomain::Integers(interval) => Derived::Integers(interval.clone()),
-            ParameterDomain::Values(values) => Derived::Values(values.clone()),
+            ParameterDomain::Integers(interval) => Derived::Integers(interval),
+            ParameterDomain::Values(values) => Derived::Values(values),
             ParameterDomain::Union(cases) => Derived::Union(
                 cases
                     .iter()
                     .map(|(member, children)| {
-                        (member.clone(), children.iter().map(mirrored).collect())
+                        (member, children.iter().map(mirrored).collect())
                     })
                     .collect(),
             ),
@@ -189,10 +220,15 @@ mod tests {
     }
 
     fn member() -> UnionMember {
-        UnionMember::from_admitted(
-            NodeKey::new("test/domain", vec![PathSegment::Text("choice".into())], 0)
-                .expect("valid declaration identity"),
-            "case",
+        UnionMember::construct(
+            crate::test_support::fixture_key(
+                "test/domain",
+                vec![PathSegment::Text("choice".into())],
+                0,
+            ),
+            "case".to_owned(),
+            crate::test_support::fixture_bounds(),
+            crate::test_support::fixture_storage(),
         )
         .expect("nonempty case name")
     }
@@ -207,8 +243,13 @@ mod tests {
                     ParameterDomain::Boolean,
                     ParameterDomain::Integers(None),
                     ParameterDomain::Integers(Some(
-                        IntegerInterval::new(0_i64.into(), 15_i64.into())
-                            .expect("nonempty interval"),
+                        IntegerInterval::construct(
+                            0_i64.into(),
+                            15_i64.into(),
+                            crate::test_support::fixture_bounds(),
+                            crate::test_support::fixture_storage(),
+                        )
+                        .expect("nonempty interval"),
                     )),
                     ParameterDomain::Values(vec![
                         Value::Boolean(true),
@@ -224,8 +265,14 @@ mod tests {
                     vec![ParameterDomain::Boolean, domain],
                 )]);
             }
-            let expected = mirrored(&domain).clone();
-            for actual in [&domain, &domain.clone()] {
+            let copy = domain
+                .checked_copy(
+                    crate::test_support::fixture_bounds(),
+                    crate::test_support::fixture_storage(),
+                )
+                .expect("the fixture domain copies");
+            let expected = mirrored(&domain);
+            for actual in [&domain, &copy] {
                 assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
                 assert_eq!(format!("{actual:#?}"), format!("{expected:#?}"));
                 assert_eq!(format!("{actual:x?}"), format!("{expected:x?}"));
@@ -268,7 +315,12 @@ mod tests {
                 for _ in 0..100_000 {
                     domain = ParameterDomain::Union(vec![(member.clone(), vec![domain])]);
                 }
-                let mut copied = domain.clone();
+                let mut copied = domain
+                    .checked_copy(
+                        crate::test_support::fixture_bounds(),
+                        crate::test_support::fixture_storage(),
+                    )
+                    .expect("the deep domain copies");
                 assert_eq!(leaf(&domain).0, 100_000);
                 assert_eq!(leaf(&copied).0, 100_000);
                 let mut last = &mut copied;

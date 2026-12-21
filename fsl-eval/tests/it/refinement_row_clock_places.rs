@@ -2,12 +2,13 @@
 //! RAW Clock DATA admission and unseeded refinement-row clock reads retain
 //! their distinct typed outcomes; declaration and codec controls remain independent.
 
+use crate::support::route;
 use std::sync::Arc;
 
 use std::collections::BTreeMap;
 
 use filament_eval::{Evaluation, FamilyOutcome, FamilyResult};
-use filament_exact::{Integer, Meter, ObjectId, ObjectReference, ScalarLimits, Value};
+use filament_exact::{Integer, Value};
 use fsl_eval::value::evaluate_refinement_row;
 use fsl_package::CheckedPackage;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -16,20 +17,6 @@ use fsl_semantics::model::state::{ModelState, StateModel, StateObject};
 use ix_trace_rs::trace;
 
 use crate::ring_queue::{check_clock_refinement, clock_refinement, key, CLOCKS};
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 /// The `Queue` field rows, in field order: `used` then `busy`.
 const USED: usize = 0;
@@ -42,8 +29,14 @@ fn state() -> ModelState {
         Arc::new(StateObject {
             type_identity: key(CLOCKS, "Call"),
             fields: BTreeMap::from([
-                (key(CLOCKS, "Call/n"), Value::Integer(Integer::from(n))),
-                (key(CLOCKS, "Call/d"), Value::Integer(Integer::from(0_i64))),
+                (
+                    key(CLOCKS, "Call/n"),
+                    crate::boxed(Value::Integer(Integer::from(n))),
+                ),
+                (
+                    key(CLOCKS, "Call/d"),
+                    crate::boxed(Value::Integer(Integer::from(0_i64))),
+                ),
             ]),
         })
     };
@@ -93,16 +86,24 @@ fn evaluate_row_outcome(
         packages,
         ModelNormalizationLimits::default(),
         &key(CLOCKS, "Call"),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the universe derives")
     .expect("the type is declared");
-    let receiver =
-        ObjectReference::new(universe, effective, ObjectId::new(receiver).expect("an id"));
+    let receiver = crate::object_reference(universe, effective, crate::object_id(receiver));
     let observed = StateModel::new(
         package.model_inputs(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model views")
     .observation(
@@ -111,6 +112,8 @@ fn evaluate_row_outcome(
             authority: "test".to_owned(),
             identity: "state".to_owned(),
         },
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the state observes")
     .environment;
@@ -120,7 +123,8 @@ fn evaluate_row_outcome(
     let [queue, _cell] = refinement.objects() else {
         panic!("the queue and the cell rows");
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     evaluate_refinement_row(
         package,
         queue.fields()[row].expression(),
@@ -340,9 +344,16 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
     let graph = package.checked();
     let model = StateModel::new(
         package.model_inputs(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("actual model");
     let identity = DocumentRef {
@@ -374,10 +385,21 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
             identity.clone(),
             serde_json::to_vec(&document).expect("snapshot"),
         )]);
-        match model.admit_initial(&snapshots, &identity, ObservationLimits::default()) {
+        match model.admit_initial(
+            &snapshots,
+            &identity,
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        ) {
             Ok((state, _)) => {
                 let environment = model
-                    .observation(&state, identity.clone())
+                    .observation(
+                        &state,
+                        identity.clone(),
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
                     .expect("admitted state observes")
                     .environment;
                 let owner = environment
@@ -388,7 +410,8 @@ fn raw_clock_data_outcomes_on_the_refinement_route() {
                     .iter()
                     .find(|owner| owner.object().as_str() == "c1")
                     .expect("c1 owner");
-                let mut meter = Meter::new(UNLIMITED);
+                let meter_bounds = route::bounds();
+                let mut meter = route::root(&meter_bounds);
                 assert!(declared, "only a declared place should admit");
                 let evaluation = evaluate_refinement_row(
                     &package,
@@ -438,13 +461,25 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
     let graph = package.checked();
     let model = StateModel::new(
         package.model_inputs(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &checked.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model");
     let owner = model
-        .object_reference(&key(CLOCKS, "Call"), "c1")
+        .object_reference(
+            &key(CLOCKS, "Call"),
+            "c1",
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("actual owner");
     let map_clock = graph
         .timed_models()
@@ -478,11 +513,24 @@ fn numeric_selectors_do_not_authorize_a_map_template() {
         filament_canonical::Limits::new(4096),
     )
     .expect("well-formed v2 numeric forgery, not a legacy codec ID");
-    let forged =
-        clock_reference::encode_identity(&owner, &identity, filament_canonical::Limits::new(4096))
-            .expect("hostile v2 value in the actual owner's universe");
+    let forged = clock_reference::encode_identity(
+        &owner,
+        &identity,
+        filament_canonical::Limits::new(4096),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("hostile v2 value in the actual owner's universe");
     assert!(
-        !declared.contains(&forged, &owner, graph.scope().types()),
+        !declared
+            .contains(
+                &forged,
+                &owner,
+                graph.scope().types(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            )
+            .expect("the route bounds admit the membership check"),
         "a map template never authenticates a numeric place ID"
     );
 }

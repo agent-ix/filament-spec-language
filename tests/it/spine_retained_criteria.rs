@@ -14,6 +14,7 @@ use fsl_replay::spine::{
     check, parse, refusal_or_fault, select, CheckedUnit, CompileRefusal, DependencyInput,
     ParseRequest, SpineLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -24,9 +25,14 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let text = format!("{HEADER}{body}\n");
     let source = SourceIdentity::new("agent-ix", "test:spine-retained");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
-    let packages = fsl_model_intake::package_input([crate::support::spine_model::DOCUMENT])
-        .expect("the model fixture enters intake");
+    let packages = fsl_model_intake::package_input(
+        [crate::support::spine_model::DOCUMENT],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model fixture enters intake");
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|f| panic!("fault: {f:?}"));
     let parsed = parse(
         &ParseRequest {
@@ -39,9 +45,15 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
     )
     .map_err(fault)?
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
-        .map_err(fault)?
-        .into_value();
+    let models = select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(fault)?
+    .into_value();
     Ok(check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -49,7 +61,8 @@ fn spine_check(body: &str) -> Result<CheckedUnit, Box<CompileRefusal>> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(fault)?
@@ -229,7 +242,12 @@ fn widget_with_edge(
             }},
         }));
     let bytes = serde_json::to_vec(&document).expect("serializes");
-    fsl_model_intake::package_input([bytes.as_slice()]).expect("the package enters")
+    fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the package enters")
 }
 
 /// `unit` over `packages` through parse, select and check.
@@ -239,6 +257,7 @@ fn spine_check_over(
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:spine-edges");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|f| panic!("fault: {f:?}"));
     let parsed = parse(
@@ -252,9 +271,15 @@ fn spine_check_over(
     )
     .map_err(fault)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
-        .map_err(fault)?
-        .into_value();
+    let models = select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(fault)?
+    .into_value();
     Ok(check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -262,7 +287,8 @@ fn spine_check_over(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(fault)?
@@ -355,7 +381,12 @@ fn widget_with_touch() -> fsl_semantics::model::intake::ModelPackageInput {
         "frame": {"modifies": [], "creates": [], "deletes": []},
     }]);
     let bytes = serde_json::to_vec(&document).expect("serializes");
-    fsl_model_intake::package_input([bytes.as_slice()]).expect("the package enters")
+    fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the package enters")
 }
 
 /// FR-048-AC-2 and AC-3: a checked protocol retains each channel's roles,

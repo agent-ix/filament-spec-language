@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native clause-result projections that build clause-rank reports.
 
+fn write(report: &crate::spine::clause::ClauseRunReport) -> Vec<u8> {
+    fsl_replay_spine::spine::write_clause_run_result(report).unwrap_or_else(|error| match error {
+        fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+            std::panic::panic_any(stop)
+        }
+        other => panic!("the fixture clause report is writable: {other:?}"),
+    })
+}
+
 #[cfg(test)]
 mod family_incomplete_call_wire_tests {
+    use super::write;
     use fsl_replay_base::proof_result::SettlementBasis;
     use crate::spine::clause::{ClauseRunReport, ClauseDisposition, ClauseRunUsage};
     use fsl_replay_spine::spine::{
-        read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
+        read_native_run_result, NativeRunOutcome, NativeRunResult,
     };
     use fsl_replay_spine::spine::{
         CallIncomplete, CallOutcome, CallRefusal,
     };
-    use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use ix_trace_rs::trace;
@@ -143,7 +152,6 @@ mod family_incomplete_call_wire_tests {
         let before = refused(9, 10);
         let mut usage_only = refused(9, 10);
         usage_only.usage.trace_positions = 3;
-        usage_only.usage.evaluation_admissions = 7;
         assert!(
             fsl_replay_spine::spine::same_clause_run_disposition(&before, &usage_only, None)
                 .expect("valid public reports")
@@ -153,14 +161,10 @@ mod family_incomplete_call_wire_tests {
             !fsl_replay_spine::spine::same_clause_run_disposition(&before, &changed, None)
                 .expect("valid public refusal fields")
         );
-        let before_wire: serde_json::Value = serde_json::from_slice(
-            &write_clause_run_result(&before).expect("public before report"),
-        )
-        .expect("native JSON");
-        let after_wire: serde_json::Value = serde_json::from_slice(
-            &write_clause_run_result(&changed).expect("public after report"),
-        )
-        .expect("native JSON");
+        let before_wire: serde_json::Value =
+            serde_json::from_slice(&write(&before)).expect("native JSON");
+        let after_wire: serde_json::Value =
+            serde_json::from_slice(&write(&changed)).expect("native JSON");
         assert_eq!(
             before_wire["disposition"]["outcome"]["fields"]["bound"],
             "9"
@@ -200,10 +204,9 @@ mod family_incomplete_call_wire_tests {
             ),
         ];
         for (error, code, cause, fields) in cases {
-            let bytes = write_clause_run_result(&report(ClauseDisposition::TemporalRefusal(
+            let bytes = write(&report(ClauseDisposition::TemporalRefusal(
                 TemporalTraceRefusal::Encoding(error),
-            )))
-            .expect("a resource refusal writes");
+            )));
             let value: serde_json::Value = serde_json::from_slice(&bytes).expect("native JSON");
             assert_eq!(value["disposition"]["outcome"]["code"], code);
             assert_eq!(value["disposition"]["outcome"]["cause"], cause);
@@ -218,7 +221,7 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_meter_limit() {
+    fn call_wire_round_trip_keeps_semantic_cause_distinct_from_search_limit() {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -227,10 +230,9 @@ mod family_incomplete_call_wire_tests {
             value_path: None,
             source: None,
         };
-        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(
+        let bytes = write(&report(ClauseDisposition::Evaluate(
             CallOutcome::FamilyIncomplete(cause),
-        )))
-        .expect("the call writer emits the semantic-incomplete outcome");
+        )));
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes)
             .expect("the strict reader accepts the call writer's semantic-incomplete row")
         else {
@@ -250,28 +252,33 @@ mod family_incomplete_call_wire_tests {
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn family_incomplete_keeps_meter_incomplete_and_refusal_siblings_distinct() {
+    fn family_incomplete_keeps_search_limit_and_refusal_siblings_distinct() {
         let incomplete = CallOutcome::Incomplete(CallIncomplete {
-            record: Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 1,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: ChargePoint::FunctionCall,
+            stop: fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::SearchLimit,
+                setting: Some("monitor.max_window_values"),
+                bound: Some(1),
+                needed: Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(2),
+                    unit: fsl_foundation::stop_record::StopUnit::Count,
+                }),
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
             },
             location: None,
         });
-        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(incomplete)))
-            .expect("the meter-incomplete writer remains available");
+        let bytes = write(&report(ClauseDisposition::Evaluate(incomplete)));
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };
         assert!(matches!(
             record.outcome(),
             Some(NativeRunOutcome::Incomplete {
-                limit: "work_units",
-                value: Some("1"),
-                setting: Some("accounting.work_units"),
+                limit: "monitor.max_window_values",
+                value: Some("2"),
+                setting: Some("monitor.max_window_values"),
             })
         ));
 
@@ -279,8 +286,7 @@ mod family_incomplete_call_wire_tests {
             code: CatalogCode::new("wrong_snapshot", "wrong-anchor"),
             location: None,
         });
-        let bytes = write_clause_run_result(&report(ClauseDisposition::Evaluate(refused)))
-            .expect("the refusal writer remains available");
+        let bytes = write(&report(ClauseDisposition::Evaluate(refused)));
         let NativeRunResult::Clause(record) = read_native_run_result(&bytes).unwrap() else {
             panic!("a clause result")
         };
@@ -297,6 +303,7 @@ mod family_incomplete_call_wire_tests {
 }
 
 mod execution_refusal_tests {
+    use super::write;
     use crate::call_location_fixture::location;
     use fsl_replay_spine::spine::RunRefusal;
     use filament_eval::{
@@ -328,7 +335,7 @@ mod execution_refusal_tests {
             disposition: crate::spine::clause::ClauseDisposition::ArgumentRefusal(Box::new(refusal)),
         };
         let fields = |refusal: RunRefusal| -> serde_json::Value {
-            let bytes = fsl_replay_spine::spine::write_clause_run_result(&report(refusal)).expect("writes");
+            let bytes = write(&report(refusal));
             let document: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
             document["disposition"]["refusal"].clone()
         };

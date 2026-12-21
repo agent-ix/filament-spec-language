@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures of the zone_replay tests that other binaries use. A binary that does not hold those tests loads this file as `crate::zone_replay`.
 
+use crate::route::TestRoot;
 use crate::timed_world::World;
 use crate::zone_support::exact;
 use filament_exact::Rational;
 use fsl_eval::simulation::model::TimedState;
+use fsl_eval::simulation::model::TimedSubjectRefusal;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::CounterexampleKind;
@@ -14,6 +16,7 @@ use fsl_replay::ModelTraceObservation;
 use fsl_replay::ReplayRefusal;
 use fsl_replay::StrongFairnessHint;
 use fsl_replay::TemporalCounterexample;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 
 /// The fixture's native item and original source bytes, without a replay decision.
 pub(crate) fn settlement_request<'a>(
@@ -21,12 +24,11 @@ pub(crate) fn settlement_request<'a>(
     item: fsl_replay::CertifiedItem<'a>,
     limits: fsl_replay::CertificateCheckLimits,
     exploration: ExplorationLimits,
-    cancel: &'a filament_exact::Cancel,
 ) -> fsl_replay::settle::zone_check::ZoneSettlementRequest<'a> {
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     let simulation = world.request();
-    let subject =
-        fsl_replay::checked_subject(&simulation, Vec::new()).expect("the original zone subject");
+    let subject = fsl_replay::checked_subject(&simulation, Vec::new())
+        .expect("the original zone subject");
     let clause = &world.package.checked().temporal_clauses()[0];
     let derived = matches!(
         &item,
@@ -69,12 +71,16 @@ pub(crate) fn settlement_request<'a>(
                 Default::default()
             } else {
                 fsl_replay::ReplayTargetMembers::state_clause(
-                    fsl_foundation::QualifiedName::unqualified(clause.clause().name())
+                    fsl_foundation::QualifiedName::unqualified(
+                        clause.clause().name(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                         .expect("the checked clause has a simple name"),
                 )
             },
             profile_selections: Some(Vec::new()),
-            run_limits: Some(simulation.limits.meter),
+            run_limits: None,
             declared_domains: Some(Vec::new()),
             backend: Some("fsl-en-6".to_owned()),
             trace_position: Some(None),
@@ -92,7 +98,11 @@ pub(crate) fn settlement_request<'a>(
             Default::default()
         } else {
             fsl_replay::RequestTargetWire::state_clause(
-                fsl_foundation::QualifiedName::unqualified(clause.clause().name())
+                fsl_foundation::QualifiedName::unqualified(
+                    clause.clause().name(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
                     .expect("the checked clause has a simple name"),
             )
         },
@@ -121,7 +131,6 @@ pub(crate) fn settlement_request<'a>(
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         exploration,
         replay: Ok(replay),
-        cancel,
     }
 }
 
@@ -152,6 +161,8 @@ pub(crate) fn replay_with_hints(
     } else {
         (node.identity().clone(), fsl_replay::node_occurrence(node))
     };
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let replayed = fsl_replay::replay_timed_counterexample(
         &subject,
         &fsl_replay::TimedReplay {
@@ -160,8 +171,8 @@ pub(crate) fn replay_with_hints(
             max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             digital: false,
         },
-        &crate::model_settle_support::envelope_at(payload.clone(), key, occurrence),
-        &filament_exact::Cancel::new(),
+        &crate::model_settle_support::envelope_at(payload.fixture_copy(), key, occurrence),
+        &mut exec,
     )?;
     let (observation, hints, _) = replayed.into_observations();
     Ok((observation, hints))
@@ -185,32 +196,79 @@ pub(crate) fn reproduced(settlement: &ModelTraceObservation) -> bool {
 /// The steps `moves` take from `world`'s initial state, each after its
 /// delay, by the first step of the named operation enabled then.
 pub(crate) fn walk(world: &World, moves: &[(&str, Rational)]) -> Vec<ModelStep> {
+    walk_result(world, moves).unwrap_or_else(panic_walk_failure)
+}
+
+/// [`walk`] retaining its typed expansion, timed, or key failure.
+pub(crate) fn walk_result(
+    world: &World,
+    moves: &[(&str, Rational)],
+) -> Result<Vec<ModelStep>, WalkFailure> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let timed = TimedSystem::new(&system, "M", &ctx).map_err(WalkFailure::Subject)?;
     let mut state: TimedState = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
+        .initial(&ctx)
+        .map_err(WalkFailure::Initial)?
         .remove(0);
     let mut steps = Vec::new();
     for (operation, delay) in moves {
         state = timed
-            .delay(&state, delay)
-            .expect("decided")
+            .delay(&state, delay, &mut ctx)
+            .map_err(WalkFailure::Delay)?
             .expect("an admissible delay");
         let (step, next) = timed
-            .steps(&state)
-            .expect("decided")
+            .steps(&state, &mut ctx)
+            .map_err(WalkFailure::Steps)?
             .into_iter()
             .find(|(step, _)| step.operation().contains(&format!("Call/{operation}\"")))
             .unwrap_or_else(|| panic!("`{operation}` is enabled"));
         steps.push(ModelStep {
             transition: step.transition().clone(),
-            post_state: timed.state_key(&next).expect("a key"),
-            delay: Some(delay.clone()),
+            post_state: timed
+                .state_key(&next, &ctx)
+                .map_err(WalkFailure::Key)?,
+            delay: Some(delay.fixture_copy()),
         });
         state = next;
     }
-    steps
+    Ok(steps)
+}
+
+#[derive(Debug)]
+pub(crate) enum WalkFailure {
+    Subject(TimedSubjectRefusal),
+    Initial(fsl_eval::simulation::ExpansionStop),
+    Delay(fsl_eval::simulation::model::TimedStop),
+    Steps(fsl_eval::simulation::model::TimedStop),
+    Key(fsl_eval::simulation::model::ModelKeyError),
+}
+
+fn panic_walk_failure(failure: WalkFailure) -> Vec<ModelStep> {
+    match failure {
+        WalkFailure::Subject(TimedSubjectRefusal::Construction(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        WalkFailure::Subject(TimedSubjectRefusal::Cancelled(cause)) => {
+            std::panic::panic_any(filament_exact::Stop::Cancelled { cause })
+        }
+        WalkFailure::Subject(refusal) => panic!("timed walk subject failed: {refusal:?}"),
+        WalkFailure::Initial(stop) => std::panic::panic_any(stop),
+        WalkFailure::Delay(stop) | WalkFailure::Steps(stop) => match stop {
+            fsl_eval::simulation::model::TimedStop::PredicateStopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            fsl_eval::simulation::model::TimedStop::Expansion(expansion) => {
+                std::panic::panic_any(expansion)
+            }
+            stop => panic!("timed walk fixture was undecided: {stop:?}"),
+        },
+        WalkFailure::Key(fsl_eval::simulation::model::ModelKeyError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        WalkFailure::Key(error) => panic!("timed walk fixture key failed: {error:?}"),
+    }
 }
 
 /// A counterexample of `kind` with `prefix`, over `world`'s instance `c`.
@@ -223,7 +281,7 @@ pub(crate) fn payload(
     let system = world.system();
     let node = &world.package.checked().temporal_clauses()[0];
     let instance = system
-        .instances(&node.clause().over().1)
+        .instances(&node.clause().over().1, fixture_bounds(), fixture_storage())
         .expect("instances")
         .remove(0);
     TemporalCounterexample {

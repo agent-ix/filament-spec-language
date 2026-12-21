@@ -386,22 +386,13 @@ fn a_timestamped_trace_runs_from_a_request_file_and_returns_the_ledger() {
         };
         let stamped: Vec<(u64, i64)> = [0_u64, 2, 5].into_iter().zip(levels).collect();
         typed.selection = typed_timestamped(&stamped, &missing);
-        let selection = typed.selection.clone();
-        let work_units = typed.accounting.work_units;
-        let report = fsl_replay::spine::run_clause(*typed.into_request()).expect("a report");
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units,
-                output_bytes: fsl_replay::spine::PackageEmissionLimits::default().output_bytes,
-            },
-        );
-        let typed_bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
-            &report,
-            Some(&selection),
-            None,
-            &mut output_owner,
-        )
-        .expect("the report writes under its funded owner");
+        let request = *typed.into_request();
+        let cancel = request.cancel.clone();
+        let (report, selection) =
+            fsl_replay_clause::spine::clause::run_clause_retaining_selection(request, &cancel)
+                .expect("a report with its original selection");
+        let typed_bytes = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
+            .expect("the report writes");
         let typed_document: Value = serde_json::from_slice(&typed_bytes).unwrap();
         assert_eq!(typed_document, document, "run {index}");
         assert_eq!(
@@ -1856,8 +1847,7 @@ fn a_deadline_cancellation_keeps_settled_clauses() {
     assert_eq!(open.exit_code, 22);
 }
 
-/// FR-853-AC-3 (TC-2413): a handle already cancelled reads no record and
-/// hands the sink no event; every clause is cancelled at step 0.
+/// FR-853-AC-3 (TC-2413): an already cancelled handle stops before opening.
 #[test]
 #[trace("TC-2413", "FR-853-AC-3")]
 fn an_already_cancelled_stream_reads_no_record() {
@@ -1869,30 +1859,25 @@ fn an_already_cancelled_stream_reads_no_record() {
         None,
         &cancel,
     );
-    let summary = summary.expect("a cancelled stream returns its summary");
-    let value = summary.as_value();
+    let error = summary.expect_err("a cancelled request cannot open a stream");
+    let value = error.value().unwrap();
     assert_eq!(pulled, 0, "{value}");
     assert!(seen.is_empty(), "{seen:?}");
-    assert_eq!(value["records"], 0, "{value}");
-    assert_eq!(
-        value["clauses"][0]["settlement"],
-        json!({"step": "0", "trigger": "cancelled", "cause": "requested"}),
-        "{value}"
-    );
-    assert_eq!(value["cancelled"], "requested", "{value}");
-    assert_eq!(summary.exit_code, 22);
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("requested"), "{value}");
+    assert_eq!(error.category().exit_code(), 22);
 
-    // FR-644-AC-4's refusal still wins over the tripped handle.
+    // Intake does not look up a selected clause after cancellation.
     let (seen, refused, pulled) = monitor_records(
         json!([{"name": "Absent"}]),
         observations(&[0, 1]),
         None,
         &cancel,
     );
-    let error = refused.expect_err("an unknown clause refuses");
-    assert_eq!(error.category().exit_code(), 20);
+    let error = refused.expect_err("the cancelled open stops first");
+    assert_eq!(error.category().exit_code(), 22);
     let envelope = error.value().expect("a refusal envelope");
-    assert!(envelope.to_string().contains("Absent"), "{envelope}");
+    assert_eq!(envelope["code"], "cancelled", "{envelope}");
     assert_eq!((seen.len(), pulled), (0, 0));
 }
 
@@ -2109,8 +2094,23 @@ fn a_record_sample_ledger_file_carries_each_covered_fingerprint() {
 /// and the events handed to the sink before its first call, and answers
 /// every item `verdict`.
 #[derive(Debug)]
+enum FixtureVerdict {
+    Proved,
+    Unknown,
+}
+
+impl FixtureVerdict {
+    fn answer(&self) -> fsl_analyze::provider::ProviderVerdict {
+        match self {
+            Self::Proved => fsl_analyze::provider::ProviderVerdict::Proved,
+            Self::Unknown => fsl_analyze::provider::ProviderVerdict::Unknown,
+        }
+    }
+}
+
+#[derive(Debug)]
 struct CountingProvider {
-    verdict: fsl_analyze::provider::ProviderVerdict,
+    verdict: FixtureVerdict,
     /// How long each `settle` call takes before it answers.
     delay: std::time::Duration,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2124,7 +2124,7 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
         _cancel: &filament_exact::Cancel,
-        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
         fsl_foundation::budget::OutputAdmissionFailure,
@@ -2137,33 +2137,26 @@ impl fsl_analyze::provider::ExternalProvider for CountingProvider {
         self.items
             .fetch_add(request.items().len(), Ordering::SeqCst);
         std::thread::sleep(self.delay);
-        provider_answers(request, &self.verdict, output_admission)
+        provider_answers(request, &self.verdict)
     }
 }
 
 fn provider_answers(
     request: &fsl_analyze::provider::ProviderRequest<'_>,
-    verdict: &fsl_analyze::provider::ProviderVerdict,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    verdict: &FixtureVerdict,
 ) -> Result<
     Vec<fsl_analyze::provider::ProviderAnswer>,
     fsl_foundation::budget::OutputAdmissionFailure,
 > {
-    request
+    let answers = request
         .items()
         .iter()
         .map(|item| {
-            output_admission.admit_output_materialization(std::mem::size_of::<
-                fsl_analyze::provider::ProviderAnswer,
-            >())?;
-            Ok(fsl_analyze::provider::ProviderAnswer::new(
-                item.index(),
-                item.kind(),
-                verdict.clone(),
-            )
-            .expect("a routed fixture index is an FR-331-safe count"))
+            fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict.answer())
+                .expect("a routed fixture index is an FR-331-safe count")
         })
-        .collect()
+        .collect();
+    Ok(answers)
 }
 
 /// The recording provider FR-644-AC-8 names.
@@ -2201,17 +2194,14 @@ impl Recorded {
 
     /// The recording provider, advertising `value-validity` `unbounded`
     /// over integers and answering every item `verdict`.
-    fn provider(
-        &self,
-        verdict: fsl_analyze::provider::ProviderVerdict,
-    ) -> fsl_analyze::analyze::Engine {
+    fn provider(&self, verdict: FixtureVerdict) -> fsl_analyze::analyze::Engine {
         self.slow_provider(verdict, std::time::Duration::ZERO)
     }
 
     /// [`Self::provider`] taking `delay` to answer each request.
     fn slow_provider(
         &self,
-        verdict: fsl_analyze::provider::ProviderVerdict,
+        verdict: FixtureVerdict,
         delay: std::time::Duration,
     ) -> fsl_analyze::analyze::Engine {
         let descriptor = fsl_route::descriptor_from_manifest(
@@ -2252,7 +2242,7 @@ impl Recorded {
     /// handle, so a test can expire the item's deadline without elapsed time.
     fn blocking_provider(
         &self,
-        verdict: fsl_analyze::provider::ProviderVerdict,
+        verdict: FixtureVerdict,
         entered: std::sync::mpsc::SyncSender<filament_exact::Cancel>,
         released: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     ) -> fsl_analyze::analyze::Engine {
@@ -2294,7 +2284,7 @@ impl Recorded {
 
 #[derive(Debug)]
 struct BlockingProvider {
-    verdict: fsl_analyze::provider::ProviderVerdict,
+    verdict: FixtureVerdict,
     entered: std::sync::mpsc::SyncSender<filament_exact::Cancel>,
     released: std::sync::Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
@@ -2330,7 +2320,7 @@ impl fsl_analyze::provider::ExternalProvider for BlockingProvider {
                 .wait(released)
                 .expect("the provider release lock is not poisoned");
         }
-        provider_answers(request, &self.verdict, output_admission)
+        provider_answers(request, &self.verdict)
     }
 }
 
@@ -2427,7 +2417,7 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
     let compile = json!({"format": "native-compile/1", "request": {
         "models": [], "program": program(), "clocks": trace_clocks(),
         "handoff": {"directory": "handoff", "package_name": "test:run-wire",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -2459,15 +2449,13 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
 #[test]
 #[trace("TC-2984", "FR-644-AC-8")]
 fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let items = json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}]);
     let recorded = Recorded::new();
     let (summary, _) = monitor_with_items(
         clauses,
         Some(items.clone()),
-        vec![recorded.provider(ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2475,7 +2463,7 @@ fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
     let value = summary.as_value();
     let analyzed = Recorded::new();
     let document =
-        equivalent_package_analyze(items, vec![analyzed.provider(ProviderVerdict::Proved)]);
+        equivalent_package_analyze(items, vec![analyzed.provider(FixtureVerdict::Proved)]);
     assert_eq!(
         analyzed.calls(),
         1,
@@ -2492,15 +2480,13 @@ fn command_monitor_items_equal_the_package_route_of_its_clocked_compile() {
 #[test]
 #[trace("TC-3240", "FR-1052-AC-14")]
 fn require_certified_withholds_a_monitor_s_trusted_items() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let recorded = Recorded::new();
     let (summary, _) = monitor_with_members(
         clauses.clone(),
         json!({"items": [{"claim": "Even", "kind": "value-validity", "backend": RECORDING}],
             "require_certified": true}),
-        vec![recorded.provider(ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2553,15 +2539,13 @@ fn clause_summary(summary: &Value) -> Value {
 #[trace("TC-2984", "FR-644-AC-8")]
 #[trace("TC-2984", "FR-635-AC-5")]
 fn command_monitor_settles_its_items_through_the_started_providers() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let items = json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}]);
     let recorded = Recorded::new();
     let (summary, seen) = monitor_with_items(
         clauses.clone(),
         Some(items.clone()),
-        vec![recorded.provider(ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2622,7 +2606,7 @@ fn command_monitor_without_items_calls_no_provider() {
     let (with, events_with) = monitor_with_items(
         clauses.clone(),
         None,
-        vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
@@ -2661,8 +2645,6 @@ fn command_monitor_without_items_calls_no_provider() {
 #[test]
 #[trace("TC-2984", "FR-644-AC-10")]
 fn command_monitor_settles_unknown_backends_and_unknown_answers() {
-    use fsl_analyze::provider::ProviderVerdict;
-
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
     let plain = Recorded::new();
     let (_, ac1_events) = monitor_with_items(
@@ -2677,7 +2659,7 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
     let (summary, seen) = monitor_with_items(
         clauses.clone(),
         Some(json!([{"claim": "Even", "kind": "value-validity", "backend": "fsl.absent"}])),
-        vec![absent.provider(ProviderVerdict::Proved)],
+        vec![absent.provider(FixtureVerdict::Proved)],
         &absent,
         &filament_exact::Cancel::new(),
     );
@@ -2695,7 +2677,7 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
     let (summary, _) = monitor_with_items(
         clauses,
         Some(items.clone()),
-        vec![unknown.provider(ProviderVerdict::Unknown)],
+        vec![unknown.provider(FixtureVerdict::Unknown)],
         &unknown,
         &filament_exact::Cancel::new(),
     );
@@ -2712,7 +2694,7 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
     let (summary, _) = monitor_with_items(
         json!([{"name": "Reaches"}]),
         Some(items.clone()),
-        vec![successful.provider(ProviderVerdict::Unknown)],
+        vec![successful.provider(FixtureVerdict::Unknown)],
         &successful,
         &filament_exact::Cancel::new(),
     );
@@ -2730,8 +2712,8 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
         json!([{"name": "Never"}]),
         Some(items),
         vec![
-            repeated.provider(ProviderVerdict::Proved),
-            repeated.provider(ProviderVerdict::Proved),
+            repeated.provider(FixtureVerdict::Proved),
+            repeated.provider(FixtureVerdict::Proved),
         ],
         &repeated,
         &filament_exact::Cancel::new(),
@@ -2746,101 +2728,67 @@ fn command_monitor_settles_unknown_backends_and_unknown_answers() {
 }
 
 /// FR-644-AC-11 (TC-2984), library half: `cancel` fired before `monitor` is
-/// called settles the item `incomplete` `cancelled{requested}` and sends no
-/// provider request.
+/// called stops opening with the direct cause and sends no provider request.
 #[test]
 #[trace("TC-2984", "FR-644-AC-11")]
-fn a_cancelled_monitor_settles_its_items_incomplete() {
+fn a_cancelled_monitor_stops_before_provider_items() {
     let cancel = filament_exact::Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
     let recorded = Recorded::new();
-    let (summary, _) = monitor_with_items(
+    let (summary, events) = monitor_with_items(
         json!([{"name": "Reaches"}, {"name": "Never"}]),
         Some(json!([{"claim": "Even", "kind": "value-validity", "backend": RECORDING}])),
-        vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
+        vec![
+            recorded.provider(FixtureVerdict::Proved),
+            recorded.provider(FixtureVerdict::Proved),
+        ],
         &recorded,
         &cancel,
     );
     assert_eq!(recorded.calls(), 0);
     assert_eq!(recorded.items(), 0, "no item reaches a provider");
-    let summary = summary.expect("a cancelled stream returns its summary");
-    let value = summary.as_value();
-    assert!(
-        !value["items"].as_array().expect("items").is_empty(),
-        "{value}"
-    );
-    assert_eq!(summary.exit_code, 22, "{value}");
-    for item in value["items"].as_array().expect("items") {
-        assert_eq!(item["category"], "incomplete", "{item}");
-        assert!(item.to_string().contains("requested"), "{item}");
-    }
+    let error = summary.expect_err("cancellation precedes even a repeated provider registration");
+    assert_eq!(error.category().exit_code(), 22);
+    let value = error.value().unwrap();
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("requested"));
+    assert!(events.is_empty());
 }
 
-/// FR-644 "Provider-routed items" (TC-2984): the items' `deadline_ms` stops
-/// the items alone. With `deadline_ms` 0 every item settles `incomplete`,
-/// cancelled by its deadline, no provider request is sent, and the events and
-/// clause entries equal the stream's without `items`.
+/// FR-644-AC-37: deadline zero stops the open window even with routed items.
 #[test]
-#[trace("TC-2984", "FR-644-AC-8")]
-fn an_expired_items_deadline_leaves_the_stream_unchanged() {
+#[trace("FR-644-AC-37")]
+fn an_expired_open_deadline_sends_no_provider_request_or_event() {
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
-    let plain = Recorded::new();
-    let (without, events_without) = monitor_with_items(
-        clauses.clone(),
-        None,
-        Vec::new(),
-        &plain,
-        &filament_exact::Cancel::new(),
-    );
-    let without = without.expect("the stream runs without items");
-
     let recorded = Recorded::new();
     let (summary, seen) = monitor_with_members(
         clauses,
         json!({"items": [{"claim": "Even", "kind": "value-validity", "backend": RECORDING}],
             "deadline_ms": 0}),
-        vec![recorded.provider(fsl_analyze::provider::ProviderVerdict::Proved)],
+        vec![recorded.provider(FixtureVerdict::Proved)],
         &recorded,
         &filament_exact::Cancel::new(),
     );
-    let summary = summary.expect("an expired items deadline still streams");
-    let value = summary.as_value();
+    let error = summary.expect_err("deadline expiry stops the whole open window");
+    let value = error.value().unwrap();
     assert_eq!(recorded.calls(), 0, "{value}");
-    assert_eq!(seen, events_without);
-    assert_eq!(clause_summary(value), *without.as_value());
-    let items = value["items"].as_array().expect("items");
-    assert!(!items.is_empty(), "{value}");
-    for item in items {
-        assert_eq!(item["category"], "incomplete", "{item}");
-        assert!(item.to_string().contains("deadline"), "{item}");
-    }
-    // FR-285-AC-2: an incomplete item (22) outranks the violation (10).
-    assert_eq!(summary.exit_code, 22);
+    assert!(seen.is_empty());
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("deadline"), "{value}");
+    assert_eq!(error.category().exit_code(), 22);
 }
 
-/// FR-644 "Provider-routed items" (TC-2984): a short items deadline that
-/// runs out while the provider is answering stops the items alone; the
-/// stream still gives the events and clause entries of the stream without
-/// `items`.
+/// FR-644-AC-37: a deadline while a provider is answering stops opening.
 #[test]
-#[trace("TC-2984", "FR-644-AC-8")]
-fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
+#[trace("FR-644-AC-37")]
+fn a_deadline_expiring_mid_settlement_stops_opening() {
     let clauses = json!([{"name": "Reaches"}, {"name": "Never"}]);
-    let plain = Recorded::new();
-    let (without, events_without) = monitor_with_items(
-        clauses.clone(),
-        None,
-        Vec::new(),
-        &plain,
-        &filament_exact::Cancel::new(),
-    );
-    let without = without.expect("the stream runs without items");
 
     let recorded = Recorded::new();
     let (entered, in_flight) = std::sync::mpsc::sync_channel(1);
     let released = std::sync::Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
     let provider = recorded.blocking_provider(
-        fsl_analyze::provider::ProviderVerdict::Proved,
+        FixtureVerdict::Proved,
         entered,
         std::sync::Arc::clone(&released),
     );
@@ -2857,7 +2805,7 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
             &run_recorded,
             &run_cancel,
         );
-        let result = result.map_err(|error| error.to_string());
+        let result = result.map_err(|error| (error.category().exit_code(), error.value().unwrap()));
         let _ = finished.send(());
         (result, seen)
     });
@@ -2897,16 +2845,12 @@ fn an_items_deadline_expiring_mid_settlement_leaves_the_stream_unchanged() {
         }
     }
     let (summary, seen) = run.join().expect("the monitor thread completes");
-    let summary = summary.expect("an items deadline expiring mid-settlement still streams");
-    let value = summary.as_value();
+    let (exit, value) = summary.expect_err("deadline expiry during settlement stops opening");
     assert_eq!(recorded.calls(), 1, "the provider request was in flight");
-    assert_eq!(seen, events_without);
-    assert_eq!(clause_summary(value), *without.as_value());
-    let items = value["items"].as_array().expect("settled items");
-    assert_eq!(items.len(), 1, "{value}");
-    assert_eq!(items[0]["category"], "incomplete", "{}", items[0]);
-    assert!(items[0].to_string().contains("deadline"), "{}", items[0]);
-    assert_eq!(summary.exit_code, 22, "{value}");
+    assert!(seen.is_empty());
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("deadline"), "{value}");
+    assert_eq!(exit, 22);
 }
 
 fn release_blocked_provider(
@@ -2926,7 +2870,7 @@ fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
     use fsl_command::command::{
         monitor, CommandLimits, MonitorPreparationLimits, MonitorProviders, RunLimits,
     };
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let directory = tempfile::tempdir().unwrap();
     let mut request = monitor_request(json!([{"name": "Reaches"}]), json!({"kind": "finite"}));
@@ -2939,7 +2883,7 @@ fn a_monitor_routed_item_and_the_caller_may_not_both_state_a_limit() {
         storage: 268_435_456,
     });
     caller
-        .set(SettingName::Stage(Setting::ExactProbMaxStates), 2)
+        .set(Setting::ExactProbMaxStates, 2)
         .expect("monitor accepts it beside routed items");
     let mut events = 0;
     let refused = monitor(

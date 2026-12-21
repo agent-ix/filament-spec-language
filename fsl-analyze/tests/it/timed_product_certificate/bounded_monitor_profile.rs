@@ -7,6 +7,13 @@ use fsl_analyze::exact_probabilistic::{
     ProbBuild,
 };
 
+pub(super) fn fixture_item<'a>(
+    root: &'a crate::route::TestRoot,
+    limits: &ExactProbLimits,
+) -> ItemExec<'a> {
+    ItemExec::new(root.exec(), limits.max_state_edge_visits)
+}
+
 /// FR-204-AC-14: a false initial observation refutes bounded Always with an
 /// empty, unit-mass witness whose initial key is the product's initial key.
 #[trace("FR-204-AC-14")]
@@ -23,8 +30,12 @@ fn an_initial_always_violation_has_an_empty_replayed_witness() {
         .as_ref()
         .expect("the checker reproduces the refutation");
     let evidence = reproduced.evidence();
+    let root = crate::route::TestRoot::new();
+    let limits = ExactProbLimits::default();
+    let item = fixture_item(&root, &limits);
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request(&world, "InitialFalse"),
+        &item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -203,8 +214,12 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     ));
     let mut request = request(&world, "ZeroCycle");
     request.limits.model.limits.max_states = 128;
+    let limits = request.limits;
+    let root = crate::route::TestRoot::new();
+    let item = fixture_item(&root, &limits);
     let product = match fsl_analyze::exact_probabilistic::build_product(
         request,
+        &item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -232,11 +247,11 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     let zero = ratio(0, 1);
     let one = ratio(1, 1);
     assert!(
-        product.edges.iter().any(|edge| edge.elapsed == zero),
+        product.edges.iter().any(|edge| *edge.elapsed == zero),
         "the mixed delay law has a literal zero-ms edge"
     );
     assert!(
-        product.edges.iter().any(|edge| edge.elapsed == one),
+        product.edges.iter().any(|edge| *edge.elapsed == one),
         "the mixed delay law has a literal one-ms edge"
     );
     let repeated_keys = product
@@ -265,7 +280,7 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
                     product
                         .outgoing(state)
                         .iter()
-                        .filter(|edge| edge.elapsed == zero)
+                        .filter(|edge| *edge.elapsed == zero)
                         .map(|edge| edge.to),
                 );
             }
@@ -273,7 +288,7 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
         };
     assert!(
         product.edges.iter().any(|edge| {
-            edge.elapsed == zero
+            *edge.elapsed == zero
                 && pending_at_zero(&product.states[edge.from.index()])
                 && pending_at_zero(&product.states[edge.to.index()])
                 && reaches_zero_time(edge.to, edge.from)
@@ -296,15 +311,15 @@ fn timed_eventually_zero_delay_cycle_has_a_finite_repeated_key() {
     let exact = fsl_analyze::exact_probabilistic::decide_bounded_event(
         &product,
         &filament_checked::model::probabilistic::Bound::AtMost(ratio(1, 2)),
-        &ExactProbLimits::default(),
-        &Cancel::new(),
+        &limits,
+        &item,
     )
     .expect("the mixed-delay finite product has an exact bounded value");
     let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = exact else {
         panic!("exact zero-cycle value: {exact:?}");
     };
     assert_eq!(
-        values[product.initial[0].2.index()],
+        *values[product.initial[0].2.index()],
         ratio(0, 1),
         "the false target gives literal bounded Eventually probability zero"
     );
@@ -844,8 +859,10 @@ fn settle_chain(count: usize) -> AnalyzeRecord {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1026,8 +1043,12 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
     let claims = claim_under("Low", "under every scheduler", ">= 0.99", formula);
     for guard in [" and self.x > 2 ms", " and self.x >= 3 ms"] {
         let world = one_step(guard, "", &claims);
+        let limits = ExactProbLimits::default();
+        let root = crate::route::TestRoot::new();
+        let item = fixture_item(&root, &limits);
         let built = build_product(
             request(&world, "Low"),
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         );
@@ -1037,13 +1058,17 @@ fn the_public_builder_gives_a_nested_window_its_pointwise_value() {
         let decided = decide_bounded_event(
             &product,
             &filament_checked::model::probabilistic::Bound::AtLeast(ratio(99, 100)),
-            &ExactProbLimits::default(),
-            &Cancel::new(),
+            &limits,
+            &item,
         );
         let Ok(FhResult::Exact { values, .. }) = decided else {
             panic!("{guard}: {decided:?}");
         };
-        assert_eq!(values[product.initial[0].2.index()], ratio(0, 1), "{guard}");
+        assert_eq!(
+            *values[product.initial[0].2.index()],
+            ratio(0, 1),
+            "{guard}"
+        );
     }
 }
 
@@ -1620,8 +1645,12 @@ fn a_given_workload_nested_window_reads_its_closed_end_and_real_limits() {
         assert_eq!(forged["objective"]["timed"]["route"], json!("region"));
         assert!(accepted(&world, proved, &forged));
 
+        let limits = ExactProbLimits::default();
+        let root = crate::route::TestRoot::new();
+        let item = fixture_item(&root, &limits);
         let product = match build_product(
             request(&world, proved),
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {

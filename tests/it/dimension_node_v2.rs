@@ -7,6 +7,7 @@ use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{compile_admitted, DependencyInput, ReplayLimits, SourceIdentity, StageLimits};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::value::nominal_payload::NominalPayload;
 use ix_trace_rs::trace;
 
@@ -28,18 +29,22 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     let limits: StageLimits = [(Setting::S1InputBytes, 1 << 20)].into_iter().collect();
-    let admitted = compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: SOURCE.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        limits,
-        ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    let admitted = compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: SOURCE.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            limits,
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect("the unit admits");
 
     let context = admitted.context();
@@ -56,6 +61,7 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     let source = SourceIdentity::new("a", "u");
     let spine_limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &source,
@@ -67,9 +73,15 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), spine_limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        spine_limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -77,7 +89,8 @@ fn an_empty_derived_dimension_stays_derived_through_lowering_and_replay() {
             &models,
             &DependencyInput::default(),
             spine_limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("checks")

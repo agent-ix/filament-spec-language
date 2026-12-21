@@ -6,7 +6,10 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{CollectionKind, EnumMember, FieldValue, NodeKey, Value, VariantId};
+use filament_exact::{
+    Bounds, CollectionKind, EnumMember, FieldValue, NodeKey, SemanticStop, Stop, StorageBudget,
+    Value, VariantId,
+};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 
 use super::{
@@ -16,15 +19,49 @@ use super::{
 
 use crate::model::intake::ModelPackageInput;
 
-/// Writes kernel values as snapshot value forms, naming each variant value by
-/// the IR node identity of its variant type and its exact case name.
-pub struct ValueEncoder {
-    variants: BTreeMap<VariantId, (String, String)>,
-    records: BTreeMap<NodeKey, String>,
-    types: TypeEnvironment,
+/// Why [`ValueEncoder::walk`] wrote no form: the value holds a form the
+/// encoder does not write, or the kernel stopped a number's spelling.
+enum Unwritten {
+    Unsupported,
+    Stopped(Stop),
 }
 
-impl ValueEncoder {
+impl From<Stop> for Unwritten {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// A decimal's canonical coefficient and scale from its retained
+/// coefficient spelling: trailing zeros removed while the scale is
+/// positive, and zero as `(0, 0)`.
+fn normalized_decimal(coefficient: &str, scale: u32) -> (&str, u32) {
+    if coefficient == "0" {
+        return ("0", 0);
+    }
+    let mut coefficient = coefficient;
+    let mut scale = scale;
+    while scale > 0 {
+        match coefficient.strip_suffix('0') {
+            Some(shorter) => {
+                coefficient = shorter;
+                scale -= 1;
+            }
+            None => break,
+        }
+    }
+    (coefficient, scale)
+}
+
+/// Writes kernel values as snapshot value forms, naming each variant value by
+/// the IR node identity of its variant type and its exact case name.
+pub struct ValueEncoder<'t> {
+    variants: BTreeMap<VariantId, (String, String)>,
+    records: BTreeMap<NodeKey, String>,
+    types: &'t TypeEnvironment,
+}
+
+impl<'t> ValueEncoder<'t> {
     /// The encoder over the variant types of `model_selections`, re-derived
     /// from `packages` as admission re-derives them, so a value it writes names
     /// the type and case admission reads back to the same value.
@@ -35,11 +72,13 @@ impl ValueEncoder {
     /// [`super::admit_current_snapshot`].
     pub fn over<'a>(
         model_selections: impl Into<ModelSelections<'a>>,
-        types: &TypeEnvironment,
+        types: &'t TypeEnvironment,
         packages: &ModelPackageInput,
         limits: ModelNormalizationLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AdmissionFailure> {
-        let views = model_views(model_selections, packages, limits)?;
+        let views = model_views(model_selections, packages, limits, bounds, storage)?;
         let mut variants = BTreeMap::new();
         let mut records = BTreeMap::new();
         for view in &views {
@@ -48,16 +87,21 @@ impl ValueEncoder {
                     declared,
                 ) = record
                 {
-                    if let Ok(Some(key)) = crate::model::key::record_node_key(record) {
-                        records.insert(key, declared.key.node.clone());
+                    match crate::model::key::record_node_key(record, bounds, storage) {
+                        Ok(Some(key)) => {
+                            records.insert(key, declared.key.node.clone());
+                        }
+                        // A declaration without a valid structural key has no
+                        // record value to encode.
+                        Ok(None) | Err(Stop::Semantic(SemanticStop::NodeKey(_))) => {}
+                        Err(stop) => return Err(stop.into()),
                     }
                 }
             }
             let declared = crate::model::variant_declaration::variant_type_declarations(
-                &view.view,
-                "",
+                &view.view, "", bounds, storage,
             )
-                .map_err(|_| fault("variant-type-declaration"))?;
+            .map_err(|_| fault("variant-type-declaration"))?;
             for (key, declaration) in declared {
                 for case in declaration.cases() {
                     variants.insert(case.variant(), (key.node.clone(), case.name().to_owned()));
@@ -67,7 +111,7 @@ impl ValueEncoder {
         Ok(Self {
             variants,
             records,
-            types: types.clone(),
+            types,
         })
     }
 
@@ -89,9 +133,31 @@ impl ValueEncoder {
     /// set's or bag's elements by their encoded bytes.
     ///
     /// The walk keeps its own heap stack, so a value of any depth encodes in
-    /// constant native stack.
-    #[must_use]
-    pub fn encode(&self, value: &Value) -> Option<SnapshotValue> {
+    /// constant native stack. Numbers are spelled under the caller's bounds
+    /// and storage.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a number's spelling.
+    pub fn encode(
+        &self,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<SnapshotValue>, Stop> {
+        match self.walk(value, bounds, storage) {
+            Ok(written) => Ok(Some(written)),
+            Err(Unwritten::Unsupported) => Ok(None),
+            Err(Unwritten::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    fn walk(
+        &self,
+        value: &Value,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SnapshotValue, Unwritten> {
         enum Work<'v> {
             /// Write the value; the flag is whether it sits inside the
             /// element of a set or bag.
@@ -104,41 +170,50 @@ impl ValueEncoder {
         let mut work = vec![Work::Read(value, false)];
         let mut done: Vec<SnapshotValue> = Vec::new();
         while let Some(next) = work.pop() {
+            bounds.poll()?;
             match next {
                 Work::Present => {
-                    let inner = done.pop()?;
+                    let inner = done.pop().ok_or(Unwritten::Unsupported)?;
                     done.push(SnapshotValue::present(inner));
                 }
                 Work::Absent => done.push(SnapshotValue::absent()),
                 Work::Record(type_identity, names) => {
-                    let values = done.split_off(done.len().checked_sub(names.len())?);
+                    let values = done.split_off(
+                        done.len()
+                            .checked_sub(names.len())
+                            .ok_or(Unwritten::Unsupported)?,
+                    );
                     done.push(SnapshotValue::record(
                         type_identity,
                         names.into_iter().zip(values).collect(),
                     ));
                 }
                 Work::Collection(kind, len) => {
-                    let items = done.split_off(done.len().checked_sub(len)?);
+                    let items =
+                        done.split_off(done.len().checked_sub(len).ok_or(Unwritten::Unsupported)?);
                     done.push(SnapshotValue::collection(kind, items));
                 }
                 Work::Read(Value::Boolean(held), _) => done.push(SnapshotValue::boolean(*held)),
                 Work::Read(Value::Integer(held), _) => {
-                    done.push(SnapshotValue::integer(held.to_string()));
+                    done.push(SnapshotValue::integer(
+                        held.to_decimal_text(bounds, storage)?.as_str(),
+                    ));
                 }
                 Work::Read(Value::Decimal(held), canonical) => {
-                    let representation = if canonical {
-                        held.normalized()
+                    let representation = held.representation();
+                    let spelled = representation
+                        .coefficient()
+                        .to_decimal_text(bounds, storage)?;
+                    let (coefficient, scale) = if canonical {
+                        normalized_decimal(spelled.as_str(), representation.scale())
                     } else {
-                        held.representation()
+                        (spelled.as_str(), representation.scale())
                     };
                     done.push(SnapshotValue::native(
                         RawNativeKind::Known(NativeKind::Decimal),
                         vec![
-                            (
-                                "coefficient".to_owned(),
-                                Some(representation.coefficient().to_string()),
-                            ),
-                            ("scale".to_owned(), Some(representation.scale().to_string())),
+                            ("coefficient".to_owned(), Some(coefficient.to_owned())),
+                            ("scale".to_owned(), Some(scale.to_string())),
                         ],
                     ));
                 }
@@ -159,10 +234,23 @@ impl ValueEncoder {
                 Work::Read(Value::Rational(held), _) => done.push(SnapshotValue::native(
                     RawNativeKind::Known(NativeKind::Rational),
                     vec![
-                        ("numerator".to_owned(), Some(held.numerator().to_string())),
+                        (
+                            "numerator".to_owned(),
+                            Some(
+                                held.numerator()
+                                    .to_decimal_text(bounds, storage)?
+                                    .as_str()
+                                    .to_owned(),
+                            ),
+                        ),
                         (
                             "denominator".to_owned(),
-                            Some(held.denominator().to_string()),
+                            Some(
+                                held.denominator()
+                                    .to_decimal_text(bounds, storage)?
+                                    .as_str()
+                                    .to_owned(),
+                            ),
                         ),
                     ],
                 )),
@@ -177,11 +265,16 @@ impl ValueEncoder {
                         vec![("text".to_owned(), Some(written.to_owned()))],
                     ));
                 }
-                Work::Read(Value::Enum(member), _) => done.push(self.variant(member)?),
+                Work::Read(Value::Enum(member), _) => {
+                    done.push(self.variant(member).ok_or(Unwritten::Unsupported)?)
+                }
                 Work::Read(Value::Quantity(quantity), _) => done.push(SnapshotValue::quantity(
-                    super::document::unit_name(&self.types, quantity.unit().clone())?,
+                    super::document::unit_name(self.types, quantity.unit().clone())
+                        .ok_or(Unwritten::Unsupported)?,
                     quantity.magnitude(),
-                )),
+                    bounds,
+                    storage,
+                )?),
                 Work::Read(Value::Option(option), canonical) => match option.payload() {
                     None => done.push(SnapshotValue::absent()),
                     Some(payload) => {
@@ -204,13 +297,17 @@ impl ValueEncoder {
                     );
                 }
                 Work::Read(Value::Composite(composite), canonical) => {
-                    let type_identity = self.records.get(composite.declaration())?;
+                    let type_identity = self
+                        .records
+                        .get(composite.declaration())
+                        .ok_or(Unwritten::Unsupported)?;
                     let CompositeShape::Record(declared) = self
                         .types
-                        .composite(composite.declaration().clone())?
+                        .composite(composite.declaration(), bounds, storage)?
+                        .ok_or(Unwritten::Unsupported)?
                         .shape()
                     else {
-                        return None;
+                        return Err(Unwritten::Unsupported);
                     };
                     let names: Vec<String> = declared
                         .iter()
@@ -222,14 +319,14 @@ impl ValueEncoder {
                         work.push(match slot {
                             FieldValue::Present(held) => Work::Read(held, canonical),
                             FieldValue::Absent => Work::Absent,
-                            FieldValue::Null => return None,
+                            FieldValue::Null => return Err(Unwritten::Unsupported),
                         });
                     }
                 }
-                Work::Read(_, _) => return None,
+                Work::Read(_, _) => return Err(Unwritten::Unsupported),
             }
         }
-        done.pop()
+        done.pop().ok_or(Unwritten::Unsupported)
     }
 
     fn variant(&self, member: &EnumMember) -> Option<SnapshotValue> {
@@ -403,38 +500,70 @@ fn native_json(native: &super::NativeObject) -> serde_json::Value {
 mod tests {
     use super::*;
     use filament_exact::{CollectionType, Decimal, DecimalType, Integer, RoundingMode, ValueType};
+    use fsl_semantics_value::test_context::context;
     use ix_trace_rs::trace;
     use serde_json::json;
 
     #[trace("TC-1171", "FR-106-AC-53", "FR-106-AC-55", "FR-106-AC-57")]
     #[test]
     fn native_collection_encoder_keeps_scalar_spelling_and_canonicalizes_nested_elements() {
+        let (bounds, storage) = context();
+        let types = TypeEnvironment::default();
         let encoder = ValueEncoder {
             variants: BTreeMap::new(),
             records: BTreeMap::new(),
-            types: TypeEnvironment::default(),
+            types: &types,
         };
-        let decimal = Value::Decimal(Decimal::new(Integer::from(150_i64), 2));
+        let encode = |value: &Value| {
+            encoder
+                .encode(value, &bounds, &storage)
+                .expect("the spelling completes")
+                .expect("the encoder writes the value")
+                .to_json()
+                .expect("the form has a canonical order")
+        };
+        let decimal = || {
+            Value::Decimal(
+                Decimal::from_coefficient(Integer::from(150_i64), 2, &bounds, &storage)
+                    .expect("a test decimal"),
+            )
+        };
         assert_eq!(
-            encoder.encode(&decimal).unwrap().to_json().unwrap(),
+            encode(&decimal()),
             json!({"kind":"decimal","coefficient":"150","scale":"2"})
         );
         let slot = ValueType::Decimal(
-            DecimalType::new(
+            DecimalType::from_bounds(
                 Integer::from(0_i64),
                 Integer::from(10000_i64),
                 2,
                 2,
                 RoundingMode::Exact,
+                &bounds,
+                &storage,
             )
-            .unwrap(),
+            .expect("the bounds are admitted")
+            .expect("a test decimal type"),
         );
         let sequence = CollectionType::new(CollectionKind::Sequence, slot, None);
-        let inner = filament_exact::from_admitted(sequence.clone(), vec![decimal]);
-        let bag = CollectionType::new(CollectionKind::Bag, ValueType::collection(sequence), None);
-        let value = filament_exact::from_admitted(bag, vec![inner]);
+        let inner = crate::model::observation::completed(filament_exact::form_collection(
+            &sequence,
+            vec![decimal()],
+            &bounds,
+            &storage,
+        ))
+        .expect("a test sequence");
+        let element = ValueType::collection(sequence, &bounds, &storage).expect("a test type");
+        let bag = CollectionType::new(CollectionKind::Bag, element, None);
+        let value = crate::model::observation::completed(filament_exact::form_collection(
+            &bag,
+            vec![inner],
+            &bounds,
+            &storage,
+        ))
+        .expect("a test bag");
         assert_eq!(
-            encoder.encode(&value).unwrap().to_json().unwrap(),
+            encode(&value),
             json!({"bag":[{"sequence":[{"kind":"decimal","coefficient":"15","scale":"1"}]}]})
         );
         for (value, expected) in [
@@ -448,13 +577,28 @@ mod tests {
             ),
             (
                 Value::Rational(
-                    filament_exact::Rational::new(Integer::from(2_i64), Integer::from(4_i64))
-                        .unwrap(),
+                    filament_exact::Rational::from_parts(
+                        &Integer::from(2_i64),
+                        &Integer::from(4_i64),
+                        &bounds,
+                        &storage,
+                    )
+                    .expect("a test rational"),
                 ),
                 json!({"kind":"rational","numerator":"1","denominator":"2"}),
             ),
         ] {
-            assert_eq!(encoder.encode(&value).unwrap().to_json().unwrap(), expected);
+            assert_eq!(encode(&value), expected);
         }
+    }
+
+    #[trace("FR-106-AC-57")]
+    #[test]
+    fn a_decimal_normalizes_by_its_trailing_zeros_and_zero_has_scale_zero() {
+        assert_eq!(normalized_decimal("150", 2), ("15", 1));
+        assert_eq!(normalized_decimal("-1200", 2), ("-12", 0));
+        assert_eq!(normalized_decimal("1000", 5), ("1", 2));
+        assert_eq!(normalized_decimal("7", 3), ("7", 3));
+        assert_eq!(normalized_decimal("0", 4), ("0", 0));
     }
 }

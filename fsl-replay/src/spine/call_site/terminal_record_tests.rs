@@ -13,8 +13,8 @@ use ix_trace_rs::trace;
 #[trace("TC-516", "FR-121-AC-17")]
 #[test]
 fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
-    use filament_exact::Identifier;
     use filament_semantic_value::catalog::InternalFault;
+    use fsl_replay_base::test_support::fixture_identifier;
     use fsl_foundation::QualifiedName;
 
     let compile = CallSiteRefusal::Compile {
@@ -32,7 +32,7 @@ fn a_call_site_refusal_settles_declined_with_its_code_and_a_fault_failed() {
         }
     ));
     let unknown = CallSiteRefusal::UnknownFunction {
-        selection: QualifiedName::new(vec![Identifier::new("f").unwrap()]).unwrap(),
+        selection: QualifiedName::new(vec![fixture_identifier("f")]).unwrap(),
         package: fsl_semantics::library::LibraryName::new("fixture").unwrap(),
     };
     let settled = TerminalValue::from(&unknown);

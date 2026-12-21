@@ -30,9 +30,11 @@ finish Done as (d: Boolean) { d };
 
 /// Author only actual enabled steps; an internal Timeout adds no raw fact arm.
 pub(super) fn checkpoint(system: &ProtocolSystem<'_, Sc>, matched: bool, closed: bool) -> Value {
-    let mut initial = system.initial_iter().enumerate();
-    let (selector, state) = initial.next().expect("the genuine origin initial state");
-    let mut state = state.expect("the actual initial state");
+    let bounds = native_fixture_bounds(system);
+    let mut ctx = fsl_replay_spine::route::route_ctx(&bounds, crate::route::storage());
+    let mut initial = system.try_initial(&mut ctx).expect("the actual initial states")
+        .into_iter().enumerate();
+    let (selector, mut state) = initial.next().expect("the genuine origin initial state");
     assert!(initial.next().is_none(), "one original initial selector");
     drop(initial);
     let mut prefix = Vec::new();
@@ -107,7 +109,7 @@ fn assess(
             workflow_bindings: None,
         },
         budget,
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
         NativeJoinLocus {
             source: NativeJoinLocusSource::PreparationOutput(0),
             form: "recording-await-fixture",

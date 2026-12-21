@@ -28,7 +28,7 @@ use crate::model::accounting::{
 };
 use crate::model::admitted::AdmittedModelPackage;
 use crate::model::domain_package::DomainPackageRecord;
-use crate::model::key::EffectiveId;
+use crate::model::key::{effective_id_of, EffectiveId};
 use crate::model::normalize::{EffectiveView, ModelRefusal, ModelRefusalCause};
 use crate::model::systems::{
     check_allocation, check_connection, resolve_kind, wrong_export, AllocationCheckOutcome,
@@ -36,6 +36,7 @@ use crate::model::systems::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_foundation::diagnostic::Code;
 
 /// A model alias of the unit being checked and the selection it names.
@@ -52,13 +53,28 @@ pub struct ModelAlias<'a> {
 pub struct ResolvedSystemsElement {
     /// The element's kind, always the requested kind.
     pub kind: Kind,
-    /// The construct's declaration key.
+    /// The construct's declaration key: the original of the effective
+    /// declaration the name resolves to.
     pub key: DeclarationKey,
-    /// The effective declaration the name resolves to.
-    pub effective: EffectiveId,
     /// The owning effective type; absent for an Interface, which is itself
     /// an effective type.
     pub owner: Option<EffectiveId>,
+}
+
+impl ResolvedSystemsElement {
+    /// The effective declaration the name resolves to: `key` under `owner`,
+    /// built under the caller's `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// As [`effective_id_of`].
+    pub fn effective_id(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<EffectiveId, Stop> {
+        effective_id_of(self.owner.as_ref(), &self.key, bounds, storage)
+    }
 }
 
 /// Why a qualified name did not resolve.
@@ -150,18 +166,19 @@ pub fn resolve_systems(
         .map_err(|refusal| ResolveFailure::Refused(Box::new(refusal)))?;
     admit_construct(admitted, view, &resolved, meter)?;
     let owner = effective_owner(admitted, view, resolved.kind, &resolved.key, name)?;
-    let effective = view
-        .declarations()
-        .iter()
-        .find(|entry| {
-            entry.visible() && *entry.original() == resolved.key && entry.has_owner(owner.as_ref())
-        })
-        .map(|entry| entry.effective_id())
-        .ok_or_else(|| unresolved(name, 1, "the view holds no effective declaration for it"))?;
+    let resolves = view.declarations().iter().any(|entry| {
+        entry.visible() && *entry.original() == resolved.key && entry.has_owner(owner.as_ref())
+    });
+    if !resolves {
+        return Err(unresolved(
+            name,
+            1,
+            "the view holds no effective declaration for it",
+        ));
+    }
     Ok(ResolvedSystemsElement {
         kind: resolved.kind,
         key: resolved.key,
-        effective,
         owner,
     })
 }

@@ -16,6 +16,7 @@ use fsl_replay::{
     ModelCheckRecord, ModelTraceObservation, ModelTraceReplayResult, ModelTraceSubject,
     ReplayLimits, ResultLabel, StrongFairnessHint, TemporalCounterexample, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 
 use ix_trace_rs::trace;
 
@@ -69,7 +70,7 @@ fn settled(
                 stutter_closure: false,
             },
             &envelope_at(
-                counterexample.clone(),
+                counterexample.fixture_copy(),
                 clause_node.clone(),
                 occurrence.clone(),
             ),
@@ -84,7 +85,13 @@ fn settled(
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(
+                        subject,
+                        &crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the proof bounds fit")
+                },
                 &world.unlimited(),
                 &[],
                 &ModelCheckItem::Clause {
@@ -101,7 +108,6 @@ fn settled(
                 fsl_replay::SmtEncodingLimits::default(),
             )
             .expect("the certificate request names the subject's package and clause"),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(model_settle_support::source_trace_data(
@@ -113,6 +119,7 @@ fn settled(
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     (replayed, record)
@@ -136,7 +143,7 @@ fn strong(clause: &CheckedTemporalClause, granularity: FairnessGranularity) -> F
 fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     let world = config_over(false, WHOLE, FORMULA, (0, 0));
     let outcome = decide(&world);
-    let counterexample = violated(&outcome).clone();
+    let counterexample = violated(&outcome).fixture_copy();
     let (replayed, record): (ModelTraceReplayResult, ModelCheckRecord) =
         settled(&world, &counterexample, outcome.expect("checked"));
     assert_eq!(receiver(&counterexample.prefix[0]), 'b');
@@ -159,7 +166,7 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
         panic!("the actual fairness warning");
     };
     let subject = world.unlimited();
-    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation)
+    let system = fsl_eval::simulation::model::ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec())
         .expect("the original ConfigVersion model");
     let operations =
         fsl_replay::OperationIdentities::from_identity_texts(system.operation_identity_texts());
@@ -336,8 +343,8 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
 
     // The same loop behind a stem: the position is the loop's, not the
     // trace's, so it is still 0 where `acq(1)` is first enabled in the loop.
-    let mut stemmed = counterexample.clone();
-    let loop_steps = stemmed.prefix.clone();
+    let mut stemmed = counterexample.as_ref().fixture_copy();
+    let loop_steps = counterexample.as_ref().fixture_copy().prefix;
     stemmed.prefix.extend(loop_steps);
     stemmed.lasso = Some(fsl_replay::Lasso {
         entry: 2,
@@ -453,19 +460,34 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     let request: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let (_, package) = crate::analyze_cli_support::package_selection(&ws, &request["request"]);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let graph = fsl_package::wire_id::WireGraph::of_package_value(
         &serde_json::from_slice(&package).expect("the actual emitted package"),
+        context.bounds(),
+        context.storage(),
     )
     .expect("its own native graph");
     decoded
-        .validate_accounting_references(&graph, &std::collections::BTreeMap::new())
+        .validate_accounting_references(&graph, &std::collections::BTreeMap::new(), context.bounds(), context.storage())
+        .expect("the bounded reference validation runs")
         .expect("warning identities stay in the actual item graph scope");
     let filament_exact::ValueType::Reference(over_type) = &fixture.clauses[0].over().1 else {
         panic!("the Counter clause binds an object reference");
     };
     let over = counterexample.over_binding.as_ref().map(|instance| {
+        let owner = over_type
+            .checked_owner_effective_type(context.bounds(), context.storage())
+            .expect("the fixture's bound object type owner fits");
+        let declared = filament_exact::EffectiveId::construct(
+            owner.as_ref(),
+            over_type.original().clone(),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the fixture's bound object type fits");
         system
-            .written_reference(over_type.clone(), instance)
+            .written_reference(declared, instance, context.bounds(), context.storage())
+            .expect("bounded reference lookup")
             .expect("the original model's binding")
     });
     let unchanged =
@@ -504,7 +526,7 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
 
     let (each, payload) =
         crate::strong_fairness::mutex_lasso_for(crate::strong_fairness::STRONG_EACH);
-    let refused = crate::lasso_replay::replay_with(&each, payload.clone());
+    let refused = crate::lasso_replay::replay_with(&each, payload.fixture_copy());
     assert!(
         matches!(refused, Err(fsl_replay::ReplayRefusal::UnfairLasso { .. })),
         "{refused:?}"
@@ -664,9 +686,8 @@ fn operation_names(base_name: &str, reversed: bool, admitted: &str) -> (Vec<Stri
             &fixture.documents,
             fixture.initial.clone(),
             &fixture.keys,
-            crate::counter::UNLIMITED,
         )
-        .simulation,
+        .simulation, &mut crate::route::TestRoot::new().exec(),
     )
     .expect("admits");
     // The ids of the declaring types of `zap` and of the inherited `inc`
@@ -676,7 +697,7 @@ fn operation_names(base_name: &str, reversed: bool, admitted: &str) -> (Vec<Stri
         operations
             .iter()
             .find(|(_, name, _)| *name == wanted)
-            .map(|(id, ..)| id.clone())
+            .map(|(id, ..)| id)
             .expect("the operation is listed")
     };
     let first = id_of("zap") < id_of("inc");

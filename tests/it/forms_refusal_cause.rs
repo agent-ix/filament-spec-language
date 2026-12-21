@@ -9,6 +9,7 @@ use filament_exact::Cancel;
 use fsl_cst::SyntaxLimits;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay::OutcomeDocument;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -116,6 +117,7 @@ fn a_null_expression_is_refused_at_check_with_its_locus() {
         let identity = SourceIdentity::new("agent-ix", "test:null-check");
         let limits = SpineLimits::default();
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let parsed = parse(
             &ParseRequest {
                 source: &identity,
@@ -131,7 +133,8 @@ fn a_null_expression_is_refused_at_check_with_its_locus() {
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::default(),
             limits.model,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("no model imports")
         .into_value();
@@ -142,7 +145,8 @@ fn a_null_expression_is_refused_at_check_with_its_locus() {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             ),
         );
         assert!(result.is_err(), "null is never a value");

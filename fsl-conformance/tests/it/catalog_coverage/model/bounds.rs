@@ -54,108 +54,137 @@ invariant Both using v on M::Order at current {{
         case.source
     );
     let inputs = two_populations();
-    with_checked_emission(case.name, &source, &inputs, case.supplies, |checked, emission, admitted| {
-        let limits = V2ReadLimits::bounded(16_777_216);
-        let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-        let mut reversed = false;
-        for group in wire["checked_term_data"]["clause_population_bounds"].as_array_mut().unwrap() {
-            let bounds = group["bounds"].as_array_mut().unwrap();
-            if bounds.len() == 2 {
-                assert_eq!(bounds[0]["population"], model_key("people").node);
-                assert_eq!(bounds[1]["population"], model_key("orders").node);
-                bounds.reverse();
-                reversed = true;
+    with_checked_emission(
+        case.name,
+        &source,
+        &inputs,
+        case.supplies,
+        |checked, emission, admitted| {
+            let limits = V2ReadLimits::bounded(16_777_216);
+            let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+            let mut reversed = false;
+            for group in wire["checked_term_data"]["clause_population_bounds"]
+                .as_array_mut()
+                .unwrap()
+            {
+                let bounds = group["bounds"].as_array_mut().unwrap();
+                if bounds.len() == 2 {
+                    assert_eq!(bounds[0]["population"], model_key("people").node);
+                    assert_eq!(bounds[1]["population"], model_key("orders").node);
+                    bounds.reverse();
+                    reversed = true;
+                }
             }
-        }
-        assert!(reversed, "the checker order differs from runtime declaration order");
-        let mut evidence = emission.evidence().clone();
-        for (identity, document) in &inputs {
-            evidence.insert_domain_package_document(identity.as_str(), document.to_json_bytes().into_boxed_slice()).unwrap();
-        }
-        let bytes = serde_json::to_vec(&wire).unwrap();
-        let CheckedPackageDispatchResult::AdmittedV2(reordered) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
-            panic!("the same bounds must admit in reversed carrier order");
-        };
-        let mut supply_budget = limits.native_join_budget();
-        let identities = fsl_package::identity_rows(emission, admitted, &mut supply_budget).unwrap();
-        let equality = fsl_package::equality_witness(emission, admitted, &mut supply_budget).unwrap();
-        let supply = || BareSupply { identities: &identities, equality: Some(&equality) };
-        let bare = BarePackage::new(admitted).with_supply(supply(), &mut supply_budget).unwrap();
-        let reverse_bare = BarePackage::new(&reordered).with_supply(supply(), &mut supply_budget).unwrap();
-        let orders = model_key("orders");
-        let people = model_key("people");
-        let stored = checked.checked().state_clause("Both").unwrap();
-        assert_eq!(
-            stored
-                .population_bounds()
-                .iter()
-                .map(|b| &b.population)
-                .collect::<Vec<_>>(),
-            [&people, &orders]
-        );
-        let a = reference(checked, "Both", "M::Order", "a");
-        let types = checked.checked().scope().types();
-        let fields = vec![("trail", FieldValue::Present(Scalar::Reference(a.clone())))];
-        let closure = ObjectClosure::new(types, [(a.clone(), fields)], &[]).unwrap();
-        let observed = |n| {
-            ObjectEnvironment::new(closure.clone()).with_population_sizes(BTreeMap::from([
-                (PopulationKey::from_declaration(&orders), n),
-                (PopulationKey::from_declaration(&people), 5),
-            ]))
-        };
-        let mut facts = observations(checked, "Both", &a, &observed(2));
-        let mut post = facts.current.clone().unwrap();
-        post.environment = observed(3);
-        facts.post = Some(post);
-        let clause = QualifiedName::unqualified("Both").unwrap();
-        let mut source_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut package_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut funded_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let mut reverse_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let source = checked
-            .evaluate_clause(&clause, &facts, &mut source_meter)
-            .unwrap();
-        let package = bare
-            .evaluate_clause(&clause, &facts, &mut package_meter)
-            .unwrap();
-        let reverse = reverse_bare.evaluate_clause(&clause, &facts, &mut reverse_meter).unwrap();
-        let owner = fsl_foundation::budget::DiagnosticBudget::new(
-            1_000_000,
-            SCALAR_LIMITS_UNLIMITED,
-            &filament_exact::Cancel::new(),
-        );
-        let (term, funded) = fsl_eval::value::evaluate_funded_state_clause(
-            &bare,
-            "Both",
-            &facts,
-            &owner,
-            &mut funded_meter,
-        )
-        .unwrap();
-        let projection = term.projection();
-        let mut links = (0..projection.nodes.len())
-            .filter_map(|i| projection.population_bound(i))
-            .collect::<Vec<_>>();
-        links.sort_unstable();
-        assert_eq!(links, [(&orders, 2), (&orders, 2), (&people, 4)]);
-        for (evaluation, meter) in [
-            (source.evaluation, source_meter),
-            (package.evaluation, package_meter),
-            (reverse.evaluation, reverse_meter),
-            (funded, funded_meter),
-        ] {
             assert!(
-                matches!(&evaluation.outcome,
-                    FamilyOutcome::Evaluated(Outcome::Refused(filament_exact::Refusal::CardinalityOutOfBound {
-                        violation: filament_exact::BoundViolation::AboveMaximum,
-                        kind: filament_exact::CollectionKind::Set, count: 3, bound,
-                    })) if *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()
-                ),
-                "{:?}",
-                evaluation.outcome
+                reversed,
+                "the checker order differs from runtime declaration order"
             );
-            assert!(meter.admitted_charges().is_empty());
-        }
-        Ok(())
-    }).unwrap();
+            let mut evidence = emission.evidence().clone();
+            for (identity, document) in &inputs {
+                evidence
+                    .insert_domain_package_document(
+                        identity.as_str(),
+                        document.to_json_bytes().into_boxed_slice(),
+                    )
+                    .unwrap();
+            }
+            let bytes = serde_json::to_vec(&wire).unwrap();
+            let CheckedPackageDispatchResult::AdmittedV2(reordered) =
+                read_checked_package(&bytes, limits.for_ir(), &evidence)
+            else {
+                panic!("the same bounds must admit in reversed carrier order");
+            };
+            let bounds = fsl_replay_base::test_support::fixture_bounds();
+            let storage = fsl_replay_base::test_support::fixture_storage();
+            let identities = fsl_package::identity_rows(emission, admitted, bounds, storage)
+                .expect("the emitted identity rows fit fixture bounds");
+            let equality = fsl_package::equality_witness(emission, admitted, bounds, storage)
+                .expect("the emitted equality rows fit fixture bounds");
+            let supply = || BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            };
+            let bare = BarePackage::new(admitted)
+                .with_supply(supply(), bounds, storage)
+                .unwrap();
+            let reverse_bare = BarePackage::new(&reordered)
+                .with_supply(supply(), bounds, storage)
+                .unwrap();
+            let orders = model_key("orders");
+            let people = model_key("people");
+            let stored = checked.checked().state_clause("Both").unwrap();
+            assert_eq!(
+                stored
+                    .population_bounds()
+                    .iter()
+                    .map(|b| &b.population)
+                    .collect::<Vec<_>>(),
+                [&people, &orders]
+            );
+            let a = reference(checked, "Both", "M::Order", "a");
+            let types = checked.checked().scope().types();
+            let observed = |n| {
+                let fields = vec![("trail", FieldValue::Present(Scalar::Reference(a.clone())))];
+                let closure =
+                    ObjectClosure::new(types, [(a.clone(), fields)], &[], bounds, storage).unwrap();
+                ObjectEnvironment::new(closure).with_population_sizes(BTreeMap::from([
+                    (PopulationKey::from_declaration(&orders), n),
+                    (PopulationKey::from_declaration(&people), 5),
+                ]))
+            };
+            let mut facts = observations(checked, "Both", &a, &observed(2));
+            let mut post = facts.current.clone().unwrap();
+            post.environment = observed(3);
+            facts.post = Some(post);
+            let clause = QualifiedName::unqualified("Both", bounds, storage).unwrap();
+            let source = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                checked.evaluate_clause(&clause, &facts, ctx).unwrap()
+            });
+            let package = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+            });
+            let reverse = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                reverse_bare.evaluate_clause(&clause, &facts, ctx).unwrap()
+            });
+            let (term, funded) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                let bounds = ctx.bounds().clone();
+                let storage = ctx.builder().clone();
+                fsl_eval::value::evaluate_funded_state_clause(
+                    &bare,
+                    "Both",
+                    &facts,
+                    (&bounds, &storage),
+                    ctx,
+                )
+                .unwrap()
+            });
+            let projection = term.projection();
+            let mut links = (0..projection.nodes.len())
+                .filter_map(|i| projection.population_bound(i))
+                .collect::<Vec<_>>();
+            links.sort_unstable();
+            assert_eq!(links, [(&orders, 2), (&orders, 2), (&people, 4)]);
+            for evaluation in [
+                source.evaluation,
+                package.evaluation,
+                reverse.evaluation,
+                funded,
+            ] {
+                assert!(
+                    matches!(&evaluation.outcome,
+                        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                            SemanticStop::Refused(filament_exact::Refusal::CardinalityOutOfBound {
+                                violation: filament_exact::BoundViolation::AboveMaximum,
+                                kind: filament_exact::CollectionKind::Set, count: 3, bound,
+                            }),
+                        ))) if *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()
+                    ),
+                    "{:?}",
+                    evaluation.outcome
+                );
+            }
+            Ok(())
+        },
+    )
+    .unwrap();
 }

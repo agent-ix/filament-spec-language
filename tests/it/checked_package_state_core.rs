@@ -3,27 +3,18 @@
 
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
-
-const LIMITS: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: 1_000_000,
-    decimal_digits: 1_000_000,
-    scale_expansion: 1_000_000,
-    text_input_bytes: 1_000_000,
-    text_scalars: 1_000_000,
-    normalized_scalars: 1_000_000,
-    unit_edges: 1_000_000,
-    value_occurrences: 1_000_000,
-    work_units: 1_000_000,
-    result_units: 1_000_000,
-    projection_bytes: 1_000_000,
-};
 
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_refuses_each_division_as_one_function_declaration() {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no selected model is needed");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no selected model is needed");
     for body in [
         "a div 3",
         "a rem 3",
@@ -65,15 +56,15 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
         .expect("the value profile admits the same function body");
         use fsl_eval::value::CheckedPackageEvaluation;
         use fsl_foundation::QualifiedName;
-        let evaluated = checked
-            .package()
-            .call(
-                &QualifiedName::unqualified("f").unwrap(),
-                vec![filament_exact::Value::Integer(8_i64.into())],
+        let evaluated = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            checked.package().call(
+                &QualifiedName::unqualified("f", ctx.bounds(), ctx.builder()).unwrap(),
+                vec![filament_exact::Value::Integer(fixture_integer_value(8))],
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut filament_exact::Meter::new(LIMITS),
+                ctx,
             )
-            .expect("the checked counterpart runs");
+        })
+        .expect("the checked counterpart runs");
         let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
             filament_exact::Value::Integer(value),
         )) = evaluated.outcome
@@ -81,7 +72,7 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
             panic!("the value function must complete: {evaluated:?}");
         };
         let expected = if body.starts_with("if") { 1_i64 } else { 2_i64 };
-        assert_eq!(value, expected.into(), "{body}");
+        assert_eq!(value.fixture_to_string(), expected.to_string(), "{body}");
     }
 }
 
@@ -90,8 +81,12 @@ fn state_core_refuses_each_division_as_one_function_declaration() {
 #[test]
 #[trace("FR-495-AC-4", "FSpec-TC-192", "FSpec-FR-147-AC-11")]
 fn state_core_locates_live_and_dead_division_in_each_state_clause() {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the object is declared in the unit");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the object is declared in the unit");
     for (kind, target) in [
         ("invariant", "Cell at current"),
         ("pre", "Cell::bump"),
@@ -146,8 +141,12 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
 
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no selected model is needed");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no selected model is needed");
     for law in ["truncating", "floor", "euclidean"] {
         for (body, operator, expected) in [
             ("1 + 7 div 3 * 2", "div", 5_i64),
@@ -209,22 +208,26 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
                 pending.extend(node.children());
             }
             assert_eq!(operators, 1, "{law}, {body}: one division operator");
-            let evaluation = checked
-                .package()
-                .call(
-                    &QualifiedName::unqualified("f").unwrap(),
+            let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                checked.package().call(
+                    &QualifiedName::unqualified("f", ctx.bounds(), ctx.builder()).unwrap(),
                     Vec::new(),
                     &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                    &mut filament_exact::Meter::new(LIMITS),
+                    ctx,
                 )
-                .expect("the complete-value function runs");
+            })
+            .expect("the complete-value function runs");
             let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
                 filament_exact::Value::Integer(value),
             )) = evaluation.outcome
             else {
                 panic!("{law}, {body}: the integer result must complete: {evaluation:?}");
             };
-            assert_eq!(value, expected.into(), "{law}, {body}");
+            assert_eq!(
+                value.fixture_to_string(),
+                expected.to_string(),
+                "{law}, {body}"
+            );
         }
     }
 }
@@ -239,8 +242,12 @@ fn complete_value_div17_preserves_results_and_operator_spans() {
     "FSpec-FR-044-AC-9"
 )]
 fn clause_slash_refusals_locate_the_operator_under_each_profile() {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the object is declared in the unit");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the object is declared in the unit");
     for (kind, target) in [
         ("invariant", "Cell at current"),
         ("pre", "Cell::bump"),

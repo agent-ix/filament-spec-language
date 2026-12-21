@@ -10,14 +10,16 @@ use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 use fsl_eval::execution::{
     self, ExecuteLimits, ExecuteRequest, ExecuteSelection, PrepareLimits, SuppliedBackends,
 };
-use fsl_foundation::QualifiedName;
-use fsl_foundation::SourceIdentity;
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES;
+use fsl_foundation::{QualifiedName, SourceIdentity};
 use fsl_inspect::query::{query_view, ViewDocument};
 use fsl_inspect::{InspectLimits, RenderSources};
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::spine::{self, default_accounting, ParseRequest, SpineLimits};
+use fsl_replay::spine::{self, ParseRequest, SpineLimits};
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use fsl_replay::{
-    DependencyInput, Identifier, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
+    DependencyInput, InvocationDocumentRef, QualifiedName as ReplayQualifiedName,
     RenderLimits, ReplayLimits, ReplayPackage, ReplayRequestWire, ReplaySource, RequestTargetWire,
     StateEnvironment,
 };
@@ -53,6 +55,7 @@ fn lifecycle_outcome() -> JsonValue {
     let identity = SourceIdentity::new("agent-ix", "test:lifecycle");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let context = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -65,9 +68,15 @@ fn lifecycle_outcome() -> JsonValue {
     .expect("the fixture parses")
     .into_value();
     let formatted = fsl_cst::format::format(parsed.syntax()).expect("the fixture formats");
-    let models = spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)
-        .expect("the fixture model selections admit")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &ModelPackageInput::new(),
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the fixture model selections admit")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -75,7 +84,8 @@ fn lifecycle_outcome() -> JsonValue {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("the fixture checks")
@@ -84,31 +94,43 @@ fn lifecycle_outcome() -> JsonValue {
         .expect("the fixture package emits")
         .into_value();
 
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-        .expect("the supplied-value run starts");
-    let executed = execution::execute(
-        checked.package(),
-        &ExecuteRequest {
-            selection: ExecuteSelection::Function {
-                name: QualifiedName::unqualified("seven").expect("function name"),
-                arguments: Vec::new(),
-                environment: fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-            },
-            backend: filament_eval::ExecutionBackendChoice::Interpreter,
-        },
-        &SuppliedBackends::default(),
-        &ExecuteLimits {
-            prepare: PrepareLimits::default(),
-            session: SessionLimits::default(),
-        },
-        &mut filament_exact::Meter::new(default_accounting(u64::MAX)).with_cancel(cancel.clone()),
-        &mut run,
-        &cancel,
+    let mut run = SuppliedRun::new(
+        SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
     )
+        .expect("the supplied-value run starts");
+    let executed = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        execution::execute(
+            checked.package(),
+            &ExecuteRequest {
+                selection: ExecuteSelection::Function {
+                    name: QualifiedName::unqualified("seven", ctx.bounds(), ctx.builder())
+                        .expect("function name"),
+                    arguments: Vec::new(),
+                    environment:
+                        fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+                },
+                backend: filament_eval::ExecutionBackendChoice::Interpreter,
+            },
+            &SuppliedBackends::default(),
+            &ExecuteLimits {
+                prepare: PrepareLimits::default(),
+                session: SessionLimits::default(),
+            },
+            ctx,
+            &mut run,
+            &cancel,
+        )
+    })
     .map(|executed| executed.evaluation)
     .expect("seven executes");
     let seven = match executed.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => value.to_string(),
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(value))) => value
+            .to_decimal_text(context.bounds(), context.storage())
+            .expect("the integer result has a decimal spelling")
+            .as_str()
+            .to_owned(),
         other => panic!("expected completed integer seven, got {other:?}"),
     };
 
@@ -125,7 +147,13 @@ fn lifecycle_outcome() -> JsonValue {
     });
     let query = ViewDocument::from_bytes(request.to_string().as_bytes())
         .expect("the request reads")
-        .bind("fixture", checked.package(), emitted.emission())
+        .bind(
+            "fixture",
+            checked.package(),
+            emitted.emission(),
+            context.bounds(),
+            context.storage(),
+        )
         .expect("the request binds");
     let rendered = query_view(
         query.subject,
@@ -134,6 +162,8 @@ fn lifecycle_outcome() -> JsonValue {
         InspectLimits::default(),
         RenderLimits::default(),
         &cancel,
+        context.bounds(),
+        context.storage(),
     )
     .expect("the package view renders")
     .into_value()
@@ -151,6 +181,7 @@ fn replay_outcome() -> JsonValue {
     let identity = SourceIdentity::new("agent-ix", "test:counterexample");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let context = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -162,9 +193,15 @@ fn replay_outcome() -> JsonValue {
     )
     .expect("the counterexample fixture parses")
     .into_value();
-    let models = spine::select(&parsed, &ModelPackageInput::new(), limits.model, &cancel)
-        .expect("the counterexample fixture model selections admit")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &ModelPackageInput::new(),
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the counterexample fixture model selections admit")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -172,7 +209,8 @@ fn replay_outcome() -> JsonValue {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("the counterexample fixture checks")
@@ -180,11 +218,9 @@ fn replay_outcome() -> JsonValue {
     let emitted = spine::package(&checked, limits.package, &cancel)
         .expect("the counterexample fixture emits")
         .into_value();
-    let function = ReplayQualifiedName::new(vec![
-        Identifier::new("counterexample").expect("function name")
-    ])
-    .expect("qualified function name");
-    let site = fsl_replay::locate_in_checked(&checked, "counterexample", &function)
+    let function = ReplayQualifiedName::new(vec![fixture_identifier("counterexample")])
+        .expect("qualified function name");
+    let site = fsl_replay::locate_in_checked(&checked, "counterexample", &function, &context.exec())
         .expect("the counterexample function is located");
     let invocation = InvocationDocumentRef {
         authority: "test".to_owned(),
@@ -201,7 +237,7 @@ fn replay_outcome() -> JsonValue {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(function, site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: ReplaySource::Input(Vec::new()).into(),
         invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
@@ -212,7 +248,7 @@ fn replay_outcome() -> JsonValue {
         obligation_identity: site.obligation_identity().clone(),
         backend: "fsl.test-counterexample".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: default_accounting(u64::MAX),
+        value_limits: fsl_foundation::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -224,21 +260,26 @@ fn replay_outcome() -> JsonValue {
         )],
         documents: source_documents(),
     };
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: wire.accounting_limits.projection_bytes,
-        },
-    );
+    let replay_bounds = fsl_replay_spine::route::route_bounds(wire.value_limits, &cancel);
+    let mut replay_context =
+        fsl_replay_spine::route::route_ctx(&replay_bounds, filament_eval::StorageLimits::default());
+    let replay_storage = replay_context.builder().clone();
+    let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: DEFAULT_OUTPUT_PROJECTED_NODES,
+    });
     let replayed = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &ModelPackageInput::new(),
         ReplayLimits::default(),
+        &mut replay_context,
         &mut output_owner,
+        &replay_storage,
     ))
     .expect("the fixture counterexample replays");
+    let wire_limits =
+        fsl_foundation::identity_text::WireLimits::new(&replay_bounds, &replay_storage);
     serde_json::from_str(
-        &replay_result_function_json(&replayed, Some(&mut output_owner))
+        &replay_result_function_json(&replayed, Some(&mut output_owner), &wire_limits)
             .expect("the replay result serializes"),
     )
     .expect("the replay result is JSON")

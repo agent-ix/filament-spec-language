@@ -153,13 +153,15 @@ impl<'a> Typer<'a> {
         if let Some(CompositeShape::Record(fields)) = self
             .scope
             .types()
-            .composite(record.clone())
+            .composite(&record, self.bounds(), self.storage())
+            .ok()
+            .flatten()
             .map(|declaration| declaration.shape())
         {
             self.observe_record_field(
                 span,
                 &filament_checked::node::RecordField::new(record, field),
-                &fields,
+                fields,
             );
         }
     }
@@ -347,12 +349,12 @@ impl<'a> Typer<'a> {
                 }
                 let mut parameters = Vec::with_capacity(operation.parameters.len());
                 for parameter in &operation.parameters {
-                    let Some(parameter) = state.copy_type(parameter) else {
+                    let Some(parameter) = state.retained_copy(parameter) else {
                         return;
                     };
                     parameters.push(parameter);
                 }
-                let Some(result) = state.copy_type(&operation.result) else {
+                let Some(result) = state.retained_copy(&operation.result) else {
                     return;
                 };
                 if !add_projected_candidate(
@@ -407,6 +409,7 @@ impl<'a> Typer<'a> {
         if !query.contains(span) {
             return;
         }
+        let exact = super::super::exact_ops::Exact::new(self.bounds(), self.storage());
         query.with_state(|state| {
             if !state.ambiguous.is_empty() || !state.charge(1, size_of::<ScopeObservation>()) {
                 return;
@@ -429,11 +432,12 @@ impl<'a> Typer<'a> {
                 if !seen.insert(name) {
                     continue;
                 }
-                let Some((declared, ends)) = super::super::state_model::attribute_candidates(
+                let Ok(Some((declared, ends))) = super::super::state_model::attribute_candidates(
                     self.scope,
                     receiver,
                     name,
                     derefed,
+                    exact,
                     |bytes| state.charge(1, bytes),
                 ) else {
                     return;
@@ -456,7 +460,7 @@ impl<'a> Typer<'a> {
                                 }
                                 state
                                     .copy_type(declared.value_type())
-                                    .map(ValueType::option)
+                                    .and_then(|payload| state.option_type(payload))
                             }
                             _ => state.copy_type(declared.value_type()),
                         };
@@ -476,13 +480,16 @@ impl<'a> Typer<'a> {
                                 relationship, near, ..
                             },
                             value_type,
-                        )) = super::super::state_model::navigation(end, reference)
+                        )) = super::super::state_model::navigation(end, reference, exact)
                         else {
                             continue;
                         };
                         (Target::RelationshipEnd(relationship, near), value_type)
                     }
                     _ => continue,
+                };
+                let Some(value_type) = state.retained_type(value_type) else {
+                    return;
                 };
                 if !add_projected_candidate(
                     state,
@@ -790,7 +797,9 @@ impl<'a> Typer<'a> {
             let Some(CompositeShape::Tuple(positions)) = self
                 .scope
                 .types()
-                .composite(key.clone())
+                .composite(key, self.bounds(), self.storage())
+                .ok()
+                .flatten()
                 .map(|declaration| declaration.shape())
             else {
                 continue;
@@ -831,9 +840,11 @@ impl<'a> Typer<'a> {
         }
         for ty in self.source_scope().named_types(prefix) {
             if let filament_exact::ValueType::Composite(node) = ty {
-                if let Some(union) =
-                    super::super::sum_case::UnionRef::declared(self.scope.types(), node.clone())
-                {
+                if let Ok(Some(union)) = super::super::sum_case::UnionRef::declared(
+                    self.scope.types(),
+                    node.clone(),
+                    super::super::exact_ops::Exact::new(self.bounds(), self.storage()),
+                ) {
                     for name in union.member_names() {
                         if !state.charge(1, size_of::<(&str, Option<&NodeKey>)>()) {
                             return;

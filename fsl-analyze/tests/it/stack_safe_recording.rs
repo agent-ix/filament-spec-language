@@ -19,6 +19,9 @@
 //! aborts (SIGABRT); at b43bda9f30 (the parent of this Block) it passes.
 
 use fsl_analyze::protocol_analysis::recording::{assess_recording, RecordingVerdict};
+use filament_eval::StorageLimits;
+use filament_exact::Cancel;
+use fsl_replay_base::test_support::scalar_limits;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -37,8 +40,9 @@ fn deep_protocol() -> (String, String) {
     let mut run = String::from("run ");
     let mut node = String::from("Deep");
     for level in 0..DEPTH {
-        run.push_str(&format!("sequence s{level} {{ "));
-        node.push_str(&format!("::s{level}"));
+        let sequence = format!("s{level:x}");
+        run.push_str(&format!("sequence {sequence} {{ "));
+        node.push_str(&format!("::{sequence}"));
     }
     run.push_str("event Ready by w as (ready: Boolean) { true }; ");
     node.push_str("::Ready");
@@ -75,8 +79,16 @@ fn stack_safe_recording_deep() {
     .into_bytes();
     let assessed = on_small_stack(move || {
         let package = deep_package(crate::litmus::PROTOCOL_PROFILE, source, DEPTH);
-        assess_recording(&package, &run, Some(&workflow_key()), None)
-            .expect("the deep recording is readable")
+        let bounds = filament_exact::Bounds::new(scalar_limits(), Cancel::new());
+        let mut exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            StorageLimits {
+                pending_bytes: 257 << 20,
+                builder_bytes: 257 << 20,
+            },
+        );
+        assess_recording(&package, &run, Some(&workflow_key()), None, &mut exec)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
     });
     assert!(
         assessed.obligations().iter().any(|entry| {

@@ -83,7 +83,7 @@ fn compile_handoff_unit(directory: &Path, unit: &str) -> Vec<u8> {
     let request = json!({"format":"native-compile/1", "request": {
         "models": [], "program": {"source": source()},
         "handoff": {"directory":"handoff", "package_name":"test:requirements",
-            "native_join": {"work_units":1_u64 << 40, "storage":1_u64 << 24}}
+            "native_join": {"storage":1_u64 << 24}}
     }});
     let path = directory.join("compile.json");
     std::fs::write(&path, request.to_string()).unwrap();
@@ -117,39 +117,77 @@ fn assert_execute_document_valid(document: &Value) {
     }
 }
 
-/// FR-621-AC-37, FR-621-AC-38: every settled requirement item of an `execute`
-/// document carries accounting the strict reader admits and requires.
-#[trace("FR-621-AC-37")]
-#[trace("FR-621-AC-38")]
 #[test]
-fn run_requirement_items_carry_strict_read_accounting() {
-    let directory = tempfile::tempdir().unwrap();
-    let result = command::run(&fsl_command::command::RunRequest::new(
-        &sq(directory.path(), Some(json!({}))),
-        &Fr290,
-    ))
-    .expect("the run completes");
-    let (_, outcome) = documents(&result);
-    let items = outcome["items"].as_array().expect("requirement items");
-    assert_eq!(items.len(), 3, "{outcome}");
-    for item in items {
-        assert!(item["accounting"].is_object(), "{item}");
-    }
-    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&outcome).unwrap())
-        .expect("the execute document strict-reads with its accounting");
-    for position in 0..items.len() {
-        assert!(decoded.accounting(position).is_some(), "item {position}");
-    }
+#[trace("FR-100-AC-12", "FR-276-AC-4", "FR-963-AC-1")]
+fn a_required_call_stopped_at_publication_uses_the_closed_cancelled_error_and_retains_items() {
+    use command::{DeadlineCheckpoint, RunRequest};
+    use filament_exact::{Cancel, CancelCause};
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
 
-    let mut stripped = outcome.clone();
-    stripped["items"][0]
-        .as_object_mut()
-        .expect("an item object")
-        .remove("accounting");
-    assert!(
-        fsl_replay::read_outcome_document(&serde_json::to_vec(&stripped).unwrap()).is_err(),
-        "an execute item without accounting is refused"
-    );
+    let directory = tempfile::tempdir().unwrap();
+    let path = sq(directory.path(), Some(json!({})));
+    let run = |expire: bool| {
+        let reached = Arc::new(AtomicBool::new(false));
+        let observed = reached.clone();
+        let cancel = Cancel::new();
+        let mut request = RunRequest::new(&path, &Fr290);
+        request.cancel = Some(&cancel);
+        request.limits.deadline_ms = Some(100);
+        let result = command::run_with_test_clock(
+            &request,
+            Arc::new(move |checkpoint| {
+                if checkpoint == DeadlineCheckpoint::RunPublication {
+                    observed.store(true, Ordering::Relaxed);
+                }
+                Duration::from_millis(if expire && observed.load(Ordering::Relaxed) {
+                    100
+                } else {
+                    0
+                })
+            }),
+        );
+        assert!(
+            reached.load(Ordering::Relaxed),
+            "the call and its requirements reached publication"
+        );
+        assert_eq!(cancel.cause(), expire.then_some(CancelCause::Deadline));
+        result
+    };
+    let control = run(false).unwrap();
+    let (_, completed) = documents(&control);
+    assert_eq!(control.exit_code, 0);
+    assert_eq!(completed["items"].as_array().unwrap().len(), 3);
+
+    let stopped = run(true).expect_err("the cancelled call must not publish a spine-run-result");
+    assert_eq!(stopped.category().exit_code(), 22);
+    let envelope = stopped.value().unwrap();
+    assert_eq!(envelope["code"], "cancelled", "{envelope}");
+    assert_eq!(envelope["cause"], "deadline", "{envelope}");
+    assert!(matches!(
+        fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&envelope).unwrap()).unwrap(),
+        fsl_replay::spine::NativeRunResult::CommandError(_)
+    ));
+
+    let retained = stopped
+        .requirements()
+        .expect("the already-settled requirements remain typed");
+    assert_eq!(retained.records.len(), 3);
+    assert!(retained
+        .records
+        .iter()
+        .all(|record| record.value().category().exit_code() == 0));
+    let document = stopped.outcome_document();
+    let bytes = fsl_command::outcome_format::outcome_document_bytes(&document).unwrap();
+    let outcome: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(outcome["category"], "incomplete", "{outcome}");
+    assert_eq!(outcome["diagnostics"][0]["cause"], "deadline", "{outcome}");
+    assert!(outcome["result"].is_null(), "{outcome}");
+    assert_eq!(outcome["items"], completed["items"]);
+    assert_eq!(outcome["registry"], completed["registry"]);
+    assert_execute_document_valid(&outcome);
+    fsl_replay::read_outcome_document(&bytes)
+        .expect("the cancelled outcome has the existing closed lifecycle shape");
 }
 
 /// FR-960-AC-1, FR-960-AC-2, FR-960-AC-4, FR-963-AC-1, FR-963-AC-3,
@@ -393,7 +431,7 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
     fn settle(
         &self,
         request: &fsl_analyze::provider::ProviderRequest<'_>,
-        _cancel: &filament_exact::Cancel,
+        cancel: &filament_exact::Cancel,
         _output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<
         Vec<fsl_analyze::provider::ProviderAnswer>,
@@ -420,14 +458,31 @@ impl fsl_analyze::provider::ExternalProvider for Recording {
                     .flatten()
                     .map(|item| item.get("options").cloned().unwrap_or(Value::Null)),
             );
+            use fsl_analyze::provider::ProviderVerdict;
+            let fixture = fsl_replay_base::test_support::FixtureContext::new()
+                .with_cancel(cancel.clone());
             request
                 .items()
                 .iter()
                 .map(|item| {
+                    let verdict = match &self.verdict {
+                        ProviderVerdict::Proved => ProviderVerdict::Proved,
+                        ProviderVerdict::Refuted { counterexample } => ProviderVerdict::Refuted {
+                            counterexample: counterexample.iter().map(|value| {
+                                value.checked_copy(fixture.bounds(), fixture.storage())
+                                    .expect("the fixture provider's assignment fits")
+                            }).collect(),
+                        },
+                        ProviderVerdict::Failed { limit, cause } => ProviderVerdict::Failed {
+                            limit: *limit,
+                            cause: *cause,
+                        },
+                        _ => panic!("the recording provider fixture has no such verdict"),
+                    };
                     fsl_analyze::provider::ProviderAnswer::new(
                         item.index(),
                         item.kind(),
-                        self.verdict.clone(),
+                        verdict,
                     )
                     .expect("the actual routed item index")
                 })
@@ -489,7 +544,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
         let compile = json!({"format": "native-compile/1", "request": {
             "models": [], "program": {"source": source()},
             "handoff": {"directory": "handoff", "package_name": "test:requirements",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+                "native_join": {"storage": 1_u64 << 24}}
         }});
         let compile_path = directory.path().join("compile.json");
         std::fs::write(&compile_path, compile.to_string()).unwrap();
@@ -589,7 +644,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
     let compile = json!({"format": "native-compile/1", "request": {
         "models": [], "program": {"source": source()},
         "handoff": {"directory": "handoff", "package_name": "test:requirements",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
@@ -636,9 +691,12 @@ fn package_scalar_held_claims_and_bad_calls_preserve_admission() {
     let baseline = command::run(&fsl_command::command::RunRequest::new(&path, &Fr290)).unwrap();
     let held = entries(&documents(&baseline).0)[0]["request"]["claim"].clone();
     let bytes = compile_handoff(directory.path());
-    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut structural = held.clone();
-    structural["node"] = graph.structural_value(&held["node"]).unwrap();
+    structural["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert_ne!(structural, held, "the fixture must exercise a held operand");
     let original: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let paired = |call: Value, provider: bool| {
@@ -821,9 +879,12 @@ fn package_scalar_records_preserve_provider_parity_and_admission() {
         "the malformed-call controls begin with no provider work"
     );
     let held = entries(&documents(&source_run).0)[0]["request"]["claim"].clone();
-    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut structural = held.clone();
-    structural["node"] = graph.structural_value(&held["node"]).unwrap();
+    structural["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert_ne!(held, structural);
     let mut invalid = held.clone();
     invalid["node"]["path"]
@@ -1077,9 +1138,9 @@ fn run_with_providers(request: &Path, scenario: Scenario) -> Option<ProviderRun>
         Scenario::UnreproducedRefutation => vec![recording_provider(
             &seen,
             ProviderVerdict::Refuted {
-                counterexample: vec![fsl_replay::Value::Integer(filament_exact::Integer::from(
-                    4_i64,
-                ))],
+                counterexample: vec![fsl_replay::Value::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(4),
+                )],
             },
         )],
         Scenario::FrameFailure => vec![recording_provider(
@@ -1283,6 +1344,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let limits = command::RunLimits {
         request_bytes,
         dependent_bytes,
+        ..command::RunLimits::default()
     };
     let clocks = serde_json::value::RawValue::from_string("{}".to_owned()).unwrap();
     let overrides = command::RequestOverrides {
@@ -1313,6 +1375,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let below_request_size = command::RunLimits {
         request_bytes: request_bytes - 1,
         dependent_bytes,
+        ..command::RunLimits::default()
     };
     let error = command::run(&fsl_command::command::RunRequest {
         limits: below_request_size,
@@ -1336,6 +1399,7 @@ fn provider_run_accepts_run_limits_and_request_overrides() {
     let below_dependent_size = command::RunLimits {
         request_bytes,
         dependent_bytes: dependent_bytes - 1,
+        ..command::RunLimits::default()
     };
     let error = command::run(&fsl_command::command::RunRequest {
         limits: below_dependent_size,
@@ -1756,7 +1820,7 @@ fn held_first_claim(directory: &Path) -> Value {
 fn structural(directory: &Path, held: &Value) -> Value {
     let request = json!({"models": [], "program": {"source": source()},
         "handoff": {"directory": "handoff", "package_name": "test:requirements",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -1767,9 +1831,12 @@ fn structural(directory: &Path, held: &Value) -> Value {
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect("the unit compiles");
     let bytes = std::fs::read(directory.join("handoff/checked-package.json")).unwrap();
-    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let graph = crate::read_wire_graph(&bytes);
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let mut claim = held.clone();
-    claim["node"] = graph.structural_value(&held["node"]).unwrap();
+    claim["node"] = graph
+        .structural_value_bounded(&held["node"], context.bounds(), context.storage())
+        .expect("the held claim resolves to its structural form");
     assert!(
         !claim["node"]["path"]
             .as_array()

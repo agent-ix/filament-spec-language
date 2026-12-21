@@ -10,402 +10,12 @@ use serde_json::json;
 
 use super::*;
 
-fn assert_handed_off_accounting<Record>(
-    mut record: crate::analyze::AnalyzeRecord<Record>,
-    accounting: Result<
-        fsl_replay::outcome::accounting::ItemAccounting,
-        fsl_replay::outcome::accounting::AccountingError,
-    >,
-    index: RequestIndex,
-    entry: &str,
-    result_record: bool,
-    handed_off: bool,
-) {
-    use fsl_replay::outcome::accounting::AccountingSettlement;
-
-    restore_native_protocol_accounting(&mut record, accounting, handed_off);
-    let retained = record
-        .accounting
-        .as_ref()
-        .as_ref()
-        .expect("restored accounting");
-    assert_eq!(retained.request_index(), index.get() as u64, "{entry}");
-    assert_eq!(
-        retained.settled_by(),
-        if result_record {
-            AccountingSettlement::Result
-        } else {
-            AccountingSettlement::Disposition
-        },
-        "the entry keeps its result or identity-only disposition"
-    );
-    assert_eq!(
-        retained.spill_memory_ceiling_bytes(),
-        result_record.then_some(4096),
-        "{entry} retains producer spill for results and keeps dispositions identity-only"
-    );
+fn with_test_exec<T>(run: impl FnOnce(&EvalContext<'_>) -> T) -> T {
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    run(&exec)
 }
 
-#[trace("FR-226-AC-13", "FR-621-AC-37")]
-#[test]
-fn native_main_record_returns_seeded_accounting_for_each_early_entry() {
-    use fsl_foundation::budget::{DiagnosticBudget, DiagnosticGrant, OutputAdmissionLimits};
-    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
-
-    let engine = crate::analyze::Engine::model_check().expect("registered model-check engine");
-    let cancel = filament_exact::Cancel::new();
-    let grant = DiagnosticGrant {
-        retained_bytes: 1_000_000,
-        scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
-        max_candidates: 1_000_000,
-    };
-    let diagnostic_budget = DiagnosticBudget::new(1_000_000, grant.scalar_limits, &cancel);
-    let diagnostics =
-        fsl_eval::simulation::protocol::LoadBufferingDiagnostics::new(&diagnostic_budget, &grant);
-    let identity = filament_semantic_value::identity_limits::IdentityLimits {
-        input_bytes: filament_semantic_value::identity_limits::DEFAULT_IDENTITY_INPUT_BYTES,
-    };
-    let mut output = fsl_foundation::budget::OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
-    });
-
-    use fsl_eval::model_subject::{ModelInstance, RoleBinding};
-    use fsl_eval::simulation::model::{
-        ExpansionLimits, ModelCheckInput, ModelSystem, PopulationUniverse,
-    };
-    use fsl_eval::simulation::protocol::{
-        ProtocolLoopProofKind, ProtocolLoopProofTarget, ProtocolSystem, Sc,
-    };
-    use fsl_foundation::SourceIdentity;
-    use fsl_replay::spine::{
-        check, parse, select, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions,
-    };
-    use fsl_semantics::model::observation::DocumentRef;
-    use std::collections::BTreeMap;
-
-    let model_bytes = include_bytes!(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../examples/config-version/model.semantic-ir.json"
-    ));
-    let model_inputs = fsl_model_intake::package_input([model_bytes.as_slice()])
-        .expect("the original configuration model is admitted");
-    let source_text = r#"language "ix:native" edition "1-draft";
-profile v = "filament.value.complete/v1";
-profile p = "filament.protocol.finite-global/v1";
-model M = "example/config-version";
-protocol Flow using p over (input: Boolean) on origin {
-  role Observer on M::ConfigVersion;
-  run sequence Main { check Ready using v { true }; }
-  finish End as (finished: Boolean) { true };
-}
-"#;
-    let source = SourceIdentity::new("test", "native-accounting-handoff");
-    let spine = SpineLimits::default();
-    let parsed = parse(
-        &ParseRequest {
-            source: &source,
-            path: "native-accounting-handoff.native",
-            bytes: source_text.as_bytes(),
-        },
-        spine.source,
-        &cancel,
-    )
-    .expect("the protocol source parses")
-    .into_value();
-    let selected = select(&parsed, &model_inputs, spine.model, &cancel)
-        .expect("the protocol model is selected")
-        .into_value();
-    let dependencies = DependencyInput::default();
-    let checked = check(
-        &parsed,
-        UnitCheckOptions::new(
-            "native-accounting-handoff".to_owned(),
-            &selected,
-            &dependencies,
-            spine,
-            &cancel,
-        ),
-    )
-    .expect("the source protocol checks")
-    .into_value();
-    let package = checked.package();
-    let initial = DocumentRef {
-        authority: "test".to_owned(),
-        identity: "native-accounting-handoff".to_owned(),
-    };
-    let snapshots = BTreeMap::from([(
-        initial.clone(),
-        serde_json::json!({
-            "format":"filament.state.snapshot/v1",
-            "identity":{"authority":"test","identity":"native-accounting-handoff"},
-            "observation":"current",
-            "model":{"identity":"example/config-version"},
-            "anchor":{"kind":"initialization","name":"start"},
-            "populations":[{"population":"ix://example/config-version/config_history",
-                "complete":true,"objects":[{"key":"c1",
-                    "type":"ix://example/config-version/ConfigVersion",
-                    "fields":{"versionNumber":{"integer":"1"},"parent":{"absent":{}}}}]}]
-        })
-        .to_string()
-        .into_bytes(),
-    )]);
-    let population = filament_checked::key::DeclarationKey {
-        package: "example/config-version".to_owned(),
-        node: "ix://example/config-version/config_history".to_owned(),
-    };
-    let subject_limits = fsl_eval::simulation::model::SubjectRunLimits {
-        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        observation: fsl_semantics::model::observation::ObservationLimits::default(),
-        expansion: ExpansionLimits {
-            max_candidates: 100,
-        },
-        meter: fsl_replay::spine::default_accounting(1_000_000),
-        emit: fsl_package::EmitLimits::new(1_000_000),
-    };
-    let subject = crate::protocol_analysis::protocol_subject(
-        crate::protocol_analysis::SubjectPackage {
-            input: ModelCheckInput::source(package),
-            packages: &model_inputs,
-            snapshots: &snapshots,
-        },
-        crate::protocol_analysis::SubjectBindings {
-            protocol: "Flow".to_owned(),
-            over: ModelInstance {
-                population: population.clone(),
-                key: "c1".to_owned(),
-            },
-            roles: vec![RoleBinding {
-                role: "Observer".to_owned(),
-                model: "example/config-version".to_owned(),
-            }],
-            capacities: Vec::new(),
-            memory: Vec::new(),
-            initial: vec![initial],
-            universes: vec![PopulationUniverse {
-                population,
-                keys: vec!["c1".to_owned()],
-            }],
-            normalization: subject_limits.normalization,
-            observation: subject_limits.observation,
-            expansion: subject_limits.expansion,
-            meter: subject_limits.meter,
-            emit: subject_limits.emit,
-        },
-    )
-    .expect("the original protocol subject resolves");
-
-    // Exercise the actual no-construction, model-prepared and recovered
-    // construction callbacks. The latter two own the original model products
-    // and run the production native diagnostic consumer before restoring the
-    // same accounting borrow.
-    let cases = [
-        (
-            "unprepared Ok",
-            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
-                depth: 1,
-                stats: fsl_replay::RunStats::default(),
-            }),
-            true,
-        ),
-        (
-            "unprepared refusal",
-            Err(ModelCheckRefusal::Workers),
-            false,
-        ),
-        (
-            "model-prepared",
-            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
-                depth: 1,
-                stats: fsl_replay::RunStats::default(),
-            }),
-            true,
-        ),
-        (
-            "construction-prepared",
-            Ok(fsl_replay::ModelCheckOutcome::BoundReached {
-                depth: 1,
-                stats: fsl_replay::RunStats::default(),
-            }),
-            true,
-        ),
-    ];
-
-    for (offset, (entry, result, result_record)) in cases.into_iter().enumerate() {
-        let index = RequestIndex::new(offset);
-        let report = if result_record {
-            EngineReport::FiniteHyper(Box::new(crate::analyze::FiniteHyperReport {
-                terminal: fsl_replay::TerminalRecord::incomplete(
-                    index,
-                    engine.id().clone(),
-                    IncompleteCause::CertificateUnchecked,
-                ),
-                counterexample: None,
-            }))
-        } else {
-            EngineReport::Refused(Refusal::Unsupported(CatalogCode::new(
-                "unsupported_construct",
-                "test-finalizer-refusal",
-            )))
-        };
-        let mut reports = Some(report);
-        let mut finalizer = NativeProtocolSettlement {
-            finish: Some(
-                move |_: Result<
-                    fsl_replay::ModelCheckOutcome<ProtocolTransition>,
-                    ModelCheckRefusal,
-                >,
-                      _: Option<filament_exact::ObjectReference>,
-                      _: &mut fsl_foundation::budget::OutputAdmission|
-                      -> Result<EngineReport, AnalyzeRefusal> {
-                    Ok(reports.take().expect("one report"))
-                },
-            ),
-            transform: Some(|report: EngineReport| report),
-            owner: &mut output,
-            backend: Some(engine.id().clone()),
-            index,
-            kind: Capability::TemporalSatisfaction,
-            engine: &engine,
-            claim: None,
-            cancel: &cancel,
-            diagnostics: &diagnostics,
-            identity,
-            session: fsl_eval::simulation::model::native_protocol_session_policy(),
-            applicable: false,
-            accounting_handed_off: false,
-        };
-        let mut accounting = Ok(ItemAccounting::new(index, AccountingSettlement::Result)
-            .expect("valid request index and result settlement"));
-        accounting
-            .as_mut()
-            .expect("seeded accounting")
-            .set_spill_memory_ceiling(4096)
-            .expect("valid spill ceiling");
-        if entry.starts_with("unprepared") {
-            let (record, _, _, _) = finalizer
-                .unprepared(result, Some(&mut accounting))
-                .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
-            assert!(
-                finalizer.accounting_handed_off,
-                "{entry} reports the borrow"
-            );
-            assert_handed_off_accounting(
-                record,
-                accounting,
-                index,
-                entry,
-                result_record,
-                finalizer.accounting_handed_off,
-            );
-        } else if entry == "model-prepared" {
-            let model = ModelSystem::new(subject.model.simulation.clone())
-                .expect("the original model system prepares");
-            let (record, _, _, _) = finalizer
-                .model_prepared(result, model, Some(&mut accounting))
-                .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"));
-            assert!(
-                finalizer.accounting_handed_off,
-                "{entry} reports the borrow"
-            );
-            assert_handed_off_accounting(
-                record,
-                accounting,
-                index,
-                entry,
-                result_record,
-                finalizer.accounting_handed_off,
-            );
-        } else {
-            let model = ModelSystem::new(subject.model.simulation.clone())
-                .expect("the original model system prepares");
-            let result_for_callback = result;
-            let (record, _, _, _) = ProtocolSystem::new_with_preparation_recovery(
-                model,
-                &subject,
-                Sc,
-                Some(ProtocolLoopProofTarget {
-                    repeat: filament_checked::model::protocol::ProtocolNodeId::new(usize::MAX),
-                    kind: ProtocolLoopProofKind::Invariant,
-                }),
-                |construction, recovered| {
-                    assert!(construction.is_err(), "invalid target exercises recovery");
-                    let preparation = recovered.expect("the actual prepared owner is recovered");
-                    finalizer
-                        .construction_prepared(
-                            result_for_callback,
-                            preparation,
-                            3,
-                            Some(&mut accounting),
-                        )
-                        .unwrap_or_else(|error| panic!("{entry} settlement: {error:?}"))
-                },
-            );
-            assert!(
-                finalizer.accounting_handed_off,
-                "{entry} reports the borrow"
-            );
-            assert_handed_off_accounting(
-                record,
-                accounting,
-                index,
-                entry,
-                result_record,
-                finalizer.accounting_handed_off,
-            );
-        }
-    }
-}
-
-#[test]
-#[trace("FR-630-AC-13")]
-fn refinement_dependency_native_denial_keeps_original_stage_budget() {
-    use filament_contract_model::{
-        NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-    };
-    let mut budget = NativeJoinBudget::new(3, 7);
-    let denied = budget.accounted_charge(
-        NativeJoinChargeKind::Work,
-        4,
-        NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "refinement_abstract_owner",
-        },
-    );
-    assert!(
-        denied.is_err(),
-        "the actual original owner's allowance is exhausted"
-    );
-    let failure = fsl_package_base::NativeJoinFailure::UnitDefinitions {
-        setting: fsl_foundation::Setting::I2WorkUnits,
-    }
-    .with_budget(&budget);
-    let refusal = model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
-        fsl_replay::ProtocolSystemsRefusal::Package(Box::new(
-            fsl_eval::simulation::model::PendingPackageForm::World(Box::new(
-                fsl_package::BareSelectionFailure::NativeJoin(failure),
-            )),
-        )),
-    )));
-    let Refusal::FailedWithDetail(code, detail) = refusal else {
-        panic!("the native stage limit must retain its own diagnostic");
-    };
-    assert_eq!(
-        code,
-        CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-    );
-    assert_eq!(detail["setting"], "i2.work_units");
-    assert_eq!(detail["bound"], "3");
-    assert_eq!(detail["actual"], "4");
-    assert!(
-        matches!(model_refusal(ModelCheckRefusal::RefinementSubject(Box::new(
-            fsl_replay::ProtocolSystemsRefusal::BudgetUnavailable,
-        ))), Refusal::Failed(code) if code == BROKEN),
-        "missing or poisoned authority invents no replacement budget limit"
-    );
-}
-
-#[test]
 #[trace("FR-621-AC-40")]
 fn temporal_conversion_refusal_retains_the_actual_unspelled_member() {
     let mut found: fsl_replay::TemporalCounterexample = fsl_replay::TemporalCounterexample {
@@ -465,9 +75,12 @@ fn a_clause_root_limit_refusal_keeps_its_setting_bound_and_actual() {
         1_000,
         1_001,
     );
-    let refusal = model_refusal(ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(
-        ClauseRootRefusal::Limit(limit),
-    )));
+    let refusal = with_test_exec(|exec| {
+        model_refusal(
+            ModelCheckRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Limit(limit))),
+            exec,
+        )
+    });
     let Refusal::FailedWithDetail(code, detail) = refusal else {
         panic!("a failed refusal carrying the limit");
     };
@@ -505,6 +118,7 @@ fn code(refusal: &Refusal) -> Option<String> {
         | Refusal::Failed(code) => Some(code.to_string()),
         Refusal::UnavailableEmission(refusal) => Some(refusal.code().to_string()),
         Refusal::ReplayInputBytes(_) => Some("stage_limit_exceeded".to_owned()),
+        Refusal::KernelStop(stop) => Some(format!("kernel_stop/{stop:?}")),
         Refusal::RequiresBound
         | Refusal::ProtocolRequiresBound(_)
         | Refusal::OperationContractRequiresBound { .. }
@@ -658,9 +272,11 @@ fn symmetry_declines_invalid_value() {
 fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_code() {
     use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Refusal as Kernel};
 
-    let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
-        Refusal::Failed(code) => code,
-        _ => panic!("expected failed"),
+    let failed = |refusal: ModelCheckRefusal| {
+        with_test_exec(|exec| match model_refusal(refusal, exec) {
+            Refusal::Failed(code) => code,
+            _ => panic!("expected failed"),
+        })
     };
     let above = Kernel::CardinalityOutOfBound {
         violation: BoundViolation::AboveMaximum,
@@ -691,7 +307,8 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
             fsl_eval::simulation::ExpansionStop {
                 allocation_requested: None,
                 cause: exhausted,
-                limit: None
+                limit: None,
+                kernel: None,
             }
         )),
         exhausted
@@ -701,7 +318,8 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
             fsl_eval::simulation::ExpansionStop {
                 allocation_requested: None,
                 cause: BROKEN,
-                limit: None
+                limit: None,
+                kernel: None,
             }
         )),
         BROKEN
@@ -714,13 +332,17 @@ fn a_refused_holds_atom_and_an_unobservable_state_settle_failed_with_their_own_c
 #[trace("TC-763", "FR-281-AC-11")]
 #[test]
 fn model_refusals_are_unsupported_only_for_unsupported_codes() {
-    let unsupported = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
-        Refusal::Unsupported(code) => Some(code.to_string()),
-        _ => None,
+    let unsupported = |refusal: ModelCheckRefusal| {
+        with_test_exec(|exec| match model_refusal(refusal, exec) {
+            Refusal::Unsupported(code) => Some(code.to_string()),
+            _ => None,
+        })
     };
-    let failed = |refusal: ModelCheckRefusal| match model_refusal(refusal) {
-        Refusal::Failed(code) => Some(code.to_string()),
-        _ => None,
+    let failed = |refusal: ModelCheckRefusal| {
+        with_test_exec(|exec| match model_refusal(refusal, exec) {
+            Refusal::Failed(code) => Some(code.to_string()),
+            _ => None,
+        })
     };
     let not_yet = Some("unsupported_construct/not-yet-implemented".to_owned());
     let broken = Some("runtime_invariant/established-invariant-broken".to_owned());
@@ -815,83 +437,87 @@ fn model_refusals_are_unsupported_only_for_unsupported_codes() {
         }),
         Some("invalid_runtime_input/invalid-value".to_owned())
     );
-    assert!(matches!(
-        model_refusal(ModelCheckRefusal::Admission(Box::new(
-            AdmissionFailure::Refused(Box::new(record(
+    assert!(with_test_exec(|exec| matches!(
+        model_refusal(
+            ModelCheckRefusal::Admission(Box::new(AdmissionFailure::Refused(Box::new(record(
                 Code::InvalidRuntimeInput,
                 "wrong-role-mapping",
-            )))
-        ))),
+            ))))),
+            exec
+        ),
         Refusal::Declined(..)
-    ));
+    )));
 }
 
 /// FR-281's table for EN-4: a refused predicate is not intercepted, so
 /// `analyze` settles it as FR-192-AC-7's rows do (a family refusal by its
-/// own code, an exhausted meter `incomplete`/`limit-reached`, anything else
+/// own code, a stopped predicate `incomplete`, anything else
 /// broken), equal to the provider entry's record (FR-280); `NotStatistical`
 /// is a disposition; the rest settle through FR-192's map.
 #[trace("TC-763", "FR-281-AC-11")]
 #[test]
 fn statistical_refusals_follow_the_table() {
-    use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
-
-    let settled = |source: &dyn Fn() -> StatisticalRefusal| match statistical_refusal(source()) {
-        EngineReport::Statistical(record, _) => {
-            let expected = settle_statistical_refusal(source()).expect("a terminal record");
-            assert_eq!(record.diagnostic(), expected.diagnostic());
-            match (record.value(), expected.value()) {
-                (TerminalValue::Failed, TerminalValue::Failed) => {}
-                (
-                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter },
-                        value,
-                        required,
-                    }),
-                    TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                        limit:
-                            fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                counter: expected_counter,
-                            },
-                        value: expected_value,
-                        required: expected_required,
-                    }),
-                ) => {
-                    assert_eq!(counter, expected_counter);
-                    assert_eq!(value, expected_value);
-                    assert_eq!(required, expected_required);
+    let route_root = crate::test_context::TestRoot::new();
+    let exec = route_root.exec();
+    let settled = |source: &dyn Fn() -> StatisticalRefusal| {
+        match statistical_refusal(source(), exec.route()) {
+            EngineReport::Statistical(record, _) => {
+                let expected = settle_statistical_refusal(source(), exec.route())
+                    .expect("a terminal record");
+                assert_eq!(record.diagnostic(), expected.diagnostic());
+                match (record.value(), expected.value()) {
+                    (TerminalValue::Failed, TerminalValue::Failed) => {}
+                    (TerminalValue::Incomplete(_), TerminalValue::Incomplete(_)) => {}
+                    other => panic!("the original refusal table differs: {other:?}"),
                 }
-                other => panic!("the original refusal table differs: {other:?}"),
+                *record
             }
-            *record
+            _ => panic!("expected the map's record"),
         }
-        _ => panic!("expected the map's record"),
     };
     let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
     let family =
         settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside)));
-    assert!(matches!(family.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        family.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(family.diagnostic(), Some(outside));
 
     let exhausted = settled(&|| {
-        StatisticalRefusal::PredicateRefused(ClauseOutcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 9,
-            consumed: 9,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::TextInputBytes,
-        }))
+        StatisticalRefusal::PredicateRefused(ClauseOutcome::KernelStopped(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 9,
+                needed: filament_exact::Needed::Exact(10),
+            },
+        ))
     });
-    assert!(matches!(
-        exhausted.value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached { value: 9, .. })
-    ));
+    let TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) = exhausted.value() else {
+        panic!("the predicate's value limit remains an incomplete StopRecord");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::ValueLimit
+    );
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(9));
+    assert_eq!(
+        stop.needed,
+        Some(fsl_foundation::stop_record::StopNeeded {
+            amount: filament_exact::Needed::Exact(10),
+            unit: fsl_foundation::stop_record::StopUnit::Bits,
+        })
+    );
 
     let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
-    assert!(matches!(broken.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        broken.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
-    let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal) {
+    let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal, exec.route()) {
         EngineReport::Refused(refusal) => code(&refusal),
         _ => None,
     };
@@ -910,15 +536,18 @@ fn statistical_refusals_follow_the_table() {
 fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
     use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
     use std::sync::Arc;
+    let route_root = crate::test_context::TestRoot::new();
+    let exec = route_root.exec();
 
     let owned_location = ExpressionLocation::at(ExpressionOwner::Expression, &[4, 1]);
     let owned_chain = owned_location.chain_address();
-    let owned = statistical_refusal(StatisticalRefusal::PredicateRefused(
-        ClauseOutcome::Allocation {
+    let owned = statistical_refusal(
+        StatisticalRefusal::PredicateRefused(ClauseOutcome::Allocation {
             requested: 41,
             location: Some(owned_location),
-        },
-    ));
+        }),
+        exec.route(),
+    );
     let EngineReport::Refused(Refusal::NativeStatistical(original)) = owned else {
         panic!("an owned allocation predicate must retain its original refusal");
     };
@@ -938,7 +567,10 @@ fn allocation_predicate_refusals_keep_the_original_owned_and_shared_source() {
         requested: 43,
         location: Some(ExpressionLocation::at(ExpressionOwner::Expression, &[7, 2])),
     });
-    let shared = statistical_refusal(StatisticalRefusal::PredicateShared(Arc::clone(&source)));
+    let shared = statistical_refusal(
+        StatisticalRefusal::PredicateShared(Arc::clone(&source)),
+        exec.route(),
+    );
     let EngineReport::Refused(Refusal::NativeStatistical(original)) = shared else {
         panic!("a shared allocation predicate must retain its original refusal");
     };
@@ -971,7 +603,8 @@ fn identity_resource_refusals_survive_every_translation_wrapper() {
                 KeyRefusal::Canonical(error.clone()),
             ))),
         ] {
-            let Refusal::Identity(actual) = model_refusal(refusal) else {
+            let Refusal::Identity(actual) = with_test_exec(|exec| model_refusal(refusal, exec))
+            else {
                 panic!("typed identity resource refusal")
             };
             assert_eq!(actual, error);

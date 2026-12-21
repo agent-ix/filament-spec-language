@@ -3,22 +3,24 @@
 
 use core::num::NonZeroU64;
 
-use filament_exact::{Cancel, Identifier, NodeKey, Origin, PathSegment, Role};
+use filament_exact::{NodeKey, Origin, PathSegment};
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_foundation::{
     diagnostic::StageFailure,
     source::provenance::{RawSourceRef, SourceRegion},
 };
+use fsl_engine_kernel::model_check::graph::ReconstructionError;
+use fsl_replay::test_support::{fixture_identifier, fixture_key, fixture_origin, FixtureContext};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
 use super::{
-    query_view, QueryCause, QuerySubject, ViewDocument, ViewDocumentError, ViewQueryOptions,
-    ViewRequestCause, ViewResult,
+    query_view, QueryCause, QueryFailure, QuerySubject, ViewDocument, ViewDocumentError,
+    ViewQueryOptions, ViewRequestCause, ViewResult,
 };
 use crate::{
-    tests::emitted_spine_package, InspectCause, InspectLimits, NodeSelector, RenderCause,
-    RenderForm, RenderSources,
+    tests::emitted_spine_package, InspectCause, InspectFailure, InspectLimits, NodeSelector,
+    RenderCause, RenderForm, RenderSources,
 };
 
 fn options(bound: u64, form: RenderForm) -> ViewQueryOptions {
@@ -28,8 +30,28 @@ fn options(bound: u64, form: RenderForm) -> ViewQueryOptions {
     }
 }
 
-type Failure = StageFailure<QueryCause>;
+type Failure = QueryFailure;
 type Plain<'a> = QuerySubject<'a, (), (), (), ()>;
+
+fn node_key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    NodeKey::construct(
+        package.to_owned(),
+        path,
+        ordinal,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture key is admitted")
+}
+
+fn node_key_text(key: &NodeKey) -> String {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    fsl_foundation::node_wire::node_key_to_text(key, fixture.bounds(), fixture.storage())
+        .expect("fixture key text is admitted")
+        .as_str()
+        .to_owned()
+}
 
 fn run<S, T, F, R>(
     subject: QuerySubject<'_, S, T, F, R>,
@@ -41,13 +63,16 @@ where
     T: core::fmt::Debug + filament_canonical::Encode,
     F: core::fmt::Debug,
 {
+    let context = FixtureContext::new();
     query_view(
         subject,
         &options(bound, RenderForm::Json),
         &RenderSources::from_sources(Vec::new()),
         limits,
         fsl_replay::RenderLimits::default(),
-        &Cancel::new(),
+        context.bounds().cancel(),
+        context.bounds(),
+        context.storage(),
     )
     .map(fsl_foundation::diagnostic::Staged::into_value)
 }
@@ -91,7 +116,15 @@ where
     assert!(!one_short.complete);
     assert_eq!(one_short.omitted.len(), 1);
     let again = unbounded(make(), total - 1);
-    assert_eq!(one_short.document(), again.document());
+    let context = FixtureContext::new();
+    assert_eq!(
+        one_short
+            .document(context.bounds(), context.storage())
+            .expect("the frontier document projects within bounds"),
+        again
+            .document(context.bounds(), context.storage())
+            .expect("the repeated frontier document projects within bounds")
+    );
 }
 
 fn leaked_package() -> (
@@ -109,11 +142,19 @@ fn equal_queries_give_equal_bytes_and_a_large_bound_is_complete() {
     let first = unbounded(Plain::Package { package, emission }, 10_000);
     let second = unbounded(Plain::Package { package, emission }, 10_000);
     assert!(first.complete && first.omitted.is_empty());
+    let context = FixtureContext::new();
+    let to_bytes = |result: &ViewResult| {
+        result
+            .to_bytes(context.bounds(), context.storage())
+            .expect("the result writes")
+    };
+    assert_eq!(to_bytes(&first), to_bytes(&second));
     assert_eq!(
-        first.to_bytes().expect("writes"),
-        second.to_bytes().expect("writes")
+        first
+            .document(context.bounds(), context.storage())
+            .expect("the result document projects within bounds")["format"],
+        "view-result/1"
     );
-    assert_eq!(first.document()["format"], "view-result/1");
 }
 
 #[trace("FSpec-FR-304-AC-6", "FR-1068-AC-2")]
@@ -187,11 +228,18 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
     assert_eq!(&actual[0].occurrence, selected_occurrence);
     assert_eq!(&actual[0].regions, &expected[0].1);
 
+    let context = FixtureContext::new();
     let absent = [
-        OccurrenceKey::new(node.clone(), Origin::new(Role::new("missing-role"), 0)),
+        OccurrenceKey::new(node.clone(), fixture_origin("missing-role", 0)),
         OccurrenceKey::new(
             node.clone(),
-            Origin::new(selected_occurrence.origin().role().clone(), u64::MAX),
+            Origin::construct(
+                selected_occurrence.origin().role().clone(),
+                u64::MAX,
+                context.bounds(),
+                context.storage(),
+            )
+            .expect("the missing ordinal is admissible"),
         ),
     ];
     for occurrence in absent {
@@ -205,18 +253,17 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
                 10_000,
                 InspectLimits::default(),
             ),
-            Err(StageFailure::Refused(QueryCause::Inspect(
-                InspectCause::UnknownOccurrence { .. }
+            Err(QueryFailure::Stage(StageFailure::Refused(
+                QueryCause::Inspect(InspectCause::UnknownOccurrence { .. })
             )))
         ));
     }
 
-    let foreign = NodeKey::new(
+    let foreign = fixture_key(
         "outside",
         vec![PathSegment::Text("not-in-package".to_owned())],
         0,
-    )
-    .expect("the foreign selector is well formed");
+    );
     assert!(matches!(
         run(
             Plain::Node {
@@ -227,8 +274,8 @@ fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
             10_000,
             InspectLimits::default(),
         ),
-        Err(StageFailure::Refused(QueryCause::Inspect(
-            InspectCause::UnknownNode { .. }
+        Err(QueryFailure::Stage(StageFailure::Refused(
+            QueryCause::Inspect(InspectCause::UnknownNode { .. })
         )))
     ));
 }
@@ -241,10 +288,14 @@ fn regions_and_the_frontier_name_nodes_of_the_package() {
     let result = unbounded(Plain::Package { package, emission }, 10_000);
     assert!(!result.regions.is_empty());
     for key in result.regions.keys() {
-        assert!(graph.node(key.clone()).is_some(), "{key}");
+        assert!(graph.node(key.clone()).is_some(), "{key:?}");
     }
     let bounded = unbounded(Plain::Package { package, emission }, 1);
-    let named: Vec<String> = graph.nodes().map(|node| node.key().to_string()).collect();
+    let context = FixtureContext::new();
+    let named: Vec<String> = graph
+        .nodes()
+        .map(|node| node_text(&node.key(), &context))
+        .collect();
     for entry in &bounded.omitted {
         if let super::OmittedEntry::Named { kind: "node", name } = entry {
             assert!(named.contains(name), "{name}");
@@ -267,7 +318,7 @@ fn a_resource_limit_below_the_work_is_a_limit_not_an_incomplete_view() {
     let result = run(Plain::Package { package, emission }, 10_000, limits);
     assert!(matches!(
         result,
-        Err(StageFailure::Limit(limit))
+        Err(QueryFailure::Stage(StageFailure::Limit(limit)))
             if limit.configured_bound() == total - 1 && limit.actual() == u128::from(total)
     ));
     let limits = InspectLimits {
@@ -298,15 +349,19 @@ fn a_form_without_a_rendering_refuses_with_no_bytes() {
         },
     ] {
         let view = subject.view_name();
+        let context = FixtureContext::new();
         let result = query_view(
             subject,
             &options(10, RenderForm::Dot),
             &RenderSources::from_sources(Vec::new()),
             InspectLimits::default(),
             fsl_replay::RenderLimits::default(),
-            &Cancel::new(),
+            context.bounds().cancel(),
+            context.bounds(),
+            context.storage(),
         );
-        let Err(StageFailure::Refused(QueryCause::Render(cause))) = result else {
+        let Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Render(cause)))) = result
+        else {
             panic!("dot refuses for {view}");
         };
         assert_eq!(cause, RenderCause::UnsupportedForm { view, form: "dot" });
@@ -382,27 +437,41 @@ fn a_request_document_is_admitted_or_refused_with_a_closed_cause() {
 #[test]
 fn an_unknown_subject_and_a_result_kind_refuse_when_bound() {
     let (package, emission) = leaked_package();
+    let context = FixtureContext::new();
     let bind = |bytes: Vec<u8>| {
         ViewDocument::from_bytes(&bytes)
             .expect("well formed")
-            .bind("fixture", package, emission)
+            .bind(
+                "fixture",
+                package,
+                emission,
+                context.bounds(),
+                context.storage(),
+            )
             .map(|query| query.subject.view_name())
     };
-    assert_eq!(bind(document(|_| {})), Ok("package"));
+    assert_eq!(
+        bind(document(|_| {})).expect("the package query binds"),
+        "package"
+    );
     assert!(matches!(
         bind(document(|value| value["subject"] = "missing".into())),
-        Err(ViewDocumentError::Invalid {
-            cause: ViewRequestCause::UnknownViewSubject,
-            member: "/subject",
-            ..
-        })
+        Err(InspectFailure::Stage(StageFailure::Refused(
+            ViewDocumentError::Invalid {
+                cause: ViewRequestCause::UnknownViewSubject,
+                member: "/subject",
+                ..
+            }
+        )))
     ));
     assert!(matches!(
         bind(document(|value| value["package"] = "other".into())),
-        Err(ViewDocumentError::Invalid {
-            member: "/package",
-            ..
-        })
+        Err(InspectFailure::Stage(StageFailure::Refused(
+            ViewDocumentError::Invalid {
+                member: "/package",
+                ..
+            }
+        )))
     ));
     let node = package
         .checker_record()
@@ -411,34 +480,40 @@ fn an_unknown_subject_and_a_result_kind_refuse_when_bound() {
         .find(|node| node.declaration().is_some())
         .expect("a declared node")
         .key();
-    let key = node.to_string();
+    let key = node_text(&node, &context);
     assert_eq!(
         bind(document(|value| {
             value["view"] = "node".into();
             value["subject"] = key.clone().into();
-        })),
-        Ok("node")
+        }))
+        .expect("the node query binds"),
+        "node"
     );
     for view in ["outcome", "counterexample", "trace", "state-graph"] {
         let refused = bind(document(|value| {
             value["view"] = view.into();
             value["subject"] = key.clone().into();
         }));
-        assert_eq!(
+        assert!(matches!(
             refused,
-            Err(ViewDocumentError::Incompatible(
-                InspectCause::IncompatibleSelection {
-                    selector: view.to_owned()
-                }
-            ))
-        );
+            Err(InspectFailure::Stage(StageFailure::Refused(ViewDocumentError::Incompatible(
+                InspectCause::IncompatibleSelection { selector }
+            )))) if selector == view
+        ));
     }
     assert!(matches!(
         bind(document(|value| {
             value["renderer"]["form"] = "dot".into();
         })),
-        Err(ViewDocumentError::Render(_))
+        Err(InspectFailure::Stage(StageFailure::Refused(
+            ViewDocumentError::Render(_)
+        )))
     ));
+}
+
+fn node_text(node: &filament_exact::NodeKey, context: &FixtureContext) -> String {
+    crate::node_selector_text(node, context.bounds(), context.storage())
+        .expect("the node spells within fixture bounds")
 }
 
 fn snapshot(index: u8) -> DocumentRef {
@@ -521,20 +596,24 @@ fn outcome_counterexample_trace_and_graph_queries_report_their_frontier() {
     assert!(bounded.rendered.as_str().contains("loop_start"));
 
     let function: &'static _ = Box::leak(Box::new(
-        fsl_replay::QualifiedName::new(vec![Identifier::new("seven").unwrap()]).unwrap(),
+        fsl_replay::QualifiedName::new(vec![fixture_identifier("seven")]).unwrap(),
     ));
     let source = b"language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         function seven using v(x: Int[0, 9], y: Int[0, 9]): Boolean pure { x < y }\n";
+    let context = FixtureContext::new();
     let site: &'static _ = Box::leak(Box::new(
         fsl_replay::call_site(
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("tests", "inspect"),
             fsl_replay::CallSiteUnit::new(String::from("fixture"), "inspect.native", source),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &fsl_replay::DependencyInput::default(),
-            &fsl_replay::RequestClocks::default(),
+            fsl_replay::CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &fsl_replay::DependencyInput::default(),
+                clocks: &fsl_replay::RequestClocks::default(),
+            },
             function,
+            &context.exec(),
         )
         .expect("the source locates seven")
         .site,
@@ -573,7 +652,8 @@ fn a_retained_state_graph_reports_its_frontier_and_no_graph_refuses() {
         5,
         InspectLimits::default(),
     );
-    let Err(StageFailure::Refused(QueryCause::Inspect(cause))) = result else {
+    let Err(QueryFailure::Stage(StageFailure::Refused(QueryCause::Inspect(cause)))) = result
+    else {
         panic!("no retained graph refuses");
     };
     assert_eq!(cause, InspectCause::UnavailableRetainedContent);
@@ -607,8 +687,10 @@ impl fsl_eval::simulation::TransitionSystem for Chain {
     type Finding = usize;
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(0))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(std::iter::once(Ok(0)))
     }
     fn key(&self, state: &usize) -> usize {
         *state
@@ -616,6 +698,7 @@ impl fsl_eval::simulation::TransitionSystem for Chain {
     fn successors(
         &self,
         state: &usize,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<
         fsl_eval::simulation::Expansion<String, usize, usize>,
         fsl_eval::simulation::ExpansionStop,
@@ -635,13 +718,18 @@ impl fsl_eval::simulation::TransitionSystem for Chain {
 impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
     type Reconstruction = usize;
 
-    fn reconstruction(&self, state: &usize) -> Result<usize, filament_canonical::Error> {
+    fn reconstruction(
+        &self,
+        state: &usize,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<usize, ReconstructionError> {
         Ok(*state)
     }
 
     fn restore(
         &self,
         reconstruction: &usize,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<usize, fsl_analyze::model_check::StateRebuildError> {
         Ok(*reconstruction)
     }
@@ -650,12 +738,16 @@ impl fsl_analyze::model_check::RetainedTransitionSystem for Chain {
 fn explore_chain(
     states: usize,
 ) -> fsl_analyze::model_check::GraphExploration<usize, String, usize, usize> {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     fsl_analyze::model_check::retain(
         &Chain(states),
         fsl_eval::simulation::ExplorationLimits::default(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         None,
         || false,
+        &mut ctx,
     )
     .expect("a chain has canonical identities")
 }
@@ -663,6 +755,7 @@ fn explore_chain(
 fn dot_trace(bound: u64) -> String {
     let states: &'static [DocumentRef] =
         Box::leak(vec![snapshot(1), snapshot(2), snapshot(3)].into());
+    let context = FixtureContext::new();
     let result = query_view(
         Plain::Trace {
             shape: fsl_eval::temporal::TemporalTrace::Lasso {
@@ -676,7 +769,9 @@ fn dot_trace(bound: u64) -> String {
         &RenderSources::from_sources(Vec::new()),
         InspectLimits::default(),
         fsl_replay::RenderLimits::default(),
-        &Cancel::new(),
+        context.bounds().cancel(),
+        context.bounds(),
+        context.storage(),
     )
     .map(fsl_foundation::diagnostic::Staged::into_value)
     .expect("the dot query succeeds");

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original record ownership; no H-production or wire-projection oracle.
 
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::budget::{
     BudgetStop, DiagnosticGrant, DiagnosticStop, DiagnosticWarningStream, OutputAdmission,
@@ -57,7 +57,6 @@ fn settled() -> ModelCheckRecord {
                 normalization: Default::default(),
                 observation: Default::default(),
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 0 },
-                meter: fsl_replay_base::limits::spine_limits::default_accounting(0),
                 emit: fsl_package::EmitLimits::fixture(),
             },
             proof_bounds: Vec::new(),
@@ -69,9 +68,11 @@ fn settled() -> ModelCheckRecord {
         smt_encoding: Default::default(),
     };
     let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: u64::MAX,
     });
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     fsl_replay_settle::model_check::settle::settle_model_check(
         ModelCheckOutcome::<ModelTransition>::BoundReached {
             depth: 0,
@@ -80,7 +81,6 @@ fn settled() -> ModelCheckRecord {
         fsl_replay_settle::model_check::settle::ModelSettlementRequest {
             certificate: &certificate,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay_certificate_check::execute::refusal::ReplayRefusal::Fault(
@@ -91,6 +91,7 @@ fn settled() -> ModelCheckRecord {
             )),
         },
         &mut owner,
+        &mut ctx,
     )
     .expect("a bound-reached record settles")
 }
@@ -155,18 +156,15 @@ fn assert_same_bound_terminal(actual: &crate::TerminalRecord, expected: &crate::
 fn zero_grant() -> DiagnosticGrant {
     DiagnosticGrant {
         retained_bytes: 0,
-        scalar_limits: ScalarLimits {
+        scalar_limits: ValueLimits {
             integer_bits: 0,
             decimal_digits: 0,
             scale_expansion: 0,
             text_input_bytes: 0,
             text_scalars: 0,
             normalized_scalars: 0,
-            projection_bytes: 0,
             unit_edges: 0,
             value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
         },
         max_candidates: 0,
     }
@@ -193,7 +191,6 @@ fn assert_original_denial(stream: &OriginalStream) {
     );
     assert_eq!(original.configured_bound(), 0);
     assert_eq!(usage.retained_bytes, 0);
-    assert_eq!(usage.work_units, 0);
 }
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]
@@ -264,17 +261,15 @@ fn original_nonclone_incomplete_moves_through_records_and_survives_conversion_de
 
     let terminal = model_terminal(model, RequestIndex::new(0), BackendId::new("en-1"))
         .expect("same main verdict conversion");
-    let terminal = terminal
-        .map_load_buffering_diagnostics(|previous| {
-            assert!(previous.is_none());
-            native.take()
-        });
+    let terminal = terminal.map_load_buffering_diagnostics(|previous| {
+        assert!(previous.is_none());
+        native.take()
+    });
     assert_original_denial(terminal.load_buffering_diagnostics().unwrap());
-    let mut terminal = terminal
-        .map_load_buffering_diagnostics(|original| {
-            native = original;
-            None::<crate::RecordedDiagnosticStream>
-        });
+    let mut terminal = terminal.map_load_buffering_diagnostics(|original| {
+        native = original;
+        None::<crate::RecordedDiagnosticStream>
+    });
     assert_same_bound_terminal(&terminal, &expected_terminal);
 
     let item = crate::OutcomeItem::from_terminal(&mut terminal)
@@ -352,7 +347,10 @@ fn projected_record_capabilities_and_absence_are_preserved() {
         _ => None,
     };
     assert_eq!(bound_depth(recovered.value()), Some(0));
-    assert_eq!(bound_depth(recovered.value()), bound_depth(expected.value()));
+    assert_eq!(
+        bound_depth(recovered.value()),
+        bound_depth(expected.value())
+    );
 }
 
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FR-226-AC-16")]
@@ -374,18 +372,14 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
     let previous_stream = || {
         crate::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
             warnings: Vec::new(),
-            usage: fsl_foundation::budget::DiagnosticUsage {
-                retained_bytes: 0,
-                work_units: 0,
-            },
+            usage: fsl_foundation::budget::DiagnosticUsage { retained_bytes: 0 },
         })
         .expect("genuine empty projected completion needs no shared allocation")
     };
-    let terminal = terminal
-        .map_load_buffering_diagnostics(|previous| {
-            assert!(previous.is_none());
-            Some(previous_stream())
-        });
+    let terminal = terminal.map_load_buffering_diagnostics(|previous| {
+        assert!(previous.is_none());
+        Some(previous_stream())
+    });
     let item = item
         .try_map_load_buffering_diagnostics(|previous| {
             assert!(previous.is_none());
@@ -457,7 +451,6 @@ fn prepared_original_targets_receive_the_native_stop_without_late_construction()
         expected_item_wire
     );
     assert_eq!(owner.usage().retained_bytes, 0);
-    assert_eq!(owner.usage().work_units, 0);
     assert!(matches!(
         owner.retain(1),
         Err(BudgetStop::Cancelled(CancelCause::Deadline))

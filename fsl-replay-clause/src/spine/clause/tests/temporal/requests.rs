@@ -43,7 +43,7 @@ pub(in crate::spine::clause::tests) fn report(request: ClauseRunRequest) -> Clau
 pub(super) fn emit_original(
     package: &fsl_package::CheckedPackage,
     selections: &[fsl_package_base::TemporalClockSelection],
-) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
+) -> Result<std::sync::Arc<fsl_package_base::Emission>, fsl_package_base::EmitRefusal> {
     let limits = fsl_package_base::EmitLimits::fixture();
     let request = fsl_package::EmitRequest::original(limits).selections(selections);
     fsl_package::emit(package, &request)

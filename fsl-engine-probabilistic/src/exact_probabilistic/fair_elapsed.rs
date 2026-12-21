@@ -5,7 +5,8 @@
 //! The scan decides only whether the claim has the same set of achievable
 //! values as its fairness-free twin. It computes no value.
 
-use filament_exact::{Integer, Rational};
+use crate::exact_probabilistic::item::{is_positive, Fail, ItemExec};
+use crate::exact_probabilistic::Q;
 use ix_trace_rs::implements;
 
 /// One reset root of one binding, in the source's own indices.
@@ -18,30 +19,35 @@ pub struct Root {
     /// A lock is reached by waiting before an operation.
     pub locked: bool,
     /// Each macro action is one whole positive draw law: `(post root, probability)`.
-    pub actions: Vec<Vec<(usize, Rational)>>,
+    pub actions: Vec<Vec<(usize, Q)>>,
 }
 
-fn one() -> Rational {
-    Rational::from_integer(Integer::one())
+/// Admit `units` state or edge visits against the item-wide count.
+fn visits(item: &ItemExec<'_>, units: usize) -> Result<(), Fail> {
+    for _ in 0..units {
+        item.visit().map_err(Fail::Stopped)?;
+    }
+    Ok(())
 }
 
 /// Whether every premise of the profile holds for `roots`: a quiescent-tail
 /// goal, no pretarget lock or idle tail, and every pretarget root ranked by the
 /// all-action descent scan. `Ok(false)` is a failed semantic premise; `Err` is
-/// the caller's actual work, storage or cancellation stop.
+/// the item's work, storage or cancellation stop.
 #[implements("FR-198-AC-12", "FR-198-AC-13", "FR-198-AC-14", "FR-198-AC-15")]
-pub fn admits<E>(
-    roots: &[Root],
-    mut step: impl FnMut(usize, usize) -> Result<(), E>,
-) -> Result<bool, E> {
+pub fn admits(roots: &[Root], item: &ItemExec<'_>) -> Result<bool, Fail> {
     let count = roots.len();
-    step(
-        1,
-        count.saturating_mul(std::mem::size_of::<Option<usize>>()),
+    visits(item, 1)?;
+    let _ranks = item.kernel(
+        item.storage().reserve(
+            u64::try_from(count.saturating_mul(std::mem::size_of::<Option<usize>>()))
+                .unwrap_or(u64::MAX),
+        ),
     )?;
+    let one = item.one()?;
     let mut rank: Vec<Option<usize>> = vec![None; count];
     for (at, root) in roots.iter().enumerate() {
-        step(1 + root.actions.len(), 0)?;
+        visits(item, 1 + root.actions.len())?;
         if root.target {
             if root.terminal != Some(true) || !root.actions.is_empty() {
                 return Ok(false);
@@ -53,15 +59,15 @@ pub fn admits<E>(
             return Ok(false);
         }
         for action in &root.actions {
-            step(1 + action.len(), 0)?;
-            let mut mass = Rational::from_integer(Integer::zero());
+            visits(item, 1 + action.len())?;
+            let mut mass = item.zero()?;
             for (post, probability) in action {
-                if *post >= count || *probability <= Rational::from_integer(Integer::zero()) {
+                if *post >= count || !is_positive(probability) {
                     return Ok(false);
                 }
-                mass = mass.add(probability);
+                mass = item.add(&mass, probability)?;
             }
-            if mass != one() {
+            if mass != one {
                 return Ok(false);
             }
         }
@@ -71,13 +77,13 @@ pub fn admits<E>(
     for level in 1..=count {
         let mut changed = false;
         for at in 0..count {
-            step(1, 0)?;
+            visits(item, 1)?;
             if rank[at].is_some() {
                 continue;
             }
             let mut every = true;
             for action in &roots[at].actions {
-                step(1 + action.len(), 0)?;
+                visits(item, 1 + action.len())?;
                 every &= action
                     .iter()
                     .any(|(post, _)| rank[*post].is_some_and(|earlier| earlier < level));
@@ -97,10 +103,12 @@ pub fn admits<E>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exact_probabilistic::item::fixture::{item, item_with};
+    use filament_exact::Cancel;
     use ix_trace_rs::trace;
 
-    fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fn ratio(numerator: i64, denominator: i64) -> Q {
+        item().small(numerator, denominator).expect("nonzero")
     }
 
     fn goal() -> Root {
@@ -112,7 +120,7 @@ mod tests {
         }
     }
 
-    fn pretarget(actions: Vec<Vec<(usize, Rational)>>) -> Root {
+    fn pretarget(actions: Vec<Vec<(usize, Q)>>) -> Root {
         Root {
             target: false,
             terminal: None,
@@ -122,7 +130,7 @@ mod tests {
     }
 
     fn run(roots: &[Root]) -> bool {
-        admits::<()>(roots, |_, _| Ok(())).expect("no stop")
+        admits(roots, &item()).expect("no stop")
     }
 
     /// Retx: one root, success 9/10 to the goal, loss 1/10 back to the root.
@@ -201,25 +209,30 @@ mod tests {
     #[trace("FR-198-AC-15")]
     #[test]
     fn a_stopped_scan_keeps_its_own_cause() {
+        use fsl_foundation::stop_record::StopCause;
+
         let roots = [
             pretarget(vec![vec![(1, ratio(9, 10)), (0, ratio(1, 10))]]),
             goal(),
         ];
-        assert_eq!(
-            admits(&roots, |_, bytes| if bytes == 0 {
-                Err("work")
-            } else {
-                Ok(())
-            }),
-            Err("work")
-        );
-        assert_eq!(
-            admits(&roots, |_, bytes| if bytes > 0 {
-                Err("storage")
-            } else {
-                Ok(())
-            }),
-            Err("storage")
-        );
+        // A visit bound of zero stops the scan's first unit of work.
+        let no_work = item_with(Cancel::new(), 0);
+        assert!(matches!(
+            admits(&roots, &no_work),
+            Err(Fail::Stopped(record)) if record.cause == StopCause::SearchLimit
+        ));
+        // A zero storage allowance stops the scan's first reservation.
+        let mut limits = default_limits();
+        limits.document.storage_bytes = 0;
+        let bounds = crate::exact_probabilistic::ItemBounds::new(&limits, &Cancel::new());
+        let no_storage = bounds.exec();
+        assert!(matches!(
+            admits(&roots, &no_storage),
+            Err(Fail::Stopped(record)) if record.cause == StopCause::StorageLimit
+        ));
+    }
+
+    fn default_limits() -> fsl_replay_base::limits::model_check_limits::ExactProbLimits {
+        fsl_replay_base::limits::model_check_limits::ExactProbLimits::default()
     }
 }

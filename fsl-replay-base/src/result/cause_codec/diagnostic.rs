@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed catalog classification of original codec failures (QSL-3899).
 
-use filament_exact::{IntegerReserveError, ValueFundingError};
+use filament_exact::IntegerReserveError;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
+
+use crate::shared_wire::diagnostic::{stop_allocation_bytes, stop_catalog};
 
 use super::{CauseCodecError, EnvironmentFailure, IncompleteProjectionNativeFailure};
 
@@ -15,10 +17,23 @@ impl CauseCodecError {
     #[implements("FR-286-AC-43")]
     pub fn output_admission_failure(&self) -> Option<&OutputAdmissionFailure> {
         match self {
-            Self::OutputAdmission(failure)
-            | Self::IncompleteProjectionAdmission(failure)
-            | Self::IdentityComparison(ValueFundingError::Policy(failure))
-            | Self::ProofBasisIdentityCopy(ValueFundingError::Policy(failure)) => Some(failure),
+            Self::OutputAdmission(failure) | Self::IncompleteProjectionAdmission(failure) => {
+                Some(failure)
+            }
+            _ => None,
+        }
+    }
+
+    /// The kernel stop this failure carries, if it is one: a cancellation,
+    /// deadline, value limit, storage bound or physical failure that arose
+    /// under the caller's bounds.
+    #[must_use]
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
+        match self {
+            Self::ProofBasisIdentityCopy(stop)
+            | Self::IdentityComparison(stop)
+            | Self::Stopped(stop)
+            | Self::ValueWire(ValueWireError::Stopped(stop)) => Some(stop),
             _ => None,
         }
     }
@@ -31,22 +46,7 @@ impl CauseCodecError {
         if self.catalog() != (Code::ResourceExhausted, "allocation-failed") {
             return None;
         }
-        if let Some(requested) = self.native_requested_bytes() {
-            return Some(requested);
-        }
-        match self {
-            Self::Storage {
-                failure: EnvironmentFailure::Allocation(request),
-                ..
-            }
-            | Self::ValueWire(ValueWireError::Storage {
-                failure: EnvironmentFailure::Allocation(request),
-                ..
-            }) if request.unit() == filament_semantic_value::declaration::StorageUnit::Bytes => {
-                Some(request.amount())
-            }
-            _ => None,
-        }
+        self.native_requested_bytes()
     }
 
     /// The catalog pair for the original typed failure. Structural codec
@@ -56,14 +56,15 @@ impl CauseCodecError {
         if let Some(failure) = self.output_admission_failure() {
             return crate::shared_wire::diagnostic::output_admission_catalog(failure);
         }
+        if let Some(stop) = self.stop() {
+            return stop_catalog(stop);
+        }
         let allocation = (Code::ResourceExhausted, "allocation-failed");
         let capacity = (Code::ResourceExhausted, "reservation-size-overflow");
         let invariant = (Code::RuntimeInvariant, "established-invariant-broken");
         match self {
             Self::ProofBasisIntegerCopy(IntegerReserveError::Allocation { .. })
             | Self::ProofBasisAllocation { .. }
-            | Self::IdentityComparison(ValueFundingError::Allocation { .. })
-            | Self::ProofBasisIdentityCopy(ValueFundingError::Allocation { .. })
             | Self::IncompleteProjectionNative(IncompleteProjectionNativeFailure::Allocation {
                 ..
             })
@@ -78,16 +79,12 @@ impl CauseCodecError {
             ) => match *never {},
             Self::PathAdmissionSizeOverflow
             | Self::ValueWire(ValueWireError::PathAdmissionSizeOverflow)
-            | Self::IdentityComparison(ValueFundingError::Capacity { .. })
-            | Self::ProofBasisIdentityCopy(ValueFundingError::Capacity { .. })
             | Self::IncompleteProjectionNative(IncompleteProjectionNativeFailure::Capacity {
                 ..
             }) => capacity,
             Self::OutputAdmissionUnavailable => invariant,
             Self::Storage { failure, .. }
             | Self::ValueWire(ValueWireError::Storage { failure, .. }) => match failure {
-                EnvironmentFailure::Allocation(_) => allocation,
-                EnvironmentFailure::Capacity(_) => capacity,
                 EnvironmentFailure::Limit(_) => {
                     (Code::ResourceExhausted, "insufficient-next-charge")
                 }
@@ -103,9 +100,11 @@ impl CauseCodecError {
             })) => allocation,
             Self::OutputAdmission(_)
             | Self::IncompleteProjectionAdmission(_)
-            | Self::IdentityComparison(ValueFundingError::Policy(_))
-            | Self::ProofBasisIdentityCopy(ValueFundingError::Policy(_)) => {
-                unreachable!("owner denial classified above")
+            | Self::IdentityComparison(_)
+            | Self::ProofBasisIdentityCopy(_)
+            | Self::Stopped(_)
+            | Self::ValueWire(ValueWireError::Stopped(_)) => {
+                unreachable!("owner denials and stops are classified above")
             }
             Self::ProofBasisIntegerCopy(IntegerReserveError::Denied)
             | Self::ValueWire(_)
@@ -135,17 +134,12 @@ impl CauseCodecError {
     /// one. Type-environment reservations retain their native units separately.
     #[implements("FR-286-AC-43")]
     fn native_requested_bytes(&self) -> Option<usize> {
+        if let Some(stop) = self.stop() {
+            return stop_allocation_bytes(stop);
+        }
         match self {
             Self::ProofBasisIntegerCopy(IntegerReserveError::Allocation { requested })
             | Self::ProofBasisAllocation { requested }
-            | Self::IdentityComparison(
-                ValueFundingError::Allocation { requested }
-                | ValueFundingError::Capacity { requested },
-            )
-            | Self::ProofBasisIdentityCopy(
-                ValueFundingError::Allocation { requested }
-                | ValueFundingError::Capacity { requested },
-            )
             | Self::IncompleteProjectionNative(
                 IncompleteProjectionNativeFailure::Allocation { requested }
                 | IncompleteProjectionNativeFailure::Capacity { requested },

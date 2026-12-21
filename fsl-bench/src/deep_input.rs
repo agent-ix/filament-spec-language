@@ -193,8 +193,8 @@ impl DeepInput {
         }
     }
 
-    /// Stage limits raised to fit this input: every size and work limit
-    /// covers the source, so what refuses it is the stage's own outcome.
+    /// Stage limits raised to fit this input, so what refuses it is the
+    /// stage's own outcome.
     ///
     /// No stage takes a depth limit: S1, S2 and the checker each walk an
     /// input of any depth on an explicit stack (FR-258).
@@ -205,9 +205,7 @@ impl DeepInput {
         limits.source.tokens = limits.source.tokens.max(bytes);
         limits.source.nodes = limits.source.nodes.max(bytes.saturating_mul(16));
         let wide = u64::try_from(bytes).unwrap_or(u64::MAX).saturating_mul(64);
-        limits.checking = CheckingLimits::new(wide)
-            .with_input_bytes(wide)
-            .with_work_budget(wide);
+        limits.checking = CheckingLimits::new(wide).with_input_bytes(wide);
         limits
     }
 
@@ -227,7 +225,9 @@ impl DeepInput {
         parser: &ParserContext,
     ) -> Result<EmittedUnit, FrontEndFailure> {
         use fsl_replay::spine::{check, package, parse_with_context, select};
-        let cancel = Cancel::new();
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
+        let cancel = bounds.cancel();
         let source = SourceIdentity::new("agent-ix", "fsl-bench");
         let parsed = parse_with_context(
             &ParseRequest {
@@ -236,7 +236,7 @@ impl DeepInput {
                 bytes: self.source.as_bytes(),
             },
             limits.source,
-            &cancel,
+            cancel,
             parser,
         )?
         .into_value();
@@ -244,7 +244,8 @@ impl DeepInput {
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
-            &cancel,
+            &bounds,
+            &storage,
         )?
         .into_value();
         let checked = check(
@@ -254,11 +255,12 @@ impl DeepInput {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )?
         .into_value();
-        Ok(package(&checked, PackageEmissionLimits::default(), &cancel)?.into_value())
+        Ok(package(&checked, PackageEmissionLimits::default(), cancel)?.into_value())
     }
 }
 

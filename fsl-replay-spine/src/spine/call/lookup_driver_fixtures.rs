@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use fsl_replay_spine::spine::{DependencyInput, SpineLimits};
 use fsl_foundation::SourceIdentity;
-use filament_exact::{Cancel, Integer, Value};
+use filament_exact::{Cancel, Integer, StorageBudget, StorageClass, Value};
 
 pub(crate) fn source() -> SourceIdentity {
     SourceIdentity::new("agent-ix", "spine-run-fixture")
@@ -55,7 +55,9 @@ pub(crate) fn lookup_driver_fixture(functions: &str) -> LookupDriverFixture {
          profile v = \"filament.model.complete/v1\";\n\
          model M = \"acme/orders\";\n{functions}\n"
     );
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 1_000_000);
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage).unwrap();
     LookupDriverFixture {
         source,
         packages,
@@ -74,11 +76,13 @@ pub(crate) fn lookup_driver_context(
     use filament_semantic_value::object_closure::ObjectClosure;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
-        admit_binding, AdmissionMeter, AdmissionOutcome, PopulationAdmissionLimits,
+        admit_binding_bounded, BoundedAdmissionOutcome, PopulationAdmissionLimits,
         PopulationDocument, PopulationMember,
     };
 
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 1_000_000);
     let source_identity = source();
     let parsed = fsl_replay_spine::spine::parse(
         &fsl_replay_spine::spine::ParseRequest {
@@ -95,7 +99,8 @@ pub(crate) fn lookup_driver_context(
         &parsed,
         &fixture.packages,
         SpineLimits::default().model,
-        &cancel,
+        &bounds,
+        &storage,
     )
     .expect("the lookup driver model selects")
     .into_value();
@@ -106,7 +111,8 @@ pub(crate) fn lookup_driver_context(
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .expect("the lookup driver source checks")
@@ -139,32 +145,43 @@ pub(crate) fn lookup_driver_context(
             field_values: Vec::new(),
         }],
     };
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::UNLIMITED);
-    let AdmissionOutcome::Admitted(binding) = admit_binding(
+    let BoundedAdmissionOutcome::Admitted(binding) = admit_binding_bounded(
         view,
         &document,
         &population_key,
         GeneralizationClosure::Closed,
         Some(1),
-        &mut meter,
-    ) else {
+        &PopulationAdmissionLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    )
+    .expect("the fixture population admission stays within bounds") else {
         panic!("the lookup driver population admits");
     };
     let universe = view
         .object_universe_of(&type_key)
         .expect("Gadget has a universe")
-        .identity()
+        .identity(&bounds, &storage)
         .expect("a universe identity");
-    let present = filament_exact::ObjectReference::new(
-        universe.clone(),
-        type_identity.clone(),
-        filament_exact::ObjectId::new("g1").unwrap(),
-    );
-    let absent = filament_exact::ObjectReference::new(
-        universe,
-        type_identity,
-        filament_exact::ObjectId::new("missing").unwrap(),
-    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let reference = |object: &str| {
+        let object = filament_exact::ObjectId::construct(
+            object.to_owned(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("a fixture object identity is nonempty");
+        filament_exact::ObjectReference::construct(
+            universe.clone(),
+            type_identity.clone(),
+            object,
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .expect("a fixture object reference is well formed")
+    };
+    let present = reference("g1");
+    let absent = reference("missing");
     let world = ObjectClosure::new(
         checked.package().checked().scope().types(),
         [
@@ -184,6 +201,8 @@ pub(crate) fn lookup_driver_context(
             ),
         ],
         &[],
+        &bounds,
+        &storage,
     )
     .expect("the lookup driver object closure admits");
     let population_id = binding.population_id();

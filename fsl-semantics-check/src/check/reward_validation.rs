@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! S3's finite reward-domain validation (FR-185).
 
+use super::exact_ops::Exact;
+use super::stage_exec::StageExec;
 use crate::check::node_walk::NodeWalk;
 use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::node::NodeKind;
-use filament_exact::{Charge, ChargePoint, Integer, Meter, Value, ValueType};
+use filament_exact::{EnumMember, Integer, Stop, Value, ValueType};
 
-use super::{
-    CheckCause, CheckingLimitKind, CheckingStage, SemanticCheckRefusal, SourceCheckedGraph,
-    StageLimitCause,
-};
+use super::{CheckCause, SemanticCheckRefusal, SourceCheckedGraph};
 use crate::model::reward::RewardEvaluator;
 
 enum Domain {
@@ -19,31 +18,34 @@ enum Domain {
 }
 
 impl Domain {
-    fn current(&self) -> Option<Value> {
-        match self {
-            Self::Values { values, index } => values.get(*index).cloned(),
-            Self::Integers { current, .. } => Some(Value::Integer(current.clone())),
+    fn current(&self, exact: Exact<'_>) -> Result<Option<Value>, Stop> {
+        Ok(match self {
+            Self::Values { values, index } => values
+                .get(*index)
+                .map(|value| value.checked_copy(exact.bounds(), exact.storage()))
+                .transpose()?,
+            Self::Integers { current, .. } => Some(Value::Integer(exact.copy(current)?)),
             Self::Empty => None,
-        }
+        })
     }
 
-    fn advance(&mut self) -> bool {
-        match self {
+    fn advance(&mut self, exact: Exact<'_>) -> Result<bool, Stop> {
+        Ok(match self {
             Self::Values { values, index } if *index + 1 < values.len() => {
                 *index += 1;
                 true
             }
             Self::Integers { current, upper } => {
-                let next = current.add(&Integer::one());
-                if next <= upper.clone() {
+                let next = exact.add(current, &Integer::one())?;
+                if exact.less(upper, &next)? {
+                    false
+                } else {
                     *current = next;
                     true
-                } else {
-                    false
                 }
             }
             Self::Values { .. } | Self::Empty => false,
-        }
+        })
     }
 
     fn reset(&mut self) {
@@ -59,11 +61,10 @@ impl Domain {
 pub(super) fn check_reward_signs(
     graph: &SourceCheckedGraph,
     evaluator: &dyn RewardEvaluator,
-    meter: &mut Meter,
-    work_limit: u64,
+    exec: &mut StageExec,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     for reward in graph.checked().probabilistic_model().rewards() {
-        check_reward(graph, reward, evaluator, meter, work_limit)?;
+        check_reward(graph, reward, evaluator, exec)?;
     }
     Ok(())
 }
@@ -72,8 +73,7 @@ fn check_reward(
     graph: &SourceCheckedGraph,
     reward: &CheckedReward,
     evaluator: &dyn RewardEvaluator,
-    meter: &mut Meter,
-    work_limit: u64,
+    exec: &mut StageExec,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     let parameter_count = reward.parameters().len();
     let mut read = vec![false; parameter_count];
@@ -85,37 +85,53 @@ fn check_reward(
         }
     }
 
+    let exact = Exact::new(exec.bounds(), exec.storage());
+    let stopped = |stop: Stop| {
+        vec![super::stage_exec::stop_refusal(
+            &crate::check::probabilistic::evaluation_location(reward.declared()),
+            &stop,
+        )]
+    };
     let mut arguments = reward
         .parameters()
         .iter()
-        .map(|(_, ty)| representative(ty))
-        .collect::<Vec<_>>();
+        .map(|(_, ty)| representative(ty, exact))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(stopped)?;
     let mut positions = Vec::new();
     let mut domains = Vec::new();
     for (position, (name, ty)) in reward.parameters().iter().enumerate() {
         if !read[position] {
             continue;
         }
-        let domain = graph
+        let domain = match graph
             .checked()
             .probabilistic_model()
             .random_parameter(reward.operation().key(), name)
-            .map(|random| Domain::Values {
+        {
+            Some(random) => Some(Domain::Values {
                 values: random
                     .support()
                     .iter()
-                    .map(|support| support.value().0.clone())
-                    .collect(),
+                    .map(|support| {
+                        support
+                            .value()
+                            .0
+                            .checked_copy(exact.bounds(), exact.storage())
+                    })
+                    .collect::<Result<_, _>>()
+                    .map_err(stopped)?,
                 index: 0,
-            })
-            .or_else(|| finite_domain(ty));
+            }),
+            None => finite_domain(ty, exact).map_err(stopped)?,
+        };
         let Some(domain) = domain else {
             return Ok(());
         };
         if matches!(domain, Domain::Empty) {
             return Ok(());
         }
-        if let Some(value) = domain.current() {
+        if let Some(value) = domain.current(exact).map_err(stopped)? {
             arguments[position] = value;
         }
         positions.push(position);
@@ -123,30 +139,32 @@ fn check_reward(
     }
 
     loop {
-        let denied = meter
-            .charge(Charge::new(ChargePoint::DeclarationCheck).work(Integer::one()))
-            .err();
-        if let Some(denied) = denied {
-            let refusal = SemanticCheckRefusal {
-                location: crate::check::probabilistic::evaluation_location(reward.declared()),
-                cause: Box::new(CheckCause::ResourceExhausted(Box::new(StageLimitCause {
-                    stage: CheckingStage::Typing,
-                    kind: CheckingLimitKind::WorkBudget,
-                    limit: work_limit,
-                    actual: u128::from(denied.consumed)
-                        + denied.next_charge.to_u64().unwrap_or(u64::MAX) as u128,
-                    region: None,
-                }))),
-            };
-            return Err(vec![refusal]);
-        }
+        exec.bounds().poll().map_err(stopped)?;
 
-        match evaluator.evaluate(&graph.checked, reward, arguments.clone(), meter) {
+        let copied = arguments
+            .iter()
+            .map(|argument| argument.checked_copy(exact.bounds(), exact.storage()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(stopped)?;
+        match evaluator
+            .evaluate(
+                &graph.checked,
+                reward,
+                copied,
+                exec.bounds(),
+                exec.storage(),
+            )
+            .map_err(stopped)?
+        {
             Ok(Value::Integer(value)) if value.is_negative() => {
-                return Err(vec![negative_refusal(reward, &arguments)]);
+                return Err(vec![
+                    negative_refusal(reward, &arguments, exact).map_err(stopped)?
+                ]);
             }
             Ok(Value::Quantity(value)) if value.magnitude().numerator().is_negative() => {
-                return Err(vec![negative_refusal(reward, &arguments)]);
+                return Err(vec![
+                    negative_refusal(reward, &arguments, exact).map_err(stopped)?
+                ]);
             }
             Ok(_) => {}
             Err(failure) => {
@@ -162,16 +180,18 @@ fn check_reward(
         }
         let mut advanced = false;
         for index in (0..domains.len()).rev() {
-            if domains[index].advance() {
+            if domains[index].advance(exact).map_err(stopped)? {
                 arguments[positions[index]] = domains[index]
-                    .current()
+                    .current(exact)
+                    .map_err(stopped)?
                     .expect("a finite non-empty domain advances to a value");
                 advanced = true;
                 break;
             }
             domains[index].reset();
             arguments[positions[index]] = domains[index]
-                .current()
+                .current(exact)
+                .map_err(stopped)?
                 .expect("a finite non-empty domain resets to a value");
         }
         if !advanced {
@@ -181,27 +201,29 @@ fn check_reward(
     Ok(())
 }
 
-fn finite_domain(ty: &ValueType) -> Option<Domain> {
-    match ty {
+fn finite_domain(ty: &ValueType, exact: Exact<'_>) -> Result<Option<Domain>, Stop> {
+    Ok(match ty {
         ValueType::Boolean => Some(Domain::Values {
             values: vec![Value::Boolean(false), Value::Boolean(true)],
             index: 0,
         }),
         ValueType::Int(interval) => Some(Domain::Integers {
-            current: interval.lower().clone(),
-            upper: interval.upper().clone(),
+            current: exact.copy(interval.lower())?,
+            upper: exact.copy(interval.upper())?,
         }),
         ValueType::Enum(shape) => {
             let values = shape
                 .variants()
                 .enumerate()
                 .map(|(rank, variant)| {
-                    Value::Enum(filament_exact::EnumMember::new(
+                    Ok(Value::Enum(EnumMember::construct(
                         variant.clone(),
                         u32::try_from(rank).expect("enum rank fits u32"),
-                    ))
+                        exact.bounds(),
+                        exact.storage(),
+                    )?))
                 })
-                .collect::<Vec<_>>();
+                .collect::<Result<Vec<_>, Stop>>()?;
             if values.is_empty() {
                 Some(Domain::Empty)
             } else {
@@ -209,31 +231,41 @@ fn finite_domain(ty: &ValueType) -> Option<Domain> {
             }
         }
         _ => None,
-    }
+    })
 }
 
-fn representative(ty: &ValueType) -> Value {
-    match ty {
+fn representative(ty: &ValueType, exact: Exact<'_>) -> Result<Value, Stop> {
+    Ok(match ty {
         ValueType::Boolean => Value::Boolean(false),
         ValueType::Integer | ValueType::Int(_) => Value::Integer(Integer::from(0_i64)),
-        ValueType::Enum(shape) => shape
-            .variants()
-            .next()
-            .cloned()
-            .map(|variant| Value::Enum(filament_exact::EnumMember::new(variant, 0)))
-            .unwrap_or(Value::Boolean(false)),
+        ValueType::Enum(shape) => match shape.variants().next() {
+            Some(variant) => Value::Enum(EnumMember::construct(
+                variant.clone(),
+                0,
+                exact.bounds(),
+                exact.storage(),
+            )?),
+            None => Value::Boolean(false),
+        },
         _ => Value::Boolean(false),
-    }
+    })
 }
 
-fn negative_refusal(reward: &CheckedReward, arguments: &[Value]) -> SemanticCheckRefusal {
+/// The refusal of a negative reward, naming each argument by its complete
+/// value spelling under the stage bounds.
+fn negative_refusal(
+    reward: &CheckedReward,
+    arguments: &[Value],
+    exact: Exact<'_>,
+) -> Result<SemanticCheckRefusal, Stop> {
+    let spelling = fsl_foundation::diagnostic::Spelling::new(exact.bounds(), exact.storage());
     let values = reward
         .parameters()
         .iter()
         .zip(arguments)
-        .map(|((name, _), value)| (name.clone(), format!("{value:?}")))
-        .collect();
-    SemanticCheckRefusal {
+        .map(|((name, _), value)| Ok((name.clone(), spelling.value(value)?)))
+        .collect::<Result<_, Stop>>()?;
+    Ok(SemanticCheckRefusal {
         location: crate::check::probabilistic::evaluation_location(reward.declared()),
         cause: Box::new(CheckCause::Probabilistic(Box::new(
             super::ProbabilisticCause::NegativeReward {
@@ -242,5 +274,5 @@ fn negative_refusal(reward: &CheckedReward, arguments: &[Value]) -> SemanticChec
                 arguments: values,
             },
         ))),
-    }
+    })
 }

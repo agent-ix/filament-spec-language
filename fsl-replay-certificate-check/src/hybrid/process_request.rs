@@ -7,22 +7,21 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use filament_canonical::Limits;
 use filament_contract_model::{
-    read_checked_package, read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
+    read_checked_package, read_checked_package_bounded,
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
+    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::{BackendId, RequestIndex};
-use ix_trace_rs::implements;
 use fsl_package_read::dependency_artifact::DependencyArtifact;
 use fsl_package_read::input_preparation::{
     InputPreparation, InputPreparationFailure, InputPreparationStop,
 };
-use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
 use fsl_package_read::source_read::read_hybrid_items;
 use fsl_package_read::source_read::HybridRead;
 use fsl_package_read::source_read::ReadHybridClaim;
 use fsl_package_read::{BarePackage, SelectedHybrid, SelectedHybridReadError};
+use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -202,18 +201,11 @@ pub enum HybridProcessRequestRefusal {
     /// The request carried a non-canonical or invalid v2 package.
     #[error("the request package was not admitted as checked-package/v2")]
     PackageRefused,
-    /// The host refused an allocation the reader had admitted; this is a
-    /// tool failure, not a package refusal.
-    #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
-    /// The original caller's strict package-read budget refused a charge.
-    #[error("the original process package admission stopped: {}", .0.label())]
-    PackageBudget(Box<PackageAdmissionRefusal>),
+    /// The caller's bounds, cancellation or storage owner stopped the package
+    /// read: no judgement of the package and no verdict. The stop is carried
+    /// as it arose.
+    #[error("the process package read stopped")]
+    Stopped(Box<filament_exact::Stop>),
     /// The caller's original native validation stop.
     #[error(transparent)]
     Preparation(Box<InputPreparationFailure>),
@@ -250,15 +242,15 @@ impl From<InputPreparationStop> for HybridProcessRequestRefusal {
 }
 
 struct ProcessValidation<'a> {
-    budget: &'a mut NativeJoinBudget,
-    cancel: &'a Cancel,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 impl ProcessValidation<'_> {
-    fn input(&mut self) -> InputPreparation<'_> {
+    fn input(&self) -> InputPreparation<'_> {
         InputPreparation::new(
-            Some(self.budget),
-            self.cancel,
+            self.bounds,
+            self.storage,
             NativeJoinLocus {
                 source: NativeJoinLocusSource::Package,
                 form: "hybrid-process-validation",
@@ -267,42 +259,20 @@ impl ProcessValidation<'_> {
     }
 
     fn admit(
-        &mut self,
+        &self,
         bytes: &[u8],
         context: &HybridProcessPackageContext,
     ) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
-        use fsl_package_read::internal::package_admission::{
-            budget_exhausted_refusal, budget_incomplete_refusal,
-        };
-        use CheckedPackageBudgetedDispatchResult as Read;
-        self.input().work(0)?;
-        // The strict IR reader has an atomic budgeted entry. Its original
-        // first unpaid charge takes precedence over a later cancellation poll.
-        let original =
-            read_checked_package_with_budget(bytes, context.limits, &context.evidence, self.budget);
-        match original {
-            Read::BudgetIncomplete(stop) => Err(HybridProcessRequestRefusal::PackageBudget(
-                Box::new(budget_incomplete_refusal(stop)),
-            )),
-            Read::Exhausted(stop) => Err(HybridProcessRequestRefusal::PackageBudget(Box::new(
-                budget_exhausted_refusal(stop, self.budget),
-            ))),
-            other => {
-                self.input().work(0)?;
-                match other {
-                    Read::AdmittedV2(package) => Ok(package),
-                    Read::HostAllocationFailed(failure) => {
-                        Err(HybridProcessRequestRefusal::HostAllocationFailed(failure))
-                    }
-                    _ => Err(HybridProcessRequestRefusal::PackageRefused),
-                }
-            }
+        let result = read_checked_package_bounded(
+            bytes, context.limits, &context.evidence, self.bounds, self.storage,
+        );
+        if !matches!(&result, CheckedPackageDispatchResult::Stopped(_)) {
+            self.bounds.poll().map_err(|stop| HybridProcessRequestRefusal::Stopped(Box::new(stop)))?;
         }
+        map_dispatch_result(result)
     }
 
-    fn decode(&mut self, text: &str) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
-        let mut input = self.input();
-        input.work(1 + (text.len() as u128) * 2)?;
+    fn decode(text: &str, input: &mut InputPreparation<'_>) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
         input.storage(text.len() as u128, text.len() as u128)?;
         decode_wire_package(text)
     }
@@ -356,9 +326,12 @@ impl HybridProcessRequest {
         stage: &HybridProcessStage,
     ) -> Result<Self, HybridProcessRequestRefusal> {
         admit_package(package, context)?;
-        let dependencies = stage.dependencies.iter()
+        let dependencies = stage
+            .dependencies
+            .iter()
             .map(|dependency| (dependency.identity.as_str(), dependency.package.as_slice()));
-        let composed = Self::compose_frame(package, deadline_ms, items, &stage.manifest, dependencies)?;
+        let composed =
+            Self::compose_frame(package, deadline_ms, items, &stage.manifest, dependencies)?;
         Self::read(composed.bytes(), context)?;
         Ok(composed)
     }
@@ -367,7 +340,10 @@ impl HybridProcessRequest {
     /// package item through the original native allowance.
     #[doc(hidden)]
     #[implements("FR-447-AC-20", "FR-940-AC-67")]
-    #[allow(clippy::too_many_arguments, reason = "The frame binds the exact package, selection, and caller resource owners.")]
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "The frame binds the exact package, selection, and caller resource owners."
+    )]
     pub fn compose_selected(
         package: &[u8],
         context: &mut HybridProcessPackageContext,
@@ -376,40 +352,43 @@ impl HybridProcessRequest {
         manifest: &[Value],
         dependencies: &[DependencyArtifact],
         selected: &SelectedHybrid,
-        budget: &mut NativeJoinBudget,
-        cancel: &Cancel,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, HybridProcessRequestRefusal> {
-        let mut validation = ProcessValidation { budget, cancel };
+        let validation = ProcessValidation { bounds, storage };
+        let mut input = validation.input();
         for dependency in dependencies {
             let package = validation.admit(&dependency.bytes, context)?;
             context.insert_dependency_package(
-                dependency.identity.as_str(), HybridProcessDependencyPackage(package),
+                dependency.identity.as_str(),
+                HybridProcessDependencyPackage(package),
             )?;
         }
         let fund_payload = |input: &mut InputPreparation<'_>, len: usize| {
             let encoded = (len as u128).div_ceil(3) * 4;
-            input.work(1 + len as u128)?;
             input.storage(encoded, encoded)
         };
-        fund_payload(&mut validation.input(), package.len())?;
+        fund_payload(&mut input, package.len())?;
         for dependency in dependencies {
-            fund_payload(&mut validation.input(), dependency.bytes.len())?;
+            fund_payload(&mut input, dependency.bytes.len())?;
         }
-        let dependency_index = (dependencies.len() as u128)
-            * (std::mem::size_of::<(&str, &[u8])>() as u128);
+        let dependency_index =
+            (dependencies.len() as u128) * (std::mem::size_of::<(&str, &[u8])>() as u128);
         if dependency_index != 0 {
-            validation.input().storage(dependency_index, dependency_index)?;
+            input.storage(dependency_index, dependency_index)?;
         }
-        let dependency_bytes = dependencies.iter()
+        let dependency_bytes = dependencies
+            .iter()
             .map(|dependency| (dependency.identity.as_str(), dependency.bytes.as_ref()));
         let composed = Self::compose_frame(
-            package, deadline_ms, std::slice::from_ref(item), manifest, dependency_bytes,
+            package,
+            deadline_ms,
+            std::slice::from_ref(item),
+            manifest,
+            dependency_bytes,
         )?;
         let bytes = composed.bytes();
-        validation.input().work(bytes.len() as u128)?;
-        validation
-            .input()
-            .storage(bytes.len() as u128, bytes.len() as u128)?;
+        input.storage(bytes.len() as u128, bytes.len() as u128)?;
         let (request, _) = read_frame(bytes)?;
         let mut previous: Option<&str> = None;
         for dependency in &request.dependencies {
@@ -418,11 +397,13 @@ impl HybridProcessRequest {
             {
                 return Err(HybridProcessRequestRefusal::MalformedRequest);
             }
-            let bytes = validation.decode(&dependency.package)?;
+            let mut decoding = validation.input();
+            let bytes = ProcessValidation::decode(&dependency.package, &mut decoding)?;
             validation.admit(&bytes, context)?;
             previous = Some(&dependency.identity);
         }
-        let bytes = validation.decode(&request.package)?;
+        let mut decoding = validation.input();
+        let bytes = ProcessValidation::decode(&request.package, &mut decoding)?;
         let admitted = validation.admit(&bytes, context)?;
         check_request_header(&request)?;
         let [item] = request.items.as_slice() else {
@@ -433,7 +414,6 @@ impl HybridProcessRequest {
             SolverBudget::read_hybrid(budget).map_err(HybridProcessRequestRefusal::Budget)?;
         }
         let bare = BarePackage::new(&admitted);
-        let mut input = validation.input();
         let read = bare
             .hybrid_reader()
             .select(selected.name(), &mut input)
@@ -483,10 +463,7 @@ impl HybridProcessRequest {
         }
         let mut dependencies: Vec<_> = dependencies.collect();
         dependencies.sort_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
-        if dependencies
-            .windows(2)
-            .any(|pair| pair[0].0 == pair[1].0)
-        {
+        if dependencies.windows(2).any(|pair| pair[0].0 == pair[1].0) {
             return Err(HybridProcessRequestRefusal::MalformedRequest);
         }
         let mut wire_items = Vec::with_capacity(items.len());
@@ -564,14 +541,17 @@ impl HybridProcessRequest {
         }
         let package_bytes = decode_wire_package(&wire.package)?;
         let package = admit_package(&package_bytes, context)?;
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
         let graph = fsl_package_base::wire_id::WireGraph::new(
             package
                 .resolved_graph()
                 .nodes
                 .iter()
                 .map(|node| &node.node_id),
+            bounds,
+            storage,
         )
-        .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?;
+        .map_err(wire_refusal(HybridProcessRequestRefusal::PackageRefused))?;
         let package_wire = DeepValue(
             read_deep_value(&package_bytes)
                 .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?,
@@ -601,20 +581,47 @@ impl HybridProcessRequest {
             selected.push(&claim_node.node_id);
             admitted_items.push((RequestIndex::new(position), budget, item.options.clone()));
         }
-        let hybrids = read_hybrid_items(&package, &graph, &selected, context.limits.nodes)
-            .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?;
-        let items = admitted_items
-            .into_iter()
-            .zip(&hybrids.claims)
-            .map(
-                |((request_index, budget, options), claim)| AdmittedHybridProcessItem {
-                    request_index,
-                    claim: claim.clone(),
-                    budget,
-                    options,
+        let hybrids = read_hybrid_items(
+            &package,
+            &graph,
+            &selected,
+            context.limits.nodes,
+            bounds,
+            storage,
+        )
+        .map_err(|error| match error {
+            fsl_package_read::source_read::HybridReadError::Stopped(stop) => {
+                HybridProcessRequestRefusal::Stopped(Box::new(stop))
+            }
+            _ => HybridProcessRequestRefusal::PackageRefused,
+        })?;
+        let mut items = Vec::new();
+        items.try_reserve_exact(admitted_items.len()).map_err(|_| {
+            HybridProcessRequestRefusal::Stopped(Box::new(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: admitted_items
+                        .len()
+                        .saturating_mul(size_of::<AdmittedHybridProcessItem>()),
                 },
-            )
-            .collect();
+            )))
+        })?;
+        for ((request_index, budget, options), claim) in
+            admitted_items.into_iter().zip(&hybrids.claims)
+        {
+            let claim = ReadHybridClaim {
+                node: claim.node.clone(),
+                claim: claim
+                    .claim
+                    .checked_copy(bounds, storage)
+                    .map_err(|stop| HybridProcessRequestRefusal::Stopped(Box::new(stop)))?,
+            };
+            items.push(AdmittedHybridProcessItem {
+                request_index,
+                claim,
+                budget,
+                options,
+            });
+        }
         Ok(AdmittedHybridProcessRequest {
             package,
             manifest,
@@ -652,7 +659,8 @@ fn read_frame(
 }
 
 fn check_request_header(request: &ProcessRequestWire) -> Result<(), HybridProcessRequestRefusal> {
-    if request.items.is_empty() || request.deadline_ms == 0 || request.deadline_ms > MAX_SAFE_COUNT {
+    if request.items.is_empty() || request.deadline_ms == 0 || request.deadline_ms > MAX_SAFE_COUNT
+    {
         return Err(HybridProcessRequestRefusal::MalformedRequest);
     }
     Ok(())
@@ -769,7 +777,8 @@ impl AdmittedHybridProcessRequest {
             entry
                 .get("cause")
                 .ok_or(HybridProcessRequestRefusal::ResultMismatch)?,
-        )?;
+        )
+        .map_err(|stop| HybridProcessRequestRefusal::Stopped(Box::new(stop)))??;
         if !matches!(&cause, InconclusiveCause::NoInitialState) {
             return Err(HybridProcessRequestRefusal::ResultMismatch);
         }
@@ -829,8 +838,8 @@ fn map_dispatch_result(
 ) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
     match result {
         CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            Err(HybridProcessRequestRefusal::HostAllocationFailed(failure))
+        CheckedPackageDispatchResult::Stopped(stop) => {
+            Err(HybridProcessRequestRefusal::Stopped(Box::new(stop)))
         }
         CheckedPackageDispatchResult::Refused(_)
         | CheckedPackageDispatchResult::Incomplete(_)
@@ -843,56 +852,36 @@ fn map_dispatch_result(
 #[cfg(test)]
 mod host_allocation_tests {
     use super::{map_dispatch_result, HybridProcessRequestRefusal};
-    use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
-        NativeJoinLocusSource,
-    };
+    use filament_contract_model::CheckedPackageDispatchResult;
     use ix_trace_rs::trace;
 
-    /// FSpec FR-330-AC-17 and FSL FR-096-AC-24: hybrid package reads preserve
-    /// host allocation as a host error with stage and requested size.
+    /// FSpec FR-330-AC-17 and FSL FR-096-AC-24: bounded package reads preserve
+    /// a host allocation stop without judging the package.
     #[trace("FSpec-FR-330-AC-17", "FR-096-AC-24")]
     #[test]
-    fn hybrid_reader_host_allocation_is_not_a_package_refusal() {
-        // Supplied native payloads: transport controls, not allocator injection.
-        for (stage, ordinal, form, requested, consumed, stage_name) in [
-            (
-                filament_contract_model::PackageReadStage::Envelope,
-                0,
-                "package_bytes",
-                32,
-                64,
-                "Envelope",
-            ),
-            (
-                filament_contract_model::PackageReadStage::Graph,
-                7,
-                "model_correspondence_node_ref_order",
-                128,
-                512,
-                "Graph",
-            ),
-        ] {
-            let failure = CheckedPackageHostAllocationFailed {
-                stage,
-                locus: NativeJoinLocus {
-                    source: NativeJoinLocusSource::PackageRead(stage, ordinal),
-                    form,
-                },
-                requested,
-                consumed,
+    fn hybrid_reader_host_allocation_is_preserved_as_a_stop() {
+        for requested_bytes in [32, 128] {
+            let stop = filament_exact::Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                requested_bytes,
+            });
+            let result = map_dispatch_result(CheckedPackageDispatchResult::Stopped(stop.clone()));
+            let Err(HybridProcessRequestRefusal::Stopped(found)) = result else {
+                panic!("reader allocation stop must remain a stop");
             };
-            let result =
-                map_dispatch_result(CheckedPackageDispatchResult::HostAllocationFailed(failure));
-
-            let Err(HybridProcessRequestRefusal::HostAllocationFailed(found)) = result else {
-                panic!("reader allocation failure must remain a host failure");
-            };
-            assert_eq!(found, failure);
-            let message = HybridProcessRequestRefusal::HostAllocationFailed(found).to_string();
-            assert!(message.contains(stage_name));
-            assert!(message.contains(&format!("{requested} bytes")));
+            assert_eq!(*found, stop);
         }
+    }
+}
+
+/// A wire-graph failure as `refused`, or the stop it carries.
+fn wire_refusal(
+    refused: HybridProcessRequestRefusal,
+) -> impl FnOnce(fsl_package_base::wire_id::WireIdError) -> HybridProcessRequestRefusal {
+    move |error| match error {
+        fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+            HybridProcessRequestRefusal::Stopped(Box::new(stop))
+        }
+        _ => refused,
     }
 }
 
@@ -908,9 +897,10 @@ fn claim_position(
 ) -> Result<usize, HybridProcessRequestRefusal> {
     let id: filament_contract_model::CheckedNodeId = serde_json::from_str(&claim_node.to_string())
         .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
     let key = graph
-        .key(&id)
-        .map_err(|_| HybridProcessRequestRefusal::ClaimMismatch)?;
+        .key(&id, bounds, storage)
+        .map_err(wire_refusal(HybridProcessRequestRefusal::ClaimMismatch))?;
     let position = graph
         .index_of(&key)
         .and_then(|index| usize::try_from(index).ok())
@@ -956,15 +946,21 @@ mod claim_position_tests {
     use serde_json::json;
 
     fn fixture() -> (Value, WireGraph) {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let id = json!({"package": "p", "path": ["clause", {"operand": 0}], "ordinal": 0});
         let clause = json!({"node_id": id, "semantic_form": "temporal_clause",
             "occurrences": [{"role": "claim", "ordinal": 0}]});
         let nodes = json!([clause.clone(), clause,
             {"node_id": {"package": "p", "path": ["a"], "ordinal": 0}},
             {"node_id": {"package": "p", "path": ["b"], "ordinal": 0}}]);
-        let graph = WireGraph::of_package_value(&json!({"semantic_graph": {
-            "nodes": nodes, "operand_rows": [[2], [3], [], []]
-        }}))
+        let graph = WireGraph::of_package_value(
+            &json!({"semantic_graph": {
+                "nodes": nodes, "operand_rows": [[2], [3], [], []]
+            }}),
+            ctx.bounds(),
+            ctx.builder(),
+        )
         .unwrap();
         (nodes, graph)
     }

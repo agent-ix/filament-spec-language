@@ -10,6 +10,7 @@
 //! and evaluating a dispatched call through it.
 
 use crate::cause_assertions;
+use crate::support::route;
 
 use std::collections::BTreeMap;
 
@@ -23,8 +24,8 @@ use filament_eval::{CallFailure, Evaluation};
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::EffectiveId;
 use filament_exact::IllTypedCause;
-use filament_exact::{Integer, IntegerInterval, LimitKind, Meter, Outcome, ScalarLimits};
-use filament_exact::{ObjectId, ObjectReference, UniverseId};
+use filament_exact::{Integer, IntegerInterval, Outcome};
+use filament_exact::{ObjectReference, UniverseId};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
@@ -68,20 +69,6 @@ use fsl_semantics::model::observation::{
     AdmissionUsage, AdmittedObservations, DocumentRef, Observation,
 };
 
-const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 fn assert_state_model_ill_typed(
     refusal: &SemanticCheckRefusal,
     expected: IllTypedCause,
@@ -113,7 +100,11 @@ fn view_type(view: &EffectiveView, label: &str) -> EffectiveId {
     view.declarations()
         .iter()
         .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == original)
-        .map(|entry| entry.effective_id())
+        .map(|entry| {
+            crate::kernel::built(
+                entry.effective_id(&crate::kernel::bounds(), &crate::kernel::storage()),
+            )
+        })
         .unwrap_or_else(|| panic!("{label} has a type-level effective declaration"))
 }
 
@@ -173,7 +164,7 @@ fn size_clause(kind: DeclaredClauseKind) -> ModelClause {
 }
 
 fn types(receiver_type: EffectiveId) -> TypeEnvironment {
-    TypeEnvironment::new(
+    crate::kernel::type_environment(
         [],
         [ObjectTypeDeclaration::new(
             receiver_type,
@@ -189,7 +180,7 @@ fn universe() -> UniverseId {
 }
 
 fn receiver_reference(receiver_type: EffectiveId, identity: &str) -> ObjectReference {
-    ObjectReference::new(universe(), receiver_type, ObjectId::new(identity).unwrap())
+    crate::object_reference(universe(), receiver_type, crate::object_id(identity))
 }
 
 fn objects(receiver_type: EffectiveId, identity: &str) -> ObjectEnvironment {
@@ -199,6 +190,8 @@ fn objects(receiver_type: EffectiveId, identity: &str) -> ObjectEnvironment {
             &types,
             [(receiver_reference(receiver_type, identity), vec![])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     )
@@ -334,7 +327,12 @@ fn d07_dispatch_call_admitted_only_inside_invariant_precondition_postcondition()
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap();
-    let parameters = vec![("self".to_owned(), ValueType::Reference(receiver_type))];
+    let parameters = || {
+        vec![(
+            "self".to_owned(),
+            ValueType::Reference(receiver_type.clone()),
+        )]
+    };
     let expression = dispatch_expression();
 
     for allowed in [
@@ -343,7 +341,7 @@ fn d07_dispatch_call_admitted_only_inside_invariant_precondition_postcondition()
         ClauseKind::Postcondition,
     ] {
         let checked = package.check_clause_expression(
-            parameters.clone(),
+            parameters(),
             &expression,
             None,
             allowed,
@@ -358,7 +356,7 @@ fn d07_dispatch_call_admitted_only_inside_invariant_precondition_postcondition()
 
     let refusal = package
         .check_clause_expression(
-            parameters,
+            parameters(),
             &expression,
             None,
             ClauseKind::Body,
@@ -424,8 +422,15 @@ fn d07_own_shape_a_dispatch_call_inside_an_ordinary_function_body_is_refused() {
 #[test]
 fn dispatch_argument_never_admits_integer_to_int_coercion() {
     let receiver_type = object_type("ix://test/orders/dispatch-calls.Receiver");
-    let narrow =
-        ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(10_i64)).unwrap());
+    let narrow = ValueType::Int(
+        IntegerInterval::construct(
+            Integer::from(0_i64),
+            Integer::from(10_i64),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
+    );
     let mut package = one_candidate_package(receiver_type.clone(), None, ValueType::Integer);
     package.functions[0].parameters.push((
         "n".to_owned(),
@@ -477,7 +482,7 @@ fn dispatch_argument_admits_a_reference_upcast() {
         crate::support::type_form::named_type_form("Super"),
     ));
     package.dispatch_operations[0].parameters = vec![ValueType::Reference(super_type.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(receiver_type.clone(), "Receiver", vec![]),
@@ -573,7 +578,7 @@ fn record_dispatch_package_guarded(
         DeclaredClauseKind::Body,
     );
     package.dispatch_operations[0].parameters = vec![ValueType::Composite(money.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [
             record(money.clone(), "Money", vec![]),
             record(taxed.clone(), "TaxedMoney", vec![money.clone()]),
@@ -689,7 +694,11 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
     ] {
         let precondition = guard.map(Expression::boolean);
         let (declarations, [_, taxed, _]) = record_dispatch_package_guarded(precondition);
-        let types = declarations.types.clone();
+        let types = crate::kernel::built(
+            declarations
+                .types
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        );
         let checked_package = declarations
             .check(
                 CheckMode::Linked,
@@ -721,6 +730,8 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
                     "amount",
                     filament_exact::FieldValue::Present(Value::Integer(Integer::from(5_i64))),
                 )],
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .unwrap();
         let evaluation = package
@@ -731,7 +742,7 @@ fn a_dispatched_call_with_a_child_argument_runs_through_guard_and_body() {
                     argument,
                 ],
                 &objects(receiver_type.clone(), "r1"),
-                &mut Meter::new(SCALAR_UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .unwrap();
         match (expected, evaluation.outcome) {
@@ -766,7 +777,7 @@ fn dispatch_argument_refuses_a_reference_downcast() {
         crate::support::type_form::named_type_form("Sub"),
     ));
     package.dispatch_operations[0].parameters = vec![ValueType::Reference(sub_type.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(receiver_type.clone(), "Receiver", vec![]),
@@ -820,7 +831,7 @@ fn dispatch_argument_refuses_an_unrelated_reference_type() {
         crate::support::type_form::named_type_form("Super"),
     ));
     package.dispatch_operations[0].parameters = vec![ValueType::Reference(super_type.clone())];
-    package.types = TypeEnvironment::new(
+    package.types = crate::kernel::type_environment(
         [],
         [
             ObjectTypeDeclaration::new(receiver_type.clone(), "Receiver", vec![]),
@@ -949,10 +960,16 @@ fn checked_package_call_refuses_a_non_callable_by_name_function_found_by_lookup(
     .expect("a single clause-kind function with no dispatch table checks cleanly");
     let package = CheckedPackage::link(graph);
     let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let refusal = package
         .call(
-            &QualifiedName::unqualified("internal_guard").unwrap(),
+            &QualifiedName::unqualified(
+                "internal_guard",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .unwrap(),
             Vec::new(),
             &objects,
             &mut meter,
@@ -1236,10 +1253,9 @@ fn ab_bridge_clauses(
             )],
         );
         clauses.result.insert(operation.clone(), ValueType::Integer);
-        clauses.own_body.insert(
-            operation.clone(),
-            Expression::integer(Integer::from(result)),
-        );
+        clauses
+            .own_body
+            .insert(operation.clone(), Expression::integer(result));
     }
     if let Some(pa) = pa {
         clauses.own_precondition.insert(a, pa);
@@ -1282,13 +1298,21 @@ fn ab_bridge_declarations(
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -1342,7 +1366,8 @@ fn d06_bridge_absent_precondition_selects_most_specific_never_the_less_specific(
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1355,22 +1380,11 @@ fn d06_bridge_absent_precondition_selects_most_specific_never_the_less_specific(
         Outcome::Completed(Value::Integer(value)) => assert_eq!(value, Integer::from(2_i64)),
         other => panic!("expected a completed Integer(2) (B's own body), got {other:?}"),
     }
-    // Rooted at `model.B.size` itself (M5, #204 round 1: `B` redefines
-    // `A.size`, so it is exposed only by its own root, never `A`'s), this
-    // table has `B.size` as its one and only candidate: `dispatch.select`
-    // sizes `value_occurrences` and its own work-unit charge by that one
-    // candidate; `function.call` then charges one further work unit for
-    // B's own body — A's body is never even built into this table's own
-    // `functions`, let alone charged.
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 1);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
 }
 
 /// D06 (FR-151-AC-7/AC-8): an `A`-typed receiver with `A`'s own precondition
 /// `false` (no ancestor to inherit from — `A` is the family's root) is
-/// refused `Undefined::PreconditionFalse`, and the candidate body's own
-/// `function.call` never charges: only `dispatch.select`'s own charge is
-/// consumed.
+/// refused `Undefined::PreconditionFalse` before the candidate body runs.
 #[trace(
     "FSpec-TC-196",
     "TC-407",
@@ -1397,7 +1411,8 @@ fn d06_bridge_false_precondition_is_undefined_and_never_charges_function_call() 
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1428,10 +1443,6 @@ fn d06_bridge_false_precondition_is_undefined_and_never_charges_function_call() 
             ]),
         }
     );
-    // Only `dispatch.select` charges (sized by the family's two distinct
-    // candidates); the candidate body's own `function.call` never runs.
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 2);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
 }
 
 /// FR-090-AC-11/TC-407: a dispatched `receiver.member(args)` call nested
@@ -1467,7 +1478,8 @@ fn d06_bridge_false_precondition_reports_the_dispatched_calls_own_locus_not_the_
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1591,7 +1603,8 @@ fn d06_two_operations_sharing_one_table_report_the_operation_actually_dispatched
         .unwrap();
     let package = CheckedPackage::link(package);
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1690,7 +1703,8 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1710,7 +1724,6 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
             ]),
         }
     );
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 2);
 }
 
 /// FR-151-AC-7: the same `B`-typed receiver with `A`'s own precondition
@@ -1718,9 +1731,7 @@ fn d06_bridge_own_and_ancestor_precondition_both_false_selects_b_never_a() {
 /// not block the call once the ancestor term is satisfied. Both `B`'s own
 /// clause and the combinator are present and genuinely evaluated (unlike
 /// the absent-precondition case, which never builds a combinator at all),
-/// so this charges one work unit more than that case: `dispatch.select`,
-/// the combinator's own `function.call`, and the candidate body's
-/// `function.call`.
+/// and it completes with `B`'s own body.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-7")]
 #[test]
 fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
@@ -1745,7 +1756,8 @@ fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
         )
         .unwrap();
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -1758,7 +1770,6 @@ fn d06_bridge_own_false_ancestor_true_completes_through_combinator() {
         Outcome::Completed(Value::Integer(value)) => assert_eq!(value, Integer::from(2_i64)),
         other => panic!("expected a completed Integer(2) (B's own body), got {other:?}"),
     }
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 3);
 }
 
 /// `self.size() >= 0`: a precondition that dispatches back into the same
@@ -1918,13 +1929,21 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -1954,7 +1973,8 @@ fn d06_bridge_ancestor_let_binder_colliding_with_descendant_parameter_does_not_c
         .unwrap();
     let package = CheckedPackage::link(package);
 
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluation = package
         .evaluate(
             &checked,
@@ -2045,7 +2065,12 @@ fn bridge_bundle() -> DomainPackage {
 }
 
 fn bridge_view(domain_package: &DomainPackage) -> EffectiveView {
-    match normalize(domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match normalize(
+        domain_package,
+        ModelNormalizationLimits::UNLIMITED,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed effective view, got {other:?}"),
     }
@@ -2071,7 +2096,7 @@ fn bridge_keys_object_types_by_their_effective_identity() {
         BTreeMap::from([(a.clone(), vec![]), (b.clone(), vec![a.clone()])])
     );
 
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         [],
         supertypes.into_iter().map(|(key, supertypes)| {
             let name = if key == a { "A" } else { "B" };
@@ -2079,8 +2104,22 @@ fn bridge_keys_object_types_by_their_effective_identity() {
         }),
     )
     .unwrap();
-    assert!(types.conforms(b.clone(), a.clone()));
-    assert!(!types.conforms(a, b));
+    assert!(types
+        .conforms(
+            &b,
+            &a,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
+    assert!(!types
+        .conforms(
+            &a,
+            &b,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
 }
 
 /// `EffectiveView::type_identities` holds exactly the view's type-level
@@ -2144,10 +2183,9 @@ fn bridge_clauses(receiver_type: EffectiveId) -> OperationClauses {
             )],
         );
         clauses.result.insert(operation.clone(), ValueType::Integer);
-        clauses.own_body.insert(
-            operation.clone(),
-            Expression::integer(Integer::from(result)),
-        );
+        clauses
+            .own_body
+            .insert(operation.clone(), Expression::integer(result));
     }
     clauses
 }
@@ -2184,18 +2222,30 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
     });
-    let types = declarations.types.clone();
+    let types = crate::kernel::built(
+        declarations
+            .types
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+    );
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2212,6 +2262,8 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
                 (receiver_reference(b_type, "b1"), vec![]),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -2229,7 +2281,8 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         .unwrap();
     let package = CheckedPackage::link(package);
 
-    let mut meter_a = Meter::new(SCALAR_UNLIMITED);
+    let meter_a_bounds = route::bounds();
+    let mut meter_a = route::root(&meter_a_bounds);
     let evaluation_a = package
         .evaluate(
             &checked,
@@ -2242,13 +2295,6 @@ fn bridge_links_a_real_family_and_evaluates_through_the_built_table() {
         Outcome::Completed(Value::Integer(value)) => assert_eq!(value, Integer::from(1_i64)),
         other => panic!("expected a completed Integer(1) for an A receiver, got {other:?}"),
     }
-    // The linked family has two candidates (`model.A.size`, `model.B.size`
-    // via its redefinition of `model.A.size`): `dispatch.select` sizes
-    // `value_occurrences` by that count, exercising the bridge's own
-    // `distinct` candidate-count assembly, not only a single-candidate
-    // table (already covered by this file's `d06_*`/`d07_*`/`d08_*` tests
-    // against a hand-built package).
-    assert_eq!(meter_a.consumed(LimitKind::ValueOccurrences), 2);
 }
 
 /// The environment the bridge returns declares the domain package's object
@@ -2274,7 +2320,13 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
     );
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: DeclarationKey::fixture("ix://test/orders/A/size"),
             closure: GeneralizationClosure::Closed,
@@ -2284,9 +2336,19 @@ fn bridge_environment_admits_a_subtype_argument_at_a_supertype_parameter() {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
-    let conforms = declarations.types.conforms(b_type.clone(), a_type.clone());
+    let conforms = declarations
+        .types
+        .conforms(
+            &b_type.clone(),
+            &a_type.clone(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the conformance walk completes");
     let package = declarations
         .check(
             CheckMode::Linked,
@@ -2366,13 +2428,19 @@ fn bridge_links_an_object_type_specializing_a_process() {
     clauses.result.insert(operation.clone(), ValueType::Integer);
     clauses
         .own_body
-        .insert(operation.clone(), Expression::integer(Integer::from(1_i64)));
+        .insert(operation.clone(), Expression::integer(1_i64));
     let mut meter = fsl_semantics::model::accounting::NormalizationMeter::new(
         ModelNormalizationLimits::UNLIMITED,
     );
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: operation,
             closure: GeneralizationClosure::Closed,
@@ -2382,6 +2450,8 @@ fn bridge_links_an_object_type_specializing_a_process() {
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     declarations
@@ -2434,12 +2504,11 @@ fn expression_spans(expression: &Expression) -> DeclarationSpans {
 }
 
 /// TC-196 D01's runtime half: the real linked diamond dispatches a `D`
-/// receiver through `B.size` and a `C` receiver through `A.size`. The
-/// evaluator charges the full family at selection, then runs the chosen body
-/// and the invariant comparison.
+/// receiver through `B.size` and a `C` receiver through `A.size`, and a
+/// cancelled handle stops the dispatched call with its cause.
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-8")]
 #[test]
-fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
+fn d01_runtime_dispatches_d_and_c_receivers_and_stops_when_cancelled() {
     let domain_package = DomainPackage::new(
         DomainPackageRef::fixture("bundle.dispatch-calls-d01"),
         vec![
@@ -2471,7 +2540,13 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
     );
     let mut declarations_a = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &DispatchRoot {
             key: DeclarationKey::fixture("ix://test/orders/A/size"),
             closure: GeneralizationClosure::Closed,
@@ -2481,11 +2556,31 @@ fn d01_runtime_dispatches_d_and_c_receivers_and_observes_the_work_limit() {
         "fixture".to_owned(),
         &mut normalization_meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected D01's linked dispatch family, got {refusal:?}"));
-    let types = declarations_a.types.clone();
-    assert!(types.conforms(d_type.clone(), a_type.clone()));
-    assert!(types.conforms(c_type.clone(), a_type.clone()));
+    let types = crate::kernel::built(
+        declarations_a
+            .types
+            .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+    );
+    assert!(types
+        .conforms(
+            &d_type,
+            &a_type,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
+    assert!(types
+        .conforms(
+            &c_type,
+            &a_type,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        )
+        .expect("the conformance walk completes"));
 
     let invariant = Expression::binary(
         BinaryOperator::GreaterOrEqual,
@@ -2518,30 +2613,35 @@ invariant I using v on A at current { true }
     )
     .expect("the invariant source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let mut invariant_template = PackageDeclarations::assemble(
-        parsed.source().reference().clone(),
-        "fixture".to_owned(),
-        fsl_forms::build_unit(&parsed).expect("the invariant forms build"),
-        fsl_semantics::model::intake::SelectedModels::default(),
-        Vec::new(),
-    )
-    .expect("the original assembler creates the invariant")
-    .state_clauses
-    .pop()
-    .expect("the invariant is retained");
-    invariant_template.source_owner = None;
-    invariant_template.name_span = Span { start: 0, end: 0 };
-    invariant_template.context = a_type.clone();
-    invariant_template.selection = AuthoredProfileSelection {
-        selection: filament_semantic_value::selection::ProfileSelection {
-            alias: "v".to_owned(),
-            identity: profile_identity.clone(),
-        },
-        span: Span { start: 0, end: 0 },
-        identity_span: Span { start: 0, end: 0 },
+    let invariant_template = || {
+        let mut template = PackageDeclarations::assemble(
+            parsed.source().reference().clone(),
+            "fixture".to_owned(),
+            fsl_forms::build_unit(&parsed).expect("the invariant forms build"),
+            fsl_semantics::model::intake::SelectedModels::default(),
+            Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the original assembler creates the invariant")
+        .state_clauses
+        .pop()
+        .expect("the invariant is retained");
+        template.source_owner = None;
+        template.name_span = Span { start: 0, end: 0 };
+        template.context = a_type.clone();
+        template.selection = AuthoredProfileSelection {
+            selection: filament_semantic_value::selection::ProfileSelection {
+                alias: "v".to_owned(),
+                identity: profile_identity.clone(),
+            },
+            span: Span { start: 0, end: 0 },
+            identity_span: Span { start: 0, end: 0 },
+        };
+        template
     };
     let add_invariant = |name: &str, body: Expression| {
-        let mut clause = invariant_template.clone();
+        let mut clause = invariant_template();
         clause.name = name.to_owned();
         clause.spans = expression_spans(&body);
         clause.body = body;
@@ -2568,6 +2668,8 @@ invariant I using v on A at current { true }
                 (receiver_reference(c_type.clone(), "c1"), vec![]),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -2610,143 +2712,76 @@ invariant I using v on A at current { true }
             created: Vec::new(),
             deleted: Vec::new(),
         };
-    let evaluate_clause = |clause_name: &str, receiver_type, identity: &str, limits| {
-        let observations =
-            admit_fixture_observation(clause_name, receiver_reference(receiver_type, identity));
-        let mut meter = Meter::new(limits);
-        let evaluation = package
-            .evaluate_clause(
-                &QualifiedName::unqualified(clause_name).unwrap(),
-                &observations,
-                &mut meter,
-            )
-            .unwrap();
-        (evaluation.evaluation, meter)
-    };
+    let evaluate_clause =
+        |clause_name: &str, receiver_type, identity: &str, bounds: &filament_exact::Bounds| {
+            let observations =
+                admit_fixture_observation(clause_name, receiver_reference(receiver_type, identity));
+            package
+                .evaluate_clause(
+                    &QualifiedName::unqualified(
+                        clause_name,
+                        &route::bounds(),
+                        &route::builder(route::STORAGE_BYTES),
+                    )
+                    .unwrap(),
+                    &observations,
+                    &mut route::root(bounds),
+                )
+                .unwrap()
+                .evaluation
+        };
 
-    let (selected_d, _) = evaluate_clause("D01SelectD", d_type.clone(), "d1", SCALAR_UNLIMITED);
+    let selected_d = evaluate_clause("D01SelectD", d_type.clone(), "d1", &route::bounds());
     assert!(matches!(
         evaluated(selected_d),
         Outcome::Completed(Value::Boolean(true))
     ));
-    let (d_candidate_on_c, _) =
-        evaluate_clause("D01SelectD", c_type.clone(), "c1", SCALAR_UNLIMITED);
+    let d_candidate_on_c = evaluate_clause("D01SelectD", c_type.clone(), "c1", &route::bounds());
     assert!(matches!(
         evaluated(d_candidate_on_c),
         Outcome::Completed(Value::Boolean(false))
     ));
-    let (selected_c, _) = evaluate_clause("D01SelectA", c_type.clone(), "c1", SCALAR_UNLIMITED);
+    let selected_c = evaluate_clause("D01SelectA", c_type.clone(), "c1", &route::bounds());
     assert!(matches!(
         evaluated(selected_c),
         Outcome::Completed(Value::Boolean(true))
     ));
-    let (a_candidate_on_d, _) =
-        evaluate_clause("D01SelectA", d_type.clone(), "d1", SCALAR_UNLIMITED);
+    let a_candidate_on_d = evaluate_clause("D01SelectA", d_type.clone(), "d1", &route::bounds());
     assert!(matches!(
         evaluated(a_candidate_on_d),
         Outcome::Completed(Value::Boolean(false))
     ));
 
-    let (evaluation_a, _) = evaluate_clause("D01Invariant", a_type, "a1", SCALAR_UNLIMITED);
+    let evaluation_a = evaluate_clause("D01Invariant", a_type, "a1", &route::bounds());
     assert!(matches!(
         evaluated(evaluation_a),
         Outcome::Completed(Value::Boolean(true))
     ));
 
-    let (evaluation_d, meter_d) = evaluate_clause(
-        "D01Invariant",
-        d_type.clone(),
-        "d1",
-        ScalarLimits {
-            work_units: 6,
-            ..SCALAR_UNLIMITED
-        },
-    );
-    assert!(matches!(
-        evaluation_d.outcome,
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
-    ));
-    let charges = [
-        filament_exact::ChargePoint::DispatchSelect,
-        filament_exact::ChargePoint::FunctionCall,
-        filament_exact::ChargePoint::OrderingOperands,
-        filament_exact::ChargePoint::OrderingArithmetic,
-        filament_exact::ChargePoint::OrderingResultRetain,
-    ];
-    assert_eq!(crate::support::admitted_charge_points(&meter_d), charges);
-    assert_eq!(meter_d.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(meter_d.consumed(LimitKind::ResultUnits), 1);
-    assert_eq!(meter_d.consumed(LimitKind::ValueOccurrences), 2);
+    for (receiver_type, identity) in [(d_type.clone(), "d1"), (c_type, "c1")] {
+        let evaluation = evaluate_clause("D01Invariant", receiver_type, identity, &route::bounds());
+        assert!(matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+        ));
+    }
 
-    let (evaluation_c, meter_c) = evaluate_clause(
-        "D01Invariant",
-        c_type,
-        "c1",
-        ScalarLimits {
-            work_units: 6,
-            ..SCALAR_UNLIMITED
-        },
-    );
-    assert!(matches!(
-        evaluation_c.outcome,
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
-    ));
-    assert_eq!(meter_c.consumed(LimitKind::WorkUnits), 6);
-    assert_eq!(meter_c.consumed(LimitKind::ResultUnits), 1);
-    assert_eq!(meter_c.consumed(LimitKind::ValueOccurrences), 2);
-
-    let (evaluation_five, meter_five) = evaluate_clause(
-        "D01Invariant",
-        d_type.clone(),
-        "d1",
-        ScalarLimits {
-            work_units: 5,
-            ..SCALAR_UNLIMITED
-        },
-    );
-    assert!(matches!(
-        evaluation_five.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record == (filament_exact::Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 5,
-                consumed: 5,
-                next_charge: 1_i64.into(),
-                charge_point: filament_exact::ChargePoint::OrderingResultRetain,
-            })
-    ));
-    assert_eq!(
-        crate::support::admitted_charge_points(&meter_five),
-        charges[..4]
-    );
-    assert_eq!(meter_five.consumed(LimitKind::WorkUnits), 5);
-    assert_eq!(meter_five.consumed(LimitKind::ResultUnits), 0);
-    assert_eq!(meter_five.consumed(LimitKind::ValueOccurrences), 2);
-
-    let (evaluation_one, meter_one) = evaluate_clause(
+    let stopped = evaluate_clause(
         "D01Invariant",
         d_type,
         "d1",
-        ScalarLimits {
-            work_units: 1,
-            ..SCALAR_UNLIMITED
-        },
+        &route::cancelled(filament_exact::CancelCause::Requested),
     );
-    assert!(matches!(
-        evaluation_one.outcome,
-        FamilyOutcome::Evaluated(Outcome::Incomplete(record))
-            if record == (filament_exact::Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 1,
-                consumed: 0,
-                next_charge: 2_i64.into(),
-                charge_point: filament_exact::ChargePoint::DispatchSelect,
-            })
-    ));
-    assert!(meter_one.admitted_charges().is_empty());
-    assert_eq!(meter_one.consumed(LimitKind::WorkUnits), 0);
-    assert_eq!(meter_one.consumed(LimitKind::ResultUnits), 0);
-    assert_eq!(meter_one.consumed(LimitKind::ValueOccurrences), 0);
+    assert!(
+        matches!(
+            stopped.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            }))
+        ),
+        "a cancelled handle stops the dispatched call: {:?}",
+        stopped.outcome
+    );
 }
 
 /// `model.A` (declares `size`), `model.C` (`<- model.A`, no operation record
@@ -2806,13 +2841,21 @@ fn bridge_exposes_dispatch_through_an_inherited_static_type_that_never_redefines
     };
     let declarations = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| {
         panic!("expected a linked, checked dispatch family, got {refusal:?}")
@@ -2903,13 +2946,21 @@ fn not_a_query_refusal(domain_package: &DomainPackage) -> DispatchBridgeRefusal 
     };
     checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect_err("a non-query dispatch target must refuse, not link")
 }
@@ -3107,13 +3158,21 @@ fn checked_dispatch_operation_checks_root_key_first_not_record_order() {
     };
     let refusal = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view).unwrap(),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect_err("neither candidate declares a result: the family must refuse, not link");
     match refusal {
@@ -3180,11 +3239,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     let (keys, composites) = money_family();
     let amount = || Expression::field(Expression::name("m".to_owned()), "amount");
     let compare = |operator: BinaryOperator, bound: i64| {
-        Expression::binary(
-            operator,
-            amount(),
-            Expression::integer(Integer::from(bound)),
-        )
+        Expression::binary(operator, amount(), Expression::integer(bound))
     };
     let a = DeclarationKey::fixture("ix://test/orders/A/size");
     let b = DeclarationKey::fixture("ix://test/orders/B/size");
@@ -3204,11 +3259,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     clauses.own_body.insert(a.clone(), amount());
     clauses.own_body.insert(
         b.clone(),
-        Expression::binary(
-            BinaryOperator::Add,
-            amount(),
-            Expression::integer(Integer::from(100_i64)),
-        ),
+        Expression::binary(BinaryOperator::Add, amount(), Expression::integer(100_i64)),
     );
     clauses
         .own_precondition
@@ -3223,7 +3274,7 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     let mut meter = fsl_semantics::model::accounting::NormalizationMeter::new(
         ModelNormalizationLimits::UNLIMITED,
     );
-    let types = TypeEnvironment::new(
+    let types = crate::kernel::type_environment(
         composites,
         [
             ObjectTypeDeclaration::new(a_type.clone(), "A", vec![]),
@@ -3234,13 +3285,17 @@ fn money_bridge(root_at_b: bool) -> MoneyBridge {
     .unwrap();
     let declarations = checked_dispatch_operation(
         &view,
-        types.clone(),
+        crate::kernel::built(
+            types.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &root,
         &clauses,
         fsl_semantics::check::fixture_source(),
         "fixture".to_owned(),
         &mut meter,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .unwrap_or_else(|refusal| panic!("expected a linked dispatch family, got {refusal:?}"));
     let package = CheckedPackage::link(
@@ -3313,11 +3368,20 @@ fn run_money_call(
                     )
                 })
                 .collect(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap();
     let receiver = receiver_reference(runtime_type, "r1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&bridge.types, [(receiver.clone(), vec![])], &[]).unwrap(),
+        ObjectClosure::new(
+            &bridge.types,
+            [(receiver.clone(), vec![])],
+            &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
     );
     Ok(bridge
         .package
@@ -3325,7 +3389,7 @@ fn run_money_call(
             &checked,
             vec![Value::Reference(receiver), value],
             &objects,
-            &mut Meter::new(SCALAR_UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap())
 }

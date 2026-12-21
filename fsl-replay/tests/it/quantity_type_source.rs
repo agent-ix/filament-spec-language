@@ -13,18 +13,22 @@ const HEADER: &str =
 const UNITS: &str = "dimension Length;\nunit m : Length = rational(1, 1);\n";
 
 fn admit(body: &str) -> Result<(), AdmittedRefusal> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: format!("{HEADER}{UNITS}{body}").as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: format!("{HEADER}{UNITS}{body}").as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .map(drop)
 }
 

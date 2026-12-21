@@ -10,7 +10,7 @@
 
 use filament_checked::model::probabilistic::{CheckedReward, ProbScheduler};
 use filament_checked::node::NodeKind;
-use filament_exact::{Meter, Value};
+use filament_exact::{Bounds, Stop, StorageBudget, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_foundation::diagnostic::Code;
@@ -18,8 +18,11 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
 use ix_trace_rs::implements;
 
+use crate::exact::{copy_all, exact};
+
 mod export_prism;
 mod export_tchecker;
+mod exact;
 mod fragment;
 mod interpreter;
 mod model;
@@ -79,7 +82,7 @@ pub fn validate_quantile_scheduler(
 /// A state-indexed action relation for a finite, exact probabilistic model.
 /// Each action is a finite distribution over state indices. The target set is
 /// supplied separately to the reachability query.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct TinyMdp {
     actions: Vec<Vec<Vec<(usize, filament_exact::Rational)>>>,
 }
@@ -103,8 +106,8 @@ impl TinyMdp {
                         construct: "empty probabilistic support".to_owned(),
                     });
                 }
-                let mut total =
-                    filament_exact::Rational::from_integer(filament_exact::Integer::zero());
+                let exact = exact();
+                let mut total = exact.zero()?;
                 for (destination, probability) in action {
                     if *destination >= actions.len() {
                         return Err(ReferenceRefusal {
@@ -112,16 +115,14 @@ impl TinyMdp {
                                 .to_owned(),
                         });
                     }
-                    if probability
-                        < &filament_exact::Rational::from_integer(filament_exact::Integer::zero())
-                    {
+                    if exact.lt(probability, &exact.zero()?)? {
                         return Err(ReferenceRefusal {
                             construct: "negative probability weight".to_owned(),
                         });
                     }
-                    total = total.add(probability);
+                    total = exact.add(&total, probability)?;
                 }
-                if total != filament_exact::Rational::from_integer(filament_exact::Integer::one()) {
+                if total != exact.one()? {
                     return Err(ReferenceRefusal {
                         construct: "probability weights do not sum to one".to_owned(),
                     });
@@ -157,33 +158,34 @@ impl TinyMdp {
                 construct: "initial state or target set outside finite state space".to_owned(),
             });
         }
-        let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-        let one = filament_exact::Rational::from_integer(filament_exact::Integer::one());
-        let mut values: Vec<_> = targets
+        let exact = exact();
+        let mut values = targets
             .iter()
-            .map(|target| if *target { one.clone() } else { zero.clone() })
-            .collect();
+            .map(|target| if *target { exact.one() } else { exact.zero() })
+            .collect::<Result<Vec<_>, _>>()?;
         for _ in 0..horizon {
-            let mut next = values.clone();
+            let mut next = copy_all(&values)?;
             for (state, actions) in self.actions.iter().enumerate() {
                 if targets[state] {
                     continue;
                 }
-                next[state] = actions
-                    .iter()
-                    .map(|action| {
-                        action
-                            .iter()
-                            .fold(zero.clone(), |sum, (destination, probability)| {
-                                sum.add(&probability.mul(&values[*destination]))
-                            })
-                    })
-                    .max()
-                    .expect("construction requires at least one action per state");
+                let mut best: Option<filament_exact::Rational> = None;
+                for action in actions {
+                    let mut sum = exact.zero()?;
+                    for (destination, probability) in action {
+                        sum = exact.add(&sum, &exact.mul(probability, &values[*destination])?)?;
+                    }
+                    best = Some(match best {
+                        Some(held) if !exact.lt(&held, &sum)? => held,
+                        _ => sum,
+                    });
+                }
+                next[state] =
+                    best.expect("construction requires at least one action per state");
             }
             values = next;
         }
-        Ok(values[initial].clone())
+        exact.copy(&values[initial])
     }
 
     /// Maximum exact accumulated state-action reward over a finite horizon.
@@ -210,32 +212,29 @@ impl TinyMdp {
                 construct: "reward table outside finite state/action space".to_owned(),
             });
         }
-        let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-        let mut values = vec![zero; self.actions.len()];
+        let exact = exact();
+        let mut values = (0..self.actions.len())
+            .map(|_| exact.zero())
+            .collect::<Result<Vec<_>, _>>()?;
         for _ in 0..horizon {
-            let next = self
-                .actions
-                .iter()
-                .enumerate()
-                .map(|(state, actions)| {
-                    actions
-                        .iter()
-                        .enumerate()
-                        .map(|(action_index, action)| {
-                            action.iter().fold(
-                                rewards[state][action_index].clone(),
-                                |sum, (destination, probability)| {
-                                    sum.add(&probability.mul(&values[*destination]))
-                                },
-                            )
-                        })
-                        .max()
-                        .expect("model construction requires one action per state")
-                })
-                .collect();
+            let mut next = Vec::with_capacity(values.len());
+            for (state, actions) in self.actions.iter().enumerate() {
+                let mut best: Option<filament_exact::Rational> = None;
+                for (action_index, action) in actions.iter().enumerate() {
+                    let mut sum = exact.copy(&rewards[state][action_index])?;
+                    for (destination, probability) in action {
+                        sum = exact.add(&sum, &exact.mul(probability, &values[*destination])?)?;
+                    }
+                    best = Some(match best {
+                        Some(held) if !exact.lt(&held, &sum)? => held,
+                        _ => sum,
+                    });
+                }
+                next.push(best.expect("model construction requires one action per state"));
+            }
             values = next;
         }
-        Ok(values[initial].clone())
+        exact.copy(&values[initial])
     }
 }
 
@@ -294,8 +293,9 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
         _graph: &filament_checked::CheckedGraph,
         reward: &CheckedReward,
         arguments: Vec<Value>,
-        _meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<Value, RewardEvaluationFailure>, Stop> {
         let expression = reward.body().root();
         match expression.kind() {
             NodeKind::Literal(literal)
@@ -304,15 +304,14 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
                     Value::Integer(_) | Value::Rational(_) | Value::Quantity(_)
                 ) && arguments.len() == reward.parameters().len() =>
             {
-                Ok(literal.0.clone())
+                literal.0.checked_copy(bounds, storage).map(Ok)
             }
-            _ => Err(RewardEvaluationFailure {
+            _ => Ok(Err(RewardEvaluationFailure {
                 diagnostic_code: Code::UnsupportedConstruct,
                 catalog: CatalogCode::new("unsupported_construct", "not-yet-implemented"),
                 fields: vec![("what", "reward outside literal rational fragment".into())],
                 semantic_incomplete: None,
-                meter_incomplete: None,
-            }),
+            })),
         }
     }
 }
@@ -320,11 +319,13 @@ impl RewardEvaluator for ReferenceRewardEvaluator {
 #[cfg(test)]
 mod tests {
     use super::TinyMdp;
-    use filament_exact::{Integer, Rational};
+    use crate::exact::exact;
+    use filament_exact::Rational;
     use ix_trace_rs::trace;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator))
+        exact()
+            .ratio(numerator, denominator)
             .expect("hand-derived probabilities have nonzero denominators")
     }
 

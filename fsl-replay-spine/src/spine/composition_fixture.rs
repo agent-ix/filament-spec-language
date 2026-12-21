@@ -6,7 +6,6 @@ use fsl_replay_spine::spine::{
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ParseRequest,
     SpineLimits, UnitCheckOptions,
 };
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::{source::Source, SourceIdentity};
 use fsl_package_base as pkg;
@@ -28,6 +27,25 @@ pub struct ComposedUnit {
     pub checked: CheckedUnit,
     /// The admitted model set selected for this unit.
     pub models: AdmittedModels,
+}
+
+#[derive(Debug)]
+/// A fixture composition's refusal, cancellation, raw stop, or internal fault.
+pub enum ComposeFailure {
+    /// The front end refused the source or reached a configured limit.
+    Compile(Box<CompileRefusal>),
+    /// The caller's cancellation handle stopped the composition.
+    Cancelled(filament_exact::CancelCause),
+    /// A bounded kernel operation stopped; retain its exact cause.
+    Stopped(filament_exact::Stop),
+    /// An internal invariant failed.
+    Fault(filament_semantic_value::catalog::InternalFault),
+}
+
+impl From<Box<CompileRefusal>> for ComposeFailure {
+    fn from(refusal: Box<CompileRefusal>) -> Self {
+        Self::Compile(refusal)
+    }
 }
 
 impl std::fmt::Debug for ComposedUnit {
@@ -52,7 +70,7 @@ pub fn compose(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
-) -> Result<ComposedUnit, Box<CompileRefusal>> {
+) -> Result<ComposedUnit, ComposeFailure> {
     compose_in_mode(
         source,
         path,
@@ -87,15 +105,24 @@ pub fn compose_in_mode(
     dependencies: &DependencyInput,
     limits: SpineLimits,
     modes: ComposeModes<'_>,
-) -> Result<ComposedUnit, Box<CompileRefusal>> {
+) -> Result<ComposedUnit, ComposeFailure> {
     let ComposeModes {
         check_mode,
         function_modes,
     } = modes;
-    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let cancel = bounds.cancel();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+    );
     let refusal = |failure| match refusal_or_fault(failure) {
-        Ok(refusal) => refusal,
-        Err(fault) => panic!("the front end faulted: {fault:?}"),
+        Ok(refusal) => ComposeFailure::Compile(refusal),
+        Err(fsl_replay_spine::spine::FrontEndStop::Cancelled(cause)) => {
+            ComposeFailure::Cancelled(cause)
+        }
+        Err(fsl_replay_spine::spine::FrontEndStop::Kernel(stop)) => ComposeFailure::Stopped(stop),
+        Err(fsl_replay_spine::spine::FrontEndStop::Fault(fault)) => ComposeFailure::Fault(fault),
     };
     let parsed = parse(
         &ParseRequest {
@@ -104,16 +131,23 @@ pub fn compose_in_mode(
             bytes,
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(refusal)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
+    let models = select(&parsed, packages, limits.model, &bounds, &storage)
         .map_err(refusal)?
         .into_value();
     let checked = if let Some(check_mode) = check_mode {
         let admitted = admit_parsed_unit_list(vec![parsed], dependencies)?;
-        let models = select_units(&admitted, packages, limits.model, limits.source, &cancel)
+        let models = select_units(
+            &admitted,
+            packages,
+            limits.model,
+            limits.source,
+            &bounds,
+            &storage,
+        )
             .map_err(refusal)?
             .into_value();
         check_units_controlled::<fsl_package::UseEmissionBudget>(
@@ -125,7 +159,8 @@ pub fn compose_in_mode(
                     &models,
                     dependencies,
                     limits,
-                    &cancel,
+                    &bounds,
+                    &storage,
                 )
             },
             CheckControls {
@@ -146,13 +181,14 @@ pub fn compose_in_mode(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .map_err(refusal)?
         .into_value()
     };
-    let emitted = package::<fsl_package::UseEmissionBudget>(&checked, limits.package, &cancel)
+    let emitted = package::<fsl_package::UseEmissionBudget>(&checked, limits.package, cancel)
         .map_err(refusal)?
         .into_value();
     record_declarations(checked.package());
@@ -182,10 +218,17 @@ fn record_declarations(package: &pkg::CheckedPackage) {
     let graph = package.checker_record();
     for state in (0..).map_while(|index| graph.checked().functions().function_state(index)) {
         if let Some(callable) = graph.checked().functions().callable(state.name()) {
-            let key = OccurrenceKey::new(
-                callable.identity().clone(),
-                Origin::new(Role::new("declaration"), 0),
-            );
+            let bounds = fsl_replay_spine::route::test_bounds();
+            let exec = fsl_replay_spine::route::route_exec(&bounds);
+            let role = Role::construct(
+                "declaration".to_owned(),
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("the declaration role is well formed");
+            let origin = Origin::construct(role, 0, exec.bounds(), exec.storage().budget())
+                .expect("the declaration origin is well formed");
+            let key = OccurrenceKey::new(callable.identity().clone(), origin);
             DECLARATIONS.with(|declarations| {
                 declarations
                     .borrow_mut()

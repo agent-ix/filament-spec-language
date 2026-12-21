@@ -5,24 +5,25 @@
 //! (FR-322 "Nominal nodes"). Plain data with borrowed accessors; a node key
 //! cannot stand in for these facts.
 
-use filament_exact::{Integer, NodeKey, Rational};
+use filament_exact::{Bounds, Integer, NodeKey, Rational, Stop, StorageBudget};
 use filament_semantic_value::node_table::{
     standalone, DebugTable, DebugWith, NodeKeyDebug, NodeList, With,
 };
 
 use super::enumeration::EnumDeclarationPreimage;
 use super::semantic_node::NodeOwner;
-use super::unit::{DimensionEquivalencePreimage, DimensionPreimage, UnitPreimage};
+use super::unit::{copy_terms, DimensionEquivalencePreimage, DimensionPreimage, UnitPreimage};
 
 /// The payload of one nominal node.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub enum NominalPayload {
     /// An enum declaration.
     Enum(EnumPayload),
     /// A dimension.
     Dimension(DimensionPayload),
-    /// A declared unit.
-    Unit(UnitPayload),
+    /// A declared unit, boxed: its two exact rationals would make every
+    /// payload as large.
+    Unit(Box<UnitPayload>),
     /// A dimension equivalence.
     DimensionEquivalence(DimensionEquivalencePayload),
 }
@@ -51,6 +52,22 @@ impl std::fmt::Debug for NominalPayload {
 }
 
 impl NominalPayload {
+    /// A copy whose exact numbers are reserved against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::Enum(payload) => Self::Enum(payload.clone()),
+            Self::Dimension(payload) => Self::Dimension(payload.checked_copy(bounds, storage)?),
+            Self::Unit(payload) => Self::Unit(Box::new(payload.checked_copy(bounds, storage)?)),
+            Self::DimensionEquivalence(payload) => {
+                Self::DimensionEquivalence(payload.checked_copy(bounds, storage)?)
+            }
+        })
+    }
+
     /// The declaring owner a preimage-read payload retains.
     pub fn owner(&self) -> Option<&NodeOwner> {
         match self {
@@ -107,7 +124,7 @@ impl EnumPayload {
 /// A dimension: whether it is a base dimension and its `(base dimension
 /// node, exponent)` terms. Empty terms may describe a base dimension or an
 /// empty derived dimension.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct DimensionPayload {
     base: bool,
     terms: Vec<(NodeKey, Integer)>,
@@ -158,11 +175,35 @@ impl DimensionPayload {
         }
     }
 
-    /// The payload of `preimage`.
-    pub fn of(preimage: &DimensionPreimage) -> Self {
-        let mut payload = Self::new_with_base(preimage.is_base(), preimage.terms().to_vec());
+    /// The payload of `preimage`, its exponents reserved against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn of(
+        preimage: &DimensionPreimage,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let mut payload = Self::new_with_base(
+            preimage.is_base(),
+            copy_terms(preimage.terms(), bounds, storage)?,
+        );
         payload.owner = Some(preimage.owner().clone());
-        payload
+        Ok(payload)
+    }
+
+    /// A copy whose exponents are reserved against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            base: self.base,
+            terms: copy_terms(&self.terms, bounds, storage)?,
+            owner: self.owner.clone(),
+        })
     }
 
     /// The `(dimension node, exponent)` terms, strictly ascending by key.
@@ -183,7 +224,7 @@ impl DimensionPayload {
 
 /// A declared unit: its dimension, its conversion target and the exact
 /// conversion `value_in_target = factor * value + offset`.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct UnitPayload {
     dimension: NodeKey,
     target: Option<NodeKey>,
@@ -240,17 +281,43 @@ impl UnitPayload {
 
     /// The payload of `preimage`, or `None` when a spelled rational is not a
     /// valid rational (a zero denominator).
-    pub fn of(preimage: &UnitPreimage) -> Option<Self> {
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn of(
+        preimage: &UnitPreimage,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         let (scale_n, scale_d) = preimage.scale();
         let (offset_n, offset_d) = preimage.offset();
+        if scale_d.is_zero() || offset_d.is_zero() {
+            return Ok(None);
+        }
         let mut payload = Self::new(
             preimage.dimension().clone(),
             preimage.target().cloned(),
-            Rational::new(scale_n.clone(), scale_d.clone()).ok()?,
-            Rational::new(offset_n.clone(), offset_d.clone()).ok()?,
+            Rational::from_parts(scale_n, scale_d, bounds, storage)?,
+            Rational::from_parts(offset_n, offset_d, bounds, storage)?,
         );
         payload.owner = Some(preimage.owner().clone());
-        Some(payload)
+        Ok(Some(payload))
+    }
+
+    /// A copy whose factor and offset are reserved against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            dimension: self.dimension.clone(),
+            target: self.target.clone(),
+            factor: self.factor.checked_copy(bounds, storage)?,
+            offset: self.offset.checked_copy(bounds, storage)?,
+            owner: self.owner.clone(),
+        })
     }
 
     /// The declaring owner, when the payload was read from a preimage.
@@ -281,7 +348,7 @@ impl UnitPayload {
 
 /// A dimension equivalence: the two related dimension nodes in ascending key
 /// order and the root ratio stated for the first.
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub struct DimensionEquivalencePayload {
     dimensions: [NodeKey; 2],
     scale: Rational,
@@ -309,9 +376,32 @@ impl DimensionEquivalencePayload {
         Self { dimensions, scale }
     }
 
-    /// The payload of `preimage`.
-    pub fn of(preimage: &DimensionEquivalencePreimage) -> Self {
-        Self::new(preimage.dimensions(), preimage.root_scale().clone())
+    /// The payload of `preimage`, its ratio reserved against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn of(
+        preimage: &DimensionEquivalencePreimage,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self::new(
+            preimage.dimensions(),
+            preimage.root_scale().checked_copy(bounds, storage)?,
+        ))
+    }
+
+    /// A copy whose ratio is reserved against `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self::new(
+            self.dimensions.clone(),
+            self.scale.checked_copy(bounds, storage)?,
+        ))
     }
 
     /// The two dimension nodes, ascending.

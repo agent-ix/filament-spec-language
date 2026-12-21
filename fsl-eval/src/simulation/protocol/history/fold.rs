@@ -60,15 +60,7 @@ pub(super) fn after_record(
     };
     let record_type = record.and_then(|_| native.program.binder_type(node));
     let producers = RefCell::new(producers);
-    driver::work(
-        native.owner,
-        native
-            .program
-            .templates
-            .len()
-            .checked_mul(2)
-            .ok_or_else(driver::overflow)?,
-    )?;
+    driver::work(native.owner)?;
     record_folds(
         &native.program.templates,
         node,
@@ -93,13 +85,7 @@ pub(super) fn after_record(
                     candidates,
                 )?,
                 RecordFold::Register(index, template) => {
-                    driver::work(
-                        native.owner,
-                        super::lifecycle::get(&configuration.lifecycle, instance, native.owner)?
-                            .committed
-                            .len()
-                            .saturating_add(1),
-                    )?;
+                    driver::work(native.owner)?;
                     if !super::lifecycle::get(&configuration.lifecycle, instance, native.owner)?
                         .template_closed(template)
                     {
@@ -158,7 +144,9 @@ fn capture(
     producers: &mut Producers<'_>,
     candidates: &mut CandidateCount,
 ) -> Result<Binding, Stop> {
-    candidates.charge().map_err(Stop::Expansion)?;
+    candidates
+        .charge(&mut super::admission::diagnostic_context(native.owner))
+        .map_err(Stop::Expansion)?;
     let result = native.stage_expression(expression, frame, producers)?;
     match result {
         DiagnosticEvaluation::Completed { value, origins } => Ok(Binding::Produced(
@@ -176,7 +164,9 @@ pub(super) fn holds(
     producers: &mut Producers<'_>,
     candidates: &mut CandidateCount,
 ) -> Result<bool, Stop> {
-    candidates.charge().map_err(Stop::Expansion)?;
+    candidates
+        .charge(&mut super::admission::diagnostic_context(native.owner))
+        .map_err(Stop::Expansion)?;
     native.stage_boolean(expression, frame, producers)
 }
 
@@ -295,7 +285,7 @@ fn activate(
         .instance;
     let lifecycle =
         super::lifecycle::get_mut(&mut configuration.lifecycle, instance, native.owner)?;
-    driver::work(native.owner, lifecycle.registrations.len())?;
+    driver::work(native.owner)?;
     let count = lifecycle
         .registrations
         .iter()
@@ -305,7 +295,7 @@ fn activate(
         .count();
     let mut waiting = driver::capacity(count, native.owner)?;
     for (key, registration) in &lifecycle.registrations {
-        driver::work(native.owner, 1)?;
+        driver::work(native.owner)?;
         if key.template == index && registration.status == Status::Registered {
             native::admit_path(&key.thread, native.owner)?;
             let ready = key.clone();
@@ -364,7 +354,7 @@ fn activate(
                 .ok_or_else(driver::overflow)?,
         )?;
         for binding in &registration.captures {
-            driver::work(native.owner, 1)?;
+            driver::work(native.owner)?;
             if matches!(binding, Binding::Produced(_)) {
                 native
                     .owner
@@ -393,7 +383,7 @@ fn activate(
             append_frame(native, &mut activation, value)?;
         }
         let path = free_compensation_using(|ordinal| {
-            driver::work(native.owner, template.name.len().saturating_add(1))?;
+            driver::work(native.owner)?;
             native
                 .owner
                 .retain(
@@ -406,7 +396,7 @@ fn activate(
             let path = ThreadPath::compensation(current.path.instance, &template.name, ordinal);
             let mut occupied = false;
             for old in &configuration.threads {
-                driver::work(native.owner, 1)?;
+                driver::work(native.owner)?;
                 if old.alive && native::equal_path(&old.path, &path, native.owner)? {
                     occupied = true;
                     break;
@@ -423,7 +413,7 @@ fn activate(
         // and both runtime owner entries have been admitted successfully.
         native::admit_path(&path, native.owner)?;
         native::admit_path(&key.thread, native.owner)?;
-        driver::work(native.owner, lifecycle.compensating.len().saturating_add(1))?;
+        driver::work(native.owner)?;
         for old in lifecycle.compensating.keys() {
             super::lifecycle::path_comparison(old, &path, native.owner)?;
         }

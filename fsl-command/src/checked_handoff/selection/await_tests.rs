@@ -79,14 +79,25 @@ protocol Flow using p over (input: M::Widget) on origin {{
                     .collect(),
             },
             corpus: Corpus::None,
-            native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 28),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         };
-        Self { directory, request }
+        Self {
+            directory,
+            request,
+        }
     }
 
     fn write(&self, name: &str) -> (Value, Box<CheckedPackageV2>) {
         let path = self.directory.path().join(name);
-        checked_handoff::write(&self.request, &path).expect("the actual Await acquisition writes");
+        checked_handoff::write(&self.request, &path)
+        .expect("the actual Await acquisition writes");
         let sidecar =
             serde_json::from_slice(&std::fs::read(path.join("selection.json")).unwrap()).unwrap();
         let compiled = checked_handoff::compile(&path).expect("the exact clocks recompile");

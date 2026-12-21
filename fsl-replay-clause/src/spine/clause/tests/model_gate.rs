@@ -8,8 +8,8 @@
 use std::collections::BTreeSet;
 
 use super::*;
-use fsl_replay_spine::spine::{CompileRefusal, SuppliedLibrary};
 use filament_checked::model::operation::OperationKey;
+use fsl_replay_spine::spine::{CompileRefusal, SuppliedLibrary};
 use fsl_semantics::check::{
     AbstractionKey, AbstractionRefusal, AssemblyCause, AssemblyError, AuthoredBinding, CheckCause,
     FrameBinding, MalformedEntry, ModelFamily, ObjectBinding, OwnerKind, PopulationBinding,
@@ -72,7 +72,10 @@ fn header(
         size_operation(),
         config_version_probe_operation(),
     ]);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let profiles: String = profiles
         .iter()
         .map(|(alias, identity)| format!("profile {alias} = \"{identity}\";\n"))
@@ -90,14 +93,14 @@ fn compile(
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (header, packages) = header(profiles, "");
     let unit = format!("{header}{declarations}\n");
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 
@@ -298,14 +301,14 @@ fn compile_importing(
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (header, packages) = header(unit_profiles, "import \"test/lib\" as l;\n");
     let unit = format!("{header}{unit_declarations}\n");
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "gate.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::new(vec![library]).expect("an admissible dependency input"),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 
@@ -609,7 +612,7 @@ fn an_abstraction_declaration_needs_the_model_profile() {
         package: CONFIG_VERSION_PACKAGE_IDENTITY.to_owned(),
         node: config_version_population_identity(),
     };
-    let ident = |name: &str| filament_exact::Identifier::new(name).expect("an identifier");
+    let ident = fsl_replay_base::test_support::fixture_identifier;
     let authored = [
         AuthoredBinding::Object {
             key: object.clone(),
@@ -637,10 +640,11 @@ fn an_abstraction_declaration_needs_the_model_profile() {
             },
         },
     ];
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let expected = compiled
         .package
         .checker_record()
-        .check_abstraction(&authored)
+        .check_abstraction(&authored, fixture.bounds(), fixture.storage())
         .expect("the bindings check")
         .with_sites(relation.sites().to_vec());
     assert_eq!(*relation, expected);

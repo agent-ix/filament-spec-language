@@ -69,9 +69,9 @@ The repository README's first rule shows the same three clauses, `VersionAdvance
 
 ## Corpus
 
-The corpus table gives the clause-spine stage and category directly. Work
-exhaustion uses FR-100's outcome
-`{"kind": "incomplete", "limit": "work_units", "value": "0", "setting": "accounting.work_units"}`. Every `Current` case selects
+The corpus table gives the clause-spine stage and category directly. A typed
+value or storage stop uses FR-100's incomplete outcome and identifies the
+setting, configured bound, needed amount and original evaluation locus. Every `Current` case selects
 the anchor `handler validate`.
 
 | Case | Spine selection | Disposition (stage, category, truth or code) | Exit |
@@ -85,7 +85,7 @@ the anchor `handler validate`.
 | dangling-parent | `ParentOrder`, self `child` | admit, refusal, `dangling_reference` | 20 |
 | incomplete-population | `ParentOrder`, self `child` | admit, incomplete, `incomplete_population` | 22 |
 | missing-model | `ParentOrder`, no package | compile, refusal, `missing_import` | 20 |
-| exhausted-work | `ParentOrder`, `work_units` 0 | evaluate, incomplete, `limit: work_units` | 22 |
+| value-limit-stop | `ParentOrder`, value limit below the predicate's required value size | evaluate, incomplete, typed value-limit stop | 22 |
 | unchanged-version | `VersionAdvances`, self `child`, `child` 2 to 2, result `false` | evaluate, success, true | 0 |
 | advanced-version | `VersionAdvances`, self `child`, `child` 2 to 3, result `true` | evaluate, success, true | 0 |
 | changed-version | `VersionAdvances`, self `child`, `child` 2 to 4, result `true` | evaluate, violation, false | 10 |

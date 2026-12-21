@@ -5,6 +5,7 @@ mod worker_determinism_tests {
     use crate::counter;
     use crate::counter::CounterStarts as _;
     use filament_semantic_value::checking::CheckMode;
+    use fsl_eval::simulation::test_route::with_ctx;
     use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
     use fsl_replay_base::model_check::outcome::ModelCheckOutcome;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -23,10 +24,9 @@ mod worker_determinism_tests {
             &documents,
             initial,
             &["a", "b", "c", "d"],
-            counter::UNLIMITED,
         );
 
-        let refusal = check_model(
+        let refusal = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 subject,
                 workers: 1,
@@ -40,11 +40,112 @@ mod worker_determinism_tests {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
-        )
+            ctx,
+        ))
         .expect_err("zero cannot start an EN-1 run");
 
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
+    }
+
+    struct RetainedLimit(u64);
+
+    impl fsl_foundation::SettingLimits for RetainedLimit {
+        fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
+            vec![(fsl_foundation::Setting::AnalysisRetainedBytes, self.0)]
+        }
+
+        fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
+            let retained = setting == fsl_foundation::Setting::AnalysisRetainedBytes;
+            if retained {
+                self.0 = bound;
+            }
+            retained
+        }
+    }
+
+    /// Run the counter deadlock check under `allowance` retained bytes and
+    /// return its outcome with the bytes the run paid.
+    fn retained_counter(
+        spill_memory_ceiling_bytes: Option<u64>,
+        fingerprint: Option<FingerprintOptions>,
+        allowance: u64,
+    ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, u64) {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
+        with_ctx(|ctx| {
+        let retained = fsl_foundation::budget::Budget::from_settings(
+            &RetainedLimit(allowance), ctx.bounds().cancel(),
+        );
+        let result = check_model_with_probe(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth: None,
+                limits: ModelCheckLimits::default(),
+                fingerprint,
+                spill_memory_ceiling_bytes,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            false,
+            &retained,
+            #[cfg(feature = "engine-probe")]
+            None,
+            None,
+            ctx,
+        )
+        .map(|run| run.outcome);
+        let paid = retained
+            .consumed(fsl_foundation::Setting::AnalysisRetainedBytes)
+            .expect("the retained setting is metered");
+        (result, paid)
+        })
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34", "FR-255-AC-40", "TC-3245")]
+    fn retained_bytes_are_charged_the_same_with_spill_on_and_off() {
+        let fingerprint = FingerprintOptions {
+            bits: super::super::FingerprintBits::Bits64,
+            seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32)).expect("fixed seed"),
+        };
+        for fingerprint in [None, Some(fingerprint)] {
+            let (reference, paid) = retained_counter(None, fingerprint, 1_000_000);
+            assert!(matches!(
+                reference.expect("the counter check settles"),
+                ModelCheckOutcome::Violated { .. }
+            ));
+            assert!(paid > 0);
+            for ceiling in [None, Some(1024)] {
+                let (exact, exact_paid) = retained_counter(ceiling, fingerprint, paid);
+                assert!(
+                    matches!(exact, Ok(ModelCheckOutcome::Violated { .. })),
+                    "the exact logical allowance suffices with ceiling {ceiling:?}"
+                );
+                assert_eq!(exact_paid, paid, "ceiling {ceiling:?} pays the same bytes");
+
+                let (short, _) = retained_counter(ceiling, fingerprint, paid - 1);
+                assert!(
+                    matches!(
+                        short,
+                        Ok(ModelCheckOutcome::Stopped {
+                            limit: Some(ReachedLimit {
+                                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                                ..
+                            }),
+                            ..
+                        })
+                    ),
+                    "one byte short stops on the retained limit with ceiling {ceiling:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -54,19 +155,19 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let system = || {
+        let system = || with_ctx(|ctx| {
             ModelSystem::new(
                 counter::subject(
                     &package,
                     &documents,
                     initial.clone(),
                     &["a"],
-                    counter::UNLIMITED,
                 )
                 .simulation,
+                ctx,
             )
             .expect("actual admitted runtime")
-        };
+        });
         for cancelled in [false, true] {
             let earlier = system();
             let kept = system();
@@ -121,14 +222,14 @@ mod worker_determinism_tests {
         let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("initial", &[("a", 0)])];
-        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let subject = counter::subject(&package, &documents, initial, &["a"]);
         let fingerprint = FingerprintOptions {
             bits: super::super::FingerprintBits::Bits64,
             seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32))
                 .expect("a valid fixed seed"),
         };
 
-        let outcome = check_model(
+        let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 subject,
                 workers: 1,
@@ -142,8 +243,8 @@ mod worker_determinism_tests {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
-        )
+            ctx,
+        ))
         .expect("the bounded counter model admits");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
             panic!("the value-3 terminal state must be reported as a deadlock: {outcome:?}");
@@ -262,16 +363,14 @@ mod worker_determinism_tests {
             &documents,
             initial,
             &["a", "b", "c", "d"],
-            counter::UNLIMITED,
         );
         subject.simulation.limits.expansion.max_candidates = max_candidates;
-        let cancel = Cancel::new();
         let worker_hook = hook(workers > 1, cancel_after_merged);
         WORKER_TEST_HOOK.with(|slot| *slot.borrow_mut() = Some(Arc::clone(&worker_hook)));
         WORKER_TEST_FRONTIER.with(|frontier| frontier.borrow_mut().clear());
         WORKER_TEST_MERGE.set(None);
         WORKER_TEST_STOP_MERGE.set(None);
-        let outcome = check_model(
+        let outcome = with_ctx(|ctx| check_model(
             ModelCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
@@ -285,8 +384,8 @@ mod worker_determinism_tests {
                 smt_run: Default::default(),
                 reductions: Reductions::default(),
             },
-            &cancel,
-        );
+            ctx,
+        ));
         WORKER_TEST_HOOK.with(|slot| {
             slot.borrow_mut().take();
         });
@@ -429,9 +528,7 @@ mod worker_determinism_tests {
             assert_eq!(
                 stats,
                 RunStats {
-                    #[cfg(feature = "test-support")]
                     generated_model_initial_states: 1,
-                    #[cfg(feature = "test-support")]
                     constructed_protocol_initial_states: 0,
                     product_states: 245,
                     product_edges: 1_920,
@@ -475,9 +572,7 @@ mod worker_determinism_tests {
         assert_eq!(
             sequential_stop.2,
             RunStats {
-                #[cfg(feature = "test-support")]
                 generated_model_initial_states: 1,
-                #[cfg(feature = "test-support")]
                 constructed_protocol_initial_states: 0,
                 product_states: 239,
                 product_edges: 1_024,
@@ -513,7 +608,7 @@ mod worker_determinism_tests {
 #[cfg(test)]
 mod atom_reading_cache_tests {
     use super::{retain_atom_reading, AtomReadingCacheStop, AtomReadings, StateKey};
-    use filament_exact::{Cancel, ScalarLimits};
+    use filament_exact::Cancel;
     use fsl_eval::temporal::AtomReading;
     use fsl_foundation::budget::{Budget, BudgetStop};
     use fsl_foundation::{Setting, SettingLimits};
@@ -542,19 +637,6 @@ mod atom_reading_cache_tests {
         let cancel = Cancel::new();
         let budget = Budget::from_settings(
             &RetainedLimit(0),
-            ScalarLimits {
-                integer_bits: u64::MAX,
-                decimal_digits: u64::MAX,
-                scale_expansion: u64::MAX,
-                text_input_bytes: u64::MAX,
-                text_scalars: u64::MAX,
-                normalized_scalars: u64::MAX,
-                unit_edges: u64::MAX,
-                value_occurrences: u64::MAX,
-                work_units: u64::MAX,
-                result_units: u64::MAX,
-                projection_bytes: u64::MAX,
-            },
             &cancel,
         );
         let state_key = StateKey::from_canonical_bytes(b"model-state".to_vec());
@@ -584,7 +666,7 @@ mod atom_reading_cache_tests {
 mod prepare_stop_tests {
     use super::*;
 
-    /// QSL-4271 FND-007: a cancel or work stop of a TP-4 instance translation
+    /// QSL-4271 FND-007: a cancel or value-limit stop of a TP-4 instance translation
     /// settles as the run's own stop, like `prepare`'s. No owning AC.
     #[test]
     fn an_instance_translation_stop_settles_as_the_runs_stop() {
@@ -598,16 +680,20 @@ mod prepare_stop_tests {
                 ..
             })
         ));
-        let work = ModelCheckRefusal::Item(ItemRefusal::Automaton(AutomatonError::Work {
-            limit_kind: filament_exact::LimitKind::WorkUnits,
-            limit: 3,
+        let limit = ModelCheckRefusal::Item(ItemRefusal::Stopped(filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: 3,
+            needed: filament_exact::Needed::Exact(4),
         }));
-        assert!(matches!(
-            prepare_stop::<ModelTransition>(work),
-            Ok(ModelCheckOutcome::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                ..
-            })
-        ));
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            assert!(matches!(
+                settle_stop::<ModelTransition>(Err(limit), ctx),
+                Ok(ModelCheckOutcome::Stopped {
+                    cause: IncompleteCause::Stopped { stop },
+                    ..
+                }) if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                    && stop.bound == Some(3)
+            ));
+        });
     }
 }

@@ -6,7 +6,7 @@
 //! values of FR-516-AC-47 and AC-48 give the same results.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::{Integer, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_eval::temporal::evidence::ClauseFacts;
 use fsl_eval::temporal::{
@@ -22,7 +22,8 @@ use ix_trace_rs::trace;
 use crate::temporal_trace::{fixture, EVENT};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("a nonzero divisor")
+    crate::support::kernel::rational(Integer::from(numerator), Integer::from(denominator))
+        .expect("a nonzero divisor")
 }
 
 /// The reading of `term` compared with `threshold` at `position` over
@@ -45,7 +46,13 @@ fn read(
         .iter()
         .next()
         .expect("the clause has one aggregate atom");
-    let atom = AggregateAtom::of_checked(checked, threshold).expect("a well-formed term");
+    let atom = AggregateAtom::of_checked(
+        checked,
+        threshold,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("a well-formed term");
     assert!(
         samples.iter().all(|sample| sample.is_taken_by(atom.kind())),
         "{term}"
@@ -56,7 +63,7 @@ fn read(
         &mut SampledWindow::new(samples, atom.kind()),
         DEFAULT_MAX_WINDOW_VALUES,
         TemporalPosition::new(position),
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the window reads")
 }
@@ -93,6 +100,8 @@ fn timestamped<R>(
         built,
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles")
     .check(
@@ -110,7 +119,11 @@ fn timestamped<R>(
 fn values(values: &[i64]) -> Vec<AggregateSample> {
     values
         .iter()
-        .map(|value| AggregateSample::Value(Rational::from_integer(Integer::from(*value))))
+        .map(|value| {
+            AggregateSample::Value(crate::boxed(crate::support::kernel::whole(Integer::from(
+                *value,
+            ))))
+        })
         .collect()
 }
 
@@ -131,7 +144,7 @@ fn a_sum_is_compared_by_each_comparison_of_the_checked_term() {
     let sum = |comparison: &str, threshold: i64, position: u64| {
         truth(&read(
             &format!("sum of c.level over past[0,2] {comparison} {threshold}"),
-            Rational::from_integer(Integer::from(threshold)),
+            crate::support::kernel::whole(Integer::from(threshold)),
             &samples,
             position,
         ))
@@ -155,7 +168,7 @@ fn each_kind_reads_the_window_of_its_checked_term() {
     let at_three = |term: &str, threshold: i64| {
         truth(&read(
             term,
-            Rational::from_integer(Integer::from(threshold)),
+            crate::support::kernel::whole(Integer::from(threshold)),
             &samples,
             3,
         ))
@@ -188,7 +201,7 @@ fn each_kind_reads_the_window_of_its_checked_term() {
     let count = |threshold: i64| {
         truth(&read(
             "count over past[0,2] = 2",
-            Rational::from_integer(Integer::from(threshold)),
+            crate::support::kernel::whole(Integer::from(threshold)),
             &counted,
             3,
         ))
@@ -249,10 +262,16 @@ fn a_sample_of_another_kind_is_not_taken_by_the_term() {
             .iter()
             .next()
             .expect("an aggregate");
-        let atom = AggregateAtom::of_checked(checked, ratio(1, 1)).expect("well formed");
+        let atom = AggregateAtom::of_checked(
+            checked,
+            ratio(1, 1),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("well formed");
         [
             AggregateSample::Counted,
-            AggregateSample::Value(ratio(1, 1)),
+            AggregateSample::Value(crate::boxed(ratio(1, 1))),
             AggregateSample::Holds(true),
             AggregateSample::Excluded,
         ]
@@ -288,7 +307,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
             &mut self,
             atom: FormulaNodeId,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             self.0.push(atom);
             Ok(AtomReading::True)
@@ -296,7 +315,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
         fn activation(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             Ok(AtomReading::True)
         }
@@ -312,7 +331,7 @@ fn the_evaluator_asks_the_letter_for_the_aggregate_node() {
         &fx.clause,
         TemporalTrace::Finite { len: 2 },
         &mut asked,
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the trace is readable");
     assert!(matches!(outcome, TemporalOutcome::Holds));
@@ -365,20 +384,26 @@ fn a_duration_window_reads_the_checked_terms_bounds_in_order() {
             &format!("always[0,3] (count over {window} = {expected})"),
             |clause| {
                 let (_, checked) = clause.aggregates().iter().next().expect("an aggregate");
-                let samples = vec![AggregateSample::Counted; 4];
+                let samples = (0..4).map(|_| AggregateSample::Counted).collect::<Vec<_>>();
                 let stamps = [0_i64, 100, 200, 400]
-                    .map(|stamp| Rational::from_integer(Integer::from(stamp)))
-                    .to_vec();
-                let atom =
-                    AggregateAtom::of_checked(checked, ratio(expected, 1)).expect("well formed");
+                    .map(|stamp| crate::support::kernel::whole(Integer::from(stamp)))
+                    .into_iter()
+                    .collect::<Vec<_>>();
+                let atom = AggregateAtom::of_checked(
+                    checked,
+                    ratio(expected, 1),
+                    crate::shared_bounds(),
+                    &crate::builder(),
+                )
+                .expect("well formed");
                 truth(
                     &atom
                         .evaluate(
-                            &WindowTrace::timed(stamps).expect("increasing stamps"),
+                            &WindowTrace::timed(stamps, &crate::ctx()).expect("increasing stamps"),
                             &mut SampledWindow::new(&samples, atom.kind()),
                             DEFAULT_MAX_WINDOW_VALUES,
                             TemporalPosition::new(3),
-                            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                            &mut crate::ctx(),
                         )
                         .expect("the window reads"),
                 )
@@ -419,13 +444,19 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
             .iter()
             .next()
             .expect("an aggregate");
-        let atom = AggregateAtom::of_checked(checked, ratio(0, 1)).expect("well formed");
+        let atom = AggregateAtom::of_checked(
+            checked,
+            ratio(0, 1),
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("well formed");
         atom.evaluate(
             &WindowTrace::positions(len),
             &mut SampledWindow::new(samples, atom.kind()),
             DEFAULT_MAX_WINDOW_VALUES,
             TemporalPosition::new(position),
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            &mut crate::ctx(),
         )
     };
     let counted = [AggregateSample::Counted, AggregateSample::Counted];
@@ -437,7 +468,7 @@ fn an_unsupplied_position_and_a_sample_of_another_kind_are_faults() {
     ));
     assert_fault(attempt(
         "count over past[0,0] >= 0",
-        &[AggregateSample::Value(ratio(1, 1))],
+        &[AggregateSample::Value(crate::boxed(ratio(1, 1)))],
         1,
         0,
     ));
@@ -463,7 +494,7 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
             &mut self,
             _: FormulaNodeId,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             panic!("the aggregate atom is read from the letter");
         }
@@ -471,14 +502,14 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
             &mut self,
             _: FormulaNodeId,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<Valuation, LetterStop> {
             panic!("the aggregate atom is read from the valuation map");
         }
         fn activation(
             &mut self,
             _: TemporalPosition,
-            _: &mut Meter,
+            _: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             Ok(AtomReading::True)
         }
@@ -510,11 +541,14 @@ fn a_finite_window_run_never_reads_an_aggregate_atom_as_a_valuation() {
     let refused = evaluate_finite_window(
         &timestamped(
             "always[0,2] (count over past[0 ms, 1 ms] min_count 5 >= 1)",
-            ClauseFacts::of_checked,
+            |clause| {
+                ClauseFacts::of_checked(clause, crate::shared_bounds(), &crate::builder())
+                    .expect("admitted")
+            },
         ),
         &trace,
         &mut Never,
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     );
     assert!(
         matches!(refused, Err(TemporalRefusal::Fault(_))),
@@ -555,6 +589,8 @@ fn event_clause<R>(
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles")
     .check(
@@ -582,13 +618,19 @@ fn read_clause(
         .iter()
         .next()
         .expect("the clause has one aggregate atom");
-    let atom = AggregateAtom::of_checked(checked, threshold).expect("a well-formed term");
+    let atom = AggregateAtom::of_checked(
+        checked,
+        threshold,
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("a well-formed term");
     atom.evaluate(
         &WindowTrace::positions(u64::try_from(samples.len()).expect("small")),
         &mut SampledWindow::new(samples, atom.kind()),
         DEFAULT_MAX_WINDOW_VALUES,
         TemporalPosition::new(position),
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        &mut crate::ctx(),
     )
     .expect("the window reads")
 }
@@ -636,6 +678,8 @@ fn a_package_unit_aggregate_reads_its_values_and_converted_threshold() {
             fsl_foundation::Span { start: 0, end: 1 },
             model.clone(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::UNLIMITED,
+            crate::shared_bounds(),
+            &crate::builder(),
         )
         .expect("the package model admits")
     };

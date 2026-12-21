@@ -7,6 +7,7 @@
 //! initial state `h = 1`, `l = 0`, whose `step(i)` sets `l = i` for `i` in
 //! `{0, 1}` and which have no terminal state.
 
+use crate::route::TestRoot;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::{Cancel, CancelCause};
@@ -15,6 +16,7 @@ use fsl_replay::{
     IncompleteCause, ModelCheckLimits, ModelTraceObservation, ModelTraceValue, ResultLabel, RunEnd,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::reductions::Reductions;
 use ix_trace_rs::trace;
 
@@ -40,8 +42,7 @@ fn run(world: &World) -> HyperOutcome {
 fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::HyperRecord) {
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let cancel = Cancel::new();
@@ -51,8 +52,13 @@ fn settled(world: &World, outcome: HyperOutcome) -> (ResultLabel, fsl_replay::Hy
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let record = settle_hyper_check(outcome, &settlement_request, &mut output_owner)
-        .expect("the outcome settles");
+    let record = settle_hyper_check(
+        outcome,
+        &settlement_request,
+        &mut output_owner,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the outcome settles");
     (record.label(), record)
 }
 
@@ -72,24 +78,28 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
     let world = two_models(FORALL_FORALL, "always [0, 3] holds(v.l @ a = w.l @ b)");
     assert_eq!(settled(&world, run(&world)).0, ResultLabel::Refuted);
     let subjects = [world.subject(), world.subject()];
-    let request = fsl_replay::ProductClosureRequest {
-        subject: fsl_replay::CheckedProductSubject {
-            subjects: subjects
-                .iter()
-                .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
-                })
-                .collect(),
-            claim: world
-                .extra
-                .clause
-                .occurrence()
-                .expect("authored claim")
-                .clone(),
-            position_limit: u64::MAX,
-        },
-        meter: crate::counter::UNLIMITED,
+    let request_subject = || fsl_replay::CheckedProductSubject {
+        subjects: subjects
+            .iter()
+            .map(|subject| {
+                fsl_replay::checked_subject(
+                    &subject.simulation,
+                    subject
+                        .proof_bounds
+                        .iter()
+                        .map(FixtureCheckedCopy::fixture_copy)
+                        .collect(),
+                )
+                .expect("native checked owner")
+            })
+            .collect(),
+        claim: world
+            .extra
+            .clause
+            .occurrence()
+            .expect("authored claim")
+            .clone(),
+        position_limit: u64::MAX,
     };
     for outcome in [
         HyperOutcome::HoldsClosed {
@@ -106,21 +116,24 @@ fn forged_closed_hyper_outcomes_for_a_false_claim_are_never_certified() {
     ] {
         let mut output = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000_000,
-                output_bytes: 16_777_216,
+                projected_nodes: 10_000_000,
             },
         );
         let cancel = Cancel::new();
         let mut replay_request = world.replay_request(&cancel);
-        replay_request.subject = request.subject.clone();
-        replay_request.meter = request.meter;
+        replay_request.subject = request_subject();
         let settlement_request = fsl_replay::HyperSettlementRequest {
             replay: replay_request,
             limits: ModelCheckLimits::default(),
             requested: &[],
         };
-        let record = settle_hyper_check(outcome, &settlement_request, &mut output)
-            .expect("checker-free outcome settles uncertified");
+        let record = settle_hyper_check(
+            outcome,
+            &settlement_request,
+            &mut output,
+            &mut TestRoot::with_cancel(&cancel).exec(),
+        )
+        .expect("checker-free outcome settles uncertified");
         assert_eq!(record.label(), ResultLabel::Proved);
         assert!(
             matches!(
@@ -185,7 +198,10 @@ fn an_event_position_universal_clause_that_holds_settles_proved() {
     );
     let (label, value) = settled(&world, outcome);
     assert_eq!(label, ResultLabel::Proved);
-    assert!(matches!(value.value(), TerminalValue::Proved { .. }), "{value:?}");
+    assert!(
+        matches!(value.value(), TerminalValue::Proved { .. }),
+        "{value:?}"
+    );
 }
 
 /// HP-3: every universal trace has an existential partner of the same `l`, so
@@ -452,8 +468,9 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
 
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
         let outcome = world
-            .run(ModelCheckLimits::default(), &cancel)
+            .run(ModelCheckLimits::default(), fixture.bounds().cancel())
             .expect("the run is not refused");
         let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
             panic!("{declaration}: expected a stop, got {outcome:?}");
@@ -471,19 +488,23 @@ fn an_event_position_run_that_a_limit_or_cancellation_stops_decides_nothing() {
     }
 }
 
-/// HP-5 over closed executions: a body evaluation whose meter is exhausted
+/// HP-5 over closed executions: a body evaluation whose value bound is exhausted
 /// settles no witness, so the instance has no decision and is never `Trapped`.
 #[trace("TC-2243", "FR-173-AC-6")]
 #[test]
 fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() {
     let declaration = "hyper Possible using ep over behaviours (v: V::Vault) \
-        exists trace b of V { eventually [0, 2] holds(v.h @ b = 0) }";
+        exists trace b of V { eventually [0, 2] holds(\
+            (v.h @ b + 4294967296) * (v.h @ b + 4294967296) = 0) }";
     let world = World::new(Vault::Secure, false, &[(1, 0)], declaration);
     let run = world
-        .run_single_metered(
+        .run_single_bounded(
             ModelCheckLimits::default(),
             None,
-            crate::counter::ZERO,
+            filament_exact::ValueLimits {
+                integer_bits: 64,
+                ..crate::route::value_limits()
+            },
             &Cancel::new(),
         )
         .expect("the run is not refused");
@@ -493,16 +514,17 @@ fn an_event_position_single_existential_run_that_a_limit_stops_is_not_trapped() 
     let ExistentialOutcome::NoDecision { end, .. } = &instance.outcome else {
         panic!("no decision, not a trap: {instance:?}");
     };
-    assert!(
-        matches!(
-            end,
-            RunEnd::Stopped {
-                cause: IncompleteCause::ResourceExhausted,
-                limit: Some(_)
-            }
-        ),
-        "{end:?}"
-    );
+    let cause = match end {
+        RunEnd::Stopped { cause, limit: None } => cause,
+        RunEnd::StoppedShared { cause, limit: None } => cause.as_ref(),
+        _ => panic!("the body value limit must stop the run: {end:?}"),
+    };
+    let IncompleteCause::Stopped { stop } = cause else {
+        panic!("the value stop is retained: {cause:?}");
+    };
+    assert_eq!(stop.cause, fsl_foundation::stop_record::StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(64));
 }
 
 /// A universe naming no selected model's population is refused
@@ -535,13 +557,21 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the alias is the clause's");
-        alias_system(simulation, provisions[slot].as_ref(), alias).map(|_| ())
+        alias_system(
+            simulation,
+            provisions[slot].as_ref(),
+            alias,
+            &mut TestRoot::new().exec(),
+        )
+        .map(|_| ())
     };
     let refused = |simulation: fsl_eval::simulation::model::ModelSimulationRequest<'_>,
                    alias: Option<&str>| {
         let failure = match alias {
             Some(alias) => alias_of(&simulation, alias),
-            None => ModelSystem::over_model(simulation, &own).map(|_| ()),
+            None => {
+                ModelSystem::over_model(simulation, &own, &mut TestRoot::new().exec()).map(|_| ())
+            }
         }
         .expect_err("the universe is refused");
         format!("{failure:?}")
@@ -563,13 +593,17 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             .iter()
             .position(|candidate| candidate.as_str() == alias)
             .expect("the clause's alias");
-        let original = alias_system(&subject.simulation, provisions[slot].as_ref(), alias)
-            .expect("the selected subject admits its full multi-model snapshot");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let original = alias_system(
+            &subject.simulation,
+            provisions[slot].as_ref(),
+            alias,
+            &mut exec,
+        )
+        .expect("the selected subject admits its full multi-model snapshot");
         let worker = original
-            .scoped_probability_worker(
-                filament_exact::WorkScope::new(subject.simulation.limits.meter),
-                &Cancel::new(),
-            )
+            .probability_worker(&mut exec)
             .expect("the scoped worker preserves authenticated other-model snapshot handling");
         assert_eq!(worker.populations().len(), original.populations().len());
         for (actual, expected) in worker.populations().iter().zip(original.populations()) {
@@ -578,13 +612,15 @@ fn a_universe_of_no_selected_model_is_refused_and_one_of_another_model_is_skippe
             assert_eq!(actual.symmetric, expected.symmetric);
         }
         let keys = |system: &ModelSystem<'_>| {
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             system
-                .try_initial()
+                .try_initial(&mut exec)
                 .expect("the fixture native initial domain constructs")
                 .iter()
                 .map(|state| {
                     system
-                        .state_key(state, IdentityLimits::default())
+                        .state_key(state, IdentityLimits::default(), &exec)
                         .expect("canonical initial state")
                         .0
                 })

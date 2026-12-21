@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Settlement maps from checker and engine outcomes to FR-331 terminal records.
 
-use fsl_replay_base::outcome::counterexample::CounterexampleWireError;
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{ValueCheckUnsupported};
 use ix_trace_rs::implements;
@@ -51,29 +50,11 @@ pub fn settle_value_outcome(
     value_check::settle_value_outcome(index, backend, outcome)
 }
 
-/// Settle one operation-contract engine outcome or unsupported disposition.
-#[implements("FR-483-AC-1", "FR-483-AC-2", "FR-483-AC-3", "FR-483-AC-4")]
-#[allow(clippy::type_complexity)]
-pub(crate) fn settle_contract_outcome(
-    index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
-    outcome: fsl_replay_base::outcome::engine::ContractOutcome<
-        Box<fsl_replay_certificate_check::contract_check::ReproducedContractViolation>,
-        Box<Result<serde_json::Value, CounterexampleWireError>>,
-        fsl_replay_certificate_check::contract_check::ContractForm,
-        fsl_replay_certificate_check::contract_check::ContractCheckUnsupported,
-        filament_exact::CancelCause,
-        fsl_eval::simulation::ExpansionStop,
-        filament_exact::ScalarLimits,
-    >,
-) -> (
-    TerminalRecord,
-    Option<(
-        fsl_replay_certificate_check::contract_check::ContractCounterexample,
-        Result<serde_json::Value, CounterexampleWireError>,
-    )>,
-) {
-    contract_check::settle_contract_outcome(index, backend, outcome)
-}
-
 pub mod zone_check;
+
+/// Whether `origin` is the occurrence `role` names with ordinal `ordinal`,
+/// read in place: no occurrence is built to compare against.
+#[implements("FR-289-AC-3")]
+pub(crate) fn is_origin(origin: &filament_exact::Origin, role: &str, ordinal: u64) -> bool {
+    origin.role().as_str() == role && origin.ordinal() == ordinal
+}

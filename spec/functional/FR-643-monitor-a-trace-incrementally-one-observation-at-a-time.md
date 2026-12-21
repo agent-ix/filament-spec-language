@@ -119,6 +119,15 @@ session's state that grows with the trace. `assert_through` is the `Timed`
 kind's completeness assertion: FR-642's `through`, the stamp up to which the
 recording is complete.
 
+`open` and `resume` are each bounded lifecycle calls. Every accepted or
+refused `step`, `assert_progress`, `assert_through` and `finish` call is also
+bounded independently by a finite monotonic deadline armed on that call's
+`Cancel` handle. The frontend uses FR-255's finite default
+(`TBD(measurement)`) when no shorter deadline is supplied. These streaming
+monitor routes never accept `DeadlineSupply::Unbounded`, including for a
+trusted local caller: a long-lived session is bounded one operation at a
+time, rather than by an unbounded call.
+
 `missing` is a borrowed slice of the existing
 `TimestampedMissingValuation { position: u64, atom: u64 }` entries of
 [FR-641](FR-641-carry-every-temporal-trace-kind-and-the-progress-ledger-on-the-run-request.md).
@@ -207,8 +216,8 @@ spine APIs rather than a first sketch, and are accepted as its contract:
     ("Settlement").
   - "Exactly" here and "member for member" in FR-820 cover every verdict
     member of the report: category, truth, disposition, counterexample or
-    witness, settlement and positions. They do not cover `usage`, which
-    reports the session's own incremental work, not a batch run's.
+  witness, settlement and positions. Reports carry no per-step or cumulative
+  evaluator usage totals.
 - **Missing valuations.** On a `Timestamped` observation, the session SHALL
   carry the supplied `missing` entries into the clause evaluation with the same
   meaning and atom admission as the batch monitor over the selected clauses.
@@ -224,18 +233,19 @@ spine APIs rather than a first sketch, and are accepted as its contract:
   Progress assertions, checkpoint/resume and subsequent steps SHALL preserve
   these absences for every retained window; "Batch equality", "Atomic steps"
   and "Finality" apply unchanged.
-- **Usage.** Each clause report's `usage` SHALL be a closed object with
-  exactly two members, `cumulative` and `step`, each one FR-109
-  `ClauseRunUsage` (the admission work and the evaluation meter's charges,
-  separately), the usage FR-283's batch report carries:
-  `cumulative` the work the session charged that clause since it opened,
-  `step` the work charged in the latest counted call. A settled clause
-  charges nothing more, so its `step` is zero after the call that settled
-  it. Meter limits SHALL be charged per advance: each counted call checks
-  its own `step` against the limit, which bounds each step's work, and
-  `retained_positions` stays the memory bound. A clause that exhausts a
-  per-step limit settles `incomplete` with `trigger` `limit`, exempt as
-  "Settlement" states.
+- **Caller bounds and deadline.** `open` and `resume` SHALL bound request
+  admission and checkpoint restoration by their finite per-call deadline.
+  Each advance SHALL use the supplied
+  `MonitorLimits.clause` bounds for value size, retained storage and discrete
+  stage counts, together with `retained_positions` and `retained_identities`
+  for session state. Every bound is checked before the operation it owns; a
+  stop settles the affected clause `incomplete` with the common typed stop
+  record and no truth. The session exposes no per-step or cumulative evaluator
+  charge totals. Each entry polls `Cancel`; expiration of its finite per-call
+  deadline returns `Cancelled{source: Deadline}` and leaves the session
+  unchanged as an atomic cancelled call does. A deadline stop never settles a
+  clause and never supplies a verdict; already settled reports remain
+  unchanged.
   A settled verdict is sound (see "Settling"), so its category and truth are
   the same over every longer prefix; its other members are not. The batch
   counterexample of a bad prefix lists every position of the prefix it was
@@ -415,9 +425,10 @@ spine APIs rather than a first sketch, and are accepted as its contract:
 | FR-643-AC-9 | A `Finite` session over 1,000 samples whose `level` cycles 0 to 8, with `retained_positions` 4, keeps the infinite-trace `Below` (`always holds(r.level < 9)`) and `Nine` (`eventually holds(r.level = 9)`) `Pending` to the end with no `incomplete`; `Recent` (at most one 2 in any four consecutive samples, which holds here) settles `success` at step 10, its state holding `min(k, 4)` values after step `k` until then; over levels 2, 0, 2 `Recent` settles `violation` at step 3. The checkpoint after the last sample holds no admitted value. | Test (TC-2322) |
 | FR-643-AC-10 | In a `Timed` session of FR-642's `Ack` (`always (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))`): with `req` at 0 and `ack` at 250, `Ack` settles `violation` at position 0 at the `ack` step, the stamp 250 having passed the window `[0, 200]`; with `req` at 0 and no further observation it stays `Pending` until `assert_through(250)`, which settles `violation` at position 0 with `Settlement` `{step: "2", trigger: "decided", basis: "closed-scope", horizon: "250", position: "0", through: "250"}`; with `req` at 0, `ack` at 150 and `assert_through(300)` it stays `Pending`, and `finish` returns `pending` for it, the unbounded `always` reading positions the recording does not hold (FR-642-AC-2). The bounded `Bound` (`always[0 ms, 300 ms] (holds(r.req) implies eventually[0 ms, 200 ms] holds(r.ack))`) over `req` at 0, `ack` at 150 and `assert_through(500)` stays `Pending` until `finish`, which returns `success`. `assert_through(100)` after a stamp 150 refuses `timed-through-before-last-stamp`; `assert_through(250)` after `assert_through(300)` refuses `timed-stamps-decrease`; after `assert_through(300)`, an observation stamped 260, and one stamped 300, each refuse `timed-stamps-decrease`; each refusal leaves the session unchanged, and `assert_through` on a `Finite` session refuses `invalid-request` naming `through`. | Test (TC-2324) |
 | FR-643-AC-11 | A `Finite` session with `retained_identities` 3 over levels 0, 0, 2, 0: `Never` settles `violation` at step 3 citing three positions, and at step 4 `Below` settles `incomplete` naming `monitor.retained_identities`, its state dropped, while `Never` keeps its settled report; a further observation leaves `Below`'s report unchanged. | Test (TC-2324) |
-| FR-643-AC-12 | In a `Finite` session over `always holds(c.value <= 1)` and `c.value` 0, 1, 1, each report's `usage` has exactly the members `cumulative` and `step`, each one FR-109 `ClauseRunUsage` (admission work and evaluation meter charges); after each counted call `step` is that call's charge and `cumulative` is the sum of the `step` values so far; every other member equals `B(k)`. With a per-step work limit one unit below the second call's `step`, the clause settles `incomplete` with `trigger` `limit` at the second call while a first call within the limit is unaffected. | Test (TC-2628) |
+| FR-643-AC-12 | In a `Finite` session over the `Recent` clause of AC-5 with levels 0, 1, 0 and `retained_positions` 2, each report has no per-step or cumulative evaluator usage member and every semantic verdict member equals its batch prefix `B(k)` until the third observation, where `Recent` settles `incomplete` with the `monitor.retained_positions` stop and no truth. A finite deadline expired before an advance returns `Cancelled{source: Deadline}` and leaves the session unchanged. | Test (TC-2628) |
 | FR-643-AC-13 | Feed FR-194-AC-17's timestamped observations one at a time, marking the aggregate atom absent with `{position: 18, atom: A}` on observation 18, then assert its closed progress complete through 300000. Each pending report equals the corresponding batch prefix with the same `missing` entries; the final report is `indeterminate` with `MissingValuation { position: 18, atom: A }`, never `invalid-value` or a quantile over the other values. A checkpoint immediately after observation 18, resumed before observation 19 and the progress assertion, gives the same reports and ledger as the uninterrupted session. With no missing entries, the same observations give FR-194-AC-13's violation. | Test |
 | FR-643-AC-14 | At next observation index 1, a missing entry whose position is 0 or 2, or whose atom is not a `holds` or aggregate node admitted by the selected clauses' batch run, refuses `invalid_runtime_input`/`invalid-value` naming `missing`. A nonempty missing slice on a `Finite`, `Progressed` or `Timed` session refuses likewise. Each refusal leaves checkpoint bytes and observation/count-call indices unchanged; the corrected observation is accepted at index 1. An empty slice is accepted wherever the same observation without absences is accepted. | Test |
+| FR-643-AC-15 | A finite deadline armed for `open` or `resume` that expires during admission or restoration returns `Cancelled{source: Deadline}` and produces no session. A finite deadline expiring during `step`, `assert_progress`, `assert_through` or `finish` returns the same cancellation cause, leaves any live session unchanged, and creates no clause verdict; settled reports remain unchanged. Each call uses the FR-255 finite default unless its caller supplies a shorter deadline, and no call accepts an unbounded deadline. | Test |
 
 ## Dependencies
 

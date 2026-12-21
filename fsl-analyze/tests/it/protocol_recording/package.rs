@@ -3,11 +3,11 @@
 
 use super::*;
 use fsl_analyze::protocol_analysis::recording::{
-    recording_assessment_package, RecordingAllowanceProbe, RecordingAssessment, RecordingCause,
+    recording_assessment_package, RecordingAssessment, RecordingCause,
 };
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, V2ReadLimits};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn both(body: &str, name: &str, recording: &Value, check: impl Fn(&RecordingAssessment)) {
     let case = crate::protocol_system::Case::new(body, &[0]);
@@ -20,40 +20,28 @@ fn both_case(
     recording: &Value,
     check: impl Fn(&RecordingAssessment),
 ) {
-    both_case_with_probe(case, name, recording, check, |_| {});
+    both_subject(&case.checked, &case.subject(name), name, recording, check);
 }
 
-fn both_case_with_probe(
-    case: &crate::protocol_system::Case,
-    name: &str,
-    recording: &Value,
-    check: impl Fn(&RecordingAssessment),
-    probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
-) {
-    both_subject_with_probe(
-        &case.checked,
-        &case.subject(name),
-        name,
-        recording,
-        check,
-        probe,
-    );
-}
-
-fn both_subject_with_probe(
+fn both_subject(
     checked: &fsl_package::CheckedPackage,
     subject: &fsl_eval::model_subject::ProtocolSubject<'_>,
     name: &str,
     recording: &Value,
     check: impl Fn(&RecordingAssessment),
-    probe: impl FnOnce(&fsl_eval::simulation::model::ModelCheckInput<'_>),
 ) {
     with_subject_package_input(checked, subject, name, None, |input, original| {
         let bytes = recording.to_string();
-        probe(input);
-        let source =
-            assess_recording(checked, bytes.as_bytes(), Some(&workflow_key()), None).unwrap();
-        let before = original.lock().unwrap().consumed();
+        let cancel = original.bounds().cancel();
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let source = assess_recording(
+            checked,
+            bytes.as_bytes(),
+            Some(&workflow_key()),
+            None,
+            &mut root.exec(),
+        )
+        .unwrap();
         let package = recording_assessment_package(
             input,
             name,
@@ -61,11 +49,9 @@ fn both_subject_with_probe(
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut root.exec(),
         )
         .unwrap();
-        let after = original.lock().unwrap().consumed();
-        assert!(after.work > before.work);
-        assert!(after.storage > before.storage);
         check(&source);
         check(&package);
         assert_eq!(
@@ -78,13 +64,13 @@ fn both_subject_with_probe(
 
 /// The genuine package-route input of protocol `name` in `case`, built as the
 /// native-analyze package run builds it, lent to `visit` with its original
-/// native-join allowance.
+/// bounded execution and storage owners.
 pub(crate) fn with_package_input<R>(
     case: &crate::protocol_system::Case,
     name: &str,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
-        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+        &Arc<fsl_eval::simulation::model::ReferenceExecution>,
     ) -> R,
 ) -> R {
     with_subject_package_input(&case.checked, &case.subject(name), name, None, visit)
@@ -117,7 +103,7 @@ fn with_subject_package_input<R>(
     edit_wire: Option<fn(&mut Value)>,
     visit: impl FnOnce(
         &fsl_eval::simulation::model::ModelCheckInput<'_>,
-        &Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
+        &Arc<fsl_eval::simulation::model::ReferenceExecution>,
     ) -> R,
 ) -> R {
     let graph = checked.checker_record();
@@ -202,44 +188,64 @@ fn with_subject_package_input<R>(
             )
             .unwrap();
     }
-    let original = Arc::new(Mutex::new(V2ReadLimits::fixture().native_join_budget()));
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::STORAGE_BYTES,
+    );
+    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+        fixture.bounds(),
+        &storage,
+    ));
     let bytes = emitted.package().bytes();
     let edited = edit_wire.map(|edit| {
         let mut wire = serde_json::from_slice(bytes).unwrap();
         edit(&mut wire);
         serde_json::to_vec(&wire).unwrap()
     });
-    let admitted = match filament_contract_model::read_checked_package_with_budget(
+    let admitted = match fsl_package::read_checked_package_with_extensions_bounded(
         edited.as_deref().unwrap_or(bytes),
-        filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
-        &mut original.lock().unwrap(),
-    ) {
-        filament_contract_model::CheckedPackageBudgetedDispatchResult::AdmittedV2(package) => {
-            package
-        }
-        other => panic!("actual emitted package must admit: {other:?}"),
+        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+        V2ReadLimits::fixture(),
+        original.bounds(),
+        original.storage(),
+    )
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
+    {
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+        other => panic!("the emitted recording package admits: {other:?}"),
     };
-    let identities =
-        fsl_package::identity_rows(&emitted, &admitted, &mut original.lock().unwrap()).unwrap();
-    let equality =
-        fsl_package::equality_witness(&emitted, &admitted, &mut original.lock().unwrap()).unwrap();
+    let identities = fsl_package::identity_rows(
+        &emitted,
+        &admitted,
+        original.bounds(),
+        original.storage(),
+    )
+    .unwrap();
+    let equality = fsl_package::equality_witness(
+        &emitted,
+        &admitted,
+        original.bounds(),
+        original.storage(),
+    )
+    .unwrap();
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut original.lock().unwrap(),
+            original.bounds(),
+            original.storage(),
         )
         .unwrap();
-    let cancel = filament_exact::Cancel::new();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         source_subject.model.simulation.packages,
         source_subject.model.simulation.limits.normalization,
-        &cancel,
-        Some(&mut original.lock().unwrap()),
+        original.bounds(),
+        original.storage(),
     )
     .unwrap()
     .with_reference_budget(
@@ -251,151 +257,61 @@ fn with_subject_package_input<R>(
     visit(&input, &original)
 }
 
-#[derive(Clone, Copy)]
-struct MetadataAmounts {
-    work_before_rows: u128,
-    rows: u128,
-    storage: u128,
-}
-
-#[allow(
-    dead_code,
-    reason = "independent mirror of the owned repeat layout for charge expectations"
-)]
-enum RepeatLayout<'a> {
-    Source(&'a filament_checked::model::protocol::CheckedRepeat),
-    Package {
-        node: filament_checked::model::protocol::ProtocolNodeId,
-        maximum: Option<u64>,
-    },
-}
-
-fn metadata_amounts(
-    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    name: &str,
-) -> MetadataAmounts {
-    let form = input.evaluator.package_protocol(name).unwrap();
-    let controls = form.controls.len() as u128;
-    let templates = form.protocol.compensations().len() as u128;
-    let roles = form.roles.len() as u128;
-    let channels = form.channels.len() as u128;
-    let repeats = form
-        .controls
-        .iter()
-        .filter(|control| control.operation == fsl_package::protocol_view::ControlOperation::Repeat)
-        .count() as u128;
-    let repeat_size = std::mem::size_of::<RepeatLayout<'static>>() as u128;
-    let rows =
-        controls * 15 + templates * 3 + roles * 3 + channels * 4 + 4 + repeats * (repeat_size + 1);
-    let text = form
-        .controls
-        .iter()
-        .map(|control| {
-            control
-                .path
-                .iter()
-                .map(|part| part.len() as u128)
-                .sum::<u128>()
-                * 3
-        })
-        .sum::<u128>()
-        + form.name.len() as u128;
-    MetadataAmounts {
-        work_before_rows: controls + 1,
-        rows,
-        storage: rows + text,
-    }
-}
-
-fn recording_metadata_refusal(
-    input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    name: &str,
-    recording: &Value,
-    probe: &RecordingAllowanceProbe,
-) -> fsl_analyze::protocol_analysis::recording::RecordingRefusal {
-    let input = probe.attach(input.clone());
-    let bytes = recording.to_string();
-    recording_assessment_package(
-        &input,
-        name,
-        bytes.as_bytes(),
-        Some(&workflow_key()),
-        None,
-        &Default::default(),
-    )
-    .unwrap_err()
-}
-
 #[test]
 #[trace("FR-895-AC-57", "FR-895-AC-67", "FR-991-AC-4")]
-fn exact_requirement_selection_uses_original_first_denial_and_cancel() {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    use filament_exact::CancelCause;
+fn exact_requirement_selection_uses_original_storage_stop_and_cancel() {
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
     use fsl_engine_protocol::protocol_analysis::recording_input::Protocol;
     use fsl_replay::NativeProtocolPrefixRefusal;
 
     let case = crate::protocol_monitor_session::requirement_case("");
     with_package_input(&case, "Flow", |input, original| {
-        let metadata = metadata_amounts(input, "Flow");
-        let work = metadata.work_before_rows + metadata.rows;
-        let initial = {
-            let mut ledger = original.lock().unwrap();
-            let available = u128::from(ledger.work_limit() - ledger.consumed().work);
-            ledger
-                .accounted_charge(
-                    NativeJoinChargeKind::Work,
-                    available - work,
-                    NativeJoinLocus {
-                        source: NativeJoinLocusSource::Package,
-                        form: "fixture-prefix",
-                    },
-                )
-                .unwrap();
-            ledger.consumed()
+        let storage = original.storage().clone();
+        let cancel = original.bounds().cancel();
+        let occupied = storage
+            .reserve(storage.bound() - storage.live())
+            .expect("all remaining storage is live");
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
+            panic!("the original storage owner must stop selection");
         };
-        let Err(refusal) = Protocol::package(input, "Flow") else {
-            panic!(
-                "the original allowance admits metadata and stops at the first required occurrence"
-            );
-        };
-        let Some(NativeProtocolPrefixRefusal::Budget {
-            denied,
-            consumed,
-            limits,
-            locus,
+        let Some(NativeProtocolPrefixRefusal::Stopped {
+            stop:
+                Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    bound, requested, ..
+                }),
+            locus: Some(locus),
         }) = refusal.native_prefix()
         else {
-            panic!("retain the original native limit: {refusal:?}");
+            panic!("retain the original live-storage limit: {refusal:?}");
         };
-        let ledger = original.lock().unwrap();
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-        assert_eq!(denied.amount, 1);
-        assert_eq!(Some(*denied), ledger.first_unpaid());
-        assert_eq!(*consumed, ledger.consumed());
-        assert_eq!(consumed.work, limits.work);
-        assert_eq!(
-            u128::from(consumed.storage - initial.storage),
-            metadata.storage
+        assert_eq!(*bound, storage.bound());
+        assert!(
+            matches!(requested, filament_exact::Needed::Exact(n) | filament_exact::Needed::AtLeast(n) if n > bound)
         );
-        assert_eq!(*locus, ledger.first_unpaid_locus());
-        assert_eq!(locus.unwrap().form, "protocol-required-occurrences");
+        assert_eq!(locus.form, "recording-package-metadata");
+        assert_eq!(storage.live(), storage.bound());
+        drop(occupied);
+        assert!(Protocol::package(input, "Flow", &root.exec())
+            .expect("released storage admits the selection")
+            .is_some());
     });
     with_package_input(&case, "Flow", |input, original| {
-        input
-            .package_owner()
-            .unwrap()
-            .preparation_cancel()
-            .cancel(CancelCause::Requested);
-        let Err(refusal) = Protocol::package(input, "Flow") else {
+        let cancel = original.bounds().cancel();
+        cancel.cancel(CancelCause::Requested);
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
             panic!("the original cancellation stops exact requirement selection");
         };
         assert!(matches!(
             refusal.native_prefix(),
-            Some(NativeProtocolPrefixRefusal::Cancelled(
-                CancelCause::Requested
-            ))
+            Some(NativeProtocolPrefixRefusal::Stopped {
+                stop: Stop::Cancelled {
+                    cause: CancelCause::Requested
+                },
+                ..
+            })
         ));
-        assert!(original.lock().unwrap().first_unpaid().is_none());
     });
 }
 
@@ -423,15 +339,11 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
     let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let refuse = |error| {
         with_package_input(&case, "Flow", |input, original| {
-            let before = original.lock().unwrap().consumed();
+            let cancel = original.bounds().cancel();
+            let root = crate::route::TestRoot::with_cancel(&cancel);
             let (result, selected) =
-                form_probe::refuse_next(error, || Protocol::package(input, "Flow"));
+                form_probe::refuse_next(error, || Protocol::package(input, "Flow", &root.exec()));
             assert_eq!(selected.as_ref(), Some(&claim));
-            let ledger = original.lock().unwrap();
-            assert!(ledger.consumed().work > before.work);
-            assert!(ledger.consumed().storage > before.storage);
-            assert!(ledger.first_unpaid().is_none());
-            assert!(ledger.first_unpaid_read_storage().is_none());
             let Err(refusal) = result else {
                 panic!("the selected form must refuse")
             };
@@ -445,11 +357,13 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
         fsl_package::BareClauseFormRefusal::NativeAllocation { requested, source },
     ));
     assert_eq!(refusal.code(), ALLOCATION_FAILED);
-    assert!(matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
+    assert!(
+        matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: actual })
-    )) if *actual == requested));
+    )) if *actual == requested)
+    );
 
-    let horizon = LimitExceeded::new(Setting::S3WorkUnits, u64::MAX, u128::from(u64::MAX) + 1);
+    let horizon = LimitExceeded::new(Setting::S3Nodes, 64, 65);
     let domain = LimitExceeded::new(Setting::S3Nodes, 64, 65);
     for (form, original) in [
         (PackageClauseRefusal::Horizon(horizon.clone()), horizon),
@@ -476,264 +390,123 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
 
 #[test]
 #[trace("FR-990-AC-12", "FR-991-AC-4", "FR-531-AC-30")]
-fn package_metadata_baseline_charges_exact_work_and_storage_before_storage_denial() {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocusSource};
-    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
-    use std::error::Error;
+fn package_metadata_preserves_original_storage_denial() {
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    use fsl_engine_protocol::protocol_analysis::recording_input::Protocol;
+    use fsl_replay::NativeProtocolPrefixRefusal;
 
-    let body = flow();
-    let case = crate::protocol_system::Case::new(&body, &[0]);
-    both_case_with_probe(
-        &case,
-        "Flow",
-        &duplicate_delivery_recording(),
-        |_| {},
-        |input| {
-            let amounts = metadata_amounts(input, "Flow");
-            assert_eq!(
-                (amounts.work_before_rows, amounts.rows, amounts.storage),
-                (7, 104, 306),
-                "Flow metadata amounts"
-            );
-
-            let probe = RecordingAllowanceProbe::new(
-                u64::try_from(amounts.work_before_rows + amounts.rows).unwrap(),
-                u64::try_from(amounts.storage - 1).unwrap(),
-            );
-            let refusal =
-                recording_metadata_refusal(input, "Flow", &duplicate_delivery_recording(), &probe);
-
-            let snapshot = probe.snapshot();
-            assert_eq!(
-                snapshot.work_consumed as u128,
-                amounts.work_before_rows + amounts.rows
-            );
-            assert_eq!(snapshot.storage_consumed, 0);
-            assert_eq!(snapshot.work_remaining, 0);
-            assert_eq!(snapshot.storage_remaining, (amounts.storage - 1) as u64);
-            let denied = snapshot.first_denial.unwrap();
-            assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
-            assert_eq!(denied.amount, amounts.storage);
-            let locus = snapshot.first_denial_locus.unwrap();
-            assert_eq!(locus.source, NativeJoinLocusSource::PreparationOutput(0));
-            assert_eq!(locus.form, "recording-package-metadata");
-
-            assert_eq!(
-                refusal.code(),
-                CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-            );
-            assert_eq!(
-                refusal.to_string(),
-                "stage_limit_exceeded/work-budget-exceeded: "
-            );
-            let failure = refusal.native_join().unwrap();
-            let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
-                panic!("metadata storage denial must retain the selected row refusal");
-            };
-            assert_eq!(row.denied(), Some(denied));
-            assert_eq!(row.locus(), Some(locus));
-            assert_eq!(row.configured_bound(), Some((amounts.storage - 1) as u64));
-            let fields = failure.limit().unwrap().catalog_fields().unwrap();
-            assert_eq!(fields["setting"], "i2.native_join_storage");
-            assert_eq!(fields["bound"], (amounts.storage - 1).to_string());
-            assert_eq!(fields["actual"], amounts.storage.to_string());
-            assert!(refusal.source().unwrap().source().is_some());
-        },
-    );
+    let case = crate::protocol_system::Case::new(&flow(), &[0]);
+    with_package_input(&case, "Flow", |input, original| {
+        let storage = original.storage().clone();
+        let cancel = original.bounds().cancel();
+        // The six controls, metadata rows and text in Flow need 306 bytes.
+        let available = 305;
+        let occupied = storage
+            .reserve(storage.bound() - storage.live() - available)
+            .expect("earlier live storage leaves the short metadata allowance");
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let before = storage.live();
+        let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
+            panic!("one byte short must stop metadata admission");
+        };
+        assert!(
+            matches!(
+                refusal.native_prefix(),
+                Some(NativeProtocolPrefixRefusal::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
+                    locus: Some(locus),
+                }) if *bound == storage.bound()
+                    && *requested == Needed::Exact(storage.bound() + 1)
+                    && locus.form == "recording-package-metadata"
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(storage.live(), before);
+        drop(occupied);
+    });
 }
 
 #[test]
 #[trace("FR-990-AC-12", "FR-991-AC-4")]
-fn package_metadata_admits_exact_successful_totals() {
-    let body = flow();
-    let case = crate::protocol_system::Case::new(&body, &[0]);
-    both_case_with_probe(
-        &case,
-        "Flow",
-        &duplicate_delivery_recording(),
-        |_| {},
-        |input| {
-            let amounts = metadata_amounts(input, "Flow");
-            assert_eq!(
-                (amounts.work_before_rows, amounts.rows, amounts.storage),
-                (7, 104, 306),
-                "Flow metadata amounts"
-            );
-            let probe = RecordingAllowanceProbe::new(
-                u64::try_from(amounts.work_before_rows + amounts.rows).unwrap(),
-                u64::try_from(amounts.storage).unwrap(),
-            );
-            probe
-                .admit_metadata(input, "Flow")
-                .expect("the exact metadata charges fit their bounds");
-            let snapshot = probe.snapshot();
-            assert_eq!(
-                snapshot.work_consumed as u128,
-                amounts.work_before_rows + amounts.rows
-            );
-            assert_eq!(snapshot.work_remaining, 0);
-            assert_eq!(snapshot.storage_consumed as u128, amounts.storage);
-            assert_eq!(snapshot.storage_remaining, 0);
-            assert_eq!(snapshot.first_denial, None);
-            assert_eq!(snapshot.first_denial_locus, None);
-        },
-    );
+fn package_metadata_admits_exact_live_storage() {
+    use fsl_engine_protocol::protocol_analysis::recording_input::Protocol;
+
+    let case = crate::protocol_system::Case::new(&flow(), &[0]);
+    with_package_input(&case, "Flow", |input, original| {
+        let storage = original.storage().clone();
+        let cancel = original.bounds().cancel();
+        let available = 306;
+        let occupied = storage
+            .reserve(storage.bound() - storage.live() - available)
+            .expect("leave exactly enough live storage for Flow's metadata");
+        let before = storage.live();
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let admitted = Protocol::package(input, "Flow", &root.exec())
+            .expect("the exact metadata storage fits")
+            .expect("Flow is supported");
+        assert_eq!(storage.live(), storage.bound());
+        drop(admitted);
+        assert_eq!(storage.live(), before);
+        drop(occupied);
+    });
 }
 
 #[test]
 #[trace("FR-990-AC-12", "FR-991-AC-4", "FR-531-AC-30")]
-fn package_metadata_work_denial_preserves_admitted_prefix() {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocusSource};
-    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
-
-    let body = flow();
-    let case = crate::protocol_system::Case::new(&body, &[0]);
-    both_case_with_probe(
-        &case,
-        "Flow",
-        &duplicate_delivery_recording(),
-        |_| {},
-        |input| {
-            let amounts = metadata_amounts(input, "Flow");
-            assert_eq!(
-                (amounts.work_before_rows, amounts.rows, amounts.storage),
-                (7, 104, 306),
-                "Flow metadata amounts"
-            );
-            let probe = RecordingAllowanceProbe::new(
-                u64::try_from(amounts.work_before_rows + amounts.rows - 1).unwrap(),
-                1_000_000,
-            );
-            let refusal =
-                recording_metadata_refusal(input, "Flow", &duplicate_delivery_recording(), &probe);
-            let snapshot = probe.snapshot();
-            assert_eq!(snapshot.work_consumed as u128, amounts.work_before_rows);
-            assert_eq!(snapshot.work_remaining as u128, amounts.rows - 1);
-            assert_eq!(snapshot.storage_consumed, 0);
-            assert_eq!(snapshot.storage_remaining, snapshot.storage_bound);
-            let denied = snapshot.first_denial.unwrap();
-            assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-            assert_eq!(denied.amount, amounts.rows);
-            let locus = snapshot.first_denial_locus.unwrap();
-            assert_eq!(locus.source, NativeJoinLocusSource::PreparationOutput(0));
-            assert_eq!(locus.form, "recording-package-metadata");
-            assert_eq!(
-                refusal.code(),
-                CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-            );
-            assert_eq!(
-                refusal.to_string(),
-                "stage_limit_exceeded/work-budget-exceeded: "
-            );
-            let failure = refusal.native_join().unwrap();
-            let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
-                panic!("metadata work denial must retain the selected row refusal");
-            };
-            assert_eq!(row.denied(), Some(denied));
-            assert_eq!(row.locus(), Some(locus));
-            assert_eq!(row.configured_bound(), Some(snapshot.work_bound));
-            let fields = failure.limit().unwrap().catalog_fields().unwrap();
-            assert_eq!(fields["setting"], "i2.work_units");
-            assert_eq!(fields["bound"], snapshot.work_bound.to_string());
-            assert_eq!(
-                fields["actual"],
-                (amounts.work_before_rows + amounts.rows).to_string()
-            );
-        },
-    );
-}
-
-#[test]
-#[trace("FR-990-AC-12", "FR-991-AC-4", "FR-531-AC-30")]
-fn repeat_metadata_charges_continue_precharged_allowance() {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
-    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+fn repeat_metadata_retains_earlier_live_storage() {
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    use fsl_engine_protocol::protocol_analysis::recording_input::Protocol;
+    use fsl_replay::NativeProtocolPrefixRefusal;
 
     let body = flow().replace(
         "send Placed via Order as (placed: Ack) { true };",
         "repeat Loop by Buyer visible () while { true } sequence Body { event Tick by Buyer as (tick: Boolean) { true }; } send Placed via Order as (placed: Ack) { true };",
     );
     let case = crate::protocol_system::Case::new(&body, &[0]);
-    both_case_with_probe(
-        &case,
-        "Flow",
-        &duplicate_delivery_recording(),
-        |_| {},
-        |input| {
-            let amounts = metadata_amounts(input, "Flow");
-            assert_eq!(
-                (amounts.work_before_rows, amounts.rows, amounts.storage),
-                (10, 174, 484),
-                "Loop metadata amounts"
-            );
-            let form = input.evaluator.package_protocol("Flow").unwrap();
-            assert_eq!(
-                form.controls
-                    .iter()
-                    .filter(|control| {
-                        control.operation == fsl_package::protocol_view::ControlOperation::Repeat
-                    })
-                    .count(),
-                1,
-                "Loop contains exactly one admitted repeat control"
-            );
-            drop(form);
-            let prior_work = 7_u128;
-            let prior_storage = 9_u128;
-            let probe = RecordingAllowanceProbe::new(
-                u64::try_from(prior_work + amounts.work_before_rows + amounts.rows).unwrap(),
-                u64::try_from(prior_storage + amounts.storage - 1).unwrap(),
-            );
-            let precharged = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "precharged-recording-allowance",
-            };
-            probe
-                .charge(NativeJoinChargeKind::Work, prior_work, precharged)
-                .unwrap();
-            probe
-                .charge(NativeJoinChargeKind::Storage, prior_storage, precharged)
-                .unwrap();
-            let refusal =
-                recording_metadata_refusal(input, "Flow", &duplicate_delivery_recording(), &probe);
-            let snapshot = probe.snapshot();
-            assert_eq!(
-                snapshot.work_consumed as u128,
-                prior_work + amounts.work_before_rows + amounts.rows
-            );
-            assert_eq!(snapshot.work_remaining, 0);
-            assert_eq!(snapshot.storage_consumed as u128, prior_storage);
-            assert_eq!(snapshot.storage_remaining as u128, amounts.storage - 1);
-            let denied = snapshot.first_denial.unwrap();
-            assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
-            assert_eq!(denied.amount, amounts.storage);
-            let locus = snapshot.first_denial_locus.unwrap();
-            assert_eq!(locus.source, NativeJoinLocusSource::PreparationOutput(0));
-            assert_eq!(locus.form, "recording-package-metadata");
-            assert_eq!(
-                refusal.code(),
-                CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
-            );
-            assert_eq!(
-                refusal.to_string(),
-                "stage_limit_exceeded/work-budget-exceeded: "
-            );
-            let failure = refusal.native_join().unwrap();
-            let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
-                panic!("repeat metadata denial must retain the selected row refusal");
-            };
-            assert_eq!(row.denied(), Some(denied));
-            assert_eq!(row.locus(), Some(locus));
-            assert_eq!(row.configured_bound(), Some(snapshot.storage_bound));
-            let fields = failure.limit().unwrap().catalog_fields().unwrap();
-            assert_eq!(fields["setting"], "i2.native_join_storage");
-            assert_eq!(fields["bound"], snapshot.storage_bound.to_string());
-            assert_eq!(
-                fields["actual"],
-                (prior_storage + amounts.storage).to_string()
-            );
-        },
-    );
+    with_package_input(&case, "Flow", |input, original| {
+        let form = input.evaluator.package_protocol("Flow").unwrap();
+        assert_eq!(
+            form.controls
+                .iter()
+                .filter(|control| {
+                    control.operation == fsl_package::protocol_view::ControlOperation::Repeat
+                })
+                .count(),
+            1,
+        );
+        let storage = original.storage().clone();
+        let cancel = original.bounds().cancel();
+        let prior = storage.live();
+        let occupied = storage
+            .reserve(storage.bound() - prior - 483)
+            .expect("earlier live storage leaves one byte too few for repeat metadata");
+        let before = storage.live();
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let Err(refusal) = Protocol::package(input, "Flow", &root.exec()) else {
+            panic!("repeat metadata must reserve its storage");
+        };
+        assert!(
+            matches!(
+                refusal.native_prefix(),
+                Some(NativeProtocolPrefixRefusal::Stopped {
+                    stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound, requested, .. }),
+                    locus: Some(locus),
+                }) if *bound == storage.bound()
+                    && *requested == Needed::Exact(storage.bound() + 1)
+                    && locus.form == "recording-package-metadata"
+            ),
+            "{refusal:?}"
+        );
+        assert_eq!(storage.live(), before);
+        drop(occupied);
+        assert_eq!(storage.live(), prior);
+        let admitted = Protocol::package(input, "Flow", &root.exec())
+            .expect("released storage permits the repeat")
+            .expect("Flow is supported");
+        assert!(storage.live() > prior);
+        drop(admitted);
+        assert_eq!(storage.live(), prior);
+    });
 }
 
 pub(crate) fn flow() -> String {
@@ -915,30 +688,23 @@ fn admitted_package_compensation_preserves_interleaved_attempts_and_recovery() {
                 recovery,
                 compensation_attempt("comp-2", "timed-out", Some("comp-1"))
             ]));
-            both_subject_with_probe(
-                checked,
-                subject,
-                "Pay",
-                &recording,
-                |assessment| {
-                    let row = assessment
-                        .obligations()
-                        .iter()
-                        .find(|row| row.obligation.kind == "compensation")
-                        .unwrap();
-                    assert_eq!(row.witness, [0, 1, 2, 3]);
-                    assert_eq!(row.verdict, RecordingVerdict::Violated);
-                    assert_eq!(row.violations, ["retry-bound-exceeded"]);
-                    let attempts = row.attempt_outcomes.as_ref().unwrap();
-                    assert_eq!(
-                        serde_json::to_value(attempts).unwrap(),
-                        json!([
-                            {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
-                        ])
-                    );
-                },
-                |_| {},
-            );
+            both_subject(checked, subject, "Pay", &recording, |assessment| {
+                let row = assessment
+                    .obligations()
+                    .iter()
+                    .find(|row| row.obligation.kind == "compensation")
+                    .unwrap();
+                assert_eq!(row.witness, [0, 1, 2, 3]);
+                assert_eq!(row.verdict, RecordingVerdict::Violated);
+                assert_eq!(row.violations, ["retry-bound-exceeded"]);
+                let attempts = row.attempt_outcomes.as_ref().unwrap();
+                assert_eq!(
+                    serde_json::to_value(attempts).unwrap(),
+                    json!([
+                        {"observation":1,"outcome":"failed"},{"observation":3,"outcome":"timed-out"}
+                    ])
+                );
+            });
         },
     );
 }
@@ -980,37 +746,30 @@ fn admitted_package_duplicate_effect_keeps_its_distinct_raw_fact() {
                 compensation_attempt("comp-1", "successful", None),
                 recovery
             ]));
-            both_subject_with_probe(
-                checked,
-                subject,
-                "Pay",
-                &recording,
-                |assessment| {
-                    let effects = assessment
-                        .facts()
-                        .iter()
-                        .filter_map(|fact| match fact {
-                            RecordingFact::DuplicateBusinessEffect {
-                                business_effect_keys,
-                                ..
-                            } => Some(business_effect_keys),
-                            _ => None,
-                        })
-                        .collect::<Vec<_>>();
-                    assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
-                    let row = assessment
-                        .obligations()
-                        .iter()
-                        .find(|row| row.obligation.kind == "compensation")
-                        .unwrap();
-                    assert_eq!(row.witness, [0, 2, 3]);
-                    assert_eq!(
-                        serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
-                        json!([{"observation":2,"outcome":"successful"}])
-                    );
-                },
-                |_| {},
-            );
+            both_subject(checked, subject, "Pay", &recording, |assessment| {
+                let effects = assessment
+                    .facts()
+                    .iter()
+                    .filter_map(|fact| match fact {
+                        RecordingFact::DuplicateBusinessEffect {
+                            business_effect_keys,
+                            ..
+                        } => Some(business_effect_keys),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(effects, [&vec![json!("effect-1"), json!("effect-2")]]);
+                let row = assessment
+                    .obligations()
+                    .iter()
+                    .find(|row| row.obligation.kind == "compensation")
+                    .unwrap();
+                assert_eq!(row.witness, [0, 2, 3]);
+                assert_eq!(
+                    serde_json::to_value(row.attempt_outcomes.as_ref().unwrap()).unwrap(),
+                    json!([{"observation":2,"outcome":"successful"}])
+                );
+            });
         },
     );
 }
@@ -1138,7 +897,12 @@ fn sample_requirement(profile: &str, formula: &str) -> crate::protocol_system::C
 fn timed_requirement(text: &str) -> fsl_package::CheckedPackage {
     use crate::shared_world::{declarations, OperationClauses, UnitSource};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-    let packages = fsl_model_intake::package_input([crate::fill::document().as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [crate::fill::document().as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the fixture model package admits");
     let source = UnitSource {
         authority: "test",
         identity: "flow",
@@ -1244,12 +1008,20 @@ fn bounded_sample_requirements_use_false_extension_after_the_last_ack() {
 fn a_timed_requirement_refuses_a_finite_recording_without_progress() {
     let case = sample_requirement("timed", "eventually[0 s, 5 s] holds(a.ok)");
     let run = sample_run("closed").to_string();
-    let source = assess_recording(&case.checked, run.as_bytes(), Some(&workflow_key()), None)
-        .expect_err("the samples carry no time progress");
+    let source = assess_recording(
+        &case.checked,
+        run.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect_err("the samples carry no time progress");
     assert_eq!(source.code().code(), "invalid_runtime_input");
     assert_eq!(source.code().cause(), "invalid-value");
     assert!(source.to_string().contains("Seen"), "{source}");
-    with_package_input(&case, "Flow", |input, _| {
+    with_package_input(&case, "Flow", |input, original| {
+        let cancel = original.bounds().cancel();
+        let root = crate::route::TestRoot::with_cancel(&cancel);
         let refusal = recording_assessment_package(
             input,
             "Flow",
@@ -1257,6 +1029,7 @@ fn a_timed_requirement_refuses_a_finite_recording_without_progress() {
             Some(&workflow_key()),
             None,
             &Default::default(),
+            &mut root.exec(),
         )
         .expect_err("the package requires a timed trace");
         assert_eq!(refusal.code(), source.code());

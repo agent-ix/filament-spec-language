@@ -26,6 +26,7 @@ fn corrupted() -> (CheckedPackage, Emission) {
 #[trace("FR-286-AC-2")]
 fn a_refused_read_carries_the_readers_code_cause_and_pointer() {
     let (package, emission) = corrupted();
+    let emission = std::sync::Arc::new(emission);
     let refusal = crate::read_evaluation_emission(
         &package,
         &emission,

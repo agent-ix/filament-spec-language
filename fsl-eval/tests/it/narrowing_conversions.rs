@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checked standalone narrowing preserves exact values and domain backstops.
 use filament_eval::{Evaluation, FamilyOutcome};
-use filament_exact::{Decimal, Integer, Meter, Outcome, Rational, Refusal, Value};
+use filament_exact::{Integer, Outcome, Refusal, SemanticStop, Stop, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::value::{CheckedPackageEvaluation, S6aRewardEvaluator};
 use fsl_foundation::QualifiedName;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
+
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 fn package(source: &str, mode: CheckMode) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
@@ -24,7 +26,7 @@ fn package(source: &str, mode: CheckMode) -> CheckedPackage {
     )
     .unwrap();
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "narrowing-test".to_owned(),
         fsl_forms::build_unit(&parsed).unwrap(),
@@ -42,10 +44,10 @@ fn package(source: &str, mode: CheckMode) -> CheckedPackage {
 fn call(package: &CheckedPackage, value: Value) -> Evaluation {
     package
         .call(
-            &QualifiedName::unqualified("f").unwrap(),
+            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("an identifier"),
             vec![value],
             &ObjectEnvironment::default(),
-            &mut Meter::new(super::quantity_literals::UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap()
 }
@@ -77,7 +79,9 @@ fn kernel_narrowing_refuses_both_outside_integer_endpoints() {
         let result = call(&package, Value::Integer(Integer::from(n)));
         assert!(result.location.is_some());
         match result.outcome {
-            FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IntegerOutOfDomain { target })) => {
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::IntegerOutOfDomain { target },
+            )))) => {
                 assert_eq!(target.lower(), &Integer::from(0_i64));
                 assert_eq!(target.upper(), &Integer::from(9_i64));
             }
@@ -90,24 +94,31 @@ fn kernel_narrowing_refuses_both_outside_integer_endpoints() {
 #[test]
 fn rational_narrowing_checks_normalized_parts_and_refuses_each_bad_part() {
     let package = package("function f using v(x: Rational[-20,20;1,20]): Rational[0,10;1,10] pure { convert<Rational[0,10;1,10]>(x) }", CheckMode::Kernel);
-    let normalized = Rational::new(Integer::from(-6_i64), Integer::from(-4_i64)).unwrap();
-    let result = call(&package, Value::Rational(normalized.clone()));
+    let normalized = || {
+        built(kernel::rational(
+            Integer::from(-6_i64),
+            Integer::from(-4_i64),
+        ))
+    };
+    let result = call(&package, Value::Rational(normalized()));
     assert!(result.losses.is_empty());
     match result.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value))) => {
-            assert_eq!(value, normalized)
+            assert_eq!(value, normalized())
         }
         other => panic!("expected 3/2: {other:?}"),
     }
     for (n, d) in [(11_i64, 1_i64), (1, 11), (-1, 1)] {
         let result = call(
             &package,
-            Value::Rational(Rational::new(Integer::from(n), Integer::from(d)).unwrap()),
+            Value::Rational(built(kernel::rational(Integer::from(n), Integer::from(d)))),
         );
         assert!(
             matches!(
                 result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Refused(Refusal::RationalOutOfDomain { .. }))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::RationalOutOfDomain { .. }
+                ))))
             ),
             "{n}/{d}: {:?}",
             result.outcome
@@ -121,10 +132,10 @@ fn fractional_decimal_narrowing_evaluates_to_exact_half() {
     let package = package("function f using v(): Rational[1,1;2,2] pure { let d: Decimal[0,90;1,1;exact] = decimal(5,1) in convert<Rational[1,1;2,2]>(d) }", CheckMode::Linked);
     let result = package
         .call(
-            &QualifiedName::unqualified("f").unwrap(),
+            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(super::quantity_literals::UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     assert!(result.losses.is_empty());
@@ -143,7 +154,7 @@ fn decimal_narrowing_preserves_values_without_rounding_or_clamping() {
     let package = package("function f using v(d: Decimal[-20,20;0,0;nearest-even]): Decimal[0,9;0,0;nearest-even] pure { convert<Decimal[0,9;0,0;nearest-even]>(d) }", CheckMode::Kernel);
     let result = call(
         &package,
-        Value::Decimal(Decimal::new(Integer::from(5_i64), 0)),
+        Value::Decimal(kernel::decimal(Integer::from(5_i64), 0)),
     );
     assert!(result.losses.is_empty());
     match result.outcome {
@@ -154,12 +165,14 @@ fn decimal_narrowing_preserves_values_without_rounding_or_clamping() {
     }
     let result = call(
         &package,
-        Value::Decimal(Decimal::new(Integer::from(10_i64), 0)),
+        Value::Decimal(kernel::decimal(Integer::from(10_i64), 0)),
     );
     assert!(
         matches!(
             result.outcome,
-            FamilyOutcome::Evaluated(Outcome::Refused(Refusal::DecimalOutOfDomain { .. }))
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                Refusal::DecimalOutOfDomain { .. }
+            ))))
         ),
         "{:?}",
         result.outcome
@@ -175,7 +188,7 @@ fn rational_to_integer_requires_integrality_without_rounding() {
     );
     match call(
         &bounded,
-        Value::Rational(Rational::from_integer(Integer::from(5_i64))),
+        Value::Rational(kernel::whole(Integer::from(5_i64))),
     )
     .outcome
     {
@@ -184,11 +197,17 @@ fn rational_to_integer_requires_integrality_without_rounding() {
         }
         other => panic!("expected integer 5: {other:?}"),
     }
-    let fraction =
-        || Value::Rational(Rational::new(Integer::from(3_i64), Integer::from(2_i64)).unwrap());
+    let fraction = || {
+        Value::Rational(built(kernel::rational(
+            Integer::from(3_i64),
+            Integer::from(2_i64),
+        )))
+    };
     assert!(matches!(
         call(&bounded, fraction()).outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IntegerOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IntegerOutOfDomain { .. }
+        ))))
     ));
     let unbounded = package(
         "function f using v(x: Rational[0,20;1,10]): Integer pure { convert<Integer>(x) }",
@@ -212,13 +231,15 @@ fn integer_range_narrowing_uses_rational_and_decimal_target_domains() {
     );
     match call(&rational, Value::Integer(Integer::from(5_i64))).outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(value))) => {
-            assert_eq!(value, Rational::from_integer(Integer::from(5_i64)))
+            assert_eq!(value, kernel::whole(Integer::from(5_i64)))
         }
         other => panic!("expected exact 5/1: {other:?}"),
     }
     assert!(matches!(
         call(&rational, Value::Integer(Integer::from(10_i64))).outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::RationalOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::RationalOutOfDomain { .. }
+        ))))
     ));
     let decimal = package("function f using v(n: Integer): Decimal[0,9;0,0;nearest-even] pure { convert<Decimal[0,9;0,0;nearest-even]>(n) }", CheckMode::Kernel);
     let result = call(&decimal, Value::Integer(Integer::from(5_i64)));
@@ -231,7 +252,9 @@ fn integer_range_narrowing_uses_rational_and_decimal_target_domains() {
     }
     assert!(matches!(
         call(&decimal, Value::Integer(Integer::from(10_i64))).outcome,
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::DecimalOutOfDomain { .. }))
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::DecimalOutOfDomain { .. }
+        ))))
     ));
 }
 
@@ -247,7 +270,7 @@ fn scale_zero_decimal_to_integer_is_exact_and_bounded_narrowing_checks_its_domai
         CheckMode::Kernel,
     );
     for n in [-1_i64, 0, 5, 9, 10] {
-        let decimal = || Value::Decimal(Decimal::new(Integer::from(n), 0));
+        let decimal = || Value::Decimal(kernel::decimal(Integer::from(n), 0));
         let result = call(&exact, decimal());
         assert!(result.losses.is_empty());
         match result.outcome {
@@ -267,9 +290,9 @@ fn scale_zero_decimal_to_integer_is_exact_and_bounded_narrowing_checks_its_domai
             }
         } else {
             match result.outcome {
-                FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IntegerOutOfDomain {
-                    target,
-                })) => {
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Refused(Refusal::IntegerOutOfDomain { target }),
+                ))) => {
                     assert_eq!(target.lower(), &Integer::from(0_i64));
                     assert_eq!(target.upper(), &Integer::from(9_i64));
                 }

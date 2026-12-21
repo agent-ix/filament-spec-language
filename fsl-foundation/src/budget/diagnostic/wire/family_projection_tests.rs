@@ -5,9 +5,8 @@
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
-use filament_exact::{ScalarLimits, ValueFundingError};
 use filament_semantic_value::catalog::projection::{
-    catalog_fields_with_funding, undefined_record_with_funding, FieldFormatter, ProjectionFailure,
+    catalog_fields, undefined_record, FieldFormatter, ProjectionError, ProjectionFailure,
 };
 use filament_semantic_value::catalog::{
     CatalogCode, CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
@@ -22,19 +21,7 @@ fn grant() -> DiagnosticGrant {
     DiagnosticGrant {
         retained_bytes: 0,
         max_candidates: 0,
-        scalar_limits: ScalarLimits {
-            integer_bits: 0,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-        },
+        scalar_limits: crate::budget::diagnostic::tests::limits(),
     }
 }
 
@@ -68,12 +55,14 @@ impl CatalogCoded for NativeRefusal {
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-80")]
 #[test]
 fn controlled_native_fields_move_into_shared_wire_without_legacy_projection() {
+    let (bounds, storage) = crate::test_context::context();
     for shape in [None, Some(false), Some(true)] {
         let original = NativeRefusal(shape);
-        let fields =
-            catalog_fields_with_funding(&original, &mut |_| Ok::<_, core::convert::Infallible>(()))
-                .expect("native storage")
-                .expect("original family opted in");
+        let fields = catalog_fields(&original, &bounds, &storage, &mut |_| {
+            Ok::<_, core::convert::Infallible>(())
+        })
+        .expect("native storage")
+        .expect("original family opted in");
         let payload = fields
             .as_ref()
             .and_then(|fields| fields.get("requested"))
@@ -133,7 +122,8 @@ impl UndefinedCoded for NativeUndefined {
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
 #[test]
 fn native_undefined_product_keeps_reason_payload_and_requires_original_point() {
-    let record = undefined_record_with_funding(&NativeUndefined, &mut |_| {
+    let (bounds, storage) = crate::test_context::context();
+    let record = undefined_record(&NativeUndefined, &bounds, &storage, &mut |_| {
         Ok::<_, core::convert::Infallible>(())
     })
     .unwrap()
@@ -170,7 +160,8 @@ fn native_undefined_product_keeps_reason_payload_and_requires_original_point() {
 #[trace("FR-226-AC-13", "FSpec-FR-331-AC-84")]
 #[test]
 fn controlled_native_field_owner_shares_closed_transition_guard_with_old_maps() {
-    let fields = catalog_fields_with_funding(&NativeRefusal(Some(true)), &mut |_| {
+    let (bounds, storage) = crate::test_context::context();
+    let fields = catalog_fields(&NativeRefusal(Some(true)), &bounds, &storage, &mut |_| {
         Ok::<_, core::convert::Infallible>(())
     })
     .unwrap()
@@ -192,6 +183,8 @@ fn controlled_native_field_owner_shares_closed_transition_guard_with_old_maps() 
             ..
         }
     ));
-    let denied = catalog_fields_with_funding(&NativeRefusal(Some(true)), &mut |_| Err(17u8));
-    assert!(matches!(denied, Err(ValueFundingError::Policy(17))));
+    let denied = catalog_fields(&NativeRefusal(Some(true)), &bounds, &storage, &mut |_| {
+        Err(17u8)
+    });
+    assert!(matches!(denied, Err(ProjectionError::Caller(17))));
 }

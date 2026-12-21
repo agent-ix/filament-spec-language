@@ -6,7 +6,9 @@
 //! direct import or the function is not callable. The package-identity clauses
 //! of FR-121 are not tagged: the code has no `package_id`.
 
-use filament_exact::ScalarLimits;
+use fsl_replay_base::limits::default_value_limits;
+use fsl_replay_base::test_support::fixture_identifier;
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use fsl_replay::{
     call_site, CallSite, CanonicalAssignment, Code, DependencyEntryWire, DependencyInput,
     EnvironmentLabels, EvaluatedValue, FunctionSite, Identifier, ImportedFunctionName,
@@ -27,20 +29,6 @@ const PICK: &str = "record R { a: Boolean; }\n\
 const UNIT_BODY: &str = "function q using v(x: Int[0, 9]): Boolean pure { u::big(x) }\n";
 const UNIT_OWN_BIG: &str = "function big using v(x: Int[0, 9]): Boolean pure { x < 2 }\n";
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 const OBSERVATION_IDENTITY: &str = "ix://test/observation/imported-function-replay";
 
 fn source_documents() -> Vec<Vec<u8>> {
@@ -58,7 +46,7 @@ fn source_documents() -> Vec<Vec<u8>> {
 }
 
 fn id(name: &str) -> Identifier {
-    Identifier::new(name).expect("an identifier")
+    fixture_identifier(name)
 }
 
 fn lib(name: &str) -> LibraryName {
@@ -110,31 +98,41 @@ fn imported_under(
     name: &str,
     clocks: &RequestClocks,
 ) -> CallSite<ImportedFunctionSite> {
+    let bounds = test_bounds();
+    let exec = route_exec(&bounds);
     call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::new(libraries).expect("a dependency input"),
-        clocks,
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::new(libraries).expect("a dependency input"),
+            clocks,
+        },
         &ImportedFunctionName {
             library: lib("test/units"),
             function: id(name),
         },
+        &exec,
     )
     .unwrap_or_else(|refusal| panic!("{name}: {refusal}"))
 }
 
 /// The unit's own site of `name`.
 fn own(unit: &str, libraries: Vec<SuppliedLibrary>, name: &str) -> CallSite<FunctionSite> {
+    let bounds = test_bounds();
+    let exec = route_exec(&bounds);
     call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("a", "u"),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), "unit.native", unit.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::new(libraries).expect("a dependency input"),
-        &RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::new(libraries).expect("a dependency input"),
+            clocks: &RequestClocks::default(),
+        },
         &function(name),
+        &exec,
     )
     .unwrap_or_else(|refusal| panic!("{name}: {refusal}"))
 }
@@ -196,7 +194,7 @@ fn request(
         .unwrap(),
         dependencies,
         replay_target: target,
-        source: ReplaySource::Input(located.assign(values)),
+        source: std::sync::Arc::new(ReplaySource::Input(located.assign(values))),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -216,7 +214,7 @@ fn request(
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
+        value_limits: default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

@@ -27,7 +27,7 @@ use fsl_foundation::Span;
 /// Everything S4 ([`super::super::lowering::Lowering::protocol_attempt`]) needs to
 /// mint the operation's anchor and frame node identity, and to name each
 /// contract's own checked identity.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct BoundAttempt {
     /// The index into the owning `ProtocolDeclarationForm::declarations` of
     /// this attempt's own static declaration.
@@ -48,7 +48,7 @@ pub(crate) struct BoundAttempt {
 /// stage has run. Its fields are the provider's own records (never a second
 /// shape of them) and the FSL-only facts beside them; [`Self::publish`]
 /// builds the provider `CheckedProtocol` once, with its [`ProtocolFacts`].
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct ProtocolDraft {
     pub name: String,
     pub resolved_anchors: Vec<ProtocolNodeId>,

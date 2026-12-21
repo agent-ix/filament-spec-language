@@ -7,6 +7,8 @@ use crate::negotiation::Fr290;
 use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits, RunRoute};
+use fsl_foundation::Setting;
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -45,7 +47,7 @@ fn analyze(path: &Path, phase: Phase) -> Outcome {
 #[trace("FR-285-AC-3")]
 #[trace("TC-721", "FR-255-AC-71")]
 fn analyze_protocol_limits() {
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../examples/protocol-recommendation/analyze.json");
     guard(RunRoute::Analyze, 10, |phase| {
@@ -60,7 +62,7 @@ fn analyze_protocol_limits() {
             assert_eq!(item["replay"]["reproduced"], true, "{item}");
         }
         let spill = Setting::ModelCheckSpillMemoryCeilingBytes;
-        if phase == Phase::Limit(SettingName::Stage(spill), 1) {
+        if phase == Phase::Limit(spill, 1) {
             assert_eq!(outcome.exit, 22, "{}", outcome.value);
             let item = &outcome.value["items"][0];
             assert_eq!(
@@ -88,7 +90,7 @@ fn analyze_protocol_limits() {
 #[trace("FR-255-AC-1", "FR-255-AC-50", "FR-255-AC-71")]
 fn monitor_limits() {
     use fsl_analyze::analyze::ENGINE_SETTINGS;
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let case = Case::new();
     case.write(
@@ -129,7 +131,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
         let mut limits = CommandLimits::monitor(defaults);
         phase.apply(&mut limits);
         let routed_limit = match phase {
-            Phase::Limit(SettingName::Stage(key), bound)
+            Phase::Limit(key, bound)
                 if ENGINE_SETTINGS.contains(&key) || key.is_emission_limit() =>
             {
                 Some((key, bound))
@@ -154,11 +156,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             options: &ProviderOptions::default(),
         };
         let result = if let Phase::Limit(
-            SettingName::Stage(
-                key @ (Setting::MonitorMaxActivations
-                | Setting::MonitorPreparationWorkUnits
-                | Setting::MonitorPreparationStorage),
-            ),
+            key @ (Setting::MonitorMaxActivations | Setting::MonitorPreparationStorage),
             bound,
         ) = phase
         {
@@ -167,14 +165,8 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
             let capacity = if key == Setting::MonitorMaxActivations {
                 bound
             } else {
-                limits
-                    .set(SettingName::Stage(Setting::MonitorMaxActivations), 8)
-                    .unwrap();
-                if key == Setting::MonitorPreparationWorkUnits {
-                    expected.work = bound;
-                } else {
-                    expected.storage = bound;
-                }
+                limits.set(Setting::MonitorMaxActivations, 8).unwrap();
+                expected.storage = bound;
                 8
             };
             let mut prepared = false;
@@ -224,13 +216,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                     "value-validity alone cannot use a spill ceiling: {value}"
                 );
                 assert!(
-                    !matches!(
-                        routed_limit,
-                        Some((
-                            Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage,
-                            _
-                        ))
-                    ),
+                    !matches!(routed_limit, Some((Setting::EmitUseLocationStorage, _))),
                     "expected E4 source capture to stop: {value}"
                 );
                 if routed_limit.is_some() {
@@ -289,10 +275,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                     // E4 can stop at source capture before item settlement.
                     // Its command error carries a source locus in details.
                     let value = &outcome.value;
-                    if matches!(
-                        name,
-                        Setting::EmitUseLocationWorkUnits | Setting::EmitUseLocationStorage
-                    ) {
+                    if name == Setting::EmitUseLocationStorage {
                         let command::RunCause::Spine(failure) = &error.cause else {
                             panic!("expected E4 refusal: {error:?}");
                         };
@@ -306,11 +289,7 @@ function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
                         };
                         assert_eq!(limit.setting(), name);
                         assert_eq!(limit.configured_bound(), bound);
-                        let (cause, actual) = if name == Setting::EmitUseLocationWorkUnits {
-                            ("work-budget-exceeded", 1)
-                        } else {
-                            ("logical-storage-exceeded", 2)
-                        };
+                        let (cause, actual) = ("logical-storage-exceeded", 2);
                         assert_eq!(bound, 0);
                         assert_eq!(limit.actual(), actual);
                         assert_eq!(value["stage"], "emit", "{value}");
@@ -372,22 +351,31 @@ function entry using v(): Boolean pure { true }
         "source-pre.json",
         include_bytes!("../../fixtures/cli-contract/source-pre.json"),
     );
+    let context = FixtureContext::new();
     let site = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("example", "entry"),
         fsl_replay::CallSiteUnit::new("entry".to_owned(), "entry.fsl", source),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay::DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
-        &fsl_replay::QualifiedName::new(vec![filament_exact::Identifier::new("entry").unwrap()])
-            .unwrap(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &fsl_replay::DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
+        &fsl_replay::QualifiedName::new(vec![fixture_identifier("entry")])
+            .expect("the fixture function name is qualified"),
+        &context.exec(),
     )
     .expect("the replay control checks");
     let mut body: Value =
         serde_json::from_str(&command::request_example("native-replay/1", None).unwrap()).unwrap();
     let request = &mut body["request"];
     request["package"] = serde_json::from_slice(&site.package).unwrap();
-    let graph = fsl_replay::WireGraph::of_package_value(&request["package"]).unwrap();
+    let graph = fsl_replay::WireGraph::of_package_value(
+        &request["package"],
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the fixture package graph reads");
     let occurrence = &site.site.declaration;
     let obligation = site.site.obligation_identity();
     request["replay_target"]["occurrence_key"] = json!({
@@ -432,7 +420,6 @@ fn replay_limits() {
 #[test]
 #[trace("FR-895-AC-53", "FR-895-AC-73")]
 fn recording_requirement_limits() {
-    use fsl_foundation::{AccountingSetting, SettingName};
     let case = Case::new();
     let fixture =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("src/command/analyze/persisted/fixtures/source");
@@ -461,17 +448,6 @@ fn recording_requirement_limits() {
         }),
         "{}",
         control.value
-    );
-    let limited = analyze(
-        &path,
-        Phase::Limit(SettingName::Accounting(AccountingSetting::WorkUnits), 0),
-    );
-    let diagnostic = &limited.value["items"][0]["record"]["diagnostic"];
-    assert_eq!(limited.exit, 22, "{}", limited.value);
-    assert_eq!(diagnostic["code"], "resource_exhausted", "{diagnostic}");
-    assert_eq!(
-        diagnostic["detail"]["resource"], "work_units",
-        "{diagnostic}"
     );
     // A finite sequence of Recovery samples carries no timestamps.
     let stamped = source
@@ -506,8 +482,7 @@ fn recording_requirement_limits() {
 
 #[test]
 #[trace("FR-285-AC-1")]
-fn simulation_plan_projection_limits() {
-    use fsl_foundation::{AccountingSetting, SettingName};
+fn simulation_plan_output_byte_limits_preserve_incomplete_results() {
     let case = Case::new();
     case.write(
         "counter.json",
@@ -541,14 +516,7 @@ verify Release using v {
             "verification_plan":{"plan":"Release","execute":true,"initial":"initial.json"}
         }}),
     );
-    for phase in [
-        Phase::Control,
-        Phase::Limit(
-            SettingName::Accounting(AccountingSetting::ProjectionBytes),
-            0,
-        ),
-        Phase::Limit(SettingName::Accounting(AccountingSetting::WorkUnits), 0),
-    ] {
+    for phase in [Phase::Control, Phase::Limit(Setting::EmitOutputBytes, 0)] {
         let outcome = phase.with_overrides(|overrides| {
             Outcome::run(command::run(&command::RunRequest {
                 overrides,
@@ -571,84 +539,4 @@ verify Release using v {
         }
         assert!(!super::invariant(&outcome.value), "{}", outcome.value);
     }
-}
-
-/// Inspect the failing model-check step itself. A spelling elsewhere in
-/// the enclosing request or the human-readable message is not evidence.
-#[test]
-#[trace("TC-720", "FR-255-AC-68")]
-fn verification_plan_run_end_names_accounting_work() {
-    use crate::config_version_spine::spine;
-    use fsl_foundation::{AccountingSetting, SettingName};
-    let case = Case::new();
-    case.write("domain.json", spine::DOMAIN_PACKAGE.as_bytes());
-    case.write(
-        "world.native",
-        br#"language "ix:native" edition "1-draft";
-profile v = "filament.model.complete/v1";
-profile inf = "filament.temporal.infinite-trace/v1";
-model Config = "example/config-version";
-temporal Safe using inf over (c: Config::ConfigVersion) clock "model-steps" on origin {
-    always holds(c.versionNumber >= 0)
-}
-verify Release using v {
-    check safe claim Safe method model_check domain Config::ConfigVersion bound 2;
-}
-"#,
-    );
-    let objects: Vec<Value> = [("root", "1"), ("child", "2")]
-        .into_iter()
-        .map(|(key, number)| {
-            json!({
-                "key":key,"type":"ix://example/config-version/ConfigVersion",
-                "fields":{"versionNumber":{"integer":number},"parent":{"absent":{}}}
-            })
-        })
-        .collect();
-    case.json("initial.json", &json!({
-        "format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"current"},
-        "observation":"current","anchor":{"kind":"initialization","name":"start"},
-        "model":{"identity":spine::PACKAGE_IDENTITY},
-        "populations":[{"population":"ix://example/config-version/config_history",
-                        "complete":true,"objects":objects}]
-    }));
-    let path = case.json("plan-accounting.json",&json!({"format":"native-run/1","request":{
-        "program":{"source":{"file":"world.native","authority":"run-contracts",
-            "identity":"contracts:packing","document":"Packing","formal_revision":1}},
-        "models":[{"format":"semantic-ir/2.0.0","source":{"file":"domain.json",
-            "authority":"test","identity":"domain","document":"Domain","formal_revision":1}}],
-        "verification_plan":{"plan":"Release","initial":"initial.json","emit":true,"execute":true},
-        "requirements":{"backend":"en-1"}
-    }}));
-    let phase = Phase::Limit(SettingName::Accounting(AccountingSetting::WorkUnits), 0);
-    let outcome = phase.with_overrides(|overrides| {
-        Outcome::run(command::run(&command::RunRequest {
-            overrides,
-            cancel: Some(&filament_exact::Cancel::new()),
-            ..command::RunRequest::new(&path, &Fr290)
-        }))
-    });
-    assert_eq!(outcome.exit, 22, "{}", outcome.value);
-    let step = &outcome.value["verification_plan"]["dispositions"]["safe"];
-    assert_eq!(step["status"], "incomplete", "{}", outcome.value);
-    let diagnostic = &step["result"]["diagnostics"][0];
-    assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{step}");
-    assert_eq!(diagnostic["cause"], "work-budget-exceeded", "{step}");
-    let message = diagnostic["message"]
-        .as_str()
-        .expect("output retention message");
-    assert!(message.contains("accounting.work_units"), "{message}");
-    assert!(!message.contains("Work {"), "{message}");
-    assert_eq!(
-        diagnostic["details"]["setting"], "accounting.work_units",
-        "{diagnostic}"
-    );
-    assert_eq!(
-        diagnostic["details"],
-        json!({
-            "kind": "work-budget-exceeded", "setting": "accounting.work_units",
-            "bound": "0", "actual": "1",
-        }),
-        "{diagnostic}"
-    );
 }

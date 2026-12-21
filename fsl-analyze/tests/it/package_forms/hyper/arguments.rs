@@ -48,7 +48,12 @@ fn read<T>(
     mutate: impl FnOnce(&mut Json),
     check: impl FnOnce(&BarePackage<'_>, &PackageModelInput<'_>) -> T,
 ) -> T {
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let emission = fsl_package::emit(
         source,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
@@ -60,22 +65,40 @@ fn read<T>(
     let limits = fsl_package::V2ReadLimits::fixture();
     let admitted =
         fsl_package::admit_checked_package(&bytes, &packages, limits).expect("strict graph");
-    let mut budget = limits.native_join_budget();
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identities");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality");
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("identities");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("equality");
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("supply");
-    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
-        .expect("model");
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("model");
     check(&bare, &input)
 }
 
@@ -104,7 +127,7 @@ fn swaps_keep_the_written_owner_and_parameter_even_when_declarations_coincide() 
         let original = &source.checked().hyper_clauses()[0];
         let claim = original.occurrence().unwrap();
         read(&source, &docs, |_| {}, |bare,input| {
-            let form = fsl_eval::simulation::model::PackageModelInput::hyper_clause_form(input, claim)
+            let form = input.hyper_clause_form(claim, fixture_bounds(), fixture_storage())
                 .expect("argument form");
             assert_eq!(form.copy_group.generators().len(),usize::from(symmetric),"{condition}");
             assert_eq!(form.copy_group.classes().len(),usize::from(symmetric),"{condition}");
@@ -119,10 +142,10 @@ fn swaps_keep_the_written_owner_and_parameter_even_when_declarations_coincide() 
                     assert_eq!(arg.operation().operation.as_str(),"setTo");
                     assert_eq!(arg.index(),usize::from(arg.parameter()=="m"));
                 }
-                bare.project_hyper_match(claim, &conjunct.condition).expect("selected condition");
+                bare.project_hyper_match(claim, &conjunct.condition, fixture_bounds(), fixture_storage()).expect("selected condition");
             }
             // The atom condition also has two slots but is not a match of this claim.
-            assert!(matches!(bare.project_hyper_match(claim, &form.atoms[0].1),
+            assert!(matches!(bare.project_hyper_match(claim, &form.atoms[0].1, fixture_bounds(), fixture_storage()),
                 Err(BareClauseRefusal::Selection(BareSelectionFailure::Slot(
                     SlotSelectionFailure::MalformedNode(node)))) if &node == claim.node()));
         });
@@ -148,7 +171,7 @@ fn each_trace_selects_its_own_vault_declaration() {
         &docs,
         |_| {},
         |_, input| {
-            let form = input.hyper_clause_form(claim).expect("distinct aliases");
+            let form = input.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).expect("distinct aliases");
             let [StepRead::Argument(left), StepRead::Argument(right)] =
                 form.match_conjuncts[0].slots.as_slice()
             else {
@@ -199,9 +222,9 @@ fn contiguous_levels_must_follow_first_distinct_decoded_use() {
         &docs,
         |_| {},
         |bare, input| {
-            let form = input.hyper_clause_form(claim).expect("original form");
+            let form = input.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).expect("original form");
             let row = &form.match_conjuncts[0];
-            let projection = bare.project_hyper_match(claim, &row.condition).unwrap();
+            let projection = bare.project_hyper_match(claim, &row.condition, fixture_bounds(), fixture_storage()).unwrap();
             assert_eq!(projection.local_slot(&row.binders[0]), Some(0));
             assert_eq!(projection.local_slot(&row.binders[1]), Some(1));
             row.condition.clone()
@@ -234,9 +257,9 @@ fn contiguous_levels_must_follow_first_distinct_decoded_use() {
                     );
                 };
                 for result in [
-                    input.hyper_clause(claim, 10_000),
+                    input.hyper_clause(claim, 10_000, fixture_bounds(), fixture_storage()),
                     input
-                        .hyper_clause_with_source(claim, 10_000)
+                        .hyper_clause_with_source(claim, 10_000, fixture_bounds(), fixture_storage())
                         .map(|(clause, _)| clause),
                 ] {
                     let Err(PendingClauseForm::Read(error)) = result else {
@@ -245,7 +268,7 @@ fn contiguous_levels_must_follow_first_distinct_decoded_use() {
                     malformed(error);
                 }
                 malformed(
-                    bare.project_hyper_match(claim, &condition)
+                    bare.project_hyper_match(claim, &condition, fixture_bounds(), fixture_storage())
                         .err()
                         .expect("projection must reject the same malformed binders"),
                 );
@@ -271,7 +294,7 @@ fn repeated_reads_share_one_level_but_inherited_written_owners_stay_distinct() {
         &docs,
         |_| {},
         |bare, input| {
-            let form = input.hyper_clause_form(claim).unwrap();
+            let form = input.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).unwrap();
             let [repeated, inherited] = form.match_conjuncts.as_slice() else {
                 panic!("two conjuncts")
             };
@@ -282,14 +305,14 @@ fn repeated_reads_share_one_level_but_inherited_written_owners_stay_distinct() {
             assert_eq!(inherited.slots[0], inherited.slots[1]);
             assert_ne!(repeated.normal, inherited.normal);
             for row in [repeated, inherited] {
-                let projection = bare.project_hyper_match(claim, &row.condition).unwrap();
+                let projection = bare.project_hyper_match(claim, &row.condition, fixture_bounds(), fixture_storage()).unwrap();
                 for (level, binder) in row.binders.iter().enumerate() {
                     assert_eq!(projection.local_slot(binder), Some(level));
                 }
             }
             for rebuilt in [
-                input.hyper_clause(claim, 10_000).unwrap(),
-                input.hyper_clause_with_source(claim, 10_000).unwrap().0,
+                input.hyper_clause(claim, 10_000, fixture_bounds(), fixture_storage()).unwrap(),
+                input.hyper_clause_with_source(claim, 10_000, fixture_bounds(), fixture_storage()).unwrap().0,
             ] {
                 let steps = rebuilt.package_steps();
                 let predicates = steps.mu_universal();
@@ -336,25 +359,27 @@ fn equivalent_escape_keeps_the_binder_and_another_valid_parameter_selects_its_ow
             &docs,
             |wire| *member(wire, FIRST, "name") = json!(name),
             |bare, input| {
-                let form = input.hyper_clause_form(claim).expect("decoded match");
+                let form = input.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).expect("decoded match");
                 let row = &form.match_conjuncts[0];
                 let StepRead::Argument(arg) = &row.slots[0] else {
                     panic!("argument")
                 };
                 assert_eq!(arg.index(), index);
                 assert_eq!(arg.trace(), "a");
-                let projection = bare.project_hyper_match(claim, &row.condition).unwrap();
+                let projection = bare.project_hyper_match(claim, &row.condition, fixture_bounds(), fixture_storage()).unwrap();
                 assert_eq!(projection.local_slot(&row.binders[0]), Some(0));
                 let original = baseline.get_or_insert_with(|| row.normal.clone());
                 assert_eq!(row.normal == *original, index == 1, "{name}");
-                let rebuilt = input.hyper_clause(claim, 10_000).unwrap();
+                let rebuilt = input.hyper_clause(claim, 10_000, fixture_bounds(), fixture_storage()).unwrap();
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let result = bare
                     .evaluate_step_predicate(
                         &rebuilt,
                         MatchPart::Universal,
                         0,
                         &labels,
-                        &mut Meter::new(UNLIMITED),
+                        &mut exec,
                     )
                     .expect("evaluation");
                 assert_eq!(boolean(&result), index == 1);
@@ -386,9 +411,9 @@ fn free_slots_preserve_the_boundary_between_malformed_names_and_typed_shape() {
             |wire| *member(wire, FIRST, field) = json!(replacement),
             |_, input| {
                 for result in [
-                    input.hyper_clause(claim, 10_000),
+                    input.hyper_clause(claim, 10_000, fixture_bounds(), fixture_storage()),
                     input
-                        .hyper_clause_with_source(claim, 10_000)
+                        .hyper_clause_with_source(claim, 10_000, fixture_bounds(), fixture_storage())
                         .map(|(clause, _)| clause),
                 ] {
                     let error = result
@@ -418,7 +443,7 @@ fn free_slots_preserve_the_boundary_between_malformed_names_and_typed_shape() {
         &docs,
         |wire| *member(wire, "op_sa", "name") = json!(FIRST),
         |_, input| {
-            assert!(matches!(input.hyper_clause(claim,10_000),
+            assert!(matches!(input.hyper_clause(claim,10_000, fixture_bounds(), fixture_storage()),
             Err(PendingClauseForm::Read(BareClauseRefusal::Selection(BareSelectionFailure::Slot(
                 SlotSelectionFailure::MalformedNode(node))))) if &node == claim.node()));
         },
@@ -443,14 +468,14 @@ fn repeated_reads_and_local_near_misses_keep_their_original_binders() {
         &docs,
         |_| {},
         |bare, input| {
-            let form = input.hyper_clause_form(claim).expect("valid local");
+            let form = input.hyper_clause_form(claim, fixture_bounds(), fixture_storage()).expect("valid local");
             let rows = &form.match_conjuncts;
             assert_eq!(
                 rows.iter().map(|row| row.binders.len()).collect::<Vec<_>>(),
                 [2, 1, 1, 1]
             );
             assert_eq!(rows[0].binders[0], rows[3].binders[0]);
-            let rebuilt = input.hyper_clause_with_source(claim, 10_000).unwrap().0;
+            let rebuilt = input.hyper_clause_with_source(claim, 10_000, fixture_bounds(), fixture_storage()).unwrap().0;
             let steps = rebuilt.package_steps();
             for (partition, ranks) in [
                 (steps.mu_universal(), [1, 3]),
@@ -459,11 +484,11 @@ fn repeated_reads_and_local_near_misses_keep_their_original_binders() {
                 assert_eq!(partition.len(), 2);
                 for (predicate, at) in partition.iter().zip(ranks) {
                     assert_eq!(predicate.condition().0, &rows[at].condition);
-                    bare.project_hyper_match(claim, &rows[at].condition)
+                    bare.project_hyper_match(claim, &rows[at].condition, fixture_bounds(), fixture_storage())
                         .expect("selected match");
                 }
             }
-            bare.project_hyper_holds(claim, form.atoms[0].0)
+            bare.project_hyper_holds(claim, form.atoms[0].0, fixture_bounds(), fixture_storage())
                 .expect("let binder");
         },
     );

@@ -111,11 +111,10 @@ fn typed(
 /// the lowering writes as inline literal terms of the application's
 /// arguments (FR-358, ADR-013 O-09), as FSpec's integer fixtures do.
 fn literals(operator: BinaryOperator) -> Expression {
-    use filament_exact::Integer;
     Expression::binary(
         operator,
-        Expression::integer(Integer::from(7_i64)),
-        Expression::integer(Integer::from(-2_i64)),
+        Expression::integer(7_i64),
+        Expression::integer(-2_i64),
     )
 }
 
@@ -128,7 +127,7 @@ fn record_types() -> TypeEnvironment {
     let text = ValueType::Text(
         filament_exact::TextType::new(0, 8, filament_exact::TextProfile::Nfc).unwrap(),
     );
-    TypeEnvironment::new(
+    crate::emit::tests::type_environment(
         [CompositeDeclaration::new(
             fixture_type_key("R"),
             "R",
@@ -140,7 +139,6 @@ fn record_types() -> TypeEnvironment {
         )],
         [],
     )
-    .expect("FR-143 admits R")
 }
 
 /// The package's one admitted IEEE profile: the catalog's own definition.
@@ -237,16 +235,20 @@ pub(super) fn float_add_of(width: BuiltinType, mode: &str) -> CheckedPackage {
 /// two-place decimals of nearest-even rounding, `D` wide enough for four `E`.
 fn decimal_sum() -> CheckedPackage {
     let decimal = |bound: i64| {
-        ValueType::Decimal(
-            filament_exact::DecimalType::new(
+        ValueType::Decimal({
+            let (bounds, storage) = crate::emit::tests::execution();
+            filament_exact::DecimalType::from_bounds(
                 filament_exact::Integer::from(-bound),
                 filament_exact::Integer::from(bound),
                 2,
                 2,
                 filament_exact::RoundingMode::NearestEven,
+                &bounds,
+                &storage,
             )
-            .expect("a well-formed decimal type"),
-        )
+            .expect("an unbounded construction")
+            .expect("a well-formed decimal type")
+        })
     };
     let mut declarations = PackageDeclarations::new(
         source(),

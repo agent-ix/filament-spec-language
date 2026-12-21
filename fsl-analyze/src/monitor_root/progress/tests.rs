@@ -2,7 +2,7 @@
 //! Component comparisons over genuine checked source facts. These tests do
 //! not issue an observation view or claim completed joint admission.
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Integer, StorageBudget, StorageClass};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest, SpineLimits};
@@ -10,12 +10,25 @@ use ix_trace_rs::trace;
 
 use super::*;
 
-fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence) {
-    let packages = fsl_model_intake::package_input([include_bytes!(concat!(
+fn integer_text(value: &Integer) -> String {
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+    value
+        .to_decimal_text(exec.bounds(), &storage)
+        .expect("fixture integer text is bounded")
+        .as_str()
+        .to_owned()
+}
+
+fn checked_source(digital: bool) -> (fsl_replay::spine::CheckedUnit, progress::ClaimOccurrence) {
+    let root = crate::test_context::TestRoot::new();
+    let context = root.exec();
+    let packages = package_input([include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../examples/config-version/model.semantic-ir.json"
     ))
-    .as_slice()])
+    .as_slice()], context.bounds(), context.builder())
     .unwrap();
     let time = if digital {
         "time M tick M::ConfigVersion::attemptUpdate period 2 ms unit ms;"
@@ -47,12 +60,10 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
         limits.source,
         &cancel,
     )
-    .map_err(|_| "parse")
-    .unwrap()
+    .unwrap_or_else(|error| panic!("parse fixture source: {error:?}"))
     .into_value();
-    let admitted = select(&parsed, &packages, limits.model, &cancel)
-        .map_err(|_| "model admission")
-        .unwrap()
+    let admitted = select(&parsed, &packages, limits.model, context.bounds(), context.builder())
+        .unwrap_or_else(|error| panic!("admit fixture model: {error:?}"))
         .into_value();
     let unit = check(
         &parsed,
@@ -61,26 +72,23 @@ fn checked_source(digital: bool) -> (ModelTimeSource, progress::ClaimOccurrence)
             &admitted,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.builder(),
         ),
     )
-    .map_err(|_| "check")
-    .unwrap()
+    .unwrap_or_else(|error| panic!("check fixture unit: {error:?}"))
     .into_value();
     assert_eq!(unit.package().checker_record().time_sources().len(), 1);
-    let graph = unit.package().checker_record();
-    let clause = &graph.checked().temporal_clauses()[0];
-    (
-        graph.time_sources()[0].clone(),
-        progress::ClaimOccurrence::new(
-            progress::NodeIdentity::from_key(
-                clause.identity().clone(),
-                filament_observation::authority::Limits::owner_max(),
-            )
-            .unwrap(),
-            clause.claim(),
-        ),
-    )
+    let clause = &unit.package().checker_record().checked().temporal_clauses()[0];
+    let claim = progress::ClaimOccurrence::new(
+        progress::NodeIdentity::from_key(
+            clause.identity().clone(),
+            filament_observation::authority::Limits::owner_max(),
+        )
+        .unwrap(),
+        clause.claim(),
+    );
+    (unit, claim)
 }
 
 fn row(source: &ModelTimeSource, claim: progress::ClaimOccurrence) -> progress::AssociationRow {
@@ -101,8 +109,8 @@ fn row(source: &ModelTimeSource, claim: progress::ClaimOccurrence) -> progress::
                     filament_observation::authority::Limits::owner_max(),
                 )
                 .unwrap(),
-                period_numerator: period.numerator().to_string(),
-                period_denominator: period.denominator().to_string(),
+                period_numerator: integer_text(period.numerator()),
+                period_denominator: integer_text(period.denominator()),
             },
         },
         unit: source.unit.clone(),
@@ -128,20 +136,15 @@ fn check_component_labels(
     selected_source: &Identity,
     clock: &clock::Selection,
 ) -> Result<(), ProgressSelectionRefusalCode> {
-    let mut budget = NativeJoinBudget::new(1_000_000, 1_000_000);
-    budget.resume();
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let storage = StorageBudget::new(StorageClass::Workspace, 1_000_000);
     let result = check_time_source_labels(
         source,
         row,
         selected_source,
         clock,
-        &mut charge::Charge {
-            budget: &mut budget,
-            locus: filament_contract_model::NativeJoinLocus {
-                source: filament_contract_model::NativeJoinLocusSource::Package,
-                form: "fsl_authority_selection",
-            },
-        },
+        &mut charge::Charge::new(exec.bounds(), &storage),
     );
     match result {
         Ok(()) => Ok(()),
@@ -156,7 +159,8 @@ fn source_field_component_checks_use_original_checked_dense_and_tick_facts() {
     let selected_source = Identity::new("source:events");
     let clock = clock::Selection::new(Identity::new("clock:events"), Identity::new("1"));
     for digital in [false, true] {
-        let (source, claim) = checked_source(digital);
+        let (unit, claim) = checked_source(digital);
+        let source = &unit.package().checker_record().time_sources()[0];
         let original = row(&source, claim);
         assert_eq!(
             check_component_labels(&source, &original, &selected_source, &clock),
@@ -214,7 +218,8 @@ fn source_field_component_checks_use_original_checked_dense_and_tick_facts() {
             progress::TimeSource::Dense
         } else {
             {
-                let (source, claim) = checked_source(true);
+                let (unit, claim) = checked_source(true);
+                let source = &unit.package().checker_record().time_sources()[0];
                 row(&source, claim).source
             }
         };

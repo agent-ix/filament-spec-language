@@ -18,7 +18,8 @@
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Meter, Undefined};
+use filament_exact::{Cancel, CancelCause, Undefined};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{
@@ -39,22 +40,27 @@ use fsl_replay::{
     OpenCause, ProductClosure, ProductClosureRequest, ProofBasis, ReachedLimit, ResultLabel,
     RunEnd, SettlementBasis, StateGraphMethod, TerminalValue, WitnessSource,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_world::{
     high, input_of, instance, low, non_interference, Seams, Vault, World, STARTS,
 };
+use crate::route::TestRoot;
 
 mod cancellation;
 
+fn copy_path(path: &ModelPath) -> ModelPath {
+    path.copy_within(fixture_bounds(), fixture_storage())
+        .expect("the fixture path copies within limits")
+}
+
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: 10_000_000,
     })
 }
 
@@ -81,8 +87,11 @@ fn settle_at_depth(
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: world
@@ -93,12 +102,10 @@ fn settle_at_depth(
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     fsl_replay::settle_existential(
@@ -111,7 +118,7 @@ fn settle_at_depth(
             state_constraint: false,
         },
         &mut output_owner,
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the HP-5 instance settles")
 }
@@ -156,7 +163,7 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
     let ExistentialOutcome::ClosedWitnessed { paths } = &witness.outcome else {
         panic!("true claim has closed witnesses");
     };
-    let paths = paths.clone();
+    let paths: Vec<_> = paths.iter().map(copy_path).collect();
     assert_eq!(paths.len(), 2);
     assert_eq!(
         settle_instance(&true_world, witness, ModelCheckLimits::default()).record.label(),
@@ -168,8 +175,11 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: world
@@ -180,13 +190,12 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
-    let mut malformed = vec![vec![], vec![paths[0].clone()]];
-    let mut outside = paths.clone();
+    let mut malformed = vec![vec![], vec![copy_path(&paths[0])]];
+    let mut outside: Vec<_> = paths.iter().map(copy_path).collect();
     outside[1].initial = u32::MAX;
     malformed.push(outside);
-    let duplicates = paths.iter().map(|path| vec![path.clone(), path.clone()]);
+    let duplicates = paths.iter().map(|path| vec![copy_path(path), copy_path(path)]);
     for paths in duplicates.chain(malformed) {
         let forged = ExistentialInstanceOutcome {
             certificate: None,
@@ -206,7 +215,7 @@ fn closed_existential_paths_cover_each_initial_once_before_recomputation() {
                 state_constraint: false,
             },
             &mut fixture_output_admission(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         );
         match result {
             Err(fsl_replay::ExistentialSettlementRefusal::Product(
@@ -240,7 +249,7 @@ fn closed_existential_reversed_honest_witnesses_are_refused() {
     let ExistentialOutcome::ClosedWitnessed { paths } = &honest.outcome else {
         panic!("true claim has closed witnesses");
     };
-    let mut paths = paths.clone();
+    let mut paths: Vec<_> = paths.iter().map(copy_path).collect();
     assert_eq!(paths.len(), 2);
     assert_eq!(
         settle_instance(&world, honest, ModelCheckLimits::default())
@@ -255,8 +264,11 @@ fn closed_existential_reversed_honest_witnesses_are_refused() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: world
@@ -267,7 +279,6 @@ fn closed_existential_reversed_honest_witnesses_are_refused() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let result = fsl_replay::settle_existential(
         &request,
@@ -286,7 +297,7 @@ fn closed_existential_reversed_honest_witnesses_are_refused() {
             state_constraint: false,
         },
         &mut fixture_output_admission(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     match result {
         Err(fsl_replay::ExistentialSettlementRefusal::Product(
@@ -316,8 +327,11 @@ fn closed_existential_without_initials_has_no_certified_witness() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: world
@@ -328,7 +342,6 @@ fn closed_existential_without_initials_has_no_certified_witness() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let result = fsl_replay::settle_existential(
         &request,
@@ -347,7 +360,7 @@ fn closed_existential_without_initials_has_no_certified_witness() {
             state_constraint: false,
         },
         &mut fixture_output_admission(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     match result {
         Err(fsl_replay::ExistentialSettlementRefusal::Product(
@@ -377,7 +390,7 @@ fn closed_existential_traps_are_bound_to_an_admitted_initial() {
                     .map(|subject| {
                         fsl_replay::checked_subject(
                             &subject.simulation,
-                            subject.proof_bounds.clone(),
+                            subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                         )
                         .expect("native checked owner")
                     })
@@ -390,7 +403,6 @@ fn closed_existential_traps_are_bound_to_an_admitted_initial() {
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         };
         for initial in [
             u32::try_from(starts.len()).expect("small fixture"),
@@ -418,7 +430,7 @@ fn closed_existential_traps_are_bound_to_an_admitted_initial() {
                     state_constraint: false,
                 },
                 &mut fixture_output_admission(),
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             );
             match result {
                 Err(fsl_replay::ExistentialSettlementRefusal::Product(
@@ -484,7 +496,7 @@ impl TupleLetters for Letters<'_, '_> {
         atom: FormulaNodeId,
         _joint: TemporalPosition,
         components: &[ComponentPosition],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(components[0].position.index()).expect("a small position");
         let state = self
@@ -492,7 +504,7 @@ impl TupleLetters for Letters<'_, '_> {
             .get(index)
             .ok_or(LetterStop::Fault(InternalFault::new("oracle", "position")))?;
         self.seams
-            .atom(atom, &instance(), &[state], meter)
+            .atom(atom, &instance(), &[state], ctx)
             .map_err(LetterStop::from)
     }
 }
@@ -542,7 +554,7 @@ struct Expansions<'w> {
 impl<'w> Expansions<'w> {
     fn new(world: &'w World) -> Rc<Self> {
         Rc::new(Self {
-            system: ModelSystem::new(world.subject().simulation).expect("the subject admits"),
+            system: ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits"),
             successors: RefCell::new(HashMap::new()),
             enables_reset: RefCell::new(HashMap::new()),
         })
@@ -554,6 +566,7 @@ impl<'w> Expansions<'w> {
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
             )
             .expect("a key");
         let key = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
@@ -563,9 +576,11 @@ impl<'w> Expansions<'w> {
     fn initial(&self, index: usize) -> Rc<Node> {
         self.node(
             self.system
-                .initial_states()
-                .expect("the fixture native initial domain constructs")[index]
-                .clone(),
+                .try_initial(&mut TestRoot::new().exec())
+                .expect("the fixture native initial domain constructs")
+                .into_iter()
+                .nth(index)
+                .expect("a fixture initial state"),
         )
     }
 
@@ -575,7 +590,7 @@ impl<'w> Expansions<'w> {
         }
         let expanded: Vec<_> = self
             .system
-            .successors(&node.state)
+            .successors(&node.state, &mut crate::route::TestRoot::new().exec())
             .expect("the vault expands")
             .successors
             .into_iter()
@@ -722,7 +737,7 @@ impl<'w> Oracle<'w> {
             evaluator_clause,
             &[component],
             &mut letters,
-            &mut Meter::new(UNLIMITED),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the evaluator reads the lasso");
         matches!(outcome, TemporalOutcome::Holds)
@@ -753,7 +768,13 @@ impl<'w> Oracle<'w> {
             }
             if steps.len() < depth {
                 for (transition, post) in successors.iter() {
-                    let mut next_steps = steps.clone();
+                    let mut next_steps: Vec<_> = steps
+                        .iter()
+                        .map(|step| {
+                            step.copy_within(fixture_bounds(), fixture_storage())
+                                .expect("the fixture step copies within limits")
+                        })
+                        .collect();
                     next_steps.push(fsl_replay::ModelStep {
                         transition: transition.clone(),
                         post_state: post.key.clone(),
@@ -1158,9 +1179,10 @@ fn the_trap_is_the_first_initial_state_with_no_witness() {
         &[(0, 0), (1, 0)],
         &clause("", "always holds(v.l @ b = 0)"),
     );
-    let lassos = witnessed(&single(&both, unsampled()).outcome).to_vec();
+    let result = single(&both, unsampled());
+    let lassos = witnessed(&result.outcome);
     assert_eq!(lassos.len(), 2);
-    for witness in &lassos {
+    for witness in lassos {
         assert_eq!(witness.lasso.loop_entry, 0);
         assert_eq!(witness.lasso.path.steps.len(), 1);
         assert_eq!(input(&witness.lasso.path.steps[0]), 0);
@@ -1387,7 +1409,7 @@ fn assert_shared_limit(end: &RunEnd, expected: ModelCheckLimit, value: u64) {
         panic!("expected the shared run stop, got {end:?}");
     };
     assert!(
-        matches!(cause.as_ref(), IncompleteCause::ResourceExhausted),
+        matches!(&**cause.as_ref(), IncompleteCause::ResourceExhausted),
         "{cause:?}"
     );
     assert_eq!(
@@ -1680,7 +1702,7 @@ fn the_limits_and_cancellation_stop_the_run() {
         else {
             panic!("expected a retained limit, got {end:?}");
         };
-        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert!(matches!(&**cause.as_ref(), IncompleteCause::ResourceExhausted));
         assert_eq!(reached.limit, expected);
         assert_eq!(reached.value, value);
     }
@@ -1707,8 +1729,9 @@ fn the_limits_and_cancellation_stop_the_run() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     let run = world
-        .run_single(unsampled(), None, &cancel)
+        .run_single(unsampled(), None, fixture.bounds().cancel())
         .expect("not refused");
     let ExistentialOutcome::NoDecision {
         end: RunEnd::StoppedShared { cause, limit: None },
@@ -1718,7 +1741,7 @@ fn the_limits_and_cancellation_stop_the_run() {
         panic!("expected shared cancellation, got {:?}", run.instances);
     };
     assert!(matches!(
-        cause.as_ref(),
+        &**cause.as_ref(),
         IncompleteCause::Cancelled {
             source: CancelCause::Requested
         }
@@ -2124,7 +2147,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                         .map(|subject| {
                             fsl_replay::checked_subject(
                                 &subject.simulation,
-                                subject.proof_bounds.clone(),
+                                subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                             )
                             .expect("native checked owner")
                         })
@@ -2137,7 +2160,6 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                         .clone(),
                     position_limit: u64::MAX,
                 },
-                meter: UNLIMITED,
             };
             let method = StateGraphMethod {
                 limits: unsampled(),
@@ -2150,7 +2172,7 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                 outcome,
                 &method,
                 &mut fixture_output_admission(),
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             ) else {
                 panic!("accepted the malformed binding {instance:?}");
             };
@@ -2296,9 +2318,9 @@ fn a_no_run_state_carries_its_contract_reading() {
     // From `(0, 0)`, `step(0)` keeps `l = 0` and `step(1)` gives `l = 1`,
     // where `always l = 0` has no run and the guard has no value.
     let world = guarded((0, 0), "always holds(v.l @ b = 0)");
-    with_product(&world, |product| {
-        let initial: Vec<_> = product.initial_iter().filter_map(Result::ok).collect();
-        let expansion = product.successors(&initial[0]).expect("the start expands");
+    with_product(&world, |product, exec| {
+        let initial = product.try_initial(exec).expect("the fixture initial domain constructs");
+        let expansion = product.successors(&initial[0], exec).expect("the start expands");
         let mut read: Vec<_> = expansion
             .successors
             .iter()
@@ -2312,10 +2334,11 @@ fn a_no_run_state_carries_its_contract_reading() {
 /// For each initial product state of `world`'s clause, whether the body
 /// automaton has no run from it and whether its successors are unknown.
 fn initial_readings(world: &World) -> Vec<(bool, bool)> {
-    with_product(world, |product| {
+    with_product(world, |product, exec| {
         product
-            .initial_iter()
-            .filter_map(Result::ok)
+            .try_initial(exec)
+            .expect("the fixture initial domain constructs")
+            .into_iter()
             .map(|state| {
                 (
                     state.property == Property::Dead,
@@ -2328,30 +2351,35 @@ fn initial_readings(world: &World) -> Vec<(bool, bool)> {
 
 /// `read` of the product of `world`'s clause body, its initial states read and
 /// none expanded.
-fn with_product<T>(world: &World, read: impl FnOnce(&HyperProduct<'_, '_>) -> T) -> T {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+fn with_product<T>(
+    world: &World,
+    read: impl FnOnce(&HyperProduct<'_, '_>, &mut EvalContext<'_>) -> T,
+) -> T {
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let seams = world.seams();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let instance = instance();
     let evaluator_clause = &world.extra.clause;
-    let mut product = HyperProduct::new(HyperInputs {
-        systems: vec![&system],
-        instance: &instance,
-        body: evaluator_clause.formula(),
-        profile: evaluator_clause.profile(),
-        sense: BodySense::Itself,
-        letters: &seams,
-        matcher: None,
-        max_automaton_states: u64::MAX,
-        meter: UNLIMITED,
-        cancel: &cancel,
-        copy_swap: None,
-        key_generators: Vec::new(),
-        constraint: None,
-    })
+    let mut product = HyperProduct::new(
+        HyperInputs {
+            systems: vec![&system],
+            instance: &instance,
+            body: evaluator_clause.formula(),
+            profile: evaluator_clause.profile(),
+            sense: BodySense::Itself,
+            letters: &seams,
+            matcher: None,
+            max_automaton_states: u64::MAX,
+            copy_swap: None,
+            key_generators: Vec::new(),
+            constraint: None,
+        },
+        &exec,
+    )
     .expect("the body translates");
-    product.start().expect("the initial states read");
-    read(&product)
+    product.start(&mut exec).expect("the initial states read");
+    read(&product, &mut exec)
 }
 
 // ---------------------------------------------------------------------------
@@ -2473,11 +2501,11 @@ fn settlement_ac_4_horizon_is_bound_reached_and_open_loop_is_refused() {
     // The cause (as `LoopOpen { entry: 1, steps: 1 }`): with
     // the loop's one step removed the lasso is a terminal stutter, but its
     // state still enables a transition.
-    let shortened = lassos[0].lasso.clone();
+    let shortened = &lassos[0].lasso;
     let steps = shortened.path.steps.len();
     assert_eq!((shortened.loop_entry as usize, steps), (1, 1));
     let oracle = Oracle::new(&world);
-    let nodes = oracle.replayed(&shortened);
+    let nodes = oracle.replayed(shortened);
     let last = nodes.last().expect("a state");
     assert!(
         !oracle.expansions.successors(last).is_empty(),

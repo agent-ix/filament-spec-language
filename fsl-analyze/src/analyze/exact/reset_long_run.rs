@@ -26,9 +26,10 @@ use document::document;
 #[implements("FR-480-AC-22", "FR-940-AC-61")]
 #[implements("FR-621-AC-37")]
 #[implements("FR-940-AC-39")]
-pub(super) fn run(
+pub(super) fn run<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
     accounting: &mut accounting::Capture,
@@ -41,10 +42,9 @@ pub(super) fn run(
         return broken();
     };
     let simulation = request.subject.simulation.clone();
-    let work = WorkScope::new(simulation.limits.meter);
     let subject = SubjectLimits {
         expansion: simulation.limits.expansion,
-        meter: &simulation.limits.meter,
+        meter: exec.ctx().bounds().limits(),
     };
     let limits = request.limits;
     if claim.activation().is_each()
@@ -55,20 +55,20 @@ pub(super) fn run(
         return outside_stage(
             request,
             cancel,
+            exec,
             tamper,
             tamper_witness,
-            work,
             subject,
             accounting,
         );
     }
-    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
+    let system = match admit_in_scope(simulation.clone(), exec, cancel) {
         Ok(system) => system,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, exec),
     };
-    let timed = match TimedSystem::for_subject(&system, claim.subject()) {
+    let timed = match TimedSystem::for_subject(&system, claim.subject(), &exec.ctx()) {
         Ok(timed) => timed,
-        Err(_) => return unavailable(subject),
+        Err(_) => return unavailable(subject, exec),
     };
     let document_limits = ProbabilityDocumentLimits {
         bytes: limits.document.bytes,
@@ -76,54 +76,44 @@ pub(super) fn run(
         states: limits.model.limits.max_states,
         edges: limits.model.limits.max_transitions,
         scalar_bits: limits.max_rational_bits,
-        accounting: simulation.limits.meter,
+        state_edge_visits: limits.max_state_edge_visits,
     };
-    let mut candidate = CandidateBudget::new(
-        accounting::candidate(accounting, document_limits),
-        &work,
-        cancel,
-    );
+    let mut candidate =
+        CandidateBudget::new(accounting::candidate(accounting, document_limits), exec);
     let source = match kernel::source(
         &system,
         &timed,
         claim.subject(),
         accounting::timed_model(accounting, &limits),
         cancel,
-        &mut candidate.meter,
+        exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
         Err(BuildError::UndefinedReplay) => {
-            return super::long_run::run_in_scope(
-                request,
-                cancel,
-                tamper,
-                tamper_witness,
-                work.clone(),
-                accounting,
-            )
+            return super::long_run::run(request, cancel, exec, tamper, tamper_witness, accounting)
         }
         Err(BuildError::OutsideStage) => {
             return outside_stage(
                 request,
                 cancel,
+                exec,
                 tamper,
                 tamper_witness,
-                work.clone(),
                 subject,
                 accounting,
             )
         }
-        Err(error) => return build_error(error, subject),
+        Err(error) => return build_error(error, subject, exec),
     };
-    let bindings = match bindings(&system, claim) {
+    let bindings = match bindings(&system, claim, exec) {
         Ok(bindings) => bindings,
-        Err(error) => return build_refusal(error, subject),
+        Err(error) => return build_refusal(error, subject, exec),
     };
     if let Err(error) =
         candidate.reserve(usize::try_from(source.retained_bytes).unwrap_or(usize::MAX))
     {
-        return document_failure(error, subject);
+        return document_failure(error, subject, exec);
     }
     let Some((states_per_binding, edges_per_binding)) = kernel::expanded_shape(&source) else {
         return settled(
@@ -132,6 +122,7 @@ pub(super) fn run(
                 value: u64::try_from(limits.model.limits.max_states).unwrap_or(u64::MAX),
             },
             subject,
+            exec,
         );
     };
     for (count, bound, name) in [
@@ -153,12 +144,13 @@ pub(super) fn run(
                     value: u64::try_from(bound).unwrap_or(u64::MAX),
                 },
                 subject,
+                exec,
             );
         }
     }
     let item = match crate::engine_kernel::claim_identity::claim_identity(claim) {
         Ok(item) => item,
-        Err(error) => return graph_failure(error, &limits, subject),
+        Err(error) => return graph_failure(error, &limits, subject, exec),
     };
     let objective = match bound {
         Bound::AtLeast(_) => UnboundedObjective::Min,
@@ -168,10 +160,10 @@ pub(super) fn run(
     for (instance, reference) in bindings {
         let mut held = Vec::new();
         for state in &source.states {
-            let reading = system.state_predicates_with_cancel(
+            let reading = system.state_predicates(
                 &state.model,
                 &[(predicate, reference.as_ref())],
-                cancel,
+                &mut exec.ctx_mut(),
             );
             match reading {
                 Ok(readings) => match readings.first() {
@@ -181,28 +173,29 @@ pub(super) fn run(
                         return build_refusal(
                             ProductRefusal::PredicateShared(outcome.clone()),
                             subject,
+                            exec,
                         )
                     }
                     Some(PredicateReading::Undefined { .. }) => {
                         // Existing undefined-path production/replay owns the
                         // canonical concrete path, never a numerical verdict.
-                        return super::long_run::run_in_scope(
+                        return super::long_run::run(
                             request,
                             cancel,
+                            exec,
                             tamper,
                             tamper_witness,
-                            work.clone(),
                             accounting,
                         );
                     }
                     None => return broken(),
                 },
-                Err(error) => return build_refusal(ProductRefusal::Expansion(error), subject),
+                Err(error) => {
+                    return build_refusal(ProductRefusal::Expansion(error), subject, exec)
+                }
             }
         }
-        // Key encoding and source expansion have separate caller meters on
-        // the same shared work scope, never independent work allowances.
-        let mut expansion_meter = work.meter().with_cancel(cancel.clone());
+        // The key closure and the expansion share the route context.
         let expanded = kernel::expand(
             &source,
             &held,
@@ -216,15 +209,15 @@ pub(super) fn run(
                     state,
                     stage,
                     &mut candidate,
+                    exec,
                 )
             },
             &limits,
-            cancel,
-            &mut expansion_meter,
+            exec,
         );
         let expanded = match expanded {
             Ok(expanded) => expanded,
-            Err(error) => return build_error(error, subject),
+            Err(error) => return build_error(error, subject, exec),
         };
         let predicate = expanded
             .product
@@ -236,12 +229,11 @@ pub(super) fn run(
             &expanded.product,
             &predicate,
             objective,
-            accounting::solver(accounting, &limits),
-            cancel,
-            &mut candidate.meter,
+            &limits,
+            exec,
         ) {
             Ok(solution) => solution,
-            Err(error) => return unbounded_failure(error, &limits, subject),
+            Err(error) => return unbounded_failure(error, &limits, subject, exec),
         };
         parts.push(Part {
             expanded,
@@ -257,25 +249,41 @@ pub(super) fn run(
         &system,
         timed.source().unit_node().clone(),
         &mut candidate,
+        exec,
     ) {
         Ok(document) => document,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return build_error(error, subject, exec),
     };
-    let failing = parts.iter().enumerate().find_map(|(part, data)| {
-        data.expanded
-            .product
-            .initial
-            .iter()
-            .find_map(
-                |(initial, _, state)| match data.solution.values.get(state.index()) {
-                    Some(ExtRational::Finite(value)) if !bound_holds(bound, value) => {
-                        Some((part, *initial, *state))
-                    }
-                    _ => None,
-                },
-            )
-    });
-    let checker = match check_subject(&simulation, cancel) {
+    let mut failing = None;
+    for (part, data) in parts.iter().enumerate() {
+        for (initial, _, state) in &data.expanded.product.initial {
+            let Some(ExtRational::Finite(value)) = data.solution.values.get(state.index()) else {
+                continue;
+            };
+            let holds = match bound_holds(bound, value, exec) {
+                Ok(holds) => holds,
+                Err(error) => {
+                    let error = match error {
+                        crate::exact_probabilistic::Fail::Stopped(stop) => {
+                            ProbabilityDocumentError::Stopped(stop)
+                        }
+                        crate::exact_probabilistic::Fail::Kernel(stop) => {
+                            ProbabilityDocumentError::Kernel(stop)
+                        }
+                    };
+                    return document_failure(error, subject, exec);
+                }
+            };
+            if !holds {
+                failing = Some((part, *initial, *state));
+                break;
+            }
+        }
+        if failing.is_some() {
+            break;
+        }
+    }
+    let checker = match check_subject(&simulation, exec) {
         Some(Ok(checker)) => checker,
         Some(Err(error)) => return EngineReport::Refused(admission(&error)),
         None => return broken(),
@@ -284,7 +292,7 @@ pub(super) fn run(
         let subsystem =
             match fsl_replay::subsystem_from_reset_long_run(&document, document_limits, cancel) {
                 Ok(subsystem) => subsystem,
-                Err(error) => return document_failure(error, subject),
+                Err(error) => return document_failure(error, subject, exec),
             };
         let data = &parts[part];
         let Some(model) = source
@@ -311,12 +319,11 @@ pub(super) fn run(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_work_scope(
+            checker.replay_witness(
                 &item,
                 &witness,
                 accounting::replay(accounting, &limits),
                 cancel,
-                Some(&work),
             ),
             claim,
             &system,
@@ -327,14 +334,43 @@ pub(super) fn run(
             &limits,
             subject,
             cancel,
+            exec,
         );
     }
-    let mut certificate = ExactProbabilityCertificate {
-        values: document.certificate.values.clone(),
+    let values = match document
+        .certificate
+        .values
+        .iter()
+        .map(|row| {
+            Ok(fsl_replay::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: super::arithmetic::owned_copy(exec, &row.value)
+                    .map_err(candidate::arithmetic_error)?,
+            })
+        })
+        .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+    {
+        Ok(values) => values,
+        Err(error) => return document_failure(error, subject, exec),
     };
+    let mut certificate = ExactProbabilityCertificate { values };
     if let Some(tamper) = tamper {
         tamper(&mut certificate);
-        document.certificate.values = certificate.values.clone();
+        document.certificate.values = match certificate
+            .values
+            .iter()
+            .map(|row| {
+                Ok(fsl_replay::ExactProbabilityValue {
+                    state: row.state.clone(),
+                    value: super::arithmetic::owned_copy(exec, &row.value)
+                        .map_err(candidate::arithmetic_error)?,
+                })
+            })
+            .collect::<Result<Vec<_>, ProbabilityDocumentError>>()
+        {
+            Ok(values) => values,
+            Err(error) => return document_failure(error, subject, exec),
+        };
     }
     let bytes = match fsl_replay::write_reset_long_run_probability_certificate(
         &document,
@@ -342,22 +378,21 @@ pub(super) fn run(
         cancel,
     ) {
         Ok(bytes) => bytes,
-        Err(error) => return document_failure(error, subject),
+        Err(error) => return document_failure(error, subject, exec),
     };
     let claims = match simulation.input.source_probabilistic {
         Some(probabilistic) => probabilistic.claims(),
         None => return broken(),
     };
-    let checked = checker.check_document_as_with_work_scope(
+    let checked = checker.check_document_as(
         claims,
         &item,
         &bytes,
         fsl_replay::CertificateRole::Claim,
         accounting::document(accounting, document_limits),
         cancel,
-        &work,
     );
-    checked_report(checked, certificate, None, None, subject)
+    checked_report(checked, certificate, None, None, subject, exec)
 }
 
 struct Part {
@@ -371,6 +406,7 @@ type ClaimBinding = (Option<ModelInstance>, Option<ObjectReference>);
 pub(super) fn bindings(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
+    exec: &ItemExec<'_>,
 ) -> Result<Vec<ClaimBinding>, ProductRefusal> {
     let Some(over) = &claim.over() else {
         return Ok(vec![(None, None)]);
@@ -384,13 +420,25 @@ pub(super) fn bindings(
         ));
     };
     system
-        .claim_bindings(over.1)
+        .claim_bindings(over.1, exec.bounds(), exec.storage())
         .map_err(ProductRefusal::NotSimulated)?
         .into_instances()
         .into_iter()
         .map(|instance| {
             let reference = system
-                .written_reference(object.clone(), &instance)
+                .written_reference(object.clone(), &instance, exec.bounds(), exec.storage())
+                .map_err(|stop| {
+                    let ctx = exec.ctx();
+                    match ctx.route().stop_record(stop) {
+                        Ok(record) => ProductRefusal::Stopped(ProductStop::Record(record)),
+                        Err(_) => ProductRefusal::Internal(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "reset-long-run",
+                                "reference-copy-stop-is-portable",
+                            ),
+                        ),
+                    }
+                })?
                 .map_err(ProductRefusal::Internal)?;
             Ok((Some(instance), Some(reference)))
         })
@@ -403,12 +451,12 @@ pub(super) fn bindings(
 #[implements("FR-204-AC-45", "FSpec-FR-411-AC-12")]
 #[implements("FR-921-AC-33")]
 #[implements("FR-621-AC-37")]
-pub(super) fn outside_stage(
+pub(super) fn outside_stage<'i>(
     request: ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &'i ItemExec<'i>,
     tamper: Option<&dyn Fn(&mut ExactProbabilityCertificate)>,
     tamper_witness: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    work: WorkScope,
     subject: SubjectLimits<'_>,
     accounting: &mut accounting::Capture,
 ) -> EngineReport {
@@ -428,12 +476,12 @@ pub(super) fn outside_stage(
                 )
         });
     if native_origin {
-        return super::long_run::run_delay_general_in_scope(
+        return super::long_run::run_delay_general(
             request,
             cancel,
+            exec,
             tamper,
             tamper_witness,
-            work,
             accounting,
         );
     }
@@ -441,14 +489,29 @@ pub(super) fn outside_stage(
     let probe = ProductRequest {
         subject: fsl_eval::model_subject::ModelSubject {
             simulation: simulation.clone(),
-            proof_bounds: request.subject.proof_bounds.clone(),
+            proof_bounds: match request
+                .subject
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.storage()))
+                .collect::<Result<Vec<_>, _>>()
+            {
+                Ok(proof_bounds) => proof_bounds,
+                Err(stop) => {
+                    return document_failure(
+                        candidate::stop_error(&exec.ctx(), stop),
+                        subject,
+                        exec,
+                    )
+                }
+            },
         },
         claim,
         limits,
     };
     match crate::exact_probabilistic::build_retaining_monitor_in_scope(
         accounting::product(accounting, probe),
-        work.clone(),
+        exec,
         cancel,
         candidate::NativeProbabilityOperations,
     ) {
@@ -461,10 +524,10 @@ pub(super) fn outside_stage(
             cancel,
             subject,
             tamper_witness,
-            &work,
+            exec,
             accounting,
         ),
-        Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject),
+        Ok((ProbBuild::Partial { .. }, _)) => max_states_limit(&limits, subject, exec),
         // The digital product's form and timing refusals are the subject being
         // outside R, which needs the general route rather than Unsupported.
         Ok((ProbBuild::Built(_) | ProbBuild::ActivationFrontier { .. }, _))
@@ -476,37 +539,52 @@ pub(super) fn outside_stage(
             | ProductRefusal::NotStochastic { .. }
             | ProductRefusal::ZeroWeightWindow { .. }
             | ProductRefusal::WorkloadFreeDelays(_),
-        ) => super::long_run::run_delay_general_in_scope(
+        ) => super::long_run::run_delay_general(
             request,
             cancel,
+            exec,
             tamper,
             tamper_witness,
-            work,
             accounting,
         ),
-        Err(error) => build_refusal(error, subject),
+        Err(error) => build_refusal(error, subject, exec),
     }
 }
 
 #[implements("FR-204-AC-45", "FR-204-AC-46")]
-pub(super) fn unavailable(subject: SubjectLimits<'_>) -> EngineReport {
+pub(super) fn unavailable(subject: SubjectLimits<'_>, exec: &ItemExec<'_>) -> EngineReport {
     settled(
         ExactProbBuildIssue::RegionNotBuilt(RegionCause::DelayWeightedFraction),
         subject,
+        exec,
     )
 }
-pub(super) fn build_error(error: BuildError, subject: SubjectLimits<'_>) -> EngineReport {
+pub(super) fn build_error(
+    error: BuildError,
+    subject: SubjectLimits<'_>,
+    exec: &ItemExec<'_>,
+) -> EngineReport {
     match error {
-        BuildError::OutsideStage => unavailable(subject),
+        BuildError::OutsideStage => unavailable(subject, exec),
         BuildError::UndefinedReplay => broken(),
-        BuildError::Refused(error) => build_refusal(error, subject),
-        BuildError::Document(error) => document_failure(error, subject),
+        BuildError::Refused(error) => build_refusal(error, subject, exec),
+        BuildError::Document(error) => document_failure(error, subject, exec),
     }
 }
-fn bound_holds(bound: &Bound, value: &Rational) -> bool {
+fn bound_holds(
+    bound: &Bound,
+    value: &Rational,
+    exec: &ItemExec<'_>,
+) -> Result<bool, crate::exact_probabilistic::Fail> {
+    use std::cmp::Ordering;
+
     match bound {
-        Bound::AtLeast(threshold) => value >= threshold,
-        Bound::AtMost(threshold) => value <= threshold,
+        Bound::AtLeast(threshold) => {
+            Ok(super::arithmetic::compare(exec, value, threshold)? != Ordering::Less)
+        }
+        Bound::AtMost(threshold) => {
+            Ok(super::arithmetic::compare(exec, value, threshold)? != Ordering::Greater)
+        }
     }
 }
 fn wire_key(
@@ -528,12 +606,13 @@ fn product_key(
     binding: Option<&ObjectReference>,
     state: usize,
     stage: Stage<'_>,
-    candidate: &mut CandidateBudget<'_>,
+    candidate: &mut CandidateBudget<'_, '_>,
+    exec: &ItemExec<'_>,
 ) -> Result<ProbabilityProductKey, BuildError> {
     let root = &source.states[state];
     let mut pending = None;
-    let (control, time, approach) = match stage {
-        Stage::Reset { held } => (ResetLongRunControl::Reset { held }, zero(), 0_i8),
+    let (control, time, approach): (ResetLongRunControl, Option<&Rational>, i8) = match stage {
+        Stage::Reset { held } => (ResetLongRunControl::Reset { held }, None, 0_i8),
         Stage::Lock {
             held,
             source: root_key,
@@ -543,7 +622,7 @@ fn product_key(
                 held,
                 source: root_key.clone(),
             },
-            delay.clone(),
+            Some(&**delay),
             0,
         ),
         Stage::Endpoint {
@@ -560,18 +639,15 @@ fn product_key(
             ..
         } => {
             if let Stage::Draw { draw, .. } = stage {
-                let identity = candidate.identity;
-                let cancel = candidate.cancel;
-                let mut admission = candidate.admission();
-                let bytes = system
-                    .pending_transition_key_bytes_with_budget(
-                        &choice.scheduled,
-                        &draw.random,
-                        identity,
-                        &mut admission,
-                        cancel,
-                    )
-                    .map_err(|error| admission.refusal(error))?;
+                let pending_key = system.pending_transition_key_bytes_with_budget(
+                    &choice.scheduled,
+                    &draw.random,
+                    candidate.identity,
+                    &mut exec.ctx_mut(),
+                );
+                let bytes =
+                    pending_key.map_err(|error| candidate::key_refusal(&exec.ctx(), error))?;
+                candidate.reserve(bytes.len())?;
                 pending = Some(
                     serde_json::from_slice(&bytes)
                         .map_err(|_| ProbabilityDocumentError::Malformed)?,
@@ -593,9 +669,9 @@ fn product_key(
                 ),
             };
             let interval = ResetLongRunInterval {
-                lower: ticks(&choice.interval.lower, source.scale)?,
+                lower: ticks(&choice.interval.lower, source.scale, exec)?,
                 lower_closed: choice.interval.lower_closed,
-                upper: ticks(&choice.interval.upper, source.scale)?,
+                upper: ticks(&choice.interval.upper, source.scale, exec)?,
                 upper_closed: choice.interval.upper_closed,
             };
             (
@@ -606,12 +682,15 @@ fn product_key(
                     interval,
                     side: wire_side,
                 },
-                endpoint.clone(),
+                Some(endpoint),
                 if closed { 0 } else { direction },
             )
         }
     };
-    let point = ticks(&time, source.scale)?;
+    let point = match time {
+        Some(time) => ticks(time, source.scale, exec)?,
+        None => 0,
+    };
     let mut clocks = Vec::new();
     let mut coordinates = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
@@ -635,10 +714,13 @@ fn product_key(
             "model",
             "object_type",
             owner.node(),
+            exec.bounds(),
+            exec.storage(),
         )
-        .map_err(|_| ProbabilityDocumentError::Malformed)?;
-        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring)
-            .map_err(|_| ProbabilityDocumentError::Malformed)?;
+        .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?;
+        let declaring =
+            fsl_foundation::node_wire::node_key_to_json(&declaring, exec.bounds(), exec.storage())
+                .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?;
         let receiver = fsl_eval::simulation::model::reference_canonical_text(place.object())
             .map_err(|_| ProbabilityDocumentError::Malformed)?;
         let receiver: JsonValue =
@@ -654,7 +736,9 @@ fn product_key(
             return Err(BuildError::OutsideStage);
         }
         let cap = source.caps[index];
-        let live = timed.live(place, &root.model);
+        let live = timed
+            .live(place, &root.model, &exec.ctx())
+            .map_err(|error| BuildError::Refused(ProductRefusal::Expansion(error)))?;
         let (position, corner) = if !live {
             (fsl_replay::ClockPlace::Integer(0), 0)
         } else if approach < 0 && point > 0 && point < cap {
@@ -700,8 +784,12 @@ fn product_key(
             .map_err(|_| ProbabilityDocumentError::Malformed)?,
         unit: json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(timed.source().unit_node())
-                .map_err(|_| ProbabilityDocumentError::Malformed)?
+            fsl_foundation::node_wire::node_key_to_json(
+                timed.source().unit_node(),
+                exec.bounds(),
+                exec.storage(),
+            )
+            .map_err(|stop| candidate::stop_error(&exec.ctx(), stop))?
         ]),
         scale: source.scale,
         clocks,
@@ -721,9 +809,16 @@ fn product_key(
     Ok(key)
 }
 
-fn ticks(value: &Rational, scale: u64) -> Result<u64, ProbabilityDocumentError> {
-    let scaled = value.mul(&Rational::from_integer(Integer::from(scale)));
-    if scaled.denominator().as_big() != &BigInt::from(1_u8) {
+fn ticks(
+    value: &Rational,
+    scale: u64,
+    exec: &ItemExec<'_>,
+) -> Result<u64, ProbabilityDocumentError> {
+    let scale = super::arithmetic::from_integer(exec, &Integer::from(scale))
+        .map_err(|error| numeric_error(exec, error))?;
+    let scaled =
+        super::arithmetic::mul(exec, value, &scale).map_err(|error| numeric_error(exec, error))?;
+    if !scaled.is_integer() {
         return Err(ProbabilityDocumentError::Malformed);
     }
     scaled
@@ -732,8 +827,18 @@ fn ticks(value: &Rational, scale: u64) -> Result<u64, ProbabilityDocumentError> 
         .ok_or(ProbabilityDocumentError::Malformed)
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+fn numeric_error(
+    exec: &ItemExec<'_>,
+    error: crate::exact_probabilistic::Fail,
+) -> ProbabilityDocumentError {
+    match error {
+        crate::exact_probabilistic::Fail::Stopped(record) => {
+            ProbabilityDocumentError::Stopped(record)
+        }
+        crate::exact_probabilistic::Fail::Kernel(stop) => {
+            super::candidate::stop_error(&exec.ctx(), *stop)
+        }
+    }
 }
 
 #[implements("FR-196-AC-25")]

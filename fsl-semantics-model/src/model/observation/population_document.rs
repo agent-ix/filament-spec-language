@@ -3,8 +3,7 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{FieldValue, Value};
-use filament_semantic_value::catalog::InternalFault;
+use filament_exact::{Bounds, FieldValue, Stop, StorageBudget, Value};
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
@@ -26,14 +25,14 @@ use crate::model::population::{MemberFieldValues, PopulationDocument, Population
 ///
 /// This performs no new binding admission or accounting reset. The caller
 /// passes the result to `population::admit_binding` with its existing meter.
-/// Retention uses fallible reservations; the admission schedule has no extra
-/// charge for copying already admitted field facts.
+/// Retention uses fallible reservations, and each retained value is copied
+/// under the caller's bounds and storage.
 ///
 /// # Errors
 ///
 /// An invariant fault if the population, member order, selected view or field
 /// correspondence does not match the admitted snapshot; allocation refusal if
-/// retained storage cannot be reserved.
+/// retained storage cannot be reserved; the kernel stop of a value copy.
 #[implements("FR-106-AC-91", "FR-106-AC-93")]
 pub fn admitted_population_document(
     view: &EffectiveView,
@@ -41,6 +40,8 @@ pub fn admitted_population_document(
     objects: &ObjectEnvironment,
     population: &PopulationKey,
     member_order: &[&str],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<PopulationDocument, AdmissionFailure> {
     let provenance = objects
         .population_node(population)
@@ -132,7 +133,12 @@ pub fn admitted_population_document(
             field_values
                 .try_reserve(1)
                 .map_err(|_| allocation_failed(std::mem::size_of::<MemberFieldValues>()))?;
-            field_values.push(retain_field_values(field.key.clone(), slot)?);
+            field_values.push(retain_field_values(
+                field.key.clone(),
+                slot,
+                bounds,
+                storage,
+            )?);
         }
         members.push(PopulationMember {
             object: copy(identity)?,
@@ -159,6 +165,8 @@ fn copy(value: &str) -> Result<String, AdmissionFailure> {
 fn retain_field_values(
     field: filament_checked::key::DeclarationKey,
     slot: &FieldValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<MemberFieldValues, AdmissionFailure> {
     let elements = subset_elements(slot)?;
     let mut values = Vec::new();
@@ -168,16 +176,25 @@ fn retain_field_values(
                 .with("allocation_error", error.to_string()),
         )
     })?;
-    values.extend(elements.into_iter().cloned());
+    for element in elements {
+        values.push(element.checked_copy(bounds, storage)?);
+    }
     Ok(MemberFieldValues { field, values })
 }
 
 #[cfg(test)]
-fn references(slot: &FieldValue) -> Result<Vec<String>, AdmissionFailure> {
+fn references(
+    slot: &FieldValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<String>, AdmissionFailure> {
     match slot {
-        FieldValue::Present(value) => {
-            map_references(value, |reference| copy(reference.object().as_str()))
-        }
+        FieldValue::Present(value) => map_references(
+            value,
+            |reference| copy(reference.object().as_str()),
+            bounds,
+            storage,
+        ),
         FieldValue::Absent | FieldValue::Null => Ok(Vec::new()),
     }
 }
@@ -218,22 +235,26 @@ pub(super) fn subset_elements(slot: &FieldValue) -> Result<Vec<&Value>, Admissio
 /// variant, Decimals by mathematical value, Text by its retained form under
 /// one profile, collections by kind and members, and objects by reference.
 /// Nothing here compares a value itself.
+///
+/// # Errors
+///
+/// The kernel stop of the comparison under the caller's bounds and storage.
 #[implements("FR-106-AC-57", "FR-106-AC-91")]
-pub(crate) fn elements_equal(left: &Value, right: &Value) -> Result<bool, InternalFault> {
-    let mut meter = filament_exact::Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
-    match filament_exact::member_equal(left, right, &mut meter) {
-        filament_exact::Outcome::Completed(equal) => Ok(equal),
-        _ => Err(InternalFault::new(
-            "observation-admission",
-            "subset-element-comparison",
-        )),
-    }
+pub(crate) fn elements_equal(
+    left: &Value,
+    right: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    super::completed(filament_exact::member_equal(left, right, bounds, storage))
 }
 
 /// Map references in the same canonical order used for population documents.
 pub(super) fn map_references<T>(
     value: &Value,
     mut map: impl FnMut(&filament_exact::ObjectReference) -> Result<T, AdmissionFailure>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<T>, AdmissionFailure> {
     let mut values = Vec::new();
     let mut pending = Vec::new();
@@ -242,6 +263,7 @@ pub(super) fn map_references<T>(
         .map_err(|_| allocation_failed(std::mem::size_of::<&Value>()))?;
     pending.push(value);
     while let Some(value) = pending.pop() {
+        bounds.poll()?;
         match value {
             Value::Reference(reference) => {
                 values
@@ -281,15 +303,26 @@ pub(super) fn map_references<T>(
                 })?;
                 ordered.extend(map.entries().iter());
                 let mut incomparable = false;
+                let mut stopped = None;
                 ordered.sort_unstable_by(|(left, _), (right, _)| {
-                    match map_key_order(left, right) {
-                        Some(ordering) => ordering,
-                        None => {
+                    if stopped.is_some() {
+                        return Ordering::Equal;
+                    }
+                    match filament_exact::compare_keys(left, right, bounds, storage) {
+                        Ok(Some(ordering)) => ordering,
+                        Ok(None) => {
                             incomparable = true;
+                            Ordering::Equal
+                        }
+                        Err(stop) => {
+                            stopped = Some(stop);
                             Ordering::Equal
                         }
                     }
                 });
+                if let Some(stop) = stopped {
+                    return Err(stop.into());
+                }
                 if incomparable {
                     return Err(unsupported_map());
                 }
@@ -351,10 +384,6 @@ pub(super) fn map_references<T>(
     Ok(values)
 }
 
-fn map_key_order(left: &Value, right: &Value) -> Option<Ordering> {
-    filament_exact::compare_keys(left, right)
-}
-
 fn unsupported_map() -> AdmissionFailure {
     refuse(admission_record(Code::UnsupportedConstruct, "not-yet-implemented").with("what", "map"))
 }
@@ -379,19 +408,47 @@ mod tests {
         from_admitted_map, Decimal, DecimalType, EffectiveId, Integer, MapType, NodeKey, ObjectId,
         ObjectReference, OriginalDeclarationKey, PathSegment, RoundingMode, UniverseId, ValueType,
     };
+    use fsl_semantics_value::test_context::{context, node_key};
     use ix_trace_rs::trace;
 
     use super::references;
     use filament_exact::{FieldValue, Value};
 
     use super::elements_equal;
+    use crate::model::observation::completed;
     use filament_exact::{
-        admit_text, from_admitted, from_admitted_slots, CollectionKind, CollectionType, Meter,
+        admit_text, form_collection, from_admitted_slots, CollectionKind, CollectionType,
         TextPayload, TextProfile, TextType, UnionMember, UnionValue,
     };
 
     fn decimal(coefficient: i64, scale: u32) -> Value {
-        Value::Decimal(Decimal::new(Integer::from(coefficient), scale))
+        let (bounds, storage) = context();
+        Value::Decimal(
+            Decimal::from_coefficient(Integer::from(coefficient), scale, &bounds, &storage)
+                .expect("a test decimal"),
+        )
+    }
+
+    fn record(declaration: NodeKey, slots: Vec<FieldValue>) -> Value {
+        let (bounds, storage) = context();
+        completed(from_admitted_slots(
+            declaration,
+            slots.into(),
+            &bounds,
+            &storage,
+        ))
+        .expect("a test record")
+    }
+
+    fn collection(kind: CollectionKind, element: ValueType, members: Vec<Value>) -> Value {
+        let (bounds, storage) = context();
+        completed(form_collection(
+            &CollectionType::new(kind, element, None),
+            members,
+            &bounds,
+            &storage,
+        ))
+        .expect("a test collection")
     }
 
     fn integer(value: i64) -> Value {
@@ -399,12 +456,15 @@ mod tests {
     }
 
     fn binding_view(value_type: ValueType) -> EffectiveView {
+        let (bounds, storage) = context();
+        let value_type = filament_exact::StorageBox::admitted(value_type, &bounds, &storage)
+            .expect("a test type");
         let key = DeclarationKey::fixture;
         let field = |name: &'static str, subsets: Vec<DeclarationKey>| {
             DomainPackageRecord::FieldMember(FieldMemberRecord {
                 key: key(name),
                 owner: key("Box"),
-                value_type: ValueTypeRef::Resolved(Box::new(value_type.clone())),
+                value_type: ValueTypeRef::Resolved(value_type.clone()),
                 multiplicity: Multiplicity {
                     lower: 0,
                     upper: Some(3),
@@ -438,14 +498,20 @@ mod tests {
                 }),
             ],
         );
-        match normalize(&package, ModelNormalizationLimits::UNLIMITED) {
+        match normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        ) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("view: {other:?}"),
         }
     }
 
     fn binding_member(object: &str, all: Value, some: Value) -> PopulationMember {
-        let element_type = match &all {
+        let (bounds, storage) = context();
+        let element_type = || match &all {
             Value::Composite(record) => ValueType::Composite(record.declaration().clone()),
             Value::Integer(_) => ValueType::Integer,
             Value::Float(value) => {
@@ -453,8 +519,8 @@ mod tests {
             }
             _ => panic!("fixture holds integers, floats or records"),
         };
-        let all = sequence(element_type.clone(), vec![all]);
-        let some = sequence(element_type, vec![some]);
+        let some = sequence(element_type(), vec![some]);
+        let all = sequence(element_type(), vec![all]);
         PopulationMember {
             object: object.to_owned(),
             type_identity: DeclarationKey::fixture("Box"),
@@ -462,11 +528,15 @@ mod tests {
                 super::retain_field_values(
                     DeclarationKey::fixture("Box/all"),
                     &FieldValue::Present(all),
+                    &bounds,
+                    &storage,
                 )
                 .expect("all retained"),
                 super::retain_field_values(
                     DeclarationKey::fixture("Box/some"),
                     &FieldValue::Present(some),
+                    &bounds,
+                    &storage,
                 )
                 .expect("some retained"),
             ],
@@ -494,6 +564,8 @@ mod tests {
             GeneralizationClosure::Closed,
             Some(3),
             &mut meter,
+            &fsl_semantics_value::test_context::context().0,
+            &fsl_semantics_value::test_context::context().1,
         );
         assert_eq!(meter.admission_count(), expected_charges);
         assert_eq!(
@@ -580,7 +652,7 @@ mod tests {
                 comparisons.set(comparisons.get() + 1);
                 Ok::<_, std::convert::Infallible>(false)
             },
-            |value| format!("{value:?}"),
+            |value| Ok(format!("{value:?}")),
         )
         .expect("comparison is infallible");
         assert!(matches!(outcome, Some(AdmissionOutcome::Incomplete(_))));
@@ -592,13 +664,12 @@ mod tests {
     fn binding_record_subsets_compare_whole_values_under_the_same_budget() {
         let view = binding_view(ValueType::Composite(node("Pair")));
         let pair = |second| {
-            from_admitted_slots(
+            record(
                 node("Pair"),
                 vec![
                     FieldValue::Present(integer(1)),
                     FieldValue::Present(integer(second)),
-                ]
-                .into(),
+                ],
             )
         };
         let members = || {
@@ -677,10 +748,7 @@ mod tests {
                 let value = |bits| {
                     let value = Value::Float(bits);
                     if nested {
-                        from_admitted_slots(
-                            node("FloatCell"),
-                            vec![FieldValue::Present(value)].into(),
-                        )
+                        record(node("FloatCell"), vec![FieldValue::Present(value)])
                     } else {
                         value
                     }
@@ -770,6 +838,8 @@ mod tests {
                 &mut pre_meter,
                 &mut post_meter,
                 &mut frame_meter,
+                &fsl_semantics_value::test_context::context().0,
+                &fsl_semantics_value::test_context::context().1,
             );
             assert_eq!(pre_meter.admission_count(), 2);
             assert_eq!(post_meter.admission_count(), 2);
@@ -788,29 +858,47 @@ mod tests {
     }
 
     fn node(name: &str) -> NodeKey {
-        NodeKey::new("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("node key")
+        node_key("fixture", vec![PathSegment::Text(name.to_owned())], 0).expect("node key")
     }
 
     fn sequence(element: ValueType, members: Vec<Value>) -> Value {
-        from_admitted(
-            CollectionType::new(CollectionKind::Sequence, element, None),
-            members,
-        )
+        collection(CollectionKind::Sequence, element, members)
     }
 
     fn text(profile: TextProfile, spelling: &str) -> Value {
+        let (bounds, storage) = context();
         let text_type = TextType::new(0, 16, profile).expect("text bounds");
-        let mut meter = Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
-        let payload = TextPayload::from_utf8(spelling.as_bytes()).expect("utf-8");
+        let payload =
+            TextPayload::construct(spelling, None, &bounds, &storage).expect("a test payload");
         Value::Text(
-            admit_text(&payload, &text_type, &mut meter)
-                .completed()
-                .expect("text admits"),
+            completed(admit_text(&payload, &text_type, &bounds, &storage)).expect("text admits"),
         )
     }
 
     fn equal(left: &Value, right: &Value) -> bool {
-        elements_equal(left, right).expect("the kernel completes the comparison")
+        let (bounds, storage) = context();
+        elements_equal(left, right, &bounds, &storage).expect("the kernel completes the comparison")
+    }
+
+    fn collection_kind_mismatch() -> filament_exact::Stop {
+        filament_exact::Stop::Semantic(filament_exact::SemanticStop::Refused(
+            filament_exact::Refusal::CheckedInvariant {
+                cause: filament_exact::CheckedInvariantCause::CollectionKindMismatch,
+            },
+        ))
+    }
+
+    fn object_type() -> EffectiveId {
+        let (bounds, storage) = context();
+        let original =
+            OriginalDeclarationKey::construct("fixture".into(), "Type".into(), &bounds, &storage)
+                .expect("a test declaration");
+        EffectiveId::construct(None, original, &bounds, &storage).expect("a test type")
+    }
+
+    fn universe() -> UniverseId {
+        let (bounds, storage) = context();
+        UniverseId::construct(node("Root"), &bounds, &storage).expect("a test universe")
     }
 
     /// FR-106-AC-91: two pairs of references whose names join to the same
@@ -818,8 +906,8 @@ mod tests {
     #[test]
     #[trace("FR-106-AC-91")]
     fn pairs_of_references_with_joining_names_are_distinct() {
-        let universe = UniverseId::new(node("Root"));
-        let object_type = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Type"));
+        let universe = universe();
+        let object_type = object_type();
         let pair = |first: &str, second: &str| {
             sequence(
                 ValueType::Reference(object_type.clone()),
@@ -848,24 +936,12 @@ mod tests {
     #[trace("FR-106-AC-91")]
     fn comparison_fault_for_sequence_and_bag_preserves_its_classification() {
         let members = || vec![integer(1), integer(2)];
-        let bag = from_admitted(
-            CollectionType::new(CollectionKind::Bag, ValueType::Integer, None),
-            members(),
-        );
+        let bag = collection(CollectionKind::Bag, ValueType::Integer, members());
         let sequence = sequence(ValueType::Integer, members());
-        let mut meter = Meter::new(crate::value::limits::SCALAR_LIMITS_UNLIMITED);
-        assert!(matches!(
-            filament_exact::member_equal(&sequence, &bag, &mut meter),
-            filament_exact::Outcome::Refused(filament_exact::Refusal::CheckedInvariant {
-                cause: filament_exact::CheckedInvariantCause::CollectionKindMismatch
-            })
-        ));
+        let (bounds, storage) = context();
         assert_eq!(
-            elements_equal(&sequence, &bag),
-            Err(super::InternalFault::new(
-                "observation-admission",
-                "subset-element-comparison"
-            ))
+            elements_equal(&sequence, &bag, &bounds, &storage),
+            Err(collection_kind_mismatch())
         );
     }
 
@@ -876,10 +952,7 @@ mod tests {
     fn comparison_fault_reaches_binding_without_becoming_a_subset_refusal() {
         let view = binding_view(ValueType::Integer);
         let sequence = sequence(ValueType::Integer, vec![integer(1)]);
-        let bag = from_admitted(
-            CollectionType::new(CollectionKind::Bag, ValueType::Integer, None),
-            vec![integer(1)],
-        );
+        let bag = collection(CollectionKind::Bag, ValueType::Integer, vec![integer(1)]);
         let member = PopulationMember {
             object: "a".to_owned(),
             type_identity: DeclarationKey::fixture("Box"),
@@ -895,11 +968,12 @@ mod tests {
             ],
         };
         match binding_attempt(&view, vec![member], 2) {
-            AdmissionOutcome::Fault(fault) => assert_eq!(
-                fault,
-                super::InternalFault::new("observation-admission", "subset-element-comparison")
-            ),
-            other => panic!("expected original comparison fault: {other:?}"),
+            AdmissionOutcome::Stopped(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::Refused(
+                    filament_exact::Refusal::CheckedInvariant { .. },
+                ),
+            )) => {}
+            other => panic!("expected the kernel's comparison stop: {other:?}"),
         }
         assert_subset_refusal(
             binding_attempt(&view, vec![binding_member("a", integer(1), integer(2))], 2),
@@ -931,7 +1005,10 @@ mod tests {
                 .into_iter()
                 .collect(),
         };
-        let original = super::InternalFault::new("comparison-fixture", "original-failure");
+        let original = filament_semantic_value::catalog::InternalFault::new(
+            "comparison-fixture",
+            "original-failure",
+        );
         let mut charges = Vec::new();
         let failure = decide_frame(
             &frame,
@@ -949,7 +1026,9 @@ mod tests {
             &frame,
             &[object(1)],
             &[object(2)],
-            |_, left, right| Ok::<_, super::InternalFault>(left == right),
+            |_, left, right| {
+                Ok::<_, filament_semantic_value::catalog::InternalFault>(left == right)
+            },
             &mut |charge| {
                 charges.push(charge);
                 Ok(())
@@ -978,13 +1057,12 @@ mod tests {
     #[trace("FR-106-AC-91")]
     fn records_with_equal_slots_differ_by_declaration() {
         let record = |declaration: &str| {
-            from_admitted_slots(
+            record(
                 node(declaration),
                 vec![
                     FieldValue::Present(integer(1)),
                     FieldValue::Present(integer(2)),
-                ]
-                .into(),
+                ],
             )
         };
         assert!(equal(&record("Left"), &record("Left")));
@@ -996,14 +1074,24 @@ mod tests {
     #[test]
     #[trace("FR-106-AC-91")]
     fn a_deeply_nested_recursive_value_is_compared_without_a_depth_ceiling() {
+        let (bounds, storage) = context();
+        let member = |case: &str| {
+            UnionMember::construct(node("List"), case.to_owned(), &bounds, &storage)
+                .expect("member")
+        };
+        let union = |case: &str, payload| {
+            completed(UnionValue::construct_admitted(
+                member(case),
+                payload,
+                &bounds,
+                &storage,
+            ))
+            .expect("a test union value")
+        };
         let list = |bottom: i64| {
-            let cons = || UnionMember::from_admitted(node("List"), "Cons").expect("member");
-            let mut value = UnionValue::from_admitted(
-                UnionMember::from_admitted(node("List"), "Nil").expect("member"),
-                vec![integer(bottom)],
-            );
+            let mut value = union("Nil", vec![integer(bottom)]);
             for depth in 0..1000 {
-                value = UnionValue::from_admitted(cons(), vec![integer(depth), value]);
+                value = union("Cons", vec![integer(depth), value]);
             }
             value
         };
@@ -1034,11 +1122,19 @@ mod tests {
     }
 
     fn reference(name: &str, universe: &UniverseId, object_type: &EffectiveId) -> Value {
-        Value::Reference(ObjectReference::new(
-            universe.clone(),
-            object_type.clone(),
-            ObjectId::new(name).expect("nonempty identity"),
-        ))
+        let (bounds, storage) = context();
+        let object =
+            ObjectId::construct(name.to_owned(), &bounds, &storage).expect("nonempty identity");
+        Value::Reference(
+            ObjectReference::construct(
+                universe.clone(),
+                object_type.clone(),
+                object,
+                &bounds,
+                &storage,
+            )
+            .expect("a test reference"),
+        )
     }
 
     /// FR-106-AC-8: nested map value references follow FSpec FR-144's
@@ -1046,10 +1142,9 @@ mod tests {
     #[test]
     #[trace("FR-106-AC-8")]
     fn map_references_follow_canonical_key_order() {
-        let node = NodeKey::new("fixture", vec![PathSegment::Text("Root".to_owned())], 0)
-            .expect("valid node key");
-        let universe = UniverseId::new(node);
-        let object_type = EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Type"));
+        let (bounds, storage) = context();
+        let universe = universe();
+        let object_type = object_type();
         let integer_map_type = MapType::new(
             ValueType::Integer,
             ValueType::Reference(object_type.clone()),
@@ -1068,21 +1163,26 @@ mod tests {
                     reference("value-9", &universe, &object_type),
                 ),
             ],
+            &bounds,
+            &storage,
         )
         .expect("distinct integer keys admit");
-        let integer_references =
-            references(&FieldValue::Present(integer_map)).expect("walk integer map references");
+        let integer_references = references(&FieldValue::Present(integer_map), &bounds, &storage)
+            .expect("walk integer map references");
         assert_eq!(integer_references, ["value-9", "value-10"]);
 
         let decimal_map_type = MapType::new(
             ValueType::Decimal(
-                DecimalType::new(
+                DecimalType::from_bounds(
                     Integer::zero(),
                     Integer::from(20_i64),
                     0,
                     0,
                     RoundingMode::Exact,
+                    &bounds,
+                    &storage,
                 )
+                .expect("the bounds are admitted")
                 .expect("decimal map key type is well formed"),
             ),
             ValueType::Reference(object_type.clone()),
@@ -1093,18 +1193,17 @@ mod tests {
             decimal_map_type,
             vec![
                 (
-                    Value::Decimal(Decimal::new(Integer::from(10_i64), 0)),
+                    decimal(10, 0),
                     reference("value-10", &universe, &object_type),
                 ),
-                (
-                    Value::Decimal(Decimal::new(Integer::from(9_i64), 0)),
-                    reference("value-9", &universe, &object_type),
-                ),
+                (decimal(9, 0), reference("value-9", &universe, &object_type)),
             ],
+            &bounds,
+            &storage,
         )
         .expect("distinct decimal keys admit");
-        let decimal_references =
-            references(&FieldValue::Present(decimal_map)).expect("walk decimal map references");
+        let decimal_references = references(&FieldValue::Present(decimal_map), &bounds, &storage)
+            .expect("walk decimal map references");
         assert_eq!(decimal_references, ["value-9", "value-10"]);
     }
 }

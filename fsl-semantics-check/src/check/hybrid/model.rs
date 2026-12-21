@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Identifier, Integer};
+use filament_exact::{Identifier, SemanticStop, Stop as KernelStop};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
@@ -21,7 +21,9 @@ use super::{
     HybridModelIndex, HybridTerm, InitialEntry, ModeIndex, ResetConstraint, VariableClass,
     VariableIndex,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::refusal::{CheckCause, CheckingStage, SemanticCheckRefusal, StageLimitCause};
+use crate::check::stage_exec::stop_refusal;
 
 /// A `hybrid` declaration as the assembler hands it to the check: its form,
 /// and the profile selection its `using` alias resolved to.
@@ -51,6 +53,7 @@ pub(in crate::check) fn check_models(
     callees: &Callees<'_>,
     node_limit: u64,
     nodes_used: &mut u64,
+    exact: Exact<'_>,
 ) -> HybridChecked {
     let mut checked = HybridChecked {
         models: Vec::new(),
@@ -61,6 +64,7 @@ pub(in crate::check) fn check_models(
     let mut meter = Meter {
         used: nodes_used,
         limit: node_limit,
+        exact,
     };
     for declaration in declarations {
         let form = &declaration.form;
@@ -76,7 +80,11 @@ pub(in crate::check) fn check_models(
             }
         }
         let model = check_one(form, callees, &mut meter, &mut stops);
-        let limit_reached = stops.iter().any(|stop| matches!(stop, Stop::Limit { .. }));
+        // A node ceiling reached or a kernel stop ends the check of every
+        // later declaration too.
+        let limit_reached = stops
+            .iter()
+            .any(|stop| matches!(stop, Stop::Limit { .. } | Stop::Stopped(_)));
         let clean = stops.is_empty();
         checked.refusals.extend(stops.into_iter().map(refusal));
         if let (Some(model), true) = (model, clean) {
@@ -100,6 +108,7 @@ pub(super) fn into_refusal(stop: Stop) -> SemanticCheckRefusal {
 
 fn refusal(stop: Stop) -> SemanticCheckRefusal {
     let cause = match stop {
+        Stop::Stopped(stop) => return stop_refusal(&Location::root(Origin::Expression), &stop),
         Stop::Cause(cause) => CheckCause::Hybrid(Box::new(cause)),
         Stop::Limit {
             kind,
@@ -119,14 +128,23 @@ fn refusal(stop: Stop) -> SemanticCheckRefusal {
     }
 }
 
-fn identifier(name: &str, span: Span, stops: &mut Vec<Stop>) -> Option<Identifier> {
-    match Identifier::new(name) {
+fn identifier(
+    name: &str,
+    span: Span,
+    exact: Exact<'_>,
+    stops: &mut Vec<Stop>,
+) -> Option<Identifier> {
+    match Identifier::construct(name.to_owned(), exact.bounds(), exact.storage()) {
         Ok(identifier) => Some(identifier),
-        Err(_) => {
+        Err(KernelStop::Semantic(SemanticStop::InvalidIdentifier)) => {
             stops.push(Stop::Cause(HybridCause::Malformed {
                 reason: MalformedReason::InvalidName,
                 span,
             }));
+            None
+        }
+        Err(stop) => {
+            stops.push(Stop::Stopped(stop));
             None
         }
     }
@@ -168,7 +186,7 @@ fn check_one(
     meter: &mut Meter<'_>,
     stops: &mut Vec<Stop>,
 ) -> Option<CheckedHybridModel> {
-    let name = identifier(&form.name.name, form.name.span, stops);
+    let name = identifier(&form.name.name, form.name.span, meter.exact, stops);
 
     // Modes: each name once, resolvable by transitions and initial entries.
     let mut mode_names: BTreeMap<&str, (ModeIndex, Span)> = BTreeMap::new();
@@ -187,7 +205,12 @@ fn check_one(
                 );
             }
         }
-        mode_identifiers.push(identifier(&mode.name.name, mode.name.span, stops));
+        mode_identifiers.push(identifier(
+            &mode.name.name,
+            mode.name.span,
+            meter.exact,
+            stops,
+        ));
     }
 
     // Continuous variables: the left sides of the equations, in order of
@@ -207,7 +230,8 @@ fn check_one(
             if by_name.contains_key(written) {
                 continue;
             }
-            if let Some(variable) = identifier(written, equation.variable.span, stops) {
+            if let Some(variable) = identifier(written, equation.variable.span, meter.exact, stops)
+            {
                 by_name.insert(written.to_owned(), VariableIndex::new(variables.len()));
                 variables.push(ContinuousVariable {
                     name: variable,
@@ -236,7 +260,9 @@ fn check_one(
     for (position, mode) in form.modes.iter().enumerate() {
         let invariant = boolean(&mode.invariant, &env, meter, stops);
         let mut equation_of: BTreeMap<&str, Span> = BTreeMap::new();
-        let mut rates: Vec<Option<HybridTerm>> = vec![None; variables.len()];
+        let mut rates: Vec<Option<HybridTerm>> = std::iter::repeat_with(|| None)
+            .take(variables.len())
+            .collect();
         for equation in &mode.equations {
             let written = equation.variable.name.as_str();
             let Some(index) = by_name.get(written).copied() else {
@@ -388,7 +414,7 @@ fn check_one(
 /// Whether the expression is the numeric literal `1`, as written: `2 - 1`
 /// and `rational(2, 2)` are not (FR-447 "The clock line").
 fn is_literal_one(rate: &ExpressionForm) -> bool {
-    matches!(rate.expression.root_node(), ExprNode::Integer(value) if *value == Integer::one())
+    matches!(rate.expression.root_node(), ExprNode::Integer(value) if value.as_str() == "1")
 }
 
 /// One reset conjunct's standing, for the duplicate rule: the variable's

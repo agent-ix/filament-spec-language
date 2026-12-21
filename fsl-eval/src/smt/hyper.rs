@@ -22,19 +22,19 @@ use filament_checked::model::observation::Observation;
 use filament_checked::model::temporal::{
     CheckedFormula, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
-use filament_exact::{Integer, Meter};
+use filament_exact::{Bounds, Integer, Stop, StorageBudget};
 use filament_semantic_value::location::ExpressionOwner as Origin;
 use filament_semantic_value::model_transition::ModelTransition;
 
+use crate::context::EvalContext;
 use crate::hyper::{CheckedStepMatch, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
+use crate::simulation::NotSimulated;
 use crate::smt::expression::{Components, Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
 use crate::smt::monitor::MonitorTable;
-use crate::smt::query::{
-    joined, letter_term, monitor_constant, script_bytes, too_large, Disjuncts,
-};
+use crate::smt::query::{letter_term, monitor_constant, script_bytes, too_large, Disjuncts};
 use crate::smt::relation::{applications, check_domains, Application, CopyFacts, StepRelation};
 use crate::smt::script::{Script, Sort, Term};
 use crate::smt::{Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal, SmtQueryKind};
@@ -44,7 +44,7 @@ const FAULT: fn(&'static str) -> SmtEncodingRefusal = SmtEncodingRefusal::fault;
 
 /// What the script of one hyper query is encoded from: the request of
 /// `encode_hyper_query` after its identity checks, and the query kind.
-pub struct HyperScriptRequest<'r, 'a> {
+pub struct HyperScriptRequest<'r, 'a, 'b> {
     /// The checked hyper clause, HP-2.
     pub clause: &'r CheckedHyperClause,
     /// One subject per alias, in `clause.aliases()` order, over one checked
@@ -53,8 +53,8 @@ pub struct HyperScriptRequest<'r, 'a> {
     /// One `(parameter, key)` pair per object parameter, in parameter order,
     /// each key an instance of its parameter.
     pub instance: &'r [(String, String)],
-    /// The budget `μ_U` is evaluated against.
-    pub meter: &'r mut Meter,
+    /// The execution context `μ_U` is evaluated under.
+    pub ctx: &'r mut EvalContext<'b>,
     /// The encoding limits.
     pub encoding: SmtEncodingLimits,
     /// The query kind.
@@ -85,13 +85,13 @@ struct Joint {
 /// [`SmtEncodingRefusal`], with the code of FR-315's table, naming the
 /// construct and its locus; no script is written.
 pub fn encode_hyper_script(
-    request: HyperScriptRequest<'_, '_>,
+    request: HyperScriptRequest<'_, '_, '_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let HyperScriptRequest {
         clause,
         subjects,
         instance,
-        meter,
+        ctx,
         encoding,
         kind,
     } = request;
@@ -125,10 +125,14 @@ pub fn encode_hyper_script(
         let subject = subjects
             .get(index)
             .ok_or_else(|| FAULT("one subject for each alias"))?;
-        let system =
-            ModelSystem::new(subject.simulation.clone()).map_err(|_| Refusal::SubjectBinding {
-                alias: Some(alias.as_str().to_owned()),
-            })?;
+        let system = ModelSystem::new(subject.simulation.clone(), ctx).map_err(|failure| {
+            SmtEncodingRefusal::admission(failure, |_| {
+                Refusal::SubjectBinding {
+                    alias: Some(alias.as_str().to_owned()),
+                }
+                .into()
+            })
+        })?;
         systems.push(system);
     }
     if !source_graph.hyper_is_safety(name).unwrap_or(false) {
@@ -154,7 +158,7 @@ pub fn encode_hyper_script(
         let system = systems
             .get(*slot)
             .ok_or_else(|| FAULT("a system for each alias"))?;
-        symbolics.push(system.symbolic()?);
+        symbolics.push(system.symbolic(ctx)?);
     }
 
     let property = shape(clause.formula());
@@ -180,9 +184,12 @@ pub fn encode_hyper_script(
     }
 
     // `field-sort`, `parameter-domain` and `field-domain`, per copy.
+    let bounds = ctx.bounds();
+    let storage = &ctx.builder().clone();
+    let route = (bounds, storage);
     let mut layouts = Vec::new();
     for symbolic in &symbolics {
-        layouts.push(StateLayout::of(symbolic)?);
+        layouts.push(StateLayout::of(symbolic, bounds, storage)?);
     }
     for symbolic in &symbolics {
         check_domains(symbolic)?;
@@ -192,7 +199,7 @@ pub fn encode_hyper_script(
     // before `match-conjunct` is decided.
     let mut apps_of: Vec<Vec<Application<'_, '_>>> = Vec::new();
     for symbolic in &symbolics {
-        apps_of.push(applications(symbolic, u64::MAX)?);
+        apps_of.push(applications(symbolic, u64::MAX, route)?);
     }
     let mut firsts = Vec::new();
     for (variable, quantifier) in quantifiers.iter().enumerate() {
@@ -205,14 +212,19 @@ pub fn encode_hyper_script(
             ));
         };
         let read = CopyFacts::read(
-            symbolic,
-            layout,
+            (symbolic, layout),
             apps,
             &StateCopy::hyper(0, quantifier.variable()),
             false,
             limits.max_candidates,
+            route,
         );
-        if let Err(refusal @ SmtEncodingRefusal::Refused(Refusal::FieldDomain { .. })) = &read {
+        // A stop ends the encoding here: no later row's refusal replaces it.
+        if let Err(
+            refusal @ (SmtEncodingRefusal::Refused(Refusal::FieldDomain { .. })
+            | SmtEncodingRefusal::Stopped(_)),
+        ) = &read
+        {
             return Err(refusal.clone());
         }
         firsts.push(read);
@@ -227,7 +239,7 @@ pub fn encode_hyper_script(
         let mut identities = Vec::new();
         for application in &apps_of[at] {
             identities.push(application.transition(symbolic)?);
-            shown.push(application.label(symbolic));
+            shown.push(application.label(symbolic, bounds, storage)?);
         }
         shown.push("stutter".to_owned());
         transitions.push(identities);
@@ -262,8 +274,11 @@ pub fn encode_hyper_script(
         let listed = systems
             .get(slot)
             .ok_or_else(|| FAULT("a system for each alias"))?
-            .hyper_bindable(parameter.object())
-            .map_err(|_| FAULT("an instance the identity checks list"))?;
+            .hyper_bindable(parameter.object(), bounds, storage)
+            .map_err(|refusal| match refusal {
+                NotSimulated::Stopped(stop) => SmtEncodingRefusal::Stopped(stop),
+                _ => FAULT("an instance the identity checks list"),
+            })?;
         let bound = listed
             .into_iter()
             .find(|candidate| candidate.key == *key)
@@ -327,7 +342,7 @@ pub fn encode_hyper_script(
                     }
                 })
                 .collect();
-            matcher.universal(&bindings, &labels, meter)
+            matcher.universal(&bindings, &labels, ctx)
         };
         match reading {
             Ok(MatchReading::Holds) => kept.push(Joint {
@@ -350,7 +365,7 @@ pub fn encode_hyper_script(
             }) => return Err(SmtEncodingRefusal::Allocation { requested }),
             Ok(MatchReading::Refused { conjunct, .. }) => return Err(refused(conjunct, &digits)),
             Ok(MatchReading::Fault(internal)) => return Err(SmtEncodingRefusal::Fault(internal)),
-            Err(incomplete) => return Err(refused(incomplete.conjunct, &digits)),
+            Err(stopped) => return Err(refused(stopped.conjunct, &digits)),
         }
         // The first variable varies slowest.
         let mut position = variables;
@@ -411,7 +426,9 @@ pub fn encode_hyper_script(
         }
     }
 
-    Product {
+    let script = Product {
+        bounds,
+        storage,
         clause,
         instance,
         kind,
@@ -429,8 +446,8 @@ pub fn encode_hyper_script(
         first_facts,
         pending,
     }
-    .script()
-    .map(Script::render)
+    .script()?;
+    Ok(script.render()?)
 }
 
 fn quantifier_alias_slots(
@@ -523,9 +540,16 @@ struct Product<'q, 'a> {
     /// An `out-of-fragment` refusal of an operation's clause, kept until the
     /// atoms are known to break no invariant.
     pending: Option<SmtEncodingRefusal>,
+    bounds: &'q Bounds,
+    storage: &'q StorageBudget,
 }
 
-impl Product<'_, '_> {
+impl<'q> Product<'q, '_> {
+    /// The limits and storage the query's terms are built under.
+    fn route(&self) -> (&'q Bounds, &'q StorageBudget) {
+        (self.bounds, self.storage)
+    }
+
     fn monitor(&self) -> Option<&MonitorTable> {
         match &self.property {
             Property::Monitor(table) => Some(table),
@@ -619,6 +643,7 @@ impl Product<'_, '_> {
             Vec::new(),
             &views,
             bound,
+            self.route(),
         )
         .in_components(Components {
             layouts: (0..self.variables.len())
@@ -676,7 +701,9 @@ impl Product<'_, '_> {
         for atom in self.holds() {
             match self.atom(atom, 0) {
                 Err(
-                    fault @ (SmtEncodingRefusal::Fault(_) | SmtEncodingRefusal::Allocation { .. }),
+                    fault @ (SmtEncodingRefusal::Fault(_)
+                    | SmtEncodingRefusal::Allocation { .. }
+                    | SmtEncodingRefusal::Stopped(_)),
                 ) => return Err(fault),
                 Err(refusal) => {
                     refused.get_or_insert(refusal);
@@ -689,6 +716,7 @@ impl Product<'_, '_> {
         }
 
         // The joint steps.
+        let (bounds, storage) = self.route();
         let mut joint: Vec<Vec<Term>> = Vec::new();
         for step in 0..depth {
             let mut components = Vec::new();
@@ -697,86 +725,95 @@ impl Product<'_, '_> {
                     self.symbolic(variable)?,
                     self.layout(variable)?,
                     self.applications(variable)?,
-                    &self.copy(step, variable),
-                    &self.copy(step + 1, variable),
+                    (&self.copy(step, variable), &self.copy(step + 1, variable)),
                     true,
+                    self.route(),
                 )?;
-                components.push(relation.disjuncts().cloned().collect::<Vec<_>>());
+                components.push(Term::copies(relation.disjuncts(), bounds, storage)?);
             }
             let mut tuples = Vec::new();
             for tuple in &self.kept {
                 let mut parts = Vec::new();
                 for (variable, digit) in tuple.digits.iter().enumerate() {
-                    parts.push(
-                        components
-                            .get(variable)
-                            .and_then(|disjuncts| disjuncts.get(*digit))
-                            .cloned()
-                            .ok_or_else(|| FAULT("a kept tuple names a component disjunct"))?,
-                    );
+                    let disjunct = components
+                        .get(variable)
+                        .and_then(|disjuncts| disjuncts.get(*digit))
+                        .ok_or_else(|| FAULT("a kept tuple names a component disjunct"))?;
+                    parts.push(disjunct.checked_copy(bounds, storage)?);
                 }
                 tuples.push(Term::all(parts));
             }
             joint.push(tuples);
         }
-        let mut facts = vec![self.first_facts.clone()];
+        let mut first_facts = Vec::new();
+        for facts in &self.first_facts {
+            first_facts.push(facts.checked_copy(bounds, storage)?);
+        }
+        let mut facts = vec![first_facts];
         for position in 1..=depth {
             let mut at_position = Vec::new();
             for variable in 0..variables {
                 at_position.push(CopyFacts::read(
-                    self.symbolic(variable)?,
-                    self.layout(variable)?,
+                    (self.symbolic(variable)?, self.layout(variable)?),
                     self.applications(variable)?,
                     &self.copy(position, variable),
                     false,
                     self.limits.max_candidates,
+                    self.route(),
                 )?);
             }
             facts.push(at_position);
         }
 
-        let mut script = Script::with_max_bytes(self.limits.max_script_bytes);
+        let mut script = Script::with_max_bytes(self.limits.max_script_bytes, storage)?;
         for position in 0..=depth {
             for variable in 0..variables {
                 self.layout(variable)?
-                    .declare(&self.copy(position, variable), &mut script);
+                    .declare(&self.copy(position, variable), &mut script)?;
             }
             if self.monitor().is_some() {
-                script.declare(&format!("m{position}"), Sort::Int);
+                script.declare(&format!("m{position}"), Sort::Int)?;
             }
             self.check_size(&script)?;
         }
         for position in 0..=depth {
             for variable in 0..variables {
-                for range in self
-                    .layout(variable)?
-                    .ranges(&self.copy(position, variable))
-                {
-                    script.assert(&range);
+                for range in self.layout(variable)?.ranges(
+                    &self.copy(position, variable),
+                    bounds,
+                    storage,
+                )? {
+                    script.assert(&range, bounds, storage)?;
                 }
             }
             if let Some(table) = self.monitor() {
-                script.assert(&monitor_constant(position).within(
+                let range = monitor_constant(position).within(
                     &Integer::zero(),
                     &Integer::from(table.states().saturating_sub(1)),
-                ));
+                    bounds,
+                    storage,
+                )?;
+                script.assert(&range, bounds, storage)?;
             }
             self.check_size(&script)?;
         }
         if self.kind.starts_initial() {
             for variable in 0..variables {
-                script.assert(
-                    &self
-                        .layout(variable)?
-                        .initial(&self.copy(0, variable), self.symbolic(variable)?)?,
-                );
+                let initial = self.layout(variable)?.initial(
+                    &self.copy(0, variable),
+                    self.symbolic(variable)?,
+                    bounds,
+                    storage,
+                )?;
+                script.assert(&initial, bounds, storage)?;
             }
         }
         if matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
             self.check_pairs(depth)?;
         }
         for step in &joint {
-            script.assert(&Term::any(step.iter().cloned()));
+            let any = Term::any(Term::copies(step, bounds, storage)?);
+            script.assert(&any, bounds, storage)?;
             self.check_size(&script)?;
         }
         if let Some(table) = self.monitor() {
@@ -785,13 +822,13 @@ impl Product<'_, '_> {
         if matches!(self.kind, SmtQueryKind::InductionStep { .. }) {
             self.assert_distinct(&mut script)?;
             for position in 0..depth {
-                let mut parts = Disjuncts::new(self.limits.max_script_bytes);
+                let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
                 for disjunct in self.disjuncts_at(position, &facts, &joint)? {
                     if !disjunct.is_truth(false) {
                         parts.push(&disjunct.not())?;
                     }
                 }
-                script.assert_text(&joined("and", &parts.parts, "true"));
+                script.assert_joined("and", &parts.parts, "true")?;
                 self.check_size(&script)?;
             }
         }
@@ -800,13 +837,13 @@ impl Product<'_, '_> {
         } else {
             0..=depth
         };
-        let mut parts = Disjuncts::new(self.limits.max_script_bytes);
+        let mut parts = Disjuncts::new(self.limits.max_script_bytes, self.route())?;
         for position in positions {
             for disjunct in self.disjuncts_at(position, &facts, &joint)? {
                 parts.push(&disjunct)?;
             }
         }
-        script.assert_text(&joined("or", &parts.parts, "false"));
+        script.assert_joined("or", &parts.parts, "false")?;
         self.check_size(&script)?;
         if script.closing_command_exceeded() {
             return Err(script_bytes(
@@ -854,7 +891,7 @@ impl Product<'_, '_> {
                 letter.push(self.atom(*atom, position)?.0);
             }
             for step in table.moves() {
-                let reads = letter_term(step.letter, &letter);
+                let reads = letter_term(step.letter, &letter, self.route())?;
                 let reached = monitor_constant(position).equal(Term::int(
                     i64::try_from(step.to).map_err(|_| FAULT("a monitor state index"))?,
                 ));
@@ -869,7 +906,7 @@ impl Product<'_, '_> {
                     ));
                     Term::all([before, reads])
                 };
-                script.assert(&condition.implies(reached));
+                script.assert(&condition.implies(reached), self.bounds, self.storage)?;
             }
             self.check_size(script)?;
         }
@@ -895,7 +932,7 @@ impl Product<'_, '_> {
                 if self.monitor().is_some() {
                     agreements.push(monitor_constant(right).equal(monitor_constant(left)));
                 }
-                script.assert(&Term::all(agreements).not());
+                script.assert(&Term::all(agreements).not(), self.bounds, self.storage)?;
                 self.check_size(script)?;
             }
         }
@@ -941,8 +978,13 @@ impl Product<'_, '_> {
             .into_iter()
             .flatten()
         {
-            disjuncts.extend(copy.precondition_failures().iter().cloned());
-            disjuncts.extend(copy.postcondition_failures().iter().cloned());
+            disjuncts.extend(Term::copies(
+                copy.precondition_failures()
+                    .iter()
+                    .chain(copy.postcondition_failures()),
+                self.bounds,
+                self.storage,
+            )?);
         }
         if let Some(step) = position.checked_sub(1) {
             let terms = joint
@@ -950,7 +992,7 @@ impl Product<'_, '_> {
                 .ok_or_else(|| FAULT("a joint step before each position"))?;
             for (term, tuple) in terms.iter().zip(&self.kept) {
                 if tuple.undefined {
-                    disjuncts.push(term.clone());
+                    disjuncts.push(term.checked_copy(self.bounds, self.storage)?);
                 }
             }
         }
@@ -964,32 +1006,41 @@ impl Product<'_, '_> {
         atoms: &BTreeMap<usize, Term>,
     ) -> Result<Term, SmtEncodingRefusal> {
         let nodes = self.clause.formula().nodes();
-        let mut values: Vec<Option<Term>> = vec![None; nodes.len()];
+        let mut values: Vec<Option<Term>> =
+            std::iter::repeat_with(|| None).take(nodes.len()).collect();
         // The arena puts an operator before its operands, so one pass from
         // the end reaches every operand before its operator.
         for index in (operand.index()..nodes.len()).rev() {
-            let value = |at: FormulaNodeId| values.get(at.index()).cloned().flatten();
+            let value = |at: FormulaNodeId| -> Result<Option<Term>, Stop> {
+                values
+                    .get(at.index())
+                    .and_then(Option::as_ref)
+                    .map(|term| term.checked_copy(self.bounds, self.storage))
+                    .transpose()
+            };
             let term = match &nodes[index] {
                 FormulaNode::Constant(constant) => Some(Term::literal(*constant)),
-                FormulaNode::Holds => atoms.get(&index).cloned(),
-                FormulaNode::Not(only) => value(*only).map(Not::not),
-                FormulaNode::And(left, right) => value(*left)
-                    .zip(value(*right))
+                FormulaNode::Holds => atoms
+                    .get(&index)
+                    .map(|term| term.checked_copy(self.bounds, self.storage))
+                    .transpose()?,
+                FormulaNode::Not(only) => value(*only)?.map(Not::not),
+                FormulaNode::And(left, right) => value(*left)?
+                    .zip(value(*right)?)
                     .map(|(l, r)| Term::all([l, r])),
-                FormulaNode::Or(left, right) => value(*left)
-                    .zip(value(*right))
+                FormulaNode::Or(left, right) => value(*left)?
+                    .zip(value(*right)?)
                     .map(|(l, r)| Term::any([l, r])),
                 FormulaNode::Implies(left, right) => {
-                    value(*left).zip(value(*right)).map(|(l, r)| l.implies(r))
+                    value(*left)?.zip(value(*right)?).map(|(l, r)| l.implies(r))
                 }
                 _ => None,
             };
             values[index] = term;
         }
         values
-            .get(operand.index())
-            .cloned()
-            .flatten()
+            .get_mut(operand.index())
+            .and_then(Option::take)
             .ok_or_else(|| FAULT("a state predicate reads only atoms and connectives"))
     }
 }

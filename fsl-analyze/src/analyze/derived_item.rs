@@ -12,16 +12,18 @@
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Identifier, Meter};
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimState, ModelSimulationRequest};
 use fsl_eval::temporal::AtomReading;
+use fsl_foundation::qualified_name::QualifiedNameError;
 use fsl_foundation::RequestIndex;
 use fsl_replay::{CertificateRequest, ModelCheckItem, QualifiedName};
 use fsl_route::request::ItemKind;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 use ix_trace_rs::implements;
 
 use super::items::{joined_replay, run_model_item, ModelItem};
@@ -35,9 +37,22 @@ use crate::model_check::ModelCheckRequest;
 const DERIVED_TARGET: &str = "derived_item";
 
 /// The function target used by protocol replay, whose checked protocol item
-/// is represented by its caller-selected function target.
-pub(crate) fn derived_target() -> Option<QualifiedName> {
-    QualifiedName::new(vec![Identifier::new(DERIVED_TARGET).ok()?]).ok()
+/// is represented by its caller-selected function target, admitted under the
+/// caller's bounds. `Ok(None)` when the name is not formed; a kernel stop while
+/// admitting it is the `Err`, never an absent target.
+///
+/// # Errors
+///
+/// The kernel stop that ended the admission.
+pub(crate) fn derived_target(
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<QualifiedName>, Stop> {
+    match QualifiedName::unqualified(DERIVED_TARGET, bounds, storage) {
+        Ok(name) => Ok(Some(name)),
+        Err(QualifiedNameError::Invalid(_)) => Ok(None),
+        Err(QualifiedNameError::Stopped(stop)) => Err(stop),
+    }
 }
 
 /// The letters of a derived item: it has no `holds` atom and no activation,
@@ -59,7 +74,7 @@ impl ModelLetters for NoLetters {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(Self::fault())
     }
@@ -68,16 +83,23 @@ impl ModelLetters for NoLetters {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Err(Self::fault())
     }
 
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+    fn activation_reads(
+        &self,
+        _exec: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         Ok(BTreeSet::new())
     }
 
-    fn reads(&self, _atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _exec: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
         Ok(BTreeSet::new())
     }
 }
@@ -94,12 +116,15 @@ pub(super) fn deadlock_item<'a>(
     claim: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
-) -> Option<AnalyzeItem<'a>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<AnalyzeItem<'a>>, Stop> {
     let package = analysis.package;
-    let mut item = deadlock_model_item(analysis, binding, limits, provision, claim, form)?;
+    let Some(mut item) = deadlock_model_item(analysis, binding, limits, provision, claim, form, exec)? else {
+        return Ok(None);
+    };
     item.replay = joined_replay(item.replay, package.checked().terminal_keys());
     let family = claim_family(package, ItemKind::DeadlockFreedom, claim);
-    Some(run_model_item(index, family, item).claimed(claim.clone()))
+    Ok(Some(run_model_item(index, family, item).claimed(claim.clone())))
 }
 
 /// The source route's EN-1 run of the derived deadlock-freedom item anchored
@@ -117,7 +142,8 @@ pub fn deadlock_model_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     form: &TemporalItem,
-) -> Option<ModelItem<'a>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<ModelItem<'a>>, Stop> {
     let (package, input) = (analysis.package, &analysis.model);
     let input = input.clone();
     let simulation = move |binding: &SubjectBinding<'a>| ModelSimulationRequest {
@@ -132,14 +158,14 @@ pub fn deadlock_model_item<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
-    let subject = |binding: &SubjectBinding<'a>| ModelSubject {
-        simulation: simulation(binding),
-        proof_bounds: form.proof_bounds.clone(),
-    };
+    let proof_bounds = form
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()?;
     let (binding, form, claim) = (binding.clone(), form.clone(), claim.clone());
     let search = limits.effective_model_check_search();
     let request = ModelCheckRequest {
@@ -147,7 +173,10 @@ pub fn deadlock_model_item<'a>(
         spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
         workers: 1,
         temporal_clock_selections: &[],
-        subject: subject(&binding),
+        subject: ModelSubject {
+            simulation: simulation(&binding),
+            proof_bounds,
+        },
         item: ModelCheckItem::DeadlockFreedom,
         max_depth: None,
         limits: form.limits,
@@ -157,7 +186,10 @@ pub fn deadlock_model_item<'a>(
     };
     let certificate = CertificateRequest {
         temporal_clock_selections: &[],
-        subject: super::checked_model_subject(&subject(&binding))?,
+        subject: match super::checked_model_subject(&request.subject, exec)? {
+            Some(subject) => subject,
+            None => return Ok(None),
+        },
         package_provision: Ok(None),
         item: fsl_replay::CheckItem::DeadlockFreedom,
         smt_encoding: form.smt_encoding.unwrap_or_default(),
@@ -183,14 +215,15 @@ pub fn deadlock_model_item<'a>(
         None,
         None,
     );
-    Some(ModelItem {
+    Ok(Some(ModelItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
         request,
         stutter_closure: false,
         certificate,
         engines: limits.engines,
+        value: limits.value,
         replay,
-    })
+    }))
 }
 
 /// FR-850, FR-940: the derived deadlock-freedom item anchored at a model
@@ -201,18 +234,20 @@ pub fn deadlock_model_item<'a>(
 /// ([`fsl_replay::replay_model_trace_from_package`]), never from a source
 /// provision. [`super::derived_model_item`] joins its anchor and terminal
 /// declarations against the admitted package's model selections.
-pub struct PackageDeadlockSubject<'a> {
+pub struct PackageDeadlockSubject<'a, 'f> {
     input: fsl_eval::simulation::model::ModelCheckInput<'a>,
     owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     claim: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    form: TemporalItem,
+    form: &'f TemporalItem,
+    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+    certificate_proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
 }
 
-impl<'a> PackageDeadlockSubject<'a> {
+impl<'a, 'f> PackageDeadlockSubject<'a, 'f> {
     /// The deadlock-freedom subject anchored at `claim` over `package`, the
     /// package route's model-check input, whose admitted bytes are
     /// `package_bytes` and whose handoff supply is `supply`, with the item's
@@ -224,8 +259,9 @@ impl<'a> PackageDeadlockSubject<'a> {
         binding: SubjectBinding<'a>,
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
-        form: &TemporalItem,
-    ) -> Self {
+        form: &'f TemporalItem,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
         Self::new_with_invocation(
             super::PackageItemInputs {
                 input: package,
@@ -238,6 +274,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             },
             claim,
             form,
+            exec,
         )
     }
 
@@ -245,8 +282,9 @@ impl<'a> PackageDeadlockSubject<'a> {
     pub fn new_with_invocation(
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
-        form: &TemporalItem,
-    ) -> Self {
+        form: &'f TemporalItem,
+        exec: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
         let super::PackageItemInputs {
             input: package,
             package_bytes,
@@ -256,16 +294,26 @@ impl<'a> PackageDeadlockSubject<'a> {
             invocation: _invocation,
             source_observation: _,
         } = inputs;
-        Self {
+        let copy_proof_bounds = || {
+            form.proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                .collect::<Result<Vec<_>, Stop>>()
+        };
+        let proof_bounds = copy_proof_bounds()?;
+        let certificate_proof_bounds = copy_proof_bounds()?;
+        Ok(Self {
             input: package.input(),
             owner: package,
             claim: claim.clone(),
             binding,
             limits,
-            form: form.clone(),
+            form,
+            proof_bounds,
+            certificate_proof_bounds,
             package_bytes,
             supply,
-        }
+        })
     }
 
     /// The EN-1 run, its certificate check and its bytes-only replay, which
@@ -275,9 +323,11 @@ impl<'a> PackageDeadlockSubject<'a> {
     #[implements("FR-1051-AC-4")]
     #[implements("FR-255-AC-49")]
     pub fn model_item(self) -> ModelItem<'a> {
-        let subject = || ModelSubject {
-            simulation: self.simulation(),
-            proof_bounds: self.form.proof_bounds.clone(),
+        let request_simulation = self.simulation();
+        let certificate_simulation = self.simulation();
+        let subject = ModelSubject {
+            simulation: request_simulation,
+            proof_bounds: self.proof_bounds,
         };
         let search = self.limits.effective_model_check_search();
         let request = ModelCheckRequest {
@@ -285,7 +335,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(),
+            subject,
             item: ModelCheckItem::DeadlockFreedom,
             max_depth: None,
             limits: self.form.limits,
@@ -298,8 +348,8 @@ impl<'a> PackageDeadlockSubject<'a> {
             subject: fsl_replay::CheckedSubject {
                 package: fsl_replay::SubjectPackage::Package(self.owner),
                 binding: self.binding.clone(),
-                limits: self.simulation().limits,
-                proof_bounds: self.form.proof_bounds.clone(),
+                limits: certificate_simulation.limits,
+                proof_bounds: self.certificate_proof_bounds,
                 reference_budget: None,
             },
             package_provision: Ok(None),
@@ -312,6 +362,7 @@ impl<'a> PackageDeadlockSubject<'a> {
             stutter_closure: false,
             certificate,
             engines: self.limits.engines,
+            value: self.limits.value,
             replay: super::clause_item::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Package {
                     bytes: self.package_bytes,
@@ -363,7 +414,6 @@ impl<'a> PackageDeadlockSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }

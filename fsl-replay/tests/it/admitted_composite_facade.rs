@@ -12,17 +12,10 @@ use fsl_replay::{
     DependencyInput, EmittedUnit, NodeKey, ReplayLimits, SourceIdentity, StageLimits,
     SuppliedLibrary,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_node, fixture_storage};
+use fsl_replay_spine::route::{route_exec, test_bounds};
 use ix_trace_rs::trace;
 use std::collections::BTreeSet;
-
-fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("fixture node")
-}
 
 use filament_exact::Cancel;
 use filament_exact::{ValueType, VariantId};
@@ -62,18 +55,21 @@ fn wire(key: NodeKey) -> NodeKey {
 }
 
 fn admit(text: &str, dependencies: &DependencyInput) -> EmittedUnit<AdmittedContext> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: unit_identity(),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        dependencies,
-        limits(),
-        ReplayLimits::default(),
-    ))
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: unit_identity(),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            dependencies,
+            limits(),
+            ReplayLimits::default(),
+        ),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
+    )
     .expect("the unit compiles")
 }
 
@@ -107,9 +103,15 @@ fn with_spine_package<T>(text: &str, read: impl FnOnce(&fsl_package::CheckedPack
     )
     .expect("parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .expect("selects")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("selects")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -117,7 +119,8 @@ fn with_spine_package<T>(text: &str, read: impl FnOnce(&fsl_package::CheckedPack
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("checks")
@@ -196,8 +199,14 @@ fn selected_record(
             ReplayLimits::default(),
         )
     };
-    let plain = fsl_replay::compile_package(request()).expect("checked emission");
-    let admitted = compile_admitted(request()).expect("selected record context");
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    let plain = fsl_replay::compile_package(request(), &exec).expect("checked emission");
+    let admitted = compile_admitted(
+        request(),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
+    )
+    .expect("selected record context");
     let context = admitted.context();
     assert_eq!(context.package_bytes(), plain.package().bytes());
     assert_eq!(context.package_bytes(), admitted.package().bytes());
@@ -213,7 +222,12 @@ fn selected_record(
         .iter()
         .find(|node| node["owner"] == owner)
         .expect("original Money declaration in the emitted model");
-    let key = fsl_foundation::node_wire::node_key_from_json(&record["node_id"]).unwrap();
+    let key = fsl_foundation::node_wire::node_key_from_json(
+        &record["node_id"],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let money = context.composite_declaration(&key).expect("model record");
     assert_eq!(money.form(), AdmittedCompositeForm::Record);
     assert_eq!(money.node(), &key);
@@ -228,8 +242,12 @@ fn selected_record_retains_the_original_model_node_and_package_bytes() {
     let original = "test/original-encoding";
     let other = "test/other-encoding";
     let second = MONEY_MODEL.replace(original, other);
-    let packages =
-        fsl_model_intake::package_input([MONEY_MODEL.as_bytes(), second.as_bytes()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [MONEY_MODEL.as_bytes(), second.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let (first, key) = selected_record(&packages, original, "M", "Money");
     let (_, renamed) = selected_record(&packages, original, "N", "Money");
     assert_eq!(key, renamed);
@@ -248,7 +266,12 @@ fn selected_record_retains_the_original_model_node_and_package_bytes() {
 #[test]
 fn selected_record_preserves_domain_artifact_spelling() {
     let original = "test/original-encoding";
-    let input = fsl_model_intake::package_input([MONEY_MODEL.as_bytes()]).unwrap();
+    let input = fsl_model_intake::package_input(
+        [MONEY_MODEL.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     // Domain artifact ids have a wider alphabet than native identifiers.
     let document = input.get(original).unwrap().to_json_bytes();
     let mut domain: serde_json::Value = serde_json::from_slice(&document).unwrap();
@@ -257,7 +280,12 @@ fn selected_record_preserves_domain_artifact_spelling() {
     record["identity"] = uri.into();
     record["fields"][0]["identity"] = format!("{uri}/amount").into();
     let bytes = serde_json::to_vec(&domain).unwrap();
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     selected_record(&packages, original, "M", "Money-Net");
 }
 
@@ -275,7 +303,8 @@ fn composite_keys_are_the_spines_distinct_and_stable() {
             .expect("the function")
             .parameters()[0]
             .1
-            .clone();
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the parameter type copies");
         (spine_composites(graph), parameter)
     });
     let mut names: Vec<_> = expected.iter().map(|(.., name, _)| name.as_str()).collect();
@@ -327,8 +356,8 @@ fn composite_keys_are_the_spines_distinct_and_stable() {
         assert_eq!(first, again);
     }
     let recompiled = admit(&text, &DependencyInput::default());
-    let again: Vec<_> = recompiled.context().composites().cloned().collect();
-    let first: Vec<_> = context.composites().cloned().collect();
+    let again: Vec<_> = recompiled.context().composites().collect();
+    let first: Vec<_> = context.composites().collect();
     assert_eq!(again, first);
 }
 
@@ -381,18 +410,37 @@ fn spine_members(graph: &SourceCheckedGraph, name: &str) -> (NodeKey, Vec<Expect
     let members = members
         .iter()
         .map(|member| {
-            let minted =
-                mint_union_variant_id(node.clone(), member.identifier()).expect("a variant id");
+            let minted = mint_union_variant_id(
+                node.clone(),
+                member.identifier(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("a variant id");
             // The sealed environment's own binding agrees with the minting.
             let sealed = types
-                .union_member_named(declaration.key(), member.identifier())
+                .union_member_named(
+                    &declaration.key(),
+                    member.identifier(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("the member lookup completes")
                 .and_then(|(_, declared)| declared.member())
                 .expect("a sealed member");
             assert_eq!(sealed.variant(), &minted);
             (
                 member.identifier().to_owned(),
                 minted,
-                member.positions().to_vec(),
+                member
+                    .positions()
+                    .iter()
+                    .map(|position| {
+                        position
+                            .checked_copy(fixture_bounds(), fixture_storage())
+                            .expect("the position type copies")
+                    })
+                    .collect(),
             )
         })
         .collect();
@@ -436,7 +484,7 @@ fn emitted_union_rows_carry_the_admitted_composites_sealed_members_and_payloads(
         assert_eq!(row.members.len(), members.len());
         for (row, member) in row.members.iter().zip(members) {
             assert_eq!(&row.member, member.member());
-            assert_eq!(row.payload, member.payload());
+            assert_eq!(row.payload.as_ref(), member.payload());
             assert_eq!(row.payload_nodes.len(), member.payload().len());
         }
     }
@@ -476,7 +524,15 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
                 (
                     member.identifier().to_owned(),
                     member.variant(),
-                    member.payload().to_vec(),
+                    member
+                        .payload()
+                        .iter()
+                        .map(|position| {
+                            position
+                                .checked_copy(fixture_bounds(), fixture_storage())
+                                .expect("the position type copies")
+                        })
+                        .collect(),
                 )
             })
             .collect();
@@ -499,8 +555,8 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
 
     // Literal payloads, independent of the environment the oracle reads.
     for union in [shape_of("Shape"), shape_of("Twin")] {
-        let payloads: Vec<_> = union.iter().map(|m| m.payload().to_vec()).collect();
-        assert_eq!(payloads, [vec![], vec![ValueType::Integer]]);
+        let payloads: Vec<_> = union.iter().map(|m| m.payload()).collect();
+        assert_eq!(payloads, [&[][..], &[ValueType::Integer][..]]);
     }
 
     // A record payload position carries the record's kernel key.
@@ -534,7 +590,8 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
                 .expect("function")
                 .parameters()[0]
                 .1
-                .clone()
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .expect("the parameter type copies")
         },
     );
     assert_eq!(parameter, ValueType::Composite(shape.key().clone()));
@@ -542,8 +599,8 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
     // Recompiling returns the same union declarations.
     let again = admit(&text, &DependencyInput::default());
     assert_eq!(
-        again.context().composites().cloned().collect::<Vec<_>>(),
-        context.composites().cloned().collect::<Vec<_>>()
+        again.context().composites().collect::<Vec<_>>(),
+        context.composites().collect::<Vec<_>>()
     );
 }
 
@@ -554,18 +611,21 @@ fn union_members_are_the_producers_minted_variants_in_declared_order() {
 #[test]
 fn a_dependencys_composite_is_foreign() {
     let points = library("test/points", "points", POINTS);
-    let alone = compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: points.source.clone(),
-            package_name: points.identity.clone(),
-            path: &points.path,
-            bytes: &points.bytes,
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        limits(),
-        ReplayLimits::default(),
-    ))
+    let alone = compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: points.source.clone(),
+                package_name: points.identity.clone(),
+                path: &points.path,
+                bytes: &points.bytes,
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            limits(),
+            ReplayLimits::default(),
+        ),
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
+    )
     .expect("the library compiles");
     let found = |name: &str| {
         wire(

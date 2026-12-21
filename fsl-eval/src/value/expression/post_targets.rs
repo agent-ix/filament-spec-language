@@ -16,7 +16,7 @@
 
 use filament_checked::node::{Connective, NodeKind};
 use filament_eval::FamilyOutcome;
-use filament_exact::{OrderingOperator, Outcome, Value, ValueType};
+use filament_exact::{OrderingOperator, Outcome, SemanticStop, Stop, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use ix_trace_rs::implements;
 
@@ -24,7 +24,7 @@ use super::evaluate::node_source::NodeSource;
 use super::CallFailure;
 
 /// What one conjunct of a postcondition says about a field of `self`.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum PostTarget {
     /// `self.field = e`: `value` is `e`'s value, `None` when its evaluation
     /// was not `Completed`.
@@ -54,7 +54,7 @@ pub enum PostTarget {
 }
 
 /// What a postcondition says about the receiver's fields.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PostTargets {
     /// Whether the clause names `result`: an application with such a clause
     /// is enumerated (FR-120 "Eligible").
@@ -64,8 +64,8 @@ pub struct PostTargets {
 }
 
 /// The targets of the postcondition `body`, whose slot 0 is `self` and whose
-/// slot 1 is `result` when `binds_result`. `evaluate` computes one `e` with
-/// a fresh meter; it is called only for an `e` that reads no post-state.
+/// slot 1 is `result` when `binds_result`. `evaluate` computes one `e`; it is
+/// called only for an `e` that reads no post-state.
 pub(super) fn targets<'a, N: NodeSource<'a>>(
     body: N,
     binds_result: bool,
@@ -84,11 +84,15 @@ pub(super) fn targets<'a, N: NodeSource<'a>>(
         out_of_domain.set(false);
         Ok(match evaluate(node)? {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Some(value),
-            FamilyOutcome::Evaluated(Outcome::Refused(
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
                 filament_exact::Refusal::DecimalOutOfDomain { .. },
-            )) => {
+            )))) => {
                 out_of_domain.set(true);
                 None
+            }
+            // An interruption is no verdict about the conjunct.
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled { cause })) => {
+                return Err(CallFailure::Cancelled(cause));
             }
             _ => None,
         })

@@ -17,10 +17,10 @@ use fsl_analyze::monitor::{
     MonitorLimits, DEFAULT_MAX_WINDOW_VALUES, DEFAULT_RETAINED_IDENTITIES,
     DEFAULT_RETAINED_POSITIONS,
 };
-use fsl_foundation::diagnostic::LimitExceeded;
-use fsl_foundation::{AccountingSetting, Setting, SettingLimits, SettingName};
+use fsl_foundation::diagnostic::{LimitExceeded, Locus};
+use fsl_foundation::{value_limit_field, Setting, SettingLimits, VALUE_SETTINGS};
 use fsl_replay::spine::SpineLimits;
-use fsl_replay::{AccountingLimits, CallerLimits};
+use fsl_replay::CallerLimits;
 use ix_trace_rs::implements;
 
 /// The command entry point a [`CommandLimits`] configures.
@@ -59,7 +59,7 @@ pub struct SettingUnavailable {
     /// The operation that does not expose the setting.
     pub operation: LimitedOperation,
     /// The setting the caller named.
-    pub setting: SettingName,
+    pub setting: Setting,
 }
 
 impl std::fmt::Display for SettingUnavailable {
@@ -119,13 +119,11 @@ impl PreparationBound {
     }
 }
 
-/// The caller's allowances for monitor plan preparation: cumulative work
-/// and shared read storage, each a bound of its own (FR-255 engine table).
-/// FSL owns the mapping from each setting to its bound; the caller supplies
-/// the starting values, so a driver publishes its own defaults.
+/// The caller's visit and shared read-storage allowances for monitor plan
+/// preparation. FSL carries the caller's values to the driver's handoff.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct MonitorPreparationLimits {
-    /// `monitor.preparation_work_units`: cumulative preparation work.
+    /// `monitor.preparation_work_units`: preparation visit count.
     pub work: u64,
     /// `monitor.preparation_storage`: bytes of read storage.
     pub storage: u64,
@@ -172,6 +170,13 @@ pub struct PreparationRefusal {
 }
 
 impl PreparationRefusal {
+    /// Retain the locus of the refused monitor preparation.
+    #[must_use]
+    pub fn at(mut self, locus: Locus) -> Self {
+        self.exceeded = self.exceeded.at(Some(locus));
+        self
+    }
+
     /// FSL's typed limit outcome: the setting, its kind, the configured bound
     /// and the count the refused step would have reached.
     #[must_use]
@@ -185,10 +190,14 @@ impl std::fmt::Display for PreparationRefusal {
         let setting = self.exceeded.setting().name();
         write!(
             formatter,
-            "monitor preparation reached `{setting}` (bound {}, needed {}); raise it with `--limit {setting}=<n>`",
+            "monitor preparation reached `{setting}` (bound {}, needed {})",
             self.exceeded.configured_bound(),
             self.exceeded.actual()
-        )
+        )?;
+        if let Some(locus) = self.exceeded.locus() {
+            write!(formatter, " at {locus}")?;
+        }
+        write!(formatter, "; raise it with `--limit {setting}=<n>`")
     }
 }
 
@@ -201,23 +210,19 @@ const COMMON: &[Setting] = &[
     Setting::S1InputBytes,
     Setting::S1Tokens,
     Setting::S1Nodes,
-    Setting::S1WorkUnits,
     Setting::S1Diagnostics,
     Setting::S3Nodes,
     Setting::S3InputBytes,
-    Setting::S3WorkUnits,
     Setting::S3RationalBits,
     Setting::S3DecimalScale,
     Setting::S3DecimalLiteralScale,
     Setting::S3DecimalLiteralScaleTotal,
     Setting::EnvironmentAncestorSteps,
-    Setting::EnvironmentWorkUnits,
     Setting::ModelDeclarationRecords,
     Setting::ModelSequenceMaximum,
     Setting::ModelDerivationFacts,
     Setting::ModelEffectiveDeclarations,
     Setting::ModelDispatchCandidates,
-    Setting::ModelWorkUnits,
     Setting::ModelAncestorSteps,
     Setting::ModelFamilySteps,
     Setting::ObservationInputBytes,
@@ -229,7 +234,6 @@ const COMMON: &[Setting] = &[
     Setting::I2Edges,
     Setting::I2Occurrences,
     Setting::I2Diagnostics,
-    Setting::I2WorkUnits,
     Setting::I2NativeJoinStorage,
     Setting::I2ReadStorageBytes,
     Setting::DependencyLibraries,
@@ -237,7 +241,6 @@ const COMMON: &[Setting] = &[
     Setting::DependencySourceBytes,
     Setting::IntakeInputBytes,
     Setting::AdmissionPopulationMembers,
-    Setting::AdmissionWorkUnits,
     Setting::AdmissionAncestorSteps,
     Setting::LibraryDefinitions,
     Setting::LibraryDependencyEdges,
@@ -250,7 +253,6 @@ const COMMON: &[Setting] = &[
 const ANALYZE_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
-    Setting::EmitUseLocationWorkUnits,
     Setting::EmitUseLocationStorage,
 ];
 
@@ -271,7 +273,6 @@ const MONITOR_ONLY: &[Setting] = &[
 const REPLAY_ONLY: &[Setting] = &[
     Setting::ReplayInputBytes,
     Setting::EmitOutputBytes,
-    Setting::EmitUseLocationWorkUnits,
     Setting::EmitUseLocationStorage,
     Setting::ModelCheckMaxStates,
     Setting::ModelCheckMaxTransitions,
@@ -279,7 +280,7 @@ const REPLAY_ONLY: &[Setting] = &[
 ];
 
 /// What `generate` consumes beyond the shared request and package settings.
-const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes, Setting::GenerateWorkUnits];
+const GENERATE_ONLY: &[Setting] = &[Setting::GenerateOutputBytes];
 
 /// One command entry point's caller limits.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -289,7 +290,7 @@ pub struct CommandLimits {
     #[cfg(feature = "test-support")]
     pub protocol_selection_bound: Option<u64>,
     stage: BTreeMap<Setting, u64>,
-    accounting: BTreeMap<AccountingSetting, u64>,
+    value: BTreeMap<Setting, u64>,
     preparation: MonitorPreparationLimits,
 }
 
@@ -300,7 +301,7 @@ impl CommandLimits {
             #[cfg(feature = "test-support")]
             protocol_selection_bound: None,
             stage: BTreeMap::new(),
-            accounting: BTreeMap::new(),
+            value: BTreeMap::new(),
             preparation,
         }
     }
@@ -383,7 +384,17 @@ impl CommandLimits {
     #[implements("FR-255-AC-24", "FR-255-AC-59", "FR-255-AC-62")]
     #[implements("FR-255-AC-49")]
     pub(super) fn operation_exposes(operation: LimitedOperation, setting: Setting) -> bool {
-        COMMON.contains(&setting)
+        // These counters belong to the removed work-budget interface. Keep
+        // them out even when an underlying engine or emission catalog still
+        // lists them; callers cannot configure or discover them here.
+        if matches!(
+            setting,
+            Setting::S1WorkUnits | Setting::S3WorkUnits | Setting::EmitUseLocationWorkUnits
+        ) {
+            return false;
+        }
+        setting == Setting::EvaluationDeadlineMs
+            || COMMON.contains(&setting)
             || match operation {
                 LimitedOperation::Analyze => {
                     ANALYZE_ONLY.contains(&setting) || ENGINE_SETTINGS.contains(&setting)
@@ -401,13 +412,20 @@ impl CommandLimits {
             }
     }
 
-    /// The generation-specific output and dispatch-work bounds.
+    /// The inherited finite deadline, measured at command intake.
+    pub fn deadline_ms(&self) -> u64 {
+        self.stage
+            .get(&Setting::EvaluationDeadlineMs)
+            .copied()
+            .unwrap_or(super::analyze::deadline::DEFAULT_DEADLINE_MS)
+    }
+
+    /// The generation-specific output bound.
     #[must_use]
     #[implements("FR-255-AC-60")]
     pub fn generate_limits(&self) -> super::generate::GenerateLimits {
         let bound = |setting, default| self.stage.get(&setting).copied().unwrap_or(default);
         super::generate::GenerateLimits {
-            work_units: bound(Setting::GenerateWorkUnits, 16_777_216),
             output_bytes: bound(Setting::GenerateOutputBytes, 16_777_216),
         }
     }
@@ -418,24 +436,25 @@ impl CommandLimits {
         self.stage.contains_key(&setting)
     }
 
-    /// Set the bound `name` names. Every accounting counter is exposed by
-    /// every operation.
+    /// Set the bound `name` names. Every value limit is exposed by every
+    /// operation; `work_units`, `result_units` and `projection_bytes` bound
+    /// no value and are exposed by none.
     ///
     /// # Errors
     ///
-    /// [`SettingUnavailable`] when the operation does not expose a stage
+    /// [`SettingUnavailable`] when the operation does not expose the
     /// setting; nothing changes.
-    pub fn set(&mut self, name: SettingName, bound: u64) -> Result<(), SettingUnavailable> {
-        match name {
-            SettingName::Stage(setting) if self.set_bound(setting, bound) => Ok(()),
-            SettingName::Stage(_) => Err(SettingUnavailable {
+    pub fn set(&mut self, setting: Setting, bound: u64) -> Result<(), SettingUnavailable> {
+        if fsl_foundation::VALUE_SETTINGS.contains(&setting) {
+            self.value.insert(setting, bound);
+            Ok(())
+        } else if self.set_bound(setting, bound) {
+            Ok(())
+        } else {
+            Err(SettingUnavailable {
                 operation: self.operation,
-                setting: name,
-            }),
-            SettingName::Accounting(setting) => {
-                self.accounting.insert(setting, bound);
-                Ok(())
-            }
+                setting,
+            })
         }
     }
 
@@ -465,17 +484,15 @@ impl CommandLimits {
             {
                 return Err(SettingUnavailable {
                     operation: self.operation,
-                    setting: SettingName::Stage(*setting),
+                    setting: *setting,
                 });
             }
         }
         Ok(())
     }
 
-    /// The monitor plan preparation bounds: the caller's starting values with
-    /// each `monitor.preparation_*` setting that was set. FSL carries
-    /// these bounds and enforces none of them itself; the driver reads them
-    /// here for its own plan preparation.
+    /// The monitor plan preparation allowances, including any stage-setting
+    /// overrides.
     #[must_use]
     pub fn preparation(&self) -> MonitorPreparationLimits {
         let mut preparation = self.preparation;
@@ -526,7 +543,7 @@ impl CommandLimits {
             limits.protocol_selection_bound = self.protocol_selection_bound;
         }
         let mut caller = CallerLimits {
-            accounting: AccountingLimits(limits.subject.meter),
+            value: limits.value,
             observation: limits.subject.observation,
             replay: limits.replay,
             ..CallerLimits::default()
@@ -534,7 +551,7 @@ impl CommandLimits {
         caller.spine.model = limits.subject.normalization;
         caller.spine.imports = limits.read;
         self.apply(&mut caller);
-        limits.subject.meter = caller.accounting.0;
+        limits.value = caller.value;
         limits.subject.observation = caller.observation;
         limits.subject.normalization = caller.spine.model;
         limits.replay = caller.replay;
@@ -567,7 +584,6 @@ impl CommandLimits {
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: caller.observation,
                 model: caller.spine.model,
-                accounting: caller.accounting.0,
                 max_window_values: bound(
                     Setting::MonitorMaxWindowValues,
                     DEFAULT_MAX_WINDOW_VALUES,
@@ -585,36 +601,46 @@ impl CommandLimits {
         }
     }
 
-    /// The replay request's `stage_limits` and `accounting_limits` with each
-    /// set setting replacing the request's entry for it.
+    /// The replay request's `stage_limits` and value limits with each set
+    /// setting replacing the request's entry for it.
     pub(super) fn apply_to_replay(
         &self,
         stage_limits: &mut BTreeMap<String, u64>,
-        accounting: &mut filament_exact::ScalarLimits,
+        value: &mut filament_exact::ValueLimits,
     ) {
         for (setting, bound) in &self.stage {
             // The reader bound is an argument, not a request member.
-            if *setting != Setting::ReplayInputBytes {
+            if !matches!(
+                setting,
+                Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+            ) {
                 stage_limits.insert(setting.name().to_owned(), *bound);
             }
         }
-        let mut limits = AccountingLimits(*accounting);
-        for (setting, bound) in &self.accounting {
-            limits.set_bound(*setting, *bound);
+        for (setting, bound) in &self.value {
+            if let Some(field) = value_limit_field(value, *setting) {
+                *field = *bound;
+            }
         }
-        *accounting = limits.0;
+    }
+
+    /// The value limits the caller set, as `(setting, bound)`.
+    pub(super) fn value_entries(&self) -> impl Iterator<Item = (Setting, u64)> + '_ {
+        self.value.iter().map(|(setting, bound)| (*setting, *bound))
     }
 
     fn apply(&self, caller: &mut CallerLimits) {
         for (setting, bound) in &self.stage {
             caller.set_bound(*setting, *bound);
         }
-        for (setting, bound) in &self.accounting {
-            caller.accounting.set_bound(*setting, *bound);
+        for (setting, bound) in &self.value {
+            if let Some(field) = value_limit_field(&mut caller.value, *setting) {
+                *field = *bound;
+            }
         }
     }
 
-    fn resolved(&self) -> CallerLimits {
+    pub(super) fn resolved(&self) -> CallerLimits {
         let mut caller = CallerLimits::default();
         self.apply(&mut caller);
         caller
@@ -634,6 +660,7 @@ impl SettingLimits for CommandLimits {
                         || self.stage.contains_key(&Setting::MonitorMaxActivations))
             })
             .collect();
+        bounds.push((Setting::EvaluationDeadlineMs, self.deadline_ms()));
         // `expansion.max_candidates` has no value until set, so the listing
         // names it at its published default, in one place either way.
         bounds.retain(|(setting, _)| *setting != Setting::ExpansionMaxCandidates);
@@ -669,16 +696,10 @@ impl SettingLimits for CommandLimits {
             }
         }
         if self.operation == LimitedOperation::Generate {
-            bounds.extend([
-                (
-                    Setting::GenerateOutputBytes,
-                    self.generate_limits().output_bytes,
-                ),
-                (
-                    Setting::GenerateWorkUnits,
-                    self.generate_limits().work_units,
-                ),
-            ]);
+            bounds.push((
+                Setting::GenerateOutputBytes,
+                self.generate_limits().output_bytes,
+            ));
         }
         bounds
     }
@@ -699,26 +720,23 @@ mod tests {
     use super::*;
 
     const SOURCE_PACKAGE: &[&str] = &[
+        "evaluation.deadline_ms",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
-        "s1.work_units",
         "s1.diagnostics",
         "s3.nodes",
         "s3.input_bytes",
-        "s3.work_units",
         "s3.rational_bits",
         "s3.decimal_scale",
         "s3.decimal_literal_scale",
         "s3.decimal_literal_scale_total",
         "environment.ancestor_steps",
-        "environment.work_units",
         "model.declaration_records",
         "model.sequence_maximum",
         "model.derivation_facts",
         "model.effective_declarations",
         "model.dispatch_candidates",
-        "model.work_units",
         "model.ancestor_steps",
         "model.family_steps",
         "observation.input_bytes",
@@ -730,7 +748,6 @@ mod tests {
         "i2.edges",
         "i2.occurrences",
         "i2.diagnostics",
-        "i2.work_units",
         "i2.native_join_storage",
         "i2.read_storage_bytes",
         "dependency.libraries",
@@ -738,7 +755,6 @@ mod tests {
         "dependency.source_bytes",
         "intake.input_bytes",
         "admission.population_members",
-        "admission.work_units",
         "admission.ancestor_steps",
         "library.definitions",
         "library.dependency_edges",
@@ -794,14 +810,13 @@ mod tests {
         let mut analyze = vec![
             "replay.input_bytes",
             "emit.output_bytes",
-            "emit.use_location_work_units",
             "emit.use_location_storage",
         ];
         analyze.extend(default_engine_names());
         assert_eq!(names(&CommandLimits::analyze()), expected(&analyze));
         assert_eq!(
             names(&CommandLimits::generate()),
-            expected(&["generate.output_bytes", "generate.work_units"])
+            expected(&["generate.output_bytes"])
         );
         assert_eq!(names(&monitor()), {
             let mut monitor = vec![
@@ -812,7 +827,6 @@ mod tests {
                 "monitor.preparation_work_units",
                 "monitor.preparation_storage",
                 "emit.output_bytes",
-                "emit.use_location_work_units",
                 "emit.use_location_storage",
             ];
             monitor.extend(default_engine_names());
@@ -823,7 +837,6 @@ mod tests {
             expected(&[
                 "replay.input_bytes",
                 "emit.output_bytes",
-                "emit.use_location_work_units",
                 "emit.use_location_storage",
                 "model_check.max_states",
                 "model_check.max_transitions",
@@ -859,12 +872,23 @@ mod tests {
     fn the_replay_command_and_request_take_the_same_stage_settings() {
         let replay = CommandLimits::replay();
         for &setting in Setting::ALL {
-            let on_request = fsl_replay::StageLimits::default()
+            if matches!(
+                setting,
+                Setting::S1WorkUnits | Setting::S3WorkUnits | Setting::EmitUseLocationWorkUnits
+            ) {
+                continue;
+            }
+            let on_request_stage = fsl_replay::StageLimits::default()
                 .with_named(setting.name(), 1)
-                .is_ok();
+                .is_ok()
+                && !VALUE_SETTINGS.contains(&setting);
             assert_eq!(
                 replay.exposes(setting),
-                on_request || setting == Setting::ReplayInputBytes,
+                on_request_stage
+                    || matches!(
+                        setting,
+                        Setting::ReplayInputBytes | Setting::EvaluationDeadlineMs
+                    ),
                 "{setting}"
             );
         }
@@ -881,14 +905,14 @@ mod tests {
         let mut limits = published;
         let mut caller = CommandLimits::analyze();
         caller
-            .set(SettingName::Stage(Setting::ExpansionMaxCandidates), 7)
+            .set(Setting::ExpansionMaxCandidates, 7)
             .expect("analyze takes the setting");
         caller.apply_to_analyze(&mut limits);
         assert_eq!(limits.subject.expansion.max_candidates, 7);
         assert_eq!(limits.engines.get(Setting::ExpansionMaxCandidates), Some(7));
         assert_eq!(limits.simulation, published.simulation);
         assert_eq!(limits.position_limit, published.position_limit);
-        assert_eq!(limits.subject.meter, published.subject.meter);
+        assert_eq!(limits.value, published.value);
     }
 
     #[trace("FR-255-AC-49")]
@@ -1035,7 +1059,7 @@ mod tests {
         ];
         for (mut limits, setting, text) in cases {
             let before = limits.bounds();
-            let refused = limits.set(SettingName::Stage(setting), 7).unwrap_err();
+            let refused = limits.set(setting, 7).unwrap_err();
             assert_eq!(refused.to_string(), text);
             assert!(!limits.set_bound(setting, 7));
             assert_eq!(limits.bounds(), before);
@@ -1049,7 +1073,7 @@ mod tests {
     fn monitor_activation_setting_depends_on_target_presence() {
         let mut limits = monitor();
         limits
-            .set(SettingName::Stage(Setting::MonitorMaxActivations), 8)
+            .set(Setting::MonitorMaxActivations, 8)
             .expect("monitor exposes activation capacity");
         assert_eq!(limits.monitor_max_activations(), Some(8));
         assert!(limits
@@ -1067,29 +1091,28 @@ mod tests {
             .any(|(setting, _)| *setting == Setting::MonitorMaxActivations));
     }
 
-    /// TC-721 step 11, for the settings exposed today: every operation takes each accounting counter, and a
-    /// counter changes only its own bound.
+    /// TC-721 step 11, for the value settings exposed today: every operation takes each value bound, and a
+    /// setting changes only its own bound.
     #[trace("TC-721")]
     #[test]
-    fn every_operation_takes_each_accounting_counter() {
+    fn every_operation_takes_each_value_bound() {
         for fresh in [CommandLimits::analyze(), monitor(), CommandLimits::replay()] {
-            for counter in AccountingSetting::ALL {
+            for setting in VALUE_SETTINGS {
                 let mut limits = fresh.clone();
-                limits.set(SettingName::Accounting(counter), 99).unwrap();
-                let mut accounting = AccountingLimits::default();
+                limits.set(setting, 99).unwrap();
+                let mut value = fsl_replay_base::limits::default_value_limits();
                 let mut stage = BTreeMap::new();
-                let mut scalar = accounting.0;
-                limits.apply_to_replay(&mut stage, &mut scalar);
-                accounting.set_bound(counter, 99);
-                assert_eq!(scalar, accounting.0, "{counter}");
+                limits.apply_to_replay(&mut stage, &mut value);
+                let mut expected = fsl_replay_base::limits::default_value_limits();
+                *value_limit_field(&mut expected, setting).expect("value setting") = 99;
+                assert_eq!(value, expected, "{setting}");
                 assert!(stage.is_empty());
             }
         }
     }
 
-    /// TC-721 step 11, for the settings exposed today: monitor sets its two preparation bounds independently,
-    /// the caller supplies the starting values, and a reached bound names
-    /// its setting.
+    /// TC-721 step 11: monitor preparation work and storage bounds are
+    /// independently caller-owned and name their setting when reached.
     #[trace("TC-721")]
     #[test]
     fn monitor_preparation_work_and_storage_are_independent() {
@@ -1161,8 +1184,8 @@ mod tests {
             ("model_check.max_states".to_owned(), 1),
             ("s1.tokens".to_owned(), 2),
         ]);
-        let mut accounting = AccountingLimits::default().0;
-        limits.apply_to_replay(&mut stage, &mut accounting);
+        let mut value = fsl_replay_base::limits::default_value_limits();
+        limits.apply_to_replay(&mut stage, &mut value);
         assert_eq!(
             stage,
             BTreeMap::from([

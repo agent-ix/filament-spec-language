@@ -12,8 +12,7 @@ use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
 use fsl_eval::value::ClauseEvaluation;
-
-const UNLIMITED: u64 = 1_000_000;
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 
 /// The identity of the document `name` (`config_version_document_ref`).
 fn identity(name: &str) -> ObservationIdentity {
@@ -43,15 +42,14 @@ fn evaluate(
     unit: &Unit,
     clause: &str,
     observations: &AdmittedObservations,
-    work_units: u64,
 ) -> ClauseEvaluation {
+    let fixture = FixtureContext::new();
+    let mut context = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
+    let name = QualifiedName::unqualified(clause, fixture.bounds(), fixture.storage())
+        .expect("fixture clause name");
     unit.compiled
         .package
-        .evaluate_clause(
-            &QualifiedName::unqualified(clause).unwrap(),
-            observations,
-            &mut Meter::new(default_accounting(work_units)),
-        )
+        .evaluate_clause(&name, observations, &mut context)
         .expect("the clause evaluates")
 }
 
@@ -59,7 +57,7 @@ fn read_paths(evaluation: &ClauseEvaluation) -> Vec<Option<RuntimeValuePath>> {
     evaluation
         .reads()
         .iter()
-        .map(|read| read.path.clone())
+        .map(|read| read.path.as_ref().map(FixtureCheckedCopy::fixture_copy))
         .collect()
 }
 
@@ -72,12 +70,7 @@ fn object(observations: &AdmittedObservations) -> ValuePathSubject {
 #[trace("TC-1040", "FR-107-AC-7", "FR-107-AC-8", "FR-107-AC-9")]
 #[test]
 fn an_object_receivers_reads_are_located_at_its_declared_identity() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = config_version_unit();
     let mut docs = documents();
     let h = docs.current_snapshot("H", 1, Some(2));
@@ -94,7 +87,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     let root = over(&docs, &h, "root");
     let (child, root) = (object(&child), object(&root));
 
-    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"), UNLIMITED);
+    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"));
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("H", &child, vec![])),
@@ -104,7 +97,7 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
-            Some(parent.clone()),
+            Some(parent.fixture_copy()),
             Some(parent),
             Some(path(
                 "H",
@@ -128,28 +121,19 @@ fn an_object_receivers_reads_are_located_at_its_declared_identity() {
 
     // Over `A`, `implies` skips its right operand.
     let absent = over(&docs, &a, "root");
-    let evaluation = evaluate(&unit, "ParentOrder", &absent, UNLIMITED);
+    let evaluation = evaluate(&unit, "ParentOrder", &absent);
     assert_path_list(
         &(read_paths(&evaluation)),
         &[Some(path("A", &object(&absent), vec![member("parent")]))],
         &mut comparison_owner,
     );
-
-    // A zero work budget denies a charge before any read.
-    let evaluation = evaluate(&unit, "ParentOrder", &over(&docs, &h, "child"), 0);
-    assert!(evaluation.reads().is_empty());
 }
 
 /// TC-1040 step 3: `VersionUnchanged` over changed-version.
 #[trace("TC-1040", "FR-107-AC-9")]
 #[test]
 fn a_read_under_pre_is_located_in_the_pre_observation() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let unit = config_version_unit();
     let mut docs = documents();
     let invocation = docs.invocation("changed", 2, 3);
@@ -160,7 +144,7 @@ fn a_read_under_pre_is_located_in_the_pre_observation() {
         config_version_invocation_selection("VersionUnchanged", invocation),
     );
     let child = object(&observations);
-    let evaluation = evaluate(&unit, "VersionUnchanged", &observations, UNLIMITED);
+    let evaluation = evaluate(&unit, "VersionUnchanged", &observations);
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
@@ -176,12 +160,7 @@ fn a_read_under_pre_is_located_in_the_pre_observation() {
 #[trace("TC-1040", "FR-107-AC-7", "FR-107-AC-10")]
 #[test]
 fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
-    let mut comparison_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
-        },
-    );
+    let mut comparison_owner = fixture_output_owner();
     let (base, _) = config_version_step3_unit_and_packages();
     let unit = unit_for(
         format!(
@@ -231,7 +210,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
                     key: "a".to_owned(),
                 }),
                 parameters: BTreeMap::from([(
-                    filament_exact::Identifier::new("target").unwrap(),
+                    fsl_replay_base::test_support::fixture_identifier("target"),
                     fsl_semantics::model::observation::SnapshotValue::reference(SelectedObject {
                         population: fsl_semantics::model::key::PopulationKey::decode(
                             config_version_population_identity(),
@@ -248,7 +227,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     };
     let own = path("W", &a, vec![member("versionNumber")]);
 
-    let evaluation = evaluate(&unit, "ProbeOrdered", &by_invocation, UNLIMITED);
+    let evaluation = evaluate(&unit, "ProbeOrdered", &by_invocation);
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("W", &a, vec![])),
@@ -257,7 +236,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
     assert_path_list(
         &(read_paths(&evaluation)),
         &[
-            Some(own.clone()),
+            Some(own.fixture_copy()),
             Some(path(
                 "W",
                 &ValuePathSubject::Invocation {
@@ -275,7 +254,7 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
         &mut comparison_owner,
     );
 
-    let evaluation = evaluate(&unit, "ProbeOrdered", &by_pre_call, UNLIMITED);
+    let evaluation = evaluate(&unit, "ProbeOrdered", &by_pre_call);
     assert_path_option(
         evaluation.receiver_path(),
         Some(&path("W", &a, vec![])),
@@ -287,8 +266,6 @@ fn a_parameter_read_is_rooted_at_the_invocation_and_absent_without_one() {
         &mut comparison_owner,
     );
 }
-
-
 
 fn run_sum_clause(domain: &str) -> ClauseRunReport {
     let (mut unit, packages) = super::config_version_unit_and_packages();
@@ -350,25 +327,21 @@ fn sum_domain_clause_refuses_unproved_prefix_and_accepts_in_domain_prefix() {
 fn count_out_of_domain_names_its_cause() {
     let compile = |one: &str| {
         let (unit, packages) = at_most_one(one);
-        compose(
+        compile_result(compose(
             source(),
             super::frame_replay::IDENTITY,
             unit.as_bytes(),
             &packages,
             &DependencyInput::default(),
             SpineLimits::default(),
-        )
+        ))
     };
     let refusal = compile("Int[0, 1]").expect_err("the count can reach 2, outside Int[0, 1]");
     assert_eq!(refusal.code().as_str(), "undefined_expression");
     assert_eq!(refusal.cause(), Some("unproved-range"));
     assert_eq!(refusal.code().category().exit_code(), 20);
-    assert!(
-        compile("Int[0, 2]").is_ok(),
-        "a domain holding [0, 2] proves the count"
-    );
+    compile("Int[0, 2]").expect("a domain holding [0, 2] proves the count");
 }
-
 
 fn assert_path_option(
     actual: Option<&RuntimeValuePath>,
@@ -377,12 +350,7 @@ fn assert_path_option(
 ) {
     match (actual, expected) {
         (None, None) => {}
-        (Some(actual), Some(expected)) => assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                actual, expected, owner
-            )
-            .expect("the fixture path comparison is funded")
-        ),
+        (Some(actual), Some(expected)) => assert!(fixture_path_equal(actual, expected, owner)),
         (actual, expected) => panic!("path presence differs: {actual:?}, {expected:?}"),
     }
 }

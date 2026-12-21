@@ -39,7 +39,7 @@ use crate::model::domain_package::{
 use crate::model::index::ModelIndex;
 use crate::model::normalize::{EffectiveParameterType, ModelRefusal, ModelRefusalCause};
 use filament_checked::key::DeclarationKey;
-use filament_exact::Presence;
+use filament_exact::{Bounds, Presence, Stop, StorageBudget};
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
 
@@ -77,6 +77,8 @@ pub enum ConformanceCheckOutcome {
     Refused(ModelRefusal),
     /// An owning meter charge or a per-walk ancestor edge was denied.
     Incomplete(NormalizationIncomplete),
+    /// The caller's bounds or storage stopped the check; no axis verdict.
+    Stopped(Stop),
 }
 
 /// The outcome of resolving which inherited member a redefining member's
@@ -183,30 +185,44 @@ pub fn check_field_redefinition(
     redefining_key: &DeclarationKey,
     redefined_key: &DeclarationKey,
     meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
+    field_redefinition(index, redefining_key, redefined_key, meter, bounds, storage).unwrap_or_else(ConformanceCheckOutcome::Stopped)
+}
+
+/// [`check_field_redefinition`], with the caller's kernel stop as `Err`.
+fn field_redefinition(
+    index: &ModelIndex,
+    redefining_key: &DeclarationKey,
+    redefined_key: &DeclarationKey,
+    meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ConformanceCheckOutcome, Stop> {
     let Some(redefining) = index.field(redefining_key) else {
-        return ConformanceCheckOutcome::Refused(missing_member(
+        return Ok(ConformanceCheckOutcome::Refused(missing_member(
             ModelRefusalCause::UnknownRedefining {
                 member: redefining_key.clone(),
             },
             &redefining_key.node,
             "redefining field",
-        ));
+        )));
     };
     let Some(redefined) = index.field(redefined_key) else {
-        return ConformanceCheckOutcome::Refused(missing_member(
+        return Ok(ConformanceCheckOutcome::Refused(missing_member(
             ModelRefusalCause::UnknownRedefined {
                 member: redefined_key.clone(),
             },
             &redefined_key.node,
             "redefined field",
-        ));
+        )));
     };
 
     let mut failures = Vec::new();
 
     if let Err(incomplete) = charge_type_axis(index, &redefining.value_type, meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     match index.value_conformance_walk(
         &redefining.value_type,
@@ -222,19 +238,23 @@ pub fn check_field_redefinition(
                 "{} does not conform to {}",
                 index.spelling(
                     &redefining.value_type,
-                    &super::spelling::MemberSlot::Field(redefining_key.clone())
-                ),
+                    &super::spelling::MemberSlot::Field(redefining_key.clone()),
+                    bounds,
+                    storage,
+                )?,
                 index.spelling(
                     &redefined.value_type,
-                    &super::spelling::MemberSlot::Field(redefined_key.clone())
-                )
+                    &super::spelling::MemberSlot::Field(redefined_key.clone()),
+                    bounds,
+                    storage,
+                )?
             ),
         }),
-        Err(incomplete) => return ConformanceCheckOutcome::Incomplete(incomplete),
+        Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
     }
 
     if let Err(incomplete) = charge_axis(meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     if !multiplicity_conforms(&redefining.multiplicity, &redefined.multiplicity) {
         failures.push(AxisFailure {
@@ -251,11 +271,11 @@ pub fn check_field_redefinition(
         });
     }
 
-    if failures.is_empty() {
+    Ok(if failures.is_empty() {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
     } else {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures))
-    }
+    })
 }
 
 /// Checks a subsetting pair's `subsetting-type` and `multiplicity` axes
@@ -268,30 +288,44 @@ pub fn check_subsetting(
     subsetting_key: &DeclarationKey,
     subsetted_key: &DeclarationKey,
     meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
+    subsetting(index, subsetting_key, subsetted_key, meter, bounds, storage).unwrap_or_else(ConformanceCheckOutcome::Stopped)
+}
+
+/// [`check_subsetting`], with the caller's kernel stop as `Err`.
+fn subsetting(
+    index: &ModelIndex,
+    subsetting_key: &DeclarationKey,
+    subsetted_key: &DeclarationKey,
+    meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ConformanceCheckOutcome, Stop> {
     let Some(subsetting) = index.field(subsetting_key) else {
-        return ConformanceCheckOutcome::Refused(missing_member(
+        return Ok(ConformanceCheckOutcome::Refused(missing_member(
             ModelRefusalCause::UnknownSubsetting {
                 member: subsetting_key.clone(),
             },
             &subsetting_key.node,
             "subsetting field",
-        ));
+        )));
     };
     let Some(subsetted) = index.field(subsetted_key) else {
-        return ConformanceCheckOutcome::Refused(missing_member(
+        return Ok(ConformanceCheckOutcome::Refused(missing_member(
             ModelRefusalCause::UnknownSubsetted {
                 member: subsetted_key.clone(),
             },
             &subsetted_key.node,
             "subsetted field",
-        ));
+        )));
     };
 
     let mut failures = Vec::new();
 
     if let Err(incomplete) = charge_type_axis(index, &subsetting.value_type, meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     match index.value_conformance_walk(
         &subsetting.value_type,
@@ -310,19 +344,23 @@ pub fn check_subsetting(
                 "{} does not conform to {}",
                 index.spelling(
                     &subsetting.value_type,
-                    &super::spelling::MemberSlot::Field(subsetting_key.clone())
-                ),
+                    &super::spelling::MemberSlot::Field(subsetting_key.clone()),
+                    bounds,
+                    storage,
+                )?,
                 index.spelling(
                     &subsetted.value_type,
-                    &super::spelling::MemberSlot::Field(subsetted_key.clone())
-                )
+                    &super::spelling::MemberSlot::Field(subsetted_key.clone()),
+                    bounds,
+                    storage,
+                )?
             ),
         }),
-        Err(incomplete) => return ConformanceCheckOutcome::Incomplete(incomplete),
+        Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
     }
 
     if let Err(incomplete) = charge_axis(meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     if !multiplicity_conforms(&subsetting.multiplicity, &subsetted.multiplicity) {
         failures.push(AxisFailure {
@@ -339,11 +377,11 @@ pub fn check_subsetting(
         });
     }
 
-    if failures.is_empty() {
+    Ok(if failures.is_empty() {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
     } else {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures))
-    }
+    })
 }
 
 /// Checks an operation redefinition's arity, parameter, result and effect
@@ -360,31 +398,45 @@ pub fn check_operation_redefinition(
     redefining_key: &DeclarationKey,
     redefined_key: &DeclarationKey,
     meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> ConformanceCheckOutcome {
+    operation_redefinition(index, redefining_key, redefined_key, meter, bounds, storage).unwrap_or_else(ConformanceCheckOutcome::Stopped)
+}
+
+/// [`check_operation_redefinition`], with the caller's kernel stop as `Err`.
+fn operation_redefinition(
+    index: &ModelIndex,
+    redefining_key: &DeclarationKey,
+    redefined_key: &DeclarationKey,
+    meter: &mut NormalizationMeter,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ConformanceCheckOutcome, Stop> {
     let Some(redefining) = index.operation(redefining_key) else {
-        return ConformanceCheckOutcome::Refused(missing_member(
+        return Ok(ConformanceCheckOutcome::Refused(missing_member(
             ModelRefusalCause::UnknownRedefining {
                 member: redefining_key.clone(),
             },
             &redefining_key.node,
             "redefining operation",
-        ));
+        )));
     };
     let Some(redefined) = index.operation(redefined_key) else {
-        return ConformanceCheckOutcome::Refused(missing_member(
+        return Ok(ConformanceCheckOutcome::Refused(missing_member(
             ModelRefusalCause::UnknownRedefined {
                 member: redefined_key.clone(),
             },
             &redefined_key.node,
             "redefined operation",
-        ));
+        )));
     };
 
     let mut failures = Vec::new();
 
     // Arity.
     if let Err(incomplete) = charge_axis(meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     let arity_matches = redefining.parameters.len() == redefined.parameters.len();
     if !arity_matches {
@@ -410,7 +462,7 @@ pub fn check_operation_redefinition(
             let (declared_optional, declared_inner) = parameter_type(index, dp);
             let (redefining_optional, redefining_inner) = parameter_type(index, rp);
             if let Err(incomplete) = charge_type_axis(index, declared_inner, meter) {
-                return ConformanceCheckOutcome::Incomplete(incomplete);
+                return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
             }
             // `Option<X>` and `X` never conform, in either direction.
             let conforms = if declared_optional == redefining_optional {
@@ -452,14 +504,18 @@ pub fn check_operation_redefinition(
                                 operation: redefined_key.clone(),
                                 position: i,
                             },
-                        );
+                            bounds,
+                            storage,
+                        )?;
                         let actual = index.spelling(
                             redefining_inner,
                             &super::spelling::MemberSlot::Parameter {
                                 operation: redefining_key.clone(),
                                 position: i,
                             },
-                        );
+                            bounds,
+                            storage,
+                        )?;
                         format!(
                             "parameter {display_index}: expected {} to conform to {}",
                             effective(declared_optional, expected),
@@ -467,11 +523,11 @@ pub fn check_operation_redefinition(
                         )
                     },
                 }),
-                Err(incomplete) => return ConformanceCheckOutcome::Incomplete(incomplete),
+                Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
             }
 
             if let Err(incomplete) = charge_axis(meter) {
-                return ConformanceCheckOutcome::Incomplete(incomplete);
+                return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
             }
             if !multiplicity_conforms(&dp.multiplicity, &rp.multiplicity) {
                 failures.push(AxisFailure {
@@ -498,7 +554,7 @@ pub fn check_operation_redefinition(
     if let Err(incomplete) =
         meter.charge(Charge::new(NormalizationChargePoint::ConformanceAxis).work(result_work))
     {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     match (&redefining.result, &redefined.result) {
         (Some(rr), Some(dr)) => {
@@ -516,15 +572,19 @@ pub fn check_operation_redefinition(
                         "{} does not conform to {}",
                         index.spelling(
                             &rr.value_type,
-                            &super::spelling::MemberSlot::Result(redefining_key.clone())
-                        ),
+                            &super::spelling::MemberSlot::Result(redefining_key.clone()),
+                            bounds,
+                            storage,
+                        )?,
                         index.spelling(
                             &dr.value_type,
-                            &super::spelling::MemberSlot::Result(redefined_key.clone())
-                        )
+                            &super::spelling::MemberSlot::Result(redefined_key.clone()),
+                            bounds,
+                            storage,
+                        )?
                     ),
                 }),
-                Err(incomplete) => return ConformanceCheckOutcome::Incomplete(incomplete),
+                Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
             }
         }
         (None, None) => {}
@@ -538,7 +598,7 @@ pub fn check_operation_redefinition(
 
     // Result multiplicity.
     if let Err(incomplete) = charge_axis(meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     if let (Some(rr), Some(dr)) = (&redefining.result, &redefined.result) {
         if !multiplicity_conforms(&rr.multiplicity, &dr.multiplicity) {
@@ -593,7 +653,7 @@ pub fn check_operation_redefinition(
     if let Err(incomplete) = meter
         .charge(Charge::new(NormalizationChargePoint::ConformanceAxis).work(effect_work.max(1)))
     {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     // An every-object write must be granted to every object by the redefined
     // effect; a receiver-scoped write is also covered by a receiver-scoped
@@ -641,7 +701,7 @@ pub fn check_operation_redefinition(
                         covered = true;
                     }
                     Ok(false) => {}
-                    Err(incomplete) => return ConformanceCheckOutcome::Incomplete(incomplete),
+                    Err(incomplete) => return Ok(ConformanceCheckOutcome::Incomplete(incomplete)),
                 }
             }
             if !covered {
@@ -659,17 +719,17 @@ pub fn check_operation_redefinition(
 
     // Precondition/postcondition: checked by construction, never refuses.
     if let Err(incomplete) = charge_axis(meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
     if let Err(incomplete) = charge_axis(meter) {
-        return ConformanceCheckOutcome::Incomplete(incomplete);
+        return Ok(ConformanceCheckOutcome::Incomplete(incomplete));
     }
 
-    if failures.is_empty() {
+    Ok(if failures.is_empty() {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Compatible)
     } else {
         ConformanceCheckOutcome::Completed(ConformanceOutcome::Refused(failures))
-    }
+    })
 }
 
 /// Resolves whether `redefining`'s own inline `redefines` property

@@ -7,7 +7,7 @@
 mod completion_boundaries;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_analyze::analyze::{
     analyze, Aggregate, AnalyzeLimits, AnalyzeOutcome, AnalyzeRequest, ClaimItem, DeadlineSupply,
@@ -22,6 +22,7 @@ use fsl_replay::{
     Certification, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ProofBasis,
     ProofRefusalCause, TerminalRecord, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_rational};
 use fsl_route::{
     request::ExtentClassification, routing::RouteDisposition, Candidate, EvidenceKind,
 };
@@ -113,21 +114,10 @@ fn one_state() -> ExactProbLimits {
     }
 }
 
-fn route_comparison_owner() -> fsl_foundation::budget::OutputAdmission {
-    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    crate::analyze_cli_support::output_admission_for_limits(&limits)
-}
-
-fn admit_comparison_work(owner: &mut fsl_foundation::budget::OutputAdmission, units: usize) {
-    owner
-        .admit_work(u64::try_from(units).unwrap_or(u64::MAX))
-        .expect("the fixture comparison owner admits the compared fields");
-}
-
 fn assert_same_record(
     actual: &TerminalRecord,
     expected: &TerminalRecord,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &filament_exact::Bounds,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(actual.backend(), expected.backend());
@@ -181,15 +171,6 @@ fn assert_same_record(
     let expected_certificate = expected.exact_certificate();
     assert_eq!(actual_certificate.is_some(), expected_certificate.is_some());
     if let (Some(actual), Some(expected)) = (actual_certificate, expected_certificate) {
-        let work = actual
-            .values
-            .iter()
-            .chain(&expected.values)
-            .fold(0usize, |work, value| {
-                work.saturating_add(1)
-                    .saturating_add(value.state.as_bytes().len())
-            });
-        admit_comparison_work(owner, work);
         assert_eq!(actual, expected);
     }
     for (actual, expected) in [
@@ -205,7 +186,6 @@ fn assert_same_record(
         assert_eq!(actual.is_some(), expected.is_some());
         if let (Some(actual), Some(expected)) = (actual, expected) {
             assert_eq!(actual.len(), expected.len());
-            admit_comparison_work(owner, actual.len());
             assert_eq!(actual, expected);
         }
     }
@@ -214,7 +194,7 @@ fn assert_same_record(
     let expected_warnings: Vec<_> = expected.warnings().collect();
     assert_eq!(actual_warnings.len(), expected_warnings.len());
     for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
-        assert!(actual.equal_using(expected, owner).unwrap());
+        assert!(actual.equal_using(expected, bounds).unwrap());
     }
 
     match (actual.value(), expected.value()) {
@@ -229,18 +209,6 @@ fn assert_same_record(
             },
         ) => {
             assert_eq!(actual_certification, expected_certification);
-            let entries = match (actual, expected) {
-                (
-                    ProofBasis::ExactValue {
-                        entries: actual, ..
-                    },
-                    ProofBasis::ExactValue {
-                        entries: expected, ..
-                    },
-                ) => actual.len().saturating_add(expected.len()),
-                _ => 1,
-            };
-            admit_comparison_work(owner, entries);
             assert_eq!(actual, expected);
         }
         (
@@ -283,11 +251,11 @@ fn assert_same_record(
 fn assert_same_records(
     actual: &[TerminalRecord],
     expected: &[TerminalRecord],
-    owner: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &filament_exact::Bounds,
 ) {
     assert_eq!(actual.len(), expected.len());
     for (actual, expected) in actual.iter().zip(expected) {
-        assert_same_record(actual, expected, owner);
+        assert_same_record(actual, expected, bounds);
     }
 }
 
@@ -298,10 +266,14 @@ fn assert_same_records(
 #[test]
 fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
     let world = World::new(&prob_world::link(CLAIMS));
+    let analyzed = direct(
+        &world,
+        vec![item(&world, 7, ExactProbLimits::default())],
+        &Cancel::new(),
+    );
     let routed = item(&world, 7, ExactProbLimits::default());
-    let analyzed = direct(&world, vec![routed.clone()], &Cancel::new());
     let records = served(&world, &[routed], &Cancel::new());
-    assert_same_records(&analyzed.records, &records, &mut route_comparison_owner());
+    assert_same_records(&analyzed.records, &records, fixture_bounds());
     assert_eq!(records.len(), 1);
     assert_eq!(records[0].request_index(), RequestIndex::new(7));
     assert_eq!(records[0].backend().map(BackendId::as_str), Some("en-5"));
@@ -315,7 +287,7 @@ fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
     assert_eq!(*certification, Certification::Certified);
     assert_eq!(
         value.value(),
-        &Rational::new(Integer::from(24_i64), Integer::from(25_i64)).unwrap()
+        &fixture_rational(24, 25)
     );
     assert_eq!(analyzed.aggregate, Ok(Aggregate::Attainable));
 }
@@ -326,10 +298,10 @@ fn exact_claim_is_certified_and_equal_through_analyze_and_provider() {
 #[test]
 fn exact_state_budget_settles_incomplete_through_both_entries() {
     let world = World::new(&prob_world::link(CLAIMS));
+    let analyzed = direct(&world, vec![item(&world, 3, one_state())], &Cancel::new());
     let routed = item(&world, 3, one_state());
-    let analyzed = direct(&world, vec![routed.clone()], &Cancel::new());
     let records = served(&world, &[routed], &Cancel::new());
-    assert_same_records(&analyzed.records, &records, &mut route_comparison_owner());
+    assert_same_records(&analyzed.records, &records, fixture_bounds());
     assert_eq!(records.len(), 1);
     assert!(matches!(
         records[0].value(),
@@ -347,12 +319,13 @@ fn reversed_exact_items_keep_their_records_and_indices() {
     let world = World::new(&prob_world::link(CLAIMS));
     let first = item(&world, 9, ExactProbLimits::default());
     let second = item(&world, 2, one_state());
-    let forward = served(&world, &[first.clone(), second.clone()], &Cancel::new());
+    let forward = served(&world, &[first, second], &Cancel::new());
+    let second = item(&world, 2, one_state());
+    let first = item(&world, 9, ExactProbLimits::default());
     let reverse = served(&world, &[second, first], &Cancel::new());
     assert_eq!(forward.len(), 2);
-    let mut comparison_owner = route_comparison_owner();
     for (actual, expected) in reverse.iter().zip(forward.iter().rev()) {
-        assert_same_record(actual, expected, &mut comparison_owner);
+        assert_same_record(actual, expected, fixture_bounds());
     }
     assert_eq!(reverse[0].request_index(), RequestIndex::new(2));
     assert_eq!(reverse[1].request_index(), RequestIndex::new(9));
@@ -368,7 +341,7 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
     wrong.item.backend = Some(BackendId::new("en-4"));
     wrong.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
     wrong.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
-    let required = direct(&world, vec![wrong.clone()], &Cancel::new());
+    let required = direct(&world, vec![wrong], &Cancel::new());
     assert_eq!(required.records.len(), 1);
     assert!(matches!(
         required.records[0].value(),
@@ -390,14 +363,23 @@ fn exact_member_on_a_sampling_backend_is_unsupported_and_affects_required_aggreg
             request_index: RequestIndex::new(4)
         })
     );
-    wrong.item.options.required = false;
-    let optional = direct(&world, vec![wrong.clone()], &Cancel::new());
+    let mut optional_item = item(&world, 4, ExactProbLimits::default());
+    optional_item.item.backend = Some(BackendId::new("en-4"));
+    optional_item.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
+    optional_item.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
+    optional_item.item.options.required = false;
+    let optional = direct(&world, vec![optional_item], &Cancel::new());
     assert_eq!(optional.aggregate, Ok(Aggregate::Attainable));
-    let served_records = served(&world, &[wrong], &Cancel::new());
+    let mut served_item = item(&world, 4, ExactProbLimits::default());
+    served_item.item.backend = Some(BackendId::new("en-4"));
+    served_item.item.candidates = vec![Candidate::new(BackendId::new("en-4"))];
+    served_item.disposition = RouteDisposition::Supported(Candidate::new(BackendId::new("en-4")));
+    served_item.item.options.required = false;
+    let served_records = served(&world, &[served_item], &Cancel::new());
     assert_same_records(
         &optional.records,
         &served_records,
-        &mut route_comparison_owner(),
+        fixture_bounds(),
     );
 }
 
@@ -433,7 +415,6 @@ fn mixed_clause_and_exact_members_keep_input_order() {
         absent_clause,
         item(&world, 1, one_state()),
     ];
-    let analyzed = direct(&world, items.clone(), &Cancel::new());
     let records = provider::run(
         &world.package,
         &world.binding(),
@@ -445,7 +426,8 @@ fn mixed_clause_and_exact_members_keep_input_order() {
         Default::default(),
     )
     .records;
-    assert_same_records(&records, &analyzed.records, &mut route_comparison_owner());
+    let analyzed = direct(&world, items, &Cancel::new());
+    assert_same_records(&records, &analyzed.records, fixture_bounds());
     assert_eq!(
         records
             .iter()
@@ -516,11 +498,15 @@ fn cancellation_preserves_the_cause_for_exact_members() {
         &cancel,
     );
     assert_eq!(records.len(), 1);
-    assert!(matches!(
-        records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
-        })
-    ));
+    assert!(
+        matches!(
+            records[0].value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            })
+        ),
+        "cancelled exact item terminal: {:#?}",
+        records[0].value()
+    );
     assert_eq!(records[0].backend().map(BackendId::as_str), Some("en-5"));
 }

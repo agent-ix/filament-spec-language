@@ -2,21 +2,35 @@
 //! Reader-side plan-candidate rule applied to admitted package bytes.
 
 use alloc::vec;
+use filament_exact::Stop;
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
 
 /// The source-plan binder is a plan record, never its object grammar.
 /// Generic graph admission supplies identity and reference validity; this
 /// FSL declaration rule checks the parameter's admitted type family.
 #[ix_trace_rs::string_edge]
-pub fn plan_candidate_refusal(
+///
+/// # Errors
+/// The caller's stop, when its bounds, cancellation or storage owner stopped
+/// the refusal's construction; a stop is no refusal of the package.
+pub fn plan_candidate_refusal_bounded(
     package: &CheckedPackageV2,
-) -> Option<filament_contract_model::CheckedPackageRefusal> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<filament_contract_model::CheckedPackageRefusal>, filament_exact::Stop> {
     use filament_contract_model::{
-        CheckedNodeKind as Kind, CheckedPackageRefusalCause as Cause,
-        CheckedPackageRefusalCode as Code, CheckedPackageRefusalLocation, ClaimForm,
-        CompositeTypeForm, HybridForm, ModelForm, ValueForm,
+        CheckedNodeKind as Kind, CheckedPackageRefusal, CheckedPackageRefusalCause as Cause,
+        CheckedPackageRefusalCode as Code, CheckedPackageRefusalData,
+        CheckedPackageRefusalLocation, ClaimForm, CompositeTypeForm, HybridForm, ModelForm,
+        ValueForm,
     };
+    bounds.poll()?;
     let nodes = &package.resolved_graph().nodes;
+    let _lease = storage.reserve(
+        u64::try_from(nodes.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul((2 * std::mem::size_of::<usize>()) as u64),
+    )?;
     // Borrow the retained ids rather than cloning structural-key trees.
     let parameters: std::collections::BTreeMap<_, _> = nodes
         .iter()
@@ -24,6 +38,7 @@ pub fn plan_candidate_refusal(
         .map(|node| (&node.node_id, &node.semantic_type))
         .collect();
     for (position, node) in nodes.iter().enumerate() {
+        bounds.poll()?;
         if package.node_kind(&node.node_id) != Some(Kind::Claim(ClaimForm::SynthesisRequest)) {
             continue;
         }
@@ -58,7 +73,7 @@ pub fn plan_candidate_refusal(
         }) {
             continue;
         }
-        return Some(filament_contract_model::CheckedPackageRefusal {
+        let data = CheckedPackageRefusalData {
             code: Code::InvalidPackage,
             cause: Some(Cause::InvalidValue),
             loci: vec![CheckedPackageRefusalLocation {
@@ -73,18 +88,27 @@ pub fn plan_candidate_refusal(
             type_argument_detail: None,
             selected_function_name: None,
             clause_occurrence: None,
-        });
+        };
+        return CheckedPackageRefusal::from_data(data, bounds, storage)
+            .map(Some);
     }
-    None
+    Ok(None)
 }
 
 /// Locate only a strict parameter-type refusal at the uniquely joined plan
 /// candidate binding. The original refusal code, cause and node are retained.
+///
+/// # Errors
+/// The caller's stop, when its bounds, cancellation or storage owner stopped
+/// the location; a stop is no refusal of the package.
 #[ix_trace_rs::string_edge]
-pub fn locate_plan_candidate_refusal(
+pub fn locate_plan_candidate_refusal_bounded(
     bytes: &[u8],
-    refusal: &mut filament_contract_model::CheckedPackageRefusal,
-) {
+    refusal: filament_contract_model::CheckedPackageRefusal,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<filament_contract_model::CheckedPackageRefusal, Stop> {
+    use crate::wire_id::WireGraphError;
     use filament_contract_model::{
         CheckedPackageRefusalCause as Cause, CheckedPackageRefusalCode as Code,
     };
@@ -93,13 +117,13 @@ pub fn locate_plan_candidate_refusal(
         Code::InvalidSemanticGraph | Code::InvalidPackage
     ) || !matches!(refusal.cause, None | Some(Cause::InvalidValue))
     {
-        return;
+        return Ok(refusal);
     }
     let Some(primary) = refusal.loci.first() else {
-        return;
+        return Ok(refusal);
     };
     let Some(path) = primary.path.as_ref() else {
-        return;
+        return Ok(refusal);
     };
     let Some(position) = path
         .as_str()
@@ -107,25 +131,44 @@ pub fn locate_plan_candidate_refusal(
         .and_then(|path| path.strip_suffix("/semantic_type"))
         .and_then(|position| position.parse::<usize>().ok())
     else {
-        return;
+        return Ok(refusal);
     };
+    let parse_bytes = u64::try_from(bytes.len())
+        .unwrap_or(u64::MAX)
+        .checked_mul(4)
+        .ok_or_else(|| filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Exact(u64::MAX),
+        }))?;
+    let _parse_lease = storage.reserve(parse_bytes)?;
     let Ok(mut wire) = serde_json::from_slice::<serde_json::Value>(bytes) else {
-        return;
+        return Ok(refusal);
     };
-    let Ok(graph) = crate::wire_id::WireGraph::of_package_value(&wire) else {
-        return;
+    let graph = match crate::wire_id::WireGraph::of_package_value(
+        &wire,
+        bounds,
+        storage,
+    ) {
+        Ok(graph) => graph,
+        Err(error) => return stop_or(error, refusal),
     };
-    let Some(locus) = refusal.locus.as_ref().and_then(|id| graph.key(id).ok()) else {
-        return;
+    let Some(locus) = refusal.locus.as_ref() else {
+        return Ok(refusal);
+    };
+    let locus = match graph.key(locus, bounds, storage) {
+        Ok(locus) => locus,
+        Err(error) => return stop_or(WireGraphError::from(error), refusal),
     };
     if graph.keys().get(position) != Some(&locus) {
-        return;
+        return Ok(refusal);
     }
-    if crate::wire_id::resolve_operand_slots(&mut wire).is_err() {
-        return;
+    if let Err(error) = crate::wire_id::resolve_operand_slots_bounded(&mut wire, bounds, storage) {
+        return match error {
+            crate::wire_id::BoundedWireGraphError::Stop(stop) => Err(stop),
+            crate::wire_id::BoundedWireGraphError::Graph(error) => stop_or(error, refusal),
+        };
     }
     let Some(nodes) = wire["semantic_graph"]["nodes"].as_array() else {
-        return;
+        return Ok(refusal);
     };
     let Some(parameter) = nodes.get(position).filter(|node| {
         reader_wire_kind(node)
@@ -133,7 +176,7 @@ pub fn locate_plan_candidate_refusal(
                 filament_contract_model::ValueForm::Parameter,
             ))
     }) else {
-        return;
+        return Ok(refusal);
     };
     let mut joined = None;
     for (claim_at, claim) in nodes.iter().enumerate().filter(|(_, node)| {
@@ -179,14 +222,38 @@ pub fn locate_plan_candidate_refusal(
                 && member["value"]["target"] == parameter["node_id"]
             {
                 if joined.is_some() {
-                    return;
+                    return Ok(refusal);
                 }
                 joined = Some((claim_at, at));
             }
         }
     }
-    if let Some((claim_at, at)) = joined {
-        refusal.loci[0].path = Some(candidate_binding_path(claim_at, at));
+    let Some((claim_at, at)) = joined else {
+        return Ok(refusal);
+    };
+    let mut loci = refusal.loci.clone();
+    loci[0].path = Some(candidate_binding_path(claim_at, at));
+    refusal.with_loci(loci, bounds, storage)
+}
+
+/// The caller's stop a wire-graph failure carries, which is the location's
+/// outcome; any other failure only leaves the refusal unlocated.
+fn stop_or(
+    error: crate::wire_id::WireGraphError,
+    refusal: filament_contract_model::CheckedPackageRefusal,
+) -> Result<filament_contract_model::CheckedPackageRefusal, Stop> {
+    use crate::wire_id::{
+        StructuralKeyMaterializationError as Materialization, WireGraphError as Graph,
+        WireGraphPreparationError as Preparation, WireIdError as Id,
+    };
+    match error {
+        Graph::Materialization(
+            Materialization::Stopped { stop, .. } | Materialization::Wire(Id::Stopped(stop)),
+        )
+        | Graph::Id(Id::Stopped(stop))
+        | Graph::Preparation(Preparation::Stopped(stop)) => Err(stop),
+        Graph::Cancelled(cause) => Err(Stop::Cancelled { cause }),
+        _ => Ok(refusal),
     }
 }
 

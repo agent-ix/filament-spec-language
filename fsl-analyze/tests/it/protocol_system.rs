@@ -11,7 +11,6 @@ use std::collections::{BTreeSet, VecDeque};
 use std::num::NonZeroUsize;
 
 use filament_canonical::{Encode, Error, Sink, Writer};
-use filament_exact::Cancel;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -39,6 +38,7 @@ use fsl_replay::{
     ModelTraceReplayResult, ModelTraceSubject, ProofBasis, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal, ResultLabel, TemporalCounterexample, TerminalValue, UndefinedLocus,
 };
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use fsl_route::deadlock::ProtocolTemporalItem;
 use fsl_route::request::ItemKind;
 use fsl_semantics::model::observation::DocumentRef;
@@ -220,7 +220,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -304,6 +304,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(protocol),
+                    &crate::route::TestRoot::new().exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -311,12 +312,13 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the protocol item names its package"),
-                cancel: &Cancel::new(),
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 replay: Ok(self.replay_data(protocol)),
             },
             output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -341,6 +343,7 @@ fn assert_source_provision_refusal(
     );
     let mut certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Fill"),
+        &crate::route::TestRoot::new().exec(),
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
@@ -351,6 +354,7 @@ fn assert_source_provision_refusal(
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the protocol item names its package");
     certificate.package_provision = Err(refusal);
     match certificate.package_provision.as_ref() {
@@ -392,9 +396,9 @@ fn assert_source_provision_refusal(
                     "proof-replay-not-demanded",
                 ),
             )),
-            cancel: &Cancel::new(),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the missing-provision refusal settles");
     assert!(matches!(record.value(), TerminalValue::Failed));
@@ -475,6 +479,7 @@ fn non_clause_provision_errors_preserve_main_baseline() {
     let make_request = || {
         fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -482,6 +487,7 @@ fn non_clause_provision_errors_preserve_main_baseline() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package")
     };
     let settle = |outcome, request: &fsl_replay::ProtocolCertificateRequest<'_>| {
@@ -502,9 +508,9 @@ fn non_clause_provision_errors_preserve_main_baseline() {
                         "proof-replay-not-demanded",
                     ),
                 )),
-                cancel: &Cancel::new(),
             },
             &mut output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         let label = record.label();
@@ -573,7 +579,9 @@ pub(crate) fn violated(
     outcome: &ModelCheckOutcome<ProtocolTransition>,
 ) -> TemporalCounterexample<ProtocolTransition> {
     match outcome {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => {
+            counterexample.as_ref().fixture_copy()
+        }
         other => panic!("expected a violation, got {other:?}"),
     }
 }
@@ -669,8 +677,14 @@ fn fill_blocked() -> Vec<BlockedThread> {
 
 /// FR-101's exploration of `system`: its state and transition counts.
 fn explored(system: &ProtocolSystem<'_, Sc>) -> (usize, usize) {
-    let exploration = explore_protocol(system, 1 << 20, ExplorationLimits::default(), || false)
-        .expect("explores");
+    let exploration = explore_protocol(
+        system,
+        1 << 20,
+        ExplorationLimits::default(),
+        || false,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("explores");
     let Outcome::Exhaustive(stats) = exploration.outcome else {
         panic!("{:?}", exploration.outcome);
     };
@@ -737,7 +751,9 @@ fn an_attempt_identity_serializes_its_step_thread_node_operation_and_arguments()
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
     let reached = reachable(&system);
-    let expansion = system.successors(&reached[1].state).expect("s1 expands");
+    let expansion = system
+        .successors(&reached[1].state, &mut crate::route::TestRoot::new().exec())
+        .expect("s1 expands");
     let identities: Vec<Vec<u8>> = expansion
         .successors
         .iter()
@@ -765,7 +781,9 @@ fn an_attempt_identity_serializes_its_step_thread_node_operation_and_arguments()
 /// The `control` entries of `state`'s key, asserting they are sorted by
 /// their keys' JCS bytes.
 fn control(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Vec<Json> {
-    let (bytes, _) = system.state_key(state).expect("a key");
+    let (bytes, _) = system
+        .state_key(state, &crate::route::TestRoot::new().exec())
+        .expect("a key");
     let entries = json_of(&bytes)["control"]["entries"]
         .as_array()
         .expect("entries")
@@ -857,10 +875,16 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
-    let initial = system.try_initial().expect("initial states settle");
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     assert_eq!(initial.len(), 1);
-    let (bytes, _) = system.state_key(&initial[0]).expect("a key");
-    let (again, _) = system.state_key(&initial[0]).expect("a key");
+    let (bytes, _) = system
+        .state_key(&initial[0], &crate::route::TestRoot::new().exec())
+        .expect("a key");
+    let (again, _) = system
+        .state_key(&initial[0], &crate::route::TestRoot::new().exec())
+        .expect("a key");
     assert_eq!(bytes, again);
     let key = json_of(&bytes);
     let empty = json!({"entries": [], "type": "map"});
@@ -876,7 +900,11 @@ fn a_binder_is_held_by_each_environment_that_reaches_its_reader() {
         thread_state(&control(&system, &initial[0]), &root())["rest"],
         json!({"kind": "fork", "node": "Main/Both", "type": "rest"})
     );
-    let forked = &system.successors(&initial[0]).expect("expands").successors[0].1;
+    let forked = &system
+        .successors(&initial[0], &mut crate::route::TestRoot::new().exec())
+        .expect("expands")
+        .successors[0]
+        .1;
     let after = control(&system, forked);
     assert_eq!(thread_state(&after, &root())["rest"]["kind"], "join");
     for (label, node) in [("left", "Main/Both/left/A"), ("right", "Main/Both/right/B")] {
@@ -1000,8 +1028,13 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         .into_bytes();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone(), second.clone()]);
     let mut documents = crate::fill::documents();
-    documents.packages = fsl_model_intake::package_input([first.as_slice(), second.as_slice()])
-        .expect("both model aliases admit");
+    let fixture = FixtureContext::new();
+    documents.packages = fsl_model_intake::package_input(
+        [first.as_slice(), second.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("both model aliases admit");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
         body,
@@ -1014,12 +1047,14 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
     protocol_subject.roles.clear();
     let system = sc_system(&protocol_subject);
     let state = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the alias roles admit")
         .into_iter()
         .next()
         .expect("an initial state");
-    let (bytes, _) = system.state_key(&state).expect("the state key encodes");
+    let (bytes, _) = system
+        .state_key(&state, &crate::route::TestRoot::new().exec())
+        .expect("the state key encodes");
     let key = json_of(&bytes);
     let roles: std::collections::BTreeMap<_, _> = key["roles"]["entries"]
         .as_array()
@@ -1046,8 +1081,17 @@ fn whole_model_alias_roles_write_their_typed_selection_identity() {
         role: "w".to_owned(),
         model: "test/second".to_owned(),
     }];
-    let model = ModelSystem::new(conflicting.model.simulation.clone()).expect("the model admits");
-    let refusal = match ProtocolSystem::new(model, &conflicting, Sc) {
+    let model = ModelSystem::new(
+        conflicting.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    let refusal = match ProtocolSystem::new(
+        model,
+        &conflicting,
+        Sc,
+        &mut crate::route::TestRoot::new().exec(),
+    ) {
         Ok(_) => panic!("a conflicting binding cannot override alias M"),
         Err(refusal) => refusal,
     };
@@ -1077,8 +1121,10 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     let first = document();
     let checked = package_with_documents(PROTOCOL_PROFILE, &body, &[first.clone()]);
     let mut documents = crate::fill::documents();
-    documents.packages = fsl_model_intake::package_input([first.as_slice()])
-        .expect("the model admits once and both aliases select it");
+    let fixture = FixtureContext::new();
+    documents.packages =
+        fsl_model_intake::package_input([first.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the model admits once and both aliases select it");
     let initial = vec![documents.start("s0", &[("c", 0)])];
     let case = Case {
         body,
@@ -1094,13 +1140,19 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
     }];
     let system = sc_system(&protocol_subject);
     let expected = json!({"type": "model-binding", "selection": "test/fill"});
-    let mut queue = VecDeque::from(system.try_initial().expect("the same-model aliases admit"));
+    let mut queue = VecDeque::from(
+        system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("the same-model aliases admit"),
+    );
     let mut seen = BTreeSet::new();
     let mut reached = 0;
     let mut active_role_states = 0;
     let mut terminal_role_states = 0;
     while let Some(state) = queue.pop_front() {
-        let (bytes, _) = system.state_key(&state).expect("the key encodes");
+        let (bytes, _) = system
+            .state_key(&state, &crate::route::TestRoot::new().exec())
+            .expect("the key encodes");
         if !seen.insert(bytes.clone()) {
             continue;
         }
@@ -1127,7 +1179,7 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
         }
         queue.extend(
             system
-                .successors(&state)
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
                 .expect("the protocol expands")
                 .successors
                 .into_iter()
@@ -1155,8 +1207,18 @@ fn fr205_ac9_same_model_alias_roles_share_selection_identity() {
 fn a_protocol_subject_refuses_its_bindings() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let build = |subject: &ProtocolSubject<'_>| {
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
-        ProtocolSystem::new(model, subject, Sc).map(|_| ())
+        let model = ModelSystem::new(
+            subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("admits");
+        ProtocolSystem::new(
+            model,
+            subject,
+            Sc,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .map(|_| ())
     };
     assert_eq!(build(&case.subject("Fill")), Ok(()));
     let refusal = build(&case.subject("Absent")).expect_err("no such protocol");
@@ -1194,14 +1256,33 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     let mut subject = with_initial.subject("Fill");
     subject.model.simulation.universes = universe(&["c", "d"]);
     subject.over = instance("c");
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the model admits");
-    assert!(ProtocolSystem::new(model, &subject, Sc).is_ok());
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    assert!(ProtocolSystem::new(
+        model,
+        &subject,
+        Sc,
+        &mut crate::route::TestRoot::new().exec()
+    )
+    .is_ok());
 
     let mut outside = with_initial.subject("Fill");
     outside.model.simulation.universes = universe(&["c", "d"]);
     outside.over = instance("d");
-    let model = ModelSystem::new(outside.model.simulation.clone()).expect("the model admits");
-    let refusal = match ProtocolSystem::new(model, &outside, Sc) {
+    let model = ModelSystem::new(
+        outside.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    let refusal = match ProtocolSystem::new(
+        model,
+        &outside,
+        Sc,
+        &mut crate::route::TestRoot::new().exec(),
+    ) {
         Ok(_) => panic!("d has no initial object"),
         Err(refusal) => refusal,
     };
@@ -1215,13 +1296,18 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
         subject
     };
     let empty = empty_subject();
-    let model = ModelSystem::new(empty.model.simulation.clone()).expect("the model admits");
-    let system = match ProtocolSystem::new(model, &empty, Sc) {
-        Ok(system) => system,
-        Err(refusal) => panic!("an empty initial set has no binding to reject: {refusal:?}"),
-    };
+    let model = ModelSystem::new(
+        empty.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the model admits");
+    let system =
+        match ProtocolSystem::new(model, &empty, Sc, &mut crate::route::TestRoot::new().exec()) {
+            Ok(system) => system,
+            Err(refusal) => panic!("an empty initial set has no binding to reject: {refusal:?}"),
+        };
     assert!(system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("initial states settle")
         .is_empty());
 
@@ -1241,7 +1327,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the empty protocol subject checks");
     assert!(matches!(
@@ -1253,6 +1339,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     ));
     let request = fsl_analyze::model_check::protocol_certificate_request(
         empty_subject(),
+        &crate::route::TestRoot::new().exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -1260,6 +1347,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the deadlock-freedom item has a protocol request");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1277,9 +1365,9 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
                     "no-initial-state-has-no-replay",
                 ),
             )),
-            cancel: &Cancel::new(),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the empty protocol settles without native construction failure");
     assert!(matches!(
@@ -1319,7 +1407,7 @@ fn protocol_refuses_at_max_states_before_settling_the_crossing_initial_state() {
                 ignore_memory_constraints: false,
                 workers: 1,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the protocol subject checks");
         assert!(
@@ -1352,8 +1440,11 @@ fn direct_reachability_refuses_before_settling_the_first_initial_state() {
     let case = Case::new(&fill_unit("self.v <= 1", ""), &[0]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
+    let root = crate::route::TestRoot::new();
     let refusal = system
-        .reachable(NonZeroUsize::new(1).expect("one worker"), 0)
+        .reachable(NonZeroUsize::new(1).expect("one worker"), 0, &|| {
+            root.exec()
+        })
         .expect_err("a nonempty initial set exceeds a zero-state budget");
 
     assert_eq!(refusal, ReachRefusal::Limit(Limit::States(0)));
@@ -1368,7 +1459,9 @@ fn each_initial_snapshot_gives_one_initial_protocol_state() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0, 1]);
     let subject = case.subject("Fill");
     let system = sc_system(&subject);
-    let initial = system.try_initial().expect("initial states settle");
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     assert_eq!(initial.len(), 2);
     for state in &initial {
         let threads = system.threads(state).expect("threads");
@@ -1409,9 +1502,11 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
     let case = p_case(&run, 0);
     let subject = case.subject("P");
     let system = sc_system(&subject);
-    let start = &system.try_initial().expect("initial states settle")[0];
+    let start = &system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle")[0];
     let stepped: BTreeSet<(String, i64)> = system
-        .successors(start)
+        .successors(start, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .successors
         .iter()
@@ -1421,12 +1516,17 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
             (format!("{application:?}"), v(state.model(), "c"))
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let direct: BTreeSet<(String, i64)> = model
         .successors(
             &model
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("expands")
         .successors
@@ -1449,7 +1549,12 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
         let subject = case.subject("P");
         let system = sc_system(&subject);
         let successors = system
-            .successors(&system.try_initial().expect("initial states settle")[0])
+            .successors(
+                &system
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
+                    .expect("initial states settle")[0],
+                &mut crate::route::TestRoot::new().exec(),
+            )
             .expect("expands")
             .successors;
         assert_eq!(!successors.is_empty(), enabled, "{listed}");
@@ -1465,14 +1570,18 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
     let case = p_case(&run, 0);
     let subject = case.subject("P");
     let system = sc_system(&subject);
-    let start = &system.try_initial().expect("initial states settle")[0];
+    let start = &system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle")[0];
     assert!(system
-        .successors(start)
+        .successors(start, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .successors
         .is_empty());
     assert_eq!(
-        system.blocked(start, &[]).expect("blocked threads"),
+        system
+            .blocked(start, &[], &mut crate::route::TestRoot::new().exec())
+            .expect("blocked threads"),
         vec![BlockedThread {
             path: root(),
             rest_point: RestPoint {
@@ -1502,16 +1611,33 @@ fn a_free_boolean_result_can_satisfy_an_attempt_constraint_on_both_routes() {
             "P",
             |source, package, _| {
                 for (route, package_route) in [(source, false), (package, true)] {
-                    let model = ModelSystem::new(route.model.simulation.clone())
-                        .expect("the subject admits");
+                    let model = ModelSystem::new(
+                        route.model.simulation.clone(),
+                        &mut crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the subject admits");
                     let system = if package_route {
-                        ProtocolSystem::new_package(model, route, Sc)
+                        ProtocolSystem::new_package(
+                            model,
+                            route,
+                            Sc,
+                            &mut crate::route::TestRoot::new().exec(),
+                        )
                     } else {
-                        ProtocolSystem::new(model, route, Sc)
+                        ProtocolSystem::new(
+                            model,
+                            route,
+                            Sc,
+                            &mut crate::route::TestRoot::new().exec(),
+                        )
                     }
                     .expect("the route builds");
-                    let start = &system.try_initial().expect("the initial state settles")[0];
-                    let successors = system.successors(start).expect("the state expands");
+                    let start = &system
+                        .try_initial(&mut crate::route::TestRoot::new().exec())
+                        .expect("the initial state settles")[0];
+                    let successors = system
+                        .successors(start, &mut crate::route::TestRoot::new().exec())
+                        .expect("the state expands");
                     let attempt_steps: Vec<_> = successors
                         .successors
                         .iter()
@@ -1530,7 +1656,10 @@ fn a_free_boolean_result_can_satisfy_an_attempt_constraint_on_both_routes() {
                         )));
                     } else {
                         assert_eq!(
-                            system.blocked(start, &[]).expect("blocked threads")[0].cause,
+                            system
+                                .blocked(start, &[], &mut crate::route::TestRoot::new().exec())
+                                .expect("blocked threads")[0]
+                                .cause,
                             WaitCause::Constraint
                         );
                     }
@@ -1728,12 +1857,20 @@ fn a_predicate_join_binds_labels_in_ascending_byte_order() {
         "P",
         |source, package, _| {
             for (route, package_route) in [(source, false), (package, true)] {
-                let model =
-                    ModelSystem::new(route.model.simulation.clone()).expect("the subject admits");
+                let model = ModelSystem::new(
+                    route.model.simulation.clone(),
+                    &mut crate::route::TestRoot::new().exec(),
+                )
+                .expect("the subject admits");
                 let system = if package_route {
-                    ProtocolSystem::new_package(model, route, Sc)
+                    ProtocolSystem::new_package(
+                        model,
+                        route,
+                        Sc,
+                        &mut crate::route::TestRoot::new().exec(),
+                    )
                 } else {
-                    ProtocolSystem::new(model, route, Sc)
+                    ProtocolSystem::new(model, route, Sc, &mut crate::route::TestRoot::new().exec())
                 }
                 .expect("the original route builds")
                 .with_cycle_keys(BTreeSet::new());
@@ -1762,8 +1899,8 @@ fn a_predicate_join_binds_labels_in_ascending_byte_order() {
 /// FR-206 (TC-651): a `join predicate(f)` whose result is the undefined value
 /// records `ProtocolExpressionUndetermined` at the join and the model check
 /// ends an undefined-evaluation violation there, never reading it as
-/// `false`; an evaluation the meter stops stops the exploration with
-/// `resource_exhausted`/`insufficient-next-charge`.
+/// `false`; an evaluation a value bound stops stops the exploration with
+/// `resource_exhausted`.
 #[trace("TC-651")]
 #[test]
 fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
@@ -1781,7 +1918,10 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let reached = reachable(&system);
     let at = at_join(&system, &reached, &[("a", Completed)]);
     let findings = system
-        .successors(&reached[at].state)
+        .successors(
+            &reached[at].state,
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("expands")
         .findings;
     assert!(
@@ -1808,18 +1948,24 @@ fn an_undefined_or_exhausted_predicate_is_never_read_as_false() {
     let reached = reachable(&system);
     let at = at_join(&system, &reached, &[("a", Completed)]);
     assert!(join_step(&reached, at).is_some());
-    let mut tight = case.subject("P");
-    tight.model.simulation.limits.meter = filament_exact::ScalarLimits {
-        work_units: 100,
-        ..crate::counter::UNLIMITED
-    };
-    let Err(stop) = sc_system(&tight).successors(&reached[at].state) else {
-        panic!("the meter stops the join's evaluation");
-    };
-    assert_eq!(
-        (stop.cause.code(), stop.cause.cause()),
-        ("resource_exhausted", "insufficient-next-charge")
+    // The join's 200-term predicate exceeds a 50-occurrence value bound.
+    let tight = case.subject("P");
+    let root = crate::route::TestRoot::with_limits(
+        filament_exact::ValueLimits {
+            value_occurrences: 50,
+            ..crate::route::value_limits()
+        },
+        &filament_exact::Cancel::new(),
     );
+    let mut exec = root.exec();
+    let model = ModelSystem::new(tight.model.simulation.clone(), &mut exec)
+        .expect("the same model builds under the value-bounded route");
+    let system = ProtocolSystem::new(model, &tight, Sc, &mut exec)
+        .expect("the same protocol builds under the value-bounded route");
+    let Err(stop) = system.successors(&reached[at].state, &mut exec) else {
+        panic!("the value bound stops the join's evaluation");
+    };
+    assert_eq!(stop.cause.code(), "resource_exhausted");
 }
 
 /// FR-206-AC-6 (TC-651): `a` one attempt and `b` a sequence of two, joined
@@ -2064,7 +2210,7 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         [("fork", "Main/Both"), ("attempt", "Main/Both/left/A")]
     );
     let replayed = case
-        .replay("Fill", counterexample.clone())
+        .replay("Fill", counterexample.fixture_copy())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -2138,6 +2284,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     };
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2155,6 +2302,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -2162,6 +2310,7 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Ok(case.replay_data("Fill")),
@@ -2171,15 +2320,21 @@ fn a_protocol_deadlock_is_spelled_with_its_blocked_list_through_analyze() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (terminals, found) = split_records(records, &case.checked);
+    let (terminals, found) = split_records(
+        records,
+        &case.checked,
+        &crate::route::TestRoot::new().exec(),
+    );
     assert!(matches!(
         terminals[0].value().native_value(),
         TerminalValue::Refuted
@@ -2256,6 +2411,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     );
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -2273,6 +2429,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Fill"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -2280,6 +2437,7 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Err(crate::model_settle_support::allocation_refusal(7332)),
@@ -2289,15 +2447,21 @@ fn a_protocol_replay_allocation_keeps_the_actual_item_resource_evidence() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![derived_protocol_item(derived, obligation, item).unwrap()],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (mut records, found) = split_records(records, &case.checked);
+    let (mut records, found) = split_records(
+        records,
+        &case.checked,
+        &crate::route::TestRoot::new().exec(),
+    );
     assert!(found.is_empty());
     crate::model_settle_support::assert_allocation_outcome(
         &mut records,
@@ -2506,7 +2670,13 @@ fn the_repaired_fill_is_deadlock_free_over_ten_states() {
     );
     let (protocol, protocol_facts) = protocol_of(case.checked.checker_record(), "Fill");
     let occurrence = protocol_anchor(&case.checked, "Fill").1;
-    let other = OccurrenceKey::generated(crate::fixture_ids::node_key([9]));
+    let fixture = FixtureContext::new();
+    let other = OccurrenceKey::generated(
+        crate::fixture_ids::node_key([9]),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture occurrence key is bounded");
     let item = |occurrence| ProtocolTemporalItem {
         occurrence,
         subject: &"Fill",
@@ -2558,7 +2728,7 @@ fn a_protocol_model_check_is_deterministic() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the event binder is unbounded");
     let ModelCheckRefusal::RequiresBound(bound) = refusal else {
@@ -2691,7 +2861,7 @@ fn a_finite_field_record_binder_steps_in_domain_order() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the event binder is unbounded");
     let ModelCheckRefusal::RequiresBound(bound) = refusal else {
@@ -2761,14 +2931,22 @@ fn capacity_case(capacity: &str, second: bool) -> Case {
 fn edges(system: &ProtocolSystem<'_, Sc>) -> BTreeSet<(Vec<u8>, Vec<u8>)> {
     let mut seen = BTreeSet::new();
     let mut edges = BTreeSet::new();
-    let mut queue = system.try_initial().expect("initial states settle");
+    let mut queue = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     while let Some(state) = queue.pop() {
-        let (key, _) = system.state_key(&state).expect("a key");
+        let (key, _) = system
+            .state_key(&state, &crate::route::TestRoot::new().exec())
+            .expect("a key");
         if !seen.insert(key.clone()) {
             continue;
         }
         edges.insert((key.clone(), Vec::new()));
-        for (transition, next) in system.successors(&state).expect("expands").successors {
+        for (transition, next) in system
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors
+        {
             let identity = system.transition_key(&transition).expect("an identity");
             edges.insert((key.clone(), identity));
             queue.push(next);
@@ -2843,7 +3021,7 @@ fn an_unbound_symbolic_capacity_requires_a_bound() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("an unbound capacity is not explored")
     };
@@ -2919,7 +3097,7 @@ fn a_capacity_binding_defect_refuses_before_root_classification() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("the binding refuses");
         let ModelCheckRefusal::Protocol(refusal) = refusal else {
@@ -2999,6 +3177,7 @@ fn analyzed(
     };
     let item = ProtocolItem {
         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -3016,6 +3195,7 @@ fn analyzed(
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("P"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -3023,6 +3203,7 @@ fn analyzed(
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Ok(case.replay_data("P")),
@@ -3032,15 +3213,21 @@ fn analyzed(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    split_records(records, &case.checked)
+    split_records(
+        records,
+        &case.checked,
+        &crate::route::TestRoot::new().exec(),
+    )
 }
 
 /// FSpec FR-785-AC-3 on `analyze`'s item route: a refused capacity binding
@@ -3116,10 +3303,10 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
         .get("capacities")
         .is_none());
 
-    let payload = violated(&refuted).clone();
+    let payload = violated(&refuted);
     assert!(matches!(
         at_one
-            .replay("P", payload.clone())
+            .replay("P", payload.fixture_copy())
             .map(|result| result.into_observations().0),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
@@ -3129,7 +3316,7 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     let parity = at_two.settle(
         "P",
         ModelCheckOutcome::Violated {
-            counterexample: Box::new(payload.clone()),
+            counterexample: Box::new(payload.fixture_copy()),
             stats: *stats,
         },
         &mut protocol_output_owner,
@@ -3142,7 +3329,8 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
         "{parity:?}"
     );
     let unbound = capacity_case("symbolic(Bound)", false);
-    let Err(ReplayRefusal::ModelTrace(refusal)) = unbound.replay("P", payload.clone()) else {
+    let Err(ReplayRefusal::ModelTrace(refusal)) = unbound.replay("P", payload.fixture_copy())
+    else {
         panic!("a replay with no binding refuses");
     };
     assert_eq!(
@@ -3188,6 +3376,19 @@ impl Encode for Nothing {
 
 impl MemoryModel for Interleaving {
     type Component = Nothing;
+
+    fn write_component_into<S: Sink + ?Sized>(
+        &self,
+        component: &Nothing,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        writer: &mut Writer<'_, S>,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        component.encode_into(writer).map_err(|error| {
+            fsl_eval::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::of(&error, identity),
+            )
+        })
+    }
 
     fn initial(&self) -> Nothing {
         Nothing
@@ -3262,13 +3463,21 @@ impl MemoryModel for Interleaving {
 /// memory model's internal step.
 fn keys<M: MemoryModel>(system: &ProtocolSystem<'_, M>) -> BTreeSet<Vec<u8>> {
     let mut seen = BTreeSet::new();
-    let mut queue: Vec<ProtocolState<M>> = system.try_initial().expect("initial states settle");
+    let mut queue: Vec<ProtocolState<M>> = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states settle");
     while let Some(state) = queue.pop() {
-        let (key, _) = system.state_key(&state).expect("a key");
+        let (key, _) = system
+            .state_key(&state, &crate::route::TestRoot::new().exec())
+            .expect("a key");
         if !seen.insert(key) {
             continue;
         }
-        for (transition, next) in system.successors(&state).expect("expands").successors {
+        for (transition, next) in system
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors
+        {
             assert_ne!(transition.kind(), StepKind::Memory);
             queue.push(next);
         }
@@ -3286,9 +3495,18 @@ fn sc_is_the_identity_of_the_memory_seam() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let subject = case.subject("Fill");
     let under_sc = sc_system(&subject);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
-    let independent =
-        ProtocolSystem::new(model, &subject, Interleaving).expect("the system builds");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
+    let independent = ProtocolSystem::new(
+        model,
+        &subject,
+        Interleaving,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the system builds");
     let sc_keys = keys(&under_sc);
     assert_eq!(sc_keys.len(), 7);
     assert_eq!(sc_keys, keys(&independent));
@@ -3322,7 +3540,7 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
     let case = Case::new(&fill_unit("self.v = 0", ""), &[0]);
     let counterexample = violated(&case.deadlock("Fill"));
     let replayed = case
-        .replay("Fill", counterexample.clone())
+        .replay("Fill", counterexample.fixture_copy())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -3331,7 +3549,7 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
         ),
         "{replayed:?}"
     );
-    let mut stale = counterexample.clone();
+    let mut stale = counterexample.fixture_copy();
     let recorded = stale.prefix[0].post_state.clone();
     stale.prefix[1].post_state = recorded.clone();
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay("Fill", stale) else {
@@ -3349,7 +3567,7 @@ fn a_protocol_replay_refuses_a_stale_or_disabled_step() {
         (refusal.code(), refusal.cause()),
         (Code::StaleDependency, "content-mismatch")
     );
-    let mut disabled = counterexample.clone();
+    let mut disabled = counterexample.fixture_copy();
     disabled.prefix[1].transition = ProtocolTransition::join(root(), "Main/Both");
     let Err(ReplayRefusal::ModelTrace(refusal)) = case.replay("Fill", disabled) else {
         panic!("a disabled step refuses");
@@ -3417,7 +3635,9 @@ fn a_protocol_replay_checks_each_send_record() {
     let subject = case.subject("P");
     let system = sc_system(&subject);
     for state in reachable(&system) {
-        let (key, _) = system.state_key(&state.state).expect("a key");
+        let (key, _) = system
+            .state_key(&state.state, &crate::route::TestRoot::new().exec())
+            .expect("a key");
         assert!(!String::from_utf8_lossy(&key).contains("send-record"));
         for (transition, _) in &state.steps {
             let identity = system.transition_key(transition).expect("an identity");
@@ -3425,7 +3645,7 @@ fn a_protocol_replay_checks_each_send_record() {
         }
     }
     let replayed = case
-        .replay("P", counterexample.clone())
+        .replay("P", counterexample.fixture_copy())
         .expect("the counterexample replays");
     assert!(
         matches!(
@@ -3435,7 +3655,7 @@ fn a_protocol_replay_checks_each_send_record() {
         "{replayed:?}"
     );
 
-    let mut changed = counterexample.clone();
+    let mut changed = counterexample.fixture_copy();
     let altered = displacing.clone().with_outcome(SendOutcome::Rejected);
     changed.prefix[3].transition = changed.prefix[3]
         .transition
@@ -3457,12 +3677,12 @@ fn a_protocol_replay_checks_each_send_record() {
         (Code::StaleDependency, "content-mismatch")
     );
 
-    let mut missing = counterexample.clone();
+    let mut missing = counterexample.fixture_copy();
     missing.prefix[1].transition = missing.prefix[1].transition.clone().carrying(None);
     // The shape check runs before any step: with step 0's post-state key
     // also stale, a misplaced record on step 3 still refuses as a shape
     // defect, not as step 0's stale state key.
-    let mut first = counterexample.clone();
+    let mut first = counterexample.fixture_copy();
     first.prefix[0].post_state = first.prefix[1].post_state.clone();
     first.prefix[3].transition = first.prefix[3].transition.clone().carrying(None);
     let mut extra = counterexample;
@@ -3520,7 +3740,7 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
             "{record:?}"
         );
     };
-    let mut dropped = counterexample.as_ref().clone();
+    let mut dropped = counterexample.as_ref().fixture_copy();
     dropped
         .blocked
         .retain(|thread| thread.path != branch("right"));
@@ -3537,7 +3757,12 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
             .iter()
             .find(|(_, next)| *next == wanted)
             .expect("an edge");
-        let (_, state_key) = system.state_key(&reached[wanted].state).expect("a key");
+        let (_, state_key) = system
+            .state_key(
+                &reached[wanted].state,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("a key");
         prefix.push(ModelStep {
             transition: transition.clone(),
             post_state: state_key,
@@ -3545,7 +3770,7 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
         });
         at = wanted;
     }
-    let mut finished = counterexample.as_ref().clone();
+    let mut finished = counterexample.as_ref().fixture_copy();
     finished.prefix = prefix;
     finished.blocked = Vec::new();
     parity(finished);
@@ -3621,7 +3846,12 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
     let subject = decided.subject("P");
     let system = sc_system(&subject);
     let stepped: BTreeSet<(String, i64)> = system
-        .successors(&system.try_initial().expect("initial states settle")[0])
+        .successors(
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("expands")
         .successors
         .iter()
@@ -3630,12 +3860,17 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
             (format!("{application:?}"), v(state.model(), "c"))
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admits");
     let direct: BTreeSet<(String, i64)> = model
         .successors(
             &model
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("expands")
         .successors
@@ -3668,7 +3903,12 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
     let subject = post.subject("P");
     let system = sc_system(&subject);
     let findings = system
-        .successors(&system.try_initial().expect("initial states settle")[0])
+        .successors(
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("expands")
         .findings;
     assert!(
@@ -3687,7 +3927,12 @@ fn an_undefined_contract_or_constraint_ends_an_undefined_evaluation() {
     let subject = constraint.subject("P");
     let system = sc_system(&subject);
     let findings = system
-        .successors(&system.try_initial().expect("initial states settle")[0])
+        .successors(
+            &system
+                .try_initial(&mut crate::route::TestRoot::new().exec())
+                .expect("initial states settle")[0],
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("expands")
         .findings;
     assert!(
@@ -3863,7 +4108,7 @@ fn a_replay_over_an_unbounded_protocol_subject_refuses_requires_bound() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("the finish binder is unbounded");
     assert!(
@@ -3921,7 +4166,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("an unbound capacity and an unbounded root are not explored") else {
         panic!("requires-bound");
@@ -3954,6 +4199,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         panic!("one deadlock-freedom item");
     };
     let item = ProtocolItem {
+        value: crate::route::value_limits(),
         request: ProtocolCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
@@ -3971,6 +4217,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject("P"),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -3978,6 +4225,7 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
             None,
             None,
         )
+        .expect("certificate request stays within route bounds")
         .expect("the protocol item names its package"),
         engines: Default::default(),
         replay: Err(ReplayRefusal::Fault(
@@ -3993,10 +4241,12 @@ fn the_analyzer_record_keeps_the_typed_requires_bound_of_a_protocol_item() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the layer-A manifests register"),
         vec![derived_protocol_item(derived, obligation, item).expect("the run")],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )

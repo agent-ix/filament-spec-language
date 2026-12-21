@@ -65,7 +65,7 @@ impl Graph {
         source: usize,
         owner: &DiagnosticBudget,
     ) -> Result<bool, ProjectionStop> {
-        work(owner, 1)?;
+        work(owner)?;
         Ok(self.rows[source].edges[FORWARD].is_empty())
     }
 
@@ -100,7 +100,7 @@ impl Graph {
         project()?;
         self.walk(source, REVERSE, owner)?;
         for (index, row) in self.rows.iter().enumerate() {
-            work(owner, 1)?;
+            work(owner)?;
             if row.marked == [true, true] && owed(index) {
                 return Ok(Some(index));
             }
@@ -116,18 +116,18 @@ impl Graph {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         for row in &mut self.rows {
-            work(owner, 1)?;
+            work(owner)?;
             row.marked[direction] = false;
         }
         self.rows[start].marked[direction] = true;
         self.stack[0] = start;
         let mut len = 1;
         while len != 0 {
-            work(owner, 1)?;
+            work(owner)?;
             len -= 1;
             let row = self.stack[len];
             for offset in 0..self.rows[row].edges[direction].len() {
-                work(owner, 1)?;
+                work(owner)?;
                 let next = self.rows[row].edges[direction][offset];
                 if !self.rows[next].marked[direction] {
                     self.rows[next].marked[direction] = true;

@@ -32,6 +32,7 @@ use fsl_analyze::analyze::{
 };
 use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
 use fsl_package::{CheckedPackage, EmitLimits, Import};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
@@ -94,10 +95,17 @@ fn checked(name: &str, text: &str) -> fsl_semantics::check::SourceCheckedGraph {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let fixture = FixtureContext::new();
     let models = admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model packages admit"),
+        &fsl_model_intake::package_input(
+            Vec::<&[u8]>::new(),
+            fixture.bounds(),
+            fixture.storage(),
+        ).expect("no model packages admit"),
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit selects no model");
     PackageDeclarations::assemble(
@@ -106,6 +114,8 @@ fn checked(name: &str, text: &str) -> fsl_semantics::check::SourceCheckedGraph {
         unit,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles")
     .check(
@@ -160,7 +170,7 @@ fn stack_safe_analysis_request_deep() {
         let mut provision = SourceProvision::default();
         let mut top: Option<(String, Arc<CheckedPackage>)> = None;
         for index in 0..CHAIN {
-            let name = format!("test/chain{index}");
+            let name = format!("test/c{index:x}");
             let package = link(
                 &name,
                 LIBRARY,
@@ -195,10 +205,17 @@ fn stack_safe_analysis_request_deep() {
         };
         let mut engines = Engines::fsl().expect("the layer-A manifests register");
         engines.with(engine).expect("the engine id is new");
-        let packages =
-            fsl_model_intake::package_input(Vec::<&[u8]>::new()).expect("no model documents");
+        let fixture = FixtureContext::new();
+        let packages = fsl_model_intake::package_input(
+            Vec::<&[u8]>::new(),
+            fixture.bounds(),
+            fixture.storage(),
+        ).expect("no model documents");
         let snapshots = DocumentProvision::new();
         provision.insert(package.checker_record().source(), UNIT.as_bytes().to_vec());
+        let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        limits.read.read_storage_bytes = 64 << 20;
+        limits.subject.emit = limits.subject.emit.with_read(limits.read);
         let _ = analyze(
             &package,
             &AnalyzeRequest {
@@ -215,7 +232,7 @@ fn stack_safe_analysis_request_deep() {
                 invocation: None,
             },
             &engines,
-            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &limits,
             &Cancel::new(),
         )
         .expect("the binding is admitted");
@@ -225,7 +242,7 @@ fn stack_safe_analysis_request_deep() {
     let frame = String::from_utf8_lossy(&frames[0]);
     for link in [0, 1, CHAIN / 2, CHAIN - 2, CHAIN - 1] {
         assert!(
-            frame.contains(&format!("test/chain{link}")),
+            frame.contains(&format!("test/c{link:x}")),
             "chain{link} is in the frame"
         );
     }

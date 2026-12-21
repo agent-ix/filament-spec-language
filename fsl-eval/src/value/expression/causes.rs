@@ -139,30 +139,6 @@ impl CatalogCoded for ClockOriginUnavailable {
     }
 }
 
-/// An original native constructor or copy physically failed its allocation.
-#[derive(Debug)]
-pub(crate) struct NativeAllocation(pub(crate) usize);
-
-impl CatalogCoded for NativeAllocation {
-    fn catalog_code(&self) -> CatalogCode {
-        CatalogCode::new("resource_exhausted", "allocation-failed")
-    }
-
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        Some(BTreeMap::from([("requested", self.0.to_string())]))
-    }
-
-    /// The original cause writes its own fields through the native owner.
-    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
-    fn project_catalog_fields(
-        &self,
-        output: &mut FieldFormatter<'_>,
-    ) -> Result<Option<()>, ProjectionFailure> {
-        output.field("requested", &mut |out| out.unsigned(self.0 as u128))?;
-        Ok(Some(()))
-    }
-}
-
 /// An exact rational cannot be placed in unbounded `Integer`. Unlike a
 /// bounded target, it has no interval for a kernel domain-refusal payload.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -580,7 +556,7 @@ impl CatalogCoded for ModelQueryRefusal {
 mod tests {
     use super::{
         ClockOriginUnavailable, ExpressionLocation, ExpressionOwner, ModelQueryRefusal,
-        NativeAllocation, OnlyNotOneCause, ProtocolClauseSnapshot,
+        OnlyNotOneCause, ProtocolClauseSnapshot,
     };
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, UndefinedCoded};
     use fsl_foundation::diagnostic::{category_of, Code};
@@ -670,19 +646,6 @@ mod tests {
                 "clock-owner-population-authority".to_owned(),
             )]))
         );
-        let allocation = NativeAllocation(12345);
-        assert_eq!(allocation.0, 12345);
-        assert_eq!(
-            allocation.catalog_code(),
-            CatalogCode::new("resource_exhausted", "allocation-failed")
-        );
-        let record = fsl_foundation::diagnostic::refusal_record(&allocation, None)
-            .expect("the caller reads a typed allocation refusal");
-        assert_eq!(record.code(), allocation.catalog_code());
-        assert_eq!(
-            record.fields(),
-            &BTreeMap::from([("requested", "12345".to_owned())])
-        );
     }
 
     /// TC-428 (FR-096-AC-7): each cause in FR-096's key table gives exactly
@@ -716,19 +679,26 @@ mod tests {
             keys(&absent),
             [("binding", "pop-1".to_owned()), ("key", "c9".to_owned())]
         );
+        let (bounds, storage) = crate::test_support::context();
+        let identity = |key: &filament_exact::NodeKey| {
+            crate::test_support::built(key.to_identity_text(&bounds, &storage))
+                .as_str()
+                .to_owned()
+        };
+        let required = identity(&crate::test_ids::node_key([0x11]));
+        let supplied = identity(&crate::test_ids::node_key([0xAB]));
         let foreign = ModelQueryRefusal {
             cause: ModelRefusalCause::ForeignUniverse {
                 actual: crate::test_ids::node_key([0xAB]),
                 expected: crate::test_ids::universe_id([0x11]),
+                required: required.clone(),
+                supplied: supplied.clone(),
             },
             detail: String::new(),
         };
         assert_eq!(
             keys(&foreign),
-            [
-                ("required", crate::test_ids::node_key([0x11]).to_string()),
-                ("supplied", crate::test_ids::node_key([0xAB]).to_string())
-            ]
+            [("required", required), ("supplied", supplied)]
         );
         // A cause with no key-table row has no fields, not an empty map,
         // and builds no record.

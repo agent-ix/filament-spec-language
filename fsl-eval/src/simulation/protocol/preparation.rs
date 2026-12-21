@@ -2,6 +2,7 @@
 //! Original native constructor ownership for its independent diagnostic phase.
 
 use filament_checked::model::protocol::CheckedProtocol;
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
@@ -117,8 +118,11 @@ pub(super) trait RoleUniverseProvision {
 
 /// Ordinary constructor policy: original collect/sort/dedup and native
 /// RolePopulation classification, with no diagnostic owner or extra charges.
-pub(super) struct LegacyRoleUniverses;
-impl RoleUniverseProvision for LegacyRoleUniverses {
+pub(super) struct LegacyRoleUniverses<'b> {
+    pub(super) bounds: &'b Bounds,
+    pub(super) storage: &'b StorageBudget,
+}
+impl RoleUniverseProvision for LegacyRoleUniverses<'_> {
     type Error = super::ProtocolRefusal;
 
     #[implements("FR-125-AC-9")]
@@ -136,9 +140,15 @@ impl RoleUniverseProvision for LegacyRoleUniverses {
         role: &str,
     ) -> Result<Vec<crate::model_subject::ModelInstance>, Self::Error> {
         model
-            .instances(&filament_exact::ValueType::Reference(declared.clone()))
-            .map_err(|_| super::ProtocolRefusal::RolePopulation {
-                role: role.to_owned(),
+            .instances(
+                &filament_exact::ValueType::Reference(declared.clone()),
+                self.bounds,
+                self.storage,
+            )
+            .map_err(|failure| {
+                super::over_binding_failure(failure, || super::ProtocolRefusal::RolePopulation {
+                    role: role.to_owned(),
+                })
             })
     }
     #[implements("FR-125-AC-9")]
@@ -150,7 +160,7 @@ impl RoleUniverseProvision for LegacyRoleUniverses {
         role: &str,
     ) -> Result<filament_exact::ObjectReference, Self::Error> {
         model
-            .written_reference(declared.clone(), instance)
+            .written_reference(declared.clone(), instance, self.bounds, self.storage)?
             .map_err(|_| super::ProtocolRefusal::RolePopulation {
                 role: role.to_owned(),
             })

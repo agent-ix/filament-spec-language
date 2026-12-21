@@ -4,25 +4,25 @@
 use super::super::{RecordingRefusal, RequirementRoute, RequirementRun, RequirementVerdict};
 use ix_trace_rs::implements;
 
-/// Read the original source or admitted-package requirement under its caller's limits.
+/// Read the original source or admitted-package requirement under the caller's
+/// route.
 ///
 /// # Errors
-/// The original route's trace refusal, evaluation failure or cancellation.
+/// The original route's trace refusal, evaluation failure or the route's stop.
 #[implements("FR-895-AC-8", "FR-895-AC-68")]
 pub fn monitor_requirement(
-    run: RequirementRun<'_, '_>,
+    run: RequirementRun<'_, '_, '_>,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
     let RequirementRun {
         route,
         name,
         subject,
         closed,
-        cancel,
-        accounting,
+        ctx,
     } = run;
     let verdict = match route {
         RequirementRoute::Source { package, samples } => {
-            super::source_requirement(package, name, subject, &samples, closed, cancel, accounting)?
+            super::source_requirement(package, name, subject, &samples, closed, ctx)?
         }
         RequirementRoute::Package {
             owner,
@@ -34,13 +34,11 @@ pub fn monitor_requirement(
             (owner, clause, key),
             &records,
             budget,
-            name,
-            closed,
-            cancel,
-            accounting,
+            (name, closed),
+            ctx,
         )?,
     };
-    match cancel.cause() {
+    match ctx.bounds().cancel().cause() {
         Some(cause) => Err(super::cancelled(cause)),
         None => Ok(verdict),
     }

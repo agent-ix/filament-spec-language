@@ -2,7 +2,7 @@
 //! FR-300/301 source prerequisites through the real S1/S2 boundaries.
 
 use filament_semantic_value::absence::AbsenceMode;
-use fsl_cst::{SyntaxLimits, ParsedSource};
+use fsl_cst::{ParsedSource, SyntaxLimits};
 use fsl_forms::{build_unit, DeclarationForm, ExprNode, FunctionDeclaration, TypeFormHead};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

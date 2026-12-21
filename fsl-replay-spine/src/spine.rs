@@ -22,8 +22,8 @@
 //! one place the chain is written.
 
 pub use crate::limits::spine_limits::{
-    default_accounting, DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits,
-    ProgressLimits, SpineLimits, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
+    DependencyLimits, EvidenceLimits, ExportLimits, PackageEmissionLimits, ProgressLimits,
+    SpineLimits, EMIT_OUTPUT_BYTES_DEFAULT,
     I2_NATIVE_JOIN_STORAGE_DEFAULT,
 };
 pub(crate) use crate::outcome::front_end_refusal::LocatedAssemblyRefusal;
@@ -117,7 +117,7 @@ pub use lifecycle::{
     parse_selecting_extensions, parse_selecting_extensions_context,
     parse_with_context, parse_with_extensions, parse_with_extensions_context, preflight_unit_list,
     refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList, CheckSubject,
-    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, ObligationState,
+    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, FrontEndStop, ObligationState,
     ParseRequest, ParsedUnitSource, PendingObligation, PositionCheckOptions, PreparedPositionInputs,
     ProfileCatalogInput, ProfileCheckFailure,
     ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
@@ -237,7 +237,9 @@ mod composition_fixture;
 #[cfg(test)]
 mod source_owner_tests;
 #[cfg(test)]
-pub(crate) use composition_fixture::{compose, compose_in_mode, ComposeModes, ComposedUnit};
+pub(crate) use composition_fixture::{
+    compose, compose_in_mode, ComposeFailure, ComposeModes, ComposedUnit,
+};
 
 pub mod bind;
 pub use bind::{
@@ -257,7 +259,7 @@ pub use call::{
 pub(crate) use call::{run_reading_with_policy, CallEmissionPolicy};
 pub use identity_form::{effective_form, node_key_form, universe_form};
 pub use package_call::{
-    run_package, DomainPackages, EvaluationUsage, PackageCallResult, PackageRun,
+    run_package, DomainPackages, PackageCallResult, PackageRun,
     PackageSourceAttributionFailure, PackageViews,
 };
 pub use run_value::{
@@ -340,7 +342,7 @@ pub use request::{
     canonical_function_arguments, read_canonical_clause_run_request, read_clause_run_request,
     read_clause_selection, read_cover, read_lower_boundary, read_progress_assertion,
     read_sample_text, read_trace_binding, AnchorWire, BindingWire, ClauseArgumentWire,
-    ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
+    ClauseReadError, ClauseRequestParts, ClauseRunSelectionWire, ClauseSelectionParts, ClauseSelectionPartsKind,
     ClauseSelectionWire, CoverWire, FrameSelectionWire, FunctionSelectionWire, LowerBoundaryWire,
     ObjectReferenceWire, ObservationLimitsWire, OrderKeyWire, ProgressWire, RelationWire,
     SuppliedObservation, TemporalTraceParts, TimestampedParts,
@@ -643,8 +645,11 @@ pub mod spine_model;
 mod wide_integer_tests;
 
 #[cfg(test)]
+mod stop_tests;
+
+#[cfg(test)]
 mod tests {
-    use super::{compose, CompileRefusal, DependencyInput, ImportRefusal, SpineStage};
+    use super::{compose, CompileRefusal, ComposeFailure, DependencyInput, ImportRefusal, SpineStage};
     use crate::limits::spine_limits::SpineLimits;
     use filament_semantic_value::checking::CheckingLimits;
     use filament_semantic_value::location::{
@@ -657,28 +662,39 @@ mod tests {
     use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 
+    #[track_caller]
+    fn compile_refusal(failure: ComposeFailure) -> Box<CompileRefusal> {
+        let ComposeFailure::Compile(refusal) = failure else {
+            panic!("expected a compile refusal: {failure:?}");
+        };
+        refusal
+    }
+
     #[trace("TC-1339", "FR-534-AC-3")]
     #[test]
     fn declared_type_storage_requests_reach_compile_diagnostics() {
         use filament_checked::model::state_graph::PredicateRole;
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
+        use filament_exact::{Needed, PhysicalStop};
         use fsl_semantics::check::{
             CheckingStage, SlotKind, StateGraphCause, StateModelRefusal, TemporalCause,
         };
-        for (amount, unit, name) in [
-            (13, StorageUnit::Bytes, "bytes"),
-            (31, StorageUnit::AdditionalElements, "additional-elements"),
+        for (amount, _unit) in [
+            (13, "bytes"),
+            (31, "additional-elements"),
         ] {
-            let request = StorageRequest::new(amount, unit);
             for (capacity, field, tag) in [
                 (false, "requested", "allocation-failed"),
                 (true, "upstream", "reservation-size-overflow"),
             ] {
                 let cause = || {
                     if capacity {
-                        CheckCause::TypeCheckCapacity(request)
+                        CheckCause::TypeCheckStorage(PhysicalStop::Capacity {
+                            requested: Needed::from_size(amount),
+                        })
                     } else {
-                        CheckCause::TypeCheckAllocation(request)
+                        CheckCause::TypeCheckStorage(PhysicalStop::Allocation {
+                            requested_bytes: amount as usize,
+                        })
                     }
                 };
                 let span = Span { start: 2, end: 5 };
@@ -742,7 +758,14 @@ mod tests {
                     assert_eq!(refusal.stage(), SpineStage::Check);
                     assert_eq!(
                         refusal.fields(),
-                        Some(BTreeMap::from([(field, format!("{name}:{amount}"))]))
+                        Some(BTreeMap::from([(
+                            field,
+                            if capacity {
+                                format!("Exact({amount})")
+                            } else {
+                                format!("bytes:{amount}")
+                            },
+                        )]))
                     );
                     let CompileRefusal::Check { refusals } = refusal else {
                         unreachable!()
@@ -760,7 +783,7 @@ mod tests {
     #[trace("TC-1339", "FR-534-AC-3")]
     #[test]
     fn temporal_multiple_projects_only_its_first_reported_cause() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
+        use filament_exact::{Needed, PhysicalStop};
         use fsl_semantics::check::TemporalCause;
         let span = Span { start: 1, end: 4 };
         let cause = CheckCause::Temporal(Edge::new(TemporalCause::Multiple {
@@ -773,10 +796,9 @@ mod tests {
                 },
                 TemporalCause::TimedPredicate {
                     span,
-                    cause: Box::new(CheckCause::TypeCheckAllocation(StorageRequest::new(
-                        9,
-                        StorageUnit::Bytes,
-                    ))),
+                    cause: Box::new(CheckCause::TypeCheckStorage(PhysicalStop::Allocation {
+                        requested_bytes: 9,
+                    })),
                 },
             ],
         }));
@@ -805,10 +827,9 @@ mod tests {
                     },
                     SemanticCheckRefusal {
                         location: Location::root(Origin::Expression),
-                        cause: Box::new(CheckCause::TypeCheckCapacity(StorageRequest::new(
-                            23,
-                            StorageUnit::AdditionalElements,
-                        ))),
+                        cause: Box::new(CheckCause::TypeCheckStorage(PhysicalStop::Capacity {
+                            requested: Needed::Exact(23),
+                        })),
                     },
                 ],
                 None,
@@ -842,6 +863,7 @@ mod tests {
             },
         )
         .expect_err("a node limit of 4 stops `f` after `g`");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Check);
         assert_eq!(refusal.code(), Code::StageLimitExceeded);
         let region = refusal.region().expect("the stop is located");
@@ -885,6 +907,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("a protocol naming an undeclared model must not compile to a package");
+        let refusal = compile_refusal(refusal);
         match refusal.as_ref() {
             CompileRefusal::Assembly { refusal } => {
                 assert!(
@@ -919,6 +942,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("a trace subject is refused");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Check);
         assert_eq!(refusal.code(), Code::InvalidProbabilisticModel);
         let message = refusal.to_string();
@@ -942,7 +966,7 @@ mod tests {
                  probabilistic C using ev on Service under Steady on origin \
                  {{ probability >= {threshold} [ holds(true) ] }}\n"
             );
-            compose(
+            let refusal = compose(
                 SourceIdentity::new("a", "u"),
                 "unit.native",
                 unit.as_bytes(),
@@ -950,7 +974,8 @@ mod tests {
                 &DependencyInput::default(),
                 SpineLimits::default(),
             )
-            .expect_err("an out-of-range probability threshold is refused")
+            .expect_err("an out-of-range probability threshold is refused");
+            compile_refusal(refusal)
         };
 
         let invalid_99 = refusal_for("99");
@@ -1112,6 +1137,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("a protocol with unchecked content must not compile to a package");
+        let refusal = compile_refusal(refusal);
         match refusal.as_ref() {
             CompileRefusal::Check { refusals } => {
                 // Every part is checked now: the undeclared input, role and
@@ -1133,7 +1159,7 @@ mod tests {
     }
 
     /// The unit `header` declares, compiled through the spine's operations.
-    fn compile_header(header: &str) -> Result<super::ComposedUnit, Box<CompileRefusal>> {
+    fn compile_header(header: &str) -> Result<super::ComposedUnit, ComposeFailure> {
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n{header}\
              function f using v(): Boolean pure {{ true }}\n"
@@ -1191,6 +1217,7 @@ mod tests {
         // Step 2 (AC-2): an identity in no catalog.
         let header = profile_line("v", "test:unknown-profile");
         let refusal = compile_header(&header).expect_err("an unknown identity refuses");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Assembly);
         assert_eq!(refusal.code(), Code::UnknownProfile);
         let [first] = profile_refusals(&refusal) else {
@@ -1211,6 +1238,7 @@ mod tests {
             let reference = role.reference();
             let refusal = compile_header(&profile_line("v", &reference.identity))
                 .expect_err("another row's identity refuses");
+            let refusal = compile_refusal(refusal);
             assert_eq!(refusal.code(), Code::UnknownProfile);
             let [first] = profile_refusals(&refusal) else {
                 panic!("expected one refusal");
@@ -1229,6 +1257,7 @@ mod tests {
             profile_line("x", "test:unknown-profile"),
         );
         let refusal = compile_header(&header).expect_err("w and x refuse");
+        let refusal = compile_refusal(refusal);
         let both = profile_refusals(&refusal);
         assert_eq!(
             both.iter()
@@ -1261,6 +1290,7 @@ mod tests {
         ] {
             let header = format!("profile v = \"filament.value.complete/v1\"{trailing};\n");
             let refusal = compile_header(&header).expect_err("a trailing token refuses");
+            let refusal = compile_refusal(refusal);
             assert_eq!(refusal.stage(), SpineStage::Source, "{trailing}");
             assert_eq!(refusal.code(), Code::InvalidSyntax, "{trailing}");
             let unit = format!("language \"ix:native\" edition \"1-draft\";\n{header}");
@@ -1294,6 +1324,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("no dependency input supplies test/units");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.stage(), SpineStage::Intake);
         assert_eq!(refusal.code(), Code::MissingImport);
         let CompileRefusal::Import {
@@ -1329,6 +1360,7 @@ mod tests {
             SpineLimits::default(),
         )
         .expect_err("the claim names nothing");
+        let refusal = compile_refusal(refusal);
         assert_eq!(refusal.code(), Code::MissingDeclaration, "{refusal:?}");
         let region = refusal.region().expect("the refusal is located");
         let start = usize::try_from(region.start()).unwrap();
@@ -1378,7 +1410,7 @@ pub mod timed_fixture;
 #[cfg(feature = "test-support")]
 pub fn fixture_emission(
     package: &fsl_package_base::CheckedPackage,
-) -> Result<fsl_package_base::Emission, fsl_package_base::EmitRefusal> {
+) -> Result<std::sync::Arc<fsl_package_base::Emission>, fsl_package_base::EmitRefusal> {
     fsl_package::emit(
         package,
         &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture()),

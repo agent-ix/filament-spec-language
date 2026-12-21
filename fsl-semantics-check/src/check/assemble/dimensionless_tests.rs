@@ -42,12 +42,15 @@ fn source_assembly_keeps_empty_derived_dimension_dimensionless() {
     .expect("the source parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("the source forms build");
+    let exec = crate::check::stage_exec::StageExec::roomy();
     let package = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "test/package".to_owned(),
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        exec.bounds(),
+        exec.storage(),
     )
     .expect("the source declarations assemble");
 

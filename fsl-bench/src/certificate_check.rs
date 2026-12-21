@@ -7,7 +7,7 @@
 //! closure_certificate, zone_certificate and probability_certificate suites.
 
 use crate::world::{Model, Operation, World};
-use filament_exact::{Cancel, Integer, Rational, ScalarLimits};
+use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest,
@@ -30,26 +30,9 @@ const INPUT_BYTES: usize = 64;
 const DOCUMENT_BYTES: u64 = 64 * 1024;
 const PACKAGE_BYTES: u64 = 1024 * 1024;
 
-fn scalar_limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 256,
-        text_input_bytes: DOCUMENT_BYTES,
-        text_scalars: DOCUMENT_BYTES,
-        normalized_scalars: DOCUMENT_BYTES,
-        unit_edges: 256,
-        value_occurrences: 4096,
-        work_units: 1_000_000,
-        result_units: 256 * 1024,
-        projection_bytes: 256 * 1024,
-    }
-}
-
 fn simulation(world: &World) -> ModelSimulationRequest<'_> {
     let mut request = world.simulation();
     request.limits.expansion.max_candidates = 64;
-    request.limits.meter = scalar_limits();
     request.limits.emit = fsl_package::EmitLimits::new(PACKAGE_BYTES);
     request
 }
@@ -72,6 +55,13 @@ fn model_limits() -> ModelCheckLimits {
         max_automaton_states: 16,
         ..ModelCheckLimits::default()
     }
+}
+
+fn bounded_rational(numerator: Integer, denominator: Integer) -> Rational {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    Rational::from_parts(&numerator, &denominator, &bounds, &storage)
+        .expect("fixed certificate probability is bounded")
 }
 
 /// Drive one of three independently checked certificate families.
@@ -97,16 +87,20 @@ pub fn fuzz(data: &[u8]) {
 }
 
 fn closure(mutation: u8, index: usize) {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut exec = crate::route::root(&bounds);
     let parser = fsl_cst::ParserContext::new();
     let world = crate::mc::ring_safety(1, 4, &parser).expect("finite ring seed checks");
-    let system = ModelSystem::new(simulation(&world)).expect("ring subject admits");
+    let system = ModelSystem::new(simulation(&world), &mut exec).expect("ring subject admits");
     let node = world
         .package
         .checked()
         .temporal_clauses()
         .first()
         .expect("ring clause");
-    let letters = system.clause_letters(node).expect("ring letters");
+    let letters = system
+        .clause_letters(node, &mut exec)
+        .expect("ring letters");
     let subject = || {
         let mut subject = world.subject();
         subject.simulation = simulation(&world);
@@ -130,7 +124,7 @@ fn closure(mutation: u8, index: usize) {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("ring producer runs");
     let ModelCheckOutcome::Holds {
@@ -149,8 +143,8 @@ fn closure(mutation: u8, index: usize) {
         package_provision: Ok(Some(package_provision(&world))),
         smt_encoding: Default::default(),
     };
-    let check = |certificate: &_| {
-        fsl_replay::check_closure(&request, certificate, &model_limits(), &Cancel::new())
+    let mut check = |certificate: &_| {
+        fsl_replay::check_closure(&request, certificate, &model_limits(), &mut exec)
     };
     assert!(matches!(
         check(&certificate),
@@ -201,6 +195,8 @@ fn base_model(package: &str, body: &str) -> Model {
 }
 
 fn zone(mutation: u8, index: usize) {
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut exec = crate::route::root(&bounds);
     let mut model = base_model("bench/certificate-zone", "dimension Time;\n\
         unit ms : Time = rational(1, 1);\n\
         time M dense unit ms;\n\
@@ -222,17 +218,20 @@ fn zone(mutation: u8, index: usize) {
     });
     let world = World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .expect("timed seed checks");
-    let system = ModelSystem::new(simulation(&world)).expect("timed subject admits");
+    let system = ModelSystem::new(simulation(&world), &mut exec).expect("timed subject admits");
     let clock_limit = NonZeroU64::new(1).expect("one clock");
     let timed =
-        TimedSystem::with_max_clocks(&system, "M", clock_limit).expect("one-clock timed reading");
+        TimedSystem::with_max_clocks(&system, "M", clock_limit, &exec)
+            .expect("one-clock timed reading");
     let node = world
         .package
         .checked()
         .temporal_clauses()
         .first()
         .expect("safety clause");
-    let letters = system.clause_letters(node).expect("timed letters");
+    let letters = system
+        .clause_letters(node, &mut exec)
+        .expect("timed letters");
     let outcome = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -254,21 +253,23 @@ fn zone(mutation: u8, index: usize) {
             },
             reductions: &Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("zone producer runs");
     let ZoneCheckOutcome::Holds { certificate, .. } = outcome else {
         panic!("safe timed seed has a divergent quiescent state");
     };
     let mut certificate = *certificate;
-    let check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
-        let certificate = &fsl_replay::read_stored_certificate(certificate).expect("a matrix");
+    let provision = package_provision(&world);
+    let mut check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
+        let certificate = fsl_replay::read_stored_certificate(certificate, &exec)
+            .expect("a matrix");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
                 identity: system.identity_limits(),
                 subject: fsl_replay::checked_subject(&simulation(&world), Vec::new())
                     .expect("zone subject names its checked package"),
-                package_provision: Ok(Some(package_provision(&world))),
+                package_provision: Ok(Some(&provision)),
                 model: "M",
                 max_clocks: clock_limit,
                 item: CertifiedItem::Clause {
@@ -276,14 +277,14 @@ fn zone(mutation: u8, index: usize) {
                 },
             },
             &certificate.obligation,
-            certificate,
+            &certificate,
             CertificateCheckLimits {
                 max_certificate_edges: 256,
                 max_certificate_bytes: DOCUMENT_BYTES,
                 max_automaton_states: 16,
                 ..Default::default()
             },
-            &Cancel::new(),
+            &mut exec,
         )
     };
     assert!(matches!(
@@ -325,7 +326,7 @@ fn document_limits() -> ProbabilityDocumentLimits {
         states: 16,
         edges: 16,
         scalar_bits: 64,
-        accounting: scalar_limits(),
+        state_edge_visits: 1_000_000,
     }
 }
 
@@ -335,13 +336,16 @@ fn probability(mutation: u8, index: usize, byte: u8) {
     let world = World::build_with_context(&model, &fsl_cst::ParserContext::new())
         .expect("probability seed checks");
     let simulation = simulation(&world);
-    let system = ModelSystem::new(simulation.clone()).expect("probability subject admits");
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let mut exec = crate::route::root(&bounds);
+    let system = ModelSystem::new(simulation.clone(), &mut exec)
+        .expect("probability subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("probability initial states build");
     assert_eq!(initial.len(), 1, "one terminal initial state");
     let model_key = system
-        .state_key(&initial[0], Default::default())
+        .state_key(&initial[0], Default::default(), &exec)
         .expect("complete model key")
         .0;
     let root = fsl_replay::model_state_product_key(None, &model_key).expect("complete unbound key");
@@ -361,7 +365,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
             universes: simulation.universes,
             limits: simulation.limits,
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("checker independently admits its subject");
     let mut document = ProbabilityCertificateDocument {
@@ -375,7 +379,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
         timed: None,
         values: vec![ExactProbabilityValue {
             state: root.clone(),
-            value: Rational::from_integer(Integer::one()),
+            value: bounded_rational(Integer::one(), Integer::one()),
         }],
         ranking: vec![(root, 0)],
         policy: None,
@@ -401,7 +405,7 @@ fn probability(mutation: u8, index: usize, byte: u8) {
     match mutation {
         0 => return,
         1 => {
-            document.values[0].value = Rational::from_integer(Integer::from(0_i64));
+            document.values[0].value = bounded_rational(Integer::zero(), Integer::one());
             bytes = write(&document);
         }
         2 => bytes.reverse(),

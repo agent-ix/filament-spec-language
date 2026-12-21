@@ -16,7 +16,7 @@ use filament_contract_model::{
     CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
     LiteralKind, TemporalForm,
 };
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 
 /// A model's intended terminal states as the package carries them.
@@ -58,11 +58,40 @@ fn is_terminal(node: &CheckedSemanticNodeV2) -> bool {
         == Some(CheckedNodeKind::Temporal(TemporalForm::Terminal))
 }
 
+/// A shape this read does not expect, or the caller's stop.
+enum Failure {
+    Fault(InternalFault),
+    Stopped(Stop),
+}
+
+impl From<InternalFault> for Failure {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+fn split<T>(result: Result<T, Failure>) -> Result<Result<T, InternalFault>, Stop> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(Failure::Fault(fault)) => Ok(Err(fault)),
+        Err(Failure::Stopped(stop)) => Err(stop),
+    }
+}
+
+fn graph_failure(error: crate::wire_id::WireIdError) -> Failure {
+    match error {
+        crate::wire_id::WireIdError::Stopped(stop) => Failure::Stopped(stop),
+        _ => Failure::Fault(SHAPE),
+    }
+}
+
 fn key(
     graph: &WireGraph,
     id: &filament_contract_model::CheckedNodeId,
-) -> Result<NodeKey, InternalFault> {
-    graph.key(id).map_err(|_| SHAPE)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Failure> {
+    graph.key(id, bounds, storage).map_err(graph_failure)
 }
 
 fn reference(term: &CheckedTerm) -> Option<&filament_contract_model::CheckedNodeId> {
@@ -94,8 +123,10 @@ fn read_node(
     graph: &WireGraph,
     node: &CheckedSemanticNodeV2,
     ordinal: u32,
-) -> Result<ReadTerminal, InternalFault> {
-    let key = |id: &filament_contract_model::CheckedNodeId| key(graph, id);
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ReadTerminal, Failure> {
+    let key = |id: &filament_contract_model::CheckedNodeId| key(graph, id, bounds, storage);
     let [model, mode, parameters, condition] = bindings(node).ok_or(SHAPE)?;
     let model = key(reference(model).ok_or(SHAPE)?)?;
     let CheckedTerm::Literal {
@@ -104,21 +135,21 @@ fn read_node(
         ..
     } = mode
     else {
-        return Err(SHAPE);
+        return Err(SHAPE.into());
     };
     let CheckedTerm::Aggregate { members, .. } = parameters else {
-        return Err(SHAPE);
+        return Err(SHAPE.into());
     };
     let declaration = match mode.as_str() {
         Some("any") => ReadTerminalDeclaration::Any,
         Some("when") => ReadTerminalDeclaration::When {
             parameter: members
                 .first()
-                .map(|member| reference(member).ok_or(SHAPE).and_then(&key))
+                .map(|member| key(reference(member).ok_or(SHAPE)?))
                 .transpose()?,
             condition: key(reference(condition).ok_or(SHAPE)?)?,
         },
-        _ => return Err(SHAPE),
+        _ => return Err(SHAPE.into()),
     };
     Ok(ReadTerminal {
         node: key(&node.node_id)?,
@@ -136,22 +167,36 @@ fn read_node(
 /// # Errors
 ///
 /// [`InternalFault`] when an admitted node has a shape IR's reader admits and
-/// this read does not expect.
-pub fn read_terminals(package: &CheckedPackageV2) -> Result<Vec<ReadTerminal>, InternalFault> {
+/// this read does not expect; the outer [`Stop`] when the caller's bounds or
+/// storage owner stop the read.
+pub fn read_terminals(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<ReadTerminal>, InternalFault>, Stop> {
+    split(terminals_in(package, bounds, storage))
+}
+
+fn terminals_in(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<ReadTerminal>, Failure> {
     let nodes = &package.resolved_graph().nodes;
-    let graph = WireGraph::new(nodes.iter().map(|node| &node.node_id)).map_err(|_| SHAPE)?;
+    let graph = WireGraph::new(nodes.iter().map(|node| &node.node_id), bounds, storage)
+        .map_err(graph_failure)?;
     let mut terminals = BTreeMap::new();
     for node in nodes.iter().filter(|node| is_terminal(node)) {
-        terminals.insert(key(&graph, &node.node_id)?, node);
+        terminals.insert(key(&graph, &node.node_id, bounds, storage)?, node);
     }
-    package
-        .terminal_rows()
-        .iter()
-        .map(|row| {
-            let node = terminals.get(&key(&graph, &row.node)?).ok_or(SHAPE)?;
-            read_node(&graph, node, row.ordinal)
-        })
-        .collect()
+    let mut read = Vec::new();
+    for row in package.terminal_rows() {
+        let node = terminals
+            .get(&key(&graph, &row.node, bounds, storage)?)
+            .ok_or(SHAPE)?;
+        read.push(read_node(&graph, node, row.ordinal, bounds, storage)?);
+    }
+    Ok(read)
 }
 
 /// The intended terminal states of the terminal row (`model`, `ordinal`):
@@ -164,13 +209,17 @@ pub fn read_terminal(
     package: &CheckedPackageV2,
     model: &NodeKey,
     ordinal: u32,
-) -> Result<ReadTerminalDeclaration, InternalFault> {
-    Ok(read_terminals(package)?
-        .into_iter()
-        .find(|terminal| &terminal.model == model && terminal.ordinal == ordinal)
-        .map_or(ReadTerminalDeclaration::None, |terminal| {
-            terminal.declaration
-        }))
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<ReadTerminalDeclaration, InternalFault>, Stop> {
+    Ok(read_terminals(package, bounds, storage)?.map(|terminals| {
+        terminals
+            .into_iter()
+            .find(|terminal| &terminal.model == model && terminal.ordinal == ordinal)
+            .map_or(ReadTerminalDeclaration::None, |terminal| {
+                terminal.declaration
+            })
+    }))
 }
 
 /// One `terminal` declaration of a checked package as the package's emitted
@@ -278,7 +327,7 @@ pub fn resolve_terminals(
         *ordinal += 1;
     }
     if let Some(orphan) = nodes.iter().find(|node| !claimed.contains(&node.node)) {
-        return Err(disagrees(&orphan.node.to_string()));
+        return Err(disagrees(&format!("{:?}", orphan.node)));
     }
     Ok(resolved)
 }

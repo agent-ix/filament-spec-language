@@ -36,7 +36,7 @@ impl ScheduleSubject {
 
 /// One task of a task set (RT-1). A smaller `priority` is a higher
 /// priority (FSpec FR-419).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ClosedFormTask {
     /// The task's name.
     pub name: Identifier,
@@ -57,7 +57,7 @@ pub struct ClosedFormTask {
 }
 
 /// A claim over a task set (RT-3).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ClosedFormScheduleClaim {
     /// `schedulable S under P`.
     Schedulable(SchedulingPolicy),
@@ -177,7 +177,7 @@ pub enum TaskSetRefusal {
 
 /// Native declarations of a task set for one preemptive uniprocessor.
 /// Each producer or checker admits these members before judging a claim.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskSet {
     /// The supplied task-set identity.
     pub name: QualifiedName,
@@ -188,7 +188,7 @@ pub struct TaskSet {
 /// Native task-set and claim members, admitted independently by EN-7 and
 /// the closed-form checker (FR-246). Its obligation identity binds every
 /// premise (RT-2); CG mints that identity.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ScheduleSubject {
     /// The supplied task-set declarations.
     pub task_set: TaskSet,

@@ -15,11 +15,10 @@ use crate::settling::{settled_record, SettledEvidence};
 use crate::TerminalRecord;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis,
-    SharedCertificateLocus, TerminalValue, UnavailabilityCause,
+    SharedCertificateLocus, SharedOutput, TerminalValue, UnavailabilityCause,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_foundation::{BackendId, RequestIndex};
-use std::sync::Arc;
 
 /// The induction depth of a per-step simulation record (ADR-020 RE-2).
 pub const STEP_INDUCTION_DEPTH: u64 = 1;
@@ -42,7 +41,7 @@ pub enum BackendCertificate {
         at: SharedCertificateLocus,
     },
     /// A request-funded cause shared by repeated stopped records.
-    StoppedShared(Arc<IncompleteCause>),
+    StoppedShared(SharedOutput<IncompleteCause>),
     /// The check faulted (FR-314 `Fault`): the record settles `failed`.
     Fault,
 }
@@ -71,13 +70,13 @@ pub enum StepBackendOutcome {
 #[derive(Debug)]
 pub enum OtherBackendResult {
     /// A terminal value shared by request-funded source retention.
-    Shared(Arc<TerminalValue>),
+    Shared(SharedOutput<TerminalValue>),
     /// `inconclusive`, such as a solver `unknown` (`solver-inconclusive`).
     Inconclusive(InconclusiveCause),
     /// `incomplete`: a timeout, a limit or a cancellation.
     Incomplete(IncompleteCause),
     /// An incomplete cause shared by sibling request-funded results.
-    IncompleteShared(Arc<IncompleteCause>),
+    IncompleteShared(SharedOutput<IncompleteCause>),
     /// `unsupported`: a missing solver or tool.
     Unsupported(UnavailabilityCause),
     /// `failed`: a backend fault.
@@ -289,15 +288,9 @@ mod tests {
         let locus = CertificateLocus::Query {
             part: fsl_replay_base::proof_result::certificate_locus::QueryPart::Step { row: None },
         };
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1,
-                output_bytes: u64::try_from(SharedCertificateLocus::fixture_retained_bytes())
-                    .expect("the shared locus layout fits the test owner"),
-            },
-        );
-        let at = SharedCertificateLocus::try_new(locus, &mut owner)
-            .expect("the test owner admits the shared locus");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let at = SharedCertificateLocus::try_new(locus, fixture.bounds(), fixture.storage())
+            .expect("the fixture admits the shared locus");
         let settled = settle_step_simulation(StepBackendOutcome::Holds {
             certificate: BackendCertificate::Rejected {
                 rule: CertificateRule::QueryMismatch,

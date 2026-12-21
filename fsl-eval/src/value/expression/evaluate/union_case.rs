@@ -6,17 +6,19 @@
 //! each body here is a hand-built [`CheckedBody`] run on a [`Machine`] over a
 //! scope declaring the sealed fixture unions
 //! (`fsl_semantics::check::union_fixture`). Every assertion reads a typed
-//! outcome, charge or fault, never message text.
+//! outcome or fault, never message text.
 
 use super::*;
+use crate::context::StorageSettings;
 use filament_checked::node::NodeId as SourceNodeId;
 use filament_checked::node::{CaseArm, CheckedLiteral};
 use filament_checked::CheckedBody;
-use filament_exact::{CollectionType, IntegerInterval, ScalarLimits};
+use filament_eval::StorageLimits;
+use filament_exact::{Bounds, Cancel, CollectionType, IntegerInterval};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_semantics::check::union_fixture as fixture;
-use fsl_semantics::check::{scope_with, PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+use fsl_semantics::check::{scope_with, PackageDeclarations};
 use ix_trace_rs::trace;
 
 /// The model object type `T` that `Holder` references; the kernel
@@ -37,9 +39,13 @@ fn world() -> World {
             "fixture".to_owned(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+        let (bounds, storage) = crate::test_support::context();
+        declarations.types = filament_semantic_value::declaration::TypeEnvironment::bounded(
             [crate::test_ids::declared_type()],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .unwrap();
         declarations
@@ -51,7 +57,12 @@ fn world() -> World {
     )
     .expect("the empty fixture package checks");
     World {
-        scope: scope_with(fixture::types(object_type()), Vec::new()).scope_view(),
+        scope: {
+            let (bounds, storage) = crate::test_support::context();
+            crate::test_support::built(
+                scope_with(fixture::types(object_type()), Vec::new()).scope_view(&bounds, &storage),
+            )
+        },
         graph: std::sync::Arc::clone(graph.checked()),
     }
 }
@@ -187,30 +198,59 @@ fn area(shape: impl FnOnce(&mut Nodes) -> SourceNodeId) -> CheckedBody {
     nodes.body()
 }
 
-fn run(
-    world: &World,
-    body: &CheckedBody,
-    slots: usize,
-    limits: ScalarLimits,
-) -> (Result<Evaluation, InternalFault>, Meter) {
+fn run(world: &World, body: &CheckedBody, slots: usize) -> Result<Evaluation, InternalFault> {
     let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(limits);
+    let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    // Room for the 10,000-deep tree literal and its copies: these tests
+    // are about stack safety and semantics, not the storage budget.
+    let mut ctx = EvalContext::route_root(
+        &bounds,
+        StorageLimits {
+            pending_bytes: 1 << 26,
+            builder_bytes: 1 << 26,
+        },
+        StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
     let evaluator_body = &body;
-    let result = Machine::new(
+    Machine::new(
         &world.scope,
         &world.graph,
         None,
         &objects,
-        &mut meter,
+        &mut ctx,
         world.graph.dispatch_tables(),
     )
-    .run(evaluator_body.root(), slots, Vec::new());
-    (result, meter)
+    .run(evaluator_body.root(), slots, Vec::new())
 }
 
-fn unlimited(world: &World, body: &CheckedBody, slots: usize) -> (Value, Meter) {
-    let (result, meter) = run(world, body, slots, SCALAR_LIMITS_UNLIMITED);
-    (completed(result), meter)
+fn unlimited(world: &World, body: &CheckedBody, slots: usize) -> Value {
+    completed(run(world, body, slots))
+}
+
+/// A fixture interval of the given endpoints.
+fn interval(lower: i64, upper: i64) -> IntegerInterval {
+    let (bounds, storage) = crate::test_support::context();
+    IntegerInterval::construct(
+        Integer::from(lower),
+        Integer::from(upper),
+        &bounds,
+        &storage,
+    )
+    .expect("a range")
+}
+
+/// A fixture collection type over a fresh `element`.
+fn collection_of(kind: CollectionKind, element: ValueType) -> CollectionType {
+    CollectionType::new(kind, element, None)
+}
+
+/// The value type of a collection of `collection_type`.
+fn collection_value_type(collection_type: CollectionType) -> ValueType {
+    let (bounds, storage) = crate::test_support::context();
+    ValueType::collection(collection_type, &bounds, &storage).expect("a retained descriptor")
 }
 
 fn completed(result: Result<Evaluation, InternalFault>) -> Value {
@@ -231,7 +271,16 @@ fn integer(value: &Value) -> Integer {
     let Value::Integer(number) = value else {
         panic!("an integer, not {value:?}");
     };
-    number.clone()
+    let (bounds, storage) = crate::test_support::context();
+    number
+        .checked_copy(&bounds, &storage)
+        .expect("a fixture integer copies")
+}
+
+/// The canonical decimal spelling of `number`.
+fn integer_text(number: &Integer) -> String {
+    let (bounds, storage) = crate::test_support::context();
+    crate::test_support::built(number.to_decimal_text(&bounds, &storage)).to_string()
 }
 
 /// A union value's active member identifier and integer payload.
@@ -243,26 +292,6 @@ fn describe(value: &Value) -> (String, Vec<Integer>) {
         union.member().identifier().to_owned(),
         union.payload().iter().map(integer).collect(),
     )
-}
-
-/// Every admitted charge, in order, with the value occurrences it requested.
-fn charges(meter: &Meter) -> Vec<(ChargePoint, Option<u64>)> {
-    meter
-        .admitted_charges()
-        .iter()
-        .map(|charge| (charge.point, charge.value_occurrences))
-        .collect()
-}
-
-fn work(meter: &Meter) -> u64 {
-    meter.consumed(LimitKind::WorkUnits)
-}
-
-fn with_work(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        work_units,
-        ..SCALAR_LIMITS_UNLIMITED
-    }
 }
 
 /// FR-322-AC-1: `area` takes the arm of the active member, binding its
@@ -279,7 +308,7 @@ fn case_selects_the_active_members_arm_and_binds_its_payload() {
     ];
     for (member, payload, expected) in cases {
         let body = area(|nodes| nodes.shape(member, payload));
-        let (value, _) = unlimited(&world, &body, 3);
+        let value = unlimited(&world, &body, 3);
         assert_eq!(integer(&value), Integer::from(expected), "{member}");
     }
 }
@@ -316,7 +345,7 @@ fn a_case_in_an_arm_body_evaluates_its_inner_arm() {
         ],
         ValueType::Integer,
     );
-    let (value, _) = unlimited(&world, &nodes.body(), 4);
+    let value = unlimited(&world, &nodes.body(), 4);
     assert_eq!(integer(&value), Integer::from(12_i64));
 }
 
@@ -324,18 +353,16 @@ fn a_case_in_an_arm_body_evaluates_its_inner_arm() {
 /// `Integer[0, 3]`: a running total of 4 leaves the domain.
 fn small_sum(nodes: &mut Nodes) -> SourceNodeId {
     let elements = vec![nodes.int(2), nodes.int(2)];
-    let sequence = CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None);
+    let sequence = || collection_of(CollectionKind::Sequence, ValueType::Integer);
     let collection = nodes.push(
         NodeKind::Collection {
-            collection_type: sequence.clone(),
+            collection_type: sequence(),
             elements,
         },
-        ValueType::collection(sequence),
+        collection_value_type(sequence()),
     );
     let element = nodes.integer_local(3);
-    let small = ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(3_i64)).expect("a range"),
-    );
+    let small = ValueType::Int(interval(0, 3));
     nodes.push(
         NodeKind::Query {
             visit: Visit::Sum,
@@ -350,21 +377,25 @@ fn small_sum(nodes: &mut Nodes) -> SourceNodeId {
 
 /// `sum<N>(x in q: x)` over the literals `values` of `element`, `N` being
 /// `total`.
-fn family_sum(values: Vec<Value>, element: ValueType, total: ValueType) -> CheckedBody {
+fn family_sum(
+    values: Vec<Value>,
+    element: impl Fn() -> ValueType,
+    total: ValueType,
+) -> CheckedBody {
     let mut nodes = Nodes::default();
     let elements = values
         .into_iter()
-        .map(|value| nodes.literal(value, element.clone()))
+        .map(|value| nodes.literal(value, element()))
         .collect();
-    let sequence = CollectionType::new(CollectionKind::Sequence, element.clone(), None);
+    let sequence = || collection_of(CollectionKind::Sequence, element());
     let collection = nodes.push(
         NodeKind::Collection {
-            collection_type: sequence.clone(),
+            collection_type: sequence(),
             elements,
         },
-        ValueType::collection(sequence),
+        collection_value_type(sequence()),
     );
-    let summand = nodes.local(3, element);
+    let summand = nodes.local(3, element());
     nodes.push(
         NodeKind::Query {
             visit: Visit::Sum,
@@ -379,17 +410,26 @@ fn family_sum(values: Vec<Value>, element: ValueType, total: ValueType) -> Check
 }
 
 fn rational(numerator: i64, denominator: i64) -> Value {
+    let (bounds, storage) = crate::test_support::context();
     Value::Rational(
-        filament_exact::Rational::new(Integer::from(numerator), Integer::from(denominator))
-            .expect("a nonzero denominator"),
+        filament_exact::Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("a nonzero denominator"),
     )
 }
 
 fn rational_domain(maximum: i64) -> ValueType {
+    let (bounds, storage) = crate::test_support::context();
     ValueType::Rational(
-        filament_exact::RationalDomain::new(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(maximum)).expect("a range"),
-            IntegerInterval::new(Integer::from(1_i64), Integer::from(2_i64)).expect("a range"),
+        filament_exact::RationalDomain::construct(
+            interval(0, maximum),
+            interval(1, 2),
+            &bounds,
+            &storage,
         )
         .expect("a positive denominator"),
     )
@@ -404,46 +444,59 @@ fn rational_domain(maximum: i64) -> ValueType {
 fn a_rational_or_decimal_total_or_seed_outside_the_domain_is_undefined() {
     let world = world();
     let undefined = |body: CheckedBody| {
-        let (result, _) = run(&world, &body, 4, SCALAR_LIMITS_UNLIMITED);
         matches!(
-            outcome(result),
-            Outcome::Undefined(Undefined::SumOutOfDomain)
+            outcome(run(&world, &body, 4)),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            )))
         )
     };
     // 3 + 3 = 6 is outside [0, 4] but inside [0, 8].
     let threes = || vec![rational(3, 1), rational(3, 1)];
     assert!(undefined(family_sum(
         threes(),
-        rational_domain(4),
+        || rational_domain(4),
         rational_domain(4)
     )));
-    let (result, _) = run(
+    let result = run(
         &world,
-        &family_sum(threes(), rational_domain(4), rational_domain(8)),
+        &family_sum(threes(), || rational_domain(4), rational_domain(8)),
         4,
-        SCALAR_LIMITS_UNLIMITED,
     );
     assert!(matches!(outcome(result), Outcome::Completed(_)));
     // The seed 5 is outside [0, 4] before any addition.
     assert!(undefined(family_sum(
         vec![rational(5, 1), rational(1, 1)],
-        rational_domain(8),
+        || rational_domain(8),
         rational_domain(4),
     )));
     // Decimal: 6.00 + 6.00 = 12.00 is outside [0.00, 10.00].
-    let decimal = filament_exact::DecimalType::new(
-        Integer::from(0_i64),
-        Integer::from(1000_i64),
-        2,
-        2,
-        filament_exact::RoundingMode::NearestEven,
-    )
-    .expect("a decimal type");
-    let six = || Value::Decimal(filament_exact::Decimal::new(Integer::from(600_i64), 2));
+    let (bounds, storage) = crate::test_support::context();
+    let decimal = || {
+        ValueType::Decimal(
+            filament_exact::DecimalType::from_bounds(
+                Integer::from(0_i64),
+                Integer::from(1000_i64),
+                2,
+                2,
+                filament_exact::RoundingMode::NearestEven,
+                &bounds,
+                &storage,
+            )
+            .expect("admitted")
+            .expect("a decimal type"),
+        )
+    };
+    let six = || {
+        Value::Decimal(
+            filament_exact::Decimal::from_coefficient(Integer::from(600_i64), 2, &bounds, &storage)
+                .expect("a decimal"),
+        )
+    };
     assert!(undefined(family_sum(
         vec![six(), six()],
-        ValueType::Decimal(decimal.clone()),
-        ValueType::Decimal(decimal),
+        decimal,
+        decimal()
     )));
 }
 
@@ -460,25 +513,23 @@ fn a_stopped_scrutinee_or_argument_is_the_outcome_with_nothing_after_it() {
         small_sum(&mut nodes);
         nodes.body()
     };
-    let (stopped, alone_meter) = run(&world, &alone, 4, SCALAR_LIMITS_UNLIMITED);
-    assert!(matches!(
-        outcome(stopped),
-        Outcome::Undefined(Undefined::SumOutOfDomain)
-    ));
+    let is_out_of_domain = |result| {
+        matches!(
+            outcome(result),
+            Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+                Undefined::SumOutOfDomain
+            )))
+        )
+    };
+    assert!(is_out_of_domain(run(&world, &alone, 4)));
 
     // case Shape::Circle(sum<Small>(q)) { ... }
     let case = area(|nodes| {
         let sum = small_sum(nodes);
         nodes.construct("Shape", 1, vec![sum])
     });
-    let (result, case_meter) = run(&world, &case, 4, SCALAR_LIMITS_UNLIMITED);
-    assert!(matches!(
-        outcome(result),
-        Outcome::Undefined(Undefined::SumOutOfDomain)
-    ));
-    // No arm was selected and no construction charged: exactly the scrutinee
-    // argument's own charges.
-    assert_eq!(charges(&case_meter), charges(&alone_meter));
+    // No arm was selected and no value built: the argument's own outcome.
+    assert!(is_out_of_domain(run(&world, &case, 4)));
 
     // Shape::Rect(sum<Small>(q), f()): `f` names no function of the graph, so
     // evaluating it would be a fault, not an outcome.
@@ -495,12 +546,7 @@ fn a_stopped_scrutinee_or_argument_is_the_outcome_with_nothing_after_it() {
         nodes.construct("Shape", 2, vec![sum, call]);
         nodes.body()
     };
-    let (result, meter) = run(&world, &construction, 4, SCALAR_LIMITS_UNLIMITED);
-    assert!(matches!(
-        outcome(result),
-        Outcome::Undefined(Undefined::SumOutOfDomain)
-    ));
-    assert_eq!(charges(&meter), charges(&alone_meter));
+    assert!(is_out_of_domain(run(&world, &construction, 4)));
 }
 
 /// FR-322-AC-2: a value that reaches S6a and matches no arm is an S6a
@@ -519,7 +565,7 @@ fn a_scrutinee_matching_no_arm_is_an_s6a_internal_fault() {
         vec![arm(0, vec![], empty), arm(1, vec![0], circle)],
         ValueType::Integer,
     );
-    let (result, _) = run(&world, &nodes.body(), 3, SCALAR_LIMITS_UNLIMITED);
+    let result = run(&world, &nodes.body(), 3);
     let fault = result.expect_err("no arm matches");
     assert_eq!(
         (fault.stage(), fault.invariant()),
@@ -532,7 +578,7 @@ fn a_scrutinee_matching_no_arm_is_an_s6a_internal_fault() {
     let scrutinee = nodes.literal(foreign, fixture::union_type("Shape"));
     let arms = area_arms(&mut nodes);
     nodes.case("Shape", scrutinee, arms, ValueType::Integer);
-    let (result, _) = run(&world, &nodes.body(), 3, SCALAR_LIMITS_UNLIMITED);
+    let result = run(&world, &nodes.body(), 3);
     let fault = result.expect_err("the member is no member of Shape");
     assert_eq!(
         (fault.stage(), fault.invariant()),
@@ -540,80 +586,30 @@ fn a_scrutinee_matching_no_arm_is_an_s6a_internal_fault() {
     );
 }
 
-/// FR-322-AC-3: construction charges one `composite.result-retain` after its
-/// arguments, for the value's occurrences; a `case` charges its scrutinee and
-/// then its selected body and nothing for selection, binding or an unselected
-/// arm; one work unit below the total stops at the body's last work point.
-#[trace("FR-322-AC-3", "TC-832", "FSpec-TC-399", "FSpec-FR-143-AC-14")]
-#[trace("FSpec-FR-146-AC-13", "FSpec-TC-399")]
-#[test]
-fn construction_and_case_charge_exactly_their_accounting_points() {
-    let world = world();
-    let construction = {
-        let mut nodes = Nodes::default();
-        nodes.shape("Rect", &[2, 3]);
-        nodes.body()
-    };
-    let (_, construction_meter) = unlimited(&world, &construction, 0);
-    assert_eq!(
-        charges(&construction_meter),
-        [(ChargePoint::CompositeResultRetain, Some(3))]
-    );
-
-    // The selected body `w * h` over the same two values, run alone.
-    let body = {
-        let mut nodes = Nodes::default();
-        let (width, height) = (nodes.int(2), nodes.int(3));
-        nodes.arithmetic(Arithmetic::Multiply, width, height);
-        nodes.body()
-    };
-    let (_, body_meter) = unlimited(&world, &body, 0);
-    assert!(!charges(&body_meter).is_empty());
-
-    let case = area(|nodes| nodes.shape("Rect", &[2, 3]));
-    let (value, case_meter) = unlimited(&world, &case, 3);
-    assert_eq!(integer(&value), Integer::from(6_i64));
-    let expected: Vec<_> = charges(&construction_meter)
-        .into_iter()
-        .chain(charges(&body_meter))
-        .collect();
-    assert_eq!(charges(&case_meter), expected);
-
-    let total = work(&case_meter);
-    assert_eq!(total, work(&construction_meter) + work(&body_meter));
-    assert!(total > 0);
-    let (result, below) = run(&world, &case, 3, with_work(total - 1));
-    let Outcome::Incomplete(stopped) = outcome(result) else {
-        panic!("one unit below the total stops the run");
-    };
-    assert_eq!(stopped.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(stopped.limit, total - 1);
-    assert_eq!(
-        stopped.consumed + stopped.next_charge.to_u64().expect("a small charge"),
-        total
-    );
-    assert!(charges(&body_meter)
-        .iter()
-        .any(|(point, _)| *point == stopped.charge_point));
-    assert_eq!(work(&below), stopped.consumed);
-    let (result, _) = run(&world, &case, 3, with_work(total));
-    assert_eq!(integer(&completed(result)), Integer::from(6_i64));
-}
-
 /// The recursive sum over `tree` unrolled `depth` levels:
 /// `case t { Leaf(n): n; Branch(n, c): n + <sum of value(c)> }`. The deepest
 /// level's `Branch` arm is never taken.
 fn tree_sum(depth: usize, tree: Value) -> CheckedBody {
-    let tree_type = fixture::union_type("Tree");
-    let option = ValueType::option(tree_type.clone());
+    // One descriptor per level of the unrolled recursion.
+    let bounds = Bounds::new(crate::test_support::value_limits(), Cancel::new());
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
+    let option = || {
+        ValueType::option(fixture::union_type("Tree"), &bounds, &storage)
+            .expect("a retained descriptor")
+    };
+    let mut tree = Some(tree);
     let mut nodes = Nodes::default();
     let mut below: Option<SourceNodeId> = None;
     for level in (0..depth).rev() {
         let scrutinee = if level == 0 {
-            nodes.literal(tree.clone(), tree_type.clone())
+            nodes.literal(
+                tree.take().expect("one root literal"),
+                fixture::union_type("Tree"),
+            )
         } else {
-            let child = nodes.local(1, option.clone());
-            nodes.push(NodeKind::Value(child), tree_type.clone())
+            let child = nodes.local(1, option());
+            nodes.push(NodeKind::Value(child), fixture::union_type("Tree"))
         };
         let leaf = nodes.integer_local(0);
         let branch = match below {
@@ -634,37 +630,17 @@ fn tree_sum(depth: usize, tree: Value) -> CheckedBody {
 }
 
 /// FR-322-AC-4 (the evaluator's half): `case` nesting 10,000 levels deep over
-/// a 10,000-level union value completes under default limits with no host
-/// stack growth, its work is the per-level work times the levels, and
-/// `work_units` one below the total stops while the total completes. The
-/// source recursion through a function call waits on the FR-319 lowering.
+/// a 10,000-level union value completes under the fixture limits with no host
+/// stack growth. The source recursion through a function call waits on the
+/// FR-319 lowering.
 #[trace("FR-322-AC-4", "TC-831")]
 #[test]
-fn case_nesting_ten_thousand_deep_completes_and_stops_at_its_exact_work() {
+fn case_nesting_ten_thousand_deep_completes() {
     const DEPTH: usize = 10_000;
     let world = world();
-    let work_at = |depth: usize| {
-        let (value, meter) = unlimited(&world, &tree_sum(depth, fixture::tree(depth)), 2);
-        assert_eq!(integer(&value), Integer::from(depth as u64));
-        work(&meter)
-    };
-    let per_level = work_at(3) - work_at(2);
-    assert!(per_level > 0);
-
     let body = tree_sum(DEPTH, fixture::tree(DEPTH));
-    let (value, meter) = unlimited(&world, &body, 2);
+    let value = unlimited(&world, &body, 2);
     assert_eq!(integer(&value), Integer::from(DEPTH as u64));
-    let total = work(&meter);
-    assert_eq!(total, work_at(2) + per_level * (DEPTH as u64 - 2));
-
-    let (result, _) = run(&world, &body, 2, with_work(total - 1));
-    let Outcome::Incomplete(stopped) = outcome(result) else {
-        panic!("one unit below the total stops the run");
-    };
-    assert_eq!(stopped.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(stopped.limit, total - 1);
-    let (result, _) = run(&world, &body, 2, with_work(total));
-    assert_eq!(integer(&completed(result)), Integer::from(DEPTH as u64));
 }
 
 /// A `Collection` of `kind` over the `Shape` literals `members`, in order.
@@ -674,19 +650,19 @@ fn shapes(kind: CollectionKind, members: &[(&str, &[i64])]) -> CheckedBody {
         .iter()
         .map(|(member, payload)| nodes.shape(member, payload))
         .collect();
-    let collection_type = CollectionType::new(kind, fixture::union_type("Shape"), None);
+    let collection_type = || collection_of(kind, fixture::union_type("Shape"));
     nodes.push(
         NodeKind::Collection {
-            collection_type: collection_type.clone(),
+            collection_type: collection_type(),
             elements,
         },
-        ValueType::collection(collection_type),
+        collection_value_type(collection_type()),
     );
     nodes.body()
 }
 
 fn elements_of(world: &World, kind: CollectionKind, members: &[(&str, &[i64])]) -> Vec<String> {
-    let (value, _) = unlimited(world, &shapes(kind, members), 0);
+    let value = unlimited(world, &shapes(kind, members), 0);
     let Value::Collection(collection) = value else {
         panic!("a collection");
     };
@@ -695,7 +671,7 @@ fn elements_of(world: &World, kind: CollectionKind, members: &[(&str, &[i64])]) 
         .iter()
         .map(|element| {
             let (member, payload) = describe(element);
-            let payload: Vec<String> = payload.iter().map(ToString::to_string).collect();
+            let payload: Vec<String> = payload.iter().map(integer_text).collect();
             format!("{member}({})", payload.join(", "))
         })
         .collect()
@@ -783,14 +759,13 @@ fn shape_sequence(nodes: &mut Nodes) -> SourceNodeId {
         nodes.shape("Rect", &[2, 3]),
         nodes.shape("Rect", &[2, 3]),
     ];
-    let collection_type =
-        CollectionType::new(CollectionKind::Sequence, fixture::union_type("Shape"), None);
+    let collection_type = || collection_of(CollectionKind::Sequence, fixture::union_type("Shape"));
     nodes.push(
         NodeKind::Collection {
-            collection_type: collection_type.clone(),
+            collection_type: collection_type(),
             elements,
         },
-        ValueType::collection(collection_type),
+        collection_value_type(collection_type()),
     )
 }
 
@@ -815,7 +790,7 @@ fn predicates_and_queries_over_a_union_sequence_follow_occurrence_order() {
             },
             ValueType::Boolean,
         );
-        let (value, _) = unlimited(&world, &nodes.body(), 4);
+        let value = unlimited(&world, &nodes.body(), 4);
         assert!(
             matches!(value, Value::Boolean(answer) if answer == expected),
             "{member}"
@@ -836,14 +811,15 @@ fn predicates_and_queries_over_a_union_sequence_follow_occurrence_order() {
             },
             result,
         );
-        unlimited(&world, &nodes.body(), 4).0
+        unlimited(&world, &nodes.body(), 4)
     };
-    let sequence = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        fixture::union_type("Shape"),
-        None,
-    ));
-    let Value::Collection(kept) = query(Visit::Filter, sequence) else {
+    let sequence = || {
+        collection_value_type(collection_of(
+            CollectionKind::Sequence,
+            fixture::union_type("Shape"),
+        ))
+    };
+    let Value::Collection(kept) = query(Visit::Filter, sequence()) else {
         panic!("filter yields a collection");
     };
     let kept: Vec<_> = kept.elements().iter().map(describe).collect();
@@ -866,7 +842,7 @@ fn predicates_and_queries_over_a_union_sequence_follow_occurrence_order() {
         let source = shape_sequence(&mut nodes);
         let item = nodes.shape(member, payload);
         nodes.push(NodeKind::Contains(source, item), ValueType::Boolean);
-        let (value, _) = unlimited(&world, &nodes.body(), 0);
+        let value = unlimited(&world, &nodes.body(), 0);
         assert!(
             matches!(value, Value::Boolean(answer) if answer == expected),
             "{member}"

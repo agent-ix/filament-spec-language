@@ -17,8 +17,8 @@ timed `Rpc` subject route to EN-6, or to EN-1 under `digital-clocks`, are decide
 with exact-rational, replayed evidence and a zone certificate, and that EN-1
 is no candidate without `digital-clocks`. Verify that EN-1 decides `possible`
 and declines `always possible` and `unique path`. Scope: FR-852-AC-1 to
-FR-852-AC-6, FR-852-AC-32, FR-852-AC-33, FR-243-AC-6; FSpec FR-712-AC-1 to FR-712-AC-4 through FSL's
-engine.
+FR-852-AC-6, FR-852-AC-32, FR-852-AC-33, FR-852-AC-35, FR-243-AC-6; FSpec
+FR-712-AC-1 to FR-712-AC-4 through FSL's engine.
 
 ## Test Procedure
 
@@ -33,6 +33,9 @@ engine.
 9. Analyze step 8's two claims without `options.method`, then with `one`'s guard varied as FR-852-AC-32 lists, and check a certificate that lists whole nodes of a partly trapped graph.
 10. Over step 8's subject with `one` never enabled, set `max_states` and `max_transitions` to the explored graph's counts; subtract unions of more than 10,000 zones.
 11. Over a subject whose `escape` runs only at the instant phase 1 is entered, analyze `always possible` and `unique path` to phase 2; then add a step from later times in phase 1 to a phase 3 that is trapped on entry; then, instead, a second step from phase 0 to phase 2.
+12. Over a timed subject with a state that has no successor and a `terminal
+    when` predicate, set a caller value or storage bound below the predicate's
+    need while all subject steps remain within their bounds.
 
 ## Expected Results
 
@@ -47,5 +50,8 @@ engine.
 - Step 9: step 8's two claims settle `refuted` on `en-6`, replayed; the variants and the rejected listing as FR-852-AC-32 states them.
 - Step 10: the exploration finishes and the decision stops, `incomplete` `LimitReached`; each subtraction completes or stops at its budget (FR-852-AC-33).
 - Step 11: both claims settle `inconclusive` `lasso-not-concretized` with no counterexample; with the further step both settle `refuted` with a replayed two-step path; with the second way `unique path` settles `refuted` by two sequences (FR-852-AC-34).
+- Step 12: the exploration returns no graph and refuses with the common stop
+  record naming the reached bound, setting and needed amount; it does not
+  classify the terminal predicate as false.
 
 Test: `fsl-analyze/tests/it/timed_state_graph.rs`.

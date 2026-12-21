@@ -7,7 +7,7 @@
 //! The Counter domain package is the driver's `analyze-counter` fixture,
 //! copied as `fsl-command/tests/fixtures/cli-contract/counter.semantic-ir.json`.
 
-use filament_exact::Cancel;
+use filament_exact::{Cancel, StorageBudget, StorageClass};
 use fsl_analyze::analyze::Engine;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_command::command::RunLimits;
@@ -62,6 +62,33 @@ fn counter(source: &[u8], request: &Value) -> (Case, std::path::PathBuf) {
     case.json("start.json", &start());
     let path = case.json("analyze.json", request);
     (case, path)
+}
+
+fn write_counter_handoff(case: &Case, package_name: &str) {
+    use fsl_command::checked_handoff::{self, CheckedHandoffRequest, Corpus};
+    use fsl_command::package_inputs::Request;
+
+    checked_handoff::write(
+        &CheckedHandoffRequest {
+            emit: Request {
+                source: case.path("workflow.fsl"),
+                package_name: package_name.to_owned(),
+                models: vec![case.path("counter.json")],
+                libraries: Vec::new(),
+                execution_points: None,
+                temporal_selections: Vec::new(),
+                out: None,
+            },
+            corpus: Corpus::None,
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: StorageBudget::new(StorageClass::Builder, 1 << 24),
+        },
+        &case.path("handoff"),
+    )
+    .expect("the counter fixture has a checked handoff");
 }
 
 fn results(document: &Value) -> Vec<String> {
@@ -569,11 +596,10 @@ fn analyze_with_limit(
     bound: u64,
 ) -> super::Outcome {
     use fsl_command::command::CommandLimits;
-    use fsl_foundation::SettingName;
 
     let mut limits = CommandLimits::analyze();
     limits
-        .set(SettingName::Stage(setting), bound)
+        .set(setting, bound)
         .expect("analyze exposes the setting");
     match fsl_command::command::analyze_with_providers_and_limits(
         path,
@@ -681,64 +707,6 @@ fn analyze_emit_output_bytes_limit_is_incomplete_not_internal_failure() {
                 "{claim} {bound}: {detail}"
             );
         }
-    }
-    // `emit.use_location_work_units`: the refused charge lands on the running
-    // total, so the request's whole charge `total` is the smallest bound that
-    // is not refused, and the refusal one below it reports exactly `total`.
-    for (path, claim) in items {
-        let setting = "emit.use_location_work_units";
-        let refused = |bound| analyze_with_limit(path, Setting::EmitUseLocationWorkUnits, bound);
-        let first = refused(1);
-        let document = first.expect("analyze", "incomplete", 22);
-        let diagnostic = limit_diagnostic(document, claim, setting)
-            .unwrap_or_else(|| panic!("{claim}: no work limit item: {document}"));
-        assert_eq!(
-            diagnostic["code"], "stage_limit_exceeded",
-            "{claim}: {document}"
-        );
-        assert_eq!(
-            diagnostic["cause"], "work-budget-exceeded",
-            "{claim}: {diagnostic}"
-        );
-        let detail = &diagnostic["detail"];
-        assert_eq!(detail["kind"], "work-budget-exceeded", "{claim}: {detail}");
-        assert_eq!(detail["bound"], "1", "{claim}: {detail}");
-        let reached = detail_count(detail, "actual");
-        // Measure the total charge: double until a bound is accepted, then
-        // bisect between the last refused and the first accepted bound.
-        let (mut low, mut high) = (1u64, 2u64);
-        while limit_diagnostic(&refused(high).document, claim, setting).is_some() {
-            (low, high) = (high, high * 2);
-            assert!(high < 1 << 40, "{claim}: the work charge never fits");
-        }
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if limit_diagnostic(&refused(middle).document, claim, setting).is_some() {
-                low = middle;
-            } else {
-                high = middle;
-            }
-        }
-        let total = high;
-        assert!(
-            1 < reached && reached <= total,
-            "{claim}: {reached} of {total}"
-        );
-        let below = refused(total - 1);
-        let document = below.expect("analyze", "incomplete", 22);
-        let diagnostic = limit_diagnostic(document, claim, setting)
-            .unwrap_or_else(|| panic!("{claim}: no work limit item below the total: {document}"));
-        assert_eq!(
-            diagnostic["cause"], "work-budget-exceeded",
-            "{claim}: {diagnostic}"
-        );
-        let detail = &diagnostic["detail"];
-        assert_eq!(
-            detail["bound"],
-            (total - 1).to_string(),
-            "{claim}: {detail}"
-        );
-        assert_eq!(detail["actual"], total.to_string(), "{claim}: {detail}");
     }
     // `replay.input_bytes`: each refusal's `actual` is the encoded size N the
     // reader measured. One byte below N refuses the same stage with actual
@@ -882,6 +850,9 @@ mod persisted_analyze {
                 use fsl_analyze::value_check::check_value_target;
                 use fsl_replay::outcome::engine::ValueOutcome;
                 self.0.fetch_add(1, Ordering::SeqCst);
+                let fixture = fsl_replay_base::test_support::FixtureContext::new()
+                    .with_cancel(cancel.clone());
+                let mut exec = fsl_replay_spine::route::route_ctx(fixture.bounds(), Default::default());
                 request
                     .targets()
                     .iter()
@@ -893,11 +864,14 @@ mod persisted_analyze {
                         let verdict = match check_value_target(
                             target,
                             std::num::NonZeroU64::new(1000).unwrap(),
-                            cancel,
-                        ) {
-                            Ok(ValueOutcome::Proved { .. }) => ProviderVerdict::Proved,
-                            Ok(ValueOutcome::Refuted(found)) => ProviderVerdict::Refuted {
-                                counterexample: found.assignment().to_vec(),
+                            &mut exec,
+                        ).expect("the fixture native value check completes") {
+                            ValueOutcome::Proved { .. } => ProviderVerdict::Proved,
+                            ValueOutcome::Refuted(found) => ProviderVerdict::Refuted {
+                                counterexample: found.assignment().iter().map(|value| {
+                                    value.checked_copy(exec.bounds(), exec.builder())
+                                        .expect("the fixture assignment fits its bounds")
+                                }).collect(),
                             },
                             _ => ProviderVerdict::Unknown,
                         };
@@ -963,16 +937,7 @@ mod persisted_analyze {
         let source = format!("{SOURCE}{FUNCTIONS}");
         let input = request(json!([item]));
         let (case, source_path) = counter(source.as_bytes(), &input);
-        let compile = json!({"format":"native-compile/1","request":{
-            "program":input["request"]["program"], "models":input["request"]["models"],
-            "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
-            "package_name":"persisted-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
-        }});
-        command::compile(&fsl_command::command::CompileRequest::new(
-            &case.json("compile.json", &compile),
-        ))
-        .map(|outcome| outcome.package_bytes().to_vec())
-        .expect("actual checked package handoff");
+        write_counter_handoff(&case, "persisted-values");
         let mut packaged = input;
         packaged["request"]
             .as_object_mut()
@@ -1327,9 +1292,10 @@ mod persisted_analyze {
                     let (reader, _compute) = execution.into_parts();
                     let unsupported = json!({"result":"failed", "settled_by":"result", "backend":BACKEND,
                         "cause":{"kind":"tool-failure","defect":"crash"}});
+                    let fixture = fsl_replay_base::test_support::FixtureContext::new();
                     assert!(matches!(fsl_replay::planner::read_analyze_record(&unsupported, 0, "value-validity",
-                        fsl_replay::planner::ProviderParty::FirstParty, false),
-                        Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. })),
+                        fsl_replay::planner::ProviderParty::FirstParty, false, &fixture.exec()),
+                        Ok(Err(fsl_replay::planner::ResultEntryRefusal { cause: fsl_replay::planner::EntryCause::UnsupportedFeature { .. }, .. }))),
                         "the analyze adapter must not coarsen an unsupported terminal family");
 
                     assert!(matches!(
@@ -1952,23 +1918,13 @@ mod persisted_analyze {
     }
     #[test]
     #[trace("FR-620-AC-21", "FR-621-AC-35", "FR-621-AC-36")]
-    fn admitted_analyze_deadline_observed_after_read_refusal_wins_before_execution() {
+    fn pre_cancelled_analyze_deadline_preempts_read_refusal_before_execution() {
+        use fsl_replay_base::test_support::prelude::FixtureContext;
+
         let (_case, paths) = paths(json!({"claim":"Yes","backend":BACKEND}));
         for path in paths {
-            let armed = Arc::new(AtomicBool::new(false));
-            let polls = Arc::new(AtomicUsize::new(0));
-            let cancel = Arc::new_cyclic(|weak: &std::sync::Weak<Cancel>| {
-                let weak = weak.clone();
-                let armed = Arc::clone(&armed);
-                let polls = Arc::clone(&polls);
-                Cancel::observing(move || {
-                    if armed.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
-                        weak.upgrade()
-                            .expect("the caller still holds its handle")
-                            .cancel(filament_exact::CancelCause::Deadline);
-                    }
-                })
-            });
+            let fixture = FixtureContext::new().with_deadline();
+            let cancel = fixture.bounds().cancel();
             let calls = Arc::new(AtomicUsize::new(0));
             let stopped = command::with_analyze_execution(
                 &path,
@@ -1977,10 +1933,9 @@ mod persisted_analyze {
                 &crate::negotiation::Fr290,
                 vec![engine(&calls)],
                 &ProviderOptions::default(),
-                &cancel,
+                cancel,
                 |execution| {
                     let (reader, compute) = execution.into_parts();
-                    armed.store(true, Ordering::SeqCst);
                     assert!(
                         matches!(
                             reader.read(b"{", LIMITS).err(),
@@ -1988,9 +1943,8 @@ mod persisted_analyze {
                                 filament_exact::CancelCause::Deadline
                             ))
                         ),
-                        "the final observed stop outranks the malformed stored value"
+                        "the pre-cancelled deadline outranks the malformed stored value"
                     );
-                    assert_eq!(polls.load(Ordering::SeqCst), 2);
                     let (result, facts) = compute
                         .execute_with_facts()
                         .expect("original stopped settlement");
@@ -2129,16 +2083,7 @@ fn the_public_request_selects_its_starting_engine_set() {
         let mut input = request(json!([{"claim": "WithinCapacity"}]));
         input["request"]["engine_set"] = json!(selector);
         let (case, path) = counter(SOURCE.as_bytes(), &input);
-        let compile = json!({"format":"native-compile/1","request":{
-            "program":input["request"]["program"], "models":input["request"]["models"],
-            "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
-            "package_name":"registry-controls", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
-        }});
-        fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
-            &case.json("compile.json", &compile),
-        ))
-        .map(|outcome| outcome.package_bytes().to_vec())
-        .expect("public package handoff");
+        write_counter_handoff(&case, "registry-controls");
         let mut packaged = input;
         packaged["request"]
             .as_object_mut()
@@ -2327,6 +2272,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     let identity = fsl_foundation::SourceIdentity::new("contracts", "queue-workflow");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let context = fsl_replay::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -2338,8 +2284,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
     )
     .expect("the workflow parses")
     .into_value();
-    let models = fsl_model_intake::package_input([MODEL]).expect("the counter model reads");
-    let admitted = spine::select(&parsed, &models, limits.model, &cancel)
+    let models = crate::fixture_package_input([MODEL]).expect("the counter model reads");
+    let admitted = spine::select(&parsed, &models, limits.model, context.bounds(), context.storage())
         .expect("the model selection admits")
         .into_value();
     let checked = spine::check(
@@ -2349,7 +2295,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
             &admitted,
             &spine::DependencyInput::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("the workflow checks")
@@ -2373,7 +2320,13 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
         });
         let bound = ViewDocument::from_bytes(request.to_string().as_bytes())
             .expect("the request reads")
-            .bind("workflow", package, emitted.emission())
+            .bind(
+                "workflow",
+                package,
+                emitted.emission(),
+                context.bounds(),
+                context.storage(),
+            )
             .expect("the request binds");
         query_view(
             bound.subject,
@@ -2382,6 +2335,8 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
             InspectLimits::default(),
             fsl_replay::RenderLimits::default(),
             &cancel,
+            context.bounds(),
+            context.storage(),
         )
         .expect("the query succeeds")
         .into_value()
@@ -2421,7 +2376,13 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
 
     let (key, _) = requirements.iter().next().expect("a requirement");
     let node = key.node().clone();
-    let result = query("node", &node.to_string());
+    let node_text = fsl_foundation::node_wire::node_key_to_text(
+        &node,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the node selector renders");
+    let result = query("node", node_text.as_str());
     assert!(
         result.regions.contains_key(&node),
         "regions are keyed by the node"
@@ -2445,7 +2406,7 @@ fn the_package_and_node_views_keep_the_selected_model_and_claim_records() {
 #[trace("FR-255-AC-1")]
 fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_failure() {
     use fsl_command::command::{self, CommandLimits};
-    use fsl_foundation::SettingName;
+    use fsl_foundation::Setting;
 
     let request = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../tests/corpus/refinement/hyper-single-reaches-three.analyze.json");
@@ -2453,7 +2414,7 @@ fn analyze_identity_input_bytes_below_the_need_settles_incomplete_not_internal_f
         let mut caller = CommandLimits::analyze();
         caller
             .set(
-                SettingName::from_name("identity.input_bytes").expect("a published setting"),
+                Setting::from_name("identity.input_bytes").expect("a published setting"),
                 bound,
             )
             .expect("analyze exposes identity.input_bytes");

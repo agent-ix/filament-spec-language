@@ -60,11 +60,13 @@ fn install_flow(model: &mut Value, case: Option<FlowCase>) {
     let mut clauses = Vec::new();
     let (requires, ensures): (&[&str], &[&str]) = match case {
         None => (&["true", "true"], &["true", "true"]),
-        // One metered Boolean connective per clause. A bare literal does
-        // not demonstrate that the caller actually evaluated the clause.
+        // Include a Boolean connective so the control demonstrates that the
+        // caller actually evaluated the clause.
         Some(FlowCase::ContractsPass) => (&["not false", "not false"], &["not false", "not false"]),
         Some(FlowCase::ReceiverReference) => (&["not (self = self)"], &[]),
-        Some(FlowCase::ContractViolation) => (&["not false", "not true"], &["not true", "not false"]),
+        Some(FlowCase::ContractViolation) => {
+            (&["not false", "not true"], &["not true", "not false"])
+        }
         _ => (&[], &[]),
     };
     let mut names = |kind, bodies: &[&str]| -> Vec<String> {
@@ -155,20 +157,16 @@ fn observations(dir: &Path, case: FlowCase) {
 
 fn admit_flow(
     dir: &Path,
-) -> (filament_contract_model::CheckedPackageV2, fsl_semantics::model::intake::ModelPackageInput) {
+) -> (
+    filament_contract_model::CheckedPackageV2,
+    fsl_semantics::model::intake::ModelPackageInput,
+) {
     let bytes = std::fs::read(dir.join("handoff/checked-package.json")).unwrap();
     let model = std::fs::read(dir.join("spine-model.semantic-ir.json")).unwrap();
-    let documents = fsl_model_intake::package_input([model.as_slice()]).unwrap();
-    let evidence = fsl_package::checked_package_evidence(&documents, &Default::default()).unwrap();
+    let documents = crate::fixture_package_input([model.as_slice()]).unwrap();
     let limits = V2ReadLimits::fixture();
-    let package = fsl_package::admit_checked_package_with_catalog(
-        &bytes,
-        &evidence,
-        &Default::default(),
-        limits,
-        &mut limits.native_join_budget(),
-    )
-    .expect("strict package admission retains the process population");
+    let package = fsl_package::admit_checked_package(&bytes, &documents, limits)
+        .expect("strict package admission retains the process population");
     (package, documents)
 }
 
@@ -241,134 +239,33 @@ fn a_populated_process_has_an_exact_admitted_operation_population() {
 
 #[test]
 #[trace("FR-1039-AC-19")]
-fn an_admitted_process_receiver_stops_at_its_first_unpaid_lookup() {
-    use std::sync::{atomic::{AtomicU32, Ordering}, Arc, Mutex};
-
-    use filament_contract_model::{
-        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-        NativeJoinLocusSource,
-    };
-    use filament_exact::{Cancel, CancelCause};
-    use fsl_eval::simulation::model::PackageModelInput;
-    use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-    use fsl_package::{BarePackage, BareSupply, ImportedClauseFailure, ReadEqualityRows, ReadIdentityRows};
-
+fn pre_cancelled_package_process_run_preserves_the_typed_stop() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
-    compile_config_version_with_model(dir, Case::Unchanged, |path| {
-        edit_json(path, |model| install_flow(model, Some(FlowCase::AttemptOnly)));
-        std::fs::write(
-            dir.join("program.fsl"),
-            "language \"ix:native\" edition \"1-draft\";\n\
-             profile v = \"filament.model.complete/v1\";\n\
-             model Config = \"example/config-version\";\n\
-             bound FlowCount on Config::flows [3]\n\
-             pre ReceiverProbe using v on Config::Flow::go { true }\n\
-             post AfterProbe using v on Config::Flow::go { true }\n",
-        ).unwrap();
-    });
-    let (admitted, documents) = admit_flow(dir);
-    let mut setup = V2ReadLimits::fixture().native_join_budget();
-    let identities = ReadIdentityRows::read(
-        &std::fs::read(dir.join("handoff/identities.json")).unwrap(), &admitted, &mut setup,
-    ).unwrap();
-    let equality = ReadEqualityRows::read(
-        &std::fs::read(dir.join("handoff/equality.json")).unwrap(), &admitted,
-    ).unwrap();
-    let bare = BarePackage::new(&admitted).with_supply(
-        BareSupply { identities: &identities, equality: Some(&equality) }, &mut setup,
-    ).unwrap();
-    let model = PackageModelInput::of(&bare, &documents, Default::default()).unwrap();
-    let locus = NativeJoinLocus {
-        source: NativeJoinLocusSource::Package,
-        form: "model-state-clause-declarations",
+    let models = compile_flow(dir, Some(FlowCase::AttemptOnly));
+    let path = dir.join("cancelled.json");
+    std::fs::write(
+        &path,
+        serde_json::to_vec(&json!({"format":"native-run/1", "request":{
+            "models":models,
+            "package":{"directory":"handoff"},
+            "clause":selection(OPERATION)
+        }}))
+        .unwrap(),
+    )
+    .unwrap();
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_deadline();
+    let request = fsl_command::command::RunRequest {
+        cancel: Some(fixture.bounds().cancel()),
+        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
     };
-    let read = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
-        let mut input = InputPreparation::new(Some(budget), cancel, locus);
-        bare.state_clause_declarations_in_model(model.refinement_model(), model.timed_model_keys(), &mut input)
+    let Err(error) = fsl_command::command::run(&request) else {
+        panic!("pre-cancellation must stop package preparation");
     };
-    let cancel = Cancel::new();
-    let mut complete = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let rows = read(&mut complete, &cancel).unwrap();
-    let [before, after] = rows.as_slice() else { panic!("two authentic process clauses") };
-    assert_eq!([before.name.as_str(), after.name.as_str()], ["ReceiverProbe", "AfterProbe"]);
-    assert!(rows.iter().all(|row| row.context.original().node() == OWNER));
-
-    let mut allowance = 0;
-    let mut name_boundary = None;
-    let receiver_prefix = loop {
-        assert!(allowance < complete.consumed().work, "receiver boundary was never reached");
-        let mut limited = NativeJoinBudget::new(allowance, u64::MAX);
-        let _charges = cancel.count_charges();
-        let Err(ImportedClauseFailure::Preparation(failure)) = read(&mut limited, &cancel) else {
-            panic!("the first stop must precede receiver publication");
-        };
-        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-            denied, locus: stopped_at, paid, bound,
-        })) = failure.stop() else { panic!("original work denial: {failure:?}") };
-        assert_eq!(paid, limited.consumed());
-        assert_eq!(bound, allowance);
-        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-        if stopped_at.form == "model-state-clause-claim-inventory"
-            && denied.amount == 1 + "AfterProbe".len() as u128
-            && name_boundary.is_none()
-        {
-            assert_eq!(stopped_at.source, NativeJoinLocusSource::Package);
-            assert_eq!(paid.work, allowance);
-            name_boundary = Some((stopped_at, paid, cancel.charges()));
-        }
-        if stopped_at.form == "model-state-clause-receiver" {
-            assert_eq!(stopped_at.source, NativeJoinLocusSource::Package);
-            assert_eq!(paid.work, allowance);
-            assert_eq!(denied.amount, 1);
-            break paid.work;
-        }
-        allowance = u64::try_from(u128::from(paid.work) + denied.amount).unwrap();
-    };
-    let (name_locus, before_name, name_poll) =
-        name_boundary.expect("the funded name comparison stops before any receiver lookup");
-    assert!(before_name.work < receiver_prefix);
-    assert!(before_name.storage > 0, "the caller already holds the funded name index");
-
-    let armed: Arc<Mutex<Option<Cancel>>> = Arc::new(Mutex::new(None));
-    let trigger = Arc::downgrade(&armed);
-    let polls = AtomicU32::new(0);
-    let during_inventory = Cancel::observing(move || {
-        if polls.fetch_add(1, Ordering::Relaxed) + 1 == name_poll {
-            let arm = trigger.upgrade().expect("the test retains the cancellation handle");
-            let handle = arm.lock().unwrap().take().expect("the cancellation handle is armed");
-            handle.cancel(CancelCause::Requested);
-        }
-    });
-    *armed.lock().unwrap() = Some(during_inventory.clone());
-    let mut cancelled_inventory = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    let Err(ImportedClauseFailure::Preparation(failure)) =
-        read(&mut cancelled_inventory, &during_inventory)
-    else {
-        panic!("cancellation at the name comparison must stop the original inventory");
-    };
-    assert!(matches!(
-        failure.stop(),
-        Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: CancelCause::Requested, locus: stopped_at, paid, ..
-        })) if stopped_at == name_locus && paid == before_name
-    ));
-    assert_eq!(cancelled_inventory.consumed(), before_name);
-
-    let mut interrupted = NativeJoinBudget::new(u64::MAX, u64::MAX);
-    interrupted.accounted_charge(NativeJoinChargeKind::Work, receiver_prefix.into(), locus).unwrap();
-    let prefix = interrupted.consumed();
-    cancel.cancel(CancelCause::Requested);
-    let Err(ImportedClauseFailure::Preparation(failure)) = read(&mut interrupted, &cancel) else {
-        panic!("cancelled preparation must not start the lookup");
-    };
-    assert!(matches!(
-        failure.stop(),
-        Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-            cause: CancelCause::Requested, locus: stopped_at, paid, ..
-        })) if stopped_at == locus && paid == prefix
-    ));
-    assert_eq!(interrupted.consumed(), prefix);
+    let outcome = error.value().unwrap();
+    assert_eq!(error.category().exit_code(), 22);
+    assert_eq!(outcome["code"], "cancelled");
+    assert_eq!(outcome["cause"], "deadline");
 }
 
 #[test]
@@ -412,9 +309,7 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
                     "{message}"
                 );
             }
-            FlowCase::ContractsPass => {
-                assert_eq!(package.1["usage"]["evaluation_admissions"], 4, "{package:?}");
-            }
+            FlowCase::ContractsPass => {}
             FlowCase::ReceiverReference => {
                 let contract = &disposition["operation_contract"];
                 assert_eq!(contract["operation"]["node"], format!("{OWNER}/go"));
@@ -426,7 +321,6 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
                 assert_eq!(contract["operation"]["node"], format!("{OWNER}/go"));
                 assert_eq!(contract["position"], 1);
                 assert_eq!(contract["member"], "Operation.pre[1]");
-                assert_eq!(package.1["usage"]["evaluation_admissions"], 2, "{package:?}");
             }
             FlowCase::FrameViolation => {
                 let witness = &disposition["refusal"]["frame_witness"];

@@ -6,11 +6,11 @@
 )]
 
 use crate::model::intake::{read_record_value_type, OperationNames};
-use crate::model::normalize::ModelRefusal;
+use crate::model::intake::ReadFailure;
 
 use super::meaning_dispatch::MeaningBindingContext;
 
-pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ModelRefusal> {
+pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ReadFailure> {
     read_record_value_type(
         context.package,
         context.type_value,
@@ -20,5 +20,7 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Mo
         context.records,
         OperationNames::OwnerRefuses,
         context.pending,
+        context.bounds,
+        context.storage,
     )
 }

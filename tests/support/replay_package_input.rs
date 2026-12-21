@@ -6,6 +6,11 @@ use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 pub(crate) fn package_input_for_wire(
     wire: &ReplayRequestWire,
 ) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture domain-package documents admit")
 }

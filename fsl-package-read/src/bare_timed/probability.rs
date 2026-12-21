@@ -359,6 +359,13 @@ impl BarePackage<'_> {
         }
         let clock = clock.ok_or_else(pending)?;
         context.work(checked.bound.len() as u128 + 1)?;
+        let (bounds, storage) = {
+            let preparation = context.preparation.borrow();
+            (preparation.bounds(), preparation.storage_owner())
+        };
+        let bound = package_rational(&checked.bound, bounds, storage)
+            .map_err(crate::bare_probability::preparation_stop)?
+            .ok_or_else(pending)?;
         context.storage::<fsl_semantics::source::ConstraintEntry>()?;
         let op = match checked.comparison {
             ClockComparison::Lt => ClockOp::Less,
@@ -373,7 +380,7 @@ impl BarePackage<'_> {
             Vec::new(),
             None,
             op,
-            package_rational(&checked.bound).ok_or_else(pending)?,
+            bound,
             context.key(constraint)?,
             None,
         ))

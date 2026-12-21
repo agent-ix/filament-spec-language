@@ -8,18 +8,18 @@ use filament_semantic_value::checking::CheckMode;
 #[trace("FR-383-AC-25")]
 #[test]
 fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let _heavy = crate::heavy_test::heavy_test();
     const RECORDS: usize = 50_000;
     let names: Vec<String> = (0..RECORDS).map(|index| format!("Node{index}")).collect();
     let keys: Vec<NodeKey> = names
         .iter()
         .map(|name| {
-            NodeKey::new(
+            crate::emit::tests::node_key(
                 "pkg",
                 vec![filament_exact::PathSegment::Text(name.clone())],
                 0,
             )
-            .expect("a fixture node identity")
         })
         .collect();
     let records = (0..RECORDS).map(|index| {
@@ -28,17 +28,22 @@ fn a_100000_node_cycle_emits_and_reads_back_under_supplied_limits() {
             names[index].clone(),
             CompositeShape::Record(vec![FieldDeclaration::new(
                 "next",
-                ValueType::collection(CollectionType::new(
-                    CollectionKind::Sequence,
-                    ValueType::Composite(keys[(index + 1) % RECORDS].clone()),
-                    None,
-                )),
+                ValueType::collection(
+                    CollectionType::new(
+                        CollectionKind::Sequence,
+                        ValueType::Composite(keys[(index + 1) % RECORDS].clone()),
+                        None,
+                    ),
+                    &bounds,
+                    &storage,
+                )
+                .expect("a sequence type"),
                 Presence::Required,
             )]),
         )
     });
-    let types = TypeEnvironment::new(records, []).expect("the cycle types admit");
-    let limits = CheckingLimits::new(500_000).with_work_budget(u64::MAX);
+    let types = crate::emit::tests::type_environment(records, []);
+    let limits = CheckingLimits::new(500_000);
     let mut declarations = PackageDeclarations::new(
         source(),
         "pkg",

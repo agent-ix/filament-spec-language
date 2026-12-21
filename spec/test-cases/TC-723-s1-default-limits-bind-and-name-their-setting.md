@@ -12,7 +12,7 @@ relationships:
 
 Verify that S1's defaults admit realistic deep chains, that one element
 past a default names the S1 setting to raise, and that S1's limits hold
-bytes, tokens, nodes and work only.
+bytes, tokens, nodes and discrete parser visits only.
 
 Scope: FR-256-AC-2, FR-256-AC-3.
 
@@ -41,5 +41,5 @@ Tag the tests `#[trace("TC-723", "FR-256-AC-2")]`, `#[trace("TC-723", "FR-256-AC
 - Step 2: the 10,000-deep input parses; the token-limited nesting parses,
   and one pair deeper stops with `stage_limit_exceeded` naming `s1.tokens`,
   bound 100000 and the count reached.
-- Step 3: the fields are source bytes, tokens, nodes and parser work, and
+- Step 3: the fields are source bytes, tokens, nodes and parser visits, and
   no S1 outcome in this case names a depth.

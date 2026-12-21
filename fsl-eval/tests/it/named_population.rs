@@ -5,12 +5,14 @@
 //! its population reference (FR-322). The S3 half is `fsl-semantics`'s
 //! `named_population`.
 
+use crate::support::route;
+use crate::RouteCopy as _;
 use std::collections::BTreeMap;
 
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::temporal::FormulaNode;
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use fsl_eval::value::{undefined_contract_code, CheckedPackageEvaluation};
 use fsl_foundation::QualifiedName;
 use fsl_package::emit;
@@ -32,20 +34,6 @@ mod evaluator_closure_cases;
 mod fixture;
 
 use fixture::{checked, ident, key, PACKAGE};
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 /// A checked unit, its packages and the snapshots its tests add.
 struct Unit {
@@ -226,9 +214,17 @@ impl Unit {
             context: clause.context().clone(),
             operation: clause.operation().map(|operation| OperationFacts {
                 declaring: operation.declaring().clone(),
-                declaration: operation.declaration().clone(),
+                declaration: operation
+                    .declaration()
+                    .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                    .expect("the route bounds admit the copy"),
             }),
-            operations: self.graph().scope().operations().clone(),
+            operations: self
+                .graph()
+                .scope()
+                .operations()
+                .checked_copy(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route bounds admit the copy"),
             named_populations: fsl_semantics::source::state_clause_named_reads(clause),
         };
         admit_observations(
@@ -246,6 +242,8 @@ impl Unit {
                 input,
             },
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
     }
 
@@ -298,9 +296,14 @@ impl Unit {
     fn evaluate(&self, name: &str, observations: &AdmittedObservations) -> FamilyOutcome<Value> {
         self.package
             .evaluate_clause(
-                &QualifiedName::unqualified(name).expect("a name"),
+                &QualifiedName::unqualified(
+                    name,
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("a name"),
                 observations,
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("the observations evaluate")
             .evaluation
@@ -452,26 +455,45 @@ fn footprint(
     let graph = unit.graph();
     let model = StateModel::new(
         graph.checked().model_selections(),
-        graph.scope().types(),
+        crate::kernel::built(
+            graph
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &unit.packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model views");
     let identity = model
         .type_identity(&key(object_type))
         .expect("the type is declared");
-    let OperationLookup::Declared {
+    let Ok(OperationLookup::Declared {
         declaring,
         operation,
-    } = graph
-        .scope()
-        .operations()
-        .resolve(graph.scope().types(), identity.clone(), operation)
+    }) = graph.scope().operations().resolve(
+        graph.scope().types(),
+        identity.clone(),
+        operation,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
     else {
         panic!("{object_type} declares {operation}");
     };
-    derive_footprint(graph, &model, identity, declaring, operation, &[])
-        .expect("a footprint derives")
+    derive_footprint(
+        graph,
+        &model,
+        identity,
+        declaring,
+        operation,
+        &[],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("a footprint derives")
 }
 
 /// TC-1076 row 8, the footprint half (FR-391-AC-6): `A` reads
@@ -613,6 +635,8 @@ fn a_population_domain_evaluates_as_its_all_instances_spelling() {
             snapshot,
             ObservationLimits::default(),
             &named_populations(clause),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .map(|_| ())
     };
@@ -652,13 +676,13 @@ fn holds_atom(
     unit: &Unit,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
 ) -> FamilyOutcome<Value> {
-    holds_atom_metered(unit, objects, &mut Meter::new(UNLIMITED))
+    holds_atom_metered(unit, objects, &mut route::root(&route::bounds()))
 }
 
 fn holds_atom_metered(
     unit: &Unit,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    meter: &mut Meter,
+    meter: &mut fsl_eval::context::EvalContext<'_>,
 ) -> FamilyOutcome<Value> {
     let [clause] = unit.graph().checked().temporal_clauses() else {
         panic!("one temporal clause");
@@ -1030,6 +1054,8 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         &snapshot,
         ObservationLimits::default(),
         &[],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the complete watcher snapshot admits");
     let over = Value::Reference(
@@ -1052,10 +1078,11 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
     };
     assert!(beyond.position >= formula.nodes().len());
     for atom in [non_holds, beyond] {
-        let mut meter = Meter::new(UNLIMITED);
-        let result = unit
-            .package
-            .evaluate_holds(&atom, over.clone(), &[], &objects, &mut meter);
+        let meter_bounds = route::bounds();
+        let mut meter = route::root(&meter_bounds);
+        let result =
+            unit.package
+                .evaluate_holds(&atom, over.route_copy(), &[], &objects, &mut meter);
         let filament_eval::CallFailure::Fault(fault) =
             result.expect_err("invalid atom must not yield an Evaluation")
         else {
@@ -1064,14 +1091,14 @@ fn invalid_holds_handles_fault_without_spending_the_meter() {
         assert_eq!(fault.stage(), "S6a");
         assert_eq!(fault.invariant(), "holds-atom-resolved-by-clause");
         assert_eq!(fault.named(), &[("position", atom.position.to_string())]);
-        assert_eq!(meter, Meter::new(UNLIMITED), "invalid atom charges nothing");
     }
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = unit
         .package
         .evaluate_holds(
             &fsl_eval::value::HoldsAtom::of_source(clause, valid).expect("a formula use"),
-            over.clone(),
+            over.route_copy(),
             &[],
             &objects,
             &mut meter,

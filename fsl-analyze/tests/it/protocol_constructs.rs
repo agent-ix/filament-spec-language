@@ -3,9 +3,9 @@
 //! over channels, `await` with its `timeout`, `choice`, `check` and
 //! `repeat` (ADR-027 §9 step 4).
 
+use crate::route::TestRoot;
 use std::collections::BTreeSet;
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind, ThreadPath, WaitCause,
@@ -19,6 +19,7 @@ use fsl_replay::{
     IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
     ReachedLimit,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 use crate::fill::{
     attempt, compiled, contracts, json_of, projections, protocol, reachable, sc_system, Reached,
@@ -68,7 +69,9 @@ fn last(transition: &ProtocolTransition) -> String {
 
 /// The JSON of `state`'s key.
 fn key(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Json {
-    let (bytes, _) = system.state_key(state).expect("a key");
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let (bytes, _) = system.state_key(state, &exec).expect("a key");
     json_of(&bytes)
 }
 
@@ -118,12 +121,16 @@ fn queues(system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>) -> Vec<(Js
 fn state_after_send(system: &ProtocolSystem<'_, Sc>) -> ProtocolState<Sc> {
     const MAX_EXPANDED_STATES: usize = 32;
 
-    let mut pending = system.try_initial().expect("initial states settle");
+    let mut pending = system
+        .try_initial(&mut TestRoot::new().exec())
+        .expect("initial states settle");
     for _ in 0..MAX_EXPANDED_STATES {
         let state = pending
             .pop()
             .unwrap_or_else(|| panic!("the initial protocol state was exhausted before S1"));
-        let expansion = system.successors(&state).expect("the state expands");
+        let expansion = system
+            .successors(&state, &mut TestRoot::new().exec())
+            .expect("the state expands");
         for (transition, next) in expansion.successors {
             if transition.kind() == StepKind::Send && last(&transition) == "S1" {
                 return next;
@@ -181,7 +188,9 @@ fn channel_premises_admit_exactly_their_queue_steps() {
     let full = follow(&reached, &[(StepKind::Send, "S1")]);
     assert_eq!(steps_at(&reached, full), []);
     assert_eq!(queues(&system, &reached[full].state)[0].1, [true]);
-    let blocked_threads = system.blocked(&reached[full].state, &[]).expect("blocked");
+    let blocked_threads = system
+        .blocked(&reached[full].state, &[], &mut TestRoot::new().exec())
+        .expect("blocked");
     assert_eq!(
         blocked_threads[0].cause,
         WaitCause::FullQueue {
@@ -313,7 +322,7 @@ fn two_protocols_declaring_one_channel_name_keep_their_queues_apart() {
         assert!(held.contains(&format!("{name}::Pay")), "{name}: {held}");
         assert!(!held.contains(&format!("{other}::Pay")), "{name}: {held}");
         let expansion = system
-            .successors(&sent_state)
+            .successors(&sent_state, &mut TestRoot::new().exec())
             .expect("the sent state expands");
         for kind in [StepKind::Duplicate, StepKind::Lose] {
             let (transition, _) = expansion
@@ -367,7 +376,7 @@ fn unknown_delivery_loop_stops_at_the_fr126_state_limit() {
             max_live_instances: None,
             limits,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the bounded protocol request is admitted");
 
@@ -1003,7 +1012,7 @@ fn structural_moves_add_no_step() {
     );
     assert!(reached[last_state].steps.is_empty());
     let blocked = system
-        .blocked(&reached[last_state].state, &[])
+        .blocked(&reached[last_state].state, &[], &mut TestRoot::new().exec())
         .expect("blocked");
     assert!(blocked.iter().any(|thread| thread.path == left
         && thread.cause
@@ -1479,7 +1488,7 @@ fn a_waiting_receive_names_why_it_waits() {
         let waiting = follow(&reached, &[(StepKind::Send, "S1"), (StepKind::Send, "S2")]);
         assert!(reached[waiting].steps.is_empty());
         system
-            .blocked(&reached[waiting].state, &[])
+            .blocked(&reached[waiting].state, &[], &mut TestRoot::new().exec())
             .expect("blocked")[0]
             .cause
             .clone()
@@ -1508,7 +1517,7 @@ fn a_waiting_receive_names_why_it_waits() {
     );
     assert_eq!(
         system
-            .blocked(&reached[waiting].state, &[])
+            .blocked(&reached[waiting].state, &[], &mut TestRoot::new().exec())
             .expect("blocked")[0]
             .cause,
         WaitCause::EmptyQueue {
@@ -1611,7 +1620,11 @@ fn a_send_step_is_written_with_its_send_record() {
     let system = sc_system(&subject);
     let reached = reachable(&system);
     let (first, after) = &reached[0].steps[0];
-    let (_, post_state) = system.state_key(&reached[*after].state).expect("a key");
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let (_, post_state) = system
+        .state_key(&reached[*after].state, &exec)
+        .expect("a key");
     let found = TemporalCounterexample::<ProtocolTransition> {
         initial_state: 0,
         prefix: vec![ModelStep {
@@ -1628,18 +1641,20 @@ fn a_send_step_is_written_with_its_send_record() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    let over = fsl_eval::simulation::protocol::over_reference(
-        subject.model.simulation.clone(),
-        &subject.protocol,
-        &subject.over,
-    )
-    .expect("the clause's `over` parameter is bound");
     let wire = |max_live_instances| {
+        let over = fsl_eval::simulation::protocol::over_reference(
+            subject.model.simulation.clone(),
+            &subject.protocol,
+            &subject.over,
+            &mut TestRoot::new().exec(),
+        )
+        .expect("the bounded over reference lookup succeeds")
+        .expect("the clause's `over` parameter is bound");
         fsl_replay::protocol_temporal_wire(
             &found,
             &ProtocolWire {
                 protocol: subject.protocol.clone(),
-                over: over.clone(),
+                over,
                 roles: Vec::new(),
                 capacities: Vec::new(),
                 max_live_instances,

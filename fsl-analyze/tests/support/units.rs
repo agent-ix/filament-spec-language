@@ -11,9 +11,12 @@
 
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_semantic_value::checking::CheckMode;
+use std::ops::Index;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Meter, ScalarLimits, Value};
+use filament_exact::Value;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::automaton::translate;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
@@ -22,13 +25,13 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{FixtureContext, FixtureNumberExt};
 
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
-use crate::counter::UNLIMITED;
 pub(crate) use crate::letters::{unguarded, unread, Reads};
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
@@ -131,7 +134,7 @@ pub(crate) fn clause(over: &str, fairness: &str, formula: &str) -> String {
 }
 
 /// The checked package of `text` over `domain`, and its declared clauses.
-pub(crate) fn checked(domain: &Domain, text: &str) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
+pub(crate) fn checked(domain: &Domain, text: &str) -> Arc<CheckedPackage> {
     checked_with_mode(domain, text, CheckMode::Linked)
 }
 
@@ -140,8 +143,13 @@ pub(crate) fn checked_with_mode(
     domain: &Domain,
     text: &str,
     mode: CheckMode,
-) -> (CheckedPackage, Vec<CheckedTemporalClause>) {
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+) -> Arc<CheckedPackage> {
+    let fixture = FixtureContext::new();
+    let packages = crate::shared_world::package_input_or_panic(fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    ));
     let declarations = shared_world::declarations(
         text,
         &UnitSource {
@@ -162,13 +170,7 @@ pub(crate) fn checked_with_mode(
             &fsl_eval::value::S6aRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-    let clauses = graph
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .map(|node| node.clause().clone())
-        .collect();
-    (CheckedPackage::link(graph), clauses)
+    Arc::new(CheckedPackage::link(graph))
 }
 
 /// What this file holds next to the shared world.
@@ -176,8 +178,19 @@ pub(crate) struct UnitExtra {
     /// The native unit the package was checked from.
     pub(crate) unit: Vec<u8>,
     pub(crate) domain: Domain,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
+    pub(crate) clauses: ClauseView,
     pub(crate) keys: Vec<&'static str>,
+}
+
+/// Clause references backed by the world’s checked package.
+pub(crate) struct ClauseView(Arc<CheckedPackage>);
+
+impl Index<usize> for ClauseView {
+    type Output = CheckedTemporalClause;
+
+    fn index(&self, index: usize) -> &Self::Output {
+        self.0.checked().temporal_clauses()[index].clause()
+    }
 }
 
 /// A world: a checked unit, its provisioned snapshots and initial states.
@@ -197,14 +210,14 @@ impl World {
         starts: &[(&'static str, Json)],
         mode: CheckMode,
     ) -> Self {
-        let (package, clauses) = checked_with_mode(&domain, text, mode);
+        let package = checked_with_mode(&domain, text, mode);
         let mut world = Self {
-            package,
+            package: Arc::clone(&package),
             documents: ModelDocuments::new(domain.document.clone()),
             initial: Vec::new(),
             extra: UnitExtra {
                 unit: text.as_bytes().to_vec(),
-                clauses,
+                clauses: ClauseView(package),
                 keys: starts.iter().map(|(key, _)| *key).collect(),
                 domain,
             },
@@ -228,7 +241,7 @@ impl World {
             .write(name, self.extra.domain.package, vec![population])
     }
 
-    pub(crate) fn subject(&self, meter: ScalarLimits) -> ModelSubject<'_> {
+    pub(crate) fn subject(&self) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -250,7 +263,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -259,7 +271,7 @@ impl World {
     }
 
     pub(crate) fn unlimited(&self) -> ModelSubject<'_> {
-        self.subject(UNLIMITED)
+        self.subject()
     }
 
     /// The field `field` of the object `object` at `state`.
@@ -282,7 +294,7 @@ impl World {
 
     pub(crate) fn integer(&self, state: &ModelSimState, object: &str, field: &str) -> i64 {
         match self.field(state, object, field) {
-            Value::Integer(value) => value.to_string().parse().expect("a small value"),
+            Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
             other => panic!("{object}.{field} is not an integer: {other:?}"),
         }
     }
@@ -311,9 +323,9 @@ impl<'w> Atoms<'w> {
         let automaton = translate(
             &world.extra.clauses[0],
             1 << 20,
-            filament_exact::Meter::new(super::units_default_accounting(u64::MAX)),
+            filament_exact::Cancel::new(),
         )
-        .expect("the clause translates");
+            .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one read per atom");
         Self {
             atoms: automaton.atoms().to_vec(),
@@ -328,6 +340,7 @@ impl ModelLetters for Atoms<'_> {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }
@@ -337,7 +350,7 @@ impl ModelLetters for Atoms<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms

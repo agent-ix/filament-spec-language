@@ -4,7 +4,7 @@
 use crate::scalar_wire::U64String as Count;
 #[cfg(target_has_atomic = "64")]
 use filament_exact::Cancel;
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use ix_trace_rs::implements;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -35,15 +35,15 @@ impl<'de> Deserialize<'de> for RequestDiagnostics {
 
 /// Explicit request-wide diagnostic policy; no member has an implicit default.
 ///
-/// Work and retention belong to one diagnostic budget shared by the request
+/// Retention belongs to one diagnostic budget shared by the request
 /// on targets with 64-bit atomics.
 /// Candidate counting alone starts again for each native expansion.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct DiagnosticGrant {
     /// Cumulative retained bytes, charged before retaining model/context data.
     pub retained_bytes: u64,
-    /// The existing kernel scalar policy, with independent diagnostic work.
-    pub scalar_limits: ScalarLimits,
+    /// The kernel value limits diagnostics run under.
+    pub scalar_limits: ValueLimits,
     /// Candidate ceiling for each native expansion, including dependencies.
     pub max_candidates: u64,
 }
@@ -112,12 +112,6 @@ struct ScalarsWire {
     unit_edges: Count,
     #[serde(deserialize_with = "value_occurrences")]
     value_occurrences: Count,
-    #[serde(deserialize_with = "work_units")]
-    work_units: Count,
-    #[serde(deserialize_with = "result_units")]
-    result_units: Count,
-    #[serde(deserialize_with = "projection_bytes")]
-    projection_bytes: Count,
 }
 
 #[implements("FSpec-FR-520-AC-11")]
@@ -176,21 +170,6 @@ fn value_occurrences<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::
     named_count(decoder, "scalar_limits.value_occurrences")
 }
 
-#[implements("FSpec-FR-520-AC-11")]
-fn work_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
-    named_count(decoder, "scalar_limits.work_units")
-}
-
-#[implements("FSpec-FR-520-AC-11")]
-fn result_units<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
-    named_count(decoder, "scalar_limits.result_units")
-}
-
-#[implements("FSpec-FR-520-AC-11")]
-fn projection_bytes<'de, D: Deserializer<'de>>(decoder: D) -> Result<Count, D::Error> {
-    named_count(decoder, "scalar_limits.projection_bytes")
-}
-
 impl From<DiagnosticGrant> for GrantWire {
     #[implements("FSpec-FR-331-AC-78")]
     fn from(grant: DiagnosticGrant) -> Self {
@@ -206,9 +185,6 @@ impl From<DiagnosticGrant> for GrantWire {
                 normalized_scalars: Count(limits.normalized_scalars),
                 unit_edges: Count(limits.unit_edges),
                 value_occurrences: Count(limits.value_occurrences),
-                work_units: Count(limits.work_units),
-                result_units: Count(limits.result_units),
-                projection_bytes: Count(limits.projection_bytes),
             },
             expansion_limits: ExpansionWire {
                 max_candidates: Count(grant.max_candidates),
@@ -223,7 +199,7 @@ impl From<GrantWire> for DiagnosticGrant {
         let limits = grant.scalar_limits;
         Self {
             retained_bytes: grant.retained_bytes.0,
-            scalar_limits: ScalarLimits {
+            scalar_limits: ValueLimits {
                 integer_bits: limits.integer_bits.0,
                 decimal_digits: limits.decimal_digits.0,
                 scale_expansion: limits.scale_expansion.0,
@@ -232,9 +208,6 @@ impl From<GrantWire> for DiagnosticGrant {
                 normalized_scalars: limits.normalized_scalars.0,
                 unit_edges: limits.unit_edges.0,
                 value_occurrences: limits.value_occurrences.0,
-                work_units: limits.work_units.0,
-                result_units: limits.result_units.0,
-                projection_bytes: limits.projection_bytes.0,
             },
             max_candidates: grant.expansion_limits.max_candidates.0,
         }
@@ -254,8 +227,7 @@ mod tests {
             "scalar_limits": {
                 "integer_bits": "0", "decimal_digits": "1", "scale_expansion": "2",
                 "text_input_bytes": "3", "text_scalars": "4", "normalized_scalars": "5",
-                "unit_edges": "6", "value_occurrences": "7", "work_units": "8",
-                "result_units": "9007199254740993", "projection_bytes": "10"
+                "unit_edges": "6", "value_occurrences": "9007199254740993"
             },
             "expansion_limits": {"max_candidates": "0"}
         })
@@ -268,8 +240,7 @@ mod tests {
         let grant: DiagnosticGrant = serde_json::from_value(document.clone()).unwrap();
         assert_eq!(grant.retained_bytes, u64::MAX);
         assert_eq!(grant.scalar_limits.integer_bits, 0);
-        assert_eq!(grant.scalar_limits.result_units, 9_007_199_254_740_993);
-        assert_eq!(grant.scalar_limits.projection_bytes, 10);
+        assert_eq!(grant.scalar_limits.value_occurrences, 9_007_199_254_740_993);
         assert_eq!(grant.max_candidates, 0);
         assert_eq!(serde_json::to_value(grant).unwrap(), document);
         #[cfg(target_has_atomic = "64")]

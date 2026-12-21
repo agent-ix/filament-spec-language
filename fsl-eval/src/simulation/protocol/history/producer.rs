@@ -2,7 +2,7 @@
 //! Original native productions and their jointly readable ancestor projection.
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer, ObjectReference, Value};
+use filament_exact::{ObjectReference, Value};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::implements;
@@ -234,14 +234,6 @@ impl<'owner> Producers<'owner> {
             .with_metadata_admission(&mut self.origins, build)
     }
 
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_copy_inputs<T>(
-        &mut self,
-        build: impl FnOnce(&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget) -> T,
-    ) -> Result<T, ProjectionStop> {
-        self.values.with_copy_inputs(build)
-    }
-
     #[implements("FR-226-AC-9", "FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn types_equal(
         &self,
@@ -412,7 +404,7 @@ impl<'owner> Producers<'owner> {
         marked.resize(self.produced.len(), false);
         let mut pending = driver::capacity(self.produced.len(), self.owner)?;
         let mut mark = |index: ProducerIndex| -> Result<(), super::native::Stop> {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             if self
                 .produced
                 .get(index.0)
@@ -439,7 +431,7 @@ impl<'owner> Producers<'owner> {
                 .get(index.0)
                 .and_then(Option::as_ref)
                 .ok_or_else(|| ProtocolRefusal::fault("a-live-producer-has-its-original-record"))?;
-            driver::work(self.owner, producer.parents.len())?;
+            driver::work(self.owner)?;
             for parent in &producer.parents {
                 let Binding::Produced(parent) = parent else {
                     continue;
@@ -464,7 +456,7 @@ impl<'owner> Producers<'owner> {
         let mut live_values = driver::capacity(self.produced.len(), self.owner)?;
         let mut live_origins = driver::capacity(self.produced.len(), self.owner)?;
         for (producer, live) in self.produced.iter().zip(&marked) {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             if !*live {
                 continue;
             }
@@ -505,7 +497,7 @@ impl<'owner> Producers<'owner> {
             .get(right.0)
             .and_then(Option::as_ref)
             .ok_or_else(super::provenance::absent_profile)?;
-        super::driver::work(self.owner, 1)?;
+        super::driver::work(self.owner)?;
         if left.site != right.site {
             return Ok(false);
         }
@@ -539,7 +531,7 @@ impl<'owner> Producers<'owner> {
             super::witness::reserve_one(&mut pending, self.owner, 16)?;
             pending.push((*root, column));
             while let Some((index, column)) = pending.pop() {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 let producer = self
                     .produced
                     .get(index.0)
@@ -559,7 +551,7 @@ impl<'owner> Producers<'owner> {
                 }
                 flags[column] = true;
                 for parent in &producer.parents {
-                    driver::work(self.owner, 1)?;
+                    driver::work(self.owner)?;
                     if let Binding::Produced(parent) = parent {
                         if parent.0 >= index.0 {
                             return Err(crate::simulation::protocol::ProtocolRefusal::fault(
@@ -577,7 +569,7 @@ impl<'owner> Producers<'owner> {
         let mut indices = driver::reserve(self.produced.len(), 8, self.owner)?;
         indices.resize(self.produced.len(), None);
         for (index, descendants) in columns.iter().enumerate() {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let Some(descendants) = descendants else {
                 continue;
             };
@@ -603,7 +595,7 @@ impl<'owner> Producers<'owner> {
                 .as_ref()
                 .ok_or_else(provenance::absent_profile)?;
             for (slot, parent) in producer.parents.iter().enumerate() {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 if let Binding::Produced(parent) = parent {
                     let parent = indices
                         .get(parent.0)
@@ -656,7 +648,9 @@ impl<'owner> Producers<'owner> {
 #[implements("FR-226-AC-9", "FR-226-AC-13")]
 fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 fn overflow() -> ProjectionStop {

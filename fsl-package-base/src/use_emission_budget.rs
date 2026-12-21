@@ -12,14 +12,32 @@ use std::sync::Mutex;
 #[cfg(feature = "std")]
 #[doc(hidden)]
 pub struct UseEmissionBudgetState {
-    /// Admitted native work and storage.
-    pub ledger: filament_contract_model::NativeJoinBudget,
-    /// Cancellation identity shared with the source checker.
-    pub cancel: filament_exact::Cancel,
-    /// First refused source-use locus.
-    pub first_denial: Option<fsl_semantics::check::SourceUseLocus>,
+    /// Value bounds and cancellation shared with the source checker.
+    pub bounds: filament_exact::Bounds,
+    /// The emission's live storage owner.
+    pub storage: filament_exact::StorageBudget,
+    /// The emission setting recorded when selecting this operation.
+    pub use_location_storage: u64,
     /// Identity of the graph prepared under this state.
     pub prepared_graph: Option<fsl_semantics::check::SourceUseIdentity>,
     /// State shared by a retained source-use grant.
     pub retention_grant: Option<Arc<Mutex<UseEmissionBudgetState>>>,
+}
+
+/// The identity of a source operation, without access to its mutable state.
+#[cfg(feature = "std")]
+#[doc(hidden)]
+pub struct SourceUseOwnerIdentity(Arc<Mutex<UseEmissionBudgetState>>);
+
+#[cfg(feature = "std")]
+impl SourceUseOwnerIdentity {
+    /// Keep the operation live through the ownership check at link.
+    pub fn of(owner: &Arc<Mutex<UseEmissionBudgetState>>) -> Self {
+        Self(Arc::clone(owner))
+    }
+
+    /// Check that the package retained the original source operation.
+    pub fn matches(&self, owner: &Arc<Mutex<UseEmissionBudgetState>>) -> bool {
+        Arc::ptr_eq(&self.0, owner)
+    }
 }

@@ -7,11 +7,11 @@ pub(crate) use engine::{
 };
 use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::Identifier;
+use filament_exact::{Identifier, SemanticStop, Stop};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_protocol::protocol_analysis::finite_replay as engine;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
-use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{live_instance_bound, over_reference, ProtocolTransition};
 use fsl_foundation::QualifiedName;
@@ -27,27 +27,65 @@ use serde_json::Value;
 
 type ProtocolRecord = fsl_replay::ModelCheckRecord<ProtocolTransition>;
 
-/// The trace and its paid prefix travel together through every producer stage.
-pub(crate) struct FundedTrace {
-    trace: SuppliedTrace,
-    ledger: PlanLedger,
-}
-
 /// Read before diagnostic selection so only valid traces require a grant.
+/// The trace's bytes are held under the route's storage for as long as the
+/// trace.
 #[implements("FR-941-AC-14", "FR-941-AC-15", "FR-941-AC-16")]
 pub(crate) fn admit_trace(
-    limits: &crate::analyze::AnalyzeLimits,
-    cancel: &filament_exact::Cancel,
+    exec: &EvalContext<'_>,
     binding: &SubjectBinding<'_>,
     reference: Option<&fsl_semantics::model::observation::DocumentRef>,
-) -> Result<FundedTrace, TraceReadError> {
-    let item = limits.engines.item_budget(limits.subject.meter, cancel);
-    let ledger = PlanLedger::for_finite_replay(&item);
+) -> Result<SuppliedTrace, TraceReadError> {
     let bytes = reference
         .and_then(|reference| binding.snapshots.get(reference))
         .ok_or_else(|| TraceReadError::Defect(TraceDefect::unreadable()))?;
-    let trace = SuppliedTrace::read(bytes, &ledger)?;
-    Ok(FundedTrace { trace, ledger })
+    SuppliedTrace::read(bytes, exec)
+}
+
+/// A kernel stop of the route as a replay fault: a cancellation keeps its own
+/// cause, every other stop is carried unchanged.
+fn stopped<S>(stop: Stop) -> ReplayFault<S> {
+    match stop {
+        Stop::Cancelled { cause } => ReplayFault::Cancelled(cause),
+        stop => ReplayFault::Kernel(stop),
+    }
+}
+
+/// The one-segment qualified name of a clause. A spelling that is not an
+/// identifier broke the checked clause's invariant; a stop of the route is
+/// carried.
+fn clause_name<S>(name: &str, exec: &EvalContext<'_>) -> Result<QualifiedName, ReplayFault<S>> {
+    let identifier = Identifier::construct(name.to_owned(), exec.bounds(), exec.builder())
+        .map_err(|stop| match stop {
+            Stop::Semantic(SemanticStop::InvalidIdentifier) => ReplayFault::Broken,
+            stop => stopped(stop),
+        })?;
+    QualifiedName::new(vec![identifier]).map_err(|_| ReplayFault::Broken)
+}
+
+/// The generated occurrence of the model root of the selected domain package
+/// `package`: `None` when no selection names it or its root key does not
+/// build; a stop of the route is carried.
+fn model_root_occurrence<S>(
+    selections: &[filament_checked::model::domain_package::DomainPackageRef],
+    package: &str,
+    exec: &EvalContext<'_>,
+) -> Result<Option<OccurrenceKey>, ReplayFault<S>> {
+    let Some(selection) = selections
+        .iter()
+        .find(|selection| selection.identity == package)
+    else {
+        return Ok(None);
+    };
+    let root = match fsl_semantics::check::model_root_key(selection, exec.bounds(), exec.builder())
+    {
+        Ok(root) => root,
+        Err(Stop::Semantic(_)) => return Ok(None),
+        Err(stop) => return Err(stopped(stop)),
+    };
+    OccurrenceKey::generated(root, exec.bounds(), exec.builder())
+        .map(Some)
+        .map_err(stopped)
 }
 
 pub(crate) enum FiniteReplayAcquisition<'a> {
@@ -114,9 +152,9 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
         >,
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         letters: &fsl_eval::simulation::model::ClauseLetters<'_, '_>,
-        ledger: &PlanLedger,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self::Evaluation, fsl_eval::automaton::PolicyStateError> {
-        fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, ledger)
+        fsl_replay::evaluate_protocol_trace(system, payload, clause, letters, ctx)
     }
 
     #[implements("FR-941-AC-4")]
@@ -193,7 +231,7 @@ impl Run<'_, '_> {
         counterexample: TemporalCounterexample<ProtocolTransition>,
         clause: Option<&CheckedTemporalClauseNode>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
-        cancel: &filament_exact::Cancel,
+        exec: &mut EvalContext<'_>,
         acquisition: &FiniteReplayAcquisition<'_>,
     ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
     {
@@ -222,14 +260,14 @@ impl Run<'_, '_> {
             max_messages: None,
             max_live_instances: None,
         };
-        let model = ModelSystem::new_with_cancel(self.subject.simulation(), cancel)
+        let model = ModelSystem::new(self.subject.simulation(), exec)
             .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
             .with_identity_limits(self.limits.model_check.identity);
         let clause_letters = match clause {
             Some(node) => Some(
                 model
-                    .clause_letters(node)
-                    .map_err(|_| ReplayFault::Broken)?,
+                    .clause_letters(node, exec)
+                    .map_err(ReplayFault::letters)?,
             ),
             None => None,
         };
@@ -243,6 +281,7 @@ impl Run<'_, '_> {
         let certificate = crate::model_check::protocol_certificate_request(
             self.subject
                 .subject::<fsl_replay::ModelCheckSettlementError>(over.clone())?,
+            exec,
             &[],
             item,
             None,
@@ -250,13 +289,11 @@ impl Run<'_, '_> {
             None,
             None,
         )
+        .map_err(stopped)?
         .ok_or(ReplayFault::Broken)?;
         let shape = match clause {
             Some(node) => {
-                let name = QualifiedName::new(vec![
-                    Identifier::new(node.clause().name()).map_err(|_| ReplayFault::Broken)?
-                ])
-                .map_err(|_| ReplayFault::Broken)?;
+                let name = clause_name(node.clause().name(), exec)?;
                 FiniteReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
@@ -266,23 +303,17 @@ impl Run<'_, '_> {
                 }
             }
             None => {
-                let root = self
-                    .subject
-                    .input
-                    .model_selections
-                    .iter()
-                    .find(|selection| selection.identity == over.population.package)
-                    .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
-                    .ok_or(ReplayFault::Broken)?;
+                let occurrence = model_root_occurrence(
+                    &self.subject.input.model_selections,
+                    &over.population.package,
+                    exec,
+                )?
+                .ok_or(ReplayFault::Broken)?;
                 let target = self
                     .limits
                     .derived_target
                     .clone()
                     .ok_or(ReplayFault::Broken)?;
-                let occurrence = OccurrenceKey::new(
-                    root,
-                    filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-                );
                 FiniteReplayShape {
                     target: RequestTargetWire::function(target.clone(), occurrence.clone()),
                     members: ReplayTargetMembers::function(target),
@@ -302,23 +333,24 @@ impl Run<'_, '_> {
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 certificate: &certificate,
                 limits: &self.limits.model_check,
-                cancel,
                 replay: acquisition.data(shape, None),
             },
             output_owner,
+            exec,
         );
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
         let on_each = self.protocol_activates_on_each();
-        let wire = record.counterexample().and_then(|_| {
-            over_reference(self.subject.simulation(), self.protocol.name(), &over).map(|over| {
-                ProtocolWire {
-                    protocol: self.protocol.name().to_owned(),
-                    over,
-                    roles,
-                    capacities: Vec::new(),
-                    max_live_instances: on_each.then_some(live_instance_bound(None)),
-                }
-            })
+        let over = match record.counterexample() {
+            Some(_) => over_reference(self.subject.simulation(), self.protocol.name(), &over, exec)
+                .map_err(ReplayFault::Stopped)?,
+            None => None,
+        };
+        let wire = over.map(|over| ProtocolWire {
+            protocol: self.protocol.name().to_owned(),
+            over,
+            roles,
+            capacities: Vec::new(),
+            max_live_instances: on_each.then_some(live_instance_bound(None)),
         });
         Ok(RefutedClaim {
             record: Box::new(record),
@@ -351,14 +383,14 @@ fn replay_declined<R>(
 #[implements("FR-731-AC-3")]
 pub(crate) fn replay_trace(
     run: &Run<'_, '_>,
-    trace: &FundedTrace,
+    trace: &SuppliedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
     acquisition: &FiniteReplayAcquisition<'_>,
 ) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
 {
     let subject = run.subject;
-    let verdict = subject.replay::<NativeEvaluation>(&trace.trace, &trace.ledger)?;
+    let verdict = subject.replay::<NativeEvaluation>(trace, exec)?;
     Ok(match verdict {
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
@@ -373,18 +405,13 @@ pub(crate) fn replay_trace(
             let UndefinedStep {
                 counterexample,
                 over,
+                ..
             } = *step;
             let Some(at) = undefined_where(&counterexample) else {
                 return Err(ReplayFault::Broken);
             };
-            let refuted = run.refute(
-                over,
-                counterexample,
-                None,
-                output_owner,
-                cancel,
-                acquisition,
-            )?;
+            let refuted =
+                run.refute(over, counterexample, None, output_owner, exec, acquisition)?;
             FiniteReplayReport::UndefinedStep {
                 refuted: Box::new(refuted),
                 at,
@@ -397,19 +424,13 @@ pub(crate) fn replay_trace(
                 steps,
                 counterexample,
                 over,
+                ..
             } = *claimed;
             let refuted = match counterexample {
                 Some(counterexample) => {
                     let required = subject.required::<fsl_replay::ModelCheckSettlementError>()?;
                     let node = deciding.and_then(|index| required.get(index)).copied();
-                    Some(run.refute(
-                        over,
-                        counterexample,
-                        node,
-                        output_owner,
-                        cancel,
-                        acquisition,
-                    )?)
+                    Some(run.refute(over, counterexample, node, output_owner, exec, acquisition)?)
                 }
                 None => None,
             };
@@ -422,10 +443,10 @@ pub(crate) fn replay_trace(
     })
 }
 
-/// Original output, cancellation, acquisition and fallback letters for replay.
-struct PackageRefutationInputs<'output, 'cancel, 'acquisition, 'source, 'letters> {
+/// Original output, route context, acquisition and fallback letters for replay.
+struct PackageRefutationInputs<'output, 'exec, 'bounds, 'acquisition, 'source, 'letters> {
     output_owner: &'output mut fsl_foundation::budget::OutputAdmission,
-    cancel: &'cancel filament_exact::Cancel,
+    exec: &'exec mut EvalContext<'bounds>,
     acquisition: &'acquisition FiniteReplayAcquisition<'source>,
     no_letters: &'letters dyn ModelLetters,
 }
@@ -437,15 +458,15 @@ fn refute_package<'a>(
     subject: ProtocolSubject<'a>,
     required: Option<&RequiredClause<'_>>,
     payload: TemporalCounterexample<ProtocolTransition>,
-    inputs: PackageRefutationInputs<'_, '_, '_, '_, '_>,
+    inputs: PackageRefutationInputs<'_, '_, '_, '_, '_, '_>,
 ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
     let PackageRefutationInputs {
         output_owner,
-        cancel,
+        exec,
         acquisition,
         no_letters,
     } = inputs;
-    let model = ModelSystem::new_with_cancel(run.simulation(), cancel)
+    let model = ModelSystem::new(run.simulation(), exec)
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
         .with_identity_limits(run.limits.model_check.identity);
     let clause = match required {
@@ -460,6 +481,7 @@ fn refute_package<'a>(
                     clause,
                     occurrence,
                     model.identity_limits(),
+                    exec,
                 )
                 .map_err(ReplayFault::letters)?,
         ),
@@ -468,19 +490,25 @@ fn refute_package<'a>(
     let letters: &dyn ModelLetters = clause_letters
         .as_ref()
         .map_or(no_letters, |letters| letters);
-    let protocol_key = run
+    let protocol_form = run
         .package
         .package()
         .protocol_execution_named(&subject.protocol)
         .map_err(|_| ReplayFault::Broken)?
-        .and_then(|form| run.package.package().node_key(form.protocol.clause()))
+        .ok_or(ReplayFault::Broken)?;
+    let protocol_key = run
+        .package
+        .package()
+        .node_key(
+            protocol_form.protocol.clause(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(stopped)?
         .ok_or(ReplayFault::Broken)?;
     let (shape, claim) = match required {
         Some(RequiredClause::Package { occurrence, clause }) => {
-            let name = QualifiedName::new(vec![
-                Identifier::new(clause.name()).map_err(|_| ReplayFault::Broken)?
-            ])
-            .map_err(|_| ReplayFault::Broken)?;
+            let name = clause_name(clause.name(), exec)?;
             let claim = occurrence.clone();
             (
                 FiniteReplayShape {
@@ -499,14 +527,14 @@ fn refute_package<'a>(
                 .derived_target
                 .clone()
                 .ok_or(ReplayFault::Broken)?;
+            let declaration =
+                OccurrenceKey::declaration(protocol_key.clone(), exec.bounds(), exec.builder())
+                    .map_err(stopped)?;
             (
                 FiniteReplayShape {
-                    target: RequestTargetWire::function(
-                        target.clone(),
-                        OccurrenceKey::declaration(protocol_key.clone()),
-                    ),
+                    target: RequestTargetWire::function(target.clone(), declaration.clone()),
                     members: ReplayTargetMembers::function(target),
-                    occurrence: OccurrenceKey::declaration(protocol_key.clone()),
+                    occurrence: declaration,
                     node: protocol_key,
                     transcript: TRANSCRIPT,
                 },
@@ -515,18 +543,11 @@ fn refute_package<'a>(
         }
     };
     let model_subject_occurrence = if required.is_none() {
-        run.simulation()
-            .input
-            .model_selections
-            .iter()
-            .find(|selection| selection.identity == subject.over.population.package)
-            .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
-            .map(|root| {
-                OccurrenceKey::new(
-                    root,
-                    filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-                )
-            })
+        model_root_occurrence(
+            &run.simulation().input.model_selections,
+            &subject.over.population.package,
+            exec,
+        )?
     } else {
         None
     };
@@ -556,6 +577,7 @@ fn refute_package<'a>(
     };
     let certificate = crate::model_check::protocol_certificate_request(
         subject,
+        exec,
         &[],
         item,
         None,
@@ -563,6 +585,7 @@ fn refute_package<'a>(
         None,
         claim.as_ref(),
     )
+    .map_err(stopped)?
     .ok_or(ReplayFault::Broken)?;
     let outcome = ModelCheckOutcome::Violated {
         counterexample: Box::new(payload),
@@ -574,10 +597,10 @@ fn refute_package<'a>(
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             certificate: &certificate,
             limits: &run.limits.model_check,
-            cancel,
             replay: acquisition.data(shape, model_subject_occurrence),
         },
         output_owner,
+        exec,
     );
     if let Some(failure) = clause_letters
         .as_ref()
@@ -586,20 +609,22 @@ fn refute_package<'a>(
         return Err(ReplayFault::PackageUse(Box::new(failure)));
     }
     let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
-    let wire = record
-        .counterexample()
-        .and_then(|_| over_reference(run.simulation(), &trace.protocol, &trace.over))
-        .map(|over| ProtocolWire {
-            protocol: trace.protocol,
-            over,
-            roles: trace
-                .roles
-                .into_iter()
-                .map(|role| (role.role, role.model))
-                .collect(),
-            capacities: Vec::new(),
-            max_live_instances: None,
-        });
+    let over = match record.counterexample() {
+        Some(_) => over_reference(run.simulation(), &trace.protocol, &trace.over, exec)
+            .map_err(ReplayFault::Stopped)?,
+        None => None,
+    };
+    let wire = over.map(|over| ProtocolWire {
+        protocol: trace.protocol,
+        over,
+        roles: trace
+            .roles
+            .into_iter()
+            .map(|role| (role.role, role.model))
+            .collect(),
+        capacities: Vec::new(),
+        max_live_instances: None,
+    });
     Ok(RefutedClaim {
         record: Box::new(record),
         subject: wire,
@@ -611,19 +636,14 @@ fn refute_package<'a>(
 pub(crate) fn package_replay_trace<'a>(
     run: &PackageFiniteReplay<'a, '_>,
     protocol: &str,
-    trace: &FundedTrace,
+    trace: &SuppliedTrace,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
     acquisition: &FiniteReplayAcquisition<'_>,
     no_letters: &dyn ModelLetters,
 ) -> Result<FiniteReplayReport<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>>
 {
-    let finding = engine::package_replay_trace::<NativeEvaluation>(
-        run,
-        protocol,
-        &trace.trace,
-        &trace.ledger,
-    )?;
+    let finding = engine::package_replay_trace::<NativeEvaluation>(run, protocol, trace, exec)?;
     Ok(match finding.verdict {
         ReplayVerdict::Replayed(steps) => {
             FiniteReplayReport::Replayed(u64::try_from(steps).unwrap_or(u64::MAX))
@@ -644,7 +664,7 @@ pub(crate) fn package_replay_trace<'a>(
                 step.counterexample,
                 PackageRefutationInputs {
                     output_owner,
-                    cancel,
+                    exec,
                     acquisition,
                     no_letters,
                 },
@@ -665,7 +685,7 @@ pub(crate) fn package_replay_trace<'a>(
                     payload,
                     PackageRefutationInputs {
                         output_owner,
-                        cancel,
+                        exec,
                         acquisition,
                         no_letters,
                     },

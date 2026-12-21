@@ -1,17 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3310. Observe the deciding member inside each real evaluation.
 
-use filament_exact::{Integer, ObjectReference, Value};
+use filament_exact::{ObjectReference, StorageBox, Value};
 use filament_semantic_value::location::OperationClauseKind;
 use fsl_eval::simulation::model::{
     operation_clause_probe::{observe, Failure},
     AbstractApplication, Judgement, ModelSystem, PackageModelInput, Rejection,
 };
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use serde_json::{json, Value as Json};
 
-use super::{counter, with_package, CounterStarts, ModelDocuments, CONTRACT, UNLIMITED};
+use super::{counter, with_package, CounterStarts, ModelDocuments, CONTRACT};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Expected {
@@ -76,19 +77,26 @@ pub(super) fn check(pre: &[&str], post: &[&str], expected: Expected) {
     );
     let mut documents = ModelDocuments::new(document);
     let start = documents.start("start", &[("c", 0)]);
-    let subject = counter::subject(&source, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = counter::subject(&source, &documents, vec![start], &["c"]);
     let receiver = counter::reference(&source, &documents, "c");
     with_package(&source, &documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &documents.packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("package admits the imported contract model");
         let mut request = subject.simulation.clone();
         request.input = owned.input();
-        let source = ModelSystem::new(subject.simulation.clone()).expect("source model");
-        let package = ModelSystem::new(request).expect("package model");
+        let source = ModelSystem::new(
+            subject.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("source model");
+        let package = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
+            .expect("package model");
         check_system("source", &source, &receiver, expected);
         check_system("package", &package, &receiver, expected);
     });
@@ -116,10 +124,18 @@ fn check_system(
     receiver: &ObjectReference,
     expected: Expected,
 ) {
-    let initial = system.try_initial().expect("initial domain");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("initial domain");
     assert_eq!(initial.len(), 1);
     let start = &initial[0];
-    let (expansion, failures) = observe(|| system.successors(start).expect("engine expands"));
+    let (expansion, failures) = observe(|| {
+        system
+            .successors(start, &mut exec)
+            .expect("engine expands")
+    });
     check_member(route, &failures, expected);
     if matches!(expected, Expected::Advances) {
         assert_eq!(expansion.successors.len(), 1, "{route}");
@@ -138,7 +154,8 @@ fn check_system(
         .fields
         .insert(
             counter::key("Counter/value"),
-            Value::Integer(Integer::one()),
+            StorageBox::admitted(Value::Integer(fixture_integer_value(1)), fixture_bounds(), fixture_storage())
+                .expect("the fixture post value fits"),
         );
     let application = AbstractApplication {
         pre: start.state(),
@@ -148,7 +165,11 @@ fn check_system(
         post: &post,
         result: None,
     };
-    let (judged, failures) = observe(|| system.judge_application(&application).expect("judge inc"));
+    let (judged, failures) = observe(|| {
+        system
+            .judge_application(&application, &mut exec)
+            .expect("judge inc")
+    });
     check_member(route, &failures, expected);
     assert_eq!(judged.len(), 1, "{route}");
     match (&judged[0].judgement, expected) {

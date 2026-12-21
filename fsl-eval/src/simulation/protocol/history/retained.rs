@@ -22,11 +22,11 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_exact::{
-    BoundedQuantityType, CarriedQuantityType, Charge, ChargePoint, CollectionType, CollectionValue,
-    CompositeValue, DecimalType, EffectiveId, FieldValue, Integer, IntegerInterval, MapType,
-    MapValue, NodeKey, NodePathIter, ObjectReference, OptionValue, PathSegment, Quantity,
-    QuantityCarrier, Rational, RationalDomain, TextProvenance, UnionValue, UnitId, Value, ValueArc,
-    ValueType, VariantId,
+    BoundedQuantityType, CarriedQuantityType, CollectionType, CollectionValue, CompositeValue,
+    DecimalType, EffectiveId, FieldValue, Integer, IntegerInterval, MapType, MapValue, NodeKey,
+    NodePathIter, ObjectReference, OptionValue, PathSegment, Quantity, QuantityCarrier, Rational,
+    RationalDomain, StorageBox, TextProvenance, UnionValue, UnitId, Value, ValueArc, ValueType,
+    VariantId,
 };
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -64,11 +64,16 @@ enum Seen {
     Union(ValueArc<UnionValue>),
     Collection(ValueArc<CollectionValue>),
     Map(ValueArc<MapValue>),
-    Type(Arc<ValueType>),
-    CollectionType(Arc<CollectionType>),
-    MapType(Arc<MapType>),
-    CarriedQuantityType(Arc<CarriedQuantityType>),
-    BoundedQuantityType(Arc<BoundedQuantityType>),
+    /// The kernel does not name the option descriptor's payload type, so its
+    /// strong handle is held erased next to the address it pins.
+    OptionType {
+        id: usize,
+        _pin: Box<dyn std::any::Any>,
+    },
+    CollectionType(StorageBox<CollectionType>),
+    MapType(StorageBox<MapType>),
+    CarriedQuantityType(StorageBox<CarriedQuantityType>),
+    BoundedQuantityType(StorageBox<BoundedQuantityType>),
     StateFields(Arc<Vec<fsl_semantics::model::state::StateField>>),
     Contracts(Arc<BTreeSet<NodeKey>>),
     StatePopulation(Arc<fsl_semantics::model::state::StateObjects>),
@@ -87,7 +92,7 @@ enum StorageId {
     Union(usize),
     Collection(usize),
     Map(usize),
-    Type(usize),
+    OptionType(usize),
     CollectionType(usize),
     MapType(usize),
     CarriedQuantityType(usize),
@@ -99,6 +104,11 @@ enum StorageId {
     StateObjectKey(usize),
     Node(usize),
     Anchor(usize),
+}
+
+/// The address of a retained payload, shared by every clone of its box.
+fn box_id<T>(value: &StorageBox<T>) -> usize {
+    std::ptr::from_ref::<T>(value).addr()
 }
 
 impl Seen {
@@ -114,15 +124,11 @@ impl Seen {
             Self::Union(value) => StorageId::Union(ValueArc::as_ptr(value) as usize),
             Self::Collection(value) => StorageId::Collection(ValueArc::as_ptr(value) as usize),
             Self::Map(value) => StorageId::Map(ValueArc::as_ptr(value) as usize),
-            Self::Type(value) => StorageId::Type(Arc::as_ptr(value) as usize),
-            Self::CollectionType(value) => StorageId::CollectionType(Arc::as_ptr(value) as usize),
-            Self::MapType(value) => StorageId::MapType(Arc::as_ptr(value) as usize),
-            Self::CarriedQuantityType(value) => {
-                StorageId::CarriedQuantityType(Arc::as_ptr(value) as usize)
-            }
-            Self::BoundedQuantityType(value) => {
-                StorageId::BoundedQuantityType(Arc::as_ptr(value) as usize)
-            }
+            Self::OptionType { id, .. } => StorageId::OptionType(*id),
+            Self::CollectionType(value) => StorageId::CollectionType(box_id(value)),
+            Self::MapType(value) => StorageId::MapType(box_id(value)),
+            Self::CarriedQuantityType(value) => StorageId::CarriedQuantityType(box_id(value)),
+            Self::BoundedQuantityType(value) => StorageId::BoundedQuantityType(box_id(value)),
             Self::StateFields(value) => StorageId::StateFields(Arc::as_ptr(value) as usize),
             Self::Contracts(value) => StorageId::Contracts(Arc::as_ptr(value) as usize),
             Self::StatePopulation(value) => StorageId::StatePopulation(Arc::as_ptr(value) as usize),
@@ -161,7 +167,6 @@ enum Task<'value> {
     MarkState(&'value fsl_semantics::model::state::ModelState),
     KnownStateValue(&'value Value),
     KnownNode(&'value NodeKey),
-    ConstructedType(&'value ValueType),
     KnownType(&'value ValueType),
     StateFields(&'value Arc<Vec<fsl_semantics::model::state::StateField>>),
     Contracts(&'value Arc<BTreeSet<NodeKey>>),
@@ -172,7 +177,6 @@ enum Task<'value> {
     Type(&'value ValueType),
     Node(&'value NodeKey),
     BorrowedValue(&'value Value),
-    BorrowedType(&'value ValueType),
     BorrowedNode(&'value NodeKey),
     ConstructedValue(&'value Value),
     Unit(&'value UnitId),
@@ -199,13 +203,12 @@ enum InputStorage {
 enum TypeStorage {
     Retain,
     Known,
-    Constructed,
 }
 impl TypeStorage {
     fn child(self, value: &ValueType) -> Task<'_> {
         match self {
             Self::Retain => Task::Type(value),
-            Self::Known | Self::Constructed => Task::KnownType(value),
+            Self::Known => Task::KnownType(value),
         }
     }
 }
@@ -239,8 +242,8 @@ impl<'owner> LogicalValueRetention<'owner> {
         node: &NodeKey,
     ) -> Result<(), ProjectionStop> {
         let checkpoint = self.seen.len();
-        let result = work(self.owner, 1)
-            .and_then(|()| self.node_with_storage(node, NodeStorage::Constructed));
+        let result =
+            work(self.owner).and_then(|()| self.node_with_storage(node, NodeStorage::Constructed));
         if result.is_err() {
             self.seen.truncate(checkpoint);
         }
@@ -258,7 +261,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     /// no outgoing reference, new node, payload adoption or key walk occurs.
     #[implements("FR-226-AC-13")]
     pub(super) fn require_origin_node(&self, node: &NodeKey) -> Result<(), ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         if self.contains(StorageId::Node(node.package().as_ptr() as usize))? {
             Ok(())
         } else {
@@ -426,7 +429,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             let mut live = false;
             if matches!(entry, Seen::EnumMembers(_)) {
                 for held in &marked.enum_roots {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     if *held == position {
                         live = true;
                         break;
@@ -434,7 +437,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                 }
             }
             for id in &marked.ids {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 if Some(*id) == entry.id() {
                     live = true;
                     break;
@@ -464,15 +467,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         })?;
         // Commit only reads/moves these prepared slots. Admit that sweep work
         // now, while every original pin can still be preserved on refusal.
-        let sweep_work = self
-            .seen
-            .len()
-            .checked_add(additional)
-            .ok_or_else(overflow)?;
-        work(
-            self.owner,
-            u64::try_from(sweep_work).map_err(|_| overflow())?,
-        )?;
+        work(self.owner)?;
         let marked = self.mark.take().expect("active storage mark");
         Ok(StorageSweep {
             keep,
@@ -519,10 +514,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     #[implements("FR-226-AC-13")]
     fn input_text(&self, value: &str, copying: bool) -> Result<(), ProjectionStop> {
         if copying && !value.is_empty() {
-            work(
-                self.owner,
-                u64::try_from(value.len()).map_err(|_| overflow())?,
-            )?;
+            work(self.owner)?;
         }
         self.payload_text(value)
     }
@@ -544,16 +536,16 @@ impl<'owner> LogicalValueRetention<'owner> {
         storage: EffectiveStorage,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         let chain = identity.owner_chain();
         if storage == EffectiveStorage::Retain {
             self.payload_sequence::<filament_exact::OriginalDeclarationKey>(chain.len())?;
         }
         for original in chain {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if copying {
-                work(self.owner, 1)?;
+                work(self.owner)?;
             }
             if storage == EffectiveStorage::Retain {
                 self.input_text(original.package(), copying)?;
@@ -566,7 +558,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     fn mark_id(&mut self, id: StorageId) -> Result<bool, ProjectionStop> {
         let marked = self.mark.as_mut().expect("active storage mark");
         for existing in &marked.ids {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if *existing == id {
                 return Ok(false);
             }
@@ -585,7 +577,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         }
         let address = node.package().as_ptr() as usize;
         for entry in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if matches!(entry, Seen::NodeRoot(key) if key.package().as_ptr() as usize == address) {
                 // Its normal Node mark keeps the existing strong root pin.
                 return Ok(());
@@ -593,7 +585,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         }
         let anchor = StorageId::Anchor(address);
         for entry in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if entry.id() == Some(anchor) {
                 self.mark_id(anchor)?;
                 return Ok(());
@@ -601,7 +593,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         }
         let marked = self.mark.as_mut().expect("active storage mark");
         for entry in &marked.anchors {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if entry.id() == Some(anchor) {
                 return Ok(());
             }
@@ -616,43 +608,12 @@ impl<'owner> LogicalValueRetention<'owner> {
         Ok(())
     }
 
-    /// Original chooser input, before its real shallow container copy. The
-    /// chooser owns that copy's outer reference; this ledger owns the first
-    /// retained shared payload and its own strong pins.
-    pub(super) fn borrowed_value(&mut self, value: &Value) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::BorrowedValue(value))
-    }
-
-    /// Admit the actual copied descriptor's logical fields and register shared
-    /// metadata before cloning. The caller separately admits physical copy
-    /// reservations and each outgoing reference before the native copy.
-    pub(super) fn borrowed_type(&mut self, value: &ValueType) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::BorrowedType(value))
-    }
-
     pub(super) fn borrowed_node(&mut self, node: &NodeKey) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::BorrowedNode(node))
     }
 
-    /// Only the private whole-nth constructor calls this after every borrowed
-    /// seed/type/key copy passed its input hook. Unknown Value container Arcs
-    /// are then actual newly constructed backings, not a variant-based guess.
-    /// No type or node allocation is adopted by this path.
-    /// The actual owned unit copy borrows the original unit descriptor.
-    /// Use the same input mode as a copied Quantity ValueType; outgoing
-    /// native-node references belong to the caller's real copy operation.
-    pub(super) fn admit_unit_copy(&mut self, unit: &UnitId) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::UnitInput(unit))
-    }
-
     pub(super) fn adopt_constructed_value(&mut self, value: &Value) -> Result<(), ProjectionStop> {
         self.walk_atomic(Task::ConstructedValue(value))
-    }
-
-    /// The synchronous original node factory has admitted and constructed
-    /// this actual root under this same owner before this adoption edge.
-    pub(super) fn adopt_constructed_node(&mut self, node: &NodeKey) -> Result<(), ProjectionStop> {
-        self.adopt_constructed_origin_node(node)
     }
 
     /// Share the arena's native-node ledger with retained origin metadata.
@@ -683,7 +644,7 @@ impl<'owner> LogicalValueRetention<'owner> {
     #[implements("FR-226-AC-13")]
     fn contains(&self, id: StorageId) -> Result<bool, ProjectionStop> {
         for entry in &self.seen {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             if entry.id() == Some(id) {
                 return Ok(true);
             }
@@ -716,7 +677,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         let mut pending = Vec::new();
         push(self.owner, &mut pending, root)?;
         while let Some(task) = pending.pop() {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             match task {
                 Task::EnumMembers(index) => self.enum_members(index, &mut pending)?,
                 Task::EnumMemberNames(names) => self.enum_member_names(names)?,
@@ -734,9 +695,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                     self.borrowed_value_parts_using(value, &mut pending, InputStorage::Known)?
                 }
                 Task::KnownNode(node) => self.require_origin_node(node)?,
-                Task::ConstructedType(value) => {
-                    self.type_with_storage(value, &mut pending, false, TypeStorage::Constructed)?
-                }
                 Task::KnownType(value) => {
                     self.type_with_storage(value, &mut pending, false, TypeStorage::Known)?
                 }
@@ -752,7 +710,6 @@ impl<'owner> LogicalValueRetention<'owner> {
                 Task::Type(value) => self.value_type(value, &mut pending)?,
                 Task::Node(node) => self.node(node)?,
                 Task::BorrowedValue(value) => self.borrowed_value_parts(value, &mut pending)?,
-                Task::BorrowedType(value) => self.borrowed_type_parts(value, &mut pending)?,
                 Task::BorrowedNode(node) => self.node_with_reference(node, false)?,
                 Task::ConstructedValue(value) => self.constructed_value(value, &mut pending)?,
                 Task::Unit(unit) => self.unit_parts(unit, &mut pending, true, false)?,
@@ -773,15 +730,11 @@ impl<'owner> LogicalValueRetention<'owner> {
                 )?,
                 Task::CopyEffective(identity) => self.effective_parts(identity, true)?,
                 Task::CopyNode(node) => {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     self.node(node)?;
                 }
                 Task::CopyInteger(integer) => {
-                    // Native small magnitudes use at most four u32 limbs;
-                    // large copies use the public exact owned limb length.
-                    let limbs = integer.copy_footprint().limbs;
-                    let copied = if limbs == 0 { 4 } else { limbs };
-                    work(self.owner, u64::try_from(copied).map_err(|_| overflow())?)?;
+                    work(self.owner)?;
                     integer_bytes(self.owner, integer)?;
                 }
                 Task::Integer(integer) => {
@@ -815,7 +768,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             self.payload(PAYLOAD)?;
             self.payload_sequence::<fsl_semantics::model::state::StateField>(fields.len())?;
             for field in fields.iter() {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 self.payload_text(&field.key.package)?;
                 self.payload_text(&field.key.node)?;
                 self.payload_text(&field.name)?;
@@ -841,13 +794,13 @@ impl<'owner> LogicalValueRetention<'owner> {
         )? {
             self.payload(PAYLOAD)?;
             for _ in 0..contracts.len() {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 self.payload(PAYLOAD)?;
             }
-            work(self.owner, 1)?;
+            work(self.owner)?;
             let mut nodes = contracts.iter();
             loop {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 let Some(node) = nodes.next() else { break };
                 push(self.owner, pending, Task::Node(node))?;
             }
@@ -865,7 +818,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         self.input_text(value.object().as_str(), copying)?;
         push(
@@ -898,7 +851,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         match value {
             Value::Integer(value) => push(
@@ -913,7 +866,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             Value::Rational(value) => rational(self.owner, pending, value, copying)?,
             Value::Decimal(value) => {
                 if copying {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                 }
                 push(
                     self.owner,
@@ -937,7 +890,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             Value::Quantity(value) => quantity(self.owner, pending, value, copying)?,
             Value::Text(value) => {
                 if copying {
-                    work(self.owner, 2)?;
+                    work(self.owner)?;
                 }
                 self.input_text(value.payload().as_str(), copying)?;
                 if let Some(retained) = value.retained_storage() {
@@ -953,10 +906,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             Value::String(value) => self.input_text(value, copying)?,
             Value::Bytes(value) => {
                 if copying {
-                    work(
-                        self.owner,
-                        u64::try_from(value.len()).map_err(|_| overflow())?,
-                    )?;
+                    work(self.owner)?;
                 }
                 self.payload_sequence::<u8>(value.len())?;
             }
@@ -1018,7 +968,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                     self.payload_sequence::<FieldValue>(value.slots().len())?;
                     push(self.owner, pending, Task::Node(value.declaration()))?;
                     for field in value.slots() {
-                        work(self.owner, 1)?;
+                        work(self.owner)?;
                         match field {
                             FieldValue::Present(value) => {
                                 push(self.owner, pending, Task::Value(value))?
@@ -1174,14 +1124,6 @@ impl<'owner> LogicalValueRetention<'owner> {
     // reservations. This original type walk separately admits the logical
     // owned descriptor fields; shared metadata remains payload-once. In
     // particular an inline Integer copy footprint is not its logical limbs.
-    fn borrowed_type_parts<'value>(
-        &mut self,
-        value: &'value ValueType,
-        pending: &mut Vec<Task<'value>>,
-    ) -> Result<(), ProjectionStop> {
-        self.type_with_reference(value, pending, false)
-    }
-
     fn unit_parts<'value>(
         &mut self,
         unit: &'value UnitId,
@@ -1190,7 +1132,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         match unit {
             UnitId::Declared(node) => push(
@@ -1208,7 +1150,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                 self.payload_sequence::<(NodeKey, Integer)>(terms.len())?;
                 for (node, exponent) in terms.iter() {
                     if copying {
-                        work(self.owner, 1)?;
+                        work(self.owner)?;
                     }
                     push(
                         self.owner,
@@ -1244,7 +1186,7 @@ impl<'owner> LogicalValueRetention<'owner> {
         copying: bool,
     ) -> Result<(), ProjectionStop> {
         if copying {
-            work(self.owner, 1)?;
+            work(self.owner)?;
         }
         self.input_text(variant.case(), copying)?;
         push(
@@ -1270,7 +1212,7 @@ impl<'owner> LogicalValueRetention<'owner> {
             UnitId::Declared(node) => push(self.owner, pending, storage.node(node))?,
             UnitId::Compound(terms) => {
                 for (node, _) in terms.iter() {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     push(self.owner, pending, storage.node(node))?;
                 }
             }
@@ -1305,7 +1247,7 @@ impl<'owner> LogicalValueRetention<'owner> {
                     || Seen::Composite(ValueArc::clone(value)),
                 )? {
                     for field in value.slots() {
-                        work(self.owner, 1)?;
+                        work(self.owner)?;
                         match field {
                             FieldValue::Present(value) => {
                                 push(self.owner, pending, Task::ConstructedValue(value))?
@@ -1417,8 +1359,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::CarriedQuantity(value) => {
                 if self.type_root(
-                    StorageId::CarriedQuantityType(Arc::as_ptr(value) as usize),
-                    || Seen::CarriedQuantityType(Arc::clone(value)),
+                    StorageId::CarriedQuantityType(box_id(value)),
+                    || Seen::CarriedQuantityType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1461,12 +1403,15 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::Option(value) => {
                 if self.type_root(
-                    StorageId::Type(Arc::as_ptr(value) as usize),
-                    || Seen::Type(Arc::clone(value)),
+                    StorageId::OptionType(box_id(value)),
+                    || Seen::OptionType {
+                        id: box_id(value),
+                        _pin: Box::new(StorageBox::clone(value)),
+                    },
                     copy_reference,
                     storage,
                 )? {
-                    push(self.owner, pending, storage.child(value))?;
+                    push(self.owner, pending, storage.child(value.payload()))?;
                 }
             }
             ValueType::Composite(value) => push(
@@ -1482,8 +1427,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             )?,
             ValueType::Collection(value) => {
                 if self.type_root(
-                    StorageId::CollectionType(Arc::as_ptr(value) as usize),
-                    || Seen::CollectionType(Arc::clone(value)),
+                    StorageId::CollectionType(box_id(value)),
+                    || Seen::CollectionType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1492,8 +1437,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::Map(value) => {
                 if self.type_root(
-                    StorageId::MapType(Arc::as_ptr(value) as usize),
-                    || Seen::MapType(Arc::clone(value)),
+                    StorageId::MapType(box_id(value)),
+                    || Seen::MapType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1503,8 +1448,8 @@ impl<'owner> LogicalValueRetention<'owner> {
             }
             ValueType::BoundedQuantity(value) => {
                 if self.type_root(
-                    StorageId::BoundedQuantityType(Arc::as_ptr(value) as usize),
-                    || Seen::BoundedQuantityType(Arc::clone(value)),
+                    StorageId::BoundedQuantityType(box_id(value)),
+                    || Seen::BoundedQuantityType(StorageBox::clone(value)),
                     copy_reference,
                     storage,
                 )? {
@@ -1648,7 +1593,7 @@ impl NodeIdentitySink for NodeSink<'_, '_> {
 
     #[implements("FR-226-AC-13")]
     fn visit(&mut self) -> Result<(), Self::Error> {
-        work(self.retention.owner, 1)
+        work(self.retention.owner)
     }
 
     #[implements("FR-226-AC-13")]
@@ -1744,9 +1689,11 @@ fn retain(owner: &DiagnosticBudget, bytes: u64) -> Result<(), ProjectionStop> {
 }
 
 #[implements("FR-226-AC-13")]
-fn work(owner: &DiagnosticBudget, units: u64) -> Result<(), ProjectionStop> {
+fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 
@@ -1767,7 +1714,7 @@ fn sequence<T>(owner: &DiagnosticBudget, len: usize) -> Result<(), ProjectionSto
 // reservation stays distinct from the owner's denied logical-storage charge.
 #[implements("FR-226-AC-13")]
 fn reserve_slot<T>(owner: &DiagnosticBudget, values: &mut Vec<T>) -> Result<(), ProjectionStop> {
-    work(owner, 1)?;
+    work(owner)?;
     let requested = values
         .len()
         .checked_add(1)
@@ -1791,14 +1738,14 @@ fn push<T>(owner: &DiagnosticBudget, values: &mut Vec<T>, value: T) -> Result<()
 
 #[implements("FR-226-AC-13")]
 fn integer_bytes(owner: &DiagnosticBudget, value: &Integer) -> Result<(), ProjectionStop> {
-    let mut admission = super::admission::Admission::new(owner);
-    let result = fsl_foundation::budget::admit_integer_logical_storage(
-        value,
-        &mut admission,
-        &mut || ModelKeyError::Denied,
-        &mut || ModelKeyError::SizeOverflow,
-    );
-    admission.finish(result)
+    work(owner)?;
+    // The logical magnitude in whole 64-bit words, whatever the representation.
+    let bytes = value
+        .magnitude_bits()
+        .div_ceil(64)
+        .checked_mul(8)
+        .ok_or_else(overflow)?;
+    retain(owner, bytes)
 }
 
 #[implements("FR-226-AC-13")]
@@ -1809,7 +1756,7 @@ fn rational<'value>(
     copying: bool,
 ) -> Result<(), ProjectionStop> {
     if copying {
-        work(owner, 1)?;
+        work(owner)?;
     }
     push(
         owner,
@@ -1839,7 +1786,7 @@ fn quantity<'value>(
     copying: bool,
 ) -> Result<(), ProjectionStop> {
     if copying {
-        work(owner, 1)?;
+        work(owner)?;
     }
     rational(owner, pending, value.magnitude(), copying)?;
     push(
@@ -1889,8 +1836,8 @@ fn overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, Cancel, Decimal, Meter, Outcome, ScalarLimits, TextPayload, TextProfile,
-        TextType,
+        admit_text, text_from_str, Bounds, Cancel, Outcome, StorageBudget, StorageClass,
+        TextProfile, TextType, ValueLimits,
     };
     use fsl_foundation::budget::BudgetStop;
     use fsl_foundation::Setting;
@@ -1898,8 +1845,8 @@ mod tests {
 
     use super::*;
 
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 64,
             decimal_digits: 64,
             scale_expansion: 64,
@@ -1908,17 +1855,16 @@ mod tests {
             normalized_scalars: 64,
             unit_edges: 64,
             value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 0,
         }
     }
 
     fn literal() -> Value {
-        let payload = TextPayload::from_source_literal("a", r#""\u0061""#);
+        let payload =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("text bounds");
-        let Outcome::Completed(value) = admit_text(&payload, &kind, &mut Meter::new(limits(64)))
-        else {
+        let bounds = Bounds::new(limits(), Cancel::new());
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        let Outcome::Completed(value) = admit_text(&payload, &kind, &bounds, &storage) else {
             panic!("native fixture text admission");
         };
         Value::Text(value)
@@ -1944,14 +1890,12 @@ mod tests {
             + 8;
         for bound in [0, exact - 1, exact, exact + 1] {
             let request = Cancel::new();
-            let _request_polls = request.count_charges();
-            let owner = DiagnosticBudget::new(bound, limits(2), &request);
+            let owner = DiagnosticBudget::new(bound, limits(), &request);
             let mut retention = LogicalValueRetention::new(&owner);
             match retention.retain(&value) {
                 Ok(()) => {
                     assert!(bound >= exact);
                     assert_eq!(owner.usage().retained_bytes, exact);
-                    assert_eq!(owner.usage().work_units, 2);
                 }
                 Err(ProjectionStop::Owned(BudgetStop::Limit(stop))) => {
                     assert!(bound < exact);
@@ -1967,7 +1911,6 @@ mod tests {
                 }
                 Err(_) => panic!("original diagnostic owner must own the bound"),
             }
-            assert_eq!(request.charges(), 0);
             let Value::Text(text) = &value else {
                 panic!("original Text");
             };
@@ -1979,44 +1922,44 @@ mod tests {
         }
     }
 
-    /// Copy work is additional to inspection and logical storage; native
-    /// shared children keep their original ownership and are not deep-copied.
+    /// Copy admission retains the same logical bytes as retention; a checked
+    /// native copy keeps its data.
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_copy_work_counts_owned_buffers_without_rebilling_logical_lengths() {
-        use fsl_foundation::native_allocation::NoQuotaReservation;
-        let native_reserved = |profile| {
-            let mut allocation = NoQuotaReservation;
-            let payload = TextPayload::from_str_reserved("e\u{301}", &mut allocation)
-                .expect("actual typed native UTF8 input");
+    fn native_copy_admission_retains_the_same_logical_bytes() {
+        let native_runtime = |profile| {
             let kind = TextType::new(0, 2, profile).expect("native bounds");
-            let Outcome::Completed(text) = filament_exact::admit_text_reserved(
-                payload,
-                &kind,
-                &mut Meter::new(limits(64)),
-                &mut allocation,
-            )
-            .expect("native reserved buffers") else {
+            let bounds = Bounds::new(limits(), Cancel::new());
+            let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+            let Outcome::Completed(text) = text_from_str("e\u{301}", &kind, &bounds, &storage)
+            else {
                 panic!("actual native Text")
             };
             Value::Text(text)
         };
-        let decimal = Value::Decimal(Decimal::new(Integer::from(1200_i64), 2));
+        let decimal = Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(
+            1200, 2,
+        ));
         for value in [
-            Value::String("é".into()),
-            Value::Bytes(vec![0, 1, 2]),
+            crate::simulation::protocol::history::test_kit::string("é"),
+            crate::simulation::protocol::history::test_kit::bytes(&[0, 1, 2]),
             literal(),
-            native_reserved(TextProfile::UnicodeScalars),
-            native_reserved(TextProfile::Nfc),
+            native_runtime(TextProfile::UnicodeScalars),
+            native_runtime(TextProfile::Nfc),
             decimal,
-            OptionValue::from_admitted(ValueType::String, Some(Value::String("child".repeat(16)))),
+            crate::test_support::option(
+                ValueType::String,
+                Some(crate::simulation::protocol::history::test_kit::string(
+                    &"child".repeat(16),
+                )),
+            ),
         ] {
             let request = Cancel::new();
-            let retained = DiagnosticBudget::new(1_000_000, limits(4096), &request);
+            let retained = DiagnosticBudget::new(1_000_000, limits(), &request);
             LogicalValueRetention::new(&retained)
                 .retain(&value)
                 .expect("native retention");
-            let copied = DiagnosticBudget::new(1_000_000, limits(4096), &request);
+            let copied = DiagnosticBudget::new(1_000_000, limits(), &request);
             LogicalValueRetention::new(&copied)
                 .retain_copy(&value)
                 .expect("native copy admission");
@@ -2024,39 +1967,14 @@ mod tests {
                 copied.usage().retained_bytes,
                 retained.usage().retained_bytes
             );
-            let extra = match &value {
-                Value::String(text) => 1 + u64::try_from(text.len()).unwrap(),
-                Value::Bytes(bytes) => 1 + u64::try_from(bytes.len()).unwrap(),
-                Value::Text(text) => {
-                    let spelling = match text.payload().provenance() {
-                        TextProvenance::SourceLiteral(spelling) => spelling.len(),
-                        TextProvenance::Runtime => 0,
-                    };
-                    3 + u64::try_from(
-                        text.payload().as_str().len()
-                            + text.retained_storage().map_or(0, str::len)
-                            + spelling,
-                    )
-                    .unwrap()
-                }
-                // Original Value dispatch + Decimal copy + BOTH original
-                // small coefficients' source-grounded four-limb bound.
-                Value::Decimal(_) => 1 + 1 + 4 + 4,
-                Value::Option(_) => 1,
-                _ => panic!("closed fixture kinds"),
-            };
-            assert_eq!(
-                copied.usage().work_units,
-                retained.usage().work_units + extra
-            );
-            let actual = value.clone();
+            let actual = crate::test_support::copy(&value);
             match (&value, &actual) {
                 (Value::String(left), Value::String(right)) => {
-                    assert_eq!(left, right);
+                    assert_eq!(left.as_str(), right.as_str());
                     assert_ne!(left.as_ptr(), right.as_ptr());
                 }
                 (Value::Bytes(left), Value::Bytes(right)) => {
-                    assert_eq!(left, right);
+                    assert_eq!(left.as_slice(), right.as_slice());
                     assert_ne!(left.as_ptr(), right.as_ptr());
                 }
                 (Value::Text(left), Value::Text(right)) => {
@@ -2085,46 +2003,46 @@ mod tests {
         }
     }
 
-    /// The extra owned-byte copy work is funded before the actual native
-    /// clone. No allocation failure is injected into an infallible Clone.
+    /// The copy's retained bytes are admitted before the native copy; a
+    /// refused copy keeps the original input.
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_copy_work_denial_keeps_original_prefix_and_input() {
-        let value = Value::String("original".into());
+    fn native_copy_denial_keeps_original_prefix_and_input() {
+        let value = crate::simulation::protocol::history::test_kit::string("original");
         let request = Cancel::new();
-        let probe = DiagnosticBudget::new(4096, limits(4096), &request);
+        let probe = DiagnosticBudget::new(4096, limits(), &request);
         LogicalValueRetention::new(&probe)
             .retain_copy(&value)
             .unwrap();
         let required = probe.usage();
         for bound in [
             0,
-            required.work_units - 1,
-            required.work_units,
-            required.work_units + 1,
+            required.retained_bytes - 1,
+            required.retained_bytes,
+            required.retained_bytes + 1,
         ] {
-            let owner = DiagnosticBudget::new(4096, limits(bound), &request);
+            let owner = DiagnosticBudget::new(bound, limits(), &request);
             let mut retention = LogicalValueRetention::new(&owner);
             match retention.retain_copy(&value) {
                 Ok(()) => {
-                    assert!(bound >= required.work_units);
+                    assert!(bound >= required.retained_bytes);
                     assert_eq!(owner.usage(), required);
-                    let Value::String(copied) = value.clone() else {
+                    let Value::String(copied) = crate::test_support::copy(&value) else {
                         panic!("native String clone")
                     };
-                    assert_eq!(copied, "original");
+                    assert_eq!(copied.as_str(), "original");
                 }
-                Err(ProjectionStop::Owned(BudgetStop::Accounting(original))) => {
-                    assert!(bound < required.work_units);
-                    assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                    assert_eq!(original.limit, bound);
-                    assert!(owner.usage().work_units <= bound);
+                Err(ProjectionStop::Owned(BudgetStop::Limit(original))) => {
+                    assert!(bound < required.retained_bytes);
+                    assert_eq!(original.setting(), Setting::AnalysisRetainedBytes);
+                    assert_eq!(original.configured_bound(), bound);
+                    assert!(owner.usage().retained_bytes <= bound);
                     assert!(retention.seen.is_empty());
                 }
-                Err(other) => panic!("original work stop: {other:?}"),
+                Err(other) => panic!("original retained stop: {other:?}"),
             }
         }
-        let owner = DiagnosticBudget::new(4096, limits(4096), &request);
+        let owner = DiagnosticBudget::new(4096, limits(), &request);
         owner.cancel(filament_exact::CancelCause::Requested);
         let mut retention = LogicalValueRetention::new(&owner);
         assert!(matches!(
@@ -2135,7 +2053,7 @@ mod tests {
         ));
         assert_eq!(owner.usage().retained_bytes, 0);
         assert!(retention.seen.is_empty());
-        assert!(matches!(&value, Value::String(original) if original == "original"));
+        assert!(matches!(&value, Value::String(original) if original.as_str() == "original"));
     }
 
     /// Shared storage is distinguished from a mathematically equal new datum.
@@ -2143,9 +2061,9 @@ mod tests {
     #[test]
     fn shared_nested_payload_is_pinned_once_across_promotions() {
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(8192, limits(128), &request);
+        let owner = DiagnosticBudget::new(8192, limits(), &request);
         let mut retention = LogicalValueRetention::new(&owner);
-        let value = OptionValue::none(ValueType::Boolean);
+        let value = crate::test_support::option_none(ValueType::Boolean);
         let Value::Option(payload) = &value else {
             panic!("native option");
         };
@@ -2164,7 +2082,7 @@ mod tests {
             256 + 8 + u64::try_from(size_of::<Task<'_>>()).expect("task size") + 8
         );
         assert_eq!(ValueArc::count(payload), 2, "no second payload pin");
-        let fresh = OptionValue::none(ValueType::Boolean);
+        let fresh = crate::test_support::option_none(ValueType::Boolean);
         let before = owner.usage().retained_bytes;
         assert!(retention.retain(&fresh).is_ok());
         assert_eq!(
@@ -2180,13 +2098,19 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn nested_node_storage_remains_pinned_across_root_promotions() {
-        let child = NodeKey::new("p", vec![PathSegment::Text("leaf".into())], 0)
-            .expect("native child identity");
-        let parent = NodeKey::new("p", vec![PathSegment::Node(child.clone())], 0)
-            .expect("native parent identity");
-        let parent_value = Value::Population(filament_exact::PopulationId::new(parent));
-        let child_value = Value::Population(filament_exact::PopulationId::new(child));
-        let owner = DiagnosticBudget::new(16384, limits(256), &Cancel::new());
+        let child = crate::simulation::protocol::history::test_kit::node_key(
+            "p",
+            vec![PathSegment::Text("leaf".into())],
+            0,
+        );
+        let parent = crate::simulation::protocol::history::test_kit::node_key(
+            "p",
+            vec![PathSegment::Node(child.clone())],
+            0,
+        );
+        let parent_value = crate::simulation::protocol::history::test_kit::population(parent);
+        let child_value = crate::simulation::protocol::history::test_kit::population(child);
+        let owner = DiagnosticBudget::new(16384, limits(), &Cancel::new());
         let mut retention = LogicalValueRetention::new(&owner);
         assert!(retention.retain(&parent_value).is_ok());
         assert_eq!(retention.seen.len(), 2);
@@ -2199,10 +2123,13 @@ mod tests {
             2,
             "the child already owns a pinned ledger entry"
         );
-        let equal_distinct = Value::Population(filament_exact::PopulationId::new(
-            NodeKey::new("p", vec![PathSegment::Text("leaf".into())], 0)
-                .expect("equal but separately owned node"),
-        ));
+        let equal_distinct = crate::simulation::protocol::history::test_kit::population(
+            crate::simulation::protocol::history::test_kit::node_key(
+                "p",
+                vec![PathSegment::Text("leaf".into())],
+                0,
+            ),
+        );
         assert!(retention.retain(&equal_distinct).is_ok());
         assert_eq!(
             retention.seen.len(),
@@ -2216,11 +2143,11 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn failed_promotion_discards_new_pins_without_refunding_the_owner() {
-        let value = OptionValue::none(ValueType::Boolean);
+        let value = crate::test_support::option_none(ValueType::Boolean);
         let Value::Option(payload) = &value else {
             panic!("native option");
         };
-        let owner = DiagnosticBudget::new(512, limits(32), &Cancel::new());
+        let owner = DiagnosticBudget::new(512, limits(), &Cancel::new());
         let mut retention = LogicalValueRetention::new(&owner);
         assert!(matches!(
             retention.retain(&value),
@@ -2242,33 +2169,32 @@ mod tests {
         assert!(retention.seen.is_empty());
     }
 
-    /// Logical lengths do not change when an input String has spare capacity;
-    /// the borrowed inspector also preserves pre-normalized decimal provenance.
+    /// Separately stored equal Strings owe the same logical bytes; the
+    /// borrowed inspector also preserves pre-normalized decimal provenance.
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_storage_capacity_and_numeric_cache_do_not_change_logical_cost() {
-        let mut spacious = String::with_capacity(4096);
-        spacious.push_str("same");
-        let compact = String::from("same");
+    fn native_storage_and_decimal_provenance_do_not_change_logical_cost() {
         let mut usage = Vec::new();
-        for value in [Value::String(spacious), Value::String(compact)] {
-            let owner = DiagnosticBudget::new(4096, limits(32), &Cancel::new());
+        for value in [
+            crate::simulation::protocol::history::test_kit::string("same"),
+            crate::simulation::protocol::history::test_kit::string("same"),
+        ] {
+            let owner = DiagnosticBudget::new(4096, limits(), &Cancel::new());
             assert!(LogicalValueRetention::new(&owner).retain(&value).is_ok());
             usage.push(owner.usage());
         }
         assert_eq!(usage[0], usage[1]);
 
-        let decimal = Value::Decimal(Decimal::new(Integer::from(1200_i64), 2));
+        let decimal = Value::Decimal(crate::simulation::protocol::history::test_kit::decimal(
+            1200, 2,
+        ));
         let Value::Decimal(original) = &decimal else {
             panic!("native Decimal");
         };
-        let owner = DiagnosticBudget::new(4096, limits(32), &Cancel::new());
+        let owner = DiagnosticBudget::new(4096, limits(), &Cancel::new());
         assert!(LogicalValueRetention::new(&owner).retain(&decimal).is_ok());
         let cold = owner.usage();
-        // Warm the native implementation cache outside the diagnostic owner;
-        // this does not change either original representation or logical limbs.
-        let _ = original.representation().coefficient().as_big();
-        let warmed = DiagnosticBudget::new(4096, limits(32), &Cancel::new());
+        let warmed = DiagnosticBudget::new(4096, limits(), &Cancel::new());
         assert!(LogicalValueRetention::new(&warmed).retain(&decimal).is_ok());
         assert_eq!(cold, warmed.usage());
         assert_eq!(
@@ -2284,18 +2210,24 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_pins_actual_child_and_keeps_unseen_baseline_unpaid() {
-        let child = NodeKey::new("child", vec![PathSegment::Text("leaf".into())], 0)
-            .expect("actual native child");
-        let parent = NodeKey::new("parent", vec![PathSegment::Node(child.clone())], 0)
-            .expect("actual native parent");
+        let child = crate::simulation::protocol::history::test_kit::node_key(
+            "child",
+            vec![PathSegment::Text("leaf".into())],
+            0,
+        );
+        let parent = crate::simulation::protocol::history::test_kit::node_key(
+            "parent",
+            vec![PathSegment::Node(child.clone())],
+            0,
+        );
         let child_address = child.package().as_ptr() as usize;
         let parent_address = parent.package().as_ptr() as usize;
-        let owner = DiagnosticBudget::new(1_000_000, limits(100_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(1_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         retained
-            .retain(&Value::Population(filament_exact::PopulationId::new(
+            .retain(&crate::simulation::protocol::history::test_kit::population(
                 parent,
-            )))
+            ))
             .expect("parent retains actual child graph");
         retained.begin_mark();
         retained.mark_node(&child).expect("actual child root");
@@ -2311,8 +2243,11 @@ mod tests {
             "dead parent payload entry is released"
         );
         assert!(retained.seen.iter().any(|entry| matches!(entry, Seen::NodeAnchor(key) if key.package().as_ptr() as usize == child_address)), "surviving descendant has its own paid original strong pin");
-        let unseen = NodeKey::new("baseline", vec![PathSegment::Node(child.clone())], 0)
-            .expect("actual fixed baseline ancestor");
+        let unseen = crate::simulation::protocol::history::test_kit::node_key(
+            "baseline",
+            vec![PathSegment::Node(child.clone())],
+            0,
+        );
         let unseen_address = unseen.package().as_ptr() as usize;
         retained.begin_mark();
         retained
@@ -2347,7 +2282,7 @@ mod tests {
             };
             let root = reference.universe().root_type();
             let id = StorageId::Node(root.package().as_ptr() as usize);
-            let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+            let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
             let mut retained = LogicalValueRetention::new(&owner);
             retained.retain_prepared_reference(&reference).unwrap();
             assert!(retained.contains(id).unwrap());
@@ -2381,7 +2316,7 @@ mod tests {
             let Value::Reference(reference) = value else {
                 panic!("the fixture's original native reference")
             };
-            let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+            let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
             let mut retained = LogicalValueRetention::new(&owner);
             retained.retain_prepared_reference(&reference).unwrap();
             let held = retained.seen.len();
@@ -2429,7 +2364,7 @@ mod tests {
         let contracts = supplied_native_contracts();
         let alias = Arc::clone(&contracts);
         let separate = Arc::new(contracts.as_ref().clone());
-        let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         let holds = Arc::strong_count(&contracts);
         retained.retain_contracts(&contracts).unwrap();
@@ -2472,7 +2407,7 @@ mod tests {
     #[test]
     fn native_contract_mark_preserves_only_live_original_parent_pin_without_refund() {
         let contracts = supplied_native_contracts();
-        let owner = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+        let owner = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
         let mut retained = LogicalValueRetention::new(&owner);
         retained.retain_contracts(&contracts).unwrap();
         assert_eq!(Arc::strong_count(&contracts), 2);
@@ -2508,15 +2443,15 @@ mod tests {
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn native_contract_registration_keeps_zero_exact_work_storage_and_cancel_prefixes() {
+    fn native_contract_registration_keeps_zero_exact_storage_and_cancel_prefixes() {
         let contracts = supplied_native_contracts();
-        let measured = DiagnosticBudget::new(10_000_000, limits(1_000_000), &Cancel::new());
+        let measured = DiagnosticBudget::new(10_000_000, limits(), &Cancel::new());
         {
             let mut retained = LogicalValueRetention::new(&measured);
             retained.retain_contracts(&contracts).unwrap();
         }
         let exact = measured.usage();
-        assert!(exact.retained_bytes > 0 && exact.work_units > 0);
+        assert!(exact.retained_bytes > 0);
         assert_eq!(Arc::strong_count(&contracts), 1);
         for bytes in [
             0,
@@ -2524,7 +2459,7 @@ mod tests {
             exact.retained_bytes,
             exact.retained_bytes + 1,
         ] {
-            let owner = DiagnosticBudget::new(bytes, limits(exact.work_units + 1), &Cancel::new());
+            let owner = DiagnosticBudget::new(bytes, limits(), &Cancel::new());
             let mut retained = LogicalValueRetention::new(&owner);
             let result = retained.retain_contracts(&contracts);
             assert_eq!(result.is_ok(), bytes >= exact.retained_bytes);
@@ -2537,28 +2472,8 @@ mod tests {
                 assert!(owner.usage().retained_bytes <= bytes);
             }
         }
-        for units in [
-            0,
-            exact.work_units - 1,
-            exact.work_units,
-            exact.work_units + 1,
-        ] {
-            let owner = DiagnosticBudget::new(exact.retained_bytes, limits(units), &Cancel::new());
-            let mut retained = LogicalValueRetention::new(&owner);
-            let result = retained.retain_contracts(&contracts);
-            assert_eq!(result.is_ok(), units >= exact.work_units);
-            if units < exact.work_units {
-                assert!(matches!(
-                    result,
-                    Err(ProjectionStop::Owned(BudgetStop::Accounting(_)))
-                ));
-                assert!(retained.seen.is_empty());
-                assert_eq!(Arc::strong_count(&contracts), 1);
-                assert!(owner.usage().work_units <= units);
-            }
-        }
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(exact.retained_bytes, limits(exact.work_units), &request);
+        let owner = DiagnosticBudget::new(exact.retained_bytes, limits(), &request);
         owner.cancel(filament_exact::CancelCause::Requested);
         let mut retained = LogicalValueRetention::new(&owner);
         assert!(matches!(

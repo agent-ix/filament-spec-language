@@ -8,8 +8,6 @@
 //! planner-result label. The `step_for_step` fact is FSpec FR-820's declared
 //! type.
 
-use filament_exact::NodeKey;
-use fsl_foundation::node_wire::{node_key_from_json, node_key_to_json};
 use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::planner::StepForStep;
 use fsl_replay::spine::{
@@ -18,7 +16,6 @@ use fsl_replay::spine::{
 };
 use ix_trace_rs::implements;
 use serde::de::Error as _;
-use serde::ser::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::value::RawValue;
 
@@ -44,26 +41,14 @@ impl Labelled for RefinementTransferDocument {
     const FORMAT: WireFormat = WireFormat::RefinementTransferResult;
 }
 
-fn write_node<S: Serializer>(node: &NodeKey, serializer: S) -> Result<S::Ok, S::Error> {
-    node_key_to_json(node)
-        .map_err(S::Error::custom)?
-        .serialize(serializer)
-}
-
-fn read_node<'de, D: Deserializer<'de>>(decoder: D) -> Result<NodeKey, D::Error> {
-    let value = serde_json::Value::deserialize(decoder)?;
-    node_key_from_json(&value).map_err(D::Error::custom)
-}
-
 /// The refinement the transfers follow from.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RefinementFact {
     /// The refinement's name.
     pub name: String,
-    /// The refinement declaration node.
-    #[serde(serialize_with = "write_node", deserialize_with = "read_node")]
-    pub node: NodeKey,
+    /// The refinement declaration node in its structural wire form.
+    pub node: serde_json::Value,
     /// FSpec FR-820's step-for-step fact.
     pub step_for_step: StepForStep,
 }
@@ -150,5 +135,23 @@ pub fn read_refinement_transfer_result(
     bytes: &[u8],
     limits: NativeRunLimits,
 ) -> Result<RouteResult<RefinementTransferDocument>, NativeRunReadError> {
-    read_route_result(bytes, limits)
+    let result = read_route_result::<RefinementTransferDocument>(bytes, limits)?;
+    if let RouteResult::Record(document) = &result {
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        fsl_foundation::node_wire::node_key_from_json(
+            &document.refinement_transfer.refinement.node,
+            bounds,
+            storage,
+        )
+        .map_err(|stop| match stop {
+            filament_exact::Stop::Semantic(_) => NativeRunReadError::MalformedMember {
+                member: "refinement_transfer.refinement.node".to_owned(),
+                source: serde_json::Error::io(std::io::Error::other(
+                    fsl_replay::spine::NativeRunResultError::Stopped(stop),
+                )),
+            },
+            stop => NativeRunReadError::Stopped(stop),
+        })?;
+    }
+    Ok(result)
 }

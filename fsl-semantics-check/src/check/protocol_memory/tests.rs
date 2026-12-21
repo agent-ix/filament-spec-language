@@ -78,6 +78,8 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
         unit,
         vec![m_actor_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     (text, assembled)
@@ -468,7 +470,12 @@ fn store_buffering_model() -> SelectedModel {
         ],
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the store-buffering model normalizes");
     };
@@ -569,6 +576,8 @@ fn assemble_model(declarations: &str, model: SelectedModel) -> (String, PackageD
         unit,
         vec![model],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .unwrap_or_else(|refusal| panic!("{declarations}: the assembler refuses: {refusal:?}"));
     (text, assembled)

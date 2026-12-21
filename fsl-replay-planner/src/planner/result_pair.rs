@@ -3,6 +3,7 @@
 //! settlement request paired with its unchanged FSpec planner result.
 
 use fsl_foundation::wire_format::WireFormat;
+use fsl_foundation::exec::Exec;
 use ix_trace_rs::implements;
 use serde_json::{Map, Value};
 use std::collections::BTreeSet;
@@ -116,6 +117,7 @@ impl PlannerResultPair {
         limits: &ReadLimits,
         budget: Budget,
         policy: CertificationPolicy,
+        exec: &Exec<'_>,
     ) -> Result<Self, PlannerResultPairError> {
         let request = read_settlement_request_with_budget(
             package,
@@ -123,20 +125,22 @@ impl PlannerResultPair {
             request_bytes,
             limits,
             budget,
+            exec,
         )?;
         let result = settle(package, &request, budget, policy)?.to_wire()?;
         // The strict FR-492 reader above rejected duplicate members. Parsing
         // again retains the exact complete JSON value supplied by the caller.
         let request: Value = serde_json::from_slice(request_bytes)
             .map_err(|_| PlannerResultPairError::Invalid("/request"))?;
-        Self::from_documents(request, result)
+        Self::from_documents(request, result, exec)
     }
 
     /// Read the envelope's structural shape and direct guarantee references.
     /// Call [`Self::admit_request`] with the owning package before treating a
     /// result as admitted evidence or persisting it.
     #[implements("FR-530-AC-15", "FR-530-AC-16")]
-    pub fn read(document: Value) -> Result<Self, PlannerResultPairError> {
+    pub fn read(document: Value, exec: &Exec<'_>) -> Result<Self, PlannerResultPairError> {
+        exec.bounds().poll().map_err(|stop| RequestRefusal::stopped(stop, None))?;
         let top = object(&document, "")?;
         exact_members(top, &["format", "request", "result"], "")?;
         if top.get("format").and_then(Value::as_str) != Some(PAIR_FORMAT) {
@@ -152,7 +156,7 @@ impl PlannerResultPair {
             .filter(|value| value.is_object())
             .cloned()
             .ok_or(PlannerResultPairError::Invalid("/result"))?;
-        Self::from_documents(request, result)
+        Self::from_documents(request, result, exec)
     }
 
     /// The complete admitted FSpec request value.
@@ -205,16 +209,17 @@ impl PlannerResultPair {
         dependencies: &DependencyGraphs,
         limits: &ReadLimits,
         budget: Budget,
+        exec: &Exec<'_>,
     ) -> Result<SettlementRequest, PlannerResultPairError> {
         let bytes = encode_value(&self.request)?;
         let request =
-            read_settlement_request_with_budget(package, dependencies, &bytes, limits, budget)?;
+            read_settlement_request_with_budget(package, dependencies, &bytes, limits, budget, exec)?;
         validate_selected_guarantee_links(&request, &self.result)?;
         Ok(request)
     }
 
     #[implements("FR-530-AC-15", "FR-530-AC-16", "FSpec-FR-492-AC-20")]
-    fn from_documents(request: Value, result: Value) -> Result<Self, PlannerResultPairError> {
+    fn from_documents(request: Value, result: Value, exec: &Exec<'_>) -> Result<Self, PlannerResultPairError> {
         if request.get("format").and_then(Value::as_str) != Some("filament.planner-settlement/v1") {
             return Err(PlannerResultPairError::Invalid("/request/format"));
         }
@@ -222,7 +227,7 @@ impl PlannerResultPair {
         {
             return Err(PlannerResultPairError::Invalid("/result/format"));
         }
-        validate_result_shape(&request, &result)?;
+        validate_result_shape(&request, &result, exec)?;
         validate_guarantee_links(&request, &result)?;
         // Reject values that cannot participate in the FR-259 canonical
         // identity comparison at the boundary where the pair is admitted.
@@ -232,7 +237,7 @@ impl PlannerResultPair {
 }
 
 #[implements("FR-530-AC-15", "FR-530-AC-16", "FSpec-FR-492-AC-20")]
-fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerResultPairError> {
+fn validate_result_shape(request: &Value, result: &Value, exec: &Exec<'_>) -> Result<(), PlannerResultPairError> {
     let result_request = result
         .get("request")
         .filter(|request| request.is_object())
@@ -290,7 +295,7 @@ fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerR
     if basis != expected_basis {
         return Err(PlannerResultPairError::Invalid("/result"));
     }
-    validate_outcome_shape(result, value)?;
+    validate_outcome_shape(result, value, exec)?;
     let result_slots = result
         .get("slots")
         .and_then(Value::as_array)
@@ -317,7 +322,7 @@ fn validate_result_shape(request: &Value, result: &Value) -> Result<(), PlannerR
 }
 
 #[implements("FR-530-AC-16")]
-fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResultPairError> {
+fn validate_outcome_shape(result: &Value, value: &str, exec: &Exec<'_>) -> Result<(), PlannerResultPairError> {
     let has = |member: &str| result.get(member).is_some();
     for member in ["cause", "diagnostic", "mismatch"] {
         if has(member) && !result.get(member).is_some_and(Value::is_object) {
@@ -338,12 +343,12 @@ fn validate_outcome_shape(result: &Value, value: &str) -> Result<(), PlannerResu
         return Err(PlannerResultPairError::Invalid("/result/certification"));
     }
     if let Some(cause) = result.get("cause") {
-        if !validate_outcome_payload(value, "cause", cause) {
+        if !validate_outcome_payload(value, "cause", cause, exec)? {
             return Err(PlannerResultPairError::Invalid("/result/cause"));
         }
     }
     if let Some(diagnostic) = result.get("diagnostic") {
-        if !validate_outcome_payload(value, "diagnostic", diagnostic) {
+        if !validate_outcome_payload(value, "diagnostic", diagnostic, exec)? {
             return Err(PlannerResultPairError::Invalid("/result/diagnostic"));
         }
     }
@@ -394,10 +399,10 @@ fn is_slot_value(value: &str) -> bool {
         .any(|slot_value| slot_value.as_str() == value)
 }
 
-fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> bool {
+fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value, exec: &Exec<'_>) -> Result<bool, PlannerResultPairError> {
     if member == "cause" {
         if let Some("premise-unproved" | "transfer-not-preserving" | "proof-not-certified") = payload.get("type").and_then(Value::as_str) {
-            return validate_planner_only_cause(outcome, payload);
+            return Ok(validate_planner_only_cause(outcome, payload));
         }
     }
     let mut entry = serde_json::json!({
@@ -407,10 +412,12 @@ fn validate_outcome_payload(outcome: &str, member: &str, payload: &Value) -> boo
         "result": outcome,
     });
     let Some(object) = entry.as_object_mut() else {
-        return false;
+        return Ok(false);
     };
     let _previous = object.insert(member.to_owned(), payload.clone());
-    read_result_entry(&entry, 0, ProviderParty::FirstParty).is_ok()
+    let read = read_result_entry(&entry, 0, ProviderParty::FirstParty, exec)
+        .map_err(|stop| RequestRefusal::stopped(stop, None))?;
+    Ok(read.is_ok())
 }
 
 fn validate_planner_only_cause(outcome: &str, cause: &Value) -> bool {
@@ -685,17 +692,20 @@ fn valid_exact_rational(value: &Value) -> bool {
     let Some(denominator_text) = value.get("denominator").and_then(Value::as_str) else {
         return false;
     };
-    let Ok(numerator) = numerator_text.parse::<filament_exact::Integer>() else {
-        return false;
+    // Read under the fixed wire limits every context-free reader shares; a
+    // value those limits cannot hold is not a valid stored member.
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let canonical = || -> Result<bool, filament_exact::Stop> {
+        let numerator = filament_exact::Integer::parse_canonical(numerator_text, bounds, storage)?;
+        let denominator =
+            filament_exact::Integer::parse_canonical(denominator_text, bounds, storage)?;
+        let rational =
+            filament_exact::Rational::from_parts(&numerator, &denominator, bounds, storage)?;
+        Ok(rational.numerator().to_decimal_text(bounds, storage)?.as_str() == numerator_text
+            && rational.denominator().to_decimal_text(bounds, storage)?.as_str()
+                == denominator_text)
     };
-    let Ok(denominator) = denominator_text.parse::<filament_exact::Integer>() else {
-        return false;
-    };
-    let Ok(rational) = filament_exact::Rational::new(numerator, denominator) else {
-        return false;
-    };
-    rational.numerator().to_string() == numerator_text
-        && rational.denominator().to_string() == denominator_text
+    canonical().unwrap_or(false)
 }
 
 fn valid_exact_bound(value: &Value) -> bool {
@@ -784,9 +794,13 @@ fn valid_object_reference(value: &Value) -> bool {
             .is_some_and(valid_utf8_hex_identity)
 }
 
+/// Whether `value` reads as a structural node key under the fixed wire
+/// limits every context-free reader shares; a key those limits cannot hold
+/// is not a valid stored member.
 #[implements("FR-530-AC-18")]
 fn valid_node_key(value: &Value) -> bool {
-    fsl_foundation::node_wire::node_key_from_json(value).is_ok()
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::node_wire::node_key_from_json(value, bounds, storage).is_ok()
 }
 
 #[implements("FR-530-AC-18")]
@@ -960,9 +974,7 @@ fn validate_mismatch(mismatch: &Value) -> Result<(), PlannerResultPairError> {
         .get("component")
         .and_then(Value::as_str)
         .is_some_and(|component| !component.is_empty())
-        || !mismatch.get("interface").is_some_and(|interface| {
-            fsl_foundation::node_wire::node_key_from_json(interface).is_ok()
-        })
+        || !mismatch.get("interface").is_some_and(valid_node_key)
         || !mismatch.get("premise").is_some_and(Value::is_u64)
         || !matches!(
             mismatch.get("reason").and_then(Value::as_str),

@@ -10,15 +10,14 @@ relationships:
 
 ## Description
 
-Verify that a conformance walk whose `ancestor_steps` charge is denied stops
-`Incomplete` naming the limit, its value and the count reached, and reports
+Verify that a conformance walk whose `ancestor_steps` bound would be exceeded
+stops `Incomplete` naming the limit, its value and the attempted count, and reports
 neither conformance nor non-conformance, while the same walk completes once
 the limit fits. Scope: FR-082-AC-3, FR-082-AC-6 for the expression checker
-sharing the same limit (at check time a stage limit, `LimitExceeded` edge
-count, ADR-014 B-3), and FR-082-AC-7 for the checker's admission work
-budget: a chain too large for the budget stops at a work-budget
-`LimitExceeded` naming it, and a linear chain's admission work stays within
-four units per flattened slot.
+using its own bound (at check time a stage limit, `LimitExceeded` edge
+count, ADR-014 B-3), and FR-082-AC-7 for the checker's flattened-slot
+storage bound: insufficient storage stops with the storage owner's setting,
+bound and needed amount, and exposes no partial environment.
 
 Catches an implementation that silently truncates the ancestor walk at the
 limit and returns `false` (non-conformant) for the unreached remainder — a
@@ -33,10 +32,10 @@ test checks that the outcome is the distinct `Incomplete` variant, not a
    edges.
 2. Query that conformance with `ancestor_steps` at `n − 1`, then at `n`.
 3. Admit the chain into the expression checker's type environment with
-   `ancestor_steps` at `n − 1`, then at `n`, and ask the same question.
-4. Admit object types whose closure and flattening cost more than the
-   admission `work_units` budget; admit a linear chain and count its work
-   per flattened slot.
+   `environment.ancestor_steps` at `n − 1`, then at `n`, and ask the same question.
+4. Admit object types whose flattened view exceeds the configured checker
+   storage bound; repeat with a bound sufficient for the exact flattened-slot
+   count.
 5. On a thread with a 512 KiB stack, query the conformance of a
    10,000-long chain at the default `ancestor_steps`.
 
@@ -45,12 +44,14 @@ Tag the tests `#[trace("TC-220", "<AC id>")]`.
 ## Expected Results
 
 - Step 2: at `n − 1` the result is `Incomplete` naming `ancestor_steps`,
-  bound `n − 1` and count `n`, not a boolean; at `n` it is a completed
+  bound `n − 1` and attempted count `n`, not a boolean; at `n` it is a completed
   verdict of `true`. A truncate-and-return-`false` mutant fails the
   result-type assertion.
 - Step 3: at `n − 1` admission returns `LimitExceeded` with limit kind edge
-  count naming `ancestor_steps`; at `n` it admits and answers `true`, as
+  count naming `environment.ancestor_steps`; at `n` it admits and answers `true`, as
   step 2 does.
-- Step 4: `LimitExceeded` with limit kind work budget naming `work_units`;
-  the linear chain stays within four units per flattened slot.
+- Step 4: the storage owner stops before exceeding its byte bound, naming
+  its setting, bound and needed amount, and returns no partial environment;
+  with sufficient storage the environment reports the exact flattened-slot
+  count.
 - Step 5: the walk completes with `true`, and no outcome names a depth.

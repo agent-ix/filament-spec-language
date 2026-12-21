@@ -16,8 +16,8 @@ mod base;
 #[cfg(feature = "std")]
 pub use base::{
     ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, Emission,
-    EmissionIdentity, EmissionIdentityKind, EmitRefusal, NativeJoinLimitError, OmissionCause,
-    OmittedNode, OrderFault, OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
+    EmissionIdentity, EmissionIdentityKind, EmitRefusal, OmissionCause, OmittedNode, OrderFault,
+    OrderFault as TimedOrderFault, SelectedModelEnumShapeCaseRow,
     SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
     SelectedSourceRecordRow, SourceMapDefect, SourceObjectMemberFacts, SourceObjectOperationFacts,
     TemporalBindingRows, TemporalClauseRef, TemporalClockSelection, TemporalRows, UnsupportedWire,
@@ -68,7 +68,12 @@ pub use package_provision::PackageProvision;
 #[cfg(feature = "std")]
 mod native_row;
 #[cfg(feature = "std")]
-pub use native_row::{selected_source_collection_row_to_ir, NativeRowError, NativeRowErrorCode};
+pub use native_row::{
+    NativeChargeKind, NativeDeniedCharge, NativeLedger, NativeRowError, NativeRowErrorCode,
+    NativeRowFunding,
+};
+#[cfg(all(feature = "std", any(test, feature = "test-support")))]
+pub use native_row::selected_source_collection_row_to_ir;
 
 #[cfg(feature = "std")]
 #[doc(hidden)]
@@ -81,22 +86,22 @@ pub use obligation_identity::{
 #[cfg(feature = "std")]
 mod read_limits;
 #[cfg(feature = "std")]
-pub use read_limits::{NativeJoinLimits, V2ReadLimits};
+pub use read_limits::V2ReadLimits;
 
 #[cfg(feature = "std")]
 mod use_emission_budget;
 #[cfg(feature = "std")]
 #[doc(hidden)]
-pub use use_emission_budget::UseEmissionBudgetState;
+pub use use_emission_budget::{SourceUseOwnerIdentity, UseEmissionBudgetState};
 
 #[cfg(feature = "std")]
 mod verification_plan;
 #[cfg(feature = "std")]
 pub use verification_plan::{
-    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey,
-    VerificationPlanEdge, VerificationPlanIdentity, VerificationPlanMethod,
-    VerificationPlanNode, VerificationPlanNodeIdentity, VerificationPlanPathSegment,
-    VerificationPlanSource, VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
+    VerificationPlan, VerificationPlanClaim, VerificationPlanDeclarationKey, VerificationPlanEdge,
+    VerificationPlanIdentity, VerificationPlanMethod, VerificationPlanNode,
+    VerificationPlanNodeIdentity, VerificationPlanPathSegment, VerificationPlanSource,
+    VerificationPlanSourceLocation, VERIFICATION_PLAN_FORMAT,
 };
 
 #[cfg(feature = "std")]

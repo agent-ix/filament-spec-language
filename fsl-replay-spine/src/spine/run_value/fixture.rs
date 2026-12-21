@@ -10,12 +10,16 @@ pub(crate) struct Fixture {
     pub(crate) objects: ObjectEnvironment,
 }
 
-pub(crate) fn fixture(work: Option<u64>) -> Fixture {
-    let packages = fsl_model_intake::package_input([domain::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+pub(crate) fn fixture() -> Fixture {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let packages =
+        fsl_model_intake::package_input([domain::DOMAIN_PACKAGE.as_bytes()], &bounds, &storage)
+            .unwrap();
     let mut limits = crate::spine::SpineLimits::default();
-    if let Some(work) = work {
-        limits.model.work_units = work;
-    }
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
         domain::PACKAGE_IDENTITY
@@ -54,6 +58,8 @@ pub(crate) fn fixture(work: Option<u64>) -> Fixture {
         &provisions,
         &selected,
         ObservationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("genuine snapshot admission");
     Fixture {

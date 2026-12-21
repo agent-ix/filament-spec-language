@@ -2,6 +2,7 @@
 //! FR-141 (TC-546): `check_initial` and `check_step` over ADR-020 §8's
 //! `CasRefinesCounter` and its lost-update model.
 
+use filament_eval::StorageLimits;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_replay::refinement::{check_initial, check_step, map_state};
@@ -9,12 +10,13 @@ use fsl_replay::{
     ConcreteStep, HistoryValues, RefinementFailure, RefinementPosition, StepRejection, StepVerdict,
     Taken,
 };
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::refinement_fixture::{
     cas_refines_counter, cas_state, key, lost_update_refinement, mutated, spec_state, Variant,
-    World, CAS, SPEC, UNLIMITED,
+    World, CAS, SPEC,
 };
 
 /// The concrete transition `operation` takes `pre` to `post`, with the state
@@ -25,34 +27,42 @@ fn step(
     operation: &str,
     post: &ModelState,
 ) -> (ModelTransition, ModelSimState) {
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let text = fsl_eval::simulation::model::operation_identity_text(&key(
         CAS,
         &format!("Counter/{operation}"),
     ))
     .expect("an identity text");
-    let wanted = system.state_key_of(post).expect("a key").0;
+    let wanted = system.state_key_of(post, &ctx).expect("a key").0;
     system
-        .expand_state(pre)
+        .expand_state(pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(transition, reached)| {
             transition.operation() == text
-                && system.state_key_of(reached.state()).expect("a key").0 == wanted
+                && system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted
         })
         .unwrap_or_else(|| panic!("{operation} does not take the state to the other"))
 }
 
 /// The position of `concrete`, whose abstract state is its mapping.
 fn position(world: &World, concrete: &ModelState) -> RefinementPosition {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         concrete,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     RefinementPosition {
         concrete_protocol: None,
@@ -73,16 +83,21 @@ fn verdict(
     at: u64,
 ) -> StepVerdict {
     let (transition, reached) = step(world, pre, operation, post);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     check_step(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         &position(world, pre),
         &ConcreteStep {
             position: at,
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict
 }
@@ -90,8 +105,10 @@ fn verdict(
 /// The one abstract transition `inc(c)` from `value`, as the abstract
 /// system's own expansion names it.
 fn inc(system: &ModelSystem<'_>, value: i64) -> ModelTransition {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let mut successors = system
-        .expand_state(&spec_state(value))
+        .expand_state(&spec_state(value), &mut ctx)
         .expect("the state expands")
         .successors;
     assert_eq!(successors.len(), 1);
@@ -119,12 +136,17 @@ fn fails_with(verdict: StepVerdict) -> RefinementFailure {
 fn the_initial_state_and_the_compare_and_set_steps_pass() {
     let world = World::new(&cas_refines_counter());
     let initial = cas_state(0, 0, false, 0, false);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let StepVerdict::Passes { post, taken } = check_initial(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         0,
         &initial,
+        &mut ctx,
     ) else {
         panic!("the initial state passes");
     };
@@ -137,7 +159,6 @@ fn the_initial_state_and_the_compare_and_set_steps_pass() {
         Taken::Stutter
     );
     let committed = cas_state(1, 0, false, 0, false);
-    let abstract_system = world.abstract_system(UNLIMITED);
     assert_eq!(
         passes_with(verdict(&world, &begun, "commitA", &committed, 2)),
         Taken::Abstract(vec![inc(&abstract_system, 0)])
@@ -152,7 +173,9 @@ fn a_lost_update_fails_the_increment_postcondition() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
     let pre = cas_state(1, 0, false, 0, true);
     let post = cas_state(1, 0, false, 0, false);
-    let abstract_system = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let abstract_system = world.abstract_system(&mut ctx);
     assert_eq!(
         fails_with(verdict(&world, &pre, "commitB", &post, 4)),
         RefinementFailure::AbstractStepRejected {
@@ -175,13 +198,18 @@ fn an_initial_state_with_another_value_is_not_abstract() {
         },
         &cas_refines_counter(),
     );
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     assert_eq!(
         fails_with(check_initial(
             &world.refinement(),
-            &world.concrete_system(UNLIMITED),
-            &world.abstract_system(UNLIMITED),
+            &concrete_system,
+            &abstract_system,
             0,
             &cas_state(1, 0, false, 0, false),
+            &mut ctx,
         )),
         RefinementFailure::InitialNotAbstract { initial: 0 }
     );
@@ -253,7 +281,9 @@ fn an_any_row_passes_a_stutter_and_fails_a_step_no_abstract_step_matches() {
 #[test]
 fn an_increment_at_the_top_is_rejected_by_its_precondition() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
-    let abstract_system = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let abstract_system = world.abstract_system(&mut ctx);
     let failure = fails_with(verdict(
         &world,
         &cas_state(2, 1, true, 0, false),
@@ -290,8 +320,10 @@ fn a_swapped_system_is_a_fault_not_a_verdict() {
     let pre = cas_state(0, 0, false, 0, false);
     let post = cas_state(0, 0, true, 0, false);
     let (transition, reached) = step(&world, &pre, "beginA", &post);
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
     let verdict = check_step(
         &world.refinement(),
         &abstracted,
@@ -302,10 +334,18 @@ fn a_swapped_system_is_a_fault_not_a_verdict() {
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict;
     assert!(matches!(verdict, StepVerdict::Fault(_)), "{verdict:?}");
-    let verdict = check_initial(&world.refinement(), &abstracted, &concrete, 0, &pre);
+    let verdict = check_initial(
+        &world.refinement(),
+        &abstracted,
+        &concrete,
+        0,
+        &pre,
+        &mut ctx,
+    );
     assert!(matches!(verdict, StepVerdict::Fault(_)), "{verdict:?}");
 }
 
@@ -320,16 +360,21 @@ fn a_failed_step_names_its_position_and_counts_the_transitions_it_judged() {
     let pre = cas_state(1, 0, false, 0, true);
     let post = cas_state(1, 0, false, 0, false);
     let (transition, reached) = step(&world, &pre, "commitB", &post);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let result = check_step(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         &position(&world, &pre),
         &ConcreteStep {
             position: 3,
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     );
     assert_eq!(result.abstract_successors, 1);
     assert!(matches!(

@@ -72,7 +72,7 @@ part of this requirement.
 - The unit's type scope, declared functions, admitted models and checking
   limits, against which FR-337's temporal conditions are typed.
 - To evaluate: a `CheckedPackageEvaluation` (FR-107) over the package that
-  holds the clause, a `Meter`, and either the component states of one joint
+  holds the clause, finite execution limits, and either the component states of one joint
   position (for an atom) or the step labels of one joint step (for a
   conjunct).
 
@@ -120,7 +120,7 @@ fn evaluate_hyper_holds(
     atom: FormulaNodeId,
     slots: Vec<HyperSlot>,             // one per `clause.atom_slots()` entry
     components: &[&ObjectEnvironment], // one per trace variable, quantifier order
-    meter: &mut Meter,
+    limits: &mut ExecutionLimits,
 ) -> Result<Evaluation, CallFailure>;
 
 fn evaluate_step_predicate(
@@ -129,7 +129,7 @@ fn evaluate_step_predicate(
     part: MatchPart,           // `Universal` (μ_U) or `Existential` (μ_E)
     conjunct: usize,           // its index in `mu_universal()` or `mu_existential()`
     labels: &[StepLabel<'_>],  // the label vector `StepMatch` receives for `part`
-    meter: &mut Meter,
+    limits: &mut ExecutionLimits,
 ) -> Result<Evaluation, CallFailure>;
 ```
 
@@ -281,11 +281,11 @@ fn evaluate_step_predicate(
 - If `slots` does not hold one binding per atom slot, `components` does not
   hold one environment per trace variable, or `atom` is not a `holds` atom
   of the clause, then `evaluate_hyper_holds` SHALL return
-  `CallFailure::Fault(InternalFault)` and charge nothing.
-- The evaluation SHALL charge `meter` exactly as FR-107 charges the same
-  condition's nodes, and binding the slots SHALL charge nothing. When the
-  meter denies a charge, the result SHALL be `Outcome::Incomplete` with
-  `resource_exhausted`/`insufficient-next-charge`.
+  `CallFailure::Fault(InternalFault)` before evaluation.
+- The evaluation SHALL use the caller's finite value and storage limits.
+  Binding slots consumes no evaluator value or search limit. A reached bound
+  returns a typed stop naming its setting, required amount and expression
+  location.
 
 ### Evaluating a match conjunct
 
@@ -307,12 +307,13 @@ fn evaluate_step_predicate(
   conjunct reads no state and `evaluate_step_predicate` takes no object
   environment and no instance.
 - `evaluate_step_predicate` SHALL return `CallFailure::Fault(InternalFault)`
-  and charge nothing in each of these cases:
+  before evaluation in each of these cases:
   - `conjunct` is out of range for `part`;
   - `labels` is not the length this section gives for `part`;
   - a label's receiver or argument text does not decode at its declared type.
-- The conjunct SHALL charge `meter` exactly as FR-107 charges its nodes, and
-  binding its slots SHALL charge nothing.
+- The conjunct SHALL use the caller's finite value and storage limits.
+  Binding its slots consumes no evaluator value or search limit. A reached
+  bound returns a typed stop naming its setting, required amount and location.
 
 ### The clause seams
 
@@ -324,8 +325,8 @@ FR-183's replay evaluate the body's atoms and `μ` with FR-107's one
 evaluator.
 
 - `HyperLetters::atom` SHALL return `Result<AtomReading, AtomStop>`, the
-  error channel of `ModelLetters::atom` (`AtomStop::{Incomplete, Refused,
-  Unobservable, Fault}`), in place of `Result<AtomReading, Incomplete>`.
+  error channel of `ModelLetters::atom` (`AtomStop::{Stopped, Refused,
+  Unobservable, Fault}`), in place of `Result<AtomReading, ExecutionStop>`.
 - `CheckedHyperLetters::atom` SHALL observe each component state through its
   own component's `ModelSystem`. It binds slot (`t`, `p`) to `HyperSlot::Bound`
   holding the reference of `p`'s instance key in component `t`, or, when
@@ -333,11 +334,11 @@ evaluator.
   naming the key and its population, and it evaluates through
   `evaluate_hyper_holds`. Its result SHALL map as `ClauseLetters` maps an
   evaluation: a completed Boolean or an undefined cause to `AtomReading`, an
-  exhausted meter to `AtomStop::Incomplete`, a refusal or a non-Boolean
+  reached finite bound to `AtomStop::Stopped`, a refusal or a non-Boolean
   result to `AtomStop::Refused`, a state that cannot be observed to
   `AtomStop::Unobservable`, and an evaluator fault to `AtomStop::Fault`.
-- The hyper products SHALL read `AtomStop::Incomplete` as they read
-  `Err(Incomplete)` today. They SHALL record any other `AtomStop` in their
+- The hyper products SHALL read `AtomStop::Stopped` as a reached finite value
+  or storage bound. They SHALL record any other `AtomStop` in their
   `Halt`. `fsl-analyze`'s hyper model check SHALL map a recorded stop as its
   temporal check maps a letter stop: `Refused` to
   `ModelCheckRefusal::AtomRefused`, `Unobservable` to
@@ -345,12 +346,12 @@ evaluator.
   `ModelCheckRefusal::Fault`.
 - `CheckedStepMatch::universal` and `existential` SHALL evaluate the
   conjuncts of their part in index order, each once, through
-  `evaluate_step_predicate`, sharing the one `meter`, and stop at the first
-  conjunct that is not `Completed(true)`. A conjunct after it is neither
-  evaluated nor charged, as FR-107 skips the right operand of a decided
+  `evaluate_step_predicate`, sharing the caller's finite execution limits, and stop at the first
+  conjunct that is not `Completed(true)`. A conjunct after it is not
+  evaluated, as FR-107 skips the right operand of a decided
   `and`.
 - `StepMatch::universal` and `StepMatch::existential` SHALL return
-  `Result<MatchReading, MatchIncomplete>` with these shapes, `conjunct` being
+  `Result<MatchReading, MatchStopped>` with these shapes, `conjunct` being
   the index in `mu_universal()` for `universal` and in `mu_existential()`
   for `existential`:
 
@@ -362,18 +363,18 @@ evaluator.
       Refused { conjunct: usize, outcome: ClauseOutcome },  // the first such conjunct was refused
       Fault(InternalFault),                                 // `evaluate_step_predicate` returned a fault
   }
-  pub struct MatchIncomplete { pub conjunct: usize, pub incomplete: Incomplete }
+  pub struct MatchStopped { pub conjunct: usize, pub stop: ExecutionStop }
   ```
 
   For a clause with no conjunct in a part, the reading of that part SHALL be
-  `Holds`, with nothing charged.
+  `Holds`, with finite execution limits unchanged.
 - `Fault(f)` SHALL carry the `CallFailure::Fault(f)` that
   `evaluate_step_predicate` returned for a conjunct, and ends the reading. The
   products read it as a fault of their own run. FR-315's `encode_hyper_query`
   returns `SmtEncodingRefusal::Fault` for it (FR-315 "Refusals", the Faults
   bullet, and "Internal faults").
-- The products SHALL read `Refused { .. }` and `Err(MatchIncomplete { .. })`
-  as they read `Refused` and `Err(Incomplete)` today: FR-176
+- The products SHALL read `Refused { .. }` and `Err(MatchStopped { .. })`
+  as typed refusals and reached-bound outcomes: FR-176
   `MatchUndetermined`, and the matching findings of FR-177 and FR-178. This
   requirement adds no conjunct field to those outcomes. The conjunct is
   observable through `StepMatch` and through FR-315's `match-conjunct`
@@ -413,7 +414,7 @@ evaluator seam is added to `HyperQueryRequest`.
     "Copies").
 - **`μ_U`.** For each tuple of component disjuncts, in FR-315's joint-step
   order, `encode_hyper_query` SHALL evaluate `μ_U` through
-  `CheckedStepMatch::universal`, charging `request.meter`. It passes one
+  `CheckedStepMatch::universal` under the request's finite execution limits. It passes one
   label per trace variable: the label of an operation disjunct is the
   `ModelTransition` that FR-120 gives the same application (operation,
   receiver and argument vector), and the label of the proof-query stutter
@@ -421,11 +422,11 @@ evaluator seam is added to `HyperQueryRequest`.
   - `Holds` keeps the tuple.
   - `Fails` drops it.
   - `Undefined` keeps it, with FR-315's undefined-match definedness failure.
-  - `Refused { conjunct, .. }` and `MatchIncomplete { conjunct, .. }` refuse
+  - `Refused { conjunct, .. }` and `MatchStopped { conjunct, .. }` refuse
     `match-conjunct` at the conjunct (its index in `mu_universal()` and its
     site `hyper <c> match <k>`), naming the tuple by its component disjuncts
     in quantifier order.
-- `HyperProductIdentity::of` SHALL evaluate no conjunct and charge nothing
+- `HyperProductIdentity::of` SHALL evaluate no conjunct and leave execution limits unchanged
   (FR-315 "Product identity").
 
 ### Out of scope
@@ -454,12 +455,12 @@ holds(B) }`, its body atom `B` varying by criterion, read at the instance `n1`.
 |----|----------|--------------|
 | FR-487-AC-1 | ADR-023 §1's `NonInterference` checks with `atom_slots()` `[(a, v), (b, v)]` (traces 0 and 1, parameter 0). The condition of its one atom, `v.l @ a = v.l @ b`, is the equality of the field read `l` of slot 0 and the field read `l` of slot 1, both `Int[0, 1]`, with slot count 2 and no node for `@`. `component_reads` records component 0 for the first read and component 1 for the second. `SavesPower` checks with `atom_slots()` `[(s, d), (n, e)]`, and its atom `d.used @ s <= e.used @ n` reads `used` of slot 0 and of slot 1. Checking either clause twice gives equal conditions, equal slot lists, equal component records and equal `HyperIdentity` values. | Test (TC-1264) |
 | FR-487-AC-2 | `NonInterference`'s conjunct 0, `a.step.op = b.step.op`, has `slots()` `[Operation a, Operation b]`, each lowered as a `String`. Its conjunct 1, `a.step.Vault::step.i = b.step.Vault::step.i`, has two `Option<Int[0, 1]>` slots. In `match { a.step.op = V::Vault::step and b.step.op = stutter }`, conjunct 0 compares its one slot with the literal operation text of `step`, and conjunct 1 compares its one slot with the literal `stutter`. `match { a.step.receiver = b.step.receiver }` over the vault has two `Option<Reference<Vault>>` slots. Each refuses `ill_typed`/`type-mismatch` at the label: `match { a.step.op = "x" }`; `match { size(a.step.op) > 0 }`; `SavesPower` with `match { s.step.op = n.step.op }`, a comparison of labels of two models. | Test (TC-1264) |
-| FR-487-AC-3 | Over ADR-023 §8's secure vault at instance `v`, `evaluate_hyper_holds` for `NonInterference`'s atom gives `Completed(true)` with components `(0, 0)` and `(1, 0)`, and `Completed(false)` with `(0, 1)` and `(0, 0)`. For FR-176-AC-5's atom `q(1 - v.h @ a) = q(1 - v.h @ b)`, `q` being FR-176-AC-4's `Kernel`-checked function, with components `(1, 0)` and `(0, 0)`, it gives `Undefined` with cause `division-by-zero`. A meter with a zero budget gives `Incomplete` with `resource_exhausted`/`insufficient-next-charge`. A `slots` vector of length 1 gives `CallFailure::Fault` and charges nothing. Two equal calls give equal evaluations and equal charge logs. | Test (TC-1264) |
-| FR-487-AC-4 | For `NonInterference`'s `match`, `CheckedStepMatch::universal` gives `Holds` over `(step(0), step(0))`, and over `(stutter, stutter)`, where both arguments are absent. It gives `Fails` over `(step(0), step(1))`, with a charge log holding the charges of conjuncts 0 and 1. It gives `Fails` over `(step(0), stutter)`, with a charge log holding conjunct 0's charges only. | Test (TC-1264) |
-| FR-487-AC-5 | `NonInterference` with FR-176-AC-4's conjunct `(if present(a.step.Vault::step.i) then q(value(a.step.Vault::step.i)) else 0) = 0`, `q` its `Kernel`-checked function, added as conjunct 2 gives `Undefined { conjunct: 2, cause: division-by-zero }` over `(step(0), step(0))`. With conjunct 2 instead calling a declared function that exhausts the meter, it gives `Err(MatchIncomplete { conjunct: 2, .. })`. With conjunct 2 instead comparing `filament::value::ieee::sqrt` under `Float64[exact]` of a constant that is not a perfect square with a constant (FR-397-AC-20), it gives `Refused { conjunct: 2, outcome }`, `outcome` being the kernel `Refused` `ieee_not_exact` outcome. Over `(step(0), step(1))`, each of the three gives `Fails`, with a charge log holding no charge of conjunct 2. | Test (TC-1264) |
+| FR-487-AC-3 | Over ADR-023 §8's secure vault at instance `v`, `evaluate_hyper_holds` for `NonInterference`'s atom gives `Completed(true)` with components `(0, 0)` and `(1, 0)`, and `Completed(false)` with `(0, 1)` and `(0, 0)`. For FR-176-AC-5's atom `q(1 - v.h @ a) = q(1 - v.h @ b)`, `q` being FR-176-AC-4's `Kernel`-checked function, with components `(1, 0)` and `(0, 0)`, it gives `Undefined` with cause `division-by-zero`. A reached finite value or storage bound gives a typed stop naming its setting, required amount and location. A `slots` vector of length 1 gives `CallFailure::Fault` before evaluation. Two equal calls give equal completed results and typed bound outcomes. | Test (TC-1264) |
+| FR-487-AC-4 | For `NonInterference`'s `match`, `CheckedStepMatch::universal` gives `Holds` over `(step(0), step(0))`, and over `(stutter, stutter)`, where both arguments are absent. It gives `Fails` over `(step(0), step(1))` and `(step(0), stutter)`. In both cases only conjuncts through the first false result are evaluated; later conjuncts have no effect on the result. | Test (TC-1264) |
+| FR-487-AC-5 | `NonInterference` with FR-176-AC-4's conjunct `(if present(a.step.Vault::step.i) then q(value(a.step.Vault::step.i)) else 0) = 0`, `q` its `Kernel`-checked function, added as conjunct 2 gives `Undefined { conjunct: 2, cause: division-by-zero }` over `(step(0), step(0))`. With conjunct 2 instead calling a declared function that reaches a finite bound, it gives `MatchStopped { conjunct: 2, .. }`. With conjunct 2 instead comparing `filament::value::ieee::sqrt` under `Float64[exact]` of a constant that is not a perfect square with a constant (FR-397-AC-20), it gives `Refused { conjunct: 2, outcome }`, `outcome` being the kernel `Refused` `ieee_not_exact` outcome. Over `(step(0), step(1))`, each of the three gives `Fails` without evaluating conjunct 2. | Test (TC-1264) |
 | FR-487-AC-6 | EN-1 (FR-176), run with `CheckedHyperLetters` and `CheckedStepMatch` over ADR-023 §8, gives FR-176-AC-1's outcomes: for the leaky vault, 10 reachable states and `Violated` with the §8.1 `Lockstep` counterexample; for the secure vault, 8 states and `Holds{Exhaustive}`. FR-176-AC-4's added conjunct gives the `Undefined` counterexample that criterion states. | Test (TC-1264) |
 | FR-487-AC-7 | `encode_hyper_query` for `NonInterference` at instance `v` with `InductionStep{depth: 1}` asserts the property at position 0 as `(= s0.a.v.l s0.b.v.l)`, and its violation at position 1 over `s1.a.v.l` and `s1.b.v.l`, both read from the atom's checked condition with slot 0 in copy `a` and slot 1 in copy `b`. `InductionBase{depth: 1}` keeps exactly FR-315-AC-7's three joint disjuncts, each chosen by `CheckedStepMatch::universal` over the disjuncts' labels. `HyperQueryRequest` has no `StepMatch` or `HyperLetters` member. | Test (TC-1264) |
-| FR-487-AC-8 | FR-315-AC-10's request, whose `match` conjunct calls a function that exhausts the meter, refuses `match-conjunct`, naming the conjunct's index in `mu_universal()`, its site `hyper <c> match <k>` and the tuple `(step(0), step(0))`. Placing the conjunct `present(a.step.Vault::step.i) implies value(a.step.Vault::step.i) = 1` directly before the calling conjunct makes the refusal name the calling conjunct and the tuple `(step(1), step(1))`. The new conjunct is false on every tuple whose `a` step is `step(0)`, and `NonInterference`'s equal-input conjunct fails on `(step(1), step(0))`, so `(step(1), step(1))` is the first tuple in joint-step order on which every conjunct before the calling one holds. | Test (TC-1264) |
+| FR-487-AC-8 | FR-315-AC-10's request, whose `match` conjunct calls a function that reaches a finite bound, reports `match-conjunct`, naming the conjunct's index in `mu_universal()`, its site `hyper <c> match <k>` and the tuple `(step(0), step(0))`. Placing the conjunct `present(a.step.Vault::step.i) implies value(a.step.Vault::step.i) = 1` directly before the calling conjunct makes the stop name the calling conjunct and tuple `(step(1), step(1))`. The new conjunct is false on every tuple whose `a` step is `step(0)`, and `NonInterference`'s equal-input conjunct fails on `(step(1), step(0))`, so `(step(1), step(1))` is the first tuple in joint-step order on which every conjunct before the calling one holds. | Test (TC-1264) |
 | FR-487-AC-9 | `Linked` with `B` = `(let r = v.next in present(r) and deref(value(r)).l = 1) @ a`: S3 records component 0 for the read of `next` and for the read of `l` through `r`. Its condition gives `Completed(true)` with component `a` at `n1.next = n2`, `n2.l = 1` and component `b` at `n1.next` absent, `n2.l = 0`. The same atom with `@ b` gives `Completed(false)` over those components. With component `b`'s state holding no object `n1`, the atom with `@ a` still gives `Completed(true)`. There, with slot (`b`, `v`) bound `HyperSlot::Absent`, `v.l @ b = 0` gives the absent-key reading that `ClauseLetters` gives the temporal atom `v.l = 0` over a state with no `n1`, and `v.l @ a = 0` reads component `a` as before. | Test (TC-1264) |
 | FR-487-AC-10 | `Linked` with `B` = `present(v.p @ a) and value(v.p @ b) = 1` is refused `undefined_expression`/`unproved-presence` at `value(v.p @ b)`: the presence fact is about component `a` only. With `B` = `present(v.p @ a) and value(v.p @ a) = 1`, `Linked` checks. | Test (TC-1264) |
 | FR-487-AC-11 | With FR-172-AC-7's conjunct `f(a.step.Vault::step.i)`, for a declared `f(x: Option<Int[0, 1]>): Boolean` whose body is `present(x)`, the conjunct's `slots()` are `[Argument(a, step, i)]`, and its condition is a call of `f` over that slot. `evaluate_step_predicate` gives `Completed(true)` over `(step(1), step(1))`, where `f` receives the present value 1, and `Completed(false)` over `(stutter, stutter)`, where it receives none. The refusals of a receiver read over two object types and of a call argument that reads state are FR-172-AC-7's. | Test (TC-1264) |
@@ -492,7 +493,7 @@ holds(B) }`, its body atom `B` varying by criterion, read at the instance `n1`.
   provides the temporal condition that this lowering mirrors, and its site
   names.
 - [FR-107](FR-107-evaluate-state-clauses-at-s6a.md) provides the one clause
-  evaluator, its charges and its reference comparison.
+  evaluator, finite execution bounds and its semantic comparison.
   [FR-120](FR-120-simulate-a-checked-package-s-state-family.md) provides
   transition identities and their argument encoding.
   [FR-128](FR-128-replay-a-model-counterexample.md) provides the argument

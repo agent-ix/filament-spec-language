@@ -36,6 +36,7 @@
 //! (FR-245, `fsl-replay-certificate-check`) both build this one automaton, so the checker
 //! rebuilds what the search read (ADR-018 LA-5).
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 use std::fmt;
 use std::marker::PhantomData;
@@ -45,14 +46,18 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
 };
-use filament_exact::{Integer, Rational};
+use filament_exact::{Bounds, Integer, Rational, StorageBudget, StorageLease};
+use filament_semantic_value::bound::TimedIntervalError;
+
+use super::timed_claim_funding::{Funding, TimedClaimError};
+use crate::policy_budget::Budget;
 use filament_semantic_value::bound::TimedInterval;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 use ix_trace_rs::implements;
 
 /// Why a clause has no TT-2 window automaton.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum WindowRefusal {
     /// The clause is not a TT-2 `BoundedWindow` clause, or an operator in it
     /// has no timed interval, or it reads an aggregate.
@@ -68,6 +73,10 @@ pub enum WindowRefusal {
     /// The FSL bounded-window adapter read broke an invariant.
     #[error("the window automaton broke an invariant: {0:?}")]
     Broken(WindowFault),
+    /// A bounded operation of the construction stopped, or the caller
+    /// cancelled it.
+    #[error("the window construction stopped: {0}")]
+    Stopped(#[from] TimedClaimError),
 }
 
 /// An invariant of the automaton that a read broke.
@@ -192,7 +201,7 @@ enum Status {
 /// the status of each instance's obligations, instance-major; which
 /// instances lacked a window's data; and the first instance whose reading
 /// was undefined, if any.
-#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(Debug)]
 pub struct WindowState {
     /// Whether the behaviour is in its idle tail.
     pub tail: bool,
@@ -243,6 +252,8 @@ pub enum Read<Stop> {
     Fault(WindowFault),
     /// An atom's reading stopped.
     Atom(Stop),
+    /// A bounded operation of the read stopped, or the caller cancelled it.
+    Stopped(TimedClaimError),
     /// `max_states` automaton states are reached.
     AutomatonStates,
 }
@@ -283,6 +294,59 @@ impl<Cause> IntoWindowAtomReading<Cause> for WindowAtomReading<Cause> {
     }
 }
 
+impl WindowState {
+    /// A copy of this state, its stamp copied under the funding's bounds.
+    fn copied(&self, funding: Funding<'_, '_>) -> Result<Self, TimedClaimError> {
+        Ok(Self {
+            tail: self.tail,
+            stamp: self
+                .stamp
+                .as_ref()
+                .map(|stamp| funding.copy_ratio(stamp))
+                .transpose()?,
+            statuses: funding.copy(&self.statuses)?,
+            insufficient: funding.copy(&self.insufficient)?,
+            undefined: self.undefined,
+        })
+    }
+
+    /// The total order that numbers states: tail, stamp, statuses,
+    /// insufficient instances, first undefined instance.
+    fn order(&self, other: &Self, funding: Funding<'_, '_>) -> Result<Ordering, TimedClaimError> {
+        funding.work(1)?;
+        let mut order = self.tail.cmp(&other.tail);
+        if order.is_eq() {
+            order = match (&self.stamp, &other.stamp) {
+                (None, None) => Ordering::Equal,
+                (None, Some(_)) => Ordering::Less,
+                (Some(_), None) => Ordering::Greater,
+                (Some(left), Some(right)) => funding.ratio_order(left, right)?,
+            };
+        }
+        if order.is_eq() {
+            order = funding.order(&self.statuses, &other.statuses)?;
+        }
+        if order.is_eq() {
+            order = funding.order(&self.insufficient, &other.insufficient)?;
+        }
+        if order.is_eq() {
+            order = self.undefined.cmp(&other.undefined);
+        }
+        Ok(order)
+    }
+
+    /// The bytes this state keeps: itself and the buffers it owns.
+    fn retained_bytes(&self) -> usize {
+        std::mem::size_of::<Self>()
+            .saturating_add(
+                self.statuses
+                    .capacity()
+                    .saturating_mul(std::mem::size_of::<Status>()),
+            )
+            .saturating_add(self.insufficient.capacity())
+    }
+}
+
 /// FR-242's TT-2 automaton for one clause, with the states it has reached.
 pub struct WindowClaim<Cause> {
     instances: usize,
@@ -296,43 +360,51 @@ pub struct WindowClaim<Cause> {
     /// Under a tick source, the period; `None` under a dense source.
     period: Option<Rational>,
     states: Vec<WindowState>,
-    index: BTreeMap<WindowState, usize>,
+    /// The state numbers in the order of their states.
+    by_state: Vec<usize>,
     undefined: Vec<Option<Undefined<Cause>>>,
     max_states: u64,
+    /// The storage the obligations and breakpoints are leased from.
+    _leases: Vec<StorageLease>,
+    /// The storage the reached states are leased from.
+    state_leases: Vec<StorageLease>,
 }
 
 impl<Cause> WindowClaim<Cause> {
     /// The automaton of `formula` over `instances` instances; `period` is a
-    /// tick source's.
+    /// tick source's. Its intervals and breakpoints are copied under
+    /// `bounds` and leased from `storage`.
     ///
     /// # Errors
     ///
     /// [`WindowRefusal::NestedWindow`] for an interval operator under
-    /// another temporal operator.
+    /// another temporal operator; [`WindowRefusal::Stopped`] for a kernel
+    /// stop or cancellation.
     pub fn new(
         formula: &CheckedFormula,
         instances: usize,
         period: Option<Rational>,
         max_states: u64,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, WindowRefusal> {
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
         let mut obligations = Vec::new();
-        let root = top(formula, formula.root(), &mut obligations)?;
-        let mut breakpoints: Vec<Rational> = obligations
-            .iter()
-            .filter_map(|obligation| match obligation {
-                Obligation::Until { interval, .. } => Some(
-                    [Some(interval.lower()), interval.upper()]
-                        .into_iter()
-                        .flatten()
-                        .cloned()
-                        .collect::<Vec<_>>(),
-                ),
-                Obligation::Origin(_) => None,
-            })
-            .flatten()
-            .collect();
-        breakpoints.sort();
-        breakpoints.dedup();
+        let root = top(formula, formula.root(), &mut obligations, funding)?;
+        let mut breakpoints: Vec<Rational> = Vec::new();
+        for obligation in &obligations {
+            if let Obligation::Until { interval, .. } = obligation {
+                for end in [Some(interval.lower()), interval.upper()]
+                    .into_iter()
+                    .flatten()
+                {
+                    let end = funding.copy_ratio(end)?;
+                    funding.push(&mut breakpoints, end)?;
+                }
+            }
+        }
+        funding.sort_unique(&mut breakpoints, |a, b| funding.ratio_order(a, b))?;
         let atoms = formula
             .nodes()
             .iter()
@@ -348,9 +420,11 @@ impl<Cause> WindowClaim<Cause> {
             breakpoints,
             period,
             states: Vec::new(),
-            index: BTreeMap::new(),
+            by_state: Vec::new(),
             undefined: Vec::new(),
             max_states,
+            _leases: funding.take_all(),
+            state_leases: Vec::new(),
         })
     }
 
@@ -432,65 +506,98 @@ impl<Cause> WindowClaim<Cause> {
     /// The pieces of the `h` axis on which every obligation decides alike:
     /// each breakpoint, and each open stretch between and around them, as
     /// constraints on the place `h` with a representative time stamp.
-    pub fn pieces(&self, h: usize) -> Vec<(Vec<PlaceConstraint>, Rational)> {
-        let zero = zero();
-        let two = Rational::from_integer(Integer::one().add(&Integer::one()));
-        let half = |value: &Rational| value.div(&two).unwrap_or_else(|| value.clone());
+    ///
+    /// # Errors
+    ///
+    /// A kernel stop of a bounded operation, or cancellation.
+    pub fn pieces(
+        &self,
+        h: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<(Vec<PlaceConstraint>, Rational)>, TimedClaimError> {
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let zero = zero(funding)?;
+        let one = whole(1, funding)?;
+        let two = whole(2, funding)?;
+        let half = |value: &Rational| -> Result<Rational, TimedClaimError> {
+            match funding.divide_ratio(value, &two)? {
+                Some(half) => Ok(half),
+                None => funding.copy_ratio(value),
+            }
+        };
+        let constraint =
+            |op: ClockOp, point: &Rational| -> Result<PlaceConstraint, TimedClaimError> {
+                Ok(PlaceConstraint::new(h, op, funding.copy_ratio(point)?))
+            };
         let mut pieces = Vec::new();
         let mut previous: Option<&Rational> = None;
         for point in &self.breakpoints {
             match previous {
-                None if point > &zero => pieces.push((
-                    vec![PlaceConstraint::new(h, ClockOp::Less, point.clone())],
-                    half(point),
-                )),
+                None if funding.ratio_order(point, &zero)?.is_gt() => {
+                    let piece = (vec![constraint(ClockOp::Less, point)?], half(point)?);
+                    funding.push(&mut pieces, piece)?;
+                }
                 None => {}
-                Some(low) => pieces.push((
-                    vec![
-                        PlaceConstraint::new(h, ClockOp::Greater, low.clone()),
-                        PlaceConstraint::new(h, ClockOp::Less, point.clone()),
-                    ],
-                    half(&low.add(point)),
-                )),
+                Some(low) => {
+                    let piece = (
+                        vec![
+                            constraint(ClockOp::Greater, low)?,
+                            constraint(ClockOp::Less, point)?,
+                        ],
+                        half(&funding.add(low, point)?)?,
+                    );
+                    funding.push(&mut pieces, piece)?;
+                }
             }
-            pieces.push((
-                vec![PlaceConstraint::new(h, ClockOp::Equal, point.clone())],
-                point.clone(),
-            ));
+            let piece = (
+                vec![constraint(ClockOp::Equal, point)?],
+                funding.copy_ratio(point)?,
+            );
+            funding.push(&mut pieces, piece)?;
             previous = Some(point);
         }
-        match previous {
-            Some(last) => pieces.push((
-                vec![PlaceConstraint::new(h, ClockOp::Greater, last.clone())],
-                last.add(&Rational::from_integer(Integer::one())),
-            )),
-            None => pieces.push((Vec::new(), zero)),
-        }
-        pieces
+        let piece = match previous {
+            Some(last) => (
+                vec![constraint(ClockOp::Greater, last)?],
+                funding.add(last, &one)?,
+            ),
+            None => (Vec::new(), zero),
+        };
+        funding.push(&mut pieces, piece)?;
+        Ok(pieces)
     }
 
     /// The state position 0 reads, at time 0.
     pub fn initial<Reading, Stop>(
         &mut self,
         atoms: &mut dyn FnMut(usize, FormulaNodeId) -> Result<Reading, Stop>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Read<Stop>
     where
         Reading: IntoWindowAtomReading<Cause>,
     {
-        let open = WindowState {
-            tail: false,
-            stamp: self.period.as_ref().map(|_| zero()),
-            statuses: vec![
-                Status::Open {
-                    acc: Tri::False,
-                    held: Tri::True,
-                };
-                self.obligations.len() * self.instances
-            ],
-            insufficient: vec![false; self.instances],
-            undefined: None,
-        };
-        self.position(open, &zero(), true, false, atoms)
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let read = (|| {
+            let open = WindowState {
+                tail: false,
+                stamp: self.period.as_ref().map(|_| zero(funding)).transpose()?,
+                statuses: funding.fill(
+                    self.obligations.len() * self.instances,
+                    Status::Open {
+                        acc: Tri::False,
+                        held: Tri::True,
+                    },
+                )?,
+                insufficient: funding.fill(self.instances, false)?,
+                undefined: None,
+            };
+            self.position(open, &zero(funding)?, true, false, atoms, funding)
+        })();
+        self.settle(read, &budget)
     }
 
     /// The state a position at `stamp` reads from automaton state `from`;
@@ -501,34 +608,53 @@ impl<Cause> WindowClaim<Cause> {
         stamp: Stamp<'_>,
         stutter: bool,
         atoms: &mut dyn FnMut(usize, FormulaNodeId) -> Result<Reading, Stop>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Read<Stop>
     where
         Reading: IntoWindowAtomReading<Cause>,
     {
-        let Some(mut previous) = self.states.get(from).cloned() else {
-            return Read::Fault(WindowFault::UnknownState);
-        };
-        let at = match (stamp, &previous.stamp) {
-            (Stamp::At(stamp), None) => stamp.clone(),
-            (Stamp::After(advance), Some(own)) => {
-                let next = own.add(advance);
-                // Past the last interval end every stamp reads alike, so
-                // the state keeps one: the last end plus the period.
-                let ceiling = match (self.breakpoints.last(), &self.period) {
-                    (Some(last), Some(period)) => Some(last.add(period)),
-                    _ => None,
-                };
-                match ceiling {
-                    Some(ceiling) if next > ceiling => ceiling,
-                    _ => next,
+        let budget = Budget::new(bounds, storage);
+        let funding = Funding::new(&budget);
+        let read = (|| {
+            let Some(known) = self.states.get(from) else {
+                return Ok(Read::Fault(WindowFault::UnknownState));
+            };
+            let mut previous = known.copied(funding)?;
+            let at = match (stamp, &previous.stamp) {
+                (Stamp::At(stamp), None) => funding.copy_ratio(stamp)?,
+                (Stamp::After(advance), Some(own)) => {
+                    let next = funding.add(own, advance)?;
+                    // Past the last interval end every stamp reads alike, so
+                    // the state keeps one: the last end plus the period.
+                    let ceiling = match (self.breakpoints.last(), &self.period) {
+                        (Some(last), Some(period)) => Some(funding.add(last, period)?),
+                        _ => None,
+                    };
+                    match ceiling {
+                        Some(ceiling) if funding.ratio_order(&next, &ceiling)?.is_gt() => ceiling,
+                        _ => next,
+                    }
                 }
+                _ => return Ok(Read::Fault(WindowFault::StampKind)),
+            };
+            if previous.stamp.is_some() {
+                previous.stamp = Some(funding.copy_ratio(&at)?);
             }
-            _ => return Read::Fault(WindowFault::StampKind),
-        };
-        if previous.stamp.is_some() {
-            previous.stamp = Some(at.clone());
-        }
-        self.position(previous, &at, false, stutter, atoms)
+            self.position(previous, &at, false, stutter, atoms, funding)
+        })();
+        self.settle(read, &budget)
+    }
+
+    /// Keep the leases of the states the read reached and turn a stop into
+    /// a read.
+    fn settle<Stop>(
+        &mut self,
+        read: Result<Read<Stop>, TimedClaimError>,
+        budget: &Budget<'_, TimedClaimError>,
+    ) -> Read<Stop> {
+        self.state_leases.extend(budget.take_retained());
+        read.unwrap_or_else(Read::Stopped)
     }
 
     fn position<Reading, Stop>(
@@ -538,7 +664,8 @@ impl<Cause> WindowClaim<Cause> {
         first: bool,
         stutter: bool,
         atoms: &mut dyn FnMut(usize, FormulaNodeId) -> Result<Reading, Stop>,
-    ) -> Read<Stop>
+        funding: Funding<'_, '_>,
+    ) -> Result<Read<Stop>, TimedClaimError>
     where
         Reading: IntoWindowAtomReading<Cause>,
     {
@@ -550,6 +677,7 @@ impl<Cause> WindowClaim<Cause> {
         let mut undefined = None;
         if next.undefined.is_none() {
             for at in 0..self.instances {
+                funding.work(1)?;
                 // Every atom at this position, in clause-node order, as the
                 // evaluator reads them; the first undefined one stops.
                 let mut values = BTreeMap::new();
@@ -571,7 +699,7 @@ impl<Cause> WindowClaim<Cause> {
                                 break;
                             }
                         },
-                        Err(stop) => return Read::Atom(stop),
+                        Err(stop) => return Ok(Read::Atom(stop)),
                     };
                     values.insert(atom, value);
                 }
@@ -592,10 +720,16 @@ impl<Cause> WindowClaim<Cause> {
                             right,
                             interval,
                         } => {
-                            if !interval.reaches(stamp) {
+                            if !interval
+                                .reaches(stamp, funding.bounds(), funding.storage())
+                                .map_err(TimedClaimError::from)?
+                            {
                                 Status::Done(acc)
                             } else {
-                                if interval.contains(stamp) {
+                                if interval
+                                    .contains(stamp, funding.bounds(), funding.storage())
+                                    .map_err(TimedClaimError::from)?
+                                {
                                     acc = acc.max(read(right, &values).min(held));
                                 }
                                 held = held.min(read(left, &values));
@@ -610,17 +744,24 @@ impl<Cause> WindowClaim<Cause> {
                 }
             }
         }
-        if let Some(&q) = self.index.get(&next) {
-            return Read::State(q);
-        }
+        let position = match funding.locate(&self.by_state, |&known| {
+            self.states[known].order(&next, funding)
+        })? {
+            Ok(q) => return Ok(Read::State(self.by_state[q])),
+            Err(position) => position,
+        };
         if u64::try_from(self.states.len()).unwrap_or(u64::MAX) >= self.max_states {
-            return Read::AutomatonStates;
+            return Ok(Read::AutomatonStates);
         }
         let q = self.states.len();
-        self.index.insert(next.clone(), q);
+        funding.retain(next.retained_bytes())?;
+        funding.push_permit_retained(&mut self.states)?;
+        funding.insert_permit_retained(&mut self.by_state, position)?;
+        funding.push_permit_retained(&mut self.undefined)?;
         self.states.push(next);
+        self.by_state.insert(position, q);
         self.undefined.push(undefined);
-        Read::State(q)
+        Ok(Read::State(q))
     }
 }
 
@@ -749,23 +890,26 @@ fn top(
     formula: &CheckedFormula,
     node: FormulaNodeId,
     obligations: &mut Vec<Obligation>,
+    funding: Funding<'_, '_>,
 ) -> Result<Expr, WindowRefusal> {
-    fold(
+    funding.walk(
         &mut Top {
             formula,
             obligations,
+            funding,
         },
         node,
     )
 }
 
 /// [`top`] on a heap stack.
-struct Top<'a> {
+struct Top<'a, 'f, 'm> {
     formula: &'a CheckedFormula,
     obligations: &'a mut Vec<Obligation>,
+    funding: Funding<'f, 'm>,
 }
 
-impl Fold for Top<'_> {
+impl Fold for Top<'_, '_, '_> {
     type Node = FormulaNodeId;
     type Frame = Connective;
     type Out = Expr;
@@ -799,7 +943,7 @@ impl Fold for Top<'_> {
                 interval,
                 operand,
             } => {
-                let interval = timed(interval.as_ref())?;
+                let interval = timed(interval.as_ref(), self.funding)?;
                 let operand = state(self.formula, *operand)?;
                 let truth = Expr::Constant(true);
                 match operator {
@@ -812,14 +956,14 @@ impl Fold for Top<'_> {
                     ))),
                     // On origin a past operator reads position 0, at offset 0.
                     UnaryTemporal::Once => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, self.funding)? {
                             origin(obligations, operand)
                         } else {
                             Expr::Constant(false)
                         }
                     }
                     UnaryTemporal::Historically => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, self.funding)? {
                             origin(obligations, operand)
                         } else {
                             Expr::Constant(true)
@@ -833,7 +977,7 @@ impl Fold for Top<'_> {
                 left,
                 right,
             } => {
-                let interval = timed(interval.as_ref())?;
+                let interval = timed(interval.as_ref(), self.funding)?;
                 let left = state(self.formula, *left)?;
                 let right = state(self.formula, *right)?;
                 match operator {
@@ -845,14 +989,14 @@ impl Fold for Top<'_> {
                         interval,
                     ))),
                     BinaryTemporal::Since => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, self.funding)? {
                             origin(obligations, right)
                         } else {
                             Expr::Constant(false)
                         }
                     }
                     BinaryTemporal::Triggered => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, self.funding)? {
                             origin(obligations, right)
                         } else {
                             Expr::Constant(true)
@@ -931,15 +1075,56 @@ impl Fold for State<'_> {
     }
 }
 
-fn timed(interval: Option<&CheckedInterval>) -> Result<TimedInterval, WindowRefusal> {
-    match interval {
-        Some(CheckedInterval::Timed(interval)) if interval.is_bounded() => Ok(interval.clone()),
-        _ => Err(WindowRefusal::UnsupportedForm),
-    }
+/// A copy of the bounded timed interval `interval`, under the funding's
+/// bounds: the interval owns its endpoints and is not `Clone`.
+fn timed(
+    interval: Option<&CheckedInterval>,
+    funding: Funding<'_, '_>,
+) -> Result<TimedInterval, WindowRefusal> {
+    let Some(CheckedInterval::Timed(interval)) = interval else {
+        return Err(WindowRefusal::UnsupportedForm);
+    };
+    let Some(upper) = interval.upper() else {
+        return Err(WindowRefusal::UnsupportedForm);
+    };
+    let lower = funding.copy_ratio(interval.lower())?;
+    let upper = funding.copy_ratio(upper)?;
+    TimedInterval::new(
+        lower,
+        interval.lower_closed(),
+        upper,
+        interval.upper_closed(),
+        funding.bounds(),
+        funding.storage(),
+    )
+    .map_err(|error| match error {
+        TimedIntervalError::Stopped(stop) => WindowRefusal::from(TimedClaimError::from(stop)),
+        TimedIntervalError::Invalid(_) => WindowRefusal::UnsupportedForm,
+    })
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// Whether offset 0 lies in `interval`.
+fn contains_zero(
+    interval: &TimedInterval,
+    funding: Funding<'_, '_>,
+) -> Result<bool, WindowRefusal> {
+    let zero = zero(funding)?;
+    Ok(interval
+        .contains(&zero, funding.bounds(), funding.storage())
+        .map_err(TimedClaimError::from)?)
+}
+
+fn zero(funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
+    whole(0, funding)
+}
+
+fn whole(value: i64, funding: Funding<'_, '_>) -> Result<Rational, TimedClaimError> {
+    Ok(Rational::from_parts(
+        &Integer::from(value),
+        &Integer::one(),
+        funding.bounds(),
+        funding.storage(),
+    )?)
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -1005,11 +1190,13 @@ mod tests {
         formula: &CheckedFormula,
         node: FormulaNodeId,
         obligations: &mut Vec<Obligation>,
+        funding: Funding<'_, '_>,
     ) -> Result<Expr, WindowRefusal> {
         let Some(form) = formula.nodes().get(node.index()) else {
             return Err(WindowRefusal::FormulaNode);
         };
-        let mut recurse = |child: FormulaNodeId| top_recursive(formula, child, obligations);
+        let mut recurse =
+            |child: FormulaNodeId| top_recursive(formula, child, obligations, funding);
         Ok(match form {
             FormulaNode::Constant(value) => Expr::Constant(*value),
             FormulaNode::Holds => origin(obligations, Expr::Atom(node)),
@@ -1030,7 +1217,7 @@ mod tests {
                 interval,
                 operand,
             } => {
-                let interval = timed(interval.as_ref())?;
+                let interval = timed(interval.as_ref(), funding)?;
                 let operand = state_recursive(formula, *operand)?;
                 let truth = Expr::Constant(true);
                 match operator {
@@ -1043,14 +1230,14 @@ mod tests {
                     ))),
                     // On origin a past operator reads position 0, at offset 0.
                     UnaryTemporal::Once => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, funding)? {
                             origin(obligations, operand)
                         } else {
                             Expr::Constant(false)
                         }
                     }
                     UnaryTemporal::Historically => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, funding)? {
                             origin(obligations, operand)
                         } else {
                             Expr::Constant(true)
@@ -1064,7 +1251,7 @@ mod tests {
                 left,
                 right,
             } => {
-                let interval = timed(interval.as_ref())?;
+                let interval = timed(interval.as_ref(), funding)?;
                 let left = state_recursive(formula, *left)?;
                 let right = state_recursive(formula, *right)?;
                 match operator {
@@ -1076,14 +1263,14 @@ mod tests {
                         interval,
                     ))),
                     BinaryTemporal::Since => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, funding)? {
                             origin(obligations, right)
                         } else {
                             Expr::Constant(false)
                         }
                     }
                     BinaryTemporal::Triggered => {
-                        if interval.contains(&zero()) {
+                        if contains_zero(&interval, funding)? {
                             origin(obligations, right)
                         } else {
                             Expr::Constant(true)
@@ -1167,8 +1354,11 @@ mod tests {
 
         let mut walked = Vec::new();
         let mut oracle = Vec::new();
-        let got = top(formula, formula.root(), &mut walked);
-        let expected = top_recursive(formula, formula.root(), &mut oracle);
+        let (bounds, storage) = crate::timed::test_context();
+        let budget = Budget::new(&bounds, &storage);
+        let funding = Funding::new(&budget);
+        let got = top(formula, formula.root(), &mut walked, funding);
+        let expected = top_recursive(formula, formula.root(), &mut oracle, funding);
         assert_eq!(format!("{got:?}"), format!("{expected:?}"));
         assert_eq!(
             format!("{walked:?}"),

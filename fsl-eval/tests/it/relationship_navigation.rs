@@ -13,14 +13,14 @@
 //! value. One test per TC-1034 row; each asserts the typed outcome, the
 //! charged points in order, and the work and result units.
 
+use crate::support::route;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_eval::Evaluation;
 use filament_eval::{FamilyOutcome, FamilyResult};
 use filament_exact::{
-    from_admitted, BoundViolation, ChargePoint, CollectionKind, CollectionType, EffectiveId,
-    LimitKind, Meter, ObjectId, ObjectReference, OptionValue, Outcome, Refusal, ScalarLimits,
-    Value, ValueType,
+    BoundViolation, CollectionKind, CollectionType, EffectiveId, ObjectReference, Outcome, Refusal,
+    SemanticStop, Stop, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::object_closure::ObjectClosure;
@@ -43,8 +43,6 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{PopulationEnumerationFailure, RelationshipExtents};
 use ix_trace_rs::trace;
 
-use crate::support::admitted_charge_points;
-
 fn key(node: &str) -> DeclarationKey {
     DeclarationKey::fixture(format!("ix://test/orders/{node}"))
 }
@@ -60,8 +58,6 @@ fn housing() -> DeclarationKey {
 fn holds() -> DeclarationKey {
     key("relationship/Sys-holds-Part")
 }
-
-const UNLIMITED: ScalarLimits = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 
 /// The destination multiplicities of the two relationships: the variants of
 /// fixture **orders** (`min`, `optional`, `bag`).
@@ -166,6 +162,8 @@ fn orders_package(shape: Shape) -> CheckedPackage {
         fsl_foundation::Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model admits");
     let parsed = fsl_cst::parse(
@@ -183,6 +181,8 @@ fn orders_package(shape: Shape) -> CheckedPackage {
         built,
         selected,
         vec![],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model assembles");
     CheckedPackage::link(
@@ -237,10 +237,10 @@ impl Orders {
     }
 
     fn at(&self, type_name: &str, object: &str) -> ObjectReference {
-        ObjectReference::new(
+        crate::object_reference(
             crate::support::ids::universe_id([9]),
             self.id(type_name),
-            ObjectId::new(object.to_owned()).expect("a nonempty object id"),
+            crate::object_id(object),
         )
     }
 
@@ -254,6 +254,8 @@ impl Orders {
             key(population),
             covered.iter().map(|name| self.id(name)),
             complete,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a nonempty population row")
     }
@@ -347,12 +349,16 @@ impl Orders {
             extents,
             &mut Rows(rows.into_iter()),
             limit,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the extents admit");
         let closure = ObjectClosure::new(
             types,
             held.iter().cloned().map(|object| (object, vec![])),
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("a closure of fieldless objects");
         ObjectEnvironment::new(closure).with_extents(extents)
@@ -376,8 +382,19 @@ impl Orders {
         role: &str,
         receiver: &ObjectReference,
         objects: &ObjectEnvironment,
-        limits: ScalarLimits,
-    ) -> (Evaluation, Meter) {
+        bounds: &filament_exact::Bounds,
+    ) -> Evaluation {
+        self.try_navigate(role, receiver, objects, bounds)
+            .expect("the evaluation does not fault")
+    }
+
+    fn try_navigate(
+        &self,
+        role: &str,
+        receiver: &ObjectReference,
+        objects: &ObjectEnvironment,
+        bounds: &filament_exact::Bounds,
+    ) -> Result<Evaluation, filament_eval::CallFailure> {
         let checked = self
             .package
             .checker_record()
@@ -392,23 +409,19 @@ impl Orders {
                 CheckingLimits::default(),
             )
             .unwrap_or_else(|refusal| panic!("r.{role} checks: {refusal:?}"));
-        let mut meter = Meter::new(limits);
-        let evaluation = self
-            .package
-            .evaluate(
-                &checked,
-                vec![Value::Reference(receiver.clone())],
-                objects,
-                &mut meter,
-            )
-            .expect("the evaluation does not fault");
-        (evaluation, meter)
+        let mut ctx = route::root(bounds);
+        self.package.evaluate(
+            &checked,
+            vec![Value::Reference(receiver.clone())],
+            objects,
+            &mut ctx,
+        )
     }
 
-    fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> String {
+    fn set_of_pumps(&self, bounds: (u64, u64), kind: CollectionKind, pumps: &[&str]) -> Shown {
         let element = ValueType::Reference(self.id("Pump"));
         let bound = filament_exact::CardinalityBound::new(bounds.0, bounds.1).expect("a bound");
-        shown(from_admitted(
+        Shown(crate::admitted(
             CollectionType::new(kind, element, Some(bound)),
             pumps
                 .iter()
@@ -417,23 +430,49 @@ impl Orders {
         ))
     }
 
-    fn option_of_tank(&self, tank: Option<&str>) -> String {
-        shown(OptionValue::from_admitted(
+    fn option_of_tank(&self, tank: Option<&str>) -> Shown {
+        Shown(crate::admitted_option(
             ValueType::Reference(self.id("Tank")),
             tank.map(|tank| Value::Reference(self.at("Tank", tank))),
         ))
     }
 }
 
-/// `Value` has no equality; two values are the same when their canonical
-/// debug renderings are (references, kinds, bounds and element order).
-fn shown(value: Value) -> String {
-    format!("{value:?}")
+/// A value compared by what it holds: `Value` has no equality and its `Debug`
+/// names only its kind. Collections agree on their type and their elements in
+/// order, options on their payload type and payload.
+struct Shown(Value);
+
+impl PartialEq for Shown {
+    fn eq(&self, other: &Self) -> bool {
+        match (&self.0, &other.0) {
+            (Value::Collection(left), Value::Collection(right)) => {
+                left.collection_type() == right.collection_type()
+                    && crate::support::kernel::same_values(left.elements(), right.elements())
+            }
+            (Value::Option(left), Value::Option(right)) => {
+                left.payload_type() == right.payload_type()
+                    && match (left.payload(), right.payload()) {
+                        (Some(left), Some(right)) => {
+                            crate::support::kernel::same_value(left, right)
+                        }
+                        (left, right) => left.is_none() && right.is_none(),
+                    }
+            }
+            (left, right) => crate::support::kernel::same_value(left, right),
+        }
+    }
 }
 
-fn completed(evaluation: Evaluation) -> String {
+impl std::fmt::Debug for Shown {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&crate::support::kernel::value_text(&self.0))
+    }
+}
+
+fn completed(evaluation: Evaluation) -> Shown {
     match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(value)) => shown(value),
+        FamilyOutcome::Evaluated(Outcome::Completed(value)) => Shown(value),
         other => panic!("expected a completed value, got {other:?}"),
     }
 }
@@ -462,26 +501,17 @@ fn refusal(
 /// A kernel cardinality refusal: violation, collection kind, bound, count.
 fn cardinality(evaluation: Evaluation) -> (BoundViolation, CollectionKind, (u64, u64), u64) {
     match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::CardinalityOutOfBound {
-            violation,
-            kind,
-            bound,
-            count,
-        })) => (violation, kind, (bound.minimum(), bound.maximum()), count),
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::CardinalityOutOfBound {
+                violation,
+                kind,
+                bound,
+                count,
+            },
+        )))) => (violation, kind, (bound.minimum(), bound.maximum()), count),
         other => panic!("expected a cardinality refusal, got {other:?}"),
     }
 }
-
-fn assert_charges(meter: &Meter, points: &[ChargePoint], work: u64, results: u64) {
-    assert_eq!(admitted_charge_points(meter), points);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), work);
-    assert_eq!(meter.consumed(LimitKind::ResultUnits), results);
-}
-
-const NAVIGATE: ChargePoint = ChargePoint::ModelNavigate;
-const VISIT: ChargePoint = ChargePoint::CollectionVisit;
-const BOUND: ChargePoint = ChargePoint::CollectionBound;
-const RETAIN: ChargePoint = ChargePoint::CollectionResultRetain;
 
 fn composition_links(orders: &Orders, pumps: &[&str]) -> Vec<Link> {
     pumps
@@ -490,12 +520,11 @@ fn composition_links(orders: &Orders, pumps: &[&str]) -> Vec<Link> {
         .collect()
 }
 
-/// TC-1034 row 1: the set in reference-key order, the exact schedule, and a
-/// work limit equal to the schedule completes while one fewer is incomplete
-/// at `collection.result-retain`.
+/// TC-1034 row 1: the set in reference-key order, and a cancelled handle stops
+/// the navigation with its cause.
 #[trace("TC-1034", "FR-364-AC-5", "FSpec-TC-197", "FSpec-FR-152-AC-7")]
 #[test]
-fn a_multi_valued_end_returns_the_set_after_the_navigate_visit_bound_retain_schedule() {
+fn a_multi_valued_end_returns_the_set_and_stops_when_cancelled() {
     let orders = Orders::new(Shape::BASE);
     let objects = orders.observe(
         &orders.held(),
@@ -509,32 +538,21 @@ fn a_multi_valued_end_returns_the_set_after_the_navigate_visit_bound_retain_sche
     let s1 = orders.at("Sys", "s1");
     let expected = orders.set_of_pumps((0, 3), CollectionKind::Set, &["p1", "p2"]);
 
-    let (evaluation, meter) = orders.navigate("parts", &s1, &objects, UNLIMITED);
-    assert_eq!(completed(evaluation), expected);
-    assert_charges(&meter, &[NAVIGATE, VISIT, VISIT, BOUND, RETAIN], 5, 3);
-    assert_eq!(meter.consumed(LimitKind::ValueOccurrences), 3);
-
-    let exact = ScalarLimits {
-        work_units: 5,
-        ..UNLIMITED
-    };
-    let (evaluation, _) = orders.navigate("parts", &s1, &objects, exact);
+    let evaluation = orders.navigate("parts", &s1, &objects, &route::bounds());
     assert_eq!(completed(evaluation), expected);
 
-    let short = ScalarLimits {
-        work_units: 4,
-        ..UNLIMITED
-    };
-    let (evaluation, meter) = orders.navigate("parts", &s1, &objects, short);
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
-        panic!("one unit fewer is incomplete");
-    };
-    assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.limit, 4);
-    assert_eq!(incomplete.consumed, 4);
-    assert_eq!(incomplete.next_charge, filament_exact::Integer::from(1u64));
-    assert_eq!(incomplete.charge_point, RETAIN);
-    assert_charges(&meter, &[NAVIGATE, VISIT, VISIT, BOUND], 4, 0);
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    // Cancelled before admission: the call's cancellation, and no navigation.
+    let result = orders.try_navigate("parts", &s1, &objects, &cancelled);
+    assert!(
+        matches!(
+            result,
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ),
+        "a cancelled handle stops the navigation: {result:?}"
+    );
 }
 
 /// TC-1034 row 3: above the maximum, after the bound and no retain.
@@ -553,13 +571,11 @@ fn a_count_above_the_upper_bound_refuses_after_the_bound_charge_with_no_retain()
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     assert_eq!(
         cardinality(evaluation),
         (BoundViolation::AboveMaximum, CollectionKind::Set, (0, 3), 4)
     );
-    assert_charges(&meter, &[NAVIGATE, VISIT, VISIT, VISIT, VISIT, BOUND], 6, 0);
 }
 
 /// TC-1034 row 4 (model-layer extent): the dangling `p4` refuses before the
@@ -577,8 +593,7 @@ fn a_dangling_target_refuses_before_the_count_bound_after_the_visits_before_it()
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -594,7 +609,6 @@ fn a_dangling_target_refuses_before_the_count_bound_after_the_visits_before_it()
             ),
         ])
     );
-    assert_charges(&meter, &[NAVIGATE, VISIT, VISIT, VISIT], 4, 0);
 }
 
 /// TC-1034 row 5: a single-valued end is the reference after one navigate.
@@ -615,13 +629,12 @@ fn a_single_valued_end_returns_its_reference_after_model_navigate_alone() {
         vec![orders.q()],
     );
     for pump in ["p1", "p2"] {
-        let (evaluation, meter) =
-            orders.navigate("home", &orders.at("Pump", pump), &objects, UNLIMITED);
+        let evaluation =
+            orders.navigate("home", &orders.at("Pump", pump), &objects, &route::bounds());
         assert_eq!(
             completed(evaluation),
-            shown(Value::Reference(orders.at("Tank", "t1")))
+            Shown(Value::Reference(orders.at("Tank", "t1")))
         );
-        assert_charges(&meter, &[NAVIGATE], 1, 0);
     }
 }
 
@@ -644,12 +657,11 @@ fn a_traversal_from_the_target_end_reads_the_sources_of_the_extent() {
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) = orders.navigate("pump", &t1, &both, UNLIMITED);
+    let evaluation = orders.navigate("pump", &t1, &both, &route::bounds());
     assert_eq!(
         cardinality(evaluation),
         (BoundViolation::AboveMaximum, CollectionKind::Set, (1, 1), 2)
     );
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 
     let one = orders.observe(
         &orders.held(),
@@ -660,12 +672,11 @@ fn a_traversal_from_the_target_end_reads_the_sources_of_the_extent() {
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) = orders.navigate("pump", &t1, &one, UNLIMITED);
+    let evaluation = orders.navigate("pump", &t1, &one, &route::bounds());
     assert_eq!(
         completed(evaluation),
-        shown(Value::Reference(orders.at("Pump", "p1")))
+        Shown(Value::Reference(orders.at("Pump", "p1")))
     );
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 }
 
 /// TC-1034 row 7: below the minimum, single-valued and multi-valued.
@@ -679,13 +690,11 @@ fn a_count_below_the_lower_bound_refuses_below_minimum_at_the_same_point() {
         vec![Orders::extent(housing(), true, vec![])],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.navigate("home", &orders.at("Pump", "p3"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p3"), &objects, &route::bounds());
     assert_eq!(
         cardinality(evaluation),
         (BoundViolation::BelowMinimum, CollectionKind::Set, (1, 1), 0)
     );
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 
     let min = Orders::new(Shape {
         parts: (2, 3),
@@ -700,12 +709,11 @@ fn a_count_below_the_lower_bound_refuses_below_minimum_at_the_same_point() {
         )],
         vec![min.q()],
     );
-    let (evaluation, meter) = min.navigate("parts", &min.at("Sys", "s1"), &objects, UNLIMITED);
+    let evaluation = min.navigate("parts", &min.at("Sys", "s1"), &objects, &route::bounds());
     assert_eq!(
         cardinality(evaluation),
         (BoundViolation::BelowMinimum, CollectionKind::Set, (2, 3), 1)
     );
-    assert_charges(&meter, &[NAVIGATE, VISIT, BOUND], 3, 0);
 }
 
 /// TC-1034 row 8: an optional end is `none` for no instance, the present
@@ -726,15 +734,11 @@ fn an_optional_end_is_none_for_no_instance_and_the_present_option_for_one() {
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.navigate("home", &orders.at("Pump", "p3"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p3"), &objects, &route::bounds());
     assert_eq!(completed(evaluation), orders.option_of_tank(None));
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 
-    let (evaluation, meter) =
-        orders.navigate("home", &orders.at("Pump", "p1"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
     assert_eq!(completed(evaluation), orders.option_of_tank(Some("t1")));
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 }
 
 /// TC-1034 row 9: an incomplete and an unlisted extent are incomplete after
@@ -763,14 +767,13 @@ fn an_incomplete_or_unlisted_extent_is_incomplete_scope_and_an_empty_one_is_empt
     );
     let unlisted = orders.observe(&orders.held(), vec![], vec![orders.q()]);
     for objects in [&incomplete, &unlisted] {
-        let (evaluation, meter) = orders.navigate("parts", &s1, objects, UNLIMITED);
+        let evaluation = orders.navigate("parts", &s1, objects, &route::bounds());
         let (code, cause, fields) = refusal(evaluation);
         assert_eq!(
             (code.as_str(), cause.as_str()),
             ("incomplete_population", "incomplete-scope")
         );
         assert_eq!(fields, expected_fields);
-        assert_charges(&meter, &[NAVIGATE], 1, 0);
     }
 
     let empty = orders.observe(
@@ -778,12 +781,11 @@ fn an_incomplete_or_unlisted_extent_is_incomplete_scope_and_an_empty_one_is_empt
         vec![Orders::extent(composition(), true, vec![])],
         vec![orders.q()],
     );
-    let (evaluation, meter) = orders.navigate("parts", &orders.at("Sys", "s2"), &empty, UNLIMITED);
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s2"), &empty, &route::bounds());
     assert_eq!(
         completed(evaluation),
         orders.set_of_pumps((0, 3), CollectionKind::Set, &[])
     );
-    assert_charges(&meter, &[NAVIGATE, BOUND, RETAIN], 3, 1);
 
     let optional = Orders::new(Shape {
         home: (0, 1),
@@ -794,10 +796,9 @@ fn an_incomplete_or_unlisted_extent_is_incomplete_scope_and_an_empty_one_is_empt
         vec![Orders::extent(housing(), true, vec![])],
         vec![optional.q()],
     );
-    let (evaluation, meter) =
-        optional.navigate("home", &optional.at("Pump", "p3"), &empty, UNLIMITED);
+    let evaluation =
+        optional.navigate("home", &optional.at("Pump", "p3"), &empty, &route::bounds());
     assert_eq!(completed(evaluation), optional.option_of_tank(None));
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 }
 
 /// TC-1034 row 10 / TC-1041 variant **spare**: a missing target a declared
@@ -817,8 +818,7 @@ fn an_undecidable_target_is_incomplete_scope_before_the_count_bound() {
         )],
         vec![orders.q(), orders.row("Spare", &["Pump"], false)],
     );
-    let (evaluation, meter) =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
@@ -834,7 +834,6 @@ fn an_undecidable_target_is_incomplete_scope_before_the_count_bound() {
             ),
         ])
     );
-    assert_charges(&meter, &[NAVIGATE, VISIT, VISIT, VISIT], 4, 0);
 }
 
 /// TC-1034 row 11: a non-unique end holding a target twice is the bag with
@@ -855,13 +854,11 @@ fn a_non_unique_end_returns_the_bag_with_a_repeated_target_twice() {
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.navigate("parts", &orders.at("Sys", "s1"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("parts", &orders.at("Sys", "s1"), &objects, &route::bounds());
     assert_eq!(
         completed(evaluation),
         orders.set_of_pumps((0, 3), CollectionKind::Bag, &["p1", "p1"])
     );
-    assert_charges(&meter, &[NAVIGATE, VISIT, VISIT, BOUND, RETAIN], 5, 3);
 }
 
 /// TC-1034 row 13: a non-unique single-valued end refuses with the `Bag`
@@ -888,13 +885,12 @@ fn a_non_unique_single_valued_end_refuses_with_the_bag_kind_counting_each_instan
             )],
             vec![orders.q()],
         );
-        let (evaluation, meter) =
-            orders.navigate("home", &orders.at("Pump", "p1"), &objects, UNLIMITED);
+        let evaluation =
+            orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
         assert_eq!(
             cardinality(evaluation),
             (BoundViolation::AboveMaximum, CollectionKind::Bag, bound, 2)
         );
-        assert_charges(&meter, &[NAVIGATE], 1, 0);
     }
 }
 
@@ -915,13 +911,9 @@ fn navigating_twice_gives_equal_results_and_leaves_the_observation_unchanged() {
     );
     let before = objects.clone();
     let s1 = orders.at("Sys", "s1");
-    let (first, first_meter) = orders.navigate("parts", &s1, &objects, UNLIMITED);
-    let (second, second_meter) = orders.navigate("parts", &s1, &objects, UNLIMITED);
+    let first = orders.navigate("parts", &s1, &objects, &route::bounds());
+    let second = orders.navigate("parts", &s1, &objects, &route::bounds());
     assert_eq!(completed(first), completed(second));
-    assert_eq!(
-        admitted_charge_points(&first_meter),
-        admitted_charge_points(&second_meter)
-    );
     let types = orders.package.checked().scope().types();
     let extents = |environment: &ObjectEnvironment| {
         let held = environment.extents().expect("extents");
@@ -930,7 +922,14 @@ fn navigating_twice_gives_equal_results_and_leaves_the_observation_unchanged() {
             held.targets(&composition(), &s1)
                 .cloned()
                 .collect::<Vec<_>>(),
-            held.manifest(types).expect("a manifest").rows().count(),
+            held.manifest(
+                types,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("a manifest")
+            .rows()
+            .count(),
         )
     };
     assert_eq!(extents(&objects), extents(&before));
@@ -952,15 +951,13 @@ fn a_dangling_target_through_a_single_valued_end_refuses_after_model_navigate_al
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) =
-        orders.navigate("home", &orders.at("Pump", "p1"), &objects, UNLIMITED);
+    let evaluation = orders.navigate("home", &orders.at("Pump", "p1"), &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("dangling_reference", "absent-target-in-complete-population")
     );
     assert_eq!(fields["reference"], "t9");
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 }
 
 /// TC-1041 row 15 (variants **spare** and **spare-tank**): of `p9` (Pump)
@@ -986,7 +983,7 @@ fn the_first_missing_target_in_key_order_decides_between_dangling_and_undecidabl
             )],
             vec![orders.q(), orders.row("Spare", &[undecidable_type], false)],
         );
-        let (evaluation, meter) = orders.navigate("holds", &s1, &objects, UNLIMITED);
+        let evaluation = orders.navigate("holds", &s1, &objects, &route::bounds());
         let (code, cause, fields) = refusal(evaluation);
         let first_is_undecidable = first.object_type() == &orders.id(undecidable_type);
         let expected = if first_is_undecidable {
@@ -1000,7 +997,6 @@ fn the_first_missing_target_in_key_order_decides_between_dangling_and_undecidabl
             first.object().as_str(),
             "the first missing target is the one retained"
         );
-        assert_charges(&meter, &[NAVIGATE], 1, 0);
         outcomes.push(code);
     }
     assert_ne!(
@@ -1012,10 +1008,10 @@ fn the_first_missing_target_in_key_order_decides_between_dangling_and_undecidabl
 /// A reference to `object` of `type_name` in `universe` (the fixture's one
 /// universe is 9).
 fn in_universe(orders: &Orders, universe: u8, type_name: &str, object: &str) -> ObjectReference {
-    ObjectReference::new(
+    crate::object_reference(
         crate::support::ids::universe_id([universe]),
         orders.id(type_name),
-        ObjectId::new(object.to_owned()).expect("a nonempty object id"),
+        crate::object_id(object),
     )
 }
 
@@ -1040,14 +1036,13 @@ fn navigation_follows_the_whole_reference_key_never_the_object_identity_alone() 
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) = orders.navigate("parts", &s1, &objects, UNLIMITED);
+    let evaluation = orders.navigate("parts", &s1, &objects, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("dangling_reference", "absent-target-in-complete-population")
     );
     assert_eq!(fields["reference"], "p1");
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 
     let other_s1 = in_universe(&orders, 7, "Sys", "s1");
     let mut held = orders.held();
@@ -1061,12 +1056,11 @@ fn navigation_follows_the_whole_reference_key_never_the_object_identity_alone() 
         )],
         vec![orders.q()],
     );
-    let (evaluation, meter) = orders.navigate("parts", &other_s1, &objects, UNLIMITED);
+    let evaluation = orders.navigate("parts", &other_s1, &objects, &route::bounds());
     assert_eq!(
         completed(evaluation),
         orders.set_of_pumps((0, 3), CollectionKind::Set, &[])
     );
-    assert_charges(&meter, &[NAVIGATE, BOUND, RETAIN], 3, 1);
 }
 
 /// FR-364 "One bundle binds the manifest, the observation and the type
@@ -1090,25 +1084,23 @@ fn a_target_held_only_by_another_observation_is_never_found() {
     let _other = orders.observe(&other_held, vec![], vec![orders.q()]);
 
     let closed = orders.observe(&orders.held(), link.clone(), vec![orders.q()]);
-    let (evaluation, meter) = orders.navigate("parts", &s1, &closed, UNLIMITED);
+    let evaluation = orders.navigate("parts", &s1, &closed, &route::bounds());
     let (code, cause, fields) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("dangling_reference", "absent-target-in-complete-population")
     );
     assert_eq!(fields["reference"], "p4");
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 
     let open = orders.observe(
         &orders.held(),
         link,
         vec![orders.q(), orders.row("Spare", &["Pump"], false)],
     );
-    let (evaluation, meter) = orders.navigate("parts", &s1, &open, UNLIMITED);
+    let evaluation = orders.navigate("parts", &s1, &open, &route::bounds());
     let (code, cause, _) = refusal(evaluation);
     assert_eq!(
         (code.as_str(), cause.as_str()),
         ("incomplete_population", "incomplete-scope")
     );
-    assert_charges(&meter, &[NAVIGATE], 1, 0);
 }

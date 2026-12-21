@@ -185,12 +185,16 @@ fn filtered_post_world(unique: bool, every: bool) -> World {
 fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
     for unique in [true, false] {
         let world = filtered_post_world(unique, false);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("the timed model admits");
-        let before = wait(&timed, &initial(&timed), &ratio(1, 1));
+        let timed = TimedSystem::new(&system, "M", &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+        let origin = initial(&timed, &mut exec);
+        let before = wait(&timed, &origin, &ratio(1, 1), &mut exec);
         let raw = system
-            .actions(before.discrete())
-            .expect("expands")
+            .actions(before.discrete(), &mut exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("defined kernel");
         assert_eq!(raw.len(), 1);
         assert_eq!(
@@ -198,13 +202,15 @@ fn general_workload_markov_admission_uses_actual_clock_qualified_posts() {
             4,
             "phase is unconstrained before clock invariants"
         );
-        let actual = timed.steps(&before).expect("actual physical posts");
+        let actual = timed
+            .steps(&before, &mut exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let keys = actual
             .iter()
             .map(|(_, post)| {
                 system
-                    .state_key(post.discrete(), IdentityLimits::default())
-                    .unwrap()
+                    .state_key(post.discrete(), IdentityLimits::default(), &exec)
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
                     .1
             })
             .collect::<std::collections::BTreeSet<_>>();
@@ -301,8 +307,8 @@ fn general_workload_mixed_race_chooses_each_free_proposal_after_the_given_draw()
             .unwrap();
         assert_eq!(
             row["value"],
-            json!({"numerator":expected.numerator().to_string(),
-            "denominator":expected.denominator().to_string()})
+            json!({"numerator":expected.numerator().fixture_to_string(),
+            "denominator":expected.denominator().fixture_to_string()})
         );
         let mut forged = proof;
         let row = forged["values"]
@@ -311,8 +317,8 @@ fn general_workload_mixed_race_chooses_each_free_proposal_after_the_given_draw()
             .iter_mut()
             .find(|row| row["state"] == initial)
             .unwrap();
-        row["value"] = json!({"numerator":before_draw.numerator().to_string(),
-            "denominator":before_draw.denominator().to_string()});
+        row["value"] = json!({"numerator":before_draw.numerator().fixture_to_string(),
+            "denominator":before_draw.denominator().fixture_to_string()});
         assert!(
             !numerically_checked(&world, name, &forged),
             "a pre-draw function cannot certify the original row-factored race"
@@ -329,11 +335,14 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
         ">= rational(3,4)",
         "<= rational(3,4)",
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = world.system();
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(
-        TimedSystem::new(&world.system(), "M")
-            .unwrap()
-            .initial()
-            .expect("the fixture initial domain constructs")
+        timed
+            .initial(&mut exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .len(),
         1
     );
@@ -353,7 +362,7 @@ fn general_workload_waiting_physical_end_preserves_both_conditional_extrema() {
             .unwrap();
         assert_eq!(
             value["value"],
-            json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+            json!({"numerator":expected.numerator().fixture_to_string(),"denominator":expected.denominator().fixture_to_string()})
         );
         if name == "Upper" {
             assert!(proof["conditional"]["reset"]["policy"]
@@ -423,7 +432,7 @@ fn general_workload_without_a_waiting_physical_lock_keeps_the_original_chain() {
                 .unwrap();
             assert_eq!(
                 value["value"],
-                json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+                json!({"numerator":expected.numerator().fixture_to_string(),"denominator":expected.denominator().fixture_to_string()})
             );
         }
         let mut optimized = proof;

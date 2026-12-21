@@ -16,7 +16,7 @@ use fsl_semantics::model::key::{
 };
 use fsl_semantics::model::links::{ExpandError, Links};
 use fsl_semantics::model::normalize::{
-    normalize, EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
+    EffectiveView, ModelRefusalCause, NormalizeOutcome, ViewEntry,
 };
 use ix_trace_rs::trace;
 
@@ -104,7 +104,7 @@ impl Fixture {
     }
 
     fn view(&self) -> EffectiveView {
-        match normalize(&self.package(), ModelNormalizationLimits::default()) {
+        match crate::kernel::normalize(&self.package(), ModelNormalizationLimits::default()) {
             NormalizeOutcome::Completed(view) => view,
             other => panic!("the fixture normalizes, got {other:?}"),
         }
@@ -304,9 +304,15 @@ fn rule_name(fact: &fsl_semantics::model::links::PathFact) -> &'static str {
 fn entry_by_id(view: &EffectiveView, id: &EffectiveId) -> ViewEntry {
     view.declarations()
         .iter()
-        .find(|entry| entry.effective_id() == *id)
+        .find(|entry| {
+            entry
+                .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+                == *id
+        })
         .expect("a linked parent is in the view")
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 /// The inherit paths of `entry` read straight off the links.
@@ -369,7 +375,12 @@ fn check_against_enumeration(fixture: &Fixture) {
             }
         };
         let expanded = links
-            .expand(&entry.effective_id(), 1_000_000)
+            .expand(
+                &entry
+                    .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("the roomy test limits stop nothing"),
+                1_000_000,
+            )
             .expect("the expansion fits");
         let actual: Vec<(&str, Vec<String>)> = expanded
             .iter()
@@ -391,7 +402,12 @@ fn check_against_enumeration(fixture: &Fixture) {
 
         // The inherit facts also equal the paths read off the links by this
         // test, without the production expansion.
-        let read: Vec<Path> = oracle_inherit(&view, &entry.to_entry());
+        let read: Vec<Path> = oracle_inherit(
+            &view,
+            &entry
+                .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing"),
+        );
         let enumerated: Vec<Path> = expected
             .iter()
             .filter(|(rule, _)| *rule == "inherit")
@@ -433,7 +449,8 @@ fn the_diamond_holds_two_inherit_facts_not_three() {
                     }
             })
             .expect("the declaration")
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| {
                 if fact.rule == RULE_QUALIFY {
@@ -460,15 +477,27 @@ fn an_expansion_past_the_readers_ceiling_is_refused() {
         .iter()
         .find(|entry| *entry.original() == key("D"))
         .expect("D");
-    assert!(links.expand(&d.effective_id(), 5).is_ok());
+    assert!(links
+        .expand(
+            &d.effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing"),
+            5
+        )
+        .is_ok());
     assert_eq!(
-        links.expand(&d.effective_id(), 4),
+        links.expand(
+            &d.effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing"),
+            4
+        ),
         Err(ExpandError::Exceeds { max_facts: 4 })
     );
 }
 
 fn entries(view: &EffectiveView) -> Vec<ViewEntry> {
-    view.declarations().to_vec()
+    view.declarations()
+        .to_vec(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 fn position(entries: &[ViewEntry], owner: Option<&str>, name: &str) -> usize {
@@ -498,17 +527,24 @@ fn type_entry(view: &EffectiveView, name: &str) -> ViewEntry {
         .iter()
         .find(|entry| entry.owner_effective_type().is_none() && *entry.original() == key(name))
         .unwrap_or_else(|| panic!("type {name} is present"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 fn member_entry(view: &EffectiveView, owner: &str, name: &str) -> ViewEntry {
-    let entries = view.declarations().to_vec();
+    let entries = view
+        .declarations()
+        .to_vec(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing");
     let at = position(&entries, Some(owner), name);
     entries[at].clone()
 }
 
 fn assert_unique_effective_ids(view: &EffectiveView) {
-    let declarations = view.declarations().to_vec();
+    let declarations = view
+        .declarations()
+        .to_vec(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing");
     for (position, entry) in declarations.iter().enumerate() {
         for other in &declarations[position + 1..] {
             assert_ne!(
@@ -613,7 +649,8 @@ fn n10_unsorted_derivation_is_refused() {
         .iter()
         .find(|entry| *entry.original() == key("B") && entry.owner_effective_type().is_none())
         .expect("B")
-        .to_entry();
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing");
     entry.preimage.derivation.swap(0, 1);
     let DerivationDefect { cause, .. } = entry
         .preimage
@@ -739,13 +776,20 @@ fn one_changed_phase_four_fact_changes_only_the_declaration_that_holds_it() {
         .declarations()
         .iter()
         .filter(|entry| {
-            baseline
-                .declarations()
-                .iter()
-                .find(|before| before.effective_id() == entry.effective_id())
-                != Some(*entry)
+            baseline.declarations().iter().find(|before| {
+                before
+                    .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                    .expect("the roomy test limits stop nothing")
+                    == entry
+                        .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+                        .expect("the roomy test limits stop nothing")
+            }) != Some(*entry)
         })
-        .map(|entry| entry.to_entry())
+        .map(|entry| {
+            entry
+                .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+                .expect("the roomy test limits stop nothing")
+        })
         .collect();
     assert!(!differing.is_empty(), "the changed fact changes its holder");
     // Every declaration that differs holds the changed phase-4 fact: the

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Number policy of the recording read that has ordinary items.
 
-use filament_contract_model::NativeJoinChargeKind;
 use filament_exact::{Cancel, CancelCause};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -15,6 +14,7 @@ use fixture::*;
 #[trace("FR-621-AC-34", "FR-621-AC-35", "FR-895-AC-58")]
 fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
+    let budget = original_budget(&Cancel::new());
     // This is numeric representation admission, not a constructed native fact.
     let original: Value = serde_json::from_str(
         r#"{"items":[{"request_index":0,"payload":1.25},{"request_index":1,"payload":2.50}]}"#,
@@ -24,10 +24,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
     candidate["items"][0]["ordinary_detail"] =
         serde_json::from_str(r#"{"ratio":1.125,"small":1e-7}"#).unwrap();
     let bytes = serde_json::to_vec(&candidate).unwrap();
-    assert_eq!(
-        ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?,
-        candidate
-    );
+    assert_eq!(ordinary(&budget, &bytes, &original)?, candidate);
     let mut changed = candidate.clone();
     changed["items"][1]["payload"] = serde_json::from_str("2.75").unwrap();
     let mut relabelled = changed.clone();
@@ -43,15 +40,7 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
         let bytes = serde_json::to_vec(&value).unwrap();
         assert!(
             matches!(
-                crate::materialize_recording_read_json_with_ordinary_items(
-                    &original_budget(1_000_000, 1_000_000),
-                    &Cancel::new(),
-                    &bytes,
-                    1_000_000,
-                    &original,
-                    &|position| position == 0,
-                    LOCUS,
-                ),
+                ordinary(&budget, &bytes, &original),
                 Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
                     if pointer == expected
             ),
@@ -60,133 +49,96 @@ fn mixed_item_number_policy_uses_original_positions_and_keeps_protected_hints(
     }
     let outside = br#"{"extra":1.25,"items":[{"payload":1.25},{"payload":2.50}]}"#;
     assert!(matches!(
-        crate::materialize_recording_read_json_with_ordinary_items(
-            &original_budget(1_000_000, 1_000_000),
+        ordinary_under(
+            &budget,
+            u64::MAX,
             &Cancel::new(),
             outside,
-            1_000_000,
             &original,
             &|_| true,
-            LOCUS,
         ),
         Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
             if pointer == "/extra"
     ));
     let extra = br#"{"items":[{"payload":1.25},{"payload":2.50},{"payload":9.75}]}"#;
     assert!(matches!(
-        crate::materialize_recording_read_json_with_ordinary_items(
-            &original_budget(1_000_000, 1_000_000),
+        ordinary_under(
+            &budget,
+            u64::MAX,
             &Cancel::new(),
             extra,
-            1_000_000,
             &original,
             &|position| position == 0 || position == 2,
-            LOCUS,
         ),
         Err(crate::NativeProtocolPrefixRefusal::NumberHintMismatch { pointer })
             if pointer == "/items/2/payload"
     ));
     Ok(())
 }
-
 #[test]
 #[trace("FR-621-AC-35", "FR-895-AC-57", "FR-895-AC-58")]
-fn mixed_item_number_reads_keep_original_admission_and_first_denial(
+fn mixed_item_number_reads_keep_route_storage_bound_and_both_cancellation_sources(
 ) -> Result<(), crate::NativeProtocolPrefixRefusal> {
     let original = json!({"items":[{},{"payload":2}]});
     let bytes = br#"{"items":[{"ratio":1.25,"small":1e-7},{"payload":2}]}"#;
-    let measured = original_budget(1_000_000, 1_000_000);
-    ordinary(&measured, bytes, &original)?;
-    let spent = measured.0.lock().unwrap().consumed();
-    assert!(spent.work > 0 && spent.storage > 0);
-    let exact = original_budget(spent.work, spent.storage);
-    ordinary(&exact, bytes, &original)?;
-    assert_eq!(exact.0.lock().unwrap().consumed(), spent);
-    for (work, storage, kind) in [
-        (spent.work - 1, spent.storage, NativeJoinChargeKind::Work),
-        (spent.work, spent.storage - 1, NativeJoinChargeKind::Storage),
-    ] {
-        let short = original_budget(work, storage);
-        let error = crate::materialize_recording_read_json_with_ordinary_items(
-            &short,
-            &Cancel::new(),
-            bytes,
-            1_000_000,
-            &original,
-            &|position| position == 0,
-            LOCUS,
-        )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            crate::NativeProtocolPrefixRefusal::Budget { denied, .. }
-                if denied.kind == kind
-        ));
-    }
-    let cancel = Cancel::new();
-    let calls = Cell::new(0);
-    let ordinary_item = |position| {
-        calls.set(calls.get() + 1);
-        position == 0
+    let budget = original_budget(&Cancel::new());
+    let first = |position: usize| position == 0;
+    let read = |storage, cancel: &Cancel| {
+        ordinary_under(&budget, storage, cancel, bytes, &original, &first)
     };
-    let denied = crate::materialize_recording_read_json_with_ordinary_items(
-        &exact,
-        &cancel,
-        bytes,
-        1_000_000,
-        &original,
-        &ordinary_item,
-        LOCUS,
-    )
-    .unwrap_err();
-    assert!(matches!(
-        denied,
-        crate::NativeProtocolPrefixRefusal::Budget {
-            denied: filament_contract_model::NativeJoinDeniedCharge {
-                kind: NativeJoinChargeKind::Work,
-                ..
-            },
-            ..
+    read(u64::MAX, &Cancel::new())?;
+
+    // The smallest live-storage bound that admits the read: one byte less is
+    // a storage stop that keeps the kernel's own stop.
+    let (mut low, mut high) = (0_u64, 1_u64 << 24);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if read(mid, &Cancel::new()).is_ok() {
+            high = mid;
+        } else {
+            low = mid + 1;
         }
+    }
+    assert!(low > 0);
+    read(low, &Cancel::new())?;
+    assert!(matches!(
+        read(low - 1, &Cancel::new()),
+        Err(crate::NativeProtocolPrefixRefusal::Stopped {
+            stop: filament_exact::Stop::Physical(_),
+            ..
+        })
     ));
-    assert_eq!(
-        calls.get(),
-        0,
-        "no new leaf is inspected after the original allowance"
-    );
-    cancel.cancel(CancelCause::Deadline);
-    let later = crate::materialize_recording_read_json_with_ordinary_items(
-        &exact,
-        &cancel,
-        bytes,
-        1_000_000,
-        &original,
-        &ordinary_item,
-        LOCUS,
-    )
-    .unwrap_err();
-    assert_eq!(
-        later, denied,
-        "later cancellation cannot replace first denial"
-    );
-    assert_eq!(exact.0.lock().unwrap().consumed(), spent);
+
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let original_budget = original_budget(1_000_000, 1_000_000);
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let error = crate::materialize_recording_read_json_with_ordinary_items(
-            &original_budget,
-            &cancel,
+        let calls = Cell::new(0);
+        let counting = |position| {
+            calls.set(calls.get() + 1);
+            first(position)
+        };
+        let cancelled_original = ordinary_under(
+            &original_budget(&cancel),
+            u64::MAX,
+            &Cancel::new(),
             bytes,
-            1_000_000,
             &original,
-            &ordinary_item,
-            LOCUS,
-        )
-        .unwrap_err();
-        assert_eq!(error, crate::NativeProtocolPrefixRefusal::Cancelled(cause));
-        assert_eq!(original_budget.0.lock().unwrap().consumed().work, 0);
-        assert_eq!(original_budget.0.lock().unwrap().consumed().storage, 0);
+            &counting,
+        );
+        assert_eq!(
+            calls.get(),
+            0,
+            "no row is inspected after the original stop"
+        );
+        for error in [cancelled_original, read(u64::MAX, &cancel)] {
+            assert!(matches!(
+                error,
+                Err(crate::NativeProtocolPrefixRefusal::Stopped {
+                    stop: filament_exact::Stop::Cancelled { cause: stopped },
+                    ..
+                }) if stopped == cause
+            ));
+        }
     }
     Ok(())
 }

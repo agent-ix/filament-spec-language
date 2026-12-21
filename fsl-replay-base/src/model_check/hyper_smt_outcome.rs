@@ -13,7 +13,7 @@ use std::collections::BTreeSet;
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::{CancelCause, Meter};
+use filament_exact::{Bounds, CancelCause};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::ModelSubject;
@@ -38,8 +38,9 @@ pub struct HyperQueryRequest<'a> {
     /// One `(parameter, key)` pair per object parameter, in parameter order
     /// (FR-183's binding).
     pub instance: &'a [(String, String)],
-    /// The budget for evaluating `μ_U` while the query is encoded.
-    pub meter: &'a mut Meter,
+    /// The value bounds and cancellation for evaluating `μ_U` while the query
+    /// is encoded.
+    pub bounds: &'a Bounds,
     /// The request's encoding limits.
     pub encoding: SmtEncodingLimits,
 }
@@ -71,7 +72,7 @@ impl std::fmt::Display for ProductMember {
 /// own and no wire form, and only [`HyperProductIdentity::of`] and
 /// `encode_hyper_query` make one: a caller cannot write one as a struct
 /// literal, serialize one or deserialize one (FR-315-AC-14).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Debug, Eq, Hash, PartialEq)]
 pub struct HyperProductIdentity {
     clause: OccurrenceKey,
     subjects: Vec<SubjectIdentity>,
@@ -88,7 +89,10 @@ impl HyperProductIdentity {
     /// [`SmtEncodingRefusal`] on the first of `hyper-form`,
     /// `subject-binding`, `instance-binding` and `product-identity` that
     /// applies, in that order.
-    pub fn of(request: &HyperQueryRequest<'_>) -> Result<Self, SmtEncodingRefusal> {
+    pub fn of(
+        request: &HyperQueryRequest<'_>,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Self, SmtEncodingRefusal> {
         let clause = request.clause;
         if !matches!(clause.form(), Some(HyperForm::Universal)) {
             return Err(Refusal::HyperForm {
@@ -98,7 +102,7 @@ impl HyperProductIdentity {
             .into());
         }
         check_subjects(clause, request.subjects)?;
-        check_instance(clause, request.subjects, request.instance)?;
+        check_instance(clause, request.subjects, request.instance, ctx)?;
         let package = request.subjects[0]
             .simulation
             .source_package()
@@ -110,8 +114,8 @@ impl HyperProductIdentity {
         let subjects = request
             .subjects
             .iter()
-            .map(SubjectIdentity::of)
-            .collect::<Vec<_>>();
+            .map(|subject| SubjectIdentity::of(subject, ctx.bounds(), ctx.builder()))
+            .collect::<Result<Vec<_>, _>>()?;
         if !package
             .checked()
             .hyper_clauses()
@@ -207,6 +211,7 @@ fn check_instance(
     clause: &CheckedHyperClause,
     subjects: &[ModelSubject<'_>],
     instance: &[(String, String)],
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<(), SmtEncodingRefusal> {
     let binding = |parameter: &str| Refusal::InstanceBinding {
         parameter: parameter.to_owned(),
@@ -227,13 +232,22 @@ fn check_instance(
         if *name != parameter.name() {
             return Err(binding(parameter.name()).into());
         }
-        let listed = match ModelSystem::new(subject.simulation.clone()) {
-            Ok(system) => system
-                .hyper_bindable(parameter.object())
-                .map_err(|_| binding(parameter.name()))?
+        let listed = match ModelSystem::new(subject.simulation.clone(), ctx) {
+            Ok(system) => {
+                match system.hyper_bindable(parameter.object(), ctx.bounds(), ctx.builder()) {
+                    Ok(listed) => listed,
+                    Err(fsl_eval::simulation::NotSimulated::Stopped(stop)) => {
+                        return Err(stop.into())
+                    }
+                    Err(_) => return Err(binding(parameter.name()).into()),
+                }
                 .into_iter()
                 .map(|instance| instance.key)
-                .collect::<BTreeSet<_>>(),
+                .collect::<BTreeSet<_>>()
+            }
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                return Err(stop.into())
+            }
             Err(_) => subject
                 .simulation
                 .universes
@@ -252,7 +266,7 @@ fn check_instance(
 }
 
 /// The result of one EN-2 or EN-3 SMT run over an HP-2 item.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HyperSmtResult {
     /// The base and the step query were both unsatisfiable at `depth`.
     Inductive {
@@ -336,7 +350,7 @@ impl SmtMethod {
 
 /// An SMT run's result with the identity of the product and instance its
 /// queries encoded.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HyperSmtOutcome {
     /// What the run found.
     pub result: HyperSmtResult,

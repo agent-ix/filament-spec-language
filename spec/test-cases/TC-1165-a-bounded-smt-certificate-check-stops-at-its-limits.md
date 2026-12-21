@@ -47,6 +47,8 @@ Tag the tests `#[trace("TC-1165", "FR-314-AC-5")]`, `#[trace("TC-1165", "FR-282-
   settling `incomplete`, `cancelled{requested}`.
 - Step 2: `QueryMismatch`, not `Stopped`.
 - Step 3: `Stopped` naming `max_certificate_bytes`.
-- Step 4: source or document parsing stops with cancellation retaining `Requested`; no accepted certificate or truth value. Uncancelled inputs continue normally.
+- Step 4: source or document parsing stops at its next defined poll
+  checkpoint with cancellation retaining `Requested`; no accepted certificate
+  or truth value. Uncancelled inputs continue normally.
 - Step 5: the checker has no solver-state input and its verdict depends on the certificate and query inputs only.
 - Step 6: equal results.

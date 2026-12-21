@@ -21,6 +21,7 @@ use fsl_replay::{
     ModelCheckLimit, ProofBasis, TerminalValue, Zone, ZoneCertificateRefusal,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
@@ -28,6 +29,7 @@ use crate::certificate_rejection_support::{state_locus, written_cause};
 use crate::component_certificate::assert_written_rejection;
 use crate::provider_schema_support::{assert_valid, provider_definition};
 use crate::timed_world::{document, family_world, world, World, DENSE};
+use crate::timed_zone_checker::copy_certificate;
 use crate::zone_replay::{fault, lock_resetting};
 use crate::zone_search::{
     check, claim, deadlock, lock, proved, quiet, rpc, Certificate, Outcome, INFINITE, SUBJECT,
@@ -44,6 +46,14 @@ pub(crate) use zone_certificate_fixtures::{
 };
 
 mod forged_obligation;
+
+fn fixture_zone_result<T>(result: Result<T, fsl_replay::ZoneError>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_replay::ZoneError::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(error) => panic!("{context}: {error:?}"),
+    }
+}
 
 /// `NoLateReply` over `Rpc` with `T = 4 ms`, proved, with its certificate.
 fn no_late_reply() -> (crate::timed_world::World, Certificate) {
@@ -71,27 +81,36 @@ fn a_safety_certificate_rejects_an_unexpected_non_zeno_member() {
 /// `forged` with node `target`'s zone rebuilt with its first finite bound
 /// lowered by 1000, stored as given and so not its own closure.
 fn with_unclosed_zone(certificate: &Certificate, target: usize) -> Certificate {
-    let mut forged = certificate.clone();
+    let mut forged = copy_certificate(certificate);
     let zone = crate::timed_zone_checker::zone_of(&forged.nodes[target].zone);
+    let root = crate::route::TestRoot::new();
+    let ctx = root.exec();
     let dim = zone.dim();
     let mut bounds = Vec::new();
     let mut lowered = false;
     for i in 0..dim {
         for j in 0..dim {
-            let bound = zone.bound(i, j).expect("a cell inside the zone");
+            let bound = fixture_zone_result(zone.bound(i, j, &ctx), "a cell inside the zone");
             bounds.push(bound.map(|(value, strict)| {
                 if lowered {
                     (value, strict)
                 } else {
                     lowered = true;
-                    (value.sub(&filament_exact::Integer::from(1000_i64)), strict)
+                    (
+                        fixture_integer_sub(&value, &fixture_integer_value(1000)),
+                        strict,
+                    )
                 }
             }));
         }
     }
     assert!(lowered, "a zone with a finite bound");
     forged.nodes[target].zone = fsl_replay::StoredZone::new(dim, bounds).expect("dim * dim bounds");
-    assert!(!crate::timed_zone_checker::zone_of(&forged.nodes[target].zone).is_canonical());
+    assert!(
+        !crate::timed_zone_checker::zone_of(&forged.nodes[target].zone)
+            .is_canonical(&ctx)
+            .expect("the matrix fits the fixture bounds")
+    );
     forged
 }
 
@@ -133,7 +152,7 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -142,9 +161,10 @@ fn an_unclosed_zone_does_not_change_the_obligation_or_limit_outcome() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(&forged).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&forged, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("another item's obligation");
     assert!(matches!(
@@ -222,12 +242,12 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
     let renumber = |node: usize| if node > removed { node - 1 } else { node };
     let mut kept = Vec::new();
     let mut edges = Vec::new();
-    for (index, edge) in certificate.edges.iter().enumerate() {
+    let mut tampered = copy_certificate(certificate);
+    for (index, mut edge) in std::mem::take(&mut tampered.edges).into_iter().enumerate() {
         if edge.from == removed || edge.to == removed {
             continue;
         }
         kept.push(index);
-        let mut edge = edge.clone();
         edge.from = renumber(edge.from);
         edge.to = renumber(edge.to);
         edges.push(edge);
@@ -237,7 +257,6 @@ fn without_node(certificate: &Certificate, removed: usize) -> Certificate {
             .position(|&index| index == old)
             .expect("an admitted edge is kept")
     };
-    let mut tampered = certificate.clone();
     tampered.nodes.remove(removed);
     tampered.edges = edges;
     if let Some(components) = &mut tampered.components {
@@ -312,16 +331,18 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
         "NoLateReply"
     );
     let system = refused.system();
-    let timed = TimedSystem::new(&system, "M").expect("the refused timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let expansion = timed
         .guarded_expansion(
             timed
-                .initial()
-                .expect("the initial timed states construct")
+                .initial(&crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .remove(0)
                 .discrete(),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("the initial state expands");
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     assert!(expansion.undefined.is_some(), "one guard is undefined");
     assert!(expansion.refused.is_some(), "another guard is refused");
     let clause_node = &refused.package.checked().temporal_clauses()[0];
@@ -330,7 +351,7 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             identity: refused.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(refused.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &refused.package,
                 refused.request().limits.emit,
             ))),
@@ -341,9 +362,10 @@ fn a_refused_timed_guard_does_not_supply_certificate_edges() {
             },
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert_verdict(
         &((check).expect("the original certificate check returns a verdict")),
@@ -385,15 +407,23 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         )),
     );
 
-    let mut shrunk = certificate.clone();
+    let mut shrunk = copy_certificate(&certificate);
     let send = shrunk
         .edges
         .iter()
         .find(|edge| edge.from == 0 && edge.to != 0)
         .expect("an edge out of the initial node")
         .to;
-    shrunk.nodes[send].zone =
-        crate::timed_zone_checker::stored_of(&Zone::zero(shrunk.nodes[send].zone.dim()));
+    let root = crate::route::TestRoot::new();
+    shrunk.nodes[send].zone = crate::timed_zone_checker::stored_of(
+        &fixture_zone_result(
+            Zone::zero(
+                shrunk.nodes[send].zone.dim(),
+                &root.exec(),
+            ),
+            "the zero zone fits",
+        ),
+    );
     assert_verdict(
         &(verdict(&world, &shrunk)),
         &(rejected(
@@ -402,11 +432,11 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         )),
     );
 
-    let mut lowered = certificate.clone();
+    let mut lowered = copy_certificate(&certificate);
     let upper = lowered.lu_bounds.upper[0]
-        .clone()
+        .as_ref()
         .expect("x is compared from above");
-    lowered.lu_bounds.upper[0] = Some(upper.sub(&filament_exact::Integer::one()));
+    lowered.lu_bounds.upper[0] = Some(fixture_integer_sub(upper, &fixture_integer_value(1)));
     assert_verdict(
         &(verdict(&world, &lowered)),
         &(rejected(
@@ -415,7 +445,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         )),
     );
 
-    let mut cut = certificate.clone();
+    let mut cut = copy_certificate(&certificate);
     let edge = cut
         .edges
         .iter()
@@ -429,7 +459,7 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
         &(rejected(CertificateRule::WitnessFails, node(target))),
     );
 
-    let mut misplaced = certificate.clone();
+    let mut misplaced = copy_certificate(&certificate);
     misplaced.initials = vec![target];
     let CertificateLocus::ModelState(state_key) = (match verdict(&world, &misplaced) {
         ZoneCertificateVerdict::Rejected(CertificateRejection {
@@ -447,7 +477,8 @@ fn each_tampering_is_rejected_at_its_rule_and_locus() {
             rule: CertificateRule::InitialMissing,
             at: fsl_replay::SharedCertificateLocus::try_new(
                 CertificateLocus::ModelState(state_key),
-                &mut output_admission,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the actual fixture request admits its original locus"),
         }),
@@ -478,7 +509,7 @@ fn identity_and_budgets_are_checked_first() {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -487,9 +518,10 @@ fn identity_and_budgets_are_checked_first() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &other,
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("another item's obligation");
     assert_eq!(
@@ -550,18 +582,21 @@ fn a_locked_node_is_checked_for_divergence() {
         &(verdict(&world, &certificate)),
         &(ZoneCertificateVerdict::Accepted),
     );
-    let mut no_admitted = certificate.clone();
+    let mut no_admitted = copy_certificate(&certificate);
     no_admitted.admitted = None;
-    assert!(!matches!(
-        verdict(&world, &no_admitted),
-        ZoneCertificateVerdict::Accepted
-    ));
+    assert_verdict(
+        &verdict(&world, &no_admitted),
+        &rejected(
+            CertificateRule::Malformed,
+            CertificateLocus::CertificateMember(CertificateMember::Admitted),
+        ),
+    );
     let locked = certificate
         .nodes
         .iter()
         .position(|node| node.locked)
         .expect("a locked node");
-    let mut unmarked = certificate.clone();
+    let mut unmarked = copy_certificate(&certificate);
     unmarked.nodes[locked].locked = false;
     assert_verdict(
         &(verdict(&world, &unmarked)),
@@ -572,30 +607,32 @@ fn a_locked_node_is_checked_for_divergence() {
     // bounds carry `L = 0`.
     let resetting = lock_resetting(true);
     let system = resetting.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let start = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
+        .initial(&crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
-            .expect("a state key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .1
     };
     let a = key(start.discrete());
     let (_, gone) = timed
-        .steps(&start)
-        .expect("decided")
+        .steps(&start, &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/go\""))
         .expect("`go` is enabled");
     let b = key(gone.discrete());
     let old_a = certificate.nodes[certificate.initials[0]].state_key.clone();
-    let mut reset_bounds = certificate.clone();
+    let mut reset_bounds = copy_certificate(&certificate);
     for listed in &mut reset_bounds.nodes {
         listed.state_key = if listed.state_key == old_a {
             a.clone()
@@ -605,8 +642,8 @@ fn a_locked_node_is_checked_for_divergence() {
     }
     let transition = |state: &fsl_eval::simulation::model::ModelSimState, operation: &str| {
         timed
-            .guarded_steps(state)
-            .expect("decided")
+            .guarded_steps(state, &mut crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .into_iter()
             .find(|step| step.operation().contains(&format!("Call/{operation}\"")))
             .expect("the step is enabled")
@@ -623,7 +660,7 @@ fn a_locked_node_is_checked_for_divergence() {
             ping.clone()
         });
     }
-    reset_bounds.lu_bounds.lower[0] = Some(filament_exact::Integer::zero());
+    reset_bounds.lu_bounds.lower[0] = Some(fixture_integer_value(0));
     assert_verdict(
         &(verdict(&resetting, &reset_bounds)),
         &(rejected(CertificateRule::BadState, node(locked))),
@@ -663,7 +700,11 @@ fn zone_loci_are_written_in_their_fr331_forms() {
             0,
         ),
     ] {
-        let locus = fsl_replay::SharedCertificateLocus::try_new(locus, &mut output_admission)
+        let locus = fsl_replay::SharedCertificateLocus::try_new(
+            locus,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("the actual fixture request admits its original locus");
         let mut cause = written_cause(
             TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at: locus }),
@@ -718,9 +759,9 @@ fn a_missing_zone_successor_cannot_be_certified_by_the_caller() {
             },
             CertificateCheckLimits::default(),
             Default::default(),
-            &Cancel::new(),
         ),
         &mut owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("settlement");
     assert!(
@@ -758,9 +799,9 @@ fn a_zone_proof_settles_through_the_core_checker() {
                 },
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &Cancel::new(),
             ),
             &mut output_admission,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -818,9 +859,9 @@ fn a_settles_proof_settles_through_the_core_checker() {
                 },
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &Cancel::new(),
             ),
             &mut output_admission,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -924,10 +965,14 @@ fn a_deadlock_is_not_hidden_by_coverage() {
     assert_eq!(summary(&deadlock(&guarded)), "Undecided");
     let mut certificate = proved(claim(&guarded, ZoneCheckLimits::default(), &Cancel::new()));
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
-    let scale = certificate.scale.clone();
+    let scale = certificate.scale.fixture_copy();
     for listed in &mut certificate.nodes {
         crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
-            zone.constrain(1, 0, &scale, false).expect("a clock");
+            let root = crate::route::TestRoot::new();
+            fixture_zone_result(
+                zone.constrain(1, 0, &scale, false, &root.exec()),
+                "a clock",
+            );
         });
     }
     assert!(matches!(
@@ -980,7 +1025,7 @@ fn an_admitted_path_is_one_some_behaviour_takes() {
         proved(claim(&free, ZoneCheckLimits::default(), &Cancel::new())),
         &locked,
     );
-    certificate.lu_bounds.upper[0] = Some(certificate.scale.clone());
+    certificate.lu_bounds.upper[0] = Some(certificate.scale.fixture_copy());
     let go = certificate
         .edges
         .iter()
@@ -1043,30 +1088,32 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
     );
     let certificate = proved(claim(&plain, ZoneCheckLimits::default(), &Cancel::new()));
     let system = resetting.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let start = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
+        .initial(&crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
-            .expect("a key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .1
     };
     let (_, gone) = timed
-        .steps(&start)
-        .expect("decided")
+        .steps(&start, &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .find(|(step, _)| step.operation().contains("Call/go\""))
         .expect("go");
     let transition = |state: &fsl_eval::simulation::model::ModelSimState, operation: &str| {
         timed
-            .guarded_steps(state)
-            .expect("decided")
+            .guarded_steps(state, &mut crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .into_iter()
             .find(|step| step.operation().contains(&format!("Call/{operation}\"")))
             .expect("enabled")
@@ -1101,7 +1148,7 @@ fn a_zeno_set_is_bounded_by_its_own_invariants() {
         .iter()
         .position(|upper| upper.as_ref() == Some(&moved.scale))
         .expect("x's place");
-    moved.lu_bounds.lower[x] = Some(filament_exact::Integer::zero());
+    moved.lu_bounds.lower[x] = Some(fixture_integer_value(0));
     let locked = moved
         .nodes
         .iter()
@@ -1152,8 +1199,8 @@ fn every_constant_is_exact_at_the_scale() {
         proved(claim(&sibling, ZoneCheckLimits::default(), &Cancel::new())),
         &real,
     );
-    certificate.scale = filament_exact::Integer::one();
-    certificate.lu_bounds.upper[0] = Some(filament_exact::Integer::from(3_i64));
+    certificate.scale = fixture_integer_value(1);
+    certificate.lu_bounds.upper[0] = Some(fixture_integer_value(i128::from(3_i64)));
     assert_verdict(
         &(verdict(&real, &certificate)),
         &(rejected(
@@ -1236,7 +1283,7 @@ fn an_identity_mismatch_names_both_identities() {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -1245,9 +1292,10 @@ fn an_identity_mismatch_names_both_identities() {
             item: fsl_replay::CertifiedItem::DeadlockFreedom,
         },
         &certificate.obligation,
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("a clause's certificate");
     assert_eq!(
@@ -1290,11 +1338,15 @@ fn a_refused_certificate_check_settles_stale() {
         },
         CertificateCheckLimits::default(),
         Default::default(),
-        &cancel,
     );
     request.obligation.kind = ObligationKind::DeadlockFreedom;
-    let record = settle_zone_check(ZoneItem::Outcome(&proof), request, &mut output_admission)
-        .expect("the independent checker refuses the conflicting item data");
+    let record = settle_zone_check(
+        ZoneItem::Outcome(&proof),
+        request,
+        &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the independent checker refuses the conflicting item data");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
@@ -1639,8 +1691,8 @@ fn bounds_below_a_quantifier_family_constant_are_rejected() {
     assert_eq!(summary(&family_claim(&real)), "Violated");
     let sibling = family_gate(2);
     let honest = proved(family_claim(&sibling));
-    let bound = |value: i64| Some(filament_exact::Integer::from(value));
-    assert_eq!(honest.scale, filament_exact::Integer::from(1_i64));
+    let bound = |value: i64| Some(fixture_integer_value(i128::from(value)));
+    assert_eq!(honest.scale, fixture_integer_value(i128::from(1_i64)));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(0)]);
     assert_eq!(honest.lu_bounds.upper, [bound(0), bound(0), bound(1)]);
     assert_verdict(

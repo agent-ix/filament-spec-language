@@ -2,22 +2,23 @@
 //! Plain dependency-emission data supplied to a package reader.
 
 use alloc::collections::BTreeMap;
+use alloc::sync::Arc;
 use filament_contract_model::CheckedPackageEvidence;
 use fsl_semantics::library::LibraryName;
 
 use crate::Emission;
 
 /// Emissions supplied for dependencies of one package read.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct ClosureProvision {
-    emissions: BTreeMap<LibraryName, Emission>,
+    emissions: BTreeMap<LibraryName, Arc<Emission>>,
     root_evidence: CheckedPackageEvidence,
 }
 
 impl ClosureProvision {
     /// Supplies dependency emissions keyed by their declared library name.
     pub fn new(
-        emissions: BTreeMap<LibraryName, Emission>,
+        emissions: BTreeMap<LibraryName, Arc<Emission>>,
         root_evidence: CheckedPackageEvidence,
     ) -> Self {
         Self {
@@ -27,7 +28,7 @@ impl ClosureProvision {
     }
 
     /// The provided dependency emissions.
-    pub fn emissions(&self) -> &BTreeMap<LibraryName, Emission> {
+    pub fn emissions(&self) -> &BTreeMap<LibraryName, Arc<Emission>> {
         &self.emissions
     }
 

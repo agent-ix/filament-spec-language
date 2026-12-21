@@ -84,6 +84,8 @@ pub enum SnapshotRunError {
     Compile(String),
     /// The batch was refused as a whole.
     Batch(ClauseRunBatchRefusal),
+    /// The harness identifier exceeded its bounded construction context.
+    Stopped(filament_exact::Stop),
 }
 
 impl std::fmt::Display for SnapshotRunError {
@@ -92,6 +94,7 @@ impl std::fmt::Display for SnapshotRunError {
             Self::Package(detail) => write!(formatter, "shop package: {detail}"),
             Self::Compile(detail) => write!(formatter, "fixed unit compile: {detail}"),
             Self::Batch(refusal) => refusal.fmt(formatter),
+            Self::Stopped(stop) => write!(formatter, "snapshot harness stopped: {stop:?}"),
         }
     }
 }
@@ -937,22 +940,32 @@ fn packages() -> Result<&'static ModelPackageInput, SnapshotRunError> {
     static PACKAGES: OnceLock<Result<ModelPackageInput, String>> = OnceLock::new();
     PACKAGES
         .get_or_init(|| {
-            fsl_model_intake::package_input([SHOP_DOCUMENT])
+            let bounds = crate::route::bounds(crate::world::AMPLE);
+            let storage = crate::route::builder();
+            fsl_model_intake::package_input([SHOP_DOCUMENT], &bounds, &storage)
                 .map_err(|refusal| format!("{refusal:?}"))
         })
         .as_ref()
         .map_err(|detail| SnapshotRunError::Package(detail.clone()))
 }
 
-fn identifier(name: &str) -> Identifier {
-    Identifier::new(name).unwrap_or_else(|_| unreachable!("{name} is an identifier"))
+fn identifier(
+    name: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Identifier, filament_exact::Stop> {
+    Identifier::construct(name.to_owned(), bounds, storage)
 }
 
 /// Every selection the case runs: each invariant over the current snapshot
 /// (an invariant reads only a `current` observation), the pre and post
 /// clauses over the invocation, whose pre and post snapshots admission reads,
 /// and the operation's frame over the same invocation.
-fn selections(case: &Case) -> Vec<ClauseRunSelection> {
+fn selections(
+    case: &Case,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<ClauseRunSelection>, filament_exact::Stop> {
     let mut selections = Vec::new();
     for (name, population) in INVARIANTS {
         let key = case.selves.get(population).cloned().unwrap_or_default();
@@ -981,13 +994,13 @@ fn selections(case: &Case) -> Vec<ClauseRunSelection> {
     }
     selections.push(ClauseRunSelection::Frame {
         operation: OperationName {
-            model: identifier("Shop"),
-            object: identifier("Order"),
-            operation: identifier("charge"),
+            model: identifier("Shop", bounds, storage)?,
+            object: identifier("Order", bounds, storage)?,
+            operation: identifier("charge", bounds, storage)?,
         },
         invocation: reference("call"),
     });
-    selections
+    Ok(selections)
 }
 
 fn request(
@@ -1010,6 +1023,7 @@ fn request(
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
         accounting: crate::world::AMPLE,
+        cancel: filament_exact::Cancel::new(),
         clocks: Default::default(),
     }
 }
@@ -1021,7 +1035,10 @@ fn request(
 /// unit refused, never the snapshot under test.
 pub fn run_case(case: &Case) -> Result<Vec<ClauseRunReport>, SnapshotRunError> {
     let packages = packages()?;
-    let requests = selections(case)
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    let requests = selections(case, &bounds, &storage)
+        .map_err(SnapshotRunError::Stopped)?
         .into_iter()
         .map(|selection| request(case, packages, selection))
         .collect();

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Claim-relative fraction restoration under the existing model-key budget.
 
+use crate::ProbabilityKeyAdmission;
 use filament_canonical::{Node, NodeRef};
-use filament_exact::{
-    Integer, OrderedOperands, OrderingOperator, Outcome, Rational, RationalArithmetic,
-};
+use filament_exact::{Integer, OrderedOperands, OrderingOperator, Outcome, Rational, StorageBox};
 use fsl_eval::probabilistic::{Accumulator, MeasurePlan, MonitorState};
-use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreBudget, ModelRestoreError as Stop};
+use fsl_eval::simulation::model::{ModelKeyError, ModelRestoreError as Stop};
 use ix_trace_rs::implements;
 
 /// Validate canonical fields without a claim, or their full meaning after the
@@ -18,7 +17,7 @@ pub(in crate::probability_certificate) fn preflight(
     control: NodeRef<'_>,
     accumulator: NodeRef<'_>,
     max_bytes: u64,
-    budget: &mut dyn ModelRestoreBudget,
+    budget: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(), Stop> {
     if matches!(objective.kind, "fraction" | "weighted-fraction") {
         let weighted = objective.kind == "weighted-fraction";
@@ -39,12 +38,10 @@ pub(in crate::probability_certificate) fn preflight(
         }
         return Ok(());
     }
-    budget
-        .work(1)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    budget.work(1).map_err(|_| denied())?;
     budget
         .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        .map_err(|_| denied())?;
     let [tag, remaining, phase] = parts::<3>(control)?;
     let remaining = count(remaining, budget)?;
     let phase = text(phase)?;
@@ -114,7 +111,8 @@ pub(in crate::probability_certificate) fn preflight(
         return Err(Stop::Malformed("accumulator"));
     }
     let amount = if objective.kind == "steps" {
-        Rational::from_integer(integer(amount, budget)?)
+        crate::certificate::exact_ops::whole(&integer(amount, budget)?, budget.meter())
+            .map_err(kernel_stop)?
     } else {
         rational(amount, max_bytes, budget)?
     };
@@ -122,11 +120,7 @@ pub(in crate::probability_certificate) fn preflight(
         return Err(Stop::Malformed("accumulator"));
     }
     if let Some(threshold) = threshold.filter(|_| expected_activation) {
-        if !completed(filament_exact::order_numbers(
-            OrderingOperator::LessOrEqual,
-            OrderedOperands::Rationals(&amount, threshold),
-            budget.meter(),
-        ))? {
+        if !less_or_equal(&amount, threshold, budget)? {
             return Err(Stop::Malformed("accumulator"));
         }
     }
@@ -134,11 +128,11 @@ pub(in crate::probability_certificate) fn preflight(
 }
 
 #[implements("FR-196-AC-9")]
-fn count(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<u64, Stop> {
+fn count(node: NodeRef<'_>, budget: &mut ProbabilityKeyAdmission<'_, '_>) -> Result<u64, Stop> {
     let value = text(node)?;
     budget
         .work(u64::try_from(value.len()).map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        .map_err(|_| denied())?;
     canonical_integer(value)?;
     value.parse().map_err(|_| Stop::Malformed("control"))
 }
@@ -161,7 +155,7 @@ pub(in crate::probability_certificate) fn fraction_control(
     control: NodeRef<'_>,
     accumulator: NodeRef<'_>,
     max_bytes: u64,
-    budget: &mut dyn ModelRestoreBudget,
+    budget: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(MonitorState, Accumulator), Stop> {
     let MeasurePlan::Fraction { window, weight } = plan else {
         return Err(Stop::Malformed("control"));
@@ -184,14 +178,12 @@ fn fraction_fields(
     control: NodeRef<'_>,
     accumulator: NodeRef<'_>,
     max_bytes: u64,
-    budget: &mut dyn ModelRestoreBudget,
+    budget: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<(MonitorState, Accumulator), Stop> {
-    budget
-        .work(1)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    budget.work(1).map_err(|_| denied())?;
     budget
         .reserve(16 * std::mem::size_of::<NodeRef<'_>>())
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        .map_err(|_| denied())?;
     let [tag, remaining, phase] = parts::<3>(control)?;
     if text(tag)? != "fraction" {
         return Err(Stop::Malformed("control"));
@@ -241,13 +233,10 @@ fn fraction_fields(
             }
             let true_sum = rational(truths, max_bytes, budget)?;
             let total_sum = rational(total, max_bytes, budget)?;
-            let zero = Rational::from_integer(Integer::zero());
+            let zero = crate::certificate::exact_ops::whole(&Integer::zero(), budget.meter())
+                .map_err(kernel_stop)?;
             for (left, right) in [(&zero, &true_sum), (&true_sum, &total_sum)] {
-                if !completed(filament_exact::order_numbers(
-                    OrderingOperator::LessOrEqual,
-                    OrderedOperands::Rationals(left, right),
-                    budget.meter(),
-                ))? {
+                if !less_or_equal(left, right, budget)? {
                     return Err(Stop::Malformed("control"));
                 }
             }
@@ -256,9 +245,10 @@ fn fraction_fields(
             {
                 return Err(Stop::Malformed("control"));
             }
+            let (bounds, storage) = budget.bounds();
             Accumulator::WeightedFraction {
-                true_sum,
-                total_sum,
+                true_sum: StorageBox::admitted(true_sum, bounds, storage).map_err(kernel_stop)?,
+                total_sum: StorageBox::admitted(total_sum, bounds, storage).map_err(kernel_stop)?,
             }
         }
     };
@@ -287,31 +277,66 @@ fn text(node: NodeRef<'_>) -> Result<&str, Stop> {
     }
 }
 
-fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
-    match outcome {
-        Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(error) => Err(Stop::Accounting(Box::new(error))),
-        Outcome::Undefined(_) | Outcome::Refused(_) => Err(Stop::Malformed("accumulator")),
+/// The refusal of an admission denial. The admission records the denial's
+/// own cause, which the caller takes before reading this error.
+pub(in crate::probability_certificate) fn denied() -> Stop {
+    Stop::Key(ModelKeyError::Unsupported(ADMISSION_DENIED))
+}
+
+/// The placeholder cause of an admission denial whose recorded cause the
+/// caller reports instead.
+pub(in crate::probability_certificate) const ADMISSION_DENIED: &str = "probability key admission";
+
+/// A kernel stop of a value operation: a semantic refusal is malformed input,
+/// every other stop stays the stop.
+pub(in crate::probability_certificate) fn kernel_stop(stop: filament_exact::Stop) -> Stop {
+    match stop {
+        filament_exact::Stop::Semantic(_) => Stop::Malformed("accumulator"),
+        other => Stop::Key(ModelKeyError::Stopped(other)),
     }
 }
 
+fn completed<T>(outcome: Outcome<T>) -> Result<T, Stop> {
+    match outcome {
+        Outcome::Completed(value) => Ok(value),
+        Outcome::Stopped(filament_exact::Stop::Semantic(_)) => Err(Stop::Malformed("accumulator")),
+        Outcome::Stopped(stop) => Err(Stop::Key(ModelKeyError::Stopped(stop))),
+    }
+}
+
+fn less_or_equal(
+    left: &Rational,
+    right: &Rational,
+    budget: &mut ProbabilityKeyAdmission<'_, '_>,
+) -> Result<bool, Stop> {
+    let (bounds, storage) = budget.bounds();
+    completed(filament_exact::order_numbers(
+        OrderingOperator::LessOrEqual,
+        OrderedOperands::Rationals(left, right),
+        bounds,
+        storage,
+    ))
+}
+
 #[implements("FR-196-AC-9")]
-fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Integer, Stop> {
+fn integer(
+    node: NodeRef<'_>,
+    budget: &mut ProbabilityKeyAdmission<'_, '_>,
+) -> Result<Integer, Stop> {
     let text = text(node)?;
     budget
         .work(
             u64::try_from(text.len().saturating_mul(text.len()))
                 .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
         )
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        .map_err(|_| denied())?;
     budget
         .reserve(text.len().saturating_mul(4))
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+        .map_err(|_| denied())?;
     canonical_integer(text)?;
-    let value = text.parse().map_err(|_| Stop::Malformed("accumulator"))?;
-    budget
-        .integer(&value)
-        .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+    let (bounds, storage) = budget.bounds();
+    let value = Integer::parse_canonical(text, bounds, storage).map_err(kernel_stop)?;
+    budget.integer(&value).map_err(|_| denied())?;
     Ok(value)
 }
 
@@ -319,31 +344,29 @@ fn integer(node: NodeRef<'_>, budget: &mut dyn ModelRestoreBudget) -> Result<Int
 fn rational(
     node: NodeRef<'_>,
     max_bytes: u64,
-    budget: &mut dyn ModelRestoreBudget,
+    budget: &mut ProbabilityKeyAdmission<'_, '_>,
 ) -> Result<Rational, Stop> {
     let [numerator, denominator] = parts::<2>(node)?;
     let original_numerator = text(numerator)?;
     let original_denominator = text(denominator)?;
-    let numerator = Rational::from_integer(integer(numerator, budget)?);
-    let denominator = Rational::from_integer(integer(denominator, budget)?);
-    let value = completed(filament_exact::evaluate_rational_arithmetic(
-        RationalArithmetic::Divide(&numerator, &denominator),
-        None,
-        budget.meter(),
-    ))?;
+    let numerator = integer(numerator, budget)?;
+    let denominator = integer(denominator, budget)?;
+    let value = crate::certificate::exact_ops::ratio(&numerator, &denominator, budget.meter())
+        .map_err(kernel_stop)?;
     for (value, original) in [
         (value.numerator(), original_numerator),
         (value.denominator(), original_denominator),
     ] {
+        let (bounds, storage) = budget.bounds();
         let canonical =
-            fsl_foundation::scalar_wire::integer_text(value, max_bytes, Some(&mut *budget))
-                .map_err(super::key::encoding_error)?;
+            fsl_foundation::scalar_wire::integer_text(value, max_bytes, bounds, storage)
+                .map_err(kernel_stop)?;
         budget
             .work(
                 u64::try_from(original.len())
                     .map_err(|_| Stop::Key(ModelKeyError::SizeOverflow))?,
             )
-            .map_err(|_| Stop::Key(ModelKeyError::Denied))?;
+            .map_err(|_| denied())?;
         if canonical != original {
             return Err(Stop::Malformed("accumulator"));
         }

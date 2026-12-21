@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RunLimits};
-use fsl_foundation::{Setting, SettingName};
+use fsl_foundation::Setting;
 use serde_json::{json, Value};
 
 pub(super) fn compile_request_with_semantic_model(
@@ -184,24 +184,20 @@ pub(super) fn analyze_size_limits() -> command::CommandLimits {
     for (setting, bound) in [
         (Setting::S1Tokens, 2_000_000),
         (Setting::S1Nodes, 2_000_000),
-        (Setting::S1WorkUnits, 2_000_000),
         (Setting::S3Nodes, 2_000_000),
-        (Setting::S3WorkUnits, 2_000_000),
         (Setting::ModelSequenceMaximum, 100_000),
         (Setting::I2InputBytes, 1_073_741_824),
         (Setting::I2Nodes, 10_000_000),
         (Setting::I2Edges, 10_000_000),
         (Setting::I2Occurrences, 10_000_000),
-        (Setting::I2WorkUnits, 100_000_000),
         (Setting::ReplayInputBytes, 1_073_741_824),
         (Setting::ObservationInputBytes, 1_073_741_824),
         (Setting::EmitOutputBytes, 1_073_741_824),
         // Fund both independent producer scopes to isolate the request-byte bound.
-        (Setting::EmitUseLocationWorkUnits, 100_000_000),
         (Setting::EmitUseLocationStorage, 100_000_000),
     ] {
         limits
-            .set(SettingName::Stage(setting), bound)
+            .set(setting, bound)
             .expect("analyze exposes the compile controls");
     }
     limits

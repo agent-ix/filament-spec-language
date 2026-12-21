@@ -54,7 +54,8 @@ invariant "evaluates nothing" is replaced by this requirement.
   expressions and parses no text, so the semantics layer takes no dependency
   on the S1 parser.
 - For evaluation: an `AdmittedObservations` value for FR-106's `ValueInvariants`
-  selection, and a `Meter`.
+  selection, caller-owned value/search/live-frame/storage bounds, a finite
+  operation deadline and caller `Cancel` handle.
 
 ## Outputs
 
@@ -74,7 +75,7 @@ invariant "evaluates nothing" is replaced by this requirement.
   `invalid_model_binding`/`malformed-declaration` at the clause's `language`,
   retaining its node identity and available origin. This check follows the
   existing owner/container checks within that node and precedes its duplicate-key
-  check; it adds no normalization charge or document-wide validation pass.
+  check; it adds no normalization visits or document-wide validation pass.
 - A type-level clause SHALL be classified `Unevaluated` when its language is
   not `filament`. It is kept with its text and source identity, never parsed,
   checked or evaluated (FSpec FR-208-AC-4).
@@ -226,24 +227,20 @@ Evaluation rules:
   its objects or the invocation its parameters.
 - `outcome` SHALL be `False` when any result is `Completed(false)`, `True` when
   every result is `Completed(true)` and for an empty result list, and
-  `Incomplete` when a charge is denied, the evaluation stopping at the result
-  whose evaluation was denied, which is not reported. A denied charge is
-  `resource_exhausted`/`insufficient-next-charge`.
-- The evaluation SHALL use the one `Meter` the caller gives it for all of its
-  values, so a budget is shared across them. This differs from
-  `evaluate_clause_set`, which builds a fresh meter from `ScalarLimits` for
-  each clause (FR-107); the difference is deliberate, because the values of one
-  observation are one evaluation, not independent clauses. No charge is made
-  for visiting a value or reading a field of a record (FR-107 charges
-  `model.navigate` and `model.deref` for object-field reads only); the charges
-  are the ones the invariant's body makes. A comparison `a >= b` over two
-  integers charges `ordering.operands`, `ordering.arithmetic` and
-  `ordering.result-retain`, in that order, as `filament-exact` states.
+  `Incomplete` when a caller bound, deadline or cancellation stops evaluation,
+  stopping before the result whose evaluation did not complete. The outcome
+  carries the common `StopRecord`; a stopped result carries no partial value.
+- The evaluation SHALL use the caller's bounds for all values in the same
+  observation. This differs from `evaluate_clause_set`, which applies its
+  supplied bounds to each clause (FR-107); the difference is deliberate,
+  because the values of one observation are one evaluation, not independent
+  clauses. Evaluation order and comparison semantics follow the invariant's
+  body.
 - A type none of whose values the observation reaches has no result. A
   well-formed invariant of such a type is checked and reports nothing.
 - A `Guard`, a `Contract` and an `Unevaluated` clause have no result.
 - The evaluation SHALL be deterministic: the same package, observations and
-  meter budget give the same results and the same charge log.
+  caller bounds give the same results.
 
 ## Acceptance Criteria
 
@@ -253,14 +250,14 @@ Evaluation rules:
 | FR-366-AC-2 | `Money/NonNegative` as `self.amount_minor >= 0` checks; with `pre(self.amount_minor) >= 0` the compile refuses `wrong_snapshot`/`forbidden-pre-read` naming `ix://test/orders/Money/NonNegative` at `TypeDefinition.clauses[0]` and produces no checked package; `OrderPlaced/Occurred` as `self.occurred_at = self.occurred_at` checks, and as `pre(self.order_id) = self.order_id` refuses the same, naming `ix://test/orders/OrderPlaced/Occurred` at `TypeDefinition.clauses[0]`. | Test (TC-1050) |
 | FR-366-AC-3 | `NonNegative` as `self.amount_minor` refuses `ill_typed`/`non-boolean-root` at `TypeDefinition.clauses[0]`; as `self.amount_minor >=` the parser's refusal is returned at `TypeDefinition.clauses[0]`; a clause in `ocl` is not parsed whatever its text. An invariant of a record value type that reads an object (`value(self.buddy).total.amount_minor >= 0` through a `Reference<Order>` field) refuses `unsupported_construct`/`expression-form` at `TypeDefinition.clauses[0]`. An invariant in a second position of a type with two clauses is located at `TypeDefinition.clauses[1]`. | Test (TC-1050) |
 | FR-366-AC-4 | TC-235 M13 run 1: with `Money/NonNegative` (`self.amount_minor >= 0`) and `Order` given `quoted: Money`, an ordered `history: Money {0, 3}`, optional `discount: Money` and operation `requote(amount: Money)`, `evaluate_value_invariants` over current observation `s1` (`o1` with `total` 5, `quoted` -5, `history` [1, -2], `discount` present -1) and invocation `i1` of `requote` whose `pre` snapshot is `s2`, with `amount` -7, reports six results of `NonNegative`, in this order (observation `s1` orders before `s2`; within `s1` the steps order by member name bytes, then index): `Completed(false)`, a Boolean with no code or cause, at `(s1, object o1)` `[member discount, option_value]`; `Completed(true)` at `[member history, index 0]`; `Completed(false)` at `[member history, index 1]`; `Completed(false)` at `[member quoted]`; `Completed(true)` at `[member total]`; and `Completed(false)` at `(s2, invocation i1 parameter amount)` with no steps. The outcome is `False`. | Test (TC-1051) |
-| FR-366-AC-5 | In AC-4 listing `o1`'s fields or `i1`'s parameters in another order gives equal results in the same order; the result for a value is equal when the rest of the observation changes; two evaluations give equal results and charge logs. | Test (TC-1051) |
+| FR-366-AC-5 | In AC-4 listing `o1`'s fields or `i1`'s parameters in another order gives equal results in the same order; the result for a value is equal when the rest of the observation changes; two evaluations give equal results. | Test (TC-1051) |
 | FR-366-AC-6 | TC-235 M14 run 1: `OrderPlaced/Occurred` (`self.occurred_at = self.occurred_at`) is checked as an invariant over every `OrderPlaced` value, and over an observation holding one `Order` object and no `OrderPlaced` value `evaluate_value_invariants` has no result for `Occurred` and outcome `True`. | Test (TC-1051) |
 | FR-366-AC-7 | A `TaxedMoney` value at the `Money` slot `quoted` is evaluated against `TaxedMoney`'s effective invariants; a `Money` record nested in a record `Pair { first: Money; second: Money }` field `pair` of an object is located by `[member pair, field first]` and `[member pair, field second]`, each evaluated; an event value bound to a parameter is evaluated at the parameter binding with no steps (intake refuses an event type as the declared type of an operation parameter and of a field, so no admitted observation holds an event value; that half is carried to QSL-793 and FR-106, and TC-1051 step 6 supplies the value on the admitted observations); a `Reference<Order>` field `buddy` is not followed: the referenced object's `Money` fields are reached once, at the referenced object's own declared identity, and not again under `buddy`. | Test (TC-1051) |
-| FR-366-AC-8 | With a meter that denies the fourth charge, the evaluation of AC-4 returns the one result for `discount` (its three charges: `ordering.operands`, `ordering.arithmetic`, `ordering.result-retain`) and `Incomplete` with `resource_exhausted`/`insufficient-next-charge`: the fourth charge is the `ordering.operands` of the value at `[member history, index 0]`, whose evaluation is not reported, and no later value has a result. A meter that denies the third charge returns no result and `Incomplete`. A `Guard` and an `Unevaluated` clause have no result. | Test (TC-1051) |
+| FR-366-AC-8 | With an owner-specific value or search bound that stops while evaluating `history[0]`, the evaluation returns results for earlier completed values and `Incomplete` with the common `StopRecord`; the stopped value and later values have no result. A smaller bound that stops the first value returns no result and the common stop. A `Guard` and an `Unevaluated` clause have no result. | Test (TC-1051) |
 | FR-366-AC-9 | An object-type or process invariant over the object `r2` of an observation `s1` holding the runs `r1` `{attempts: 0}` and `r2` `{attempts: -1}` (TC-235 M16 run 1, the clause `NonNegativeAttempts` as a type-level invariant `self.attempts >= 0` of the process `Fulfilment`) has two results, `Completed(true)` at `(s1, object r1)` and `Completed(false)` at `(s1, object r2)`, each with no steps, and outcome `False`; the state-machine invariant `Extra` of `OrderLifecycle` over TC-1045's `Orders` fixture and its invocation `i1` of `place` (`flags` `{placed: true}`) with the `pre` context `{placed: false, cancelled: false}` and the `post` context `{placed: true, cancelled: true}` has two results, one at `(pre snapshot of i1, invocation i1 binding receiver)` and one at `(post snapshot of i1, invocation i1 binding receiver)`, each `Completed(true)` with no steps, and the snapshots, which hold no `ExpressLifecycle` context, admit though `ExpressLifecycle` specializes `OrderLifecycle` and so inherits `Extra`; a `pre` snapshot with no `OrderLifecycle` context refuses `invalid_model_binding`/`wrong-context`; `evaluate_clause` named `NonNegativeAttempts`, over a unit that declares no state clause of that name, returns `UnknownClause`. | Test (TC-1051) |
 | FR-366-AC-10 | Over step 9's `Pair`, compiled in a unit whose header profile selects `filament.model.complete/v1` and that declares the `pure` functions below: with `total_of(b: Reference<Order>): Integer` whose body is `b.total.amount_minor`, `Peer` as `present(self.buddy) implies total_of(value(self.buddy)) >= 0` refuses `unsupported_construct`/`expression-form` naming `ix://test/orders/Pair/Peer` at `TypeDefinition.clauses[0]`; with `checked(b: Reference<Order>): Boolean` whose body is `total_of(b) >= 0` and `Peer` as `present(self.buddy) implies checked(value(self.buddy))`, the same refusal at the same locus. Each of these compiles: with `linked(b: Option<Reference<Order>>): Boolean` whose body is `present(b)`, `Peer` as `linked(self.buddy) or not linked(self.buddy)`; with `same(a: Reference<Order>, b: Reference<Order>): Boolean` whose body is `a = b`, `Peer` as `present(self.buddy) implies same(value(self.buddy), value(self.buddy))` (identity comparison is not a read); with `wrap(b: Option<Reference<Order>>): Boolean` whose body is `linked(b)`, `Peer` as `wrap(self.buddy) or not wrap(self.buddy)` (pass-through to a non-reading callee). In the same `filament.model.complete/v1` unit, whose `requires` closure admits named predicates (FR-110-AC-8), the same read declared as a named predicate `positive(b: Reference<Order>)` with body `b.total.amount_minor >= 0`, called as `present(self.buddy) implies positive(value(self.buddy))`, refuses the same. | Test (TC-1050) |
 | FR-366-AC-11 | Over K2 plus the `filament`-language clauses `CanPlace` (`not self.placed`) and `NowPlaced` (`self.placed and not pre(self.placed)`) on `OrderLifecycle`, named by `place` in `pre` and `post`: each is `Contract`, neither is in an effective-invariant list, `NotYetPlaced` stays `Guard`, and the package compiles although `NowPlaced` reads `pre`. | Test (TC-1050) |
-| FR-366-AC-12 | Public normalization of a caller-constructed package refuses each of `quire`, `fsl`, `Filament`, `QUIRE`, empty, `unknown`, `acme:`, `:tla` and `acme:tla:extra` as a clause language, both alone and mixed with a valid `filament` clause, with `invalid_model_binding`/`malformed-declaration` at that clause's `language`, preserving its identity and available origin. Existing owner/container refusals precede this refusal and duplicate-key refusals follow it; all declaration-record charges precede refusal. `filament` remains an invariant when no guard or contract names it, while `ocl`, `sysml`, `fretish`, `acme:tla` and `ix:native` remain unevaluated with their text unchanged. | Test |
+| FR-366-AC-12 | Public normalization of a caller-constructed package refuses each of `quire`, `fsl`, `Filament`, `QUIRE`, empty, `unknown`, `acme:`, `:tla` and `acme:tla:extra` as a clause language, both alone and mixed with a valid `filament` clause, with `invalid_model_binding`/`malformed-declaration` at that clause's `language`, preserving its identity and available origin. Existing owner/container refusals precede this refusal and duplicate-key refusals follow it; declaration-record visits remain owned by normalization and occur before refusal. `filament` remains an invariant when no guard or contract names it, while `ocl`, `sysml`, `fretish`, `acme:tla` and `ix:native` remain unevaluated with their text unchanged. | Test |
 | FR-366-AC-13 | A domain invariant using the owner namespace's artifact ID to name an enumeration case binds the same case under importing aliases `Shop` and `External`. A clause using an importer alias, a namespace display title or a namespace that does not list the owner refuses with `missing_declaration`/`missing-name`, naming the written qualifier and retaining the original clause key. FR-355 verifies its location in the authored fence. | Test |
 | FR-366-AC-14 | A state-machine guard using its owner namespace to name an enumeration case checks under importing aliases `Shop` and `External`. The guard stays on its transition and the checked runtime invariant list contains the machine's invariants. Substituting an import alias for the owner namespace refuses with `missing_declaration`/`missing-name` identifying the authored guard. | Test |
 

@@ -6,36 +6,33 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use fsl_eval::temporal::evidence::TraceBinding;
-use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, OnceLock};
-
-use filament_exact::{Cancel, CancelCause, FieldValue, Integer, Rational, Value, ValueType};
+use filament_exact::{Cancel, CancelCause, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRecord, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
+use fsl_eval::temporal::evidence::TraceBinding;
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
-    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints,
-    TemporalIndeterminateReason, TemporalVerdict, TimestampedMissingValuation,
-    TimestampedObservation,
+    self, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
+    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
+    TemporalVerdict, TimestampedMissingValuation, TimestampedObservation,
 };
-use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay::ItemLabel;
+use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::{monitor, run_package_temporal};
 
-use crate::counter::{document, UNLIMITED};
+use crate::counter::document;
 
 const PATH: &str = "monitor-inputs.native";
 
@@ -159,9 +156,16 @@ fn compile_with(
     )
     .expect("the unit parses")
     .into_value();
-    let models = spine::select(&parsed, &documents.packages, limits.model, &cancel)
-        .expect("the model selects")
-        .into_value();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &documents.packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selects")
+    .into_value();
     let cst = fsl_cst::parse(
         &qsl3309_parser_context,
         identity,
@@ -184,7 +188,8 @@ fn compile_with(
                 &models,
                 dependencies,
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -245,7 +250,6 @@ fn limits(max_window_values: u64) -> MonitorLimits {
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: ObservationLimits::default(),
             model: ModelNormalizationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -286,20 +290,28 @@ impl World {
         let ValueType::Composite(key) = &subject else {
             panic!("Reading is a record");
         };
+        let fixture = FixtureContext::new();
         let samples: Vec<Value> = levels
             .iter()
             .map(|level| {
-                filament_exact::from_admitted_slots(
+                crate::expect_completed(filament_exact::from_admitted_slots(
                     key.clone(),
-                    vec![FieldValue::Present(Value::Integer((*level).into()))].into_boxed_slice(),
-                )
+                    vec![FieldValue::Present(Value::Integer(
+                        fsl_replay_base::test_support::fixture_integer_value(i128::from(*level)),
+                    ))]
+                    .into_boxed_slice(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                ))
             })
             .collect();
         self.run(
             &self.event,
             clauses,
             MonitorTrace::Samples {
-                subject: subject.clone(),
+                subject: subject
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the fixture subject copies within bounds"),
                 samples: &samples,
             },
             &self.event.sources,
@@ -610,49 +622,14 @@ fn a_trace_document_is_bounded_and_its_identity_object_is_closed() {
 }
 
 /// FR-276-AC-1: `monitor` over a handle already cancelled with `Requested`
-/// returns `StageFailure::Cancelled(Requested)` and no output, on every trace
-/// shape; and the evaluation meter denies a charge once the handle is
-/// cancelled (TC-757).
+/// returns `StageFailure::Cancelled(Requested)` and no output on every trace
+/// shape.
 #[trace("TC-757", "FR-276-AC-1")]
 #[test]
 fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let mut world = world();
-    let refs = world.refs("k", &[0, 1, 0]);
-    let trace = TraceInput::Finite(refs);
-    let name = "Small";
-    let object = over("c1");
-    let run = |cancel: &Cancel| {
-        run_package_temporal(&PackageTemporalRequest {
-            bounds: Default::default(),
-            package: world.event.unit.package(),
-            packages: &world.documents.packages,
-            model_limits: ModelNormalizationLimits::default(),
-            snapshots: &world.documents.snapshots,
-            observation_limits: ObservationLimits::default(),
-            accounting: UNLIMITED,
-            name,
-            trace: &trace,
-            over: Some(&object),
-            ledger: None,
-            sources: &world.event.sources,
-            authentication: None,
-            cancel,
-        })
-    };
-    let live = run(&Cancel::new());
-    assert!(matches!(
-        live.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Holds)
-    ));
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let stopped = run(&cancel);
-    let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) = &stopped.disposition
-    else {
-        panic!("a denied charge, got {:?}", stopped.disposition);
-    };
-    assert_eq!(incomplete.limit_kind.as_str(), "work_units");
-
     let bytes = world.document_trace("k2", &[0, 1, 0]);
     let request = MonitorRequest {
         clauses: vec![model_clause("Small")],
@@ -676,11 +653,14 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     let ValueType::Composite(key) = &subject else {
         panic!("Reading is a record");
     };
-    let samples = vec![reading_sample(key, 1)];
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let samples = vec![reading_sample(key, 1, &fixture)];
     let request = MonitorRequest {
         clauses: vec![record_clause("Gate")],
         trace: MonitorTrace::Samples {
-            subject: subject.clone(),
+            subject: subject
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the fixture subject copies within bounds"),
             samples: &samples,
         },
         snapshots: &world.documents.snapshots,
@@ -699,31 +679,39 @@ fn a_handle_cancelled_before_the_call_returns_cancelled() {
     ));
 }
 
-fn reading_sample(key: &filament_exact::NodeKey, level: i64) -> Value {
-    filament_exact::from_admitted_slots(
+fn reading_sample(key: &filament_exact::NodeKey, level: i64, fixture: &FixtureContext) -> Value {
+    crate::expect_completed(filament_exact::from_admitted_slots(
         key.clone(),
-        vec![FieldValue::Present(Value::Integer(level.into()))].into_boxed_slice(),
-    )
+        vec![FieldValue::Present(Value::Integer(
+            fsl_replay_base::test_support::fixture_integer_value(i128::from(level)),
+        ))]
+        .into_boxed_slice(),
+        fixture.bounds(),
+        fixture.storage(),
+    ))
 }
 
-/// TC-757: a handle cancelled by its own charge observer DURING a `Samples`
-/// evaluation stops it at a meter charge: `monitor` returns
-/// `Cancelled(Requested)` at exactly the charge that cancelled it, so the poll
-/// is inside the evaluation and not only before or after it.
+/// TC-757: a pre-cancelled handle stops a `Samples` evaluation with its
+/// requested cancellation cause.
 #[trace("TC-757")]
 #[test]
-fn a_handle_cancelled_during_a_samples_evaluation_stops_it() {
+fn a_pre_cancelled_samples_evaluation_stops_it() {
     let world = world();
     let subject = world.reading();
     let ValueType::Composite(key) = &subject else {
         panic!("Reading is a record");
     };
-    let samples: Vec<Value> = (0..20_000).map(|_| reading_sample(key, 1)).collect();
+    let fixture = FixtureContext::new();
+    let samples: Vec<Value> = (0..20_000)
+        .map(|_| reading_sample(key, 1, &fixture))
+        .collect();
     let run = |cancel: &Cancel| {
         let request = MonitorRequest {
             clauses: vec![record_clause("Long")],
             trace: MonitorTrace::Samples {
-                subject: subject.clone(),
+                subject: subject
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the fixture subject copies within bounds"),
                 samples: &samples,
             },
             snapshots: &world.documents.snapshots,
@@ -738,45 +726,19 @@ fn a_handle_cancelled_during_a_samples_evaluation_stops_it() {
             cancel,
         )
     };
-    // A handle that counts every meter charge made under it and cancels at
-    // the `at`-th, so the stop point is a charge count, never a duration.
-    let counting = |at: Option<u64>| {
-        let charges = Arc::new(AtomicU64::new(0));
-        let slot: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-        let (count, handle) = (Arc::clone(&charges), Arc::clone(&slot));
-        let cancel = Cancel::observing(move || {
-            let seen = count.fetch_add(1, Ordering::SeqCst) + 1;
-            if Some(seen) == at {
-                if let Some(cancel) = handle.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        });
-        slot.set(cancel.clone()).expect("the slot is set once");
-        (cancel, charges)
-    };
-    let (live, total) = counting(None);
-    let completed = run(&live)
+    let completed = run(&Cancel::new())
         .expect("the uncounted request completes")
         .into_value();
     assert_eq!(only(&completed).verdict, MonitorVerdict::Tested);
-    let total = total.load(Ordering::SeqCst);
-    assert!(
-        total > 100,
-        "the evaluation charges the meter {total} times"
-    );
-
-    let at = total / 2;
-    let (cancel, charges) = counting(Some(at));
-    let result = run(&cancel);
+    let fixture = FixtureContext::new().with_cancel({
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Requested);
+        cancel
+    });
+    let result = run(fixture.bounds().cancel());
     assert!(
         matches!(result, Err(StageFailure::Cancelled(CancelCause::Requested))),
         "{result:?}"
-    );
-    assert_eq!(
-        charges.load(Ordering::SeqCst),
-        at,
-        "the evaluation stopped at the charge that saw the cancellation"
     );
 }
 
@@ -890,7 +852,7 @@ fn a_timestamped_trace_is_authenticated_and_reads_indeterminate() {
 fn timed_trace_uses_its_authenticated_clock_and_through_boundary() {
     let world = world();
     let timed = compile(&world.documents, timed_unit());
-    let integer = |value| Rational::from_integer(Integer::from(value));
+    let integer = |value| fixture_rational(value, 1_i128);
     let sample = |level| spine::sample_position(&format!(r#"{{"level":{{"integer":"{level}"}}}}"#));
     let pending = TraceInput::Timed {
         prefix: vec![spine::TimedObservation {
@@ -915,18 +877,18 @@ fn timed_trace_uses_its_authenticated_clock_and_through_boundary() {
     assert_eq!(only(&outcome).verdict, MonitorVerdict::Pending);
 
     let wrong_binding = TraceInput::Timed {
-        prefix: match &pending {
-            TraceInput::Timed { prefix, .. } => prefix.clone(),
-            _ => unreachable!(),
-        },
+        prefix: vec![spine::TimedObservation {
+            document: sample(1),
+            stamp: integer(0_i64),
+        }],
         repeat: Vec::new(),
         period: None,
         through: None,
-        binding: Some(TraceBinding {
+        binding: Some(Box::new(TraceBinding {
             profile: "filament.temporal.timed/v1".into(),
             clock_name: "plant".into(),
             parameters: ClockConfiguration::Timed { unit: "s".into() },
-        }),
+        })),
     };
     assert!(matches!(
         world.run(
@@ -1307,8 +1269,14 @@ fn domain_packages_the_strict_read_refuses_are_request_refusals() {
         .expect("identity is unique");
     let mut another = fsl_semantics::model::intake::ModelPackageInput::new();
     let other_bytes = crate::litmus::document();
+    let fixture = FixtureContext::new();
     let other_document =
-        fsl_model_intake::parse_document(&other_bytes, fsl_model_intake::IntakeLimits::default())
+        fsl_model_intake::parse_document(
+            &other_bytes,
+            fsl_model_intake::IntakeLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .expect("the other model is a valid domain document");
     assert_ne!(other_document.tree()["package"]["identity"], identity);
     another

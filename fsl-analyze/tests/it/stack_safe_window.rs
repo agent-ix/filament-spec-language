@@ -24,7 +24,6 @@
 //! 150, 300, 500, 1,000 and 2,000 on a 512 KiB stack in the debug profile,
 //! and passes at 20.
 
-use filament_exact::Cancel;
 use fsl_analyze::statistical::{check_statistical, StatisticalRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -34,13 +33,14 @@ use fsl_model_intake::package_input;
 use fsl_replay::statistical::{
     Decision, StatisticalLimits, StatisticalMethod, StatisticalOutcome, TimedSampling,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::stack_safe_support::{deep_unit, on_small_stack};
-use crate::timed_world::{document, unit_text, DENSE, METER, PACKAGE};
+use crate::timed_world::{document, unit_text, DENSE, PACKAGE};
 
 /// Operators in the chain and atoms in the state formula (see the module
 /// comment for why 200).
@@ -95,7 +95,8 @@ fn stack_safe_window_deep() {
     let decided = on_small_stack(move || {
         let package = deep_unit(&document, unit, 2 * DEPTH + 16);
         let packages =
-            fsl_model_intake::package_input([document.as_slice()]).expect("the domain admits");
+            package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+                .expect("the domain admits");
         let object_type = format!("ix://{PACKAGE}/Call");
         let snapshot = json!({
             "format": "filament.state.snapshot/v1",
@@ -135,7 +136,6 @@ fn stack_safe_window_deep() {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: METER,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         };
@@ -156,7 +156,7 @@ fn stack_safe_window_deep() {
                 symmetry: Vec::new(),
                 timed_sampling: TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         );
         match outcome {
             Ok(StatisticalOutcome::Completed(verdict)) => {

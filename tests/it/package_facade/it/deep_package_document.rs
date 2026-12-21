@@ -3,6 +3,7 @@
 //! the same 100,000-deep JSON tree on small and ordinary thread stacks.
 
 use fsl_foundation::IntakeLimits;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::model::intake::ModelPackageDocument;
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -34,8 +35,14 @@ fn on_stack<T: Send + 'static>(stack_size: usize, run: impl FnOnce() -> T + Send
 /// Read the same bytes on a thread with a caller-selected stack.
 fn read_package_document(stack_size: usize, bytes: Vec<u8>) -> ModelPackageDocument {
     on_stack(stack_size, move || {
-        fsl_model_intake::parse_document(&bytes, IntakeLimits::default().with_input_bytes(u64::MAX))
-            .expect("the nested package JSON is read")
+        let fixture = FixtureContext::new();
+        fsl_model_intake::parse_document(
+            &bytes,
+            IntakeLimits::default().with_input_bytes(u64::MAX),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the nested package JSON is read")
     })
 }
 
@@ -96,8 +103,17 @@ fn a_100_000_deep_package_document_reads_equally_on_small_and_large_stacks() {
 #[test]
 fn malformed_package_json_reports_its_offset_without_a_limit_payload() {
     let bytes = b"{\"package\":";
-    let refusal = fsl_model_intake::parse_document(bytes, IntakeLimits::default())
-        .expect_err("an incomplete JSON object is malformed");
+    let fixture = FixtureContext::new();
+    let failure = fsl_model_intake::parse_document(
+        bytes,
+        IntakeLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect_err("an incomplete JSON object is malformed");
+    let fsl_semantics::model::intake::ReadFailure::Refused(refusal) = failure else {
+        panic!("malformed JSON is a reader refusal: {failure:?}");
+    };
 
     assert_eq!(
         refusal.code,

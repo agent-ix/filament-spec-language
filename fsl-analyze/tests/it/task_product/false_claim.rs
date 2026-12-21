@@ -10,6 +10,9 @@ use fsl_eval::simulation::model::{
     TimedSystem,
 };
 use fsl_foundation::task_transition::{TaskProductTransition, TaskTransitionAction};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_boxed_rational, fixture_storage, FixtureCheckedCopy,
+};
 use ix_trace_rs::trace;
 
 use super::world_with_task;
@@ -30,30 +33,37 @@ use crate::zone_support::exact;
 fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &exec).expect("checked task product");
     assert!(
         !matches!(
-            check_task_product(&product, TaskProductSearchLimits { max_work: 4096 })
-                .expect("the search is admitted"),
+            check_task_product(
+                &product,
+                TaskProductSearchLimits { max_work: 4096 },
+                &mut exec,
+            )
+            .expect("the search is admitted"),
             TaskProductSearchOutcome::Refuted(_)
         ),
         "analysis finds no miss"
     );
     let initial = product
-        .initial()
+        .initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activated = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut exec)
         .expect("task choices")
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .expect("send activates the task");
     let dispatched = product
-        .scheduler_steps(&activated.state)
+        .scheduler_steps(&activated.state, &exec)
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the ready job dispatches");
@@ -64,15 +74,18 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         initial_state: 0,
         lasso_entry: None,
         steps: vec![
-            step(exact(0, 1), activated.transitions()[0].clone()),
-            step(exact(0, 1), dispatched.transition()),
+            step(
+                fixture_boxed_rational(0, 1),
+                activated.transitions()[0].clone(),
+            ),
+            step(fixture_boxed_rational(0, 1), dispatched.transition()),
         ],
     };
     product
-        .replay_trace(&genuine)
+        .replay_trace(&genuine, &mut exec)
         .expect("the genuine prefix replays");
     let states = product
-        .replay_trace_states(&genuine)
+        .replay_trace_states(&genuine, &mut exec)
         .expect("the genuine prefix states");
     let mut native = fsl_replay::TemporalCounterexample {
         initial_state: genuine.initial_state,
@@ -83,9 +96,11 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
             .map(|(step, state)| fsl_replay::ModelStep {
                 transition: step.transition.clone().into(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state).expect("a real task state key"),
+                    product
+                        .state_key(state, &exec)
+                        .expect("a real task state key"),
                 ),
-                delay: Some(step.delay.clone()),
+                delay: Some((&*step.delay).fixture_copy()),
             })
             .collect(),
         over_binding: None,
@@ -98,13 +113,11 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
         closure_stutters: Vec::new(),
     };
     let (subject, claim) = super::replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting =
-        filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::new();
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
     fsl_replay::replay_task_product_trace(
@@ -141,7 +154,9 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     );
     // Give the forgery a continuation so claim settlement reaches the
     // decisive miss's semantic rule, rather than its missing-lasso guard.
-    let mut proposed_refutation = native.clone();
+    let mut proposed_refutation = native
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("bounded counterexample copy");
     proposed_refutation.lasso = Some(fsl_replay::Lasso {
         entry: proposed_refutation.prefix.len(),
         terminal_stutter: true,
@@ -154,10 +169,10 @@ fn r53_a_miss_forged_for_a_schedulable_task_is_refused_at_the_miss_step() {
     );
     let mut forged = genuine;
     forged.steps.push(step(
-        exact(1, 1),
+        fixture_boxed_rational(1, 1),
         TaskProductTransition::Task(Box::new(miss)),
     ));
-    assert!(matches!(product.replay_trace(&forged).err(),
+    assert!(matches!(product.replay_trace(&forged, &mut exec).err(),
         Some(TaskProductReplayRefusal::Member { step: Some(2), member, supplied, recomputed })
             if member == "/transition" && supplied == "DeadlineMiss" && recomputed == "no enabled step with this action"));
 }

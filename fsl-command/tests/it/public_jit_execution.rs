@@ -5,7 +5,7 @@ use crate::negotiation::Fr290;
 use crate::support::canonical_reference::config_version;
 use crate::support::config_version_spine::{spine, Case};
 use filament_eval::{ExecutionBackendChoice as Choice, UnsupportedCause, UntranslatableConstruct};
-use filament_exact::{Cancel, CancelCause, Integer, ValueType};
+use filament_exact::{Cancel, CancelCause, ValueType};
 use fsl_analyze::analyze::Engine;
 use fsl_command::command::{self, ExportSelection, RunError, RunExecution, RunRequest, RunResult};
 use fsl_command::outcome_format::outcome_document_bytes;
@@ -52,9 +52,11 @@ fn add(directory: &Path, requirements: bool) -> PathBuf {
 }
 
 fn linked(request: RunRequest<'_>, choice: Choice) -> Result<RunResult, Box<RunError>> {
-    let selection = command::preflight_execution(choice, request.path, request.limits)?;
+    let cancel = request.cancel.cloned().unwrap_or_default();
+    let selection = command::preflight_execution(choice, request.path, request.limits, &cancel)?;
     command::run(&RunRequest {
         execution: Some(selection.execution()),
+        cancel: Some(&cancel),
         ..request
     })
 }
@@ -75,8 +77,8 @@ fn check_add(result: &RunResult) -> Vec<u8> {
         arithmetic(),
         vec![(
             filament_checked::node::Arithmetic::Add,
-            Integer::from(1_i64),
-            Integer::from(2_i64)
+            "1".to_owned(),
+            "2".to_owned(),
         )]
     );
     completion(result, "jit", json!({"type":"integer","value":"3"}))
@@ -90,7 +92,13 @@ fn refusal(error: &RunError, exit: u8, code: &str, cause: &str) -> Value {
     assert_eq!(document.get("result"), Some(&Value::Null), "{document}");
     assert_eq!(document["diagnostics"].as_array().unwrap().len(), 1);
     let diagnostic = &document["diagnostics"][0];
-    assert_eq!(diagnostic.get("locus"), Some(&Value::Null), "{document}");
+    let expected_locus = match &error.cause {
+        command::RunCause::InputCancelled { operand, .. } => {
+            json!({"kind":"input", "operand":operand, "member":null, "pointer":null})
+        }
+        _ => Value::Null,
+    };
+    assert_eq!(diagnostic.get("locus"), Some(&expected_locus), "{document}");
     assert_eq!(diagnostic["code"], code, "{document}");
     assert_eq!(diagnostic["cause"], cause, "{document}");
     let envelope = error.value().unwrap();
@@ -135,44 +143,41 @@ fn linked_jit_executes_add_and_preserves_the_semantic_document() {
 #[test]
 fn public_jit_prepare_limits() {
     let directory = tempfile::tempdir().unwrap();
-    let work = Setting::PrepareCompileWorkUnits;
     let bytes = Setting::PrepareCodeBytes;
     for requirements in [false, true] {
         let path = add(directory.path(), requirements);
-        for (setting, bound, cause) in [
-            (work, 0, "work-budget-exceeded"),
-            (bytes, 1, "input-bytes-exceeded"),
-        ] {
-            let single = BTreeMap::from([(setting, bound)]);
-            let mut interpreter = RunRequest::new(&path, &Fr290);
-            interpreter.overrides.limits = Some(&single);
-            let failure = command::run(&interpreter).unwrap_err();
-            assert_eq!(failure.category().exit_code(), 20);
-            assert!(matches!(
-                failure.cause,
-                command::RunCause::OverrideUnapplied { member, .. } if member == setting.name()
-            ));
+        let setting = bytes;
+        let bound = 1;
+        let cause = "input-bytes-exceeded";
+        let single = BTreeMap::from([(setting, bound)]);
+        let mut interpreter = RunRequest::new(&path, &Fr290);
+        interpreter.overrides.limits = Some(&single);
+        let failure = command::run(&interpreter).unwrap_err();
+        assert_eq!(failure.category().exit_code(), 20);
+        assert!(matches!(
+            failure.cause,
+            command::RunCause::OverrideUnapplied { member, .. } if member == setting.name()
+        ));
 
-            let mut bounds = BTreeMap::from([(work, 1 << 24), (bytes, 1 << 26)]);
-            bounds.insert(setting, bound);
-            let mut request = RunRequest::new(&path, &Fr290);
-            request.overrides.limits = Some(&bounds);
-            arithmetic();
-            let failure = linked(request, Choice::Jit).unwrap_err();
-            let doc = refusal(&failure, 22, "stage_limit_exceeded", cause);
-            assert_eq!(doc["category"], "incomplete");
-            let diagnostic = &doc["diagnostics"][0];
-            let details = &diagnostic["details"];
-            assert_eq!(details["setting"], setting.name());
-            assert_eq!(details["kind"], cause);
-            assert_eq!(details["bound"], bound.to_string());
-            assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
-            assert!(arithmetic().is_empty());
-            bounds.insert(setting, 1 << 26);
-            let mut retry = RunRequest::new(&path, &Fr290);
-            retry.overrides.limits = Some(&bounds);
-            check_add(&linked(retry, Choice::Jit).unwrap());
-        }
+        let mut bounds = BTreeMap::from([(bytes, 1 << 26)]);
+        bounds.insert(setting, bound);
+        let mut request = RunRequest::new(&path, &Fr290);
+        request.overrides.limits = Some(&bounds);
+        arithmetic();
+        let failure = linked(request, Choice::Jit).unwrap_err();
+        let doc = refusal(&failure, 22, "stage_limit_exceeded", cause);
+        assert_eq!(doc["category"], "incomplete");
+        let diagnostic = &doc["diagnostics"][0];
+        let details = &diagnostic["details"];
+        assert_eq!(details["setting"], setting.name());
+        assert_eq!(details["kind"], cause);
+        assert_eq!(details["bound"], bound.to_string());
+        assert!(details["actual"].as_str().unwrap().parse::<u64>().unwrap() > bound);
+        assert!(arithmetic().is_empty());
+        bounds.insert(setting, 1 << 26);
+        let mut retry = RunRequest::new(&path, &Fr290);
+        retry.overrides.limits = Some(&bounds);
+        check_add(&linked(retry, Choice::Jit).unwrap());
     }
 }
 
@@ -191,12 +196,17 @@ fn execution_deadline_wins() {
                 cancel.cancel(first);
                 cancel.cancel(CancelCause::Requested);
                 let mut request = RunRequest::new(&path, &Fr290);
-                request.execution_cancel = Some(&cancel);
+                request.cancel = Some(&cancel);
                 arithmetic();
                 let error = linked(request, choice).unwrap_err();
                 let doc = refusal(&error, 22, "cancelled", cause);
                 assert_eq!(doc["category"], "incomplete");
                 assert_eq!(doc.get("last_stage"), Some(&Value::Null));
+                assert_eq!(
+                    doc["diagnostics"][0]["locus"],
+                    json!({"kind":"input", "operand":path.to_string_lossy(),
+                        "member":null, "pointer":null})
+                );
                 assert!(arithmetic().is_empty());
             }
         }
@@ -243,9 +253,14 @@ fn unavailable(error: &RunError, backend: Choice, name: &str) {
 fn engine_preflight_order() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("missing.json");
-    let failure = command::preflight_execution(Choice::Aot, &path, command::RunLimits::default())
-        .err()
-        .expect("AOT is not linked");
+    let failure = command::preflight_execution(
+        Choice::Aot,
+        &path,
+        command::RunLimits::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .err()
+    .expect("AOT is not linked");
     unavailable(&failure, Choice::Aot, "aot");
     for supplies in [
         SuppliedBackends::default(),
@@ -328,9 +343,14 @@ fn linked_jit_rejects_non_calls() {
     for job in non_calls() {
         let path = write(directory.path(), &job);
         let mut request = with_duplicate_provider(&path);
-        let error = command::preflight_execution(Choice::Jit, &path, request.limits)
-            .err()
-            .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
+        let error = command::preflight_execution(
+            Choice::Jit,
+            &path,
+            request.limits,
+            &filament_exact::Cancel::new(),
+        )
+        .err()
+        .unwrap_or_else(|| panic!("linked JIT accepted {job}"));
         unavailable(&error, Choice::Jit, "jit");
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
         unavailable(&command::run(&request).unwrap_err(), Choice::Jit, "jit");
@@ -368,7 +388,10 @@ fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
     let directory = tempfile::tempdir().unwrap();
     let path = add(directory.path(), false);
     let mut request = RunRequest::new(&path, &Fr290);
-    let selection = command::preflight_execution(Choice::Jit, &path, request.limits).unwrap();
+    let cancel = filament_exact::Cancel::new();
+    let selection =
+        command::preflight_execution(Choice::Jit, &path, request.limits, &cancel).unwrap();
+    request.cancel = Some(&cancel);
     request.execution = Some(selection.execution());
     // Provider startup may change the request file after preflight.
     write(directory.path(), &json!({"argv":["check","unit.native"]}));
@@ -517,45 +540,39 @@ impl fsl_eval::execution::ExecutionBackend for Memory {
 
 #[trace("FR-560-AC-6", "FR-286-AC-45", "FR-296-AC-3")]
 #[test]
-fn executable_memory_denial_survives_more_work_and_grant_runs_the_kernel() {
+fn executable_memory_denial_and_grant_run_the_kernel() {
     let directory = tempfile::tempdir().unwrap();
     let path = add(directory.path(), false);
-    let run = |allow, work| {
+    let run = |allow| {
         let backend = Memory(allow);
         let supplied = SuppliedBackends {
             jit: Some(&backend),
             aot: None,
         };
-        let bounds = BTreeMap::from([(Setting::PrepareCompileWorkUnits, work)]);
         let mut request = RunRequest::new(&path, &Fr290);
-        request.overrides.limits = Some(&bounds);
         request.execution = Some(RunExecution::supplied(Choice::Jit, &supplied));
         command::run(&request)
     };
     arithmetic();
-    let denied = |work| {
-        let failure = run(false, work).unwrap_err();
-        assert!(matches!(
-            unsupported(&failure, Choice::Jit),
-            UnsupportedCause::EnvironmentRefused(
-                filament_eval::EnvironmentRefusal::ExecutableMemoryRefused
-            )
-        ));
-        let doc = refusal(&failure, 21, "environment_refused", "environment-refused");
-        assert_eq!(
-            doc["diagnostics"][0]["details"],
-            json!({"backend":"jit","resource":"executable-memory"})
-        );
-        assert!(arithmetic().is_empty());
-        doc
-    };
-    assert_eq!(denied(1 << 24), denied(1 << 25));
-    check_add(&run(true, 1 << 25).unwrap());
+    let failure = run(false).unwrap_err();
+    assert!(matches!(
+        unsupported(&failure, Choice::Jit),
+        UnsupportedCause::EnvironmentRefused(
+            filament_eval::EnvironmentRefusal::ExecutableMemoryRefused
+        )
+    ));
+    let doc = refusal(&failure, 21, "environment_refused", "environment-refused");
+    assert_eq!(
+        doc["diagnostics"][0]["details"],
+        json!({"backend":"jit","resource":"executable-memory"})
+    );
+    assert!(arithmetic().is_empty());
+    check_add(&run(true).unwrap());
 }
 
 #[trace("FR-295-AC-4", "FR-100-AC-27")]
 #[test]
-fn public_jit_evaluation_bytes_match_completed_rounded_and_unpaid_calls() {
+fn public_jit_evaluation_bytes_match_completed_rounded_and_bounded_calls() {
     let directory = tempfile::tempdir().unwrap();
     // The typed counterpart checks causes, locations, losses and charge order.
     let declarations = include_str!("../../../fsl-jit/tests/it/evaluation.native");
@@ -570,7 +587,7 @@ fn public_jit_evaluation_bytes_match_completed_rounded_and_unpaid_calls() {
     ] {
         let mut call = json!({"function":function,"arguments":arguments});
         if kind == "incomplete" {
-            call["accounting"] = json!({"work_units":0});
+            call["evaluation"] = json!({"live_occurrences":0});
         }
         let path = write(
             directory.path(),
@@ -644,6 +661,7 @@ fn kernel_unit() -> fsl_replay::spine::CheckedUnit {
         check, parse, select, DependencyInput, ParseRequest, SpineLimits, UnitCheckOptions,
     };
     let cancel = Cancel::new();
+    let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = parse(&ParseRequest{
         source:&fsl_foundation::SourceIdentity::new("agent-ix","kernel"),
         path:"kernel.native",
@@ -657,7 +675,8 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         Default::default(),
-        &cancel,
+        context.bounds(),
+        context.storage(),
     )
     .unwrap()
     .into_value();
@@ -667,7 +686,8 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
         &models,
         &dependencies,
         SpineLimits::default(),
-        &cancel,
+        context.bounds(),
+        context.storage(),
     );
     options.check_mode = Some(filament_semantic_value::checking::CheckMode::Kernel);
     check(&parsed, options).unwrap().into_value()
@@ -677,7 +697,7 @@ function narrow using v(n: Integer): Int[0, 3] pure { n }
 #[test]
 fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{Meter, Outcome, Refusal, Undefined, Value as Argument};
+    use filament_exact::{Outcome, Refusal, SemanticStop, Stop, Undefined};
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
     use fsl_eval::execution::{execute, ExecuteLimits, ExecuteRequest, ExecuteSelection};
     let unit = kernel_unit();
@@ -686,50 +706,68 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
         jit: Some(&fsl_jit::Jit),
         aot: None,
     };
-    for (function, arguments) in [
-        ("emptyIndex", vec![]),
-        ("narrow", vec![Argument::Integer(Integer::from(7_i64))]),
-    ] {
+    for (function, argument) in [("emptyIndex", None), ("narrow", Some(7))] {
         let run = |backend| {
             let cancel = Cancel::new();
-            let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-                .with_cancel(cancel.clone());
-            let execution = execute(
-                package,
-                &ExecuteRequest {
-                    backend,
-                    selection: ExecuteSelection::Function {
-                        name: fsl_foundation::QualifiedName::unqualified(function).unwrap(),
-                        arguments: arguments.clone(),
-                        environment: Default::default(),
+            let execution = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                execute(
+                    package,
+                    &ExecuteRequest {
+                        backend,
+                        selection: ExecuteSelection::Function {
+                            name: fsl_foundation::QualifiedName::unqualified(
+                                function,
+                                ctx.bounds(),
+                                ctx.builder(),
+                            )
+                            .expect("the kernel test function has a valid name"),
+                            arguments: argument
+                                .into_iter()
+                                .map(fsl_replay_base::test_support::fixture_integer_value)
+                                .map(filament_exact::Value::Integer)
+                                .collect(),
+                            environment: Default::default(),
+                        },
                     },
-                },
-                &backends,
-                &ExecuteLimits {
-                    prepare: Default::default(),
-                    session: Default::default(),
-                },
-                &mut meter,
-                &mut SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap(),
-                &cancel,
-            )
+                    &backends,
+                    &ExecuteLimits {
+                        prepare: Default::default(),
+                        session: Default::default(),
+                    },
+                    ctx,
+                    &mut SuppliedRun::new(
+                        SuppliedLimits::default(),
+                        ctx.bounds().clone(),
+                        ctx.builder().clone(),
+                    )
+                    .unwrap(),
+                    &cancel,
+                )
+            })
             .unwrap();
             assert_eq!(execution.backend, backend);
-            (execution.evaluation, meter.admitted_charges().to_vec())
+            execution.evaluation
         };
-        let (actual, charges) = run(Choice::Jit);
-        let (expected, reference) = run(Choice::Interpreter);
+        let actual = run(Choice::Jit);
+        let expected = run(Choice::Interpreter);
         assert_eq!(actual.location, expected.location);
         assert_eq!(actual.losses, expected.losses);
-        assert_eq!(charges, reference);
         match (&actual.outcome, &expected.outcome) {
             (
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoElement)),
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::NoElement)),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::NoElement),
+                ))),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::NoElement),
+                ))),
             ) => assert_eq!(function, "emptyIndex"),
             (
-                FamilyOutcome::Evaluated(Outcome::Refused(a @ Refusal::IntegerOutOfDomain { .. })),
-                FamilyOutcome::Evaluated(Outcome::Refused(b)),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    a @ Refusal::IntegerOutOfDomain { .. },
+                )))),
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    b,
+                )))),
             ) => {
                 assert_eq!(function, "narrow");
                 assert_eq!(a, b);
@@ -737,10 +775,12 @@ fn kernel_jit_preserves_undefined_and_refused_evaluations_and_bytes() {
             _ => panic!("{function}: {actual:?} vs {expected:?}"),
         }
         let bytes = |evaluation| {
+            let context = fsl_replay_base::test_support::FixtureContext::new();
             let mut call = fsl_replay::convert_outcome_for_test(
                 evaluation,
                 package.checker_record(),
                 std::slice::from_ref(unit.source()),
+                &context.exec(),
             )
             .unwrap();
             outcome_document_bytes(
@@ -761,9 +801,14 @@ fn assert_jit_request_error(path: &Path) -> Value {
         aot: None,
     };
     let mut request = with_duplicate_provider(path);
-    let preflight = command::preflight_execution(Choice::Jit, path, request.limits)
-        .err()
-        .expect("a malformed call must refuse before provider startup");
+    let preflight = command::preflight_execution(
+        Choice::Jit,
+        path,
+        request.limits,
+        &filament_exact::Cancel::new(),
+    )
+    .err()
+    .expect("a malformed call must refuse before provider startup");
     request.execution = Some(RunExecution::supplied(Choice::Jit, &supplies));
     let supplied = command::run(&request).unwrap_err();
     for error in [preflight, supplied] {

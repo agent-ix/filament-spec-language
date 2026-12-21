@@ -3,21 +3,24 @@
 //! operation, transition, draw and post-state) is what the run does, with the
 //! operations of one instant bounded by the choice that takes them.
 
+#[cfg(feature = "test-support")]
+use filament_exact::Cancel;
 use filament_exact::Value;
+use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
-use filament_exact::{Cancel, LimitKind};
-#[cfg(feature = "test-support")]
-use fsl_analyze::analyze::{
-    analyze_items, exact_probabilistic_item, exact_work_checkpoints, reset_exact_work_checkpoints,
-    Engines, ExactWorkCheckpoint, ExactWorkPhase,
-};
+use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
+use fsl_eval::simulation::model::ModelSystem;
 #[cfg(feature = "test-support")]
 use fsl_foundation::RequestIndex;
 #[cfg(feature = "test-support")]
-use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
+use fsl_replay::{IncompleteCause, TerminalValue};
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilityProductKey, ProbabilityWitnessStep, ProductAction,
 };
+use fsl_replay::{
+    ProbabilisticSchedulerChoice, ProbabilityUndefinedWitness, ProbabilityWitnessPath,
+};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -25,6 +28,142 @@ use serde_json::json;
 use super::request;
 use super::{is_refuted, ratio, settle, settle_witness_tampered, PROFILES};
 use crate::timed_world::{self, World};
+
+pub(super) fn copy_scheduler_choice(
+    choice: &ProbabilisticSchedulerChoice,
+) -> ProbabilisticSchedulerChoice {
+    match choice {
+        ProbabilisticSchedulerChoice::Deterministic(action) => {
+            ProbabilisticSchedulerChoice::Deterministic(action.clone())
+        }
+        ProbabilisticSchedulerChoice::Randomized(distribution) => {
+            ProbabilisticSchedulerChoice::Randomized(
+                distribution
+                    .iter()
+                    .map(|(action, weight)| (action.clone(), weight.fixture_copy()))
+                    .collect(),
+            )
+        }
+    }
+}
+
+pub(super) fn copy_step(
+    system: &ModelSystem<'_>,
+    step: &ProbabilityWitnessStep,
+) -> ProbabilityWitnessStep {
+    let identity = IdentityLimits::default();
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    ProbabilityWitnessStep {
+        choice: step.choice.clone(),
+        action: step.action.as_ref().map(|action| {
+            system
+                .clone_scheduled_identity_within(action, identity, bounds, storage)
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture scheduled identity copies: {other:?}"),
+                })
+        }),
+        transition: step.transition.as_ref().map(|transition| {
+            system
+                .clone_transition_within(transition, identity, bounds, storage)
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture transition copies: {other:?}"),
+                })
+        }),
+        draw: step.draw.as_ref().map(|draw| {
+            draw.iter()
+                .map(|value| {
+                    value
+                        .checked_copy(bounds, storage)
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+                })
+                .collect()
+        }),
+        post: system
+            .clone_state_within(&step.post, identity, bounds, storage)
+            .unwrap_or_else(|error| match error {
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                other => panic!("fixture state copies: {other:?}"),
+            }),
+        post_key: step.post_key.clone(),
+        resolved: step.resolved.clone(),
+        elapsed: step.elapsed.fixture_copy(),
+    }
+}
+
+pub(super) fn copy_path(
+    system: &ModelSystem<'_>,
+    path: &ProbabilityWitnessPath,
+) -> ProbabilityWitnessPath {
+    ProbabilityWitnessPath {
+        steps: path
+            .steps
+            .iter()
+            .map(|step| copy_step(system, step))
+            .collect(),
+    }
+}
+
+pub(super) fn copy_witness(
+    system: &ModelSystem<'_>,
+    witness: &ProbabilisticCounterexample,
+) -> ProbabilisticCounterexample {
+    let copy_reference = |reference: &filament_exact::ObjectReference| {
+        super::copy_object_reference(reference)
+    };
+    ProbabilisticCounterexample {
+        item: witness.item.clone(),
+        binding: witness.binding.as_ref().map(copy_reference),
+        instance: witness.instance.as_ref().map(copy_reference),
+        initial: system
+            .clone_state_within(
+                &witness.initial,
+                IdentityLimits::default(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap_or_else(|error| match error {
+                fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                other => panic!("fixture initial state copies: {other:?}"),
+            }),
+        initial_key: witness.initial_key.clone(),
+        scheduler: witness
+            .scheduler
+            .iter()
+            .map(|(state, choice)| (state.clone(), copy_scheduler_choice(choice)))
+            .collect(),
+        paths: witness
+            .paths
+            .iter()
+            .map(|path| copy_path(system, path))
+            .collect(),
+        subsystem: witness.subsystem.clone(),
+    }
+}
+
+pub(super) fn copy_undefined_witness(
+    system: &ModelSystem<'_>,
+    witness: &ProbabilityUndefinedWitness,
+) -> ProbabilityUndefinedWitness {
+    ProbabilityUndefinedWitness {
+        path: copy_witness(system, &witness.path),
+        evaluation: witness
+            .evaluation
+            .copy_within(fixture_bounds(), fixture_storage())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        product_state: witness.product_state.clone(),
+    }
+}
 
 /// `first` takes `phase` to 1 and resets `x`; `third` then takes it to 2 and
 /// sets `late`. `Claim` is refuted by one path.
@@ -252,11 +391,13 @@ fn clocked_random() -> World {
 fn witness(world: &World, claim: &str) -> ProbabilisticCounterexample {
     let record = settle(world, claim);
     assert!(is_refuted(&record), "{record:#?}");
-    record
-        .probabilistic_counterexample
-        .expect("the refutation carries its witness")
-        .evidence()
-        .clone()
+    copy_witness(
+        &world.system(),
+        record
+            .probabilistic_counterexample
+            .expect("the refutation carries its witness")
+            .evidence(),
+    )
 }
 
 /// The exact event probability, derived from the independently replayed mass
@@ -274,13 +415,16 @@ fn refuted_probability(
     let mass = witness
         .mass()
         .expect("a path-set refutation has a mass")
-        .clone();
+        .fixture_copy();
     let event_probability = if lower_bound {
-        ratio(1, 1).sub(&mass)
+        fixture_sub(&ratio(1, 1), &mass)
     } else {
         mass
     };
-    (witness.evidence().clone(), event_probability)
+    (
+        copy_witness(&world.system(), witness.evidence()),
+        event_probability,
+    )
 }
 
 fn steps(witness: &ProbabilisticCounterexample) -> impl Iterator<Item = &ProbabilityWitnessStep> {
@@ -385,7 +529,7 @@ fn refused(
     world: &World,
     claim: &str,
     pick: fn(&ProbabilityWitnessStep) -> bool,
-    tamper: impl Fn(&mut ProbabilityWitnessStep) + 'static,
+    tamper: impl Fn(&mut ProbabilityWitnessStep),
 ) {
     let honest = witness(world, claim);
     assert!(
@@ -450,11 +594,11 @@ fn a_step_records_what_the_run_does() {
     let world = closed();
     let honest = witness(&world, "Claim");
     let initial = honest.initial.clone();
+    let system = world.system();
     let last = steps(&honest)
         .filter(|step| operation(step))
         .last()
-        .expect("the path runs operations")
-        .clone();
+        .expect("the path runs operations");
     refused(&world, "Claim", operation, move |step| {
         step.post = initial.clone();
     });
@@ -465,13 +609,39 @@ fn a_step_records_what_the_run_does() {
     refused(&world, "Claim", operation, |step| {
         step.draw = Some(vec![Value::Boolean(true)]);
     });
-    let action = last.action.clone();
-    refused(&world, "Claim", operation, move |step| {
-        step.action = action.clone();
+    refused(&world, "Claim", operation, |step| {
+        step.action = last.action.as_ref().map(|action| {
+            system
+                .clone_scheduled_identity_within(
+                    action,
+                    IdentityLimits::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture scheduled identity copies: {other:?}"),
+                })
+        });
     });
-    let transition = last.transition.clone();
-    refused(&world, "Claim", operation, move |step| {
-        step.transition = transition.clone();
+    refused(&world, "Claim", operation, |step| {
+        step.transition = last.transition.as_ref().map(|transition| {
+            system
+                .clone_transition_within(
+                    transition,
+                    IdentityLimits::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("fixture transition copies: {other:?}"),
+                })
+        });
     });
     refused(&world, "Claim", wait, |step| {
         step.draw = Some(Vec::new());
@@ -512,7 +682,7 @@ fn at_tail(key: &ProbabilityProductKey, tail: &str) -> ProbabilityProductKey {
 /// The unit delays of `Never`'s witness rewritten as the same instants on the
 /// idle tail: the first delay enters it, each later one is an idle delay, and
 /// an observation follows each, except after the delay that decides the claim.
-fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
+fn through_idle_delays(system: &ModelSystem<'_>, witness: &mut ProbabilisticCounterexample) {
     for path in &mut witness.paths {
         let delays = std::mem::take(&mut path.steps);
         let count = delays.len();
@@ -524,7 +694,7 @@ fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
                 ProductAction::IdleDelay
             };
             delay.post_key = at_tail(&running, "idle-delayed");
-            let mut observe = delay.clone();
+            let mut observe = copy_step(system, &delay);
             path.steps.push(delay);
             if index + 1 < count {
                 observe.choice = ProductAction::IdleObserve;
@@ -543,7 +713,10 @@ fn through_idle_delays(witness: &mut ProbabilisticCounterexample) {
 #[test]
 fn an_idle_tail_replays_and_its_delays_are_checked() {
     let world = quiescent();
-    let record = settle_witness_tampered(&world, "Never", through_idle_delays);
+    let system = world.system();
+    let record = settle_witness_tampered(&world, "Never", |witness| {
+        through_idle_delays(&system, witness)
+    });
     assert!(is_refuted(&record), "{record:#?}");
     let idle = record
         .probabilistic_counterexample
@@ -575,8 +748,8 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
         ),
     ];
     for (pick, broken) in breaks {
-        let record = settle_witness_tampered(&world, "Never", move |witness| {
-            through_idle_delays(witness);
+        let record = settle_witness_tampered(&world, "Never", |witness| {
+            through_idle_delays(&system, witness);
             for path in &mut witness.paths {
                 let step = path.steps.iter_mut().find(|step| pick(&step.choice));
                 broken(step.expect("the idle path has the step"));
@@ -586,90 +759,44 @@ fn an_idle_tail_replays_and_its_delays_are_checked() {
     }
 }
 
-/// The search for the five tied operations expands at least each of the 16 sets
-/// of them taken before the last, and each expansion is charged: its work shows
-/// in the production span, a budget inside the span stops it there, and a cancel
-/// at a poll inside it settles the item cancelled.
+/// The search for the five tied operations preserves a caller's requested stop.
 #[cfg(feature = "test-support")]
 #[trace("TC-639", "FR-204-AC-38")]
 #[test]
-fn the_search_of_a_tie_is_charged_and_cancellable() {
-    use std::sync::{Arc, OnceLock};
-
+fn the_search_of_a_tie_is_cancellable() {
     let world = five_tied();
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let run = |work_units: Option<u64>, cancel: &Cancel| {
-        reset_exact_work_checkpoints();
-        let mut request = request(&world, "Tie");
-        if let Some(work_units) = work_units {
-            request.subject.simulation.limits.meter.work_units = work_units;
-        }
-        let analysis_request = request;
+    let run = |fixture: &FixtureContext| {
+        let analysis_request = request(&world, "Tie");
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            *fixture.bounds().limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-        let record = analyze_items(
+        analyze_items(
             &engines,
             vec![item],
-            cancel,
+            fixture.bounds().cancel(),
+            &fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
         .expect("the explicit analysis request admits its output")
-        .remove(0);
-        (record, exact_work_checkpoints())
-    };
-    let produced = |checkpoints: &[ExactWorkCheckpoint], completed: bool| {
-        checkpoints
-            .iter()
-            .find(|at| at.phase == ExactWorkPhase::WitnessProduction && at.completed == completed)
-            .map(|at| at.consumed)
+        .remove(0)
     };
 
-    let (record, checkpoints) = run(None, &Cancel::new());
+    let record = run(&FixtureContext::new());
     assert!(is_refuted(&record), "{record:#?}");
-    let start = produced(&checkpoints, false).expect("production starts");
-    let end = produced(&checkpoints, true).expect("production ends");
-    assert!(end - start >= 16, "production consumed {}", end - start);
-
-    let (record, checkpoints) = run(Some(start + (end - start) / 2), &Cancel::new());
-    assert!(
-        matches!(
-            record.terminal().map(|terminal| terminal.value()),
-            Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: LimitKind::WorkUnits
-                },
-                ..
-            }))
-        ),
-        "{record:#?}"
-    );
-    assert!(produced(&checkpoints, false).is_some(), "{checkpoints:?}");
-    assert!(produced(&checkpoints, true).is_none(), "{checkpoints:?}");
-
-    // The tenth poll after production starts.
     let cause = filament_exact::CancelCause::Requested;
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&slot);
-    let polls = std::sync::atomic::AtomicU32::new(0);
-    let cancel = Cancel::observing(move || {
-        let producing = exact_work_checkpoints()
-            .last()
-            .is_some_and(|at| at.phase == ExactWorkPhase::WitnessProduction && !at.completed);
-        if producing && polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 9 {
-            weak.upgrade()
-                .expect("the run owns the slot")
-                .get()
-                .expect("the slot is initialized")
-                .cancel(cause);
-        }
-    });
-    slot.set(cancel.clone()).expect("initialized once");
-    let (record, checkpoints) = run(None, &cancel);
+    let cancel = Cancel::new();
+    cancel.cancel(cause);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let record = run(&fixture);
     assert!(
         matches!(
             record.terminal().map(|terminal| terminal.value()),
@@ -677,7 +804,6 @@ fn the_search_of_a_tie_is_charged_and_cancellable() {
         ),
         "{record:#?}"
     );
-    assert!(produced(&checkpoints, true).is_none(), "{checkpoints:?}");
 }
 
 /// Whether `step` is a delay whose post-key holds the claim clock at 3 ms with
@@ -698,7 +824,7 @@ fn a_claim_clock_wrong_on_its_own_is_refused() {
         &quiescent(),
         "Never",
         to_three_with_a_saturated_clock,
-        |step| step.elapsed = step.elapsed.add(&ratio(1, 1)),
+        |step| step.elapsed = fixture_add(&step.elapsed, &ratio(1, 1)),
     );
 }
 
@@ -803,8 +929,8 @@ fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
                 .as_ref()
                 .is_some_and(|action| action.operation.contains("/reply"))
         })
-        .expect("the boundary witness records reply")
-        .clone();
+        .expect("the boundary witness records reply");
+    let system = world.system();
     assert!(has_operation(&forged_from, "retry"));
     assert!(has_operation(&forged_from, "reply"));
 
@@ -830,7 +956,7 @@ fn timed_steps_replay_rejects_a_tied_path_whose_concrete_count_is_shorter() {
                 // its concrete run with the honest one-operation reply while
                 // preserving that edge's three-step product key.
                 let terminal_key = path.steps[retry].post_key.clone();
-                let mut one_operation = reply_step.clone();
+                let mut one_operation = copy_step(&system, reply_step);
                 one_operation.post_key = terminal_key;
                 path.steps[retry] = one_operation;
             }
@@ -888,7 +1014,7 @@ fn clocked_random_replay_rejects_a_draw_from_another_transition() {
                 .as_ref()
                 .is_some_and(|action| action.operation.contains("/send"))
         })
-        .find_map(|step| step.draw.clone())
+        .find_map(|step| step.draw.as_ref())
         .expect("the clocked random send records a draw");
     assert!(matches!(draw.as_slice(), [Value::Boolean(_)]));
     let record = settle_witness_tampered(&world, "Claim", move |witness| {

@@ -16,6 +16,8 @@ use filament_exact::IeeeWidth;
 use filament_exact::{CollectionType, ValueType};
 use fsl_forms::TypeForm;
 
+use super::kernel::integer_text;
+
 /// A placeholder span: `TypeForm`'s own span carries no identity
 /// (ADR-011 §2.2 row E2, "identity: none: forms carry position only"), so
 /// every fixture built through this module uses the same one.
@@ -64,20 +66,20 @@ pub fn type_form(value_type: &ValueType) -> TypeForm {
         ValueType::Integer => TypeForm::builtin(fsl_forms::BuiltinType::Integer, SPAN),
         ValueType::Int(interval) => TypeForm::builtin(fsl_forms::BuiltinType::Int, SPAN)
             .with_bounds(vec![
-                interval.lower().to_string(),
-                interval.upper().to_string(),
+                integer_text(interval.lower()),
+                integer_text(interval.upper()),
             ]),
         ValueType::Rational(domain) => TypeForm::builtin(fsl_forms::BuiltinType::Rational, SPAN)
             .with_bounds(vec![
-                domain.numerator().lower().to_string(),
-                domain.numerator().upper().to_string(),
-                domain.denominator().lower().to_string(),
-                domain.denominator().upper().to_string(),
+                integer_text(domain.numerator().lower()),
+                integer_text(domain.numerator().upper()),
+                integer_text(domain.denominator().lower()),
+                integer_text(domain.denominator().upper()),
             ]),
         ValueType::Decimal(decimal) => TypeForm::builtin(fsl_forms::BuiltinType::Decimal, SPAN)
             .with_bounds(vec![
-                decimal.lower().to_string(),
-                decimal.upper().to_string(),
+                integer_text(decimal.lower()),
+                integer_text(decimal.upper()),
                 decimal.min_scale().to_string(),
                 decimal.max_scale().to_string(),
                 rounding_mode_text(decimal.rounding()).to_owned(),

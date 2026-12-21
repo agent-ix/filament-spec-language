@@ -3,6 +3,7 @@
 //! source-checked package and its admitted handoff bytes.
 
 use crate::fill::CellStarts as _;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -247,13 +248,15 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
     let identities = fsl_package::identity_rows(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     let bare = BarePackage::new(admitted)
@@ -262,13 +265,16 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("package model");
     let mut model = crate::fill::model_subject(
@@ -295,9 +301,10 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
         .expect("package memory"),
     };
     let mut source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+        ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model"),
         &source,
         memory.clone(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("source roles");
     if let Some(bound) = max_live_instances {
@@ -313,9 +320,10 @@ fn package_protocol_graph_with_snapshot<M: crate::fill::Explored + Clone>(
             .expect("source removed before package execution");
     }
     let mut package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+        ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model"),
         &package,
         memory,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("package roles");
     if let Some(bound) = max_live_instances {
@@ -641,7 +649,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             subject.model.simulation.clone(),
             &subject.protocol,
             &subject.over,
+            &mut crate::route::TestRoot::new().exec(),
         )
+        .expect("the checked protocol reference admission fits")
         .expect("the checked protocol subject"),
         roles: subject
             .roles
@@ -667,7 +677,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the real deadlock checks");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
@@ -761,9 +771,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         crate::model_settle_support::envelope_at(payload, node.clone(), occurrence.clone())
     };
     let legitimate = crate::model_intake_support::replay_protocol_trace(
-        wire.clone(),
+        wire.fixture_copy(),
         &trace_subject,
-        &envelope(valid.clone()),
+        &envelope(valid.fixture_copy()),
         None,
         ReplayLimits::default(),
     )
@@ -773,7 +783,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         ModelTraceObservation::Reproduced { .. }
     ));
     let forged = [other, unknown].map(|replacement| {
-        let mut payload = valid.clone();
+        let mut payload = valid.fixture_copy();
         payload.prefix[at].transition = replacement;
         payload
     });
@@ -792,9 +802,14 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         snapshots: &documents.snapshots,
         limits: &fsl_replay::CallerLimits::default(),
     };
-    let wire_replay =
-        fsl_replay::replay_protocol_wire(&wire_source, &trace_subject, &wire_payload, &occurrence)
-            .expect("wire replay reconstructs the actual typed actor");
+    let wire_replay = fsl_replay::replay_protocol_wire(
+        &wire_source,
+        &trace_subject,
+        &wire_payload,
+        &occurrence,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("wire replay reconstructs the actual typed actor");
     assert!(matches!(
         wire_replay.settlement(),
         ModelTraceObservation::Reproduced { .. }
@@ -817,9 +832,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         .iter()
         .map(|payload| {
             refuse(crate::model_intake_support::replay_protocol_trace(
-                wire.clone(),
+                wire.fixture_copy(),
                 &trace_subject,
-                &envelope(payload.clone()),
+                &envelope(payload.fixture_copy()),
                 None,
                 ReplayLimits::default(),
             ))
@@ -837,7 +852,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let replay_package = |payload| {
         replay_protocol_trace_from_package(
             fsl_replay::ReplayRequestInput {
-                wire: package_wire.clone(),
+                wire: package_wire.fixture_copy(),
                 packages: &packages,
             },
             HandoffSupply {
@@ -851,7 +866,7 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             fsl_replay::ReplayControls {
                 reference_budget: None,
                 replay_limits: ReplayLimits::default(),
-                cancel: &replay_cancel,
+                ctx: &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
             },
         )
     };
@@ -1009,7 +1024,12 @@ fn package_until_roles_preserve_predicate_enabledness() {
                                     system
                                         .model()
                                         .reference_model()
-                                        .object_reference(&crate::fill::key("Cell"), object)
+                                        .object_reference(
+                                            &crate::fill::key("Cell"),
+                                            object,
+                                            fixture_bounds(),
+                                            fixture_storage(),
+                                        )
                                         .expect("worker reference"),
                                 );
                             }
@@ -1083,6 +1103,8 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
         true,
         false,
         |source, package| {
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
             let source_graph = crate::fill::reachable(source);
             let objects: BTreeSet<_> = source_graph
                 .iter()
@@ -1117,7 +1139,7 @@ fn package_until_footprints_read_the_full_universe_and_captured_population() {
                         }
                         retires += 1;
                         let footprint = system
-                            .footprint(&state.state, step)
+                            .footprint(&state.state, step, &mut exec)
                             .expect("until footprint");
                         assert_eq!(footprint.reads, expected);
                         assert_eq!(footprint.enabling, expected);
@@ -1649,15 +1671,19 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
                 .expect("the handoff's domain documents");
         let mut wire: Value = serde_json::from_slice(&bytes).expect("the emitted package");
         let original = wire.clone();
-        fsl_package::wire_id::resolve_operand_slots(&mut wire)
-            .expect("resolve node-held IDs through their actual operand rows");
+        fsl_package::wire_id::resolve_operand_slots_bounded(
+            &mut wire,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("resolve node-held IDs through their actual operand rows");
         let mut roundtrip = wire.clone();
         fsl_package::wire_id::write_operand_rows(&mut roundtrip);
         assert_eq!(
             roundtrip, original,
             "the official conversion preserves every unedited wire fact"
         );
-        let graph = fsl_package::wire_id::WireGraph::of_package_value(&wire)
+        let graph = fsl_package::wire_id::WireGraph::of_package_value(&wire, fixture_bounds(), fixture_storage())
             .expect("the emitted identities");
         let nodes = wire["semantic_graph"]["nodes"]
             .as_array_mut()
@@ -1727,7 +1753,7 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         nodes[inspected]["dependencies"]
             .as_array_mut()
             .expect("dependencies")
-            .sort_by_key(|target| graph.key_of_value(target).expect("an emitted identity"));
+            .sort_by_key(|target| graph.key_of_value(target, fixture_bounds(), fixture_storage()).expect("an emitted identity"));
         fsl_package::wire_id::write_operand_rows(&mut wire);
         let event = if kind == "send" {
             channel_send("Inspected", "seen", "seen.n = handed.n")
@@ -1756,10 +1782,12 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         std::fs::write(ws.path("handoff/checked-package.json"), &edited)
             .expect("replace the package input");
         std::fs::remove_file(ws.path("program.fsl")).expect("source is absent");
-        let refusal = match filament_contract_model::read_checked_package(
+        let refusal = match filament_contract_model::read_checked_package_bounded(
             &edited,
             fsl_command::checked_handoff::READ_LIMITS,
             &evidence,
+            fixture_bounds(),
+            fixture_storage(),
         ) {
             filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
             other => panic!("the strict protocol reader must decide: {other:?}"),
@@ -2436,7 +2464,10 @@ fn copy_capacity_subject<'a>(
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: subject.model.simulation.clone(),
-            proof_bounds: subject.model.proof_bounds.clone(),
+            proof_bounds: subject.model.proof_bounds.iter().map(|bound| {
+                bound.checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture proof bound copies")
+            }).collect(),
         },
         protocol: subject.protocol.clone(),
         over: subject.over.clone(),
@@ -2482,13 +2513,15 @@ fn with_capacity_subjects(
     let identities = fsl_package::identity_rows(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("identities");
     let equality = fsl_package::equality_witness(
         &emission,
         compiled.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality");
     let bare = BarePackage::new(compiled.admitted())
@@ -2497,13 +2530,16 @@ fn with_capacity_subjects(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("strict native supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("native input");
     let mut package = copy_capacity_subject(&source);
@@ -2542,7 +2578,7 @@ fn capacity_outcome(
             limits: fsl_replay::ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -2749,7 +2785,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         let replay = |subject: &fsl_replay::ProtocolTraceSubject| {
             fsl_replay::replay_protocol_trace_from_package(
                 fsl_replay::ReplayRequestInput {
-                    wire: wire.clone(),
+                    wire: wire.fixture_copy(),
                     packages: &packages,
                 },
                 fsl_replay::HandoffSupply {
@@ -2764,7 +2800,7 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 fsl_replay::ReplayControls {
                     reference_budget: None,
                     replay_limits: fsl_replay::ReplayLimits::default(),
-                    cancel: &replay_cancel,
+                    ctx: &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
                 },
             )
         };
@@ -2889,7 +2925,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             max_live_instances: None,
         };
         let from_source = crate::model_intake_support::replay_protocol_trace(
-            wire.clone(),
+            wire.fixture_copy(),
             &subject,
             &envelope,
             None,
@@ -2917,7 +2953,7 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             fsl_replay::ReplayControls {
                 reference_budget: None,
                 replay_limits: fsl_replay::ReplayLimits::default(),
-                cancel: &replay_cancel,
+                ctx: &mut crate::route::TestRoot::with_cancel(&replay_cancel).exec(),
             },
         );
         for (route, replayed) in [("source", from_source), ("package", from_package)] {
@@ -3152,13 +3188,15 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                 let identities = fsl_package::identity_rows(
                     &emission,
                     compiled.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("native identity rows");
                 let equality = fsl_package::equality_witness(
                     &emission,
                     compiled.admitted(),
-                    &mut V2ReadLimits::fixture().native_join_budget(),
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("native equality rows");
                 let bare = BarePackage::new(compiled.admitted())
@@ -3167,13 +3205,16 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                             identities: &identities,
                             equality: Some(&equality),
                         },
-                        &mut V2ReadLimits::fixture().native_join_budget(),
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
                     )
                     .expect("native mixed package");
                 let form = bare
                     .protocol_execution_named("Flow")
                     .expect("native protocol view")
                     .expect("Flow");
+                let root = crate::route::TestRoot::new();
+                let exec = root.exec();
                 let sends = form
                     .controls
                     .iter()
@@ -3184,11 +3225,12 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                 assert_eq!(sends.len(), 1, "the original fixture has exactly one send");
                 let slot = bare
                     .select_protocol_slot(&ProtocolSlotDescriptor::new(
-                        bare.node_key(&sends[0].node.node_id)
-                            .expect("the native send key"),
+                        bare.node_key(&sends[0].node.node_id, root.bounds(), exec.builder())
+                            .expect("the native send key")
+                            .expect("the admitted send key"),
                         "constraint".to_owned(),
                         None,
-                    ))
+                    ), root.bounds(), exec.builder())
                     .expect("native constraint selection");
                 let origin = if position == "inside" {
                     "protocol Flow run Main Both left Left Only body"
@@ -3200,7 +3242,7 @@ fn package_channel_send_parallel_combinations_match_both_routes() {
                     Some(origin),
                     "the authored branch label remains in the site path"
                 );
-                bare.project_protocol_slot(&slot)
+                bare.project_protocol_slot(&slot, root.bounds(), exec.builder())
                     .expect("the real constraint pairs with its complete origin rows");
                 package_path
             });
@@ -3580,6 +3622,8 @@ fn channel_related_premise(ws: &Workspace, related: bool) {
 /// Compare real states and steps using the same relationship observation as the CLI.
 fn channel_related_graph(ws: &Workspace, path: &std::path::Path, related: bool, receive: bool) {
     use fsl_eval::simulation::protocol::{Sc, StepKind};
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
 
     let snapshot = std::fs::read(ws.path("snapshot-0.json")).expect("the related snapshot");
     let graph = package_protocol_graph_with_snapshot(
@@ -3690,8 +3734,10 @@ fn channel_related_graph(ws: &Workspace, path: &std::path::Path, related: bool, 
             filament_exact::compare_keys(
                 received.binder_record().expect("received payload"),
                 sent.binder_record().expect("sent payload"),
+                exec.bounds(),
+                exec.builder(),
             ),
-            Some(std::cmp::Ordering::Equal),
+            Ok(Some(std::cmp::Ordering::Equal)),
             "receive preserves the exact sent payload"
         );
         assert_eq!(queue_len(*drained), 0, "the receive drains the FIFO queue");
@@ -4281,7 +4327,7 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     let ws = Workspace::new(&format!("prove-native-diagnostic-read-{route}"));
     let grant = DiagnosticGrant {
         retained_bytes: 0,
-        scalar_limits: fsl_replay::spine::default_accounting(1_000_000_000),
+        scalar_limits: fsl_foundation::default_value_limits(),
         max_candidates: 1_000_000,
     };
     let body = sb_unit(&sb_run("", "release", "acquire"));
@@ -4373,111 +4419,6 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
     ));
 }
 
-/// FR-226: two applicable request items read one request-owned diagnostic
-/// arena. Both use SB::Both, so this does not cover a distinct endpoint-free
-/// model selection.
-#[trace("FR-226-AC-13", "FSpec-FR-331-AC-81")]
-#[test]
-fn source_protocol_items_read_cumulative_diagnostics_from_one_request_arena() {
-    use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
-    use fsl_replay::{DiagnosticItemContext, DiagnosticReadContext, ReplayLimits};
-
-    // Keep the source producer at the normal bounded work grant; package
-    // input admission remains under its independent QSL-4723 work bound.
-    const SOURCE_DIAGNOSTIC_WORK_LIMIT: u64 = 1_000_000;
-    let ws = Workspace::new("native-diagnostic-shared-items");
-    let body = sb_unit(&sb_run("", "release", "acquire"));
-    let mut extra = request_extra(json!([
-        {"claim": "NoBothZero"},
-        {"claim": "SB::Both", "temporal": {"item_kind": "race-freedom"}}
-    ]));
-    extra["memory"][0]["model"] = json!("ra");
-    let grant = DiagnosticGrant {
-        retained_bytes: 1_500_000,
-        scalar_limits: fsl_replay::spine::default_accounting(SOURCE_DIAGNOSTIC_WORK_LIMIT),
-        max_candidates: 1_000_000,
-    };
-    extra["diagnostics"] = json!({"load_buffering": grant});
-    let path = litmus_request(&ws, &body, extra);
-    let run = analyze(&path);
-    assert_eq!(run.exit, 10, "{}", run.document());
-    let items = run.document()["items"].as_array().unwrap().clone();
-    assert_eq!(items.len(), 2);
-    let mut usages = Vec::new();
-    let mut incomplete_count = 0;
-    for (index, item) in items.iter().enumerate() {
-        assert_eq!(
-            label(item),
-            if index == 0 { "refuted" } else { "proved" },
-            "{item}"
-        );
-        assert_eq!(item["record"]["settled_by"], "result");
-        assert!(item.get("accounting").is_some());
-        let stream: fsl_replay::RecordedDiagnosticStream =
-            serde_json::from_value(item["load_buffering_diagnostics"].clone())
-                .expect("the real applicable item retains its diagnostic stream");
-        let usage = match stream.native() {
-            DiagnosticWarningStream::Complete { warnings, usage } => {
-                assert!(warnings.is_empty());
-                *usage
-            }
-            DiagnosticWarningStream::Incomplete {
-                warnings,
-                cause,
-                usage,
-            } => {
-                incomplete_count += 1;
-                assert!(warnings.is_empty());
-                let encoded = serde_json::to_value(cause).expect("typed accounting cause");
-                assert_eq!(encoded["type"], "accounting", "{encoded}");
-                assert_eq!(encoded["limit"], "work_units", "{encoded}");
-                assert_eq!(encoded["value"], SOURCE_DIAGNOSTIC_WORK_LIMIT.to_string());
-                assert_eq!(encoded["setting"], "accounting.work_units", "{encoded}");
-                assert_eq!(encoded["charge_point"], "graph.edge", "{encoded}");
-                assert_eq!(
-                    encoded["consumed"]
-                        .as_str()
-                        .and_then(|value| value.parse::<u64>().ok()),
-                    Some(usage.work_units),
-                    "typed cause and usage share the actual cumulative snapshot: {item}"
-                );
-                *usage
-            }
-        };
-        usages.push(usage);
-    }
-    assert!(
-        incomplete_count > 0,
-        "the bounded source stream records an actual typed stop"
-    );
-    assert!(usages[0].work_units > 0 || usages[0].retained_bytes > 0);
-    // The later item's incomplete snapshot still reports cumulative request
-    // usage. No endpoint-empty second-item claim is made here.
-    assert!(
-        usages[1].work_units >= usages[0].work_units
-            && usages[1].retained_bytes >= usages[0].retained_bytes,
-        "second item retains cumulative usage: first={:?}, second={:?}",
-        usages[0],
-        usages[1]
-    );
-    assert!(usages[1].work_units <= SOURCE_DIAGNOSTIC_WORK_LIMIT);
-    assert!(usages[1].retained_bytes <= 1_500_000);
-    let contexts = [0_usize, 1].map(|index| DiagnosticItemContext {
-        request_index: fsl_replay::RequestIndex::new(index),
-        applicable: true,
-        disposition_settled: false,
-    });
-    fsl_replay::read_outcome_document_with_diagnostics(
-        &run.stdout,
-        ReplayLimits::default(),
-        &DiagnosticReadContext {
-            grant: Some(&grant),
-            items: &contexts,
-        },
-    )
-    .expect("the actual reader accepts both applicable native streams");
-}
-
 #[trace("FR-226-AC-6", "FR-226-AC-13", "FSpec-FR-520-AC-12")]
 #[test]
 fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
@@ -4512,7 +4453,6 @@ fn source_records_a_complete_ra_stream_when_there_are_no_endpoints() {
         panic!("no endpoints prove an empty frontier: {item}");
     };
     assert!(warnings.is_empty());
-    assert_eq!(usage.work_units, 0);
     assert_eq!(usage.retained_bytes, 0);
 }
 
@@ -4556,7 +4496,6 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
             panic!("no endpoints prove an empty frontier: {item}");
         };
         assert!(warnings.is_empty());
-        assert_eq!(usage.work_units, 0);
         assert_eq!(usage.retained_bytes, 0);
     }
 }
@@ -4720,13 +4659,15 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
     let identities = fsl_package::identity_rows(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("package identities admit");
     let equality = fsl_package::equality_witness(
         &emission,
         admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("package equality admits");
     let bare = BarePackage::new(admitted)
@@ -4735,13 +4676,16 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the package supply admits");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the package model admits");
     let mut model = documents
@@ -4762,15 +4706,17 @@ fn a_helper_call_attempt_has_equal_tso_results_and_footprints() {
             .expect("the package TSO selection resolves"),
     };
     let source_system = ProtocolSystem::new(
-        ModelSystem::new(source.model.simulation.clone()).expect("source model admits"),
+        ModelSystem::new(source.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source model admits"),
         &source,
         Tso::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("source protocol builds");
     let package_system = ProtocolSystem::new_package(
-        ModelSystem::new(package.model.simulation.clone()).expect("package model admits"),
+        ModelSystem::new(package.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("package model admits"),
         &package,
         Tso::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("package protocol builds");
     for step in ["Both/left/L/Sx", "Both/right/R/Sy"] {
@@ -5445,6 +5391,7 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
             let limits = fsl_replay::ModelCheckLimits::default();
             let certificate = fsl_analyze::model_check::protocol_certificate_request(
                 subject,
+                &crate::route::TestRoot::new().exec(),
                 &[],
                 fsl_replay::ModelCheckItem::DeadlockFreedom,
                 None,
@@ -5452,19 +5399,18 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                 None,
                 None,
             )
+            .expect("the bounded certificate request does not stop")
             .expect("the selected route supplies a checked certificate subject");
             let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            let cancel = filament_exact::Cancel::new();
             let record = fsl_replay::settle_protocol_check(
                 outcome,
                 fsl_replay::ProtocolSettlementRequest {
                     certificate: &certificate,
                     limits: &limits,
-                    cancel: &cancel,
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     replay: Err(fsl_replay::ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -5473,6 +5419,7 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                     )),
                 },
                 &mut output_admission,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("the false activation guard settles without a native construction stop");
             assert_eq!(record.label(), fsl_replay::ResultLabel::Proved);
@@ -5526,6 +5473,8 @@ fn package_native_each_effect_commit_unbounded_roots_name_admitted_binders() {
                 model: crate::fill::PACKAGE.to_owned(),
             }];
             let input = &package.model.simulation.input;
+            let root = crate::route::TestRoot::new();
+            let exec = root.exec();
             let ProtocolDefinition::Package(form) = input
                 .protocol_definition("Flow")
                 .expect("native definition")
@@ -5554,7 +5503,8 @@ fn package_native_each_effect_commit_unbounded_roots_name_admitted_binders() {
             };
             let key = input
                 .evaluator
-                .package_node_key(&binder)
+                .package_node_key(&binder, root.bounds(), exec.builder())
+                .expect("bounded binder identity")
                 .expect("admitted binder identity");
             std::fs::remove_file(ws.path("program.fsl"))
                 .expect("no source during package bounds check");

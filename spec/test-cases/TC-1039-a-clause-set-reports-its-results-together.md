@@ -48,7 +48,8 @@ step sets one. Tag the tests `#[trace("TC-1039", "FR-107-AC-n")]`.
 2. The set {`UpdateRaises`, `UpdateNotMax`, `UpdateAllowed`}, listed in that
    order, over `up12`, then over `up34`.
 3. The set {`UpdateRaises`, `UpdateAllowed`, `NoCycle`} over `up34`.
-4. The set of step 1 over `up12` with `limits` whose `work_units` is 0; the
+4. The set of step 1 over `up12` with `limits` whose caller search bound is
+   0; the
    empty set; the set of step 1 over `up12` evaluated twice.
 5. The set {`UpdateAllowed`, `UpdateAllowed`}; the set {`UpdateAllowed`,
    `sameIdentity`}; the set {`UpdateAllowed` with the observations admitted
@@ -81,8 +82,8 @@ step sets one. Tag the tests `#[trace("TC-1039", "FR-107-AC-n")]`.
   `False`, and no entry for `UpdateNotMax` or `UpdateRaises`.
 - Step 3: two entries, `NoCycle` `Completed(true)` then `UpdateAllowed`
   `Completed(false)`; outcome `False`; no entry for `UpdateRaises`.
-- Step 4: one entry, `UpdateAllowed` `Incomplete` with `resource_exhausted`/
-  `insufficient-next-charge`, outcome `Incomplete`, and no entry for
+- Step 4: one entry, `UpdateAllowed` `Incomplete` with the common stop record
+  naming the configured search bound, outcome `Incomplete`, and no entry for
   `UpdateRaises`; the empty set gives no entry and outcome `True`; the two
   evaluations of the set are equal, entry for entry.
 - Step 5: `CallFailure::Input(InputRefusal::DuplicateClause)` naming

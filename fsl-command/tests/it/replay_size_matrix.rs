@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public replay-command cells for TC-3242.
 
-use filament_exact::Cancel;
 use fsl_command::command::{self, CommandLimits, RunLimits};
 use fsl_foundation::{Setting, SettingLimits, SourceIdentity};
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{
-    DependencyInput, Identifier, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequestRefusal,
+    DependencyInput, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequestRefusal,
     ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
 };
+use fsl_replay_base::test_support::{fixture_identifier, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::time::Instant;
@@ -95,8 +95,8 @@ impl EmitterProbeStats {
     }
 }
 
-fn unlimited_scalar_limits() -> filament_exact::ScalarLimits {
-    filament_exact::ScalarLimits {
+fn unlimited_value_limits() -> filament_exact::ValueLimits {
+    filament_exact::ValueLimits {
         integer_bits: u64::MAX,
         decimal_digits: u64::MAX,
         scale_expansion: u64::MAX,
@@ -105,9 +105,6 @@ fn unlimited_scalar_limits() -> filament_exact::ScalarLimits {
         normalized_scalars: u64::MAX,
         unit_edges: u64::MAX,
         value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
     }
 }
 
@@ -117,19 +114,17 @@ fn package_bytes(
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
 ) -> (Vec<u8>, fsl_replay::FunctionSite, usize, CompilePhaseTimes) {
     let identity = SourceIdentity::new(AUTHORITY, SOURCE_ID);
-    let source_limits = fsl_cst::SyntaxLimits {
-        source_bytes: 1 << 28,
-        tokens: 2_000_000,
-        nodes: 2_000_000,
-        work_units: 1 << 42,
-        diagnostics: 100,
-    };
+    let context = FixtureContext::new();
+    let source_limits = fsl_cst::SyntaxLimits::default()
+        .with_source_bytes(1 << 28)
+        .with_tokens(2_000_000)
+        .with_nodes(2_000_000)
+        .with_diagnostics(100);
     let limits = SpineLimits {
         source: source_limits,
         model: model_limits,
         checking: filament_semantic_value::checking::CheckingLimits::new(u64::MAX)
-            .with_input_bytes(WIDE)
-            .with_work_budget(WIDE),
+            .with_input_bytes(WIDE),
         package: spine::PackageEmissionLimits::default().with_output_bytes(WIDE),
         ..SpineLimits::default()
     };
@@ -141,16 +136,22 @@ fn package_bytes(
             bytes: source_text.as_bytes(),
         },
         limits.source,
-        &Cancel::new(),
+        context.bounds().cancel(),
     )
     .expect("the replay source parses")
     .into_value();
     let parse_forms_ms = parse_started.elapsed().as_millis();
     let source_tokens = parsed.syntax().cst().tokens().len();
     let select_started = Instant::now();
-    let models = spine::select(&parsed, packages, limits.model, &Cancel::new())
-        .expect("the model inputs admit")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the model inputs admit")
+    .into_value();
     let model_select_ms = select_started.elapsed().as_millis();
     let check_started = Instant::now();
     let checked = spine::check(
@@ -160,15 +161,16 @@ fn package_bytes(
             &models,
             &DependencyInput::default(),
             limits,
-            &Cancel::new(),
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("the replay source checks")
     .into_value();
     let check_ms = check_started.elapsed().as_millis();
-    let name = QualifiedName::new(vec![Identifier::new("ready").expect("function name")])
-        .expect("qualified function name");
-    let site = fsl_replay::locate_in_checked(&checked, "qsl-3570", &name)
+    let name =
+        QualifiedName::new(vec![fixture_identifier("ready")]).expect("qualified function name");
+    let site = fsl_replay::locate_in_checked(&checked, "qsl-3570", &name, &context.exec())
         .expect("the function site is located");
     let mut probe_stats = EmitterProbeStats::default();
     let mut observer =
@@ -179,7 +181,7 @@ fn package_bytes(
         &checked,
         &[],
         limits.package,
-        &Cancel::new(),
+        context.bounds().cancel(),
         &mut probe,
     )
     .expect("the checked package emits")
@@ -207,8 +209,8 @@ fn request_wire(
     source_text: &str,
     site: &fsl_replay::FunctionSite,
 ) -> ReplayRequestWire {
-    let name = QualifiedName::new(vec![Identifier::new("ready").expect("function name")])
-        .expect("qualified function name");
+    let name =
+        QualifiedName::new(vec![fixture_identifier("ready")]).expect("qualified function name");
     let documents = source_documents();
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "test".to_owned(),
@@ -222,7 +224,7 @@ fn request_wire(
         package: ReplayPackage::read(package, u64::MAX).expect("the checked package reads"),
         dependencies: vec![],
         replay_target: RequestTargetWire::function(name, site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: ReplaySource::Input(Vec::new()).into(),
         invocation: Some(invocation.clone()),
         observation: Some(filament_semantic_value::value_path::ObservationIdentity {
             authority: "test".to_owned(),
@@ -232,7 +234,7 @@ fn request_wire(
         obligation_identity: site.obligation_identity().clone(),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: unlimited_scalar_limits(),
+        value_limits: unlimited_value_limits(),
         stage_limits: [
             Setting::EmitOutputBytes,
             Setting::I2InputBytes,
@@ -240,7 +242,6 @@ fn request_wire(
             Setting::I2Edges,
             Setting::I2Occurrences,
             Setting::I2Diagnostics,
-            Setting::I2WorkUnits,
             Setting::I2NativeJoinStorage,
             Setting::ModelDeclarationRecords,
             Setting::ModelDerivationFacts,
@@ -249,10 +250,8 @@ fn request_wire(
             Setting::S1InputBytes,
             Setting::S1Tokens,
             Setting::S1Nodes,
-            Setting::S1WorkUnits,
             Setting::S3InputBytes,
             Setting::S3Nodes,
-            Setting::S3WorkUnits,
         ]
         .into_iter()
         .map(|setting| {
@@ -304,8 +303,10 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
         .occurrence_key
         .as_ref()
         .expect("function replay has its declaration occurrence");
+    let context = FixtureContext::new();
     let node_json = |node: &filament_exact::NodeKey| {
-        fsl_foundation::node_wire::node_key_to_json(node).expect("node key serializes")
+        fsl_foundation::node_wire::node_key_to_json(node, context.bounds(), context.storage())
+            .expect("node key serializes within the fixture bounds")
     };
     let invocation_value =
         |invocation: &filament_semantic_value::value_path::InvocationDocumentRef| {
@@ -379,7 +380,6 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
             },
             "backend": wire.backend.as_str(),
             "state_environment": [],
-            "accounting_limits": {},
             "stage_limits": stage_limits,
             "supplied_limits": null,
             "object_environment": null,
@@ -390,27 +390,43 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
 }
 
 fn assert_command_replay(wire: ReplayRequestWire) {
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("the replay fixture's model documents admit");
+    let context = FixtureContext::new().with_limits(wire.value_limits);
+    let packages = fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the replay fixture's model documents admit");
+    let mut emission_limits = spine::PackageEmissionLimits::default();
+    if let Some(output_bytes) = wire.stage_limits.get(Setting::EmitOutputBytes.name()) {
+        emission_limits = emission_limits.with_output_bytes(*output_bytes);
+    }
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: wire.accounting_limits.projection_bytes,
-        },
+        fsl_package_base::internal::output_admission_limits(&emission_limits.emit()),
     );
+    let mut replay_ctx = fsl_replay_spine::route::route_ctx(
+        context.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let replay_storage = replay_ctx.builder().clone();
     let in_process = fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(
-            wire.clone(),
+            wire.fixture_copy(),
             ReplayLimits::default().with_input_bytes(WIDE),
         ),
         &packages,
         ReplayLimits::default().with_input_bytes(WIDE),
+        &mut replay_ctx,
         &mut output_owner,
+        &replay_storage,
     ))
     .expect("in-process replay completes");
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        replay_ctx.bounds(),
+        replay_ctx.builder(),
+    );
     let expected: Value = serde_json::from_str(
-        &replay_result_function_json(&in_process, Some(&mut output_owner))
+        &replay_result_function_json(&in_process, Some(&mut output_owner), &wire_limits)
             .expect("in-process result serializes"),
     )
     .expect("in-process result is JSON");
@@ -440,7 +456,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     // FR-071 charges the package, target, backend and provided source bytes;
     // the fixed-size JSON envelope punctuation is not part of that counter.
     let exact_input_bytes = match fsl_replay::decode_replay_request(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default().with_input_bytes(0),
     ) {
         Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
@@ -454,6 +470,7 @@ fn command_replay_with_exact_input_bound(wire: &ReplayRequestWire) -> Value {
     let run_limits = RunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
+        ..RunLimits::default()
     };
     let result = command::replay_with_limits(&request_path, run_limits, &caller)
         .expect("command::run admits the exact replay-input byte count");
@@ -493,7 +510,7 @@ fn timed_command_replay_with_exact_input_bound(
 
     let decode_started = Instant::now();
     let exact_input_bytes = match fsl_replay::decode_replay_request(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default().with_input_bytes(0),
     ) {
         Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
@@ -509,6 +526,7 @@ fn timed_command_replay_with_exact_input_bound(
     let run_limits = RunLimits {
         request_bytes: 1 << 30,
         dependent_bytes: 1 << 30,
+        ..RunLimits::default()
     };
     let exact_started = Instant::now();
     let result = command::replay_with_limits(&request_path, run_limits, &caller)
@@ -532,7 +550,7 @@ fn timed_command_replay_with_exact_input_bound(
 
 fn set_s1_input_bytes_from_serialized_request(wire: &mut ReplayRequestWire) -> (usize, u64) {
     let reader_bytes = match fsl_replay::decode_replay_request(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default().with_input_bytes(0),
     ) {
         Err(ReplayRequestRefusal::BoundExceeded(limit)) => {
@@ -646,8 +664,7 @@ fn model_function_with_declarations(
 }
 
 fn empty_packages() -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits")
+    fsl_semantics::model::intake::ModelPackageInput::new()
 }
 
 /// FR-862-AC-5: the 10,000-term request-file replay matches the in-process

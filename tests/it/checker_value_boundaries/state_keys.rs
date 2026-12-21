@@ -13,6 +13,7 @@ use fsl_eval::simulation::{
 };
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::model::{
     accounting::ModelNormalizationLimits,
     observation::{DocumentRef, ObservationLimits},
@@ -35,7 +36,12 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
             "kind":{"module":carrier::BUSINESS,"name":"population"},"members":[carrier::id("Cargo")],
             "extent":"closed","origin":carrier::origin("cargo")}]);
         let bytes = serde_json::to_vec(&document).unwrap();
-        let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [bytes.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let source = format!("{HEADER}model M = {:?}; function marker using v(): Boolean pure {{ true }}",carrier::PACKAGE);
         let checked = crate::support::front_end::checked(SourceIdentity::new("boundary-tests","original:deep-state-key"),"key.native",source.as_bytes(),&packages,&DependencyInput::default()).unwrap();
         // This key case stays inside the published default byte budgets.
@@ -54,11 +60,23 @@ fn deep_record_state_keys_preserve_each_link_and_the_absent_terminal() {
         let shallow = reference("original:empty-chain");
         let deep = reference("original:deep-chain");
         let snapshots = BTreeMap::from([(shallow.clone(),snapshot(&shallow.identity,r#"{"absent":{}}"#)),(deep.clone(),snapshot(&deep.identity,&chain))]);
+        let fixture = FixtureContext::new();
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 30,
+                builder_bytes: 1 << 30,
+            },
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let system = ModelSystem::new(ModelSimulationRequest {input:ModelCheckInput::source(checked.package()),packages:&packages,snapshots:&snapshots,initial:vec![shallow,deep],
             universes:vec![PopulationUniverse {population:filament_checked::key::DeclarationKey {package:carrier::PACKAGE.into(),node:carrier::id("cargo")},keys:vec!["box".into()]}],
-limits: fsl_eval::simulation::model::SubjectRunLimits { normalization: ModelNormalizationLimits::default(), observation: ObservationLimits::default(), expansion: ExpansionLimits {max_candidates:1}, meter: fsl_replay::spine::default_accounting(1_000_000), emit: fsl_package::EmitLimits::new(1_048_576) },
-}).expect("both real initial states admit");
-        let states = system.try_initial().expect("the initial states construct");
+limits: fsl_eval::simulation::model::SubjectRunLimits { normalization: ModelNormalizationLimits::default(), observation: ObservationLimits::default(), expansion: ExpansionLimits {max_candidates:1}, emit: fsl_package::EmitLimits::new(1_048_576) },
+}, &mut context).expect("both real initial states admit");
+        let states = system.try_initial(&mut context).expect("the initial states construct");
         assert_eq!(states.len(),2,"a nonempty deep chain must not coalesce with absence");
         let encode = |state| filament_canonical::to_vec(&system.key(state),filament_canonical::Limits::new(16_777_216)).unwrap();
         let shallow_key = String::from_utf8(encode(&states[0])).unwrap();

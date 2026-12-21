@@ -4,7 +4,6 @@
 use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, Engines};
 use fsl_analyze::protocol_analysis::{
     projection_item, realizability_item, ProjectionRequest, RealizabilityRequest, SubjectBindings,
@@ -60,8 +59,13 @@ fn published(context: &Value, member: &str) -> &'static [u8] {
 
 fn bindings(context: &Value, model: &[u8], snapshot: &[u8]) -> SubjectBindings {
     let subject = &context["protocol_subject"];
-    let document = fsl_model_intake::parse_document(model, fsl_foundation::IntakeLimits::default())
-        .expect("the published model reads");
+    let document = fsl_model_intake::parse_document(
+        model,
+        fsl_foundation::IntakeLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the published model reads");
     let domain = document.tree()["package"]["identity"]
         .as_str()
         .expect("the model identity");
@@ -128,30 +132,27 @@ fn bindings(context: &Value, model: &[u8], snapshot: &[u8]) -> SubjectBindings {
         expansion: ExpansionLimits {
             max_candidates: subject["max_candidates"].as_u64().expect("candidate bound"),
         },
-        meter: crate::counter::UNLIMITED,
         emit: fsl_package::EmitLimits::fixture(),
     }
 }
 
 fn execute(context: &Value, case: &Value) -> Value {
-    let source = case["protocol_source"].as_str().expect("authored source");
+    let protocol_source = case["protocol_source"].as_str().expect("authored source");
     let model = published(context, "model");
     let snapshot = published(context, "initial_snapshot");
-    let source = format!(
-        "{}{source}",
-        std::str::from_utf8(published(context, "prelude")).expect("native prelude")
-    );
-    let fixture = Fixture::from_published(
+    let fixture = Fixture::from_published_body(
         context["package_namespace"]
             .as_str()
             .expect("package namespace"),
-        &source,
+        protocol_source,
         model,
         snapshot,
     );
     let analysis = &case["expected"]["analysis"];
     let key = &analysis["key"];
-    let root = read_assessed_root(&case["assessed_root"])
+    let fixture_context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let root = read_assessed_root(&case["assessed_root"], fixture_context.bounds(), fixture_context.storage())
+        .expect("the authored request root fits fixture bounds")
         .expect("the authored request root has structural identities");
     let definition_key = Some(
         key["definition_key"]
@@ -207,7 +208,7 @@ fn execute(context: &Value, case: &Value) -> Value {
                 assessed_root: Some(root),
                 budget: RunBudget::default(),
             };
-            realizability_item(index, &fixture.admitted, request)
+            realizability_item(index, &fixture.admitted, request, *fixture_context.bounds().limits())
         }
         other => panic!("unserved vector kind {other}"),
     };
@@ -216,10 +217,12 @@ fn execute(context: &Value, case: &Value) -> Value {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("real engines register"),
         vec![item],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -229,7 +232,8 @@ fn execute(context: &Value, case: &Value) -> Value {
         .protocol_analysis
         .as_ref()
         .expect("a served protocol result");
-    let record = artifact.record().expect("the artifact has a native result");
+    let record = artifact.record(fixture_context.bounds(), fixture_context.storage())
+        .expect("the artifact has a native result");
     let bytes = record.to_bytes().expect("the native result writes");
     let NativeRunResult::ProtocolAnalysis(read) =
         read_native_run_result(&bytes).expect("the strict reader admits the written result")

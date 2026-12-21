@@ -468,13 +468,21 @@ const fn loss_text(selector: LossSelector) -> &'static str {
 }
 
 /// `text` as an identifier, or the refusal that it is empty.
-fn identifier(text: &str, location: &Location) -> Result<Identifier, SemanticCheckRefusal> {
-    Identifier::new(text.to_owned()).map_err(|_| {
-        refuse(
+fn identifier(
+    text: &str,
+    location: &Location,
+    exact: super::super::exact_ops::Exact<'_>,
+) -> Result<Identifier, SemanticCheckRefusal> {
+    if !filament_exact::is_identifier(text, exact.bounds(), exact.storage())
+        .map_err(super::stopped(location))?
+    {
+        return Err(refuse(
             location,
             CheckCause::NodePreimage(crate::check::node_key::NodeKeyRefusal::EmptyQualifiedName),
-        )
-    })
+        ));
+    }
+    Identifier::construct(text.to_owned(), exact.bounds(), exact.storage())
+        .map_err(super::stopped(location))
 }
 
 /// A Group member `name` bound to `leaf`.
@@ -849,7 +857,7 @@ impl Lowering<'_> {
                 body,
             },
         )?;
-        self.record(key.clone(), OccurrenceRole::Declaration, location.clone());
+        self.record(key.clone(), OccurrenceRole::Declaration, location.clone())?;
         Ok(key)
     }
 
@@ -902,11 +910,13 @@ impl Lowering<'_> {
             .map(|owner| self.object_node(owner, location))
             .transpose()?;
         let boolean = self.type_node(&ValueType::Boolean, location)?;
-        let operation = |operator: &'static str| -> Result<Operation, SemanticCheckRefusal> {
+        let operation = |operator: &'static str,
+                         exact: crate::check::exact_ops::Exact<'_>|
+         -> Result<Operation, SemanticCheckRefusal> {
             Ok(Operation {
                 laws: vec![law.clone()],
                 member: Some(Member::ProfileOperator {
-                    operator: identifier(operator, location)?,
+                    operator: identifier(operator, location, exact)?,
                 }),
                 ..Operation::plain("filament.op.protocol.control")
             })
@@ -934,8 +944,12 @@ impl Lowering<'_> {
         let guard = self.activation_guard(protocol, over.clone(), trigger.clone())?;
         let captures = self.capture_records(protocol, &mut readable)?;
 
-        let roles_by_name =
-            self.role_nodes(protocol, &operation("role")?, &readable, boolean.clone())?;
+        let roles_by_name = self.role_nodes(
+            protocol,
+            &operation("role", self.exact())?,
+            &readable,
+            boolean.clone(),
+        )?;
         let relationships = protocol
             .checked
             .relationships
@@ -945,14 +959,14 @@ impl Lowering<'_> {
         let (channels, queues, named_channels) = self.channel_nodes(
             protocol,
             &ChannelOperations {
-                channel: operation("channel")?,
-                queue: operation("queue")?,
+                channel: operation("channel", self.exact())?,
+                queue: operation("queue", self.exact())?,
             },
             &roles_by_name,
             &readable,
             boolean.clone(),
         )?;
-        let compensate = operation("compensate")?;
+        let compensate = operation("compensate", self.exact())?;
         let run = self.run_nodes(
             protocol,
             &RunInputs {
@@ -980,13 +994,13 @@ impl Lowering<'_> {
         let named_roles: BTreeMap<String, NodeKey> = roles_by_name.iter().cloned().collect();
         let finish = self.finish_node(
             protocol,
-            &operation("finish")?,
+            &operation("finish", self.exact())?,
             &run.readable,
             boolean.clone(),
         )?;
         let terminal = self.terminal_node(
             protocol,
-            &operation("terminal")?,
+            &operation("terminal", self.exact())?,
             &readable,
             trigger.clone(),
             boolean.clone(),
@@ -1087,11 +1101,11 @@ impl Lowering<'_> {
             location,
             "protocol_clause",
             boolean.clone(),
-            vec![identifier(name, location)?],
+            vec![identifier(name, location, self.exact())?],
             owner_model,
             BodyTerm::application(
                 Operator::ProtocolControl,
-                operation("protocol")?,
+                operation("protocol", self.exact())?,
                 boolean,
                 vec![
                     MemberTerm::bound("over", LeafTerm::reference_node(over.parameter)),
@@ -1136,7 +1150,12 @@ impl Lowering<'_> {
             self.authoring_owner_site(location, location, &clause, OccurrenceRole::Declaration);
             if let Some(expressions) = self.protocol_expression_binders.get(name) {
                 for expression in expressions {
-                    self.authoring_owner_site(expression.location(), location, &clause, OccurrenceRole::Declaration);
+                    self.authoring_owner_site(
+                        expression.location(),
+                        location,
+                        &clause,
+                        OccurrenceRole::Declaration,
+                    );
                 }
             }
         }
@@ -1290,9 +1309,9 @@ impl Lowering<'_> {
                 None => None,
             };
             let declaration = vec![
-                identifier(name, &location)?,
-                identifier("role", &location)?,
-                identifier(role.name(), &location)?,
+                identifier(name, &location, self.exact())?,
+                identifier("role", &location, self.exact())?,
+                identifier(role.name(), &location, self.exact())?,
             ];
             let mut bindings = vec![
                 MemberTerm::bound("model", model),
@@ -1321,7 +1340,12 @@ impl Lowering<'_> {
                 ),
             )?;
             if self.scope.authoring.is_some() {
-                self.authoring_owner_site(&location, &location, &key.clone().into(), OccurrenceRole::Declaration);
+                self.authoring_owner_site(
+                    &location,
+                    &location,
+                    &key.clone().into(),
+                    OccurrenceRole::Declaration,
+                );
             }
             roles.push((role.name().to_owned(), key));
         }
@@ -1356,12 +1380,8 @@ impl Lowering<'_> {
             .find(|checked| checked.role() == index)
             .ok_or_else(unchecked)?;
         let semantic_type = self.binder_type(&ValueType::Reference(context), None, location)?;
-        let parameter = self.parameter(
-            role.name(),
-            readable.len(),
-            semantic_type.clone(),
-            location,
-        )?;
+        let parameter =
+            self.parameter(role.name(), readable.len(), semantic_type.clone(), location)?;
         if self.scope.authoring.is_some() {
             self.authoring_bound_parameter(
                 crate::check::authoring::binding_site(location, readable.len()),
@@ -1552,7 +1572,7 @@ impl Lowering<'_> {
         let forward = self.compensation_scope(
             &[(
                 checked.forward().name().to_owned(),
-                checked.forward().value_type().clone(),
+                checked.forward().value_type(),
             )],
             &binder_levels,
             &mut binder_parameters,
@@ -1579,7 +1599,7 @@ impl Lowering<'_> {
                 .ok_or_else(unchecked)?;
             let mut entries =
                 self.compensation_entries(protocol, checked, CaptureStage::Registration, position)?;
-            entries.push((capture.name().to_owned(), capture.declared_type().clone()));
+            entries.push((capture.name().to_owned(), capture.declared_type()));
             let (initializer, binder) = self.capture_initializer(
                 capture,
                 &entries,
@@ -1598,7 +1618,7 @@ impl Lowering<'_> {
             BindingValue::Tuple(TupleTerm::new(registration)),
         ));
 
-        let mut trigger_entries = vec![(trigger.name().to_owned(), trigger.value_type().clone())];
+        let mut trigger_entries = vec![(trigger.name().to_owned(), trigger.value_type())];
         trigger_entries.extend(self.protocol_capture_entries(protocol));
         trigger_entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
         let trigger_scope = self.compensation_scope(
@@ -1608,8 +1628,12 @@ impl Lowering<'_> {
             &location,
         )?;
         self.authoring_compensation_body(
-            checked.guard().root().location(), &location, name, readable,
-            (&trigger_scope.0, &trigger_scope.1), &binder_levels,
+            checked.guard().root().location(),
+            &location,
+            name,
+            readable,
+            (&trigger_scope.0, &trigger_scope.1),
+            &binder_levels,
         );
         let guard = self.expression(
             checked.guard().root(),
@@ -1637,14 +1661,14 @@ impl Lowering<'_> {
                 .captures()
                 .get(capture_index)
                 .ok_or_else(unchecked)?;
-            let mut entries = vec![(trigger.name().to_owned(), trigger.value_type().clone())];
+            let mut entries = vec![(trigger.name().to_owned(), trigger.value_type())];
             entries.extend(self.protocol_input_entries(protocol));
             entries.extend(self.protocol_capture_entries(protocol));
             entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
             entries.extend(
                 self.capture_entries(protocol, &checked.activation_captures()[..position])?,
             );
-            entries.push((capture.name().to_owned(), capture.declared_type().clone()));
+            entries.push((capture.name().to_owned(), capture.declared_type()));
             let (initializer, binder) = self.capture_initializer(
                 capture,
                 &entries,
@@ -1690,11 +1714,11 @@ impl Lowering<'_> {
         let mut retry_entries = vec![
             (
                 checked.retry().earlier().name().to_owned(),
-                checked.retry().earlier().value_type().clone(),
+                checked.retry().earlier().value_type(),
             ),
             (
                 checked.retry().later().name().to_owned(),
-                checked.retry().later().value_type().clone(),
+                checked.retry().later().value_type(),
             ),
         ];
         retry_entries.extend(self.protocol_capture_entries(protocol));
@@ -1707,8 +1731,12 @@ impl Lowering<'_> {
             &location,
         )?;
         self.authoring_compensation_body(
-            checked.retry().relation().root().location(), &location, name, readable,
-            (&retry_scope.0, &retry_scope.1), &binder_levels,
+            checked.retry().relation().root().location(),
+            &location,
+            name,
+            readable,
+            (&retry_scope.0, &retry_scope.1),
+            &binder_levels,
         );
         let relation = self.expression(
             checked.retry().relation().root(),
@@ -1744,7 +1772,7 @@ impl Lowering<'_> {
         let recover = checked.recover();
         let mut recovery_entries = vec![(
             recover.binder().name().to_owned(),
-            recover.binder().value_type().clone(),
+            recover.binder().value_type(),
         )];
         recovery_entries.extend(self.protocol_capture_entries(protocol));
         recovery_entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
@@ -1756,8 +1784,12 @@ impl Lowering<'_> {
             &location,
         )?;
         self.authoring_compensation_body(
-            recover.predicate().root().location(), &location, name, readable,
-            (&recovery_scope.0, &recovery_scope.1), &binder_levels,
+            recover.predicate().root().location(),
+            &location,
+            name,
+            readable,
+            (&recovery_scope.0, &recovery_scope.1),
+            &binder_levels,
         );
         let predicate = self.expression(
             recover.predicate().root(),
@@ -1781,9 +1813,9 @@ impl Lowering<'_> {
             "compensation",
             boolean.clone(),
             vec![
-                identifier(name, &location)?,
-                identifier("compensate", &location)?,
-                identifier(checked.name(), &location)?,
+                identifier(name, &location, self.exact())?,
+                identifier("compensate", &location, self.exact())?,
+                identifier(checked.name(), &location, self.exact())?,
             ],
             None,
             BodyTerm::temporal_application(
@@ -1796,23 +1828,55 @@ impl Lowering<'_> {
         if let Some(query) = &self.scope.authoring {
             let owner = NodeRef::from(key.clone());
             self.authoring_owner_site(&location, &location, &owner, OccurrenceRole::Declaration);
-            let roots = [checked.guard().root(), checked.retry().relation().root(), recover.predicate().root()];
-            let captures = checked.registration_captures().iter().chain(checked.activation_captures().iter())
+            let roots = [
+                checked.guard().root(),
+                checked.retry().relation().root(),
+                recover.predicate().root(),
+            ];
+            let captures = checked
+                .registration_captures()
+                .iter()
+                .chain(checked.activation_captures().iter())
                 .filter_map(|index| protocol.checked.obligations.captures().get(*index))
                 .map(|capture| capture.initializer().root());
             for root in roots.into_iter().chain(captures) {
-                if !query.admit_source_work() { break; }
-                self.authoring_owner_site(root.location(), &location, &owner, OccurrenceRole::Declaration);
+                if !query.admit_source_work() {
+                    break;
+                }
+                self.authoring_owner_site(
+                    root.location(),
+                    &location,
+                    &owner,
+                    OccurrenceRole::Declaration,
+                );
             }
-            for token in [&source.forward.name, &source.trigger.name, &source.retry.earlier.name,
-                &source.retry.later.name, &source.recover.binder.name]
-                .into_iter().chain(source.registration_captures.iter().chain(&source.activation_captures)
-                    .map(|capture| &capture.parameter.name))
-            {
-                if !query.admit_source_work() { break; }
-                let Some(level) = binder_levels.get(&token.name) else { continue; };
-                let Some((parameter, _)) = binder_parameters.get(&token.name) else { continue; };
-                let Some(parameter) = parameter.admitted() else { continue; };
+            for token in [
+                &source.forward.name,
+                &source.trigger.name,
+                &source.retry.earlier.name,
+                &source.retry.later.name,
+                &source.recover.binder.name,
+            ]
+            .into_iter()
+            .chain(
+                source
+                    .registration_captures
+                    .iter()
+                    .chain(&source.activation_captures)
+                    .map(|capture| &capture.parameter.name),
+            ) {
+                if !query.admit_source_work() {
+                    break;
+                }
+                let Some(level) = binder_levels.get(&token.name) else {
+                    continue;
+                };
+                let Some((parameter, _)) = binder_parameters.get(&token.name) else {
+                    continue;
+                };
+                let Some(parameter) = parameter.admitted() else {
+                    continue;
+                };
                 let site = crate::check::authoring::binding_site(&location, *level);
                 self.authoring_bound_parameter(site.clone(), &location, parameter);
                 query.definition_with(token.span, || crate::check::authoring::Target::Binder(site));
@@ -1827,7 +1891,7 @@ impl Lowering<'_> {
     fn capture_initializer(
         &mut self,
         capture: &CheckedCapture,
-        entries: &[(String, ValueType)],
+        entries: &[(String, &ValueType)],
         levels: &BTreeMap<String, usize>,
         parameters: &mut BTreeMap<String, (NodeRef, NodeRef)>,
         location: &Location,
@@ -1839,8 +1903,12 @@ impl Lowering<'_> {
         let (_, readable) = names.split_last().ok_or_else(unchecked)?;
         let slot_names = checked_slot_names(capture.slot_names(), readable, location)?;
         self.authoring_compensation_body(
-            capture.initializer().root().location(), location, protocol, roots,
-            (readable, &scope), levels,
+            capture.initializer().root().location(),
+            location,
+            protocol,
+            roots,
+            (readable, &scope),
+            levels,
         );
         let initializer = self.expression(
             capture.initializer().root(),
@@ -1859,24 +1927,34 @@ impl Lowering<'_> {
         levels: &BTreeMap<String, usize>,
     ) {
         use crate::check::authoring::binding_site;
-        let Some(query) = &self.scope.authoring else { return; };
+        let Some(query) = &self.scope.authoring else {
+            return;
+        };
         let declaration = protocol_location(protocol, ProtocolSite::Declaration);
         query.with_state(|state| {
             for (name, binder) in names.iter().zip(scope) {
-                if !state.charge(1, core::mem::size_of::<(super::BinderSite, super::BinderSite)>()) {
+                if !state.charge(
+                    1,
+                    core::mem::size_of::<(super::BinderSite, super::BinderSite)>(),
+                ) {
                     return;
                 }
                 let mut outer = None;
                 for root in roots {
-                    if !state.charge(1, 0) { return; }
+                    if !state.charge(1, 0) {
+                        return;
+                    }
                     if root.parameter == binder.parameter {
                         outer = Some(binding_site(&declaration, root.slot));
                         break;
                     }
                 }
-                let canonical = outer.or_else(|| levels.get(name).map(|level| binding_site(owner, *level)));
+                let canonical =
+                    outer.or_else(|| levels.get(name).map(|level| binding_site(owner, *level)));
                 if let Some(canonical) = canonical {
-                    state.binder_aliases.insert(binding_site(body, binder.slot), canonical);
+                    state
+                        .binder_aliases
+                        .insert(binding_site(body, binder.slot), canonical);
                 }
             }
         });
@@ -1884,7 +1962,7 @@ impl Lowering<'_> {
 
     fn compensation_scope(
         &mut self,
-        entries: &[(String, ValueType)],
+        entries: &[(String, &ValueType)],
         levels: &BTreeMap<String, usize>,
         parameters: &mut BTreeMap<String, (NodeRef, NodeRef)>,
         location: &Location,
@@ -1923,32 +2001,38 @@ impl Lowering<'_> {
         Ok((names, binders))
     }
 
-    fn protocol_capture_entries(&self, protocol: &ProtocolInput<'_>) -> Vec<(String, ValueType)> {
+    fn protocol_capture_entries<'p>(
+        &self,
+        protocol: &ProtocolInput<'p>,
+    ) -> Vec<(String, &'p ValueType)> {
         protocol
             .checked
             .obligations
             .captures()
             .iter()
             .filter(|capture| capture.owner() == CaptureOwner::Protocol)
-            .map(|capture| (capture.name().to_owned(), capture.declared_type().clone()))
+            .map(|capture| (capture.name().to_owned(), capture.declared_type()))
             .collect()
     }
 
-    fn protocol_input_entries(&self, protocol: &ProtocolInput<'_>) -> Vec<(String, ValueType)> {
+    fn protocol_input_entries<'p>(
+        &self,
+        protocol: &ProtocolInput<'p>,
+    ) -> Vec<(String, &'p ValueType)> {
         protocol
             .checked
             .slots
             .binders
             .first()
-            .map(|input| vec![(input.name().to_owned(), input.value_type().clone())])
+            .map(|input| vec![(input.name().to_owned(), input.value_type())])
             .unwrap_or_default()
     }
 
-    fn capture_entries(
+    fn capture_entries<'p>(
         &self,
-        protocol: &ProtocolInput<'_>,
+        protocol: &ProtocolInput<'p>,
         indices: &[usize],
-    ) -> Result<Vec<(String, ValueType)>, SemanticCheckRefusal> {
+    ) -> Result<Vec<(String, &'p ValueType)>, SemanticCheckRefusal> {
         indices
             .iter()
             .map(|&index| {
@@ -1958,27 +2042,27 @@ impl Lowering<'_> {
                     .captures()
                     .get(index)
                     .ok_or_else(|| fault(&protocol.location(), KeyFault::UncheckedProtocolFact))?;
-                Ok((capture.name().to_owned(), capture.declared_type().clone()))
+                Ok((capture.name().to_owned(), capture.declared_type()))
             })
             .collect()
     }
 
-    fn compensation_entries(
+    fn compensation_entries<'p>(
         &self,
-        protocol: &ProtocolInput<'_>,
-        checked: &CheckedCompensation,
+        protocol: &ProtocolInput<'p>,
+        checked: &'p CheckedCompensation,
         stage: CaptureStage,
         position: usize,
-    ) -> Result<Vec<(String, ValueType)>, SemanticCheckRefusal> {
+    ) -> Result<Vec<(String, &'p ValueType)>, SemanticCheckRefusal> {
         let mut entries = Vec::new();
         match stage {
             CaptureStage::Registration => {
                 entries.push((
                     checked.forward().name().to_owned(),
-                    checked.forward().value_type().clone(),
+                    checked.forward().value_type(),
                 ));
                 if let Some(input) = protocol.checked.slots.binders.first() {
-                    entries.push((input.name().to_owned(), input.value_type().clone()));
+                    entries.push((input.name().to_owned(), input.value_type()));
                 }
                 if let CheckedActivation::OnEach {
                     binder,
@@ -1986,7 +2070,7 @@ impl Lowering<'_> {
                     ..
                 } = &protocol.checked.obligations.activation()
                 {
-                    entries.push((binder.clone(), (**record_type).clone()));
+                    entries.push((binder.clone(), &**record_type));
                 }
                 entries.extend(self.protocol_capture_entries(protocol));
                 entries.extend(
@@ -1996,7 +2080,7 @@ impl Lowering<'_> {
             CaptureStage::Activation => {
                 entries.push((
                     checked.trigger().name().to_owned(),
-                    checked.trigger().value_type().clone(),
+                    checked.trigger().value_type(),
                 ));
                 entries.extend(self.protocol_capture_entries(protocol));
                 entries.extend(self.capture_entries(protocol, checked.registration_captures())?);
@@ -2042,9 +2126,9 @@ impl Lowering<'_> {
             let ordering = self.ordering(channel, carries.clone(), readable, &location)?;
             let delivery = self.text_literal(&delivery_text(channel.delivery()), &location)?;
             let declaration = vec![
-                identifier(name, &location)?,
-                identifier("channel", &location)?,
-                identifier(channel.name(), &location)?,
+                identifier(name, &location, self.exact())?,
+                identifier("channel", &location, self.exact())?,
+                identifier(channel.name(), &location, self.exact())?,
             ];
             let mut channel_members = vec![
                 MemberTerm::bound("from", from),
@@ -2075,7 +2159,12 @@ impl Lowering<'_> {
             )?;
             if let CheckedOrdering::Fifo(fifo) = channel.ordering() {
                 if self.scope.authoring.is_some() {
-                    self.authoring_owner_site(fifo.key().root().location(), &location, &key.clone().into(), OccurrenceRole::Declaration);
+                    self.authoring_owner_site(
+                        fifo.key().root().location(),
+                        &location,
+                        &key.clone().into(),
+                        OccurrenceRole::Declaration,
+                    );
                 }
             }
             channels.push(key.clone());
@@ -2187,7 +2276,7 @@ impl Lowering<'_> {
                 ),
             },
         )?;
-        self.record(queue.clone(), OccurrenceRole::Generated, location.clone());
+        self.record(queue.clone(), OccurrenceRole::Generated, location.clone())?;
         Ok(queue)
     }
 
@@ -2230,9 +2319,9 @@ impl Lowering<'_> {
         let mut binders = Binders::new(slot_names, &scope);
         let constraint = self.expression(body.body().root(), &mut binders)?;
         let declaration = vec![
-            identifier(name, &location)?,
-            identifier("finish", &location)?,
-            identifier(finish_name, &location)?,
+            identifier(name, &location, self.exact())?,
+            identifier("finish", &location, self.exact())?,
+            identifier(finish_name, &location, self.exact())?,
         ];
         self.protocol_member_ref(
             &location,
@@ -2300,8 +2389,8 @@ impl Lowering<'_> {
             }
         };
         let declaration = vec![
-            identifier(name, &location)?,
-            identifier("terminal", &location)?,
+            identifier(name, &location, self.exact())?,
+            identifier("terminal", &location, self.exact())?,
         ];
         let mode = MemberTerm::bound("mode", self.text_literal(mode, &location)?);
         self.protocol_member_ref(
@@ -2346,7 +2435,7 @@ impl Lowering<'_> {
             key.clone(),
             OccurrenceRole::Expression,
             node.location().clone(),
-        );
+        )?;
         Ok(LeafTerm::reference_node(key))
     }
 
@@ -2393,7 +2482,7 @@ impl Lowering<'_> {
                 body: BodyTerm::StepRead(StepReadTerm::read(field, target)),
             },
         )?;
-        self.record(key.clone(), OccurrenceRole::Expression, location.clone());
+        self.record(key.clone(), OccurrenceRole::Expression, location.clone())?;
         Ok(LeafTerm::reference_node(key))
     }
 
@@ -2525,10 +2614,15 @@ impl Lowering<'_> {
     /// Record `key`'s one `generated` occurrence at `location` when no
     /// declaration has located it: a catalog's class node or binder type
     /// that nothing else names.
-    fn generated_at(&mut self, key: NodeKey, location: &Location) {
+    fn generated_at(
+        &mut self,
+        key: NodeKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
         if !self.occurrences.has(key.clone()) {
-            self.record(key, OccurrenceRole::Generated, location.clone());
+            self.record(key, OccurrenceRole::Generated, location.clone())?;
         }
+        Ok(())
     }
 
     fn catalog_class_keys(
@@ -2561,7 +2655,7 @@ impl Lowering<'_> {
         let node = match class.node() {
             Some(RefinementCatalogNode::Operation(owner)) => {
                 let key = self.model_node(owner, location)?;
-                self.generated_at(key.clone(), location);
+                self.generated_at(key.clone(), location)?;
                 key
             }
             Some(RefinementCatalogNode::ProtocolNode { protocol, node }) => {
@@ -2611,7 +2705,7 @@ impl Lowering<'_> {
                 .iter()
                 .map(|value_type| {
                     let key = self.type_node(value_type, location)?;
-                    self.generated_at(key.clone(), location);
+                    self.generated_at(key.clone(), location)?;
                     Ok(key)
                 })
                 .collect::<Result<_, SemanticCheckRefusal>>()?
@@ -2762,8 +2856,8 @@ mod requirement_key_tests {
     #[ix_trace_rs::trace("FR-383-AC-17", "TC-1063")]
     #[test]
     fn a_refused_required_temporal_adds_no_refusal() {
-        let one = NodeKey::new(
-            "fixture".to_owned(),
+        let one = crate::check::test_exact::node_key_of(
+            "fixture",
             vec![filament_exact::PathSegment::Text("one".to_owned())],
             0,
         )
@@ -2783,7 +2877,7 @@ mod stack_safe_protocol_object_type_tests {
     use super::object_type;
     use crate::small_stack::on_small_stack;
     use filament_exact::{
-        CollectionKind, CollectionType, EffectiveId, OriginalDeclarationKey, ValueType,
+        CollectionKind, CollectionType, EffectiveId, ValueType,
     };
     use ix_trace_rs::trace;
 
@@ -2798,18 +2892,18 @@ mod stack_safe_protocol_object_type_tests {
     }
 
     fn object() -> EffectiveId {
-        EffectiveId::new(None, OriginalDeclarationKey::new("p", "ix://p/Object"))
+        crate::check::test_exact::effective_id(None, "p", "ix://p/Object")
     }
 
     fn wrap(value_type: ValueType, collection: bool) -> ValueType {
         if collection {
-            ValueType::collection(CollectionType::new(
+            crate::check::test_exact::collection_of(CollectionType::new(
                 CollectionKind::Sequence,
                 value_type,
                 None,
             ))
         } else {
-            ValueType::option(value_type)
+            crate::check::test_exact::option_of(value_type)
         }
     }
 

@@ -5,10 +5,12 @@
 
 use std::path::{Component, Path};
 
+use fsl_foundation::identity_text::WireLimits;
 use fsl_foundation::unique_json::{self, Deep};
-use fsl_foundation::{SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
 use fsl_replay::settle::replay_result_function_json;
-use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
+use fsl_replay::{CauseCodecError, OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
+use fsl_replay_base::limits::ValueLimitsExt;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -32,6 +34,8 @@ pub(super) fn execute(
 ) -> Result<Execution, Failure> {
     let (request_file, bytes) = inputs.one(InputKind::ReplayRequest)?;
     drop(document(bytes, schema)?);
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let documents = inputs
         .files
         .iter()
@@ -46,9 +50,20 @@ pub(super) fn execute(
     let mut request = fsl_command::replay_request::read(
         bytes,
         limits.replay.input_bytes,
+        &bounds,
+        exec.builder(),
         |path, pointer| corpus_bytes(inputs, root, path, pointer),
         documents,
-    )?;
+    )
+    .map_err(|error| match error {
+        fsl_command::replay_request::ReplayRequestReadError::Request(defect) => {
+            Failure::from(defect)
+        }
+        fsl_command::replay_request::ReplayRequestReadError::Stopped(stop) => {
+            super::kernel_stop_failure(&exec, stop)
+        }
+        fsl_command::replay_request::ReplayRequestReadError::Provider(failure) => failure,
+    })?;
     if let Some((path, error)) = inputs.unreadable_bytes.first() {
         return Err(Failure::io(path, error));
     }
@@ -56,21 +71,14 @@ pub(super) fn execute(
         let Some((name, _)) = operand.split_once('=') else {
             continue;
         };
-        let bound = match SettingName::from_name(name) {
-            Some(SettingName::Accounting(setting)) => limits
-                .accounting
+        let setting = Setting::from_name(name);
+        let bound = setting.and_then(|setting| {
+            limits
                 .bounds()
                 .into_iter()
                 .find(|(candidate, _)| *candidate == setting)
-                .map(|(_, bound)| bound),
-            Some(SettingName::Stage(setting)) => limits
-                .spine
-                .bounds()
-                .into_iter()
-                .find(|(candidate, _)| *candidate == setting)
-                .map(|(_, bound)| bound),
-            None => None,
-        };
+                .map(|(_, bound)| bound)
+        });
         if let Some(bound) = bound {
             if fsl_replay::StageLimits::default()
                 .with_named(name, bound)
@@ -80,55 +88,51 @@ pub(super) fn execute(
             }
         }
     }
-    let packages =
-        fsl_model_intake::package_input_from_documents(request.documents.iter().map(Vec::as_slice))
-            .map_err(|refusal| Failure::decode("", format!("model package intake: {refusal:?}")))?;
+    let packages = fsl_model_intake::package_input_from_documents(
+        request.documents.iter().map(Vec::as_slice),
+        &bounds,
+        exec.builder(),
+    )
+    .map_err(|error| match error {
+        fsl_model_intake::ReadFailure::Stopped(stop) => super::kernel_stop_failure(&exec, stop),
+        error => Failure::decode("", format!("model package intake: {error:?}")),
+    })?;
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting_limits.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &limits.spine.package.emit(),
-            )
-            .0,
+            projected_nodes: super::OUTPUT_PROJECTED_NODES,
         },
     );
-    let result = fsl_replay::replay(
-        fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(request, limits.replay),
-            &packages,
-            limits.replay,
-            &mut output_owner,
-        )
-        .with_cancel(cancel),
+    let replay_request = fsl_replay::decode_replay_request(request, limits.replay);
+    let output_value_limits = replay_request
+        .as_ref()
+        .map(|request| request.value_limits())
+        .unwrap_or(limits.value);
+    let output_bounds = fsl_replay_spine::route::route_bounds(output_value_limits, cancel);
+    let result = replay_bounded(
+        replay_request,
+        &packages,
+        limits.replay,
+        &output_bounds,
+        &mut output_owner,
     );
+    let output_exec =
+        fsl_replay_spine::route::route_ctx(&output_bounds, filament_eval::StorageLimits::default());
+    let wire_limits = WireLimits::new(&output_bounds, output_exec.builder());
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {
-            let row = match replay_result_function_json(result, Some(&mut output_owner)) {
-                Ok(row) => row,
-                Err(error) => {
-                    return from_document(
-                        fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
-                        None,
-                    );
-                }
-            };
-            let row =
-                unique_json::read(row.as_bytes()).map_err(|error| Failure::decode("", error))?;
+            let wire_row =
+                match replay_result_function_json(result, Some(&mut output_owner), &wire_limits) {
+                    Ok(row) => row,
+                    Err(error) => return Err(codec_failure(error, &output_exec)),
+                };
+            let row = unique_json::read(wire_row.as_bytes())
+                .map_err(|error| Failure::decode("", error))?;
             outcome_document = Some(fsl_replay::OutcomeDocument::from_replay_with_row(
                 result,
                 row.into_inner(),
             ));
-            let row = match replay_result_function_json(result, Some(&mut output_owner)) {
-                Ok(row) => row,
-                Err(error) => {
-                    return from_document(
-                        fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
-                        None,
-                    );
-                }
-            };
-            Some(replay_value(&row)?)
+            Some(replay_value(&wire_row)?)
         }
         Err(refusal @ (ReplayRefusal::Package(_) | ReplayRefusal::PackageWithIdentity { .. })) => {
             // Corpus diagnostics locate the embedded package in its request;
@@ -151,13 +155,25 @@ pub(super) fn execute(
                     .map_err(|error| Failure::decode("", error.to_string()))?,
             ))
         }
+        Err(ReplayRefusal::Stopped(record)) => {
+            return Err(
+                match Failure::stopped(
+                    record.as_ref().clone(),
+                    &output_bounds,
+                    output_exec.builder(),
+                ) {
+                    Ok(failure) => failure,
+                    Err(stop) => Failure::unclassified_kernel_stop(stop),
+                },
+            );
+        }
         Err(_) => None,
     };
     let document =
         outcome_document.unwrap_or_else(|| fsl_replay::OutcomeDocument::from_replay(&result));
     let mut execution = from_document(document, actual)?;
     if result.as_ref().is_ok_and(|result| {
-        result.limit().is_some()
+        result.stop().is_some()
             || result.pre_call_limit().is_some_and(|stop| {
                 matches!(
                     stop.cause,
@@ -169,6 +185,37 @@ pub(super) fn execute(
         execution.partition = super::Partition::Incomplete;
     }
     Ok(execution)
+}
+
+fn codec_failure(error: CauseCodecError, exec: &fsl_eval::context::EvalContext<'_>) -> Failure {
+    match error {
+        CauseCodecError::Stopped(stop)
+        | CauseCodecError::ProofBasisIdentityCopy(stop)
+        | CauseCodecError::ValueWire(fsl_foundation::value_wire::ValueWireError::Stopped(stop)) => {
+            super::kernel_stop_failure(exec, stop)
+        }
+        error => Failure::decode("", error.to_string()),
+    }
+}
+
+fn replay_bounded(
+    request: Result<fsl_replay::ReplayRequest, fsl_replay::ReplayRequestRefusal>,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    limits: fsl_replay::ReplayLimits,
+    bounds: &filament_exact::Bounds,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<fsl_replay::ReplayResult, ReplayRefusal> {
+    let mut exec =
+        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default());
+    let storage = exec.builder().clone();
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
+        request,
+        packages,
+        limits,
+        &mut exec,
+        output_owner,
+        &storage,
+    ))
 }
 
 /// A corpus byte provision row's file: a listed, readable bytes input whose

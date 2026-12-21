@@ -136,15 +136,15 @@ impl SourceCheckedGraph {
             .find(|(refinement, _)| refinement.identity() == Some(identity))
     }
 
-    /// The facts beside `protocol`. The whole record is compared, so a record
-    /// of another graph that shares only the name takes no facts from this
-    /// one.
+    /// The facts beside `protocol`, a record of this graph: the record is
+    /// matched by identity, so a record of another graph, even one with the
+    /// same content, takes no facts from this one.
     pub fn protocol_facts_of(&self, protocol: &CheckedProtocol) -> Option<&ProtocolFacts> {
         let index = self
             .checked()
             .protocols()
             .iter()
-            .position(|candidate| std::ptr::eq(candidate, protocol) || candidate == protocol)?;
+            .position(|candidate| std::ptr::eq(candidate, protocol))?;
         self.protocol_facts().get(index)
     }
 }

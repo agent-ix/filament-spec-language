@@ -69,22 +69,31 @@ pub(crate) fn order_steps_for_protocol_with_roles_selecting(
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
-    let system = ProtocolSystem::new(model, &subject, Sc).expect("the protocol system builds");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut exec,
+    )
+    .expect("the subject admits");
+    let system = ProtocolSystem::new(model, &subject, Sc, &mut exec)
+        .expect("the protocol system builds");
     let mut state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .remove(0);
     let mut steps = Vec::new();
     for kind in kinds {
         let (transition, post) = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
             .find(|(transition, _)| transition.kind() == *kind && select(transition))
             .expect("the step is enabled");
-        let key = system.canonical_state_key(&post).expect("the key encodes");
+        let key = system
+            .canonical_state_key(&post, &exec)
+            .expect("the key encodes");
         let mut step = json!({
             "transition": fsl_replay::shared_wire::protocol_transition_wire(&transition)
                 .expect("the identity is spelled"),
@@ -781,7 +790,7 @@ fn kernel_replay_items_without(
         .expect("the protocol's clause node");
     let claim = OccurrenceKey::new(
         anchor,
-        filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+        fsl_replay_base::test_support::fixture_origin("declaration", 0),
     );
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "test".to_owned(),

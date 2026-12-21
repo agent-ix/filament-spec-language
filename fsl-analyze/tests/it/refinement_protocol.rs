@@ -24,14 +24,15 @@ use fsl_replay::{
     RefinementPosition, RefinementTraceSettlement, SafetyOutcome, SettlementBasis,
     SimulationCertificateRequest, SimulationRefusal, StepVerdict, Taken, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
-use crate::refinement_fixture::{cas_refines_counter, World, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, World};
 use crate::refinement_fixture::{failing_compensation, key, Variant, CAS, SPEC};
 use crate::ring_world::{
     key as ring_key, RingWorld, Variant as RingVariant, QUEUE as RING_QUEUE, RING as RING_MODEL,
-    UNLIMITED as RING_UNLIMITED,
 };
+use crate::route::TestRoot;
 
 fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -122,10 +123,8 @@ fn native_replay_request<'p, 'r>(
     refinement: &str,
     abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
     binding: fsl_replay::ProtocolBindingData,
-    cancel: &'r Cancel,
 ) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
     fsl_replay::RefinementReplayRequest {
-        cancel,
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: Some(binding),
@@ -142,14 +141,12 @@ fn native_replay_request<'p, 'r>(
 
 fn replay_request<'p, 'r>(
     world: &'p World,
-    cancel: &'r Cancel,
 ) -> fsl_replay::RefinementReplayRequest<'p, 'r> {
     native_replay_request(
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         fsl_replay::RefinementRead::name(&world.refinement()),
         vec![world.abstract_initial()],
         protocol_binding(world),
-        cancel,
     )
 }
 
@@ -196,7 +193,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -206,7 +203,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -216,8 +213,9 @@ fn a_twice_protocol_refinement_holds_uncertified() {
     );
     let settled = settle_refinement_safety(
         outcome.safety,
-        &replay_request(&world, &Cancel::new()),
+        &replay_request(&world),
         &mut output_admission(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -251,7 +249,7 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
         if let Some(bound) = bound {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
         }
-        let retained = engines.item_budget(UNLIMITED, &Cancel::new());
+        let retained = engines.item_budget(&Cancel::new());
         let outcome = check_refinement(
             RefinementCheckRequest {
                 concrete_protocol_binding: None,
@@ -259,7 +257,7 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
                 spill_memory_ceiling_bytes: None,
                 refinement: &world.refinement(),
                 concrete: ModelSubject {
-                    simulation: world.concrete_request(UNLIMITED),
+                    simulation: world.concrete_request(),
                     proof_bounds: Vec::new(),
                 },
                 abstract_package: world.package(),
@@ -269,7 +267,7 @@ fn a_one_byte_retention_allowance_stops_a_protocol_refinement_at_its_first_closu
                 limits: ModelCheckLimits::default(),
                 retained: Some(&retained),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the abstract protocol subject is admitted")
         .safety;
@@ -329,7 +327,7 @@ fn a_protocol_refinement_checks_hidden_fairness_state_liveness() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -339,7 +337,7 @@ fn a_protocol_refinement_checks_hidden_fairness_state_liveness() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -384,7 +382,7 @@ fn cas_twice_without_peek_holds_weak_abstract_inc_fairness() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -394,7 +392,7 @@ fn cas_twice_without_peek_holds_weak_abstract_inc_fairness() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -440,11 +438,12 @@ fn a_required_temporal_clause_without_fairness_adds_no_authored_constraint() {
     );
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(&world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the admitted protocol requirement opens");
     let protocol = systems
@@ -484,7 +483,7 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -494,7 +493,7 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Undecided {
@@ -578,8 +577,9 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     }
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &filament_exact::Cancel::new()),
-            witness
+            &replay_request(&world),
+            witness,
+            &mut TestRoot::new().exec(),
         )
         .expect("typed lasso replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
@@ -588,8 +588,9 @@ fn a_stronger_concrete_assumption_never_settles_proved() {
     stale.path.loop_entry = Some(usize::MAX);
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &filament_exact::Cancel::new()),
-            &stale
+            &replay_request(&world),
+            &stale,
+            &mut TestRoot::new().exec(),
         )
         .expect("a stale assumption lasso settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
@@ -630,7 +631,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -640,7 +641,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Undecided {
@@ -652,11 +653,12 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
     };
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(&world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the assumption lasso replays over its admitted systems");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
@@ -674,10 +676,10 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         Some(4_294_967_296)
     );
     assert_eq!(fsl_replay::value_check::DEFAULT_MAX_CASES, 1_048_576);
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let initial = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let verdict = check_protocol_initial(
@@ -687,6 +689,7 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         protocol,
         0,
         initial.state(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the initial state settles")
     .verdict;
@@ -695,22 +698,30 @@ fn a_direct_protocol_check_stops_at_the_retained_allowance() {
         "{verdict:?}"
     );
     // The replay stores the root it queues, so one byte stops it there.
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
-    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
+    let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
+    let mut bounded_replay_exec = bounded_replay_root.exec();
+    let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     assert!(matches!(
-        replay_protocol_assumption_witness(&bounded_replay, witness).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == reached
     ));
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
+    fsl_replay::refinement::protocol_bound_replay_retained(
+        protocol,
+        4_294_967_296,
+        &Cancel::new(),
+    );
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
-    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
+    let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
+    let mut bounded_replay_exec = bounded_replay_root.exec();
+    let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     assert!(!matches!(
-        replay_protocol_assumption_witness(&bounded_replay, witness).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(_)
     ));
 }
@@ -747,7 +758,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -757,7 +768,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Undecided {
@@ -769,22 +780,23 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
     };
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(&world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the assumption lasso replays over its admitted systems");
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
     let root = fsl_replay::refinement::protocol_initial(protocol)
-        .next()
+        .next_with(&mut TestRoot::new().exec())
         .expect("a root")
         .expect("the root opens");
     let (root_key, _) =
-        fsl_replay::refinement::protocol_state_key(protocol, &root).expect("the root has a key");
+        fsl_replay::refinement::protocol_state_key(protocol, &root, &TestRoot::new().exec()).expect("the root has a key");
     let expansion =
-        fsl_replay::refinement::protocol_successors(protocol, &root).expect("the root expands");
+        fsl_replay::refinement::protocol_successors(protocol, &root, &mut TestRoot::new().exec()).expect("the root expands");
     let (_, after) = expansion
         .successors
         .into_iter()
@@ -793,7 +805,7 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
                 .is_some_and(|class| class.as_str() == "Twice::a1")
         })
         .expect("the root has the internal step a1");
-    let (target, _) = fsl_replay::refinement::protocol_state_key(protocol, &after)
+    let (target, _) = fsl_replay::refinement::protocol_state_key(protocol, &after, &TestRoot::new().exec())
         .expect("the successor has a key");
     let mut witness = witness.clone();
     witness.path.protocol_initial = target;
@@ -807,26 +819,30 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         value: bound,
     };
     // The root alone is more than one byte.
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 1, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
-    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
+    let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
+    let mut bounded_replay_exec = bounded_replay_root.exec();
+    let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     let expected = reached(1);
     assert!(matches!(
-        replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, &witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == expected
     ));
     // The root fits exactly; the closure's successor does not.
     let allowance = node_bytes(&root_key);
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, allowance);
+    fsl_replay::refinement::protocol_bound_replay_retained(protocol, allowance, &Cancel::new());
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
-    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
+    let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
+    let mut bounded_replay_exec = bounded_replay_root.exec();
+    let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     let expected = reached(allowance);
     assert!(matches!(
-        replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, &witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(actual) if actual == expected
     ));
     assert_eq!(
@@ -835,13 +851,19 @@ fn a_witness_replay_over_a_non_empty_initial_closure_stops_at_the_retained_allow
         Some(allowance)
     );
     // Under the default allowance the closure is stored whole.
-    fsl_replay::refinement::protocol_bound_replay_retained(protocol, 4_294_967_296);
+    fsl_replay::refinement::protocol_bound_replay_retained(
+        protocol,
+        4_294_967_296,
+        &Cancel::new(),
+    );
     let retained = fsl_replay::refinement::protocol_replay_retained(protocol);
     let bounded_replay_cancel = Cancel::new();
-    let mut bounded_replay = replay_request(&world, &bounded_replay_cancel);
+    let bounded_replay_root = TestRoot::with_cancel(&bounded_replay_cancel);
+    let mut bounded_replay_exec = bounded_replay_root.exec();
+    let mut bounded_replay = replay_request(&world);
     bounded_replay.retained = Some(&retained);
     assert!(!matches!(
-        replay_protocol_assumption_witness(&bounded_replay, &witness).expect("the replay settles"),
+        replay_protocol_assumption_witness(&bounded_replay, &witness, &mut bounded_replay_exec).expect("the replay settles"),
         ProtocolAssumptionReplaySettlement::Stopped(_)
     ));
 }
@@ -877,7 +899,7 @@ fn protocol_scheduler_fairness_can_imply_a_concrete_assumption() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -887,7 +909,7 @@ fn protocol_scheduler_fairness_can_imply_a_concrete_assumption() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -968,7 +990,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
     let initial = fsl_semantics::model::observation::document_reference(&bytes)
         .expect("the modified snapshot names itself");
     snapshots.insert(initial.clone(), bytes);
-    let mut concrete = world.concrete_request(UNLIMITED);
+    let mut concrete = world.concrete_request();
     concrete.snapshots = &snapshots;
     concrete.initial = vec![initial];
     let outcome = check_refinement(
@@ -988,7 +1010,7 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Undecided {
@@ -1077,15 +1099,16 @@ fn one_protocol_class_does_not_imply_a_second_concrete_operation_assumption() {
             .is_some_and(|transition| transition.operation() == commit)
     }));
     let native_replay_cancel = Cancel::new();
+    let native_replay_root = TestRoot::with_cancel(&native_replay_cancel);
+    let mut native_replay_exec = native_replay_root.exec();
     let native_replay = native_replay_request(
         concrete,
         fsl_replay::RefinementRead::name(&world.refinement()),
         vec![world.abstract_initial()],
         protocol_binding(&world),
-        &native_replay_cancel,
     );
     assert!(matches!(
-        replay_protocol_assumption_witness(&native_replay, witness)
+        replay_protocol_assumption_witness(&native_replay, witness, &mut native_replay_exec)
             .expect("typed lasso replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
     ));
@@ -1115,7 +1138,7 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1125,7 +1148,7 @@ fn a_protocol_product_limit_stops_assumption_decision_incomplete() {
             limits,
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -1195,7 +1218,7 @@ fn required_strong_each_fairness_implies_concrete_weak_whole() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1205,7 +1228,7 @@ fn required_strong_each_fairness_implies_concrete_weak_whole() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -1238,7 +1261,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1248,7 +1271,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Undecided {
@@ -1328,20 +1351,24 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     }));
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &filament_exact::Cancel::new()),
-            witness
+            &replay_request(&world),
+            witness,
+            &mut TestRoot::new().exec(),
         )
         .expect("the paired witness replays"),
         ProtocolAssumptionReplaySettlement::Reproduced
     ));
 
     let replay_cancel = Cancel::new();
-    let mut replay = replay_request(&world, &replay_cancel);
+    let replay_root = TestRoot::with_cancel(&replay_cancel);
+    let mut replay_exec = replay_root.exec();
+    let mut replay = replay_request(&world);
     let mut stale_safety = copied_assumption_safety(&outcome.safety);
     let settled = settle_refinement_safety_with_assumption_replay(
         outcome.safety,
         &replay,
         &mut output_admission(),
+        &mut replay_exec,
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(settled.label(), fsl_replay::ResultLabel::Inconclusive);
@@ -1365,6 +1392,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         stale_safety,
         &replay,
         &mut output_admission(),
+        &mut replay_exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1381,7 +1409,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1391,7 +1419,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
             limits: limited,
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the limited subject is admitted");
     assert!(matches!(
@@ -1407,6 +1435,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         limited_outcome.safety,
         &replay,
         &mut output_admission(),
+        &mut replay_exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1450,7 +1479,7 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
                 spill_memory_ceiling_bytes: None,
                 refinement: &world.refinement(),
                 concrete: ModelSubject {
-                    simulation: world.concrete_request(UNLIMITED),
+                    simulation: world.concrete_request(),
                     proof_bounds: Vec::new(),
                 },
                 abstract_package: world.package(),
@@ -1460,7 +1489,7 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
                 limits: ModelCheckLimits::default(),
                 retained: None,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the abstract protocol subject is admitted");
         assert!(matches!(
@@ -1469,11 +1498,12 @@ fn a_satisfied_ensure_does_not_change_the_assumption_relation() {
         ));
         let systems = open_protocol_systems(
             &world.refinement(),
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             world.package(),
             vec![world.abstract_initial()],
             protocol_binding(&world).over,
             &[],
+            &mut TestRoot::new().exec(),
         )
         .expect("the required clause source opens");
         let authored_sources = systems
@@ -1616,7 +1646,6 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             expansion: fsl_eval::simulation::model::ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -1626,12 +1655,13 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         key: "c".to_owned(),
     };
     let native_replay_cancel = Cancel::new();
+    let native_replay_root = TestRoot::with_cancel(&native_replay_cancel);
+    let mut native_replay_exec = native_replay_root.exec();
     let native_replay = native_replay_request(
         concrete_request.clone(),
         fsl_replay::RefinementRead::name(&refinement),
         abstract_initial.clone(),
         selected_binding(&checked, &refinement, abstract_over.clone()),
-        &native_replay_cancel,
     );
     let preopened = open_protocol_systems(
         &refinement,
@@ -1640,6 +1670,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         abstract_initial.clone(),
         abstract_over.clone(),
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract TSO protocol system opens");
     let concrete = ModelSubject {
@@ -1677,7 +1708,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
                 fsl_eval::simulation::protocol::ProtocolTarget::MemoryStep { step: "flush", .. }
             )
     }));
-    let outcome = check_refinement(request, &Cancel::new())
+    let outcome = check_refinement(request, &mut TestRoot::new().exec())
         .expect("the abstract TSO protocol subject is admitted");
     let SafetyOutcome::Undecided {
         cause: fsl_replay::SafetyUndecided::ProtocolAssumptionNotEstablished(witness),
@@ -1711,7 +1742,10 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             .iter()
             .skip(loop_entry)
             .filter_map(|step| step.protocol.as_ref())
-            .filter_map(|bytes| serde_json::from_slice::<serde_json::Value>(bytes).ok())
+            .map(|bytes| {
+                serde_json::from_slice::<serde_json::Value>(bytes)
+                    .expect("each retained protocol transition is valid JSON")
+            })
             .any(|step| {
                 step["step"] == "memory"
                     && step["memory_step"]["step"] == "flush"
@@ -1735,7 +1769,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             && matches!(identity.target, fsl_replay::AssumptionTarget::Model(ref fairness)
                 if fairness.operation().name() == "inc")
     }));
-    let replay = replay_protocol_assumption_witness(&native_replay, witness)
+    let replay = replay_protocol_assumption_witness(&native_replay, witness, &mut native_replay_exec)
         .expect("the TSO fairness witness replays");
     assert!(matches!(
         replay,
@@ -1761,7 +1795,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
         .expect("the writer flush identity selects a thread");
     writer_flush.selected = None;
     assert!(matches!(
-        replay_protocol_assumption_witness(&native_replay, &forged)
+        replay_protocol_assumption_witness(&native_replay, &forged, &mut native_replay_exec)
             .expect("the forged witness replays"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
@@ -1775,7 +1809,7 @@ fn tso_flush_fairness_replays_against_an_unmet_inc_assumption() {
             identity.selected = None;
         });
     assert!(matches!(
-        replay_protocol_assumption_witness(&native_replay, &forged)
+        replay_protocol_assumption_witness(&native_replay, &forged, &mut native_replay_exec)
             .expect("the forged witness replays"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
@@ -1815,7 +1849,7 @@ fn unknown_fairness_outcome(unknown_at_one: &str) -> (World, fsl_replay::SafetyO
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1825,7 +1859,7 @@ fn unknown_fairness_outcome(unknown_at_one: &str) -> (World, fsl_replay::SafetyO
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     (world, outcome.safety)
@@ -1859,8 +1893,9 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     assert!(witness.undecided_locus.is_some());
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &filament_exact::Cancel::new()),
-            witness
+            &replay_request(&world),
+            witness,
+            &mut TestRoot::new().exec(),
         )
         .expect("typed assumption witness replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
@@ -1869,8 +1904,9 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     stale.path.protocol_initial = vec![0];
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &filament_exact::Cancel::new()),
-            &stale
+            &replay_request(&world),
+            &stale,
+            &mut TestRoot::new().exec(),
         )
         .expect("a stale assumption witness settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
@@ -1879,17 +1915,20 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     stale_locus.undecided_locus = Some("forged-contract-undetermined-locus".to_owned());
     assert!(matches!(
         replay_protocol_assumption_witness(
-            &replay_request(&world, &filament_exact::Cancel::new()),
-            &stale_locus
+            &replay_request(&world),
+            &stale_locus,
+            &mut TestRoot::new().exec(),
         )
         .expect("a stale undecided locus settles by parity"),
         ProtocolAssumptionReplaySettlement::Inconclusive(_)
     ));
     let replay_cancel = Cancel::new();
-    let mut replay = replay_request(&world, &replay_cancel);
+    let replay_root = TestRoot::with_cancel(&replay_cancel);
+    let mut replay_exec = replay_root.exec();
+    let mut replay = replay_request(&world);
     let mut stale_safety = copied_assumption_safety(&safety);
     let settled =
-        settle_refinement_safety_with_assumption_replay(safety, &replay, &mut output_admission())
+        settle_refinement_safety_with_assumption_replay(safety, &replay, &mut output_admission(), &mut replay_exec)
             .expect("the fixture native construction succeeds");
     assert_eq!(settled.label(), fsl_replay::ResultLabel::Inconclusive);
     assert_eq!(settled.basis(), SettlementBasis::Unsettled);
@@ -1912,6 +1951,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         stale_safety,
         &replay,
         &mut output_admission(),
+        &mut replay_exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1928,7 +1968,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -1938,7 +1978,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
             limits: limited,
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the limited subject is admitted");
     replay.limits = limited;
@@ -1946,6 +1986,7 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
         limited_outcome.safety,
         &replay,
         &mut output_admission(),
+        &mut replay_exec,
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -2023,7 +2064,7 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2033,7 +2074,7 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Undecided {
@@ -2063,10 +2104,12 @@ fn an_undetermined_protocol_assumption_has_a_typed_finite_witness() {
             )
     }));
     let native_replay_cancel = Cancel::new();
-    let mut native_replay = replay_request(&world, &native_replay_cancel);
+    let native_replay_root = TestRoot::with_cancel(&native_replay_cancel);
+    let mut native_replay_exec = native_replay_root.exec();
+    let mut native_replay = replay_request(&world);
     native_replay.subject.abstract_initial = vec![initial].into();
     assert!(matches!(
-        replay_protocol_assumption_witness(&native_replay, witness)
+        replay_protocol_assumption_witness(&native_replay, witness, &mut native_replay_exec)
             .expect("typed protocol-side assumption witness replay runs"),
         ProtocolAssumptionReplaySettlement::Reproduced
     ));
@@ -2117,7 +2160,7 @@ fn refuted_and_replayed_with(
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2127,7 +2170,7 @@ fn refuted_and_replayed_with(
             limits: ModelCheckLimits::default(),
             retained,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
@@ -2145,11 +2188,13 @@ fn refuted_and_replayed_with(
             .expect("analysis.retained_bytes is a Budget row")
     });
     let native_replay_cancel = Cancel::new();
-    let mut native_replay = replay_request(&world, &native_replay_cancel);
+    let native_replay_root = TestRoot::with_cancel(&native_replay_cancel);
+    let mut native_replay_exec = native_replay_root.exec();
+    let mut native_replay = replay_request(&world);
     native_replay.limits = *limits;
     native_replay.retained = retained;
     let (settled, transitions) =
-        fsl_replay::replay_refinement_trace_accounted(&native_replay, &counterexample)
+        fsl_replay::replay_refinement_trace_accounted(&native_replay, &counterexample, &mut native_replay_exec)
             .expect("counterexample replay runs");
     let (_, expanded) = transitions.expect("the checker opened a protocol subject");
     (settled, expanded, checked)
@@ -2189,12 +2234,7 @@ fn an_item_retained_allowance_bounds_the_check_and_the_counterexample_replay() {
         if let Some(bound) = bound {
             assert!(engines.set(Setting::AnalysisRetainedBytes, bound));
         }
-        engines.item_budget(
-            AnalyzeLimits::published(DeadlineSupply::Unbounded)
-                .subject
-                .meter,
-            &Cancel::new(),
-        )
+        engines.item_budget(&Cancel::new())
     };
     let run = |budget: &fsl_foundation::budget::Budget| {
         refuted_and_replayed_with(
@@ -2304,9 +2344,8 @@ fn lost_update_protocol_counterexample_replays() {
     "FR-621-AC-37",
     "FR-148-AC-3"
 )]
-fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
+fn protocol_closure_preserves_the_failure_with_fingerprints_and_spill() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
     use fsl_replay_base::model_check::spill::{inject_failure_once, Resident};
     let world = World::with_internals(
         Variant {
@@ -2321,19 +2360,16 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
         seed: FingerprintSeed::from_hex(&"27".repeat(32)).unwrap(),
     };
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
     let run = |fingerprint, spill_memory_ceiling_bytes| {
-        let mut accounting = ItemAccounting::new(
-            fsl_foundation::RequestIndex::new(0),
-            AccountingSettlement::Result,
-        );
-        let result = fsl_engine_explicit::model_check::check_refinement_with_accounting(
+        check_refinement(
             RefinementCheckRequest {
                 concrete_protocol_binding: None,
                 fingerprint,
                 spill_memory_ceiling_bytes,
                 refinement: &world.refinement(),
                 concrete: ModelSubject {
-                    simulation: world.concrete_request(UNLIMITED),
+                    simulation: world.concrete_request(),
                     proof_bounds: Vec::new(),
                 },
                 abstract_package: world.package(),
@@ -2343,33 +2379,20 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
                 limits: ModelCheckLimits::default(),
                 retained: None,
             },
-            &cancel,
-            &mut accounting,
-        );
-        let core = accounting.unwrap();
-        assert_eq!(
-            core.spill_memory_ceiling_bytes(),
-            spill_memory_ceiling_bytes
-        );
-        (
-            result.map(|outcome| outcome.safety),
-            core.fingerprint().map(|fp| fp.key_inputs()),
+            &mut root.exec(),
         )
+        .map(|outcome| outcome.safety)
     };
     let minimum = Resident::minimum() + Resident::nested_index_bytes();
-    let (denied, inputs) = run(Some(selected), Some(minimum - 1));
+    let denied = run(Some(selected), Some(minimum - 1));
     assert!(matches!(denied.unwrap(), SafetyOutcome::Stopped {
         cause: fsl_replay::IncompleteCause::ResourceExhausted,
         limit: Some(fsl_replay::ReachedLimit {limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes, value}), ..
     } if value == minimum - 1));
-    assert_eq!(inputs, Some(0));
-    let (
-        Ok(SafetyOutcome::Violated {
+    let Ok(SafetyOutcome::Violated {
             counterexample,
             stats,
-        }),
-        None,
-    ) = run(None, None)
+    }) = run(None, None)
     else {
         panic!("lost update must refute without search options")
     };
@@ -2378,9 +2401,8 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
         Some(fsl_replay::RefinementFailure::NoAbstractMatch { position: 4 })
     );
     for fp in [None, Some(selected)] {
-        let mut expected = None;
         for spill in [None, Some(minimum), Some(minimum + 1), Some(1024)] {
-            let (result, inputs) = run(fp, spill);
+            let result = run(fp, spill);
             let SafetyOutcome::Violated {
                 counterexample: actual,
                 stats: reached,
@@ -2390,24 +2412,17 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
             };
             assert_eq!(actual, counterexample);
             assert_eq!(reached, stats);
-            assert_eq!(inputs.is_some(), fp.is_some());
-            if let Some(inputs) = inputs {
-                assert!(inputs > stats.product_edges);
-                assert_eq!(*expected.get_or_insert(inputs), inputs);
-            }
             assert!(matches!(
-                replay_refinement_trace(&replay_request(&world, &cancel), &actual).unwrap(),
+                replay_refinement_trace(&replay_request(&world), &actual, &mut root.exec()).unwrap(),
                 RefinementTraceSettlement::Reproduced { .. }
             ));
         }
     }
-    // The exact initial-root index takes the first seen-set write before
-    // the abstract closure or product can contribute fingerprint inputs.
+    // The exact initial-root index takes the first seen-set write.
     inject_failure_once("seen-set", "write");
-    let (result, inputs) = run(Some(selected), Some(minimum));
+    let result = run(Some(selected), Some(minimum));
     assert!(matches!(result, Err(ModelCheckRefusal::SpillStorage(error))
             if error.store == "seen-set" && error.operation == "write"));
-    assert_eq!(inputs, Some(0));
 }
 
 #[test]
@@ -2428,7 +2443,7 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2438,7 +2453,7 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("actual native protocol refinement");
     let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
@@ -2449,18 +2464,20 @@ fn changed_protocol_refinement_failure_kind_and_position_are_actual_replay_parit
         Some(fsl_replay::RefinementFailure::NoAbstractMatch { position: 4 })
     );
     let cancel = Cancel::new();
-    let request = replay_request(&world, &cancel);
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let request = replay_request(&world);
     assert!(matches!(
-        replay_refinement_trace(&request, &counterexample).unwrap(),
+        replay_refinement_trace(&request, &counterexample, &mut exec).unwrap(),
         RefinementTraceSettlement::Reproduced { .. }
     ));
     for failure in [
         fsl_replay::RefinementFailure::NoAbstractMatch { position: 3 },
         fsl_replay::RefinementFailure::StutterChanged { position: 4 },
     ] {
-        let mut changed = counterexample.clone();
+        let mut changed = counterexample.fixture_copy();
         changed.refinement = Some(failure);
-        let settled = replay_refinement_trace(&request, &changed)
+        let settled = replay_refinement_trace(&request, &changed, &mut exec)
             .expect("actual replay reaches the disagreement");
         assert!(
             matches!(settled, RefinementTraceSettlement::Inconclusive(_)),
@@ -2521,7 +2538,7 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2531,7 +2548,7 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(outcome.liveness.is_none());
@@ -2570,8 +2587,9 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
     ));
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &filament_exact::Cancel::new()),
+            &replay_request(&world),
             &counterexample,
+            &mut TestRoot::new().exec(),
         )
         .expect("protocol divergence replay runs"),
         RefinementTraceSettlement::Reproduced { failure, .. } if Some(&failure) == counterexample.refinement.as_ref()
@@ -2584,13 +2602,17 @@ fn a_stuttering_peek_loop_is_protocol_observable_divergence() {
         .expect("inc")
         .clone();
     for (class, constraint) in [("Twice::a2", None), ("Twice::a1", Some(inc))] {
-        let mut edited = counterexample.clone();
+        let mut edited = counterexample.fixture_copy();
         edited.refinement = Some(fsl_replay::RefinementFailure::Divergence {
             constraint,
             protocol_class: Some(class.to_owned()),
         });
-        let settlement = replay_refinement_trace(&replay_request(&world, &Cancel::new()), &edited)
-            .expect("edited divergence replays");
+        let settlement = replay_refinement_trace(
+            &replay_request(&world),
+            &edited,
+            &mut TestRoot::new().exec(),
+        )
+        .expect("edited divergence replays");
         assert!(
             matches!(&settlement, RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure { expected, recomputed })
             if Some(&expected.failure) == edited.refinement.as_ref() && Some(&recomputed.failure) == counterexample.refinement.as_ref()
@@ -2626,7 +2648,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2636,7 +2658,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
@@ -2659,8 +2681,9 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     );
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &filament_exact::Cancel::new()),
+            &replay_request(&world),
             &counterexample,
+            &mut TestRoot::new().exec(),
         )
         .expect("counterexample replay runs"),
         RefinementTraceSettlement::Reproduced {
@@ -2670,7 +2693,7 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     ));
     // Either Boolean is a qualifying refusal. Replaying the other one
     // must preserve the recorded label even when it sorts second.
-    let mut alternate = counterexample.as_ref().clone();
+    let mut alternate = counterexample.as_ref().fixture_copy();
     let Some(fsl_replay::RefinementFailure::RefusalNotPermitted { label, .. }) =
         alternate.refinement.as_mut()
     else {
@@ -2681,13 +2704,14 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     field["value"] = serde_json::json!(!flag);
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &filament_exact::Cancel::new()),
+            &replay_request(&world),
             &alternate,
+            &mut TestRoot::new().exec(),
         ).expect("the second qualifying label replays"),
         RefinementTraceSettlement::Reproduced { failure, .. }
             if Some(&failure) == alternate.refinement.as_ref()
     ));
-    let mut wrong_label = counterexample.as_ref().clone();
+    let mut wrong_label = counterexample.as_ref().fixture_copy();
     if let Some(fsl_replay::RefinementFailure::RefusalNotPermitted { label, .. }) =
         wrong_label.refinement.as_mut()
     {
@@ -2695,14 +2719,15 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     }
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &filament_exact::Cancel::new()),
+            &replay_request(&world),
             &wrong_label,
+            &mut TestRoot::new().exec(),
         )
         .expect("wrong refusal label replay runs"),
         RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure { expected, recomputed })
             if Some(&expected.failure) == wrong_label.refinement.as_ref() && Some(&recomputed.failure) == counterexample.refinement.as_ref()
     ));
-    let mut wrong_position = counterexample.as_ref().clone();
+    let mut wrong_position = counterexample.as_ref().fixture_copy();
     if let Some(fsl_replay::RefinementFailure::RefusalNotPermitted { position, .. }) =
         wrong_position.refinement.as_mut()
     {
@@ -2710,8 +2735,9 @@ fn a_terminal_refusal_of_a_protocol_event_replays() {
     }
     assert!(matches!(
         replay_refinement_trace(
-            &replay_request(&world, &filament_exact::Cancel::new()),
+            &replay_request(&world),
             &wrong_position,
+            &mut TestRoot::new().exec(),
         )
         .expect("wrong refusal position replay runs"),
         RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure { expected, recomputed })
@@ -2754,7 +2780,7 @@ fn a_refusal_is_permitted_when_one_stable_protocol_candidate_refuses() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2764,7 +2790,7 @@ fn a_refusal_is_permitted_when_one_stable_protocol_candidate_refuses() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -2808,7 +2834,7 @@ fn an_incoming_step_rule_failure_precedes_refusal_at_the_same_state() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2818,7 +2844,7 @@ fn an_incoming_step_rule_failure_precedes_refusal_at_the_same_state() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the protocol product admits");
     let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
@@ -2874,7 +2900,7 @@ fn an_intended_protocol_terminal_mismatch_replays() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2884,7 +2910,7 @@ fn an_intended_protocol_terminal_mismatch_replays() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
@@ -2906,36 +2932,38 @@ fn an_intended_protocol_terminal_mismatch_replays() {
         counterexample.prefix
     );
     let native_replay_cancel = Cancel::new();
-    let mut native_replay = replay_request(&world, &native_replay_cancel);
+    let native_replay_root = TestRoot::with_cancel(&native_replay_cancel);
+    let mut native_replay_exec = native_replay_root.exec();
+    let mut native_replay = replay_request(&world);
     native_replay.subject.abstract_initial = vec![initial].into();
     assert!(matches!(
-        replay_refinement_trace(&native_replay, &counterexample,)
+        replay_refinement_trace(&native_replay, &counterexample, &mut native_replay_exec)
             .expect("counterexample replay runs"),
         RefinementTraceSettlement::Reproduced {
             failure: fsl_replay::RefinementFailure::TerminalSuccessMismatch { .. },
             ..
         }
     ));
-    let mut wrong_position = counterexample.as_ref().clone();
+    let mut wrong_position = counterexample.as_ref().fixture_copy();
     if let Some(fsl_replay::RefinementFailure::TerminalSuccessMismatch { position, .. }) =
         wrong_position.refinement.as_mut()
     {
         *position = 1;
     }
     assert!(matches!(
-        replay_refinement_trace(&native_replay, &wrong_position,)
+        replay_refinement_trace(&native_replay, &wrong_position, &mut native_replay_exec)
             .expect("wrong terminal position replay runs"),
         RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure { expected, recomputed })
             if Some(&expected.failure) == wrong_position.refinement.as_ref() && Some(&recomputed.failure) == counterexample.refinement.as_ref()
     ));
-    let mut wrong_direction = counterexample.as_ref().clone();
+    let mut wrong_direction = counterexample.as_ref().fixture_copy();
     if let Some(fsl_replay::RefinementFailure::TerminalSuccessMismatch { direction, .. }) =
         wrong_direction.refinement.as_mut()
     {
         *direction = fsl_replay::TerminalSuccessDirection::ConcreteOnly;
     }
     assert!(matches!(
-        replay_refinement_trace(&native_replay, &wrong_direction,)
+        replay_refinement_trace(&native_replay, &wrong_direction, &mut native_replay_exec)
             .expect("wrong terminal direction replay runs"),
         RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure { expected, recomputed })
             if Some(&expected.failure) == wrong_direction.refinement.as_ref() && Some(&recomputed.failure) == counterexample.refinement.as_ref()
@@ -2984,7 +3012,7 @@ fn a_concrete_terminal_success_mismatch_replays() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -2994,7 +3022,7 @@ fn a_concrete_terminal_success_mismatch_replays() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     let SafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
@@ -3011,10 +3039,12 @@ fn a_concrete_terminal_success_mismatch_replays() {
         })
     ));
     let native_replay_cancel = Cancel::new();
-    let mut native_replay = replay_request(&world, &native_replay_cancel);
+    let native_replay_root = TestRoot::with_cancel(&native_replay_cancel);
+    let mut native_replay_exec = native_replay_root.exec();
+    let mut native_replay = replay_request(&world);
     native_replay.subject.abstract_initial = vec![initial].into();
     assert!(matches!(
-        replay_refinement_trace(&native_replay, &counterexample,)
+        replay_refinement_trace(&native_replay, &counterexample, &mut native_replay_exec)
             .expect("counterexample replay runs"),
         RefinementTraceSettlement::Reproduced {
             failure: fsl_replay::RefinementFailure::TerminalSuccessMismatch { .. },
@@ -3042,7 +3072,7 @@ fn model_abstract_refinements_exclude_protocol_refusal_and_terminal_failures() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -3052,7 +3082,7 @@ fn model_abstract_refinements_exclude_protocol_refusal_and_terminal_failures() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the model-abstract refinement subject is admitted");
     assert!(matches!(
@@ -3083,17 +3113,18 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     );
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(&world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the admitted abstract protocol subject opens");
     let protocol = systems.abstract_protocol.as_ref().unwrap();
     let concrete_initial = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3103,6 +3134,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
         protocol,
         0,
         concrete_initial.state(),
+        &mut TestRoot::new().exec(),
     )
     .expect("initial states settle");
     let StepVerdict::Passes {
@@ -3119,7 +3151,8 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     assert_eq!(
         fsl_replay::refinement::protocol_successors(
             protocol,
-            &position.abstract_protocol_states[0]
+            &position.abstract_protocol_states[0],
+            &mut TestRoot::new().exec(),
         )
         .unwrap()
         .successors[0]
@@ -3137,7 +3170,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
             &format!("Counter/{name}"),
         ))
         .expect("the concrete operation identity");
-        let expansion = systems.concrete.successors(concrete_state).unwrap();
+        let expansion = systems.concrete.successors(concrete_state, &mut crate::route::TestRoot::new().exec()).unwrap();
         let (transition, post_state) = expansion
             .successors
             .into_iter()
@@ -3151,9 +3184,10 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
             position,
             &ConcreteStep {
                 position: step_index,
-                transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
+                transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
                 post: &post_state,
             },
+            &mut TestRoot::new().exec(),
         );
         let StepVerdict::Passes { post, .. } = result.verdict else {
             panic!(
@@ -3172,7 +3206,8 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     assert_eq!(
         fsl_replay::refinement::protocol_successors(
             protocol,
-            &position.abstract_protocol_states[0]
+            &position.abstract_protocol_states[0],
+            &mut TestRoot::new().exec(),
         )
         .unwrap()
         .successors[0]
@@ -3186,7 +3221,7 @@ fn check_initial_and_steps_retain_protocol_control_candidates() {
     position = next;
     assert_eq!(counter_value(&position.abstract_states[0]), 2);
     assert!(position.abstract_protocol_states.iter().any(|state| {
-        fsl_replay::refinement::protocol_successors(protocol, state)
+        fsl_replay::refinement::protocol_successors(protocol, state, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .is_empty()
@@ -3212,17 +3247,18 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
     );
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(&world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the admitted abstract protocol subject opens");
     let protocol = systems.abstract_protocol.as_ref().unwrap();
     let initial_state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3232,6 +3268,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
         protocol,
         0,
         initial_state.state(),
+        &mut TestRoot::new().exec(),
     )
     .expect("initial states settle");
     let StepVerdict::Passes { post: position, .. } = initial.verdict else {
@@ -3248,7 +3285,7 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
         .expect("the concrete operation identity");
         let (transition, post_state) = systems
             .concrete
-            .successors(concrete_state)
+            .successors(concrete_state, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -3262,9 +3299,10 @@ fn an_any_row_can_take_a_visible_protocol_transition() {
             position,
             &ConcreteStep {
                 position: step_index,
-                transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
+                transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
                 post: &post_state,
             },
+            &mut TestRoot::new().exec(),
         );
         let StepVerdict::Passes { post, taken } = result.verdict else {
             panic!("{name} passes: {:?}", result.verdict);
@@ -3308,17 +3346,18 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
     );
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(&world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the admitted abstract protocol subject opens");
     let protocol = systems.abstract_protocol.as_ref().unwrap();
     let initial_state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3328,6 +3367,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
         protocol,
         0,
         initial_state.state(),
+        &mut TestRoot::new().exec(),
     )
     .expect("initial states settle");
     let StepVerdict::Passes { post: position, .. } = initial.verdict else {
@@ -3344,7 +3384,7 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
         .expect("the concrete operation identity");
         let (transition, post_state) = systems
             .concrete
-            .successors(concrete_state)
+            .successors(concrete_state, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -3358,9 +3398,10 @@ fn a_node_row_matches_the_attempt_identity_and_binder() {
             position,
             &ConcreteStep {
                 position: step_index,
-                transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
+                transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
                 post: &post_state,
             },
+            &mut TestRoot::new().exec(),
         );
         let StepVerdict::Passes { post, taken } = result.verdict else {
             panic!("{name} passes the protocol node row: {:?}", result.verdict);
@@ -3428,11 +3469,12 @@ fn node_row_verdict(
     };
     let systems = open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(RING_UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the admitted protocol subject opens");
     let protocol = systems
@@ -3441,7 +3483,7 @@ fn node_row_verdict(
         .expect("the abstract protocol opens");
     let initial_state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -3451,6 +3493,7 @@ fn node_row_verdict(
         protocol,
         0,
         initial_state.state(),
+        &mut TestRoot::new().exec(),
     )
     .expect("initial states settle");
     let StepVerdict::Passes { post: position, .. } = initial.verdict else {
@@ -3460,7 +3503,7 @@ fn node_row_verdict(
         .expect("the concrete operation identity");
     let (transition, post) = systems
         .concrete
-        .successors(&initial_state)
+        .successors(&initial_state, &mut crate::route::TestRoot::new().exec())
         .expect("the concrete state expands")
         .successors
         .into_iter()
@@ -3474,9 +3517,10 @@ fn node_row_verdict(
         &position,
         &ConcreteStep {
             position: 1,
-            transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
+            transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
             post: &post,
         },
+        &mut TestRoot::new().exec(),
     );
     let expected = systems
         .abstract_system
@@ -3531,8 +3575,8 @@ fn counter_value(state: &fsl_semantics::model::state::ModelState) -> i64 {
         .next()
         .and_then(|object| object.fields.get(&key(SPEC, "Counter/value")))
         .expect("the abstract counter value is present");
-    match value {
-        filament_exact::Value::Integer(value) => value.to_string().parse().expect("small integer"),
+    match value.as_ref() {
+        filament_exact::Value::Integer(value) => value.fixture_to_string().parse().expect("small integer"),
         other => panic!("integer counter value, got {other:?}"),
     }
 }
@@ -3564,7 +3608,7 @@ fn run_peeks(world: &World) -> SafetyOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -3573,7 +3617,7 @@ fn run_peeks(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the concrete protocol is admitted")
     .safety
@@ -3624,10 +3668,11 @@ fn protocol_attempt_fallback_by_application_with_node_override() {
     };
     assert_eq!(counterexample.prefix.len(), 2);
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let request = fsl_replay::RefinementReplayRequest {
-        cancel: &cancel,
         subject: SimulationCertificateRequest {
-            concrete: fsl_replay::checked_subject(&world.concrete_request(UNLIMITED), Vec::new())
+            concrete: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("checked"),
             refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
@@ -3637,7 +3682,7 @@ fn protocol_attempt_fallback_by_application_with_node_override() {
         retained: None,
         limits: ModelCheckLimits::default(),
     };
-    let replay = replay_refinement_trace(&request, &counterexample).expect("replay");
+    let replay = replay_refinement_trace(&request, &counterexample, &mut exec).expect("replay");
     assert!(
         matches!(replay, RefinementTraceSettlement::Reproduced { .. }),
         "{replay:?}"
@@ -3694,7 +3739,7 @@ fn the_engine_refuses_a_missing_concrete_protocol_binding() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -3704,7 +3749,7 @@ fn the_engine_refuses_a_missing_concrete_protocol_binding() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(refused, Err(ModelCheckRefusal::ConcreteProtocolMismatch)),
@@ -3724,7 +3769,7 @@ fn the_certificate_checker_refuses_a_missing_concrete_protocol_binding() {
             spill_memory_ceiling_bytes: None,
             refinement: &model.refinement(),
             concrete: ModelSubject {
-                simulation: model.concrete_request(UNLIMITED),
+                simulation: model.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: model.package(),
@@ -3734,7 +3779,7 @@ fn the_certificate_checker_refuses_a_missing_concrete_protocol_binding() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the model refinement is checked")
     .safety
@@ -3749,17 +3794,14 @@ fn the_certificate_checker_refuses_a_missing_concrete_protocol_binding() {
         &SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
-            concrete: fsl_analyze::analyze::checked_subject(
-                &world.concrete_request(UNLIMITED),
-                Vec::new(),
-            )
-            .expect("the concrete input names its package"),
+            concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
+                .expect("the concrete input names its package"),
             refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
             abstract_initial: vec![world.abstract_initial()].into(),
         },
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -3813,11 +3855,12 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
     let open = |capacities: &[CapacityBinding]| {
         open_protocol_systems(
             &world.refinement(),
-            &world.concrete_request(UNLIMITED),
+            &world.concrete_request(),
             world.package(),
             vec![world.abstract_initial()],
             protocol_binding(&world).over,
             capacities,
+            &mut TestRoot::new().exec(),
         )
     };
     assert!(open(&binding(&[("K", 1)]))
@@ -3846,7 +3889,7 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
                 spill_memory_ceiling_bytes: None,
                 refinement: &world.refinement(),
                 concrete: ModelSubject {
-                    simulation: world.concrete_request(UNLIMITED),
+                    simulation: world.concrete_request(),
                     proof_bounds: Vec::new(),
                 },
                 abstract_package: world.package(),
@@ -3856,7 +3899,7 @@ fn an_abstract_protocol_side_takes_its_capacity_binding_from_the_request() {
                 limits: ModelCheckLimits::default(),
                 retained: None,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     };
     assert!(matches!(
@@ -3909,7 +3952,7 @@ fn an_absent_abstract_subject_starts_a_protocol_abstract_side_at_the_mapped_stat
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -3919,7 +3962,7 @@ fn an_absent_abstract_subject_starts_a_protocol_abstract_side_at_the_mapped_stat
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
     assert!(
@@ -3985,7 +4028,7 @@ fn check_forever(
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(crate::refinement_aux::UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -3995,7 +4038,7 @@ fn check_forever(
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted")
 }
@@ -4027,7 +4070,7 @@ fn forever_internals() -> serde_json::Value {
 #[trace("TC-2536")]
 #[test]
 fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_replays() {
-    use crate::refinement_aux::{Unit, UNLIMITED as AUX_UNLIMITED};
+    use crate::refinement_aux::Unit;
 
     let unit = Unit::hidden_fairness_model_over(
         1,
@@ -4065,13 +4108,13 @@ fn a_protocol_enabled_class_the_concrete_loop_never_takes_is_hidden_unfair_and_r
     assert!(matches!(
         replay_refinement_trace(
             &native_replay_request(
-                unfair.concrete_request(AUX_UNLIMITED),
+                unfair.concrete_request(),
                 fsl_replay::RefinementRead::name(&unfair.refinement()),
                 vec![unfair.abstract_initial()],
                 forever_binding(&unit, &unfair),
-                &filament_exact::Cancel::new(),
             ),
             &counterexample,
+            &mut TestRoot::new().exec(),
         )
         .expect("counterexample replay runs"),
         RefinementTraceSettlement::Reproduced { .. }
@@ -4159,7 +4202,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
     let protocol = systems.abstract_protocol.as_ref().expect("a protocol side");
     let mut state = systems
         .concrete
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let initial = check_protocol_initial(
@@ -4169,6 +4212,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
         protocol,
         0,
         state.state(),
+        &mut TestRoot::new().exec(),
     )
     .expect("initial states settle");
     let StepVerdict::Passes {
@@ -4186,7 +4230,7 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
         .expect("the concrete operation identity");
         let (transition, post_state) = systems
             .concrete
-            .successors(&state)
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
             .expect("the concrete state expands")
             .successors
             .into_iter()
@@ -4200,9 +4244,10 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
             &position,
             &ConcreteStep {
                 position: step_index,
-                transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
+                transition: Some(&fsl_replay::ConcreteTransition::Model(transition)),
                 post: &post_state,
             },
+            &mut TestRoot::new().exec(),
         );
         let StepVerdict::Passes { post, taken } = result.verdict else {
             panic!("{name} passes: {:?}", result.verdict);
@@ -4218,11 +4263,12 @@ fn last_taken(world: &World, systems: &fsl_replay::RefinementSystems<'_>, names:
 fn counter_protocol_systems(world: &World) -> fsl_replay::RefinementSystems<'_> {
     open_protocol_systems(
         &world.refinement(),
-        &world.concrete_request(UNLIMITED),
+        &world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         protocol_binding(world).over,
         &[],
+        &mut TestRoot::new().exec(),
     )
     .expect("the compensating protocol opens")
 }
@@ -4464,7 +4510,7 @@ fn a_loop_of_failed_compensation_attempts_reaches_the_hand_set_depth_two_horizon
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -4474,7 +4520,7 @@ fn a_loop_of_failed_compensation_attempts_reaches_the_hand_set_depth_two_horizon
             limits,
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
 
@@ -4504,7 +4550,7 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -4514,7 +4560,7 @@ fn a_loop_of_failed_compensation_attempts_leaves_the_operation_unfair() {
             limits,
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
 
@@ -4549,7 +4595,7 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
     );
     let first = world.concrete_initial();
     let second = world.concrete_initial_busy_a();
-    let mut concrete = world.concrete_request(UNLIMITED);
+    let mut concrete = world.concrete_request();
     concrete.initial = vec![first, second];
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 1;
@@ -4570,7 +4616,7 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
             limits,
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted");
 

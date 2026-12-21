@@ -88,7 +88,7 @@ pub(crate) fn check(options: &BTreeMap<String, String>) -> Result<(), OptionRefu
 
 /// The method settings of one request, each option read with its published
 /// default when absent.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Settings {
     /// `precision_bits`: every enclosure bound is a multiple of `2^-bits`.
     pub bits: u32,
@@ -98,28 +98,40 @@ pub(crate) struct Settings {
     pub refine_depth: u32,
 }
 
-fn integer(text: &str) -> filament_exact::Integer {
-    text.parse()
-        .unwrap_or_else(|_| filament_exact::Integer::zero())
+fn integer(text: &str, resources: &super::model_kernel::Resources<'_>) -> Result<filament_exact::Integer, super::model_kernel::Stop> {
+    use filament_exact::{Integer, IntegerArithmetic};
+    let numbers = resources.numbers();
+    let (negative, digits) = text.strip_prefix('-').map_or((false, text), |digits| (true, digits));
+    let mut value = Integer::zero();
+    for digit in digits.bytes() {
+        let scaled = numbers.integer(IntegerArithmetic::Multiply(&value, &Integer::from(10_i64)))?;
+        value = numbers.integer(IntegerArithmetic::Add(&scaled, &Integer::from(u64::from(digit - b'0'))))?;
+    }
+    if negative {
+        numbers.integer(IntegerArithmetic::Negate(&value)).map_err(Into::into)
+    } else {
+        Ok(value)
+    }
 }
 
-fn rational_of(text: &str) -> filament_exact::Rational {
-    use filament_exact::{Integer, Rational};
+fn rational_of(text: &str, resources: &super::model_kernel::Resources<'_>) -> Result<filament_exact::Rational, super::model_kernel::Stop> {
+    use filament_exact::Integer;
+    let numbers = resources.numbers();
     let (numerator, denominator) = if let Some((n, d)) = text.split_once('/') {
-        (integer(n), integer(d))
+        (integer(n, resources)?, integer(d, resources)?)
     } else if let Some((whole, fraction)) = text.split_once('.') {
-        let scale = Integer::power_of_ten(fraction.len() as u64);
-        let n = integer(&format!("{whole}{fraction}"));
+        let scale = numbers.power_of_ten(fraction.len() as u64)?;
+        let n = integer(&format!("{whole}{fraction}"), resources)?;
         (n, scale)
     } else {
-        (integer(text), Integer::one())
+        (integer(text, resources)?, Integer::one())
     };
-    Rational::new(numerator, denominator).unwrap_or_else(|_| Rational::from_integer(Integer::one()))
+    numbers.ratio(&numerator, &denominator).map_err(Into::into)
 }
 
 impl Settings {
     /// The settings of `options`, which `check` admitted.
-    pub(crate) fn read(options: &BTreeMap<String, String>) -> Self {
+    pub(crate) fn read(options: &BTreeMap<String, String>, resources: &super::model_kernel::Resources<'_>) -> Result<Self, super::model_kernel::Stop> {
         let value = |name: &str| {
             options.get(name).map_or_else(
                 || {
@@ -132,10 +144,10 @@ impl Settings {
             )
         };
         let small = |name: &str| value(name).trim_start_matches('0').parse().unwrap_or(0);
-        Self {
+        Ok(Self {
             bits: small("precision_bits"),
-            step: rational_of(value("step")),
+            step: rational_of(value("step"), resources)?,
             refine_depth: small("refine_depth"),
-        }
+        })
     }
 }

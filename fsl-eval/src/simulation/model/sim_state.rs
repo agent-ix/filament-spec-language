@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 mod preparation;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::Value;
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::object_environment::{
     ObjectEnvironment, ReferenceOriginIndices, ReferenceOriginWrites,
@@ -39,6 +39,9 @@ pub struct ModelSimState {
 struct KeyMemo {
     key: OnceLock<Arc<StateKey>>,
     encoding: Mutex<()>,
+    /// The run's cache reservation for a key published as an optional
+    /// cache entry, released with the last state sharing this memo.
+    lease: OnceLock<filament_exact::StorageLease>,
 }
 
 impl std::fmt::Debug for ModelSimState {
@@ -146,7 +149,7 @@ impl ModelSimState {
         population: &DeclarationKey,
         object: &str,
         field: &DeclarationKey,
-        value: Option<Value>,
+        value: Option<StorageBox<Value>>,
     ) -> Option<()> {
         // Preserve the old state_mut key-memo reset even for an absent object.
         self.choose_field(population, object, field, || Some(value))
@@ -160,7 +163,7 @@ impl ModelSimState {
         population: &DeclarationKey,
         object: &str,
         field: &DeclarationKey,
-        choose: impl FnOnce() -> Option<Option<Value>>,
+        choose: impl FnOnce() -> Option<Option<StorageBox<Value>>>,
     ) -> Option<()> {
         match self.choose_field_using(
             population,
@@ -181,7 +184,7 @@ impl ModelSimState {
         object: &str,
         field: &DeclarationKey,
         admission: &mut C,
-        choose: impl FnOnce() -> Result<Option<Option<Value>>, C::Error>,
+        choose: impl FnOnce() -> Result<Option<Option<StorageBox<Value>>>, C::Error>,
     ) -> Result<Option<()>, C::Error> {
         admission.reset(self)?;
         let Some(row) = admission.object_mut(&mut self.state, population, object)? else {
@@ -299,6 +302,23 @@ impl ModelSimState {
         &self,
         encode: impl FnOnce(&ModelState) -> Result<StateKey, E>,
     ) -> Result<&StateKey, E> {
+        self.memoize_key(|state| encode(state).map(|key| (key, None)))
+    }
+
+    /// [`Self::memoized_key`] for a key published as an optional cache
+    /// entry: `encode` returns the key with its cache reservation, which the
+    /// memo then holds. A key already memoized is returned as it is.
+    pub(super) fn memoized_key_leased<E>(
+        &self,
+        encode: impl FnOnce(&ModelState) -> Result<(StateKey, filament_exact::StorageLease), E>,
+    ) -> Result<&StateKey, E> {
+        self.memoize_key(|state| encode(state).map(|(key, lease)| (key, Some(lease))))
+    }
+
+    fn memoize_key<E>(
+        &self,
+        encode: impl FnOnce(&ModelState) -> Result<(StateKey, Option<filament_exact::StorageLease>), E>,
+    ) -> Result<&StateKey, E> {
         if let Some(key) = self.canonical_key.key.get() {
             return Ok(key.as_ref());
         }
@@ -310,7 +330,10 @@ impl ModelSimState {
         if let Some(key) = self.canonical_key.key.get() {
             return Ok(key.as_ref());
         }
-        let key = encode(&self.state)?;
+        let (key, lease) = encode(&self.state)?;
+        if let Some(lease) = lease {
+            let _ = self.canonical_key.lease.set(lease);
+        }
         Ok(self
             .canonical_key
             .key
@@ -339,16 +362,35 @@ impl ModelSimState {
 
     /// Current storage, including room for the canonical key's control blocks.
     /// The task memo must populate missing keys before its final admission.
+    ///
+    /// `None` when the state cannot be measured, so it is not retained.
+    ///
+    /// # Errors
+    /// The stop of measuring a held value.
     #[implements("FR-277-AC-1")]
-    pub(super) fn retained_bytes(&self) -> Option<usize> {
+    pub(super) fn retained_bytes(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let custody = match self.origin_custody() {
+            Some((indices, writes)) => {
+                super::retained::origin_custody(indices, writes, bounds, storage)?
+            }
+            None => Some(0),
+        };
+        let Some(custody) = custody else {
+            return Ok(None);
+        };
+        let effect = match self.reached_by() {
+            Some(effect) => super::retained::effect(effect, bounds, storage)?,
+            None => 0,
+        };
         let bytes = std::mem::size_of::<Self>()
-            .saturating_add(super::retained::model(&self.state))
-            .saturating_add(match self.origin_custody() {
-                Some((indices, writes)) => super::retained::origin_custody(indices, writes)?,
-                None => 0,
-            })
+            .saturating_add(super::retained::model(&self.state, bounds, storage)?)
+            .saturating_add(custody)
             .saturating_add(self.anchor().map_or(0, |anchor| anchor.name.capacity()))
-            .saturating_add(self.reached_by().map_or(0, super::retained::effect))
+            .saturating_add(effect)
             .saturating_add(std::mem::size_of::<KeyMemo>())
             .saturating_add(std::mem::size_of::<StateKey>())
             .saturating_add(6 * std::mem::size_of::<usize>())
@@ -359,7 +401,7 @@ impl ModelSimState {
                     .get()
                     .map_or(0, |key| key.as_bytes().len()),
             );
-        (bytes != usize::MAX).then_some(bytes)
+        Ok((bytes != usize::MAX).then_some(bytes))
     }
 
     /// The closed population state.

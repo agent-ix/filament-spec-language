@@ -1107,8 +1107,9 @@ change the bytes or interpretation of either existing probability profile.
   inequality/rank rules; an otherwise valid document missing the requested
   threshold SHALL reject ThresholdMissed. Parsing, original/stopped graph
   expansion, expression evaluation, unit conversion and rational arithmetic
-  SHALL obey caller byte/state/edge/arithmetic limits and cancellation,
-  including metering full key, rank and value representations. No solver,
+  SHALL obey caller byte/state/edge/arithmetic limits and cancellation;
+  full key, rank and value representations are admitted under their named
+  owner bounds before allocation. No solver,
   equation solving, iteration or provider dependency is allowed in checking.
   Cyclic, fair, long-run, timed, multi-post and interval proof documents
   remain outside this profile. Expected-reward refutations use the separate
@@ -1232,11 +1233,13 @@ action transport, second reward expression or new unit algebra is added.
   rule/locus behavior, including `Malformed` at `values` or `ranking` for
   coverage errors. No rejected/stopped check yields an accepted token.
 - Original/stopped expansion, actual key construction, reward/unit and B
-  evaluation, graph/rank passes, retained rows and exact sums SHALL retain
-  the real caller's byte/state/edge, representation/arithmetic,
-  cumulative work/storage and cancellation controls with typed causes.
+  evaluation, graph/rank passes, retained rows and exact sums SHALL use the
+  real caller's byte/state/edge, representation/arithmetic and storage
+  bounds with typed causes. State and edge visits use the item's single
+  `exact_prob.max_state_edge_visits` allowance across production, checking,
+  witness replay and re-exploration; it is not a work meter.
   The actual `Progress` phase SHALL run on the finite-valued region before
-  accepting its properness ranks, using that same caller meter and cancellation
+  accepting its properness ranks, using that same visit allowance and direct cancellation
   handle; mixed-infinity support SHALL NOT bypass this phase or an observed stop.
   Existing profiles retain their canonical bytes, admission and
   verdicts; the producer SHALL prefer the existing acyclic reward
@@ -1931,7 +1934,7 @@ initial states/bindings and refutations remain outside this profile.
 | FR-201-AC-88 | A clock-reading expected-elapsed lower uses an observation-edge boundary of value and rank zero whenever the checked goal holds after that observation, including a no-op discrete step returning to a physical key first reached by an unobserved delay. The no-operation prefix of AC-81 retains initial lower 1. Adding an enabled no-op observation at x=1 gives remaining lower 0 at that running key; changing that row to 1 is rejected `InequalityFails` there by a fresh checker. A goal already true initially gives lower 0 and a positive initial lower is rejected `InequalityFails` at the initial key. The original policy continuation is still checked without absorption. | Test |
 | FR-201-AC-89 | The clock-reading expected-elapsed observation-aware profile admits only digital `lower` documents. A structurally valid `exact` or `upper` document for that clock-reading item returns unsupported, never an accepted value. Existing complete non-clock expected-elapsed profiles retain their admission and checking rules. | Test |
 | FR-201-AC-90 | When the source-backed checker returns an original-subject admission failure, `fsl-probability-check` reports `refused` for native `Refused`, and `stopped` for native `Incomplete` or `Fault`, preserving the original diagnostic in `reason`. It emits no accepted evidence, invented numeric limit or certificate locus for that failure. | Test |
-| FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. A no-workload every-scheduler subject is admitted by producer and checker only after each independently checks at most one actual distribution per original state; a genuinely nondeterministic original state retains `Unsupported` for this profile. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original Requested/Deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserving the same meter and cancellation cause. | Test |
+| FR-201-AC-91 | An exact DTMC expected-reward document covering both finite and independently established positive-infinite roots retains FSpec FR-412-AC-45's acceptance and all-row value checks. A no-workload every-scheduler subject is admitted by producer and checker only after each independently checks at most one actual distribution per original state; a genuinely nondeterministic original state retains `Unsupported` for this profile. Its finite-valued non-target rows still need positive properness ranks with a positive-probability edge to a smaller finite rank, including zero-valued rows; changing such a rank to zero rejects `RankBroken` at that row. Missing or extra ranking rows reject `Malformed` at `ranking`; wrong infinity markers retain `InequalityFails`. An original requested cancellation or deadline stop in the actual finite-region `Progress` phase yields no acceptance, preserves the direct `cancelled` or `deadline` cause, and uses the same item-wide `exact_prob.max_state_edge_visits` allowance as production, checking, witness replay and re-exploration. | Test |
 | FR-201-AC-92 | A false weighted lower 1/2 on s0 not-P with weight-1 and weight-0 actions to s1 P, and weight-0 s1 to s0, with complete scalar zero evidence, centered gain zero and primary biases (0,1/2), rejects InequalityFails at s1; its mirrored upper rejects there too. A valid MEC where A P offers zero-weight A to B and weight-1 A to C, B not-P returns to A at weight zero, and C not-P goes to B at weight one, proves both directions at 1/2 with primary biases (0,0,-1/2) and a separate zero-cycle potential (0,-1/2), up to canonical normalization. Producer, writer, fresh reader and independent checker agree. Missing/duplicated scalar zero-pair membership, an incorrect auxiliary potential, cancellation and resource stops yield typed nonacceptance; all-zero and all-positive controls retain their existing results. | Test |
 
 ## Dependencies

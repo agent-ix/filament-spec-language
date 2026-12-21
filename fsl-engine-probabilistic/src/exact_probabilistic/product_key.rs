@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's independent timed ProductKey encoders (FR-196, FR-920).
 
+use filament_exact::{Integer, Rational};
 use fsl_replay_base::probability_certificate::monitor_member::MonitorMember;
 use fsl_replay_base::probability_certificate::region_key::types::ClaimClock;
 use fsl_replay_base::probability_certificate::region_key::types::RegionKey;
@@ -9,6 +10,8 @@ use fsl_replay_base::product_action::ProbabilityProductKey;
 use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
+
+use super::item::{Fail, ItemExec};
 
 type EncodeResult<T> = Result<T, ExactProbabilityGraphError>;
 
@@ -378,63 +381,127 @@ pub(super) fn region(key: RegionKey) -> EncodeResult<ProbabilityProductKey> {
     key
 }
 
+/// `Ok(None)` for a kernel refusal that is not a stop; a stop of the item
+/// stays the error.
+fn admitted<T>(
+    result: Result<T, filament_exact::Stop>,
+    item: &ItemExec<'_>,
+) -> Result<Option<T>, Fail> {
+    match item.kernel(result) {
+        Ok(value) => Ok(Some(value)),
+        Err(Fail::Kernel(_)) => Ok(None),
+        Err(stopped) => Err(stopped),
+    }
+}
+
 /// Recover the producer's digital clock valuation from a previously emitted
-/// key. The checker performs the same derivation independently.
+/// key. The checker performs the same derivation independently. `None` when
+/// the key is not a digital key of the claim's subject.
+///
+/// # Errors
+///
+/// The item's stop.
 pub fn digital_clock_valuation(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
     key: &ProbabilityProductKey,
-) -> Option<fsl_eval::simulation::model::ClockValuation> {
-    use fsl_eval::simulation::model::TimedSystem;
+    item: &ItemExec<'_>,
+) -> Result<Option<fsl_eval::simulation::model::ClockValuation>, Fail> {
+    use fsl_eval::simulation::model::{ClockValuation, TimedSystem};
 
-    let root: Value = serde_json::from_slice(key.as_bytes()).ok()?;
-    let digital = root.get(4)?.get(1)?;
-    if digital.get(0)?.as_str()? != "digital" {
-        return None;
+    let Ok(root) = serde_json::from_slice::<Value>(key.as_bytes()) else {
+        return Ok(None);
+    };
+    let Some(digital) = root.get(4).and_then(|region| region.get(1)) else {
+        return Ok(None);
+    };
+    if digital.get(0).and_then(Value::as_str) != Some("digital") {
+        return Ok(None);
     }
     let number = |value: &Value| {
         value
             .as_u64()
             .or_else(|| value.as_str().and_then(|text| text.parse().ok()))
     };
-    let scale = number(digital.get(3)?)?;
-    let encoded_clocks = digital.get(4)?.as_array()?;
+    let Some(scale) = digital.get(3).and_then(number) else {
+        return Ok(None);
+    };
+    if scale == 0 {
+        return Ok(None);
+    }
+    let Some(encoded_clocks) = digital.get(4).and_then(Value::as_array) else {
+        return Ok(None);
+    };
     // The checker's `digital_key_clocks` resolves the subject the same way,
     // package identity included.
-    let timed = TimedSystem::for_subject(system, claim.subject()).ok()?;
+    let Ok(timed) = TimedSystem::for_subject(system, claim.subject(), &item.ctx()) else {
+        return Ok(None);
+    };
     if encoded_clocks.len() != timed.places().len() {
-        return None;
+        return Ok(None);
     }
+    let scale = Integer::from(scale);
     let mut values = Vec::with_capacity(encoded_clocks.len());
     for place in timed.places() {
-        let field = timed.model().clock(place.clock())?;
+        let Some(field) = timed.model().clock(place.clock()) else {
+            return Ok(None);
+        };
         let field_owner = field.owner();
         let owner = field_owner.original();
-        let declaring = fsl_semantics::model::key::model_node_key(
-            owner.package(),
-            "model",
-            "object_type",
-            owner.node(),
-        )
-        .ok()?;
-        let declaring = fsl_foundation::node_wire::node_key_to_json(&declaring).ok()?;
-        let receiver =
-            fsl_eval::simulation::model::reference_canonical_text(place.object()).ok()?;
-        let receiver: Value = serde_json::from_str(&receiver).ok()?;
+        let Some(declaring) = admitted(
+            fsl_semantics::model::key::model_node_key(
+                owner.package(),
+                "model",
+                "object_type",
+                owner.node(),
+                item.bounds(),
+                item.storage(),
+            ),
+            item,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(declaring) = admitted(
+            fsl_foundation::node_wire::node_key_to_json(&declaring, item.bounds(), item.storage()),
+            item,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Ok(receiver) = fsl_eval::simulation::model::reference_canonical_text(place.object())
+        else {
+            return Ok(None);
+        };
+        let Ok(receiver) = serde_json::from_str::<Value>(&receiver) else {
+            return Ok(None);
+        };
         let identity = json!([declaring, field.name(), receiver]);
         let mut matching = encoded_clocks
             .iter()
             .filter(|clock| clock.get(0) == Some(&identity));
-        let encoded = matching.next()?;
+        let Some(encoded) = matching.next() else {
+            return Ok(None);
+        };
         if matching.next().is_some() {
-            return None;
+            return Ok(None);
         }
-        let whole = number(encoded.get(1)?)?;
-        let ticks = filament_exact::Rational::from_integer(whole.into())
-            .div(&filament_exact::Rational::from_integer(scale.into()))?;
+        let Some(whole) = encoded.get(1).and_then(number) else {
+            return Ok(None);
+        };
+        let Some(ticks) = admitted(
+            Rational::from_parts(&Integer::from(whole), &scale, item.bounds(), item.storage()),
+            item,
+        )?
+        else {
+            return Ok(None);
+        };
         values.push(ticks);
     }
-    Some(fsl_eval::simulation::model::ClockValuation::new(values))
+    admitted(
+        ClockValuation::new(values, item.bounds(), item.storage()),
+        item,
+    )
 }
 
 #[cfg(test)]

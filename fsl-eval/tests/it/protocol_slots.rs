@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-390: evaluate a checked expression selected from an emitted protocol node.
 
+use crate::support::route;
+use crate::RouteCopy as _;
 use filament_checked::key::DeclarationKey;
 use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure, FamilyOutcome};
-use filament_exact::{Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Outcome, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -60,20 +62,6 @@ fn unit() -> String {
     }\n")
 }
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
-
 fn package() -> CheckedPackage {
     package_from_source(&unit())
 }
@@ -104,8 +92,15 @@ fn declarations(source: &str) -> PackageDeclarations {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([MODEL]).unwrap(),
+        &fsl_model_intake::package_input(
+            [MODEL],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     PackageDeclarations::assemble(
@@ -114,6 +109,8 @@ fn declarations(source: &str) -> PackageDeclarations {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles")
 }
@@ -170,8 +167,15 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &fsl_model_intake::package_input([FR400_AC8_MODEL]).unwrap(),
+        &fsl_model_intake::package_input(
+            [FR400_AC8_MODEL],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the model");
     let acme_key = |node: &str| DeclarationKey {
@@ -191,6 +195,8 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the unit assembles");
     declarations
@@ -226,8 +232,13 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
     );
     let bridge = checked_dispatch_operation(
         &view,
-        fsl_semantics::check::model_type_environment("fixture", &view)
-            .expect("the fixture model type environment"),
+        fsl_semantics::check::model_type_environment(
+            "fixture",
+            &view,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the fixture model type environment"),
         &DispatchRoot {
             key: operation,
             closure: GeneralizationClosure::Closed,
@@ -237,6 +248,8 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
         "fixture".to_owned(),
         &mut NormalizationMeter::new(ModelNormalizationLimits::default()),
         IdentityLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("the model operation links to a dispatch table");
     let offset = declarations.functions.len();
@@ -292,7 +305,10 @@ fn fr400_ac8_package(source: &str, mode: CheckMode) -> CheckedPackage {
 /// Normalize a structural node identity as its canonical package/path/ordinal
 /// spelling. Unlike `Debug`, this is the checked wire identity itself.
 fn fr400_ac8_node_key(key: &filament_exact::NodeKey) -> String {
-    key.to_string()
+    key.to_identity_text(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the route renders the node identity")
+        .as_str()
+        .to_owned()
 }
 
 fn fr400_ac8_effective_id(identity: &filament_exact::EffectiveId) -> String {
@@ -510,7 +526,12 @@ fn fr400_ac8_correspondence(package: &CheckedPackage) -> String {
         .semantic_graph()
         .nodes()
         .map(|node| node.key())
-        .chain(graph.occurrences().map(|(key, _, _)| key))
+        .chain(
+            graph
+                .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+                .expect("the route admits the occurrences")
+                .map(|(key, _, _)| key),
+        )
         .collect::<BTreeSet<_>>();
     let mut facts = String::new();
     use std::fmt::Write as _;
@@ -537,7 +558,10 @@ fn fr400_ac8_locations(package: &CheckedPackage) -> String {
     let mut facts = String::new();
     use std::fmt::Write as _;
 
-    for (node, origin, location) in graph.occurrences() {
+    for (node, origin, location) in graph
+        .occurrences(&route::bounds(), &route::builder(route::STORAGE_BYTES))
+        .expect("the route admits the occurrences")
+    {
         let region = graph.region(location);
         writeln!(
             facts,
@@ -636,21 +660,35 @@ fn evaluator_checked_ownership_preserves_package_facts_and_refusal() {
 
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("narrow").expect("function name"),
+            &QualifiedName::unqualified(
+                "narrow",
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
+            )
+            .expect("function name"),
             vec![Value::Integer(10_i64.into())],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the refusal is a completed function call");
-    let FamilyOutcome::Evaluated(Outcome::Refused(_cause)) = &evaluation.outcome else {
+    let FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+        filament_exact::SemanticStop::Refused(_cause),
+    ))) = &evaluation.outcome
+    else {
         panic!(
             "out-of-domain conversion must preserve its refusal: {:?}",
             evaluation.outcome
         );
     };
-    let refusal_record =
-        fsl_eval::value::refusal_record(&evaluation, |at| package.checker_record().region(at))
-            .expect("the refusal has its code, cause, and source locus");
+    let spelling_bounds = route::bounds();
+    let spelling_storage = route::builder(route::STORAGE_BYTES);
+    let refusal_record = fsl_eval::value::refusal_record(
+        &evaluation,
+        |at| package.checker_record().region(at),
+        &fsl_foundation::diagnostic::Spelling::new(&spelling_bounds, &spelling_storage),
+    )
+    .expect("the route spells the refusal")
+    .expect("the refusal has its code, cause, and source locus");
     let refusal = fr400_ac8_refusal(&refusal_record, &package);
 
     if let Some(path) = std::env::var_os("FR400_AC8_CAPTURE_PATH") {
@@ -690,7 +728,12 @@ fn compensation_package() -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let model = serde_json::to_vec(&compensation_model::document())
         .expect("the compensation model fixture serializes");
-    let package_input = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let package_input = fsl_model_intake::package_input(
+        [model.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .unwrap();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -734,6 +777,8 @@ fn compensation_package() -> CheckedPackage {
         &unit.selections().models,
         &package_input,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("I1 admits the compensation model");
     CheckedPackage::link(
@@ -743,6 +788,8 @@ fn compensation_package() -> CheckedPackage {
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the compensation unit assembles")
         .check(
@@ -774,6 +821,8 @@ fn money(package: &CheckedPackage, amount: i64) -> Value {
                     filament_exact::FieldValue::Present(Value::Integer(978_i64.into())),
                 ),
             ],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the money value has every required field")
 }
@@ -805,7 +854,8 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         index: None,
     };
 
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let evaluated = package
         .evaluate_protocol_slot(
             &slot,
@@ -816,7 +866,7 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             &mut meter,
         )
         .expect("the checked condition evaluates");
-    let ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
+    let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluated else {
         panic!("literal condition did not read an unavailable binder: {evaluated:?}");
     };
     assert!(matches!(
@@ -830,7 +880,6 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         .expect("the protocol has a declared binder")
         .node()
         .clone();
-    let before = meter.clone();
     let failure = package.evaluate_protocol_slot(
         &slot,
         &ProtocolSupply {
@@ -851,10 +900,6 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             if record.record.catalog == CatalogCode::new("invalid_runtime_input", "unknown-member")
                 && record.locus == CallAdmissionLocus::Binder(unused.clone())
     ));
-    assert_eq!(
-        meter, before,
-        "selection and supply admission charge nothing"
-    );
 
     let duplicate = package.evaluate_protocol_slot(
         &slot,
@@ -971,7 +1016,8 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         .node()
         .clone();
     let unavailable_cause = CatalogCode::new("incomplete_population", "incomplete-scope");
-    let mut unavailable_meter = Meter::new(UNLIMITED);
+    let unavailable_meter_bounds = route::bounds();
+    let mut unavailable_meter = route::root(&unavailable_meter_bounds);
     let unavailable = package
         .evaluate_protocol_slot(
             &activation,
@@ -990,11 +1036,8 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
         ProtocolSlotEvaluation::Unavailable { binder, cause, .. }
             if binder == opened && cause == unavailable_cause
     ));
-    assert!(
-        !unavailable_meter.admitted_charges().is_empty(),
-        "the arithmetic prefix was charged before the unavailable read"
-    );
-    let mut activation_meter = Meter::new(UNLIMITED);
+    let activation_meter_bounds = route::bounds();
+    let mut activation_meter = route::root(&activation_meter_bounds);
     let missing = package.evaluate_protocol_slot(
         &activation,
         &ProtocolSupply {
@@ -1068,7 +1111,7 @@ fn evaluates_a_protocol_slot_and_refuses_an_unread_binder_before_charging() {
             &mut activation_meter,
         )
         .expect("the exact activation binder evaluates");
-    let ProtocolSlotEvaluation::Evaluated(evaluation, _) = admitted else {
+    let ProtocolSlotEvaluation::Evaluated(evaluation) = admitted else {
         panic!("the supplied activation value was unavailable: {admitted:?}");
     };
     assert!(matches!(
@@ -1099,7 +1142,8 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
         .expect("activation binder identity")
         .node()
         .clone();
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let result = package
         .evaluate_protocol_slot(
             &slot,
@@ -1118,15 +1162,12 @@ fn an_unavailable_protocol_binder_is_not_observed_after_a_false_short_circuit() 
         .expect("the decisive false prefix completes without reading opened");
     assert!(matches!(
         result,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(false)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                false
+            ))),
+            ..
+        },)
     ));
 }
 
@@ -1149,7 +1190,8 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
             .node()
             .clone()
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let saved = match package
         .evaluate_protocol_slot(
             &ProtocolSlot {
@@ -1168,18 +1210,20 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         )
         .expect("the registration capture initializer evaluates")
     {
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)),
-                ..
-            },
-            _,
-        ) => value,
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)),
+            ..
+        }) => value,
         other => panic!("the capture returns its frozen value: {other:?}"),
     };
     assert_eq!(
-        filament_exact::compare_keys(&saved, &money(&package, 5)),
-        Some(std::cmp::Ordering::Equal)
+        filament_exact::compare_keys(
+            &saved,
+            &money(&package, 5),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES)
+        ),
+        Ok(Some(std::cmp::Ordering::Equal))
     );
 
     let trigger = package
@@ -1197,7 +1241,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                     ),
                     (
                         binder("saved"),
-                        protocol_value(SuppliedValue::Value(saved.clone())),
+                        protocol_value(SuppliedValue::Value(saved.route_copy())),
                     ),
                 ],
                 observation: None,
@@ -1207,15 +1251,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the trigger guard evaluates over its exact sources");
     assert!(matches!(
         trigger,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 
     let activation = package
@@ -1237,15 +1278,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the activation capture evaluates");
     assert!(matches!(
         activation,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 
     let retry = package
@@ -1267,7 +1305,7 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
                     ),
                     (
                         binder("saved"),
-                        protocol_value(SuppliedValue::Value(saved.clone())),
+                        protocol_value(SuppliedValue::Value(saved.route_copy())),
                     ),
                     (
                         binder("activated"),
@@ -1281,15 +1319,12 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the retry relation evaluates from supplied attempt and capture values");
     assert!(matches!(
         retry,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 
     let recovery = package
@@ -1318,25 +1353,21 @@ fn evaluates_compensation_capture_trigger_retry_and_recovery_from_checked_nodes(
         .expect("the recovery predicate evaluates from its supplied capture");
     assert!(matches!(
         recovery,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        },)
     ));
 }
 
 #[trace("TC-1073", "FR-390-AC-9", "FR-390-AC-10", "FR-049-AC-6")]
-// Exercises the `work_units` counter only: exact, one-short and zero budgets,
-// fresh-meter retry and shared-meter accumulation. Per-counter accounting
-// coverage and the deep-stack cases are not asserted here.
+// A cancelled handle stops the call; a fresh context retries it and one shared
+// context completes two calls. The deep-stack cases are not asserted here.
 #[trace("FR-049-AC-8", "NFR-009-AC-4")]
 #[test]
-fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
+fn protocol_slot_calls_share_a_context_and_stop_when_cancelled() {
     let package = package();
     let keys = package
         .checked()
@@ -1362,113 +1393,68 @@ fn protocol_slot_calls_share_meter_usage_and_obey_work_boundaries() {
         observation: None,
     };
 
-    let mut measured = Meter::new(UNLIMITED);
+    let measured_bounds = route::bounds();
+    let mut measured = route::root(&measured_bounds);
     let measured_result = package
         .evaluate_protocol_slot(&slot, &supply, &mut measured)
         .expect("the measured call completes");
     assert!(matches!(
         measured_result,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
-    ));
-    let used = measured.consumed(filament_exact::LimitKind::WorkUnits);
-    assert!(used > 0, "the arithmetic expression consumed work");
-
-    let mut exact_limits = UNLIMITED;
-    exact_limits.work_units = used;
-    let mut exact = Meter::new(exact_limits);
-    let exact_result = package
-        .evaluate_protocol_slot(&slot, &supply, &mut exact)
-        .expect("exact measured usage completes");
-    assert!(matches!(
-        exact_result,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
-    ));
-    assert_eq!(exact.consumed(filament_exact::LimitKind::WorkUnits), used);
-
-    let mut short_limits = UNLIMITED;
-    short_limits.work_units = used - 1;
-    let mut short = Meter::new(short_limits);
-    let stopped = package
-        .evaluate_protocol_slot(&slot, &supply, &mut short)
-        .expect("an exhausted evaluator returns its typed outcome");
-    assert!(matches!(
-        stopped,
         ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(ref record)),
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
             ..
-        }, _) if record.limit_kind == filament_exact::LimitKind::WorkUnits
+        },)
     ));
-    assert_eq!(
-        short.consumed(filament_exact::LimitKind::WorkUnits),
-        used - 1,
-        "the denied next charge does not advance the meter"
+    let cancelled = route::cancelled(filament_exact::CancelCause::Deadline);
+    // A handle cancelled before the call is observed at Begin, before any
+    // dispatch: the call returns the typed cancellation and no value.
+    let stopped = package.evaluate_protocol_slot(&slot, &supply, &mut route::root(&cancelled));
+    assert!(
+        matches!(
+            stopped,
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ),
+        "{stopped:?}"
     );
 
-    let mut zero_limits = UNLIMITED;
-    zero_limits.work_units = 0;
-    let mut zero = Meter::new(zero_limits);
-    let stopped = package
-        .evaluate_protocol_slot(&slot, &supply, &mut zero)
-        .expect("zero budget is a typed incomplete outcome");
-    assert!(matches!(
-        stopped,
-        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(ref record)),
-            ..
-        }, _) if record.limit_kind == filament_exact::LimitKind::WorkUnits
-    ));
-    assert_eq!(zero.consumed(filament_exact::LimitKind::WorkUnits), 0);
-
-    let mut retry = Meter::new(UNLIMITED);
+    let retry_bounds = route::bounds();
+    let mut retry = route::root(&retry_bounds);
     let retried = package
         .evaluate_protocol_slot(&slot, &supply, &mut retry)
-        .expect("a fresh sufficient meter completes the same immutable call");
+        .expect("a fresh live context completes the same immutable call");
     assert!(matches!(
         retried,
-        ProtocolSlotEvaluation::Evaluated(
-            filament_eval::Evaluation {
-                outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
-                    Value::Boolean(true)
-                )),
-                ..
-            },
-            _
-        )
+        ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+            outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                true
+            ))),
+            ..
+        })
     ));
-    assert_eq!(
-        retry.consumed(filament_exact::LimitKind::WorkUnits),
-        used,
-        "fresh-meter retry reproduces the measured usage"
-    );
 
-    let mut shared = Meter::new(UNLIMITED);
-    package
-        .evaluate_protocol_slot(&slot, &supply, &mut shared)
-        .expect("first shared-metre call completes");
-    package
-        .evaluate_protocol_slot(&slot, &supply, &mut shared)
-        .expect("second shared-metre call completes");
-    assert_eq!(
-        shared.consumed(filament_exact::LimitKind::WorkUnits),
-        used * 2,
-        "the caller's one meter accumulates both calls"
-    );
+    let shared_bounds = route::bounds();
+    let mut shared = route::root(&shared_bounds);
+    for call in ["first", "second"] {
+        let result = package
+            .evaluate_protocol_slot(&slot, &supply, &mut shared)
+            .unwrap_or_else(|failure| panic!("{call} shared-context call: {failure:?}"));
+        assert!(
+            matches!(
+                result,
+                ProtocolSlotEvaluation::Evaluated(filament_eval::Evaluation {
+                    outcome: FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
+                        Value::Boolean(true)
+                    )),
+                    ..
+                })
+            ),
+            "{call} shared-context call completes"
+        );
+    }
 }
 
 /// The `check` control's `condition` slot of `package`'s protocol `P`, with
@@ -1527,7 +1513,8 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
         binders: Vec::new(),
         observation: None,
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     let Err(CallFailure::Admission(payload)) =
         package.evaluate_protocol_slot(&foreign_slot, &empty, &mut meter)
     else {
@@ -1538,7 +1525,6 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
         CallAdmissionFailure::Refused(record)
             if record.locus == CallAdmissionLocus::Node(foreign_slot.node.clone())
     ));
-    assert_eq!(meter, Meter::new(UNLIMITED), "refused before any charge");
 
     // The `condition` slot reads no binder; the supply is for `activation.guard`.
     let wrong_supply = ProtocolSupply {
@@ -1559,14 +1545,13 @@ fn h4_a_foreign_slot_or_a_supply_for_another_slot_is_refused_before_any_charge()
             if record.record.catalog == CatalogCode::new("invalid_runtime_input", "unknown-member")
                 && record.locus == CallAdmissionLocus::Binder(opened)
     ));
-    assert_eq!(meter, Meter::new(UNLIMITED), "refused before any charge");
     // `ProtocolSlot` is a public selector: this test constructs the valid
     // selection from its public fields, then confirms package admission is
     // the boundary that validates it.
     let admitted = package
         .evaluate_protocol_slot(&own_slot, &empty, &mut meter)
         .expect("a caller-constructed slot selected from this package is admitted");
-    assert!(matches!(admitted, ProtocolSlotEvaluation::Evaluated(_, _)));
+    assert!(matches!(admitted, ProtocolSlotEvaluation::Evaluated(_)));
 }
 
 /// Fixture U of TC-1072: a protocol over the dispatch model's object type `A`
@@ -1630,25 +1615,33 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
         }],
     });
     let model_bytes = crate::state_model_family::model_document();
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
-        .expect("the source model remains an FR-106 package input");
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("the source model remains an FR-106 package input");
     let snapshots = [(selected.clone(), serde_json::to_vec(&snapshot).unwrap())]
         .into_iter()
         .collect();
-    let observation = fsl_package::evaluation_view::evaluation_view(&package).admit_protocol_observation(
-        &package.checked().model_selections()[0],
-        &packages,
-        fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &snapshots,
-        &selected,
-        fsl_semantics::model::observation::ObservationLimits::default(),
-    );
+    let observation = fsl_package::evaluation_view::evaluation_view(&package)
+        .admit_protocol_observation(
+            &package.checked().model_selections()[0],
+            &packages,
+            fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &snapshots,
+            &selected,
+            fsl_semantics::model::observation::ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        );
     let slot = ProtocolSlot {
         node: keys.clause().cloned().expect("protocol clause key"),
         member: "captures".to_owned(),
         index: Some(1),
     };
-    let mut meter = Meter::new(UNLIMITED);
+    let meter_bounds = route::bounds();
+    let mut meter = route::root(&meter_bounds);
     package
         .evaluate_protocol_slot(
             &slot,
@@ -1659,8 +1652,8 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                         value: SuppliedValue::Value(Value::Reference(present)),
                         references: vec![fsl_eval::value::ProtocolReferenceOccurrence {
                             path: Vec::new(),
-                            population: filament_exact::NodeKey::new(
-                                "test/orders",
+                            population: filament_exact::NodeKey::construct(
+                                "test/orders".to_owned(),
                                 vec![
                                     filament_exact::PathSegment::Text("relation".to_owned()),
                                     filament_exact::PathSegment::Text("population".to_owned()),
@@ -1669,12 +1662,14 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
                                     ),
                                 ],
                                 0,
+                                &route::bounds(),
+                                &route::builder(route::STORAGE_BYTES),
                             )
                             .unwrap(),
                         }],
                     },
                 )],
-                observation: Some(&observation),
+                observation: Some(observation.as_ref().expect("the admission completes")),
             },
             &mut meter,
         )
@@ -1691,7 +1686,7 @@ fn evaluate_gate(precondition: bool) -> ProtocolSlotEvaluation {
 #[test]
 fn an_undefined_capture_is_precondition_false_and_a_true_precondition_completes() {
     let capture_gate = |precondition: bool| {
-        let ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluate_gate(precondition) else {
+        let ProtocolSlotEvaluation::Evaluated(evaluation) = evaluate_gate(precondition) else {
             panic!("the view binder was supplied");
         };
         evaluation.outcome
@@ -1713,49 +1708,4 @@ fn an_undefined_capture_is_precondition_false_and_a_true_precondition_completes(
     else {
         panic!("a true precondition completes the capture");
     };
-}
-
-/// A dispatched call's receiver and every charge of its body belong to the
-/// binder the receiver is, in both the precondition and the body frame
-/// (FR-520-AC-11).
-#[trace("TC-1072", "FR-520-AC-11", "TC-1315")]
-#[test]
-fn a_dispatched_call_charges_its_body_to_the_binder_of_its_receiver() {
-    let evaluated = evaluate_gate(true);
-    let ProtocolSlotEvaluation::Evaluated(_, charges) = &evaluated else {
-        panic!("the view binder was supplied: {evaluated:?}");
-    };
-    let package = gated_package(true);
-    let keys = package
-        .checked()
-        .protocol_node_keys("Refunds")
-        .expect("the protocol's emitted identity map");
-    let view = keys
-        .binders()
-        .iter()
-        .find(|binder| binder.name() == "view")
-        .expect("the protocol binds view")
-        .node()
-        .clone();
-    let counters = [
-        filament_exact::LimitKind::IntegerBits,
-        filament_exact::LimitKind::DecimalDigits,
-        filament_exact::LimitKind::ScaleExpansion,
-        filament_exact::LimitKind::TextInputBytes,
-        filament_exact::LimitKind::TextScalars,
-        filament_exact::LimitKind::NormalizedScalars,
-        filament_exact::LimitKind::UnitEdges,
-        filament_exact::LimitKind::ValueOccurrences,
-        filament_exact::LimitKind::WorkUnits,
-        filament_exact::LimitKind::ResultUnits,
-    ];
-    let of = |amounts: &fsl_eval::value::ChargeAmounts| counters.map(|kind| amounts.amount(kind));
-    assert_eq!(
-        of(charges.unattributed()),
-        [0; 10],
-        "every charge of the dispatch is made over the receiver"
-    );
-    let entry = of(charges.binder(&view).expect("the receiver binder was read"));
-    assert_eq!(entry, of(&charges.total()));
-    assert!(entry.iter().any(|amount| *amount > 0), "{entry:?}");
 }

@@ -37,6 +37,7 @@ pub(super) fn shadow_refusals(
     native_names: &BTreeSet<String>,
     scope: &Scope,
     signatures: &Signatures,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Vec<(Span, SemanticCheckRefusal)> {
     let mut refusals = Vec::new();
     let mut seen: BTreeMap<String, Vec<(Vec<ScopeSegment>, Span)>> = BTreeMap::new();
@@ -55,7 +56,7 @@ pub(super) fn shadow_refusals(
                     &binder.name.name,
                     alias_names,
                     native_names,
-                    scope.for_declaration(&protocol.name.name),
+                    scope.for_declaration(&protocol.name.name, exact),
                     signatures,
                 )
             });

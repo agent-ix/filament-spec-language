@@ -13,63 +13,11 @@ use crate::analyze_cli_support::order_protocol;
 
 pub(crate) mod package;
 
-fn assert_json_parity(
-    left: &serde_json::Value,
-    right: &serde_json::Value,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) {
-    fn equal(
-        left: &serde_json::Value,
-        right: &serde_json::Value,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> bool {
-        owner
-            .admit_work(1)
-            .expect("fixture comparison work is admitted before traversal");
-        match (left, right) {
-            (Value::Null, Value::Null) => true,
-            (Value::Bool(left), Value::Bool(right)) => left == right,
-            (Value::Number(left), Value::Number(right)) => left == right,
-            (Value::String(left), Value::String(right)) => {
-                owner
-                    .admit_work(
-                        u64::try_from(left.len().saturating_add(right.len()))
-                            .expect("bounded fixture text"),
-                    )
-                    .expect("fixture text work is admitted before comparison");
-                left == right
-            }
-            (Value::Array(left), Value::Array(right)) => {
-                left.len() == right.len()
-                    && left
-                        .iter()
-                        .zip(right)
-                        .all(|(left, right)| equal(left, right, owner))
-            }
-            (Value::Object(left), Value::Object(right)) => {
-                left.len() == right.len()
-                    && left.iter().all(|(key, left)| {
-                        owner
-                            .admit_work(u64::try_from(key.len()).expect("bounded fixture key"))
-                            .expect("fixture key work is admitted before lookup");
-                        right
-                            .get(key)
-                            .is_some_and(|right| equal(left, right, owner))
-                    })
-            }
-            _ => false,
-        }
-    }
-    assert!(equal(left, right, owner), "recording JSON fields differ");
+fn assert_json_parity(left: &serde_json::Value, right: &serde_json::Value) {
+    assert_eq!(left, right, "recording JSON fields differ");
 }
 
 fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessment) {
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
-        },
-    );
     assert_eq!(left.obligations().len(), right.obligations().len());
     for (left, right) in left.obligations().iter().zip(right.obligations()) {
         assert_eq!(left.obligation, right.obligation);
@@ -92,8 +40,16 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
     }
     assert_eq!(left.closure().state, right.closure().state);
     assert_eq!(left.closure().producer, right.closure().producer);
-    assert_eq!(left.closure().premises.len(), right.closure().premises.len());
-    for (left, right) in left.closure().premises.iter().zip(&right.closure().premises) {
+    assert_eq!(
+        left.closure().premises.len(),
+        right.closure().premises.len()
+    );
+    for (left, right) in left
+        .closure()
+        .premises
+        .iter()
+        .zip(&right.closure().premises)
+    {
         assert_eq!(left.kind, right.kind);
         assert_eq!(left.instance, right.instance);
         assert_eq!(left.node, right.node);
@@ -119,14 +75,14 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     observation: ri,
                 },
             ) => {
-                assert_json_parity(la, ra, &mut owner);
+                assert_json_parity(la, ra);
                 match (lr, rr) {
-                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (Some(l), Some(r)) => assert_json_parity(l, r),
                     (None, None) => {}
                     _ => panic!("registration parity"),
                 }
                 match (lretry, rretry) {
-                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (Some(l), Some(r)) => assert_json_parity(l, r),
                     (None, None) => {}
                     _ => panic!("retry parity"),
                 }
@@ -145,7 +101,7 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                     observation: ri,
                 },
             ) => {
-                assert_json_parity(l, r, &mut owner);
+                assert_json_parity(l, r);
                 assert_eq!(lo, ro);
                 assert_eq!(li, ri);
             }
@@ -167,17 +123,17 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
             ) => {
                 assert_eq!(li, ri);
                 match (lr, rr) {
-                    (Some(l), Some(r)) => assert_json_parity(l, r, &mut owner),
+                    (Some(l), Some(r)) => assert_json_parity(l, r),
                     (None, None) => {}
                     _ => panic!("registration parity"),
                 }
                 assert_eq!(lo.instance, ro.instance);
                 assert_eq!(lo.node, ro.node);
-                assert_json_parity(&lo.path, &ro.path, &mut owner);
+                assert_json_parity(&lo.path, &ro.path);
                 assert_eq!(lo.ordinal, ro.ordinal);
                 assert_eq!(lk.len(), rk.len());
                 for (l, r) in lk.iter().zip(rk) {
-                    assert_json_parity(l, r, &mut owner);
+                    assert_json_parity(l, r);
                 }
                 assert_eq!(lv, rv);
             }
@@ -196,10 +152,10 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                 },
             ) => {
                 assert_eq!(ls, rs);
-                assert_json_parity(li, ri, &mut owner);
+                assert_json_parity(li, ri);
                 assert_eq!(lo.instance, ro.instance);
                 assert_eq!(lo.node, ro.node);
-                assert_json_parity(&lo.path, &ro.path, &mut owner);
+                assert_json_parity(&lo.path, &ro.path);
                 assert_eq!(lo.ordinal, ro.ordinal);
                 assert_eq!(ln, rn);
             }
@@ -218,10 +174,10 @@ fn assert_assessment_parity(left: &RecordingAssessment, right: &RecordingAssessm
                 },
             ) => {
                 assert_eq!(lc, rc);
-                assert_json_parity(lm, rm, &mut owner);
+                assert_json_parity(lm, rm);
                 assert_eq!(lk.len(), rk.len());
                 for (l, r) in lk.iter().zip(rk) {
-                    assert_json_parity(l, r, &mut owner);
+                    assert_json_parity(l, r);
                 }
                 assert_eq!(lv, rv);
             }
@@ -274,7 +230,14 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
     for observation in run["observations"].as_array_mut().unwrap() {
         observation.as_object_mut().unwrap().remove("instance");
     }
-    let missing = assess_recording(&package, run.to_string().as_bytes(), None, None).unwrap_err();
+    let missing = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_err();
     assert!(missing.is_selection());
     assert_eq!(missing.pointer(), Some("/execution_instance"));
     let assessment = assess_recording(
@@ -282,6 +245,7 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
     assert!(assessment
@@ -293,6 +257,7 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
         run.to_string().as_bytes(),
         Some(&second_workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap_err();
     assert!(!wrong_header.is_selection());
@@ -303,6 +268,7 @@ fn origin_recording_requires_selection_and_inherits_the_exact_header_key() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap_err();
     assert!(!wrong_observation.is_selection());
@@ -318,7 +284,14 @@ fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() 
     let package = protocol();
     let mut run = recording(json!([]), json!({}), "closed");
     run["correlations"] = json!([]);
-    let refusal = assess_recording(&package, run.to_string().as_bytes(), None, None).unwrap_err();
+    let refusal = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_err();
     assert!(refusal.is_selection());
     assert_eq!(refusal.pointer(), Some("/execution_instance"));
     run["closure"]["premises"][0]["instance"] = json!(workflow_key());
@@ -327,6 +300,7 @@ fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() 
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap_err();
     assert!(!refusal.is_selection());
@@ -335,13 +309,13 @@ fn origin_empty_recording_still_requires_selection_and_closure_omits_instance() 
 
 #[test]
 #[trace("FSpec-FR-520-AC-23")]
-fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations() {
+fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_observations() -> Result<(), filament_exact::Stop> {
     use fsl_analyze::protocol_analysis::recording::recording_assessment_native_prefixes;
     use fsl_analyze::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::protocol::{ProtocolSystem, Sc, StepKind};
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let package = crate::litmus::package_called(
         "analysis-unit",
@@ -367,9 +341,13 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
             model: crate::litmus::PACKAGE.to_owned(),
         })
         .collect();
+    let cancel = filament_exact::Cancel::new();
+    let owner = crate::route::TestRoot::with_cancel(&cancel);
+    let owner_exec = owner.exec();
     let budget = (
-        Arc::new(Mutex::new(
-            fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            owner_exec.bounds(),
+            owner_exec.builder(),
         )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 8_000_000,
@@ -379,24 +357,57 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .model
         .simulation
         .input
-        .clone()
-        .with_reference_budget(Arc::clone(&budget.0), budget.1);
-    let cancel = filament_exact::Cancel::new();
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("genuine selected model");
-    model.cancel_plan_with(&cancel);
-    let system = ProtocolSystem::new(model, &subject, Sc)
-        .expect("genuine on-each protocol")
-        .with_identity_limits(budget.1);
-    let (initial_selector, initial) = system
-        .try_initial()
-        .unwrap()
+        .with_reference_budget(
+            Arc::clone(&budget.0),
+            budget.1,
+        );
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
+    let model = match ModelSystem::new(subject.model.simulation.clone(), &mut exec) {
+        Ok(model) => model,
+        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+            return Err(stop);
+        }
+        Err(refusal) => panic!("genuine selected model refusal: {refusal:?}"),
+    };
+    let system = match ProtocolSystem::new(model, &subject, Sc, &mut exec) {
+        Ok(system) => system.with_identity_limits(budget.1),
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
+            let detail = format!("{failure:?}");
+            if let Some(stop) = failure.kernel {
+                return Err(*stop);
+            }
+            panic!("genuine on-each protocol refusal: {detail}");
+        }
+        Err(refusal) => panic!("genuine on-each protocol refusal: {refusal:?}"),
+    };
+    let initial_states = match system.try_initial(&mut exec) {
+        Ok(states) => states,
+        Err(fsl_eval::simulation::protocol::ProtocolRefusal::InitialStop(failure)) => {
+            let detail = format!("{failure:?}");
+            if let Some(stop) = failure.kernel {
+                return Err(*stop);
+            }
+            panic!("genuine initial state refusal: {detail}");
+        }
+        Err(refusal) => panic!("genuine initial state refusal: {refusal:?}"),
+    };
+    let (initial_selector, initial) = initial_states
         .into_iter()
         .enumerate()
         .next()
-        .unwrap();
-    let (activation, mut state) = system
-        .successors(&initial)
-        .unwrap()
+        .expect("the genuine protocol has an initial state");
+    let initial_expansion = match system.successors(&initial, &mut exec) {
+        Ok(expansion) => expansion,
+        Err(failure) => {
+            let detail = format!("{failure:?}");
+            match failure.kernel {
+                Some(stop) => return Err(*stop),
+                None => panic!("the initial state expands: {detail}"),
+            }
+        }
+    };
+    let (activation, mut state) = initial_expansion
         .successors
         .into_iter()
         .find(|(step, _)| step.kind() == StepKind::Activate)
@@ -406,36 +417,63 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("actual started instance");
     let mut prefix = Vec::new();
     let activation_index = prefix.len();
-    prefix
-        .push(crate::recording_fixture::native_prefix_step(&system, &activation, &state).unwrap());
+    let activation_step = match crate::recording_fixture::native_prefix_step(
+        &system,
+        &activation,
+        &state,
+    ) {
+        Ok(Some(step)) => step,
+        Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => {
+            panic!("the real activation step has a wire form")
+        }
+        Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => return Err(stop),
+    };
+    prefix.push(activation_step);
     let mut native_bindings = Vec::new();
     for (original, kind) in [(1, StepKind::Send), (0, StepKind::Receive)] {
         let observation = &run["observations"][original];
-        let (next, step) = system
-            .successors(&state)
-            .unwrap()
-            .successors
-            .into_iter()
-            .find_map(|(transition, next)| {
-                let step =
-                    crate::recording_fixture::native_prefix_step(&system, &transition, &next)?;
-                (transition
-                    .thread()
-                    .is_some_and(|thread| thread.instance == native_instance)
-                    && crate::recording_fixture::observation_matches(
-                        &transition,
-                        observation["node"].as_str().unwrap(),
-                        observation["role"].as_str().unwrap(),
-                        &[kind],
-                        None,
-                    )
-                    && crate::recording_fixture::record_agrees(
-                        &step,
-                        observation["kind"].as_str().unwrap(),
-                        observation,
-                    ))
-                .then_some((next, step))
-            })
+        let expansion = match system.successors(&state, &mut exec) {
+            Ok(expansion) => expansion,
+            Err(failure) => {
+                let detail = format!("{failure:?}");
+                match failure.kernel {
+                    Some(stop) => return Err(*stop),
+                    None => panic!("the current protocol state expands: {detail}"),
+                }
+            }
+        };
+        let mut selected = None;
+        for (transition, next) in expansion.successors {
+            let step = match crate::recording_fixture::native_prefix_step(
+                &system,
+                &transition,
+                &next,
+            ) {
+                Ok(Some(step)) => step,
+                Ok(None) | Err(fsl_eval::simulation::StateKeyError::Encoding(_)) => continue,
+                Err(fsl_eval::simulation::StateKeyError::Stopped(stop)) => return Err(stop),
+            };
+            if transition
+                .thread()
+                .is_some_and(|thread| thread.instance == native_instance)
+                && crate::recording_fixture::observation_matches(
+                    &transition,
+                    observation["node"].as_str().unwrap(),
+                    observation["role"].as_str().unwrap(),
+                    &[kind],
+                    None,
+                )
+                && crate::recording_fixture::record_agrees(
+                    &step,
+                    observation["kind"].as_str().unwrap(),
+                    observation,
+                )
+            {
+                selected = Some((next, step));
+                break;
+            }
+        }
+        let (next, step) = selected
             .expect("the authored row matches a real enabled action of the activated instance");
         native_bindings.push(json!({"observation":original,"transition":prefix.len()}));
         prefix.push(step);
@@ -451,6 +489,8 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
     }))
     .unwrap();
     let assess = |run: &Value, bindings: &RecordingWorkflowBindings| {
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
         recording_assessment_native_prefixes(
             &system,
             run.to_string().as_bytes(),
@@ -464,7 +504,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
                 workflow_bindings: Some(bindings),
             },
             &budget,
-            &cancel,
+            &mut exec,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::PreparationOutput(0),
                 form: "incremental-workflow-selection",
@@ -480,7 +520,10 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         .expect("the actual first causal prefix");
     assert!(first.owner_refusal().is_none());
     assert!(first.evidence_refusal().is_none());
-    assert!(prefixes[0].obligations().iter().any(|row| row.witness == [1]));
+    assert!(prefixes[0]
+        .obligations()
+        .iter()
+        .any(|row| row.witness == [1]));
     assert!(prefixes[0]
         .obligations()
         .iter()
@@ -505,6 +548,7 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
         refusal.pointer(),
         Some("/workflow_bindings/entries/0/instance")
     );
+    Ok(())
 }
 
 #[test]
@@ -526,10 +570,19 @@ fn empty_on_each_selection_binds_no_instance_and_supplies_no_lifecycle_authority
     }))
     .unwrap();
     for bindings in [None, Some(&empty)] {
-        let assessment =
-            assess_recording(&package, run.to_string().as_bytes(), None, bindings).unwrap();
+        let assessment = assess_recording(
+            &package,
+            run.to_string().as_bytes(),
+            None,
+            bindings,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         assert_eq!(assessment.global().label, "inconclusive");
-        assert_eq!(assessment.global().cause.as_deref(), Some("incomplete-input"));
+        assert_eq!(
+            assessment.global().cause.as_deref(),
+            Some("incomplete-input")
+        );
         assert!(!assessment.global().complete);
         assert!(assessment
             .obligations()
@@ -671,6 +724,7 @@ fn assess_duplicate_delivery(
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable delivery recording")
 }
@@ -764,6 +818,7 @@ fn assess_paid(
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable paid recording")
 }
@@ -798,10 +853,12 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
         closed.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global().label, "proved",
+        assessed.global().label,
+        "proved",
         "{:#?}",
         assessed.obligations()
     );
@@ -818,10 +875,12 @@ fn a_closed_recording_assesses_observed_and_unobserved_obligations() {
         open.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global().label, "inconclusive",
+        assessed.global().label,
+        "inconclusive",
         "{:#?}",
         assessed.obligations()
     );
@@ -865,10 +924,17 @@ fn a_false_control_guard_on_a_second_instance_refutes() {
             {"kind":"branch", "node":"Flow::Main::Decide::yes", "instance":second_workflow_key()}
         ]}
     });
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("readable run");
     assert_eq!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -899,10 +965,12 @@ fn an_empty_closed_recording_does_not_prove_vacuously() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global().label, "proved",
+        assessed.global().label,
+        "proved",
         "{:#?}",
         assessed.obligations()
     );
@@ -927,11 +995,13 @@ fn an_incomplete_closure_is_admitted_and_keeps_closure_pending() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("incomplete is an admitted closure state");
     assert_eq!(assessed.closure().state, "incomplete");
     assert_eq!(
-        assessed.global().label, "inconclusive",
+        assessed.global().label,
+        "inconclusive",
         "{:#?}",
         assessed.obligations()
     );
@@ -977,6 +1047,7 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("complete per-member fan-out premise set");
     let role_instance =
@@ -1007,7 +1078,8 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         ]
     );
     assert_eq!(
-        assessed.global().label, "inconclusive",
+        assessed.global().label,
+        "inconclusive",
         "{:#?}",
         assessed.obligations()
     );
@@ -1031,6 +1103,7 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         omitted.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("an omitted observed fan-out member is refused");
     assert!(
@@ -1045,6 +1118,7 @@ fn fanout_branch_closure_premises_include_each_role_instance() {
         crossed.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("a cross-wired fan-out member is refused");
     assert!(
@@ -1101,6 +1175,7 @@ fn fanout_join_policies_do_not_reuse_a_member_closure_for_another_member() {
             run.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("readable partial fan-out closure");
         assert!(
@@ -1133,6 +1208,7 @@ fn an_undeclared_role_is_a_correspondence_refusal() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("role is absent");
     assert_eq!(refusal.code().cause(), "missing-name");
@@ -1161,6 +1237,7 @@ fn a_declared_but_wrongly_owned_role_is_an_unexpected_observation() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("known role and node");
     assert!(
@@ -1195,6 +1272,7 @@ fn a_node_repeated_outside_a_repeat_is_unexpected() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(assessed.obligations().iter().any(|entry| {
@@ -1228,10 +1306,12 @@ fn two_cases_of_one_choice_are_not_a_single_decision() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_eq!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -1264,6 +1344,7 @@ fn a_send_in_an_unselected_choice_branch_is_unexpected() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("known send node");
     assert_eq!(assessed.global().label, "refuted");
@@ -1306,10 +1387,12 @@ fn a_closed_path_does_not_require_actions_in_an_unselected_case() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -1350,6 +1433,7 @@ fn a_false_bound_event_constraint_is_a_violated_obligation() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("known event node");
     assert!(
@@ -1410,6 +1494,7 @@ fn receive_before_send_is_a_causal_order_violation() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("well-formed recording");
     assert_eq!(assessed.global().label, "refuted");
@@ -1453,6 +1538,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
             run.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("readable recording")
     };
@@ -1509,6 +1595,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
             recording.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("batch assessment");
         let mut incremental = None;
@@ -1520,6 +1607,7 @@ fn compensation_windows_use_declared_clock_and_remain_pending_without_a_reading(
                     prefix.to_string().as_bytes(),
                     Some(&workflow_key()),
                     None,
+                    &mut crate::route::TestRoot::new().exec(),
                 )
                 .expect("incremental assessment"),
             );
@@ -1590,6 +1678,7 @@ fn assert_m_z_a(package: &fsl_package::CheckedPackage, [m, z, a]: [usize; 3]) {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("independent observer");
     assert_duplicate_effects(&assessment, &[[m, z], [m, a]]);
@@ -1647,6 +1736,7 @@ fn duplicate_effect_unordered_tie_chooses_least_identity() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("independent effects");
     assert_duplicate_effects(&assessment, &[[1, 0]]);
@@ -1709,6 +1799,7 @@ fn duplicate_effect_malformed_identity_is_refused_before_counting() {
                 run.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect_err("each business-effect identity must be valid");
             assert_eq!(refusal.cause(), "invalid-value");
@@ -1729,6 +1820,7 @@ fn duplicate_effect_one_key_unequal_facts_is_identity_refusal() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("identity contradiction before obligations");
     assert_eq!(refusal.cause(), "invalid-value");
@@ -1750,6 +1842,7 @@ fn duplicate_effect_witness_indices_survive_prefix_remap() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("causal prefixes");
     assert_duplicate_effects(&prefixes[0], &[]);
@@ -1824,6 +1917,7 @@ fn failed_attempt_then_successful_retry_has_one_effect_and_no_duplicate() {
                 run.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("readable forward attempts with original recovery evidence");
             let attempts: Vec<_> = assessed
@@ -1918,6 +2012,7 @@ fn two_successful_attempt_effects_keep_outcomes_beside_the_duplicate_fact() {
                 run.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("readable forward attempts with original recovery evidence");
             let attempts: Vec<_> = assessed
@@ -2104,6 +2199,7 @@ fn a_closed_empty_recording_reports_static_causal_edges_as_missing() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("empty recording remains assessable");
     assert!(
@@ -2135,8 +2231,14 @@ fn compensation_windows_are_assessed_for_each_instance() {
     second["clocks"] = json!({"c": 130});
     let mut run = paid_recording(json!([first, second]));
     run.as_object_mut().unwrap().remove("execution_instance");
-    let assessed =
-        assess_recording(&package, run.to_string().as_bytes(), None, None).expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        run.to_string().as_bytes(),
+        None,
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("readable run");
     let windows = assessed
         .obligations()
         .iter()
@@ -2169,6 +2271,7 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
         open.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable open paid recording");
     assert!(
@@ -2193,6 +2296,7 @@ fn v1_protocol_022_open_untriggered_compensation_awaits_attempt_but_closed_is_sa
         closed.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable paid recording");
     assert!(
@@ -2238,6 +2342,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
                 replay.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("equal replay");
             let replay_entry = replay_assessed
@@ -2259,6 +2364,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
                 retry.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("readable retry run");
             let retry_entry = retry_assessed
@@ -2284,6 +2390,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
                 before_effect.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("readable ordering violation");
             let before_entry = before_assessed
@@ -2316,6 +2423,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
                 missing_recovery.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("closed compensation attempt missing recovery");
             let missing_entry = missing_assessed
@@ -2352,6 +2460,7 @@ fn v1_protocol_021_compensation_entries_publish_ordered_violations_and_retry_cau
                 ordered_violations.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("three compensation ordering violations are assessed");
             let entry = assessed
@@ -2459,6 +2568,7 @@ fn conflicting_registration_binding_is_refused_before_assessment() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("a registration cannot bind two forward effect occurrences");
     assert_eq!(refusal.cause(), "invalid-value");
@@ -2490,6 +2600,7 @@ fn closed_compensation_without_forward_effect_is_misordered() {
                 run.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("readable closed recording");
             let entry = assessed
@@ -2524,6 +2635,7 @@ fn an_unregistered_compensation_is_not_required_when_its_effect_was_not_observed
         closed.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable paid recording");
     assert!(!assessed
@@ -2559,6 +2671,7 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
                 run.to_string().as_bytes(),
                 Some(&workflow_key()),
                 None,
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("readable run");
             assert!(
@@ -2574,11 +2687,7 @@ fn compensation_order_uses_local_order_when_observation_array_is_reversed() {
     );
 }
 
-#[trace(
-    "FR-895-AC-47",
-    "FR-895-AC-51",
-    "FR-990-AC-17"
-)]
+#[trace("FR-895-AC-47", "FR-895-AC-51", "FR-990-AC-17")]
 #[test]
 fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_selected_commit() {
     let source = PAY.replace("commit never;", "commit Main::Committed;")
@@ -2636,6 +2745,7 @@ fn compensation_witness_merges_attempts_and_recoveries_between_effect_and_select
                     run.to_string().as_bytes(),
                     Some(&workflow_key()),
                     None,
+                    &mut crate::route::TestRoot::new().exec(),
                 )
                 .expect("recording");
                 let entry = assessment
@@ -2692,6 +2802,7 @@ fn compensation_attempts_require_the_original_closed_outcome_label() {
             run.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("admitted FR-236 attempt label");
         let entry = assessment
@@ -2723,6 +2834,7 @@ fn compensation_attempts_require_the_original_closed_outcome_label() {
             run.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect_err("invalid original attempt label");
         assert_eq!(
@@ -2760,6 +2872,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
         send_only.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -2777,8 +2890,14 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
     let zero_capacity = base.replace("capacity 4", "capacity 0");
     let package = crate::litmus::package_called("analysis-unit", &zero_capacity);
     let open = send_only.clone().to_string().replace("closed", "open");
-    let assessed = assess_recording(&package, open.as_bytes(), Some(&workflow_key()), None)
-        .expect("readable run");
+    let assessed = assess_recording(
+        &package,
+        open.as_bytes(),
+        Some(&workflow_key()),
+        None,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("readable run");
     assert!(
         assessed.obligations().iter().any(|entry| {
             entry.obligation.kind == "channel-premise"
@@ -2815,6 +2934,7 @@ fn channel_delivery_minimum_and_capacity_are_assessed() {
         lossy.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -2854,6 +2974,7 @@ fn a_receive_correlated_to_a_send_on_another_channel_is_wrongly_correlated() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the cross-channel correlation is a conformance violation");
     assert!(assessed.obligations().iter().any(|entry| {
@@ -2893,6 +3014,7 @@ fn repeat_control_reports_a_run_over_its_checked_maximum() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -2935,6 +3057,7 @@ fn repeated_nodes_within_the_checked_repeat_bound_remain_enabled() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -2972,10 +3095,12 @@ fn mixed_cases_across_repeat_iterations_remain_pending() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_ne!(
-        assessed.global().label, "refuted",
+        assessed.global().label,
+        "refuted",
         "{:#?}",
         assessed.obligations()
     );
@@ -3020,6 +3145,7 @@ fn fanout_choice_guard_uses_the_binder_for_its_role_instance() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable replicated-role choice observations");
     assert!(
@@ -3074,6 +3200,7 @@ fn repeated_same_case_checks_each_guard_observation() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable repeated-choice recording");
     assert!(
@@ -3111,10 +3238,7 @@ fn repeated_same_case_checks_each_guard_observation() {
             Some(crate::recording_fixture::litmus_subject(&source, "Flow", "cores", "core")))]}),
     );
     crate::recording_fixture::append_documents(&path, vec![json!({"file": "recording.json"})]);
-    let result = crate::analyze_cli_support::analyze_under(
-        &path,
-        &[(fsl_foundation::Setting::I2WorkUnits, 10_000_000)],
-    );
+    let result = crate::analyze_cli_support::analyze_under(&path, &[]);
     let item = result.item(0);
     assert_eq!(
         crate::analyze_cli_support::label(&item),
@@ -3170,6 +3294,7 @@ fn parallel_join_obligation_reads_branch_closure_premises() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -3207,6 +3332,7 @@ fn check_control_evaluates_its_checked_body_against_prior_recorded_state() {
             run.to_string().as_bytes(),
             Some(&workflow_key()),
             None,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("readable run");
         assert!(
@@ -3252,6 +3378,7 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -3274,6 +3401,7 @@ fn predicate_join_evaluates_the_checked_function_over_branch_premises() {
         incomplete.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("omitted closure premise is refused");
     assert!(
@@ -3306,6 +3434,7 @@ fn v1_protocol_017_fifo_channel_premise_detects_reversed_delivery_order() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert!(
@@ -3336,6 +3465,7 @@ fn closure_workflow_premise_is_retained_as_recorded_fact() {
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     assert_eq!(assessed.closure().premises.len(), 1);
@@ -3378,6 +3508,7 @@ fn requirement_item(closure: &str) -> (RecordingVerdict, RecordingGlobalResult) 
         run.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("readable run");
     let verdict = assessed
@@ -3506,6 +3637,7 @@ fn v1_protocol_020_native_compensation_publication_retains_each_registration_key
         payload.to_string().as_bytes(),
         Some(&workflow_key()),
         None,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("same actual assessment before publication");
     assert_eq!(rows.len(), assessment.obligations().len());

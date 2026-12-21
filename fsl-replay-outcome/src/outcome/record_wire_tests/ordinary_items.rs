@@ -3,7 +3,6 @@
 
 #[path = "../../../../fsl-replay-certificate-check/src/model_check/replay/ordinary_item_fixture.rs"]
 mod fixture;
-use filament_exact::Cancel;
 use fixture::{ordinary, original_budget, LOCUS};
 use ix_trace_rs::trace;
 
@@ -19,16 +18,26 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: u64::MAX,
         },
     );
-    let item =
-        crate::outcome::OutcomeItem::from_analyze_using(
-            &mut terminal, Some(serde_json::json!({})), None, &mut output_owner,
-        ).expect("the test owner admits the ordinary observed item");
-    let document = crate::outcome::OutcomeDocument::settled(fsl_replay_base::outcome::label::Operation::Analyze, None, vec![item])
-        .with_empty_analyze_members();
+    let item = crate::outcome::OutcomeItem::from_analyze_using(
+        &mut terminal,
+        Some(serde_json::json!({})),
+        None,
+        &mut output_owner,
+        &fsl_foundation::identity_text::WireLimits::new(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ),
+    )
+    .expect("the test owner admits the ordinary observed item");
+    let document = crate::outcome::OutcomeDocument::settled(
+        fsl_replay_base::outcome::label::Operation::Analyze,
+        None,
+        vec![item],
+    )
+    .with_empty_analyze_members();
     let original = serde_json::json!({
         "format": fsl_replay_base::outcome::label::OUTCOME_FORMAT,
         "operation": "analyze",
@@ -47,17 +56,21 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
     let bytes = serde_json::to_vec(&candidate).unwrap();
     let shared = crate::outcome::read_outcome_document(&bytes)
         .expect("the original ordinary outcome reader admits these exact scalar values");
-    let actual = ordinary(&original_budget(1_000_000, 1_000_000), &bytes, &original)?;
+    let cancel = filament_exact::Cancel::new();
+    let original_budget = original_budget(&cancel);
+    let actual = ordinary(&original_budget, &bytes, &original)?;
     assert_eq!(actual["items"][0], shared.items()[0]);
     assert_eq!(
         actual["items"][0]["ordinary_detail"],
         candidate["items"][0]["ordinary_detail"]
     );
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     assert!(
         matches!(
             fsl_replay_certificate_check::model_check::replay::native_wire::materialize_recording_read_json(
-                &original_budget(1_000_000, 1_000_000),
-                &Cancel::new(),
+                &original_budget,
+                &ctx,
                 &bytes,
                 1_000_000,
                 &original,

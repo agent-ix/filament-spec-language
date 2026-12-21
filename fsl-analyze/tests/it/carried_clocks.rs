@@ -7,12 +7,13 @@
 
 use std::num::NonZeroU64;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
 use fsl_replay::{
     CertificateMember, CertificateRule, CounterexampleKind, ModelTraceObservation, ModelTraceValue,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -145,8 +146,8 @@ fn bounds_below_a_carried_clock_constant_are_rejected() {
         &temporal("retried"),
     );
     let honest = proved(claim_within(&world, GATE_CLOCKS));
-    let bound = |value: i64| Some(Integer::from(value));
-    assert_eq!(honest.scale, Integer::from(1_i64));
+    let bound = |value: i64| Some(fixture_integer_value(i128::from(value)));
+    assert_eq!(honest.scale, fixture_integer_value(i128::from(1_i64)));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(5)]);
     assert_eq!(honest.lu_bounds.upper, [bound(7), bound(7), bound(1)]);
     assert!(matches!(
@@ -157,7 +158,7 @@ fn bounds_below_a_carried_clock_constant_are_rejected() {
         CertificateRule::Malformed,
         fsl_replay::CertificateLocus::CertificateMember(CertificateMember::Bounds),
     );
-    let mut lower = honest.clone();
+    let mut lower = crate::timed_zone_checker::copy_certificate(&honest);
     lower.lu_bounds.lower[1] = None;
     crate::zone_certificate::assert_verdict(&verdict_within(&world, GATE_CLOCKS, &lower), &bounds);
     let mut upper = honest;
@@ -189,7 +190,7 @@ fn a_clock_carried_twice_keeps_the_last_fields_bound() {
     );
     let max_clocks = NonZeroU64::MIN.saturating_add(3);
     let honest = proved(claim_within(&world, max_clocks));
-    let bound = |value: i64| Some(Integer::from(value));
+    let bound = |value: i64| Some(fixture_integer_value(i128::from(value)));
     assert_eq!(honest.lu_bounds.lower, [bound(5), bound(5), bound(5), None]);
     assert_eq!(honest.lu_bounds.upper, [None, None, None, None]);
     assert!(matches!(
@@ -219,13 +220,15 @@ fn a_task_automaton_ceiling_follows_a_carried_clock() {
         ),
     );
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN.saturating_add(1))
+    let root = crate::route::TestRoot::new();
+    let ctx = root.exec();
+    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN.saturating_add(1), &ctx)
         .expect("a timed subject");
-    let product = TaskProductSystem::new(timed, "OneFp").expect("a checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let product = TaskProductSystem::new(timed, "OneFp", &ctx).expect("a checked task product");
+    let automaton = TaskAutomaton::new(&product, &ctx).expect("the fixture automaton fits");
     let ceilings: Vec<Rational> = automaton.clocks()[..3]
         .iter()
-        .map(|clock| clock.ceiling.clone())
+        .map(|clock| clock.ceiling.fixture_copy())
         .collect();
     assert_eq!(ceilings, [whole(5), whole(5), whole(0)]);
 }

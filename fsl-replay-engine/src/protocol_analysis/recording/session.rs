@@ -6,7 +6,8 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Bounds, StorageLease};
+use fsl_eval::context::EvalContext;
 use fsl_foundation::WorkflowInstanceKey;
 use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
 use ix_trace_rs::implements;
@@ -32,8 +33,6 @@ pub struct SessionOpen<'s> {
     pub workflow_bindings: Option<RecordingWorkflowBindings>,
     /// The FSpec FR-059 compensation scope limits.
     pub compensation_limits: RecordingCompensationLimits,
-    /// The accounting limits a requirement clause's meter observes.
-    pub accounting: ScalarLimits,
     /// `monitor.retained_positions`: the most observations the session keeps.
     pub retained_positions: u64,
     /// `observation.input_bytes`: the most bytes one observation record has.
@@ -98,7 +97,6 @@ pub enum SessionEvent {
 /// observations, bounded by the retention limits.
 pub struct ProtocolSession<'s, 'a> {
     input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
-    cancel: &'s Cancel,
     selection: SessionSelection<'s, 'a>,
     tables: Option<JoinTables>,
     monitor_requirement: RequirementMonitor,
@@ -113,17 +111,19 @@ pub struct ProtocolSession<'s, 'a> {
     assessment: Option<SessionAssessment>,
     limit: Option<SessionLimit>,
     completion: Option<super::native::NativeRecordingCompletion<'s, 'a, 's>>,
+    /// The route storage the retained native binding holds.
+    _binding_storage: Option<StorageLease>,
+    /// The route storage the retained native assessment and backend hold.
+    assessment_storage: Option<StorageLease>,
 }
 
 /// Original admitted stream selection. Its only native constructor is `open_native`.
 pub(super) struct NativeSessionBinding<'s, 'a> {
     pub(super) index: fsl_foundation::RequestIndex,
     input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
-    cancel: &'s Cancel,
     name: String,
     compensation_limits: RecordingCompensationLimits,
     workflow_bindings: Option<RecordingWorkflowBindings>,
-    accounting: ScalarLimits,
     execution_instance: Option<WorkflowInstanceKey>,
 }
 
@@ -133,7 +133,7 @@ enum SessionSelection<'s, 'a> {
 }
 
 enum SessionAssessment {
-    Observed(RecordingAssessment),
+    Observed(Box<RecordingAssessment>),
     Native(Arc<RecordingAssessment>),
 }
 
@@ -155,12 +155,14 @@ impl<'s, 'a> SessionSelection<'s, 'a> {
     }
 }
 
+/// Reserve, under the original invocation's ledger and the caller's route,
+/// the bytes a native session retains, before it retains them.
 #[implements("FR-895-AC-58", "FR-621-AC-42")]
-fn capture_charge(
+fn capture_storage(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    cancel: &Cancel,
+    bounds: &Bounds,
     bytes: usize,
-) -> Result<(), RecordingRefusal> {
+) -> Result<StorageLease, RecordingRefusal> {
     let original = input.reference_budget().ok_or_else(|| {
         RecordingRefusal::unavailable("package recording requires original invocation authority")
     })?;
@@ -169,28 +171,22 @@ fn capture_charge(
         source: filament_contract_model::NativeJoinLocusSource::AdapterRow(0),
         form: "recording_native_assessment",
     };
-    for (kind, amount) in [
-        (filament_contract_model::NativeJoinChargeKind::Work, 1),
-        (
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            bytes as u128,
-        ),
-    ] {
-        fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-            &original, cancel, kind, amount, locus,
-        )
-        .map_err(RecordingRefusal::native_prefix_failure)?;
-    }
-    Ok(())
+    fsl_replay_base::proof_result::native_prefix_refusal::reserve_recording_read(
+        &original,
+        bounds.cancel(),
+        bytes,
+        locus,
+    )
+    .map_err(RecordingRefusal::native_prefix_failure)
 }
 
 #[implements("FR-895-AC-58", "FR-621-AC-42")]
 fn capture_backend(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
-    cancel: &Cancel,
-) -> Result<fsl_foundation::BackendId, RecordingRefusal> {
+    bounds: &Bounds,
+) -> Result<(fsl_foundation::BackendId, StorageLease), RecordingRefusal> {
     const BACKEND: &str = "protocol-analysis";
-    capture_charge(input, cancel, BACKEND.len())?;
+    let lease = capture_storage(input, bounds, BACKEND.len())?;
     let mut value = String::new();
     value.try_reserve_exact(BACKEND.len()).map_err(|_| {
         RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Key(
@@ -202,7 +198,18 @@ fn capture_backend(
         ))
     })?;
     value.push_str(BACKEND);
-    Ok(fsl_foundation::BackendId::new(value))
+    Ok((fsl_foundation::BackendId::new(value), lease))
+}
+
+/// One lease for the storage two reservations hold together.
+fn joined(mut lease: StorageLease, other: StorageLease) -> Result<StorageLease, RecordingRefusal> {
+    lease.merge(other).map_err(|_| {
+        RecordingRefusal::fault(
+            "recording-session-storage",
+            "one route storage holds a native session's retained bytes",
+        )
+    })?;
+    Ok(lease)
 }
 
 fn closed_refusal(member: &'static str) -> RecordingRefusal {
@@ -214,51 +221,63 @@ fn closed_refusal(member: &'static str) -> RecordingRefusal {
     .at_recording(format!("/{member}"))
 }
 
+/// Observe the caller's route; its stop is carried.
+fn route_checkpoint(bounds: &Bounds) -> Result<(), RecordingRefusal> {
+    bounds.poll().map_err(|stop| {
+        RecordingRefusal::native_prefix_failure(NativeProtocolPrefixRefusal::Stopped {
+            stop,
+            locus: None,
+        })
+    })
+}
+
 impl<'s, 'a> ProtocolSession<'s, 'a> {
-    /// Open a session over the admitted package's own protocol. The source
-    /// route is never a fallback.
+    /// Open a session over the admitted package's own protocol, under the
+    /// caller's route. The source route is never a fallback.
     ///
     /// # Errors
     /// [`RecordingRefusal`] when the input has no original invocation
-    /// authority, does not hold the protocol, or the empty recording is refused.
+    /// authority, does not hold the protocol, the empty recording is refused,
+    /// or the route stops.
     #[implements("FR-895-AC-64")]
     pub fn open(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: SessionOpen<'_>,
-        cancel: &'s Cancel,
+        ctx: &mut EvalContext<'_>,
         monitor_requirement: RequirementMonitor,
     ) -> Result<Self, RecordingRefusal> {
-        Self::open_with(input, open, cancel, monitor_requirement, false)
+        Self::open_with(input, open, ctx, monitor_requirement, false)
     }
 
     /// Open the fixed native route, retaining the original selection before any step.
     ///
     /// # Errors
-    /// Returns the original selection, accounting or recording refusal.
+    /// Returns the original selection or recording refusal, or the route's stop.
     #[implements("FR-289-AC-3", "FR-895-AC-64")]
     pub fn open_native(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: SessionOpen<'_>,
-        cancel: &'s Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, RecordingRefusal> {
-        Self::open_with(input, open, cancel, super::monitor_requirement, true)
+        Self::open_with(input, open, ctx, super::monitor_requirement, true)
     }
 
     #[implements("FR-289-AC-3", "FR-895-AC-64")]
     fn open_with(
         input: &'s fsl_eval::simulation::model::ModelCheckInput<'a>,
         open: SessionOpen<'_>,
-        cancel: &'s Cancel,
+        ctx: &mut EvalContext<'_>,
         monitor_requirement: RequirementMonitor,
         native: bool,
     ) -> Result<Self, RecordingRefusal> {
+        route_checkpoint(ctx.bounds())?;
         if input.reference_budget().is_none() {
             return Err(RecordingRefusal::unavailable(
                 "package recording requires original invocation authority",
             ));
         }
         let package = CheckedPackage::PackageBorrowed(input);
-        let protocol = resolve_protocol(&package, open.protocol)?.ok_or_else(|| {
+        let protocol = resolve_protocol(&package, open.protocol, ctx)?.ok_or_else(|| {
             RecordingRefusal::new(
                 "invalid-value",
                 format!(
@@ -268,28 +287,28 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                 None,
             )
         })?;
-        let tables = predicate_join_tables(&package, &protocol)?;
-        if native {
-            capture_charge(
+        let tables = predicate_join_tables(&package, &protocol, ctx)?;
+        route_checkpoint(ctx.bounds())?;
+        let binding_storage = if native {
+            Some(capture_storage(
                 input,
-                cancel,
+                ctx.bounds(),
                 std::mem::size_of::<NativeSessionBinding<'_, '_>>()
                     + 2 * std::mem::size_of::<usize>(),
-            )?;
-        }
+            )?)
+        } else {
+            None
+        };
         let selection = NativeSessionBinding {
             index: fsl_foundation::RequestIndex::new(0),
             input,
-            cancel,
             name: open.protocol.to_owned(),
             compensation_limits: open.compensation_limits,
             workflow_bindings: open.workflow_bindings,
-            accounting: open.accounting,
             execution_instance: open.execution_instance,
         };
         let mut session = Self {
             input,
-            cancel,
             selection: if native {
                 SessionSelection::Native(Arc::new(selection))
             } else {
@@ -308,9 +327,11 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             assessment: None,
             limit: None,
             completion: None,
+            _binding_storage: binding_storage,
+            assessment_storage: None,
         };
-        let assessment = session.assess(&session.document(None, None, None))?;
-        let assessment = session.capture(assessment, None)?;
+        let assessment = session.assess(&session.document(None, None, None), ctx)?;
+        let assessment = session.capture(assessment, None, &|| {}, ctx.bounds())?;
         session.assessment = Some(assessment);
         Ok(session)
     }
@@ -340,23 +361,32 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         &mut self,
         assessment: RecordingAssessment,
         limit: Option<SessionLimit>,
+        checkpoint: &dyn Fn(),
+        bounds: &Bounds,
     ) -> Result<SessionAssessment, RecordingRefusal> {
         let SessionSelection::Native(binding) = &self.selection else {
-            return Ok(SessionAssessment::Observed(assessment));
+            checkpoint();
+            route_checkpoint(bounds)?;
+            return Ok(SessionAssessment::Observed(Box::new(assessment)));
         };
-        capture_charge(
+        let storage = capture_storage(
             binding.input,
-            binding.cancel,
+            bounds,
             std::mem::size_of::<RecordingAssessment>() + 2 * std::mem::size_of::<usize>(),
         )?;
-        let backend = capture_backend(binding.input, binding.cancel)?;
+        let (backend, backend_storage) = capture_backend(binding.input, bounds)?;
+        let storage = joined(storage, backend_storage)?;
         let assessment = Arc::new(assessment);
+        checkpoint();
+        route_checkpoint(bounds)?;
         self.completion = Some(super::native::NativeRecordingCompletion::stream(
             Arc::clone(binding),
             Arc::clone(&assessment),
             limit,
             backend,
         ));
+        // The retained assessment replaces the previous one, and so does its storage.
+        self.assessment_storage = Some(storage);
         Ok(SessionAssessment::Native(assessment))
     }
 
@@ -374,8 +404,8 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
     /// Take one record. A refused record leaves the state as it was.
     ///
     /// # Errors
-    /// [`RecordingRefusal`] when the record is refused or the handle was
-    /// cancelled.
+    /// [`RecordingRefusal`] when the record is refused or the caller's route
+    /// stopped.
     #[implements(
         "FR-895-AC-64",
         "FR-895-AC-65",
@@ -383,12 +413,22 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         "FR-895-AC-68",
         "FR-895-AC-69"
     )]
-    pub fn step(&mut self, record: SessionRecord) -> Result<Vec<SessionEvent>, RecordingRefusal> {
-        if let Some(cause) = self.cancel.cause() {
-            return Err(RecordingRefusal::native_prefix_failure(
-                NativeProtocolPrefixRefusal::Cancelled(cause),
-            ));
-        }
+    pub fn step(
+        &mut self,
+        record: SessionRecord,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
+        self.step_with_checkpoint(record, &|| {}, ctx)
+    }
+
+    /// Take a record, sampling the caller's clock before publishing its prefix.
+    pub fn step_with_checkpoint(
+        &mut self,
+        record: SessionRecord,
+        checkpoint: &dyn Fn(),
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
+        route_checkpoint(ctx.bounds())?;
         // FR-895-AC-69: a settled stream absorbs every later record unchanged.
         if self.limit.is_some() {
             return Ok(Vec::new());
@@ -397,17 +437,27 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             SessionRecord::Observation {
                 observation,
                 correlates,
-            } => self.observe(observation, correlates),
-            SessionRecord::Closure { closure, lifecycle } => self.close(closure, lifecycle),
+            } => self.observe(observation, correlates, checkpoint, ctx),
+            SessionRecord::Closure { closure, lifecycle } => {
+                self.close(closure, lifecycle, checkpoint, ctx)
+            }
             SessionRecord::End => Ok(Vec::new()),
         }
     }
 
-    #[implements("FR-289-AC-3", "FR-895-AC-58", "FR-895-AC-65", "FR-895-AC-68", "FR-895-AC-69")]
+    #[implements(
+        "FR-289-AC-3",
+        "FR-895-AC-58",
+        "FR-895-AC-65",
+        "FR-895-AC-68",
+        "FR-895-AC-69"
+    )]
     fn observe(
         &mut self,
         observation: Value,
         correlates: Option<usize>,
+        checkpoint: &dyn Fn(),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
         if self.closure.is_some() {
             return Err(closed_refusal("observation"));
@@ -428,10 +478,17 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         let next = self.observations.len();
         if next as u64 >= self.retained_positions {
             if let SessionSelection::Native(binding) = &self.selection {
-                let backend = capture_backend(binding.input, binding.cancel)?;
+                let (backend, backend_storage) = capture_backend(binding.input, ctx.bounds())?;
                 let Some(SessionAssessment::Native(assessment)) = self.assessment.as_ref() else {
                     unreachable!("a native session retains its actual shared assessment")
                 };
+                checkpoint();
+                route_checkpoint(ctx.bounds())?;
+                let storage = match self.assessment_storage.take() {
+                    Some(storage) => joined(storage, backend_storage)?,
+                    None => backend_storage,
+                };
+                self.assessment_storage = Some(storage);
                 self.completion = Some(super::native::NativeRecordingCompletion::stream(
                     Arc::clone(binding),
                     Arc::clone(assessment),
@@ -442,6 +499,9 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                     }),
                     backend,
                 ));
+            } else {
+                checkpoint();
+                route_checkpoint(ctx.bounds())?;
             }
             self.limit = Some(SessionLimit {
                 limit: "node count",
@@ -477,8 +537,8 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             .at_recording("/observation/role"));
         };
         let document = self.document(Some((&observation, &role, correlates)), None, None);
-        let assessment = self.assess(&document)?;
-        let assessment = self.capture(assessment, None)?;
+        let assessment = self.assess(&document, ctx)?;
+        let assessment = self.capture(assessment, None, checkpoint, ctx.bounds())?;
         self.observations.push(observation);
         self.local_order.entry(role).or_default().push(next);
         if let Some(send) = correlates {
@@ -492,13 +552,15 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         &mut self,
         closure: Value,
         lifecycle: Option<Value>,
+        checkpoint: &dyn Fn(),
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<SessionEvent>, RecordingRefusal> {
         if self.closure.is_some() {
             return Err(closed_refusal("closure"));
         }
         let document = self.document(None, Some(&closure), lifecycle.as_ref());
-        let assessment = self.assess(&document)?;
-        let assessment = self.capture(assessment, None)?;
+        let assessment = self.assess(&document, ctx)?;
+        let assessment = self.capture(assessment, None, checkpoint, ctx.bounds())?;
         self.closure = Some(closure);
         self.lifecycle = lifecycle;
         Ok(self.publish(assessment))
@@ -548,7 +610,11 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
         document
     }
 
-    fn assess(&self, document: &Value) -> Result<RecordingAssessment, RecordingRefusal> {
+    fn assess(
+        &self,
+        document: &Value,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<RecordingAssessment, RecordingRefusal> {
         let selection = RecordingSelection {
             monitor_requirement: self.monitor_requirement,
             population: None,
@@ -556,8 +622,6 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             compensation_limits: &self.selection.get().compensation_limits,
             execution_instance: self.selection.get().execution_instance.as_ref(),
             workflow_bindings: self.selection.get().workflow_bindings.as_ref(),
-            cancel: self.cancel,
-            accounting: self.selection.get().accounting,
         };
         assess_with_input(
             &CheckedPackage::PackageBorrowed(self.input),
@@ -566,6 +630,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
             selection,
             self.tables.as_ref(),
             None,
+            ctx,
         )
     }
 

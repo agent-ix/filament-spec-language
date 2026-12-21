@@ -100,6 +100,7 @@ pub struct AdmittedObserver {
     name: String,
     /// The host tool it runs.
     probed: crate::tools::Probed,
+    cancel: filament_exact::Cancel,
 }
 
 /// Admit the requested observer before the export is metered or
@@ -118,6 +119,15 @@ pub fn admit_observer(
     target: Target,
     observer: Option<&str>,
 ) -> Result<Option<AdmittedObserver>, Box<ComposedOutcome>> {
+    admit_observer_with_cancel(target, observer, &filament_exact::Cancel::new())
+}
+
+/// Admit the observer with the cancellation handle of the enclosing route.
+pub fn admit_observer_with_cancel(
+    target: Target,
+    observer: Option<&str>,
+    cancel: &filament_exact::Cancel,
+) -> Result<Option<AdmittedObserver>, Box<ComposedOutcome>> {
     let Some(observer) = observer else {
         return Ok(None);
     };
@@ -129,10 +139,11 @@ pub fn admit_observer(
             format!("observer `{observer}` is not run by this build"),
         )));
     }
-    match crate::tools::probe_tlc() {
+    match crate::tools::probe_tlc(cancel) {
         Ok(probed) => Ok(Some(AdmittedObserver {
             name: observer.to_owned(),
             probed,
+            cancel: cancel.clone(),
         })),
         Err(unavailable) => Err(Box::new(observer_refusal(
             target,
@@ -185,8 +196,8 @@ pub fn compose(
             name_map,
             records,
             unlowered,
-            work,
-            regions_written,
+            projected_nodes: _,
+            regions_written: _,
         } => assembled(
             &mut export,
             metadata,
@@ -194,7 +205,6 @@ pub fn compose(
             text,
             name_map,
             unlowered.as_ref(),
-            work.saturating_add(*regions_written),
         )?,
         Mapped::Incomplete { setting, bound } => {
             incomplete(&mut export, setting, *bound);
@@ -207,7 +217,8 @@ pub fn compose(
     };
     if category == Category::Success {
         if let (Some(observer), Mapped::Assembled { text, .. }) = (observer, mapped) {
-            export["observer"] = crate::tools::observe_tlc(&observer.probed, text, obligations);
+            export["observer"] =
+                crate::tools::observe_tlc(&observer.probed, text, obligations, &observer.cancel);
         }
     }
     let diagnostic = if export["refusal"]["code"] == "unimplemented_capability" {
@@ -256,7 +267,6 @@ pub(crate) fn assembled(
     text: &str,
     name_map: &[Value],
     unlowered: Option<&Unlowered>,
-    work: u64,
 ) -> Result<Category, ExportError> {
     if let Some(unlowered) = unlowered {
         if unlowered.fault {
@@ -302,10 +312,6 @@ pub(crate) fn assembled(
         });
         return Ok(Category::Unsupported);
     }
-    if work > metadata.limits.work_units {
-        incomplete(export, "export.work_units", metadata.limits.work_units);
-        return Ok(Category::Incomplete);
-    }
     if u64::try_from(text.len()).map_or(true, |length| length > metadata.limits.output_bytes) {
         incomplete(export, "export.output_bytes", metadata.limits.output_bytes);
         return Ok(Category::Incomplete);
@@ -324,7 +330,6 @@ pub(crate) fn assembled(
         "limits": {
             "export.output_bytes": metadata.limits.output_bytes,
             "export.nodes": metadata.limits.nodes,
-            "export.work_units": metadata.limits.work_units,
         },
     });
     export["module"] = json!(crate::module_name(metadata.source_identity));

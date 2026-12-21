@@ -17,7 +17,7 @@ relationships:
 Verify that the emission carries a source-operation identity row for each
 source-declared operation anchor, that the slots of a protocol node reaching
 such an anchor evaluate on the reader and bytes routes to the source route's
-value and charge log, that a missing, unknown or foreign row is refused before
+completed semantics, that a missing, unknown or foreign row is refused before
 any node is projected and in the order FR-390 states, and that until IR's
 FR-352 witness kind exists view creation reports the typed
 `MissingSelectedJoin`. Scope: FR-390-AC-70 to FR-390-AC-73 (QSL-1400),
@@ -64,7 +64,7 @@ Fixture E, with `Node` and `step` model-owned, is the control.
    the supply of TC-1070's retry row; S2: `Refund.recover` with the supply of
    TC-1070's recover row; S3: `Refund.recover` with the supply of TC-1072 that
    makes `target` `Unavailable`. Evaluate each on the in-process reader route
-   and the bytes route and compare value and charge log with step 0's source
+   and the bytes route and compare completed values with step 0's source
    route. (AC-71)
 3. Vectors over E-S, and over S with `Order::bump` in place of
    `Node::step`: R1 a supplier with the operation's row removed
@@ -93,11 +93,11 @@ Vectors reference TC-1070 and TC-1072 rows, never copy them.
   authority, the anchor's full id) and one source-object row (`Node`); S has
   one source-operation row (`Order::bump`); E has neither; each file
   round-trips equal.
-- Step 2: S1 to S3 give equal values and equal charge logs on all three
+- Step 2: S1 to S3 give equal completed values on all three
   routes; E's slots are unchanged.
 - Step 3: R1 `MissingIdentityWitness`; R2 and R4 `UnknownIdentityWitness`
   only; R3 and R3b `ForeignIdentityWitness` only; each at the `Package`
-  locus, no view, no charge.
+  locus, no view and before evaluation.
 - Step 4: over E-S, `ViewFailure::Unsupported`/`MissingSelectedJoin` at the
   `Node` locus of the `step` anchor reference and no view; the source route
   evaluates the slot; over E the view is created and the slot evaluates.

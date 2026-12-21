@@ -23,7 +23,7 @@ pub(super) fn emit_unit(unit_body: &str) -> (Emission, Value, Read) {
 /// [`emit_unit`] over `document`.
 pub(super) fn emit_document(document: &Value, unit_body: &str) -> (Emission, Value, Read) {
     let document = crate::emit::tests::wire_bytes(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -118,9 +118,10 @@ fn records_are_model_owned_nodes_and_the_call_takes_its_argument_by_ref() {
 #[trace("FR-390-AC-17")]
 #[test]
 fn selected_record_and_inherited_field_rows_join_ir_projection() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document =
         crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -164,14 +165,16 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
         .selected_rows()
         .exact_identities(
             &admitted,
-            &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+            &bounds,
+            &storage,
         )
         .expect("record and inherited field rows join IR admission");
     let projection = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &record_node,
             &witnesses,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("the selected record has a complete Exact view");
     let view = projection.record_view().expect("the record projection");
@@ -209,16 +212,18 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
     )
     .expect("remaining producer rows still join");
     let refusal = admitted
-        .project_exact_type(
+        .project_exact_type_bounded(
             &record_node,
             &missing,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("a missing inherited-field witness refuses the whole view");
-    assert_eq!(
-        refusal.code,
-        filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 }
 
 /// FR-359-AC-3, FR-359-AC-8: the package reads back `Verified` through IR's
@@ -348,7 +353,7 @@ fn resealing_a_package_carries_its_invariant_rows() {
 #[trace("FR-940-AC-65")]
 #[test]
 fn a_package_without_a_model_carries_no_invariant_table() {
-    let packages = fsl_model_intake::package_input([]).unwrap();
+    let packages = crate::emit::tests::model_input([]).unwrap();
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
                 profile v = \"filament.value.complete/v1\";\n\
                 function same using v(a: Boolean): Boolean pure { a }\n";

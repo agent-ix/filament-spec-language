@@ -7,10 +7,11 @@ use fsl_foundation::diagnostic::{LimitKind, StageFailure};
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::test_bounds;
 use ix_trace_rs::trace;
 
 const SOURCE_LIMIT: usize = 2_000_000;
-const S3_WORK_LIMIT: u64 = 1 << 42;
 
 fn source_limits() -> fsl_cst::SyntaxLimits {
     fsl_cst::SyntaxLimits {
@@ -39,23 +40,28 @@ fn parse_and_select(
     )
     .expect("the matrix source parses")
     .into_value();
-    let models = spine::select(&parsed, packages, model_limits, &Cancel::new())
-        .expect("the selected model closure admits")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        model_limits,
+        &test_bounds(),
+        fixture_storage(),
+    )
+    .expect("the selected model closure admits")
+    .into_value();
     (parsed, models)
 }
 
 fn checking_limits(nodes: u64) -> SpineLimits {
     SpineLimits {
         source: source_limits(),
-        checking: CheckingLimits::new(nodes)
-            .with_input_bytes(1 << 40)
-            .with_work_budget(S3_WORK_LIMIT),
+        checking: CheckingLimits::new(nodes).with_input_bytes(1 << 40),
         ..SpineLimits::default()
     }
 }
 
 fn assert_s3_boundary(parsed: &spine::ParsedUnitSource, models: &spine::AdmittedModels) {
+    let bounds = test_bounds();
     let check = |nodes| {
         spine::check(
             parsed,
@@ -64,7 +70,8 @@ fn assert_s3_boundary(parsed: &spine::ParsedUnitSource, models: &spine::Admitted
                 models,
                 &DependencyInput::default(),
                 checking_limits(nodes),
-                &Cancel::new(),
+                &bounds,
+                fixture_storage(),
             ),
         )
     };
@@ -104,8 +111,12 @@ fn assert_s3_boundary(parsed: &spine::ParsedUnitSource, models: &spine::Admitted
 }
 
 fn empty_packages() -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty package closure admits")
+    fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        &test_bounds(),
+        fixture_storage(),
+    )
+    .expect("the empty package closure admits")
 }
 
 fn labeled_model_source(source_text: &str) -> fsl_foundation::Source {
@@ -219,9 +230,12 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
 
     let model_source = enum_model();
     let labeled_source = labeled_model_source(&model_source);
-    let packages =
-        fsl_model_intake::package_input_from_sources([("test/qsl-3570-enums", &labeled_source)])
-            .expect("the enum model source compiles");
+    let packages = fsl_model_intake::package_input_from_sources(
+        [("test/qsl-3570-enums", &labeled_source)],
+        &test_bounds(),
+        fixture_storage(),
+    )
+    .expect("the enum model source compiles");
     let source = model_select_source("test/qsl-3570-enums");
     let model_limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default()
         .with_declaration_records(1_000);
@@ -271,7 +285,8 @@ fn check_lower_keeps_enum_intake_and_s3_nodes_independent() {
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default()
             .with_declaration_records(999),
-        &Cancel::new(),
+        &test_bounds(),
+        fixture_storage(),
     )
     .expect_err("999 records refuse the 1,000th declaration record");
     let refusal = spine::refusal_or_fault(refusal).expect("a typed model intake refusal");
@@ -297,10 +312,11 @@ fn check_lower_keeps_inheritance_and_redefinition_limits_independent() {
     for redefines in [false, true] {
         let model_source = link_model(redefines);
         let labeled_source = labeled_model_source(&model_source);
-        let packages = fsl_model_intake::package_input_from_sources([(
-            "test/qsl-3570-links",
-            &labeled_source,
-        )])
+        let packages = fsl_model_intake::package_input_from_sources(
+            [("test/qsl-3570-links", &labeled_source)],
+            &test_bounds(),
+            fixture_storage(),
+        )
         .expect("the link model source compiles");
         let source = model_select_source("test/qsl-3570-links");
         let identity = SourceIdentity::new("agent-ix", "test:qsl-3570-check-matrix");
@@ -323,8 +339,14 @@ fn check_lower_keeps_inheritance_and_redefinition_limits_independent() {
             one_under = one_under.with_ancestor_steps(999);
             ("AncestorSteps", 999, 1)
         };
-        let refusal = spine::select(&parsed, &packages, one_under, &Cancel::new())
-            .expect_err("one below the selected model-link count refuses in I1");
+        let refusal = spine::select(
+            &parsed,
+            &packages,
+            one_under,
+            &test_bounds(),
+            fixture_storage(),
+        )
+        .expect_err("one below the selected model-link count refuses in I1");
         let detail = format!("{refusal:?}");
         assert!(detail.contains(setting), "{detail}");
         assert!(detail.contains(&bound.to_string()), "{detail}");
@@ -370,8 +392,12 @@ fn check_lower_keeps_hundred_thousand_sequence_intake_and_s3_limits_independent(
         "lower": 0, "upper": COUNT, "ordered": true, "unique": false
     });
     let model_bytes = serde_json::to_vec(&model).expect("semantic model serializes");
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
-        .expect("the semantic model package reads");
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        &test_bounds(),
+        fixture_storage(),
+    )
+    .expect("the semantic model package reads");
     let identity = SourceIdentity::new("agent-ix", "test:qsl-3570-check-matrix");
     let parsed = spine::parse(
         &ParseRequest {
@@ -388,7 +414,8 @@ fn check_lower_keeps_hundred_thousand_sequence_intake_and_s3_limits_independent(
         &parsed,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &Cancel::new(),
+        &test_bounds(),
+        fixture_storage(),
     )
     .expect_err("the default sequence maximum refuses 100,000 values before S3");
     let detail = format!("{default_refusal:?}");

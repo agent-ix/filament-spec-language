@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native digital holding records consume their original immutable completion.
 
-use fsl_foundation::budget::OutputAdmission;
+use fsl_eval::context::EvalContext;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, SettlementBasis};
 use fsl_replay_engine::execute::ReplayRefusal;
 use fsl_replay_engine::model_check::digital_graph_execution::DigitalGraphHolding;
@@ -19,10 +19,10 @@ use super::settle::{row_inconclusive, row_proof};
 #[implements("FR-126-AC-33")]
 pub fn settle_digital_graph_completion<'r, 'p>(
     completion: DigitalGraphHolding<'r, 'p>,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<
     (StateGraphRecord, DigitalGraphHolding<'r, 'p>),
-    (DigitalGraphHolding<'r, 'p>, ReplayRefusal),
+    Box<(DigitalGraphHolding<'r, 'p>, ReplayRefusal)>,
 > {
     let request = completion.request();
     // Only the immutable native completion supplies the inexact search facts.
@@ -49,9 +49,9 @@ pub fn settle_digital_graph_completion<'r, 'p>(
         request.binding,
         request.proof_bounds,
         request.claim,
-        output,
+        ctx,
     ) {
         Ok(()) => Ok((record, completion)),
-        Err(refusal) => Err((completion, refusal)),
+        Err(refusal) => Err(Box::new((completion, refusal))),
     }
 }

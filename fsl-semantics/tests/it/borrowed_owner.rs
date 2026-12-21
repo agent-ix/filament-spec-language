@@ -49,14 +49,34 @@ fn package() -> DomainPackage {
 /// the members the identity names and none for a foreign owner.
 #[test]
 fn borrowed_owner_lookups_take_no_heap_and_reject_foreign_owners() {
+    let limits = filament_exact::ValueLimits {
+        integer_bits: u64::MAX,
+        decimal_digits: u64::MAX,
+        scale_expansion: u64::MAX,
+        text_input_bytes: u64::MAX,
+        text_scalars: u64::MAX,
+        normalized_scalars: u64::MAX,
+        unit_edges: u64::MAX,
+        value_occurrences: u64::MAX,
+    };
+    let bounds = filament_exact::Bounds::new(limits, filament_exact::Cancel::new());
+    let storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30);
     let NormalizeOutcome::Completed(view) =
-        normalize(&package(), ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package(),
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        )
     else {
         panic!("the package normalizes");
     };
     let declarations = view.declarations();
-    let owner = effective_id_of(None, &key("B"));
-    let foreign = effective_id_of(None, &key("Foreign"));
+    let owner = effective_id_of(None, &key("B"), &bounds, &storage)
+        .expect("the roomy test limits stop nothing");
+    let foreign = effective_id_of(None, &key("Foreign"), &bounds, &storage)
+        .expect("the roomy test limits stop nothing");
 
     let mut members = 0;
     let mut owned = 0;

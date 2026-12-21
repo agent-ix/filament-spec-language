@@ -8,12 +8,12 @@
 //! emits for the same model, with the values the criterion names.
 
 use super::bounded::{
-    document, model_source, mutate, replace_source, request_with, request_with_accounting,
-    requests_offering, requests_with_mode, run, DOMAIN,
+    document, model_source, mutate, replace_source, request_with, requests_offering,
+    requests_with_mode, run, DOMAIN,
 };
 use super::certificate_kinds::likely;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, Rational, Stop};
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{
@@ -27,7 +27,26 @@ pub(crate) mod mutation;
 
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const VALUE_BOUNDS: &str = "filament.probability-objective/value-bounds/v1";
-const BOUNDED_FAIR_PRODUCER_WORK: u64 = 10_000_000;
+
+fn fixture_rational_order(
+    left: &Rational,
+    right: &Rational,
+) -> filament_exact::Outcome<std::cmp::Ordering> {
+    super::fixture_compare_rationals(left, right)
+}
+
+macro_rules! assert_fixture_rational_order {
+    ($left:expr, $right:expr, $predicate:ident) => {{
+        let outcome = fixture_rational_order($left, $right);
+        assert!(
+            matches!(
+                &outcome,
+                filament_exact::Outcome::Completed(order) if order.$predicate()
+            ),
+            "rational comparison outcome: {outcome:?}"
+        );
+    }};
+}
 
 fn domain() -> String {
     include_str!("../fixtures/reward.semantic-ir.json").replace(
@@ -126,16 +145,7 @@ fn bounded_fair_source() -> String {
 }
 
 fn bounded_fair_proof(source: &str) -> Value {
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = BOUNDED_FAIR_PRODUCER_WORK;
-    let (request, settlement) = request_with_accounting(
-        source,
-        SNAPSHOT,
-        ExactProbLimits::default(),
-        DOMAIN,
-        accounting,
-        false,
-    );
+    let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
     request.unwrap_or_else(|| panic!("the bounded-fair proof is emitted: {settlement:?}"))
 }
 
@@ -249,18 +259,20 @@ fn at_member(member: &str) -> Value {
 
 /// The `{state, choice}` hint naming the action the checker reported as
 /// `action` at `state`.
-fn hint(state: &Value, action: &Value) -> Value {
+fn hint(state: &Value, action: &Value) -> Result<Value, Stop> {
     let body = serde_json::to_vec(action).unwrap();
-    let fsl_replay::ProductAction::Identity(schedule) =
-        fsl_replay::ProductAction::parse(&body).unwrap()
-    else {
+    let parsed = super::bounded::with_route(&filament_exact::Cancel::new(), |ctx| {
+        fsl_replay::ProductAction::parse(&body, ctx.bounds(), ctx.builder())
+    })?;
+    let parsed = parsed.unwrap_or_else(|refusal| panic!("the fixture action is canonical: {refusal:?}"));
+    let fsl_replay::ProductAction::Identity(schedule) = parsed else {
         panic!("an identity action: {action}");
     };
     let limits = filament_canonical::Limits::new(1_000_000);
     let transition = schedule.transition_identity(limits).unwrap();
     let choice: Value =
         serde_json::from_slice(&transition.canonical_bytes(limits).unwrap()).unwrap();
-    json!({"state": state, "choice": choice})
+    Ok(json!({"state": state, "choice": choice}))
 }
 
 /// The single policy row a checker output reports at `state`.
@@ -414,9 +426,9 @@ fn a_partial_chain_that_settles_nothing_stops_at_max_states() {
     "FSpec-FR-411-AC-19"
 )]
 #[test]
-fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
-    let ratio = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
-    let (requests, settlement) = partial_chain(ratio(7, 16));
+fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() -> Result<(), Stop> {
+    let ratio = super::fixture_rational;
+    let (requests, settlement) = partial_chain(ratio(7, 16)?)?;
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document and no counterpart: {settlement:?}");
     };
@@ -436,9 +448,11 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
     else {
         panic!("a certified partial value-bounds proof: {record:?}");
     };
+    let expected_lower = ratio(7, 16)?;
+    let expected_upper = ratio(1, 1)?;
     assert_eq!(
         (lower.value(), upper.value()),
-        (&ratio(7, 16), &ratio(1, 1))
+        (&expected_lower, &expected_upper)
     );
 
     let emitted = document(claim);
@@ -503,7 +517,7 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
     );
 
     // Lowered below the threshold, the settlement refuses the proof too.
-    let (_, settlement) = partial_chain(ratio(1, 4));
+    let (_, settlement) = partial_chain(ratio(1, 4)?)?;
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("a rejected document settles terminal: {settlement:?}");
     };
@@ -519,6 +533,7 @@ fn a_partial_lower_over_the_cyclic_chain_proves_without_a_counterpart() {
         ),
         "{record:?}"
     );
+    Ok(())
 }
 
 /// One edit of a document, the rule that refuses it and the key it names.
@@ -529,9 +544,8 @@ type FalseRow<'a> = (&'a dyn Fn(&mut Value), &'a str, &'a Value);
 /// and reads nothing it does not name.
 #[trace("TC-3212", "FR-1042-AC-18", "FSpec-FR-412-AC-5")]
 #[test]
-fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
-    let (requests, settlement) =
-        partial_chain(Rational::new(Integer::from(7_i64), Integer::from(16_i64)).unwrap());
+fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() -> Result<(), Stop> {
+    let (requests, settlement) = partial_chain(super::fixture_rational(7, 16)?)?;
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document: {settlement:?}");
     };
@@ -616,28 +630,52 @@ fn a_partial_lower_checked_over_its_named_states_refuses_a_false_document() {
     let mut counterpart = narrow.clone();
     counterpart["claim_side"] = json!(false);
     stopped_at_max_states(&counterpart, 2);
+    Ok(())
 }
 
 /// AC-1's chain under `Even` explored to `max_states` 2, offering `value` at
 /// the one undecided state `s`; `g` holds exactly 1.
-fn partial_chain(value: Rational) -> (Vec<Value>, AnalysisSettlement) {
+fn partial_chain(value: Rational) -> Result<(Vec<Value>, AnalysisSettlement), Stop> {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    requests_offering(
+    let one = super::fixture_rational(1, 1)?;
+    let fixture_stop: std::cell::RefCell<Option<Stop>> = std::cell::RefCell::new(None);
+    let result = requests_offering(
         &link_under_even(">=", "rational(2,5)"),
         SNAPSHOT,
         limits,
         domain().as_bytes(),
         &|certificate| {
             assert_eq!(certificate.values.len(), 2, "the explored prefix");
-            let s = certificate
-                .values
-                .iter_mut()
-                .find(|entry| entry.value != Rational::from_integer(Integer::from(1_i64)))
-                .expect("the undecided initial state");
-            s.value = value.clone();
+            let s = certificate.values.iter_mut().find(|entry| {
+                if fixture_stop.borrow().is_some() {
+                    return false;
+                }
+                let outcome = fixture_rational_order(&entry.value, &one);
+                match outcome {
+                    filament_exact::Outcome::Completed(order) => order.is_ne(),
+                    filament_exact::Outcome::Stopped(stop) => {
+                        *fixture_stop.borrow_mut() = Some(stop);
+                        false
+                    }
+                }
+            });
+            let Some(s) = s else {
+                if fixture_stop.borrow().is_none() {
+                    panic!("the undecided initial state");
+                }
+                return;
+            };
+            match super::fixture_copy_rational(&value) {
+                Ok(copied) => s.value = copied,
+                Err(stop) => *fixture_stop.borrow_mut() = Some(stop),
+            }
         },
-    )
+    );
+    match fixture_stop.into_inner() {
+        Some(stop) => Err(stop),
+        None => Ok(result),
+    }
 }
 
 /// `request` checked under `max_states`.
@@ -767,7 +805,7 @@ fn w_proofs() -> (Value, Value, Keys) {
 #[trace("TC-3212", "FR-1042-AC-14")]
 #[trace("TC-3212", "FR-1042-AC-17")]
 #[test]
-fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
+fn cyclic_mdp_bounds_check_hinted_and_selected_policies() -> Result<(), Stop> {
     let (maximum, minimum, Keys { s, .. }) = w_proofs();
 
     // Maximum (1/2), `probability <= rational(3,5)`: the claim-side `upper`
@@ -809,7 +847,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
         &minimum_at_most,
         "upper",
         &[(&s, rational(1, 4))],
-        Some(json!([hint(&s, &wait)])),
+        Some(json!([hint(&s, &wait)?])),
         true,
     );
     let (code, output) = run(&mismatched);
@@ -827,7 +865,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(0, 1))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         rational(0, 1),
@@ -842,7 +880,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(1, 4))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         rational(1, 4),
@@ -857,7 +895,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "lower",
             &[(&s, rational(7, 16))],
-            Some(json!([hint(&s, &go)])),
+            Some(json!([hint(&s, &go)?])),
             false,
         ),
         rational(7, 16),
@@ -868,7 +906,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "lower",
             &[(&s, rational(7, 16))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         "rank-broken",
@@ -879,7 +917,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "lower",
             &[(&s, rational(1, 1))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         "rank-broken",
@@ -898,7 +936,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(1, 4))],
-            Some(json!([hint(&s, &wait)])),
+            Some(json!([hint(&s, &wait)?])),
             false,
         ),
         rational(1, 4),
@@ -909,7 +947,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &minimum,
             "upper",
             &[(&s, rational(1, 4))],
-            Some(json!([hint(&s, &go)])),
+            Some(json!([hint(&s, &go)?])),
             false,
         ),
         "inequality-fails",
@@ -917,7 +955,7 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
     );
     // AC-14: a hint naming an action not enabled at `s` rejects even though
     // `wait` satisfies.
-    let mut disabled = hint(&s, &go);
+    let mut disabled = hint(&s, &go)?;
     let operation = disabled["choice"]["operation"].as_str().unwrap().to_owned();
     disabled["choice"]["operation"] = json!(operation.replace("send_b", "send_c"));
     rejected(
@@ -946,12 +984,13 @@ fn cyclic_mdp_bounds_check_hinted_and_selected_policies() {
             &maximum,
             "upper",
             &[(&s, rational(3, 5))],
-            Some(json!([hint(&s, &go)])),
+            Some(json!([hint(&s, &go)?])),
             true,
         ),
         "malformed",
         at_member("policy"),
     );
+    Ok(())
 }
 
 /// An `eventually` chain with no cycle before its target, under `Even`:
@@ -1330,9 +1369,12 @@ fn state_predicate_and_bounded_fair_bounds_keep_their_ranking_rules() {
 /// graph out, the analyzer's `lower` ranks the states it names alone.
 #[trace("TC-3151", "FR-1042-AC-26")]
 #[test]
-fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states() {
+fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states(
+) -> Result<(), Stop> {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 3;
+    let zero = super::fixture_rational(0, 1)?;
+    let comparison_stop: std::cell::RefCell<Option<Stop>> = std::cell::RefCell::new(None);
     let (requests, settlement) = requests_offering(
         &acyclic("rational(2,5)", true),
         SNAPSHOT,
@@ -1342,11 +1384,31 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
             let unnamed = certificate
                 .values
                 .iter()
-                .position(|row| row.value == Rational::from_integer(Integer::from(0_i64)))
-                .expect("a state of value 0");
+                .position(|row| {
+                    if comparison_stop.borrow().is_some() {
+                        return false;
+                    }
+                    let outcome = fixture_rational_order(&row.value, &zero);
+                    match outcome {
+                        filament_exact::Outcome::Completed(order) => order.is_eq(),
+                        filament_exact::Outcome::Stopped(stop) => {
+                            *comparison_stop.borrow_mut() = Some(stop);
+                            false
+                        }
+                    }
+                });
+            let Some(unnamed) = unnamed else {
+                if comparison_stop.borrow().is_none() {
+                    panic!("a state of value 0");
+                }
+                return;
+            };
             certificate.values.remove(unnamed);
         },
     );
+    if let Some(stop) = comparison_stop.into_inner() {
+        return Err(stop);
+    }
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document and no counterpart: {settlement:?}");
     };
@@ -1354,6 +1416,7 @@ fn a_partial_lower_the_analyzer_writes_over_a_whole_graph_ranks_its_named_states
     assert_eq!(emitted["values"].as_array().map(Vec::len), Some(2));
     assert_eq!(emitted["ranking"].as_array().map(Vec::len), Some(2));
     accepted(claim, rational(1, 2));
+    Ok(())
 }
 
 /// FR-1042 "Conditions": over a bounded base a subset `lower` carries each
@@ -1408,7 +1471,11 @@ fn explored(source: &str, max_states: usize) -> (Vec<Value>, AnalysisSettlement)
 
 /// The one claim-side document of a partial proof of `source`, whose upper
 /// end is `upper`.
-fn partial_proof(source: &str, max_states: usize, upper: (i64, i64)) -> Value {
+fn partial_proof(
+    source: &str,
+    max_states: usize,
+    upper: (i64, i64),
+) -> Result<Value, Stop> {
     let (requests, settlement) = explored(source, max_states);
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial proof settles: {settlement:?}");
@@ -1429,17 +1496,14 @@ fn partial_proof(source: &str, max_states: usize, upper: (i64, i64)) -> Value {
             record.value()
         );
     };
-    assert_eq!(
-        end.value(),
-        &Rational::new(Integer::from(upper.0), Integer::from(upper.1)).unwrap()
-    );
+    assert_eq!(end.value(), &super::fixture_rational(upper.0, upper.1)?);
     assert!(*precision_bits > 0, "FSpec's PositiveCount");
     let [claim] = requests.as_slice() else {
         panic!("one claim-side document and no counterpart: {settlement:?}");
     };
     assert_eq!(document(claim)["kind"], "lower");
     assert_eq!(claim["claim_side"], true);
-    claim.clone()
+    Ok(claim.clone())
 }
 
 /// The state and value of each row of `doc` ranked `rank`.
@@ -1484,8 +1548,8 @@ fn inequality_fails(request: &Value) {
 /// each false document there and over the whole graph.
 #[trace("TC-3151", "FR-1042-AC-11", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
-fn a_partial_shifted_lower_over_the_named_states_refuses_a_false_document() {
-    let claim = partial_proof(&quantile("0.4", "<= 3"), 10, (3, 5));
+fn a_partial_shifted_lower_over_the_named_states_refuses_a_false_document() -> Result<(), Stop> {
+    let claim = partial_proof(&quantile("0.4", "<= 3"), 10, (3, 5))?;
     let emitted = document(&claim);
     let [(initial, value)]: [(Value, Value); 1] =
         ranked(&emitted, 4).try_into().expect("one initial key");
@@ -1542,6 +1606,7 @@ fn a_partial_shifted_lower_over_the_named_states_refuses_a_false_document() {
     let mut counterpart = narrow.clone();
     counterpart["claim_side"] = json!(false);
     stopped_at_max_states(&counterpart, 10);
+    Ok(())
 }
 
 /// FR-1043-AC-2's claim at `level` over its `fast` (`1/2`) and `slow` (`1/4`)
@@ -1595,8 +1660,8 @@ fn a_partial_shifted_lower_naming_the_initial_key_counts_the_rest_at_minus_the_l
 /// product with upper 1, each unnamed successor counting as 0.
 #[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
-fn a_measure_probability_is_proved_on_a_partial_product() {
-    let claim = partial_proof(&measured(">=", "0.3"), 4, (1, 1));
+fn a_measure_probability_is_proved_on_a_partial_product() -> Result<(), Stop> {
+    let claim = partial_proof(&measured(">=", "0.3"), 4, (1, 1))?;
     let emitted = document(&claim);
     let (initial, value) = ranked(&emitted, 4).remove(0);
     let narrow = within(&claim, 4);
@@ -1610,6 +1675,7 @@ fn a_measure_probability_is_proved_on_a_partial_product() {
         let alone = mutate(request, |doc| keep_rows(doc, &[&initial]));
         rejected(&alone, "inequality-fails", at_key(&initial));
     }
+    Ok(())
 }
 
 /// FSpec FR-411-AC-8: a prefix that shows no claim-side bound, and a claim a
@@ -1729,18 +1795,27 @@ fn a_fraction_or_fair_lower_over_a_stopped_graph_stays_stopped() {
 /// `proof`, FR-1043-AC-3's `quantile 0.9 of M >= 2` document, with every
 /// shifted value raised by `9/10 - 1/3 = 17/30` and bound to the claim at
 /// level `1/3`, where the maximum is exactly 0.
-fn tight_zero(proof: Value) -> Value {
-    let shift = Rational::new(Integer::from(17_i64), Integer::from(30_i64)).unwrap();
+fn tight_zero(proof: Value) -> Result<Value, Stop> {
+    let mut shifted_values = Vec::new();
+    for row in proof["values"].as_array().unwrap() {
+        let part = |name: &str| row["value"][name].as_str().unwrap().parse::<i64>().unwrap();
+        let numerator = part("numerator");
+        let denominator = part("denominator");
+        let shifted =
+            super::fixture_rational(numerator * 30 + 17 * denominator, denominator * 30)?;
+        shifted_values.push(json!({
+            "numerator": super::fixture_integer_text(shifted.numerator())?,
+            "denominator": super::fixture_integer_text(shifted.denominator())?
+        }));
+    }
     let mut request = edit(&proof, |doc| {
-        for row in doc["values"].as_array_mut().unwrap() {
-            let part = |name: &str| row["value"][name].as_str().unwrap().parse::<i64>().unwrap();
-            let value = Rational::new(
-                Integer::from(part("numerator")),
-                Integer::from(part("denominator")),
-            )
+        for (row, shifted) in doc["values"]
+            .as_array_mut()
             .unwrap()
-            .add(&shift);
-            row["value"] = json!({"numerator": value.numerator().to_string(), "denominator": value.denominator().to_string()});
+            .iter_mut()
+            .zip(shifted_values)
+        {
+            row["value"] = shifted;
         }
         // A bound document wraps the objective an `exact` one states.
         let objective = if doc["kind"] == "exact" {
@@ -1751,7 +1826,7 @@ fn tight_zero(proof: Value) -> Value {
         objective["measure"]["level"] = rational(1, 3);
     });
     replace_source(&mut request, &quantile("rational(1,3)", ">= 2"));
-    request
+    Ok(request)
 }
 
 /// FR-1042 "Pairing" over FR-1043-AC-3's `>= c` quantile with the maximum
@@ -1761,11 +1836,12 @@ fn tight_zero(proof: Value) -> Value {
 #[trace("TC-3151")]
 #[trace("FR-1051-AC-17")]
 #[test]
-fn a_strict_quantile_upper_of_zero_with_tight_activation_is_rejected() {
+fn a_strict_quantile_upper_of_zero_with_tight_activation_is_rejected() -> Result<(), Stop> {
     let exact = proof(&quantile("0.9", ">= 2"));
     let initial = ranked(&document(&exact), 4).remove(0).0;
-    let request = tight_zero(bound(&exact, "upper", &[], None, true));
+    let request = tight_zero(bound(&exact, "upper", &[], None, true))?;
     rejected(&request, "inequality-fails", at_key(&initial));
+    Ok(())
 }
 
 /// The checker side of the exact route over the same tight zero: the `exact`
@@ -1773,10 +1849,12 @@ fn a_strict_quantile_upper_of_zero_with_tight_activation_is_rejected() {
 /// activated state breadth-first, here the activated initial state.
 #[trace("TC-1197", "FR-201-AC-6")]
 #[test]
-fn a_strict_quantile_exact_zero_with_tight_activation_is_rejected_at_the_initial_key() {
-    let request = tight_zero(proof(&quantile("0.9", ">= 2")));
+fn a_strict_quantile_exact_zero_with_tight_activation_is_rejected_at_the_initial_key(
+) -> Result<(), Stop> {
+    let request = tight_zero(proof(&quantile("0.9", ">= 2")))?;
     let initial = ranked(&document(&request), 4).remove(0).0;
     rejected(&request, "inequality-fails", at_key(&initial));
+    Ok(())
 }
 
 /// FR-1043 "Forms and documents": where activation is
@@ -1891,14 +1969,12 @@ fn from_two_initials(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: fsl_replay::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: simulation.limits.meter.work_units,
-            output_bytes: simulation.limits.meter.projection_bytes,
+            projected_nodes: simulation.limits.emit.projected_nodes,
         },
     );
     let item = fsl_analyze::analyze::exact_probabilistic_item(
@@ -1911,15 +1987,20 @@ fn from_two_initials(
             claim,
             limits: exact,
         },
+        fsl_replay::CallerLimits::default().value,
     );
     let engines = fsl_analyze::analyze::Engines::fsl().unwrap();
-    fsl_analyze::analyze::analyze_items(
-        &engines,
-        vec![item],
-        &filament_exact::Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
-    )
+    let cancel = filament_exact::Cancel::new();
+    super::bounded::with_route(&cancel, |ctx| {
+        fsl_analyze::analyze::analyze_items(
+            &engines,
+            vec![item],
+            &cancel,
+            ctx,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
+        )
+    })
     .expect("the explicit fixture output owner admits analysis")
     .remove(0)
     .settlement
@@ -2114,7 +2195,8 @@ fn a_false_claim_past_a_target_is_still_rejected() {
 /// document of its shifted payoff as the claim side.
 #[trace("TC-3212", "FR-1042-AC-32")]
 #[test]
-fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_claim() {
+fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_claim(
+) -> Result<(), Stop> {
     let limits = ExactProbLimits {
         max_rational_bits: 1,
         precision_bits: 4,
@@ -2143,10 +2225,11 @@ fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_clai
     else {
         panic!("proved by bounds: {:?}", record.value());
     };
-    let exact = Rational::new(Integer::from(-17_i64), Integer::from(30_i64)).unwrap();
-    let zero = Rational::from_integer(Integer::from(0_i64));
-    assert!(lower.value() <= &exact && &exact <= upper.value());
-    assert!(upper.value() < &zero, "{upper:?}");
+    let exact = super::fixture_rational(-17, 30)?;
+    let zero = super::fixture_rational(0, 1)?;
+    assert_fixture_rational_order!(lower.value(), &exact, is_le);
+    assert_fixture_rational_order!(&exact, upper.value(), is_le);
+    assert_fixture_rational_order!(upper.value(), &zero, is_lt);
     assert_eq!(requests.len(), 2);
     for request in &requests {
         let kind = if request["claim_side"] == true {
@@ -2164,4 +2247,5 @@ fn an_at_least_quantile_certified_by_bounds_takes_the_upper_document_as_the_clai
             .count(),
         1
     );
+    Ok(())
 }

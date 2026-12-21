@@ -41,8 +41,8 @@ the production reservation boundary delivered under
 3. Select a failure after earlier descriptors or member links have been
    staged. Observe the public admission result and caller-visible environment
    state: no descriptor prefix, index, member key join, environment or checked
-   package escapes. Instrument actual evaluation entry and its meter and
-   assert both invocation count and charge remain zero. Disable denial, retry
+   package escapes. Instrument actual evaluation entry and assert its
+   invocation count remains zero; no `Evaluation` is produced. Disable denial, retry
    the identical declarations, and compare the entire admitted environment
    and member links with step 1.
 4. Trigger a reservation-size arithmetic or representation overflow through

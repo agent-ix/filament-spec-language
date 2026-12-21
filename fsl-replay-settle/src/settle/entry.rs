@@ -29,6 +29,7 @@
 
 use filament_contract_model::Std001Code;
 use filament_exact::CancelCause;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, Code, RequestIndex};
 use fsl_replay_base::shared_wire::{StateLocus, WireDefectKind};
 use ix_trace_rs::implements;
@@ -340,27 +341,51 @@ pub struct ResultEntryRefusal {
     pub original_inconclusive: Option<InconclusiveCause>,
 }
 
-struct Defect {
+/// What ended a read: a defect of the entry, or a stop the reader's bounds
+/// raised, which is carried and never refused.
+enum Defect {
+    Refused(Box<Refused>),
+    Stopped(filament_exact::Stop),
+}
+
+struct Refused {
     pointer: String,
     cause: EntryCause,
     original_inconclusive: Option<InconclusiveCause>,
 }
 
+/// A read of one entry: the entry or its refusal, or the stop that ended the
+/// read.
+pub type EntryRead = Result<Result<ResultEntry, ResultEntryRefusal>, filament_exact::Stop>;
+
+impl From<filament_exact::Stop> for Defect {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 impl Defect {
     fn new(pointer: impl Into<String>, cause: EntryCause) -> Self {
-        Self {
+        Self::Refused(Box::new(Refused {
             pointer: pointer.into(),
             cause,
             original_inconclusive: None,
-        }
+        }))
     }
 
-    fn into_refusal(self, item_index: usize) -> ResultEntryRefusal {
-        ResultEntryRefusal {
-            item_index,
-            pointer: self.pointer,
-            cause: self.cause,
-            original_inconclusive: self.original_inconclusive,
+    /// The refusal of the item at `item_index`, or the carried stop.
+    fn into_read<T>(
+        self,
+        item_index: usize,
+    ) -> Result<Result<T, ResultEntryRefusal>, filament_exact::Stop> {
+        match self {
+            Self::Refused(refused) => Ok(Err(ResultEntryRefusal {
+                item_index,
+                pointer: refused.pointer,
+                cause: refused.cause,
+                original_inconclusive: refused.original_inconclusive,
+            })),
+            Self::Stopped(stop) => Err(stop),
         }
     }
 
@@ -430,7 +455,9 @@ impl From<fsl_replay_base::proof_result::PluginInconclusiveRefused> for Defect {
         let fsl_replay_base::proof_result::PluginInconclusiveRefused { refusal, original } =
             refused;
         let mut defect: Self = refusal.into();
-        defect.original_inconclusive = Some(original);
+        if let Self::Refused(refused) = &mut defect {
+            refused.original_inconclusive = Some(original);
+        }
         defect
     }
 }
@@ -543,8 +570,12 @@ pub fn read_result_entry(
     entry: &Value,
     item_index: usize,
     origin: ProviderParty,
-) -> Result<ResultEntry, ResultEntryRefusal> {
-    read_entry(entry, origin).map_err(|defect| defect.into_refusal(item_index))
+    exec: &Exec<'_>,
+) -> EntryRead {
+    match read_entry(entry, origin, exec) {
+        Ok(entry) => Ok(Ok(entry)),
+        Err(defect) => defect.into_read(item_index),
+    }
 }
 
 /// Read an analyze item's nested accounting record through the native FR-331 reader.
@@ -568,19 +599,33 @@ pub fn read_analyze_record(
     kind: &str,
     origin: ProviderParty,
     counterexample: bool,
-) -> Result<ResultEntry, ResultEntryRefusal> {
-    let index = usize::try_from(request_index).map_err(|_| ResultEntryRefusal {
-        item_index: usize::MAX,
-        pointer: "/request_index".to_owned(),
-        cause: EntryCause::InvalidValue,
-        original_inconclusive: None,
-    })?;
-    let fault = |pointer: &str, cause| ResultEntryRefusal {
-        item_index: index,
-        pointer: pointer.to_owned(),
-        cause,
-        original_inconclusive: None,
+    exec: &Exec<'_>,
+) -> EntryRead {
+    let Ok(index) = usize::try_from(request_index) else {
+        return Defect::new("/request_index", EntryCause::InvalidValue).into_read(usize::MAX);
     };
+    match analyze_record(
+        record,
+        (request_index, index),
+        kind,
+        origin,
+        counterexample,
+        exec,
+    ) {
+        Ok(entry) => Ok(Ok(entry)),
+        Err(defect) => defect.into_read(index),
+    }
+}
+
+fn analyze_record(
+    record: &Value,
+    (request_index, index): (u64, usize),
+    kind: &str,
+    origin: ProviderParty,
+    counterexample: bool,
+    exec: &Exec<'_>,
+) -> Result<ResultEntry, Defect> {
+    let fault = |pointer: &str, cause| Defect::new(pointer, cause);
     let Value::Object(record) = record else {
         return Err(fault("", EntryCause::WrongValueKind));
     };
@@ -638,8 +683,7 @@ pub fn read_analyze_record(
                     .is_some_and(|tag| tag == "spill-storage-failed")
                     && entry["result"] == "failed" =>
             {
-                search::native_counter(&mut cause, "segment")
-                    .map_err(|defect| defect.into_refusal(index))?;
+                search::native_counter(&mut cause, "segment")?;
                 entry.insert("cause".to_owned(), Value::Object(cause));
             }
             Value::Object(mut cause) => {
@@ -650,8 +694,7 @@ pub fn read_analyze_record(
                     .remove("kind")
                     .ok_or_else(|| fault("/cause/kind", EntryCause::MissingMember))?;
                 if kind == "fingerprint-collision-bound" {
-                    search::native_fingerprint(&mut cause)
-                        .map_err(|defect| defect.into_refusal(index))?;
+                    search::native_fingerprint(&mut cause)?;
                 }
                 cause.insert("type".to_owned(), kind);
                 entry.insert("cause".to_owned(), Value::Object(cause));
@@ -668,13 +711,14 @@ pub fn read_analyze_record(
     if counterexample {
         entry.insert("counterexample".to_owned(), 1.into());
     }
-    let mut result =
-        read_result_entry(&Value::Object(entry), index, origin).map_err(|mut refusal| {
-            if refusal.pointer == "/cause/type" {
-                refusal.pointer = "/cause/kind".to_owned();
+    let mut result = read_entry(&Value::Object(entry), origin, exec).map_err(|mut defect| {
+        if let Defect::Refused(refused) = &mut defect {
+            if refused.pointer == "/cause/type" {
+                refused.pointer = "/cause/kind".to_owned();
             }
-            refusal
-        })?;
+        }
+        defect
+    })?;
     if let Some(reached) = &result.limit_reached {
         use fsl_replay_base::result::terminal_data::ModelCheckLimit;
         if reached.required.is_some() {
@@ -717,7 +761,11 @@ pub fn read_analyze_record(
 
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
-fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defect> {
+fn read_entry(
+    entry: &Value,
+    origin: ProviderParty,
+    exec: &Exec<'_>,
+) -> Result<ResultEntry, Defect> {
     // Step 1.
     let Value::Object(members) = entry else {
         return Err(Defect::wrong_kind(String::new()));
@@ -795,7 +843,7 @@ fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defec
             "certificate" | "cross_check" | "evidence" | "verdict" => {
                 return Err(Defect::unsupported(pointer, name));
             }
-            "task_search" => rest.task_search = Some(read_task_search(value)?),
+            "task_search" => rest.task_search = Some(read_task_search(value, exec)?),
             // `basis`, `cause`, `certification` and `result` are read above.
             _ => {}
         }
@@ -982,7 +1030,7 @@ fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect
             }
         }
     }
-    Ok(read_plugin_basis(value)?)
+    Ok(read_plugin_basis(value)??)
 }
 
 type Table = &'static [(
@@ -1186,7 +1234,7 @@ fn read_inconclusive(value: &Value) -> Result<InconclusiveCause, Defect> {
             _ => {}
         }
     }
-    Ok(read_plugin_inconclusive_cause(value)?)
+    Ok(read_plugin_inconclusive_cause(value)??)
 }
 
 #[ix_trace_rs::string_edge]
@@ -1252,7 +1300,7 @@ fn read_incomplete(value: &Value) -> Result<CauseValue, Defect> {
     }
 }
 
-fn read_task_search(value: &Value) -> Result<TaskSearchEvidence, Defect> {
+fn read_task_search(value: &Value, exec: &Exec<'_>) -> Result<TaskSearchEvidence, Defect> {
     let (members, _) = typed_object(value, "task_search", TASK_SEARCH)?;
     let identity = member_of(members, "identity", "/task_search")?;
     let identity_members = identity
@@ -1268,7 +1316,16 @@ fn read_task_search(value: &Value) -> Result<TaskSearchEvidence, Defect> {
         .ok_or_else(|| Defect::missing("/task_search/identity/node_id".to_owned()))?;
     // An analyze result holds the id as index segments of its package (FSpec
     // FR-322); an engine's own record holds the structural key.
-    if fsl_foundation::node_wire::node_key_from_json(node_id).is_err()
+    let node_key = match fsl_foundation::node_wire::node_key_from_json(
+        node_id,
+        exec.bounds(),
+        exec.storage().budget(),
+    ) {
+        Ok(_) => true,
+        Err(filament_exact::Stop::Semantic(_)) => false,
+        Err(stop) => return Err(Defect::Stopped(stop)),
+    };
+    if !node_key
         && serde_json::from_value::<filament_contract_model::CheckedNodeId>(node_id.clone())
             .is_err()
     {
@@ -1328,7 +1385,7 @@ fn read_task_search(value: &Value) -> Result<TaskSearchEvidence, Defect> {
         let zone = object
             .get("zone")
             .ok_or_else(|| Defect::missing(format!("{base}/zone")))?;
-        read_task_zone(zone, &format!("{base}/zone"))?;
+        read_task_zone(zone, &format!("{base}/zone"), exec)?;
         let expanded = object
             .get("expanded")
             .ok_or_else(|| Defect::missing(format!("{base}/expanded")))?;
@@ -1588,7 +1645,7 @@ fn check_task_members(
     Ok(())
 }
 
-fn read_task_zone(value: &Value, pointer: &str) -> Result<(), Defect> {
+fn read_task_zone(value: &Value, pointer: &str, exec: &Exec<'_>) -> Result<(), Defect> {
     let rows = value
         .as_array()
         .ok_or_else(|| Defect::wrong_kind(pointer.to_owned()))?;
@@ -1610,7 +1667,12 @@ fn read_task_zone(value: &Value, pointer: &str) -> Result<(), Defect> {
             check_task_members(object, &["bound", "strict"], &base)?;
             // The shared DBM entry reader (FSpec FR-418): the `bound` is a
             // canonical integer string and `strict` a boolean.
-            fsl_replay_base::shared_wire::DbmBound::read(cell).map_err(|defect| {
+            fsl_replay_base::shared_wire::DbmBound::read(
+                cell,
+                exec.bounds(),
+                exec.storage().budget(),
+            )?
+            .map_err(|defect| {
                 let pointer = format!("{base}{}", defect.pointer);
                 match defect.kind {
                     WireDefectKind::Missing => Defect::missing(pointer),
@@ -1862,6 +1924,7 @@ fn assemble(
 mod analyze_spill {
     use super::*;
     use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -1875,14 +1938,15 @@ mod analyze_spill {
         })
     }
 
+    fn read_kind(value: &Value, kind: &str) -> Result<ResultEntry, ResultEntryRefusal> {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        read_analyze_record(value, 7, kind, ProviderParty::FirstParty, false, &exec)
+            .expect("the fixture reader is not stopped")
+    }
+
     fn read(value: &Value) -> Result<ResultEntry, ResultEntryRefusal> {
-        read_analyze_record(
-            value,
-            7,
-            "temporal-satisfaction",
-            ProviderParty::FirstParty,
-            false,
-        )
+        read_kind(value, "temporal-satisfaction")
     }
 
     #[test]
@@ -1910,31 +1974,18 @@ mod analyze_spill {
     #[trace("FR-621-AC-34", "FSpec-FR-331-AC-77")]
     fn refuses_spill_for_unrelated_claim_kinds() {
         for kind in ["value-validity", "finite-replay", "refinement"] {
-            let refusal = read_analyze_record(&record(), 7, kind, ProviderParty::FirstParty, false)
-                .unwrap_err();
+            let refusal = read_kind(&record(), kind).unwrap_err();
             assert_eq!(refusal.item_index, 7);
             assert_eq!(refusal.pointer, "/cause/limit", "{kind}");
             assert_eq!(refusal.cause, EntryCause::InvalidValue, "{kind}");
         }
-        let contract = read_analyze_record(
-            &record(),
-            7,
-            "operation-contract",
-            ProviderParty::FirstParty,
-            false,
-        )
-        .expect("caller binds the operation contract to the invariant route");
+        let contract = read_kind(&record(), "operation-contract")
+            .expect("caller binds the operation contract to the invariant route");
         assert_eq!(contract.kind, ClaimKind::OperationContract);
         let mut global = record();
         global["backend"] = json!("protocol-analysis");
-        let protocol = read_analyze_record(
-            &global,
-            7,
-            "global-conformance",
-            ProviderParty::FirstParty,
-            false,
-        )
-        .expect("caller binds the global claim to the protocol search");
+        let protocol = read_kind(&global, "global-conformance")
+            .expect("caller binds the global claim to the protocol search");
         assert_eq!(protocol.kind, ClaimKind::GlobalConformance);
         assert_eq!(protocol.limit_reached.unwrap().value, 1024);
     }
@@ -2037,12 +2088,15 @@ mod analyze_spill {
 #[cfg(test)]
 mod byte_certification_tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
     #[test]
     #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn byte_read_caps_inline_and_shared_proofs_without_changing_their_source_or_entry() {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         for shared in [false, true] {
             let mut entry = read_result_entry(
                 &serde_json::json!({
@@ -2055,7 +2109,9 @@ mod byte_certification_tests {
                 }),
                 3,
                 ProviderParty::FirstParty,
+                &exec,
             )
+            .expect("the strict first-party read is not stopped")
             .expect("the strict first-party reader accepts this proof");
             assert_eq!(entry.certification, Some(Certification::Certified));
             assert_eq!(
@@ -2063,11 +2119,13 @@ mod byte_certification_tests {
                 Some(Certification::Certified)
             );
             let source = if shared {
-                let mut owner =
-                    fsl_replay_base::proof_result::read_proof_cap_fixtures::owner(65_536);
+                let owner = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Retained,
+                    65_536,
+                );
                 let (record, source) = entry
                     .record
-                    .try_share_value(&mut owner)
+                    .try_share_value(fsl_replay_base::test_support::fixture_bounds(), &owner)
                     .expect("share proof");
                 entry.record = record;
                 Some(source)
@@ -2093,7 +2151,10 @@ mod byte_certification_tests {
                 let TerminalValue::ProofView(view) = read.record.value() else {
                     panic!("the shared source must remain a retained proof view");
                 };
-                assert!(std::ptr::eq(view.original_value(), source.as_ref()));
+                assert!(std::ptr::eq(
+                    view.original_value(),
+                    source.as_ref().as_ref()
+                ));
                 assert!(std::ptr::eq(
                     basis,
                     source.proof_view().expect("original proof").0
@@ -2148,7 +2209,10 @@ mod original_plugin_cause_tests {
             },
         )
         .unwrap_err();
-        let refusal = defect.into_refusal(3);
+        let refusal = defect
+            .into_read::<()>(3)
+            .expect("the fixture refusal is not stopped")
+            .unwrap_err();
         assert_eq!(refusal.item_index, 3);
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause, EntryCause::UnknownCause);
@@ -2173,7 +2237,10 @@ mod original_plugin_cause_tests {
         let pointer = "/counterexample/trace".to_owned();
         let original_pointer = pointer.as_ptr();
         let defect: Defect = PluginResultRefusal::MissingMember { pointer }.into();
-        let refusal = defect.into_refusal(5);
+        let refusal = defect
+            .into_read::<()>(5)
+            .expect("the fixture refusal is not stopped")
+            .unwrap_err();
         assert_eq!(refusal.item_index, 5);
         assert_eq!(refusal.pointer, "/counterexample/trace");
         assert_eq!(refusal.pointer.as_ptr(), original_pointer);

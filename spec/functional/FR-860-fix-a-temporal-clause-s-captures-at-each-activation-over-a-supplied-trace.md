@@ -90,8 +90,10 @@ already carries.
   activation's formula visits, past positions and positions after the
   activation included. A later position SHALL NOT re-evaluate a capture.
   A capture of one activation SHALL NOT be read by another activation.
-- The evaluator SHALL charge each capture it evaluates as a `holds`
-  condition's evaluation is charged (FR-327), so a work budget bounds it.
+- The evaluator SHALL evaluate each capture once when the activation is
+  created. Its temporal-node visits are covered by the stage-local
+  `temporal_evidence.evaluation_steps` bound; capture evaluation does not
+  consume a shared evaluator allowance.
 
 ### Capture faults
 

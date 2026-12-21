@@ -10,7 +10,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::UnaryTemporal;
 use filament_checked::node::NodeKind;
-use filament_exact::{Cancel, LimitKind, NodeKey, NodePathIter, ValueType};
+use filament_exact::{Cancel, NodeKey, NodePathIter, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -18,6 +18,7 @@ use fsl_analyze::analyze::{
     NegotiatedItem, SourceProvision, SubjectBinding, TemporalItem,
 };
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
+use crate::route::TestRoot;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
@@ -25,25 +26,23 @@ use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::{CheckedPackage, V2ReadLimits};
 use fsl_replay::{
     check_closure, check_components, CertificateRequest, Certification, CheckItem, ClauseIdentity,
-    IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome,
-    ProofBasis, ProofCertificate, TemporalCertificateCheck, TerminalValue,
+    ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofBasis, ProofCertificate,
+    TemporalCertificateCheck, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candidate};
 use fsl_semantics::check::{HybridFormula, HybridTerm};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{self, UNLIMITED};
+use crate::counter;
 use crate::stack_safe_support::{deep_unit, on_small_stack};
 
 const DEPTH: usize = 100_000;
-const CHECKER_RESULTS: u64 = DEPTH as u64 - 1;
-// Flat-ID sorting and source/use joins charge identifier bytes at O(N log N).
-// This fixed-depth qualification profile grants finite producer work and
-// metadata storage; each test still requires a complete proof and independent
+// This fixed-depth qualification profile grants finite metadata storage;
+// each test still requires a complete proof and independent
 // acceptance. The default 16 MiB storage refused at a use-location record.
-const USE_LOCATION_WORK: u64 = 2 * 1024 * 1024 * 1024;
 const USE_LOCATION_STORAGE: u64 = 128 * 1024 * 1024;
 
 #[derive(Default)]
@@ -184,6 +183,10 @@ fn deep_read_limits() -> V2ReadLimits {
         edges: 8_000_000,
         occurrences: 8_000_000,
         work: 2 * 1024 * 1024 * 1024,
+        // The three 8,192-stack proof fixtures peak at 16,777,384 bytes.
+        // Keep the read allowance at that observed minimum instead of using
+        // the published 16 MiB default or the larger emission allowance.
+        read_storage_bytes: 16_777_384,
         ..V2ReadLimits::bounded(0)
     }
 }
@@ -254,7 +257,10 @@ impl Counter {
         let package = deep_unit(&documents.document, source.clone(), DEPTH + 16);
         let site = &package.checked().temporal_clauses()[0];
         assert_deep_atom(site);
-        let clause = site.clause().clone();
+        let clause = site
+            .clause()
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         let claim = fsl_replay::node_occurrence(site);
         Self {
             package,
@@ -272,9 +278,7 @@ impl Counter {
             &self.documents,
             vec![self.initial.clone()],
             &["c"],
-            UNLIMITED,
         );
-        subject.simulation.limits.emit.use_location_work_units = USE_LOCATION_WORK;
         subject.simulation.limits.emit.use_location_storage = USE_LOCATION_STORAGE;
         subject.simulation.limits.emit =
             subject.simulation.limits.emit.with_read(deep_read_limits());
@@ -282,18 +286,23 @@ impl Counter {
     }
 
     fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.subject().simulation).expect("the source model admits")
+        ModelSystem::new(self.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the source model admits")
     }
 
     fn identity_limits(&self, system: &ModelSystem<'_>) -> ModelCheckLimits {
         assert_identity_state_bound(&self.clause);
+        let identity_storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Workspace,
+            320 << 20,
+        );
         let identity = ClauseIdentity::resolve_for_run(
             fsl_package::provide_package,
             &self.subject().simulation,
             &self.package,
             &self.clause,
             &[],
-            &Cancel::new(),
+            fixture_bounds(),
+            &identity_storage,
         )
         .expect("the same finite source emission and readback resolve the complete identity");
         let occurrence = identity.occurrence();
@@ -306,7 +315,7 @@ impl Counter {
             &occurrence.origin().ordinal().to_string(),
         ));
         let bindings = system
-            .claim_bindings(&self.clause.over().1)
+            .claim_bindings(&self.clause.over().1, fixture_bounds(), &identity_storage)
             .expect("the actual model instances admit")
             .into_instances();
         assert!(!bindings.is_empty(), "a real binding must be qualified");
@@ -345,7 +354,7 @@ impl Counter {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the deep source's proof request admits");
         match outcome {
@@ -355,8 +364,11 @@ impl Counter {
     }
 
     fn request(&self) -> CertificateRequest<'_> {
-        let subject =
-            checked_model_subject(&self.subject()).expect("the subject names its package");
+        let root = TestRoot::new();
+        let exec = root.exec();
+        let subject = checked_model_subject(&self.subject(), &exec)
+            .expect("the subject remains bounded")
+            .expect("the subject names its package");
         let selections = fsl_replay::spine::request_model_selections(&self.package)
             .expect("the deep model selects its clock");
         let package_provision = fsl_package::provide_package(
@@ -374,25 +386,6 @@ impl Counter {
             smt_encoding: Default::default(),
         }
     }
-
-    fn result_limited_request(&self) -> CertificateRequest<'_> {
-        let mut request = self.request();
-        request.subject.limits.meter.result_units = CHECKER_RESULTS;
-        request
-    }
-}
-
-fn assert_deep_evaluation_stopped(result: TemporalCertificateCheck) {
-    assert!(matches!(
-        result,
-        TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::ResultUnits,
-            },
-            value: CHECKER_RESULTS,
-            required: None,
-        })
-    ), "the independent checker evaluates the retained atom: its 100,000 negations each retain a Boolean result");
 }
 
 #[trace("FR-356-AC-5", "TC-902")]
@@ -408,7 +401,7 @@ fn stack_safe_closure_certificate_deep() {
         );
         let system = world.system();
         let site = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(site).expect("source atom letters");
+        let letters = system.clause_letters(site, &TestRoot::new().exec()).expect("source atom letters");
         let limits = world.identity_limits(&system);
         eprintln!(
             "closure deep: proof production started at {:?}",
@@ -426,22 +419,18 @@ fn stack_safe_closure_certificate_deep() {
             "the producer evaluates the atom"
         );
         assert!(!certificate.states.is_empty());
-        assert_deep_evaluation_stopped(
-            check_closure(
-                &world.result_limited_request(),
-                &certificate,
-                &limits,
-                &Cancel::new(),
-            )
-            .expect("the result-limited closure checker returns its typed stop"),
-        );
         eprintln!(
             "closure deep: independent check started at {:?}",
             started.elapsed()
         );
         assert!(matches!(
-            check_closure(&world.request(), &certificate, &limits, &Cancel::new())
-                .expect("the closure checker completes"),
+            check_closure(
+                &world.request(),
+                &certificate,
+                &limits,
+                &mut TestRoot::new().exec()
+            )
+            .expect("the closure checker completes"),
             TemporalCertificateCheck::Accepted
         ));
         eprintln!(
@@ -458,7 +447,7 @@ fn stack_safe_component_certificate_deep() {
         let world = Counter::new(true);
         let system = world.system();
         let site = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(site).expect("source atom letters");
+        let letters = system.clause_letters(site, &TestRoot::new().exec()).expect("source atom letters");
         let limits = world.identity_limits(&system);
         let ProofCertificate::Component(certificate) = world.proof(&letters, limits) else {
             panic!("the liveness clause produces a component certificate")
@@ -468,18 +457,14 @@ fn stack_safe_component_certificate_deep() {
             "the producer evaluates the atom"
         );
         assert!(!certificate.components.is_empty());
-        assert_deep_evaluation_stopped(
+        assert!(matches!(
             check_components(
-                &world.result_limited_request(),
+                &world.request(),
                 &certificate,
                 &limits,
-                &Cancel::new(),
+                &mut TestRoot::new().exec()
             )
-            .expect("the result-limited component checker returns its typed stop"),
-        );
-        assert!(matches!(
-            check_components(&world.request(), &certificate, &limits, &Cancel::new())
-                .expect("the component checker completes"),
+            .expect("the component checker completes"),
             TemporalCertificateCheck::Accepted
         ));
     });
@@ -499,6 +484,8 @@ fn stack_safe_prove_provider_deep() {
             fsl_replay::node_occurrence(site),
             Capability::TemporalSatisfaction,
             ExtentClassification::Bounded,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the source claim selects");
         item.backend = Some(backend);
@@ -515,7 +502,6 @@ fn stack_safe_prove_provider_deep() {
             .set(Setting::IdentityInputBytes, identity.input_bytes));
         limits.subject.emit.output_bytes = u64::try_from(deep_read_limits().artifact_bytes)
             .expect("the finite artifact allowance fits the emission byte counter");
-        limits.subject.emit.use_location_work_units = USE_LOCATION_WORK;
         limits.subject.emit.use_location_storage = USE_LOCATION_STORAGE;
         limits.read = deep_read_limits();
         limits.subject.emit = limits.subject.emit.with_read(limits.read);
@@ -586,7 +572,7 @@ fn stack_safe_zone_certificate_deep() {
             crate::zone_search::INFINITE,
             &format!("{}temporal Deep using inf over (c: M::Call) clock \"model-steps\" on origin {{ always holds(c.phase = 0) }}\n", crate::timed_world::DENSE),
         );
-        world.package = deep_unit(
+        world.package = std::sync::Arc::new(deep_unit(
             &document,
             crate::timed_world::unit_text(
                 crate::timed_world::PACKAGE,
@@ -594,7 +580,7 @@ fn stack_safe_zone_certificate_deep() {
                 &body,
             ),
             DEPTH + 16,
-        );
+        ));
         assert_deep_atom(&world.package.checked().temporal_clauses()[0]);
         let certificate = crate::zone_search::proved(crate::zone_search::claim(
             &world,
@@ -667,20 +653,24 @@ fn stack_safe_hybrid_certificate_deep() {
             fsl_replay::HybridCertificateExpect::Inductive,
             &certificate,
         )
+        .expect("the bounded enclosure reads")
         .expect("the enclosure has the declared mode and variable");
         eprintln!(
             "hybrid deep: independent check started at {:?}",
             started.elapsed()
         );
-        let result = fsl_replay::check_hybrid_certificate(
-            graph,
-            claim,
-            &certificate,
-            None,
-            None,
-            &mut fsl_replay::HybridReplayMeter::new(u64::MAX),
-        )
-        .expect("the checked model has no fault");
+        let bounds = fsl_replay::HybridCheckBounds::new(
+            fsl_replay::HybridCheckLimits {
+                max_boxes: u64::MAX,
+                max_constraints: u64::MAX,
+                max_witnesses: u64::MAX,
+                max_coefficient_bits: u64::MAX,
+            },
+            filament_exact::Cancel::new(),
+        );
+        let result =
+            fsl_replay::check_hybrid_certificate(graph, claim, &certificate, None, None, &bounds)
+                .expect("the checked model has no fault");
         assert!(
             matches!(result, fsl_replay::HybridCertificateOutcome::Accepted(_)),
             "{result:?}"

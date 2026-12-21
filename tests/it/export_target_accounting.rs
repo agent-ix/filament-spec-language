@@ -309,7 +309,7 @@ fn package_route(directory: &Path, path: &Path) -> (PathBuf, Value) {
     body.insert(
         "handoff".to_owned(),
         json!({"directory": "handoff", "package_name": "test:w21:unit.native",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}),
+            "native_join": {"storage": 1_u64 << 24}}),
     );
     let compile_path = directory.join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
@@ -328,8 +328,12 @@ fn package_route(directory: &Path, path: &Path) -> (PathBuf, Value) {
     std::fs::write(&package_path, package.to_string()).unwrap();
     let mut checked: Value =
         serde_json::from_slice(&std::fs::read(directory.join("package.json")).unwrap()).unwrap();
-    fsl_package::wire_id::resolve_operand_slots(&mut checked)
-        .expect("the native operand slots resolve");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut checked,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the native operand slots resolve");
     (package_path, checked)
 }
 

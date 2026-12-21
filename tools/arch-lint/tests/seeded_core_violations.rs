@@ -275,3 +275,38 @@ fn qualified_core_membership_is_read_from_the_runtime_policy() {
     assert_eq!(admitted.status.code(), Some(0), "{}", stdout(&admitted));
     assert!(stdout(&admitted).contains("Direction: PASS"));
 }
+
+#[trace("FR-1051-AC-45")]
+#[test]
+fn the_reference_under_dependencies_fails_and_under_dev_dependencies_passes() {
+    let reference = "fsl-definitional-reference";
+    let dir = stub_workspace_with(&[reference], &[("fsl-analyze", reference)]);
+    let output = qualified_core(&root(&dir));
+    let report = stdout(&output);
+    assert_eq!(output.status.code(), Some(1), "{report}");
+    assert!(
+        report.contains(
+            "FR-1051-AC-45 [definitional reference reachable from dev-dependencies only]: FAIL"
+        ),
+        "{report}"
+    );
+    assert!(
+        report.contains(
+            "fsl-analyze/Cargo.toml names fsl-definitional-reference under [dependencies]"
+        ),
+        "{report}"
+    );
+
+    let manifest = root(&dir).join("fsl-analyze/Cargo.toml");
+    let text = fs::read_to_string(&manifest).expect("read manifest");
+    let moved = text.replace("[dependencies]", "[dev-dependencies]");
+    assert_ne!(moved, text, "the fixture manifest has a dependencies table");
+    fs::write(&manifest, moved).expect("write manifest");
+    let report = stdout(&qualified_core(&root(&dir)));
+    assert!(
+        report.contains(
+            "FR-1051-AC-45 [definitional reference reachable from dev-dependencies only]: PASS"
+        ),
+        "{report}"
+    );
+}

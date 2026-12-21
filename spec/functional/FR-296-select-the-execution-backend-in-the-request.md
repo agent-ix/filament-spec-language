@@ -101,8 +101,11 @@ before any stage.
 - The command shall apply `prepare.compile_work_units` and
   `prepare.code_bytes` independently to JIT preparation. Omitted limits
   retain the FR-255 defaults. An interpreter call refuses either override.
-- The command shall pass `RunRequest.execution_cancel` to function execution
-  on either engine. `RunRequest.cancel` governs only item settlement (FR-961).
+- The command shall pass the one intake-owned cancellation handle
+  (`RunRequest.cancel`, inherited from linked execution preflight where
+  present) to function execution on either engine and item settlement
+  (FR-961). The same finite deadline is inherited across preflight, provider
+  setup, execution and result publication (FR-255).
 
 ## Acceptance Criteria
 
@@ -117,7 +120,7 @@ before any stage.
 | FR-296-AC-7 | For the source call `add(1, 2)`, with or without requirements, the linked JIT executes the integer addition and reports backend `jit` beside the result 3. The semantic outcome bytes equal those of the interpreter. | Test |
 | FR-296-AC-8 | An unavailable selection refuses with `NotSupplied` before opening an unreadable request. A linked JIT selection on a non-call route refuses with `NotSupplied` before provider registration. Replacing a preflighted source call on disk leaves the selected call unchanged, and lowering the run byte ceiling below its size refuses before execution. | Test |
 | FR-296-AC-9 | On either engine, with or without requirements, an execution handle cancelled before the call produces `cancelled` (exit 22) with the first cause, `requested` or `deadline`, and no result. | Test |
-| FR-296-AC-10 | With the other preparation limit funded, setting `prepare.compile_work_units` to 0 or `prepare.code_bytes` to 1 for the linked JIT addition stops before evaluation with `stage_limit_exceeded` (exit 22) naming the setting, bound and attempted count. Raising the bound permits the same call. An interpreter call refuses either setting (exit 20). | Test |
+| FR-296-AC-10 | With the other preparation limit funded, setting `prepare.compile_work_units` to 0 or `prepare.code_bytes` to 1 for the linked JIT addition stops before evaluation with `stage_limit_exceeded` (exit 22) naming the setting, bound and needed amount. Raising the bound permits the same call. An interpreter call refuses either setting (exit 20). | Test |
 
 ## Dependencies
 

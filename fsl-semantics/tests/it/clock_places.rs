@@ -3,8 +3,8 @@
 //! record or a clock alias, read and reset by its path.
 
 use filament_checked::model::task::ClockOp;
-use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use filament_checked::model::timed::ClockPlaceStep;
+use filament_checked::model::timed::ClockSlotRef as SlotRef;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::declaration::CompositeShape;
 use fsl_foundation::diagnostic::Code;
@@ -148,7 +148,7 @@ fn a_package_record_holds_its_clock_as_a_place_of_its_object() {
         .map(|reset| {
             (
                 model.clock(reset.clock()).expect("a clock").name(),
-                reset.value().clone(),
+                crate::rat_copy(reset.value()),
             )
         })
         .collect();
@@ -425,7 +425,7 @@ fn a_clock_through_a_reference_field_is_the_referenced_objects() {
             model.clock(constraint.clock()).expect("a clock").name(),
             constraint.via(),
             constraint.op(),
-            constraint.bound().clone()
+            crate::rat_copy(constraint.bound())
         ),
         (
             "x",
@@ -492,7 +492,7 @@ fn a_negated_peer_clock_keeps_its_reference_and_other_references_refuse() {
             (
                 constraint.via(),
                 constraint.op(),
-                constraint.bound().clone(),
+                crate::rat_copy(constraint.bound()),
             )
         })
         .collect();
@@ -594,10 +594,7 @@ fn a_record_collection_holds_one_clock_place_per_slot() {
             .expect("t.x");
         assert_eq!(single.bound(), Some(1));
         // `t.x`, `u.x` and `x`, one each, and the slots of `ts`.
-        assert_eq!(
-            model.dimension(place.owner()),
-            Some(3 + upper.unwrap_or(0))
-        );
+        assert_eq!(model.dimension(place.owner()), Some(3 + upper.unwrap_or(0)));
     }
 }
 
@@ -909,7 +906,7 @@ fn a_forall_reset_selects_the_slots_it_writes() {
         assert_eq!(
             (
                 model.clock(reset.clock()).expect("a clock").name(),
-                reset.value().clone(),
+                crate::rat_copy(reset.value()),
                 selection.path().join("."),
                 selection.predicate().is_some(),
             ),
@@ -1012,7 +1009,7 @@ fn a_collection_write_records_the_provenance_of_each_occurrence() {
             .resets()
             .iter()
             .flat_map(|resets| resets.writes())
-            .map(|write| (write.field().to_owned(), write.written().clone()))
+            .map(|write| (write.field().to_owned(), copy_written(write.written())))
             .collect();
         let mut literals = Vec::new();
         let mut pending = vec![graph.checked().state_clause("Q").expect("Q").body().root()];
@@ -1237,8 +1234,7 @@ fn a_package_sequence_type_is_an_unbounded_clock_collection() {
         .attribute(q.owner().clone(), "ds")
         .expect("Call.ds")
         .field()
-        .value_type()
-        .clone();
+        .value_type();
     let filament_exact::ValueType::Collection(ds) = &ds else {
         panic!("ds is a collection: {ds:?}");
     };
@@ -1353,8 +1349,7 @@ fn a_clock_collection_field_parameter_and_result_check_with_their_bounds() {
             .attribute(owner.clone(), "r")
             .expect("Call.r")
             .field()
-            .value_type()
-            .clone();
+            .value_type();
         let filament_exact::ValueType::Collection(shape) = &r else {
             panic!("r is a collection: {r:?}");
         };
@@ -1366,8 +1361,8 @@ fn a_clock_collection_field_parameter_and_result_check_with_their_bounds() {
             .iter()
             .find(|operation| operation.name() == "bump")
             .expect("bump");
-        assert_eq!(bump.parameters(), &[("p".to_owned(), r.clone())]);
-        assert_eq!(bump.result(), Some(&r));
+        assert_eq!(bump.parameters(), &[("p".to_owned(), crate::type_copy(r))]);
+        assert_eq!(bump.result(), Some(r));
         model.dimension(owner)
     };
     // `x`, `t.x`, `u.x`, then `q`'s three slots and `r`'s two.
@@ -1425,7 +1420,6 @@ fn an_alias_of_a_clock_or_a_unit_types_its_members() {
             .unwrap_or_else(|| panic!("Call.{name}"))
             .field()
             .value_type()
-            .clone()
     };
     assert!(
         matches!(typed("d"), filament_exact::ValueType::Quantity(_)),
@@ -1768,7 +1762,6 @@ fn a_unit_alias_or_sequence_types_each_position_and_refuses_a_ghost_unit() {
             .unwrap_or_else(|| panic!("Call.{name}"))
             .field()
             .value_type()
-            .clone()
     };
     let quantity = typed("d");
     assert!(
@@ -1780,7 +1773,7 @@ fn a_unit_alias_or_sequence_types_each_position_and_refuses_a_ghost_unit() {
         panic!("ms is a collection: {ms:?}");
     };
     assert_eq!(ms.kind(), filament_exact::CollectionKind::Sequence);
-    assert_eq!(ms.element(), &quantity);
+    assert_eq!(ms.element(), quantity);
     let bump = graph
         .scope()
         .operations()
@@ -1788,8 +1781,11 @@ fn a_unit_alias_or_sequence_types_each_position_and_refuses_a_ghost_unit() {
         .iter()
         .find(|operation| operation.name() == "bump")
         .expect("bump");
-    assert_eq!(bump.parameters(), &[("p".to_owned(), quantity.clone())]);
-    assert_eq!(bump.result(), Some(&quantity));
+    assert_eq!(
+        bump.parameters(),
+        &[("p".to_owned(), crate::type_copy(quantity))]
+    );
+    assert_eq!(bump.result(), Some(quantity));
 
     for used in [true, false] {
         let refusal = crate::model_operations::admit_and_assemble_with_profiles(
@@ -2175,7 +2171,7 @@ fn an_option_clock_reads_its_presence_bit() {
         .resets()
         .iter()
         .flat_map(|resets| resets.resets())
-        .map(|reset| (reset.clock(), reset.value().clone()))
+        .map(|reset| (reset.clock(), crate::rat_copy(reset.value())))
         .collect();
     assert_eq!(resets, [(v, exact(0, 1))]);
     let [invariant] = model.invariants() else {
@@ -5295,5 +5291,36 @@ fn a_clock_in_a_claim_predicate_refuses_typed_through_every_path() {
             )),
             "a data read is no clock read: {refusals:?}"
         );
+    }
+}
+
+fn copy_written(
+    written: &filament_checked::model::timed::CheckedClockWritten,
+) -> filament_checked::model::timed::CheckedClockWritten {
+    use filament_checked::model::timed::CheckedClockWritten as Written;
+    let boxed = |inner: &Written| Box::new(copy_written(inner));
+    match written {
+        Written::Field { field, pre } => Written::Field {
+            field: field.clone(),
+            pre: *pre,
+        },
+        Written::Element(name) => Written::Element(name.clone()),
+        Written::Fresh(clocks) => Written::Fresh(
+            clocks
+                .iter()
+                .map(|(clock, value)| (*clock, crate::rat_copy(value)))
+                .collect(),
+        ),
+        Written::Literal { kind, occurrences } => Written::Literal {
+            kind: *kind,
+            occurrences: occurrences.iter().map(copy_written).collect(),
+        },
+        Written::Filter(source) => Written::Filter(boxed(source)),
+        Written::Flatten(source) => Written::Flatten(boxed(source)),
+        Written::Convert(source) => Written::Convert(boxed(source)),
+        Written::Map { source, body } => Written::Map {
+            source: boxed(source),
+            body: boxed(body),
+        },
     }
 }

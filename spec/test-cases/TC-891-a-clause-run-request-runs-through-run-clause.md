@@ -43,8 +43,8 @@ Scope: FR-312-AC-1 to AC-6 and AC-12 to AC-17, AC-19 to AC-20.
    unrecognized `format`, then a snapshot with an unrecognized `observation`
    role. Omit `self` from a current request whose receiver is an object and
    expect an admission refusal `wrong-observation` at stage `admit`, exit 20.
-6. Read a clause request with all ten `accounting` counters set to 1 through
-   10, one with `accounting` omitted, and one with a legacy direct
+6. Read a clause request with value, search, live-frame and storage bounds
+   supplied, one with `bounds` omitted, and one with a legacy direct
    `work_units` member in `clause`.
 7. Read a request whose `selection` is `context`; read items requests holding
    `value_invariants` and a population selector; put each of the latter two
@@ -77,9 +77,9 @@ Tag the tests `#[trace("TC-891", "FR-312-AC-n")]`.
   stage `request`, naming that member; a selected post snapshot, unknown
   format or unknown observation role names `observation`. Each request
   refusal returns no result document, exit 20, before `run_clause`.
-- Step 6: all ten counter values reach `ClauseRunRequest.accounting`
-  unchanged; omission uses FR-100's defaults; the legacy `clause.work_units`
-  request refuses `invalid-request` at stage `request`, exit 20, no result document.
+- Step 6: supplied bound values reach `ClauseRunRequest` unchanged; omission
+  uses FR-100's defaults; the legacy `clause.work_units` request refuses
+  `invalid-request` at stage `request`, exit 20, no result document.
 - Step 7: context is accepted, the items requests are admitted, and either
   items-only selection in `clause` refuses naming the member.
 - Steps 8-9: each malformed or exclusive-form request refuses at request

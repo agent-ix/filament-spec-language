@@ -6,11 +6,11 @@
 )]
 
 use crate::model::intake::{read_persistence_interface, NodeCtx};
-use crate::model::normalize::ModelRefusal;
+use crate::model::intake::ReadFailure;
 
 use super::meaning_dispatch::MeaningBindingContext;
 
-pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ModelRefusal> {
+pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), ReadFailure> {
     let node_context = NodeCtx::new(context.type_value, context.at);
     read_persistence_interface(
         context.package,
@@ -19,5 +19,7 @@ pub(super) fn bind(context: &mut MeaningBindingContext<'_, '_>) -> Result<(), Mo
         context.meanings_by_node,
         context.records,
         context.pending,
+        context.bounds,
+        context.storage,
     )
 }

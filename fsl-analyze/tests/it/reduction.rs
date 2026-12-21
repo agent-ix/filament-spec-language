@@ -12,9 +12,9 @@
 
 mod completion_boundaries;
 
+use crate::route::TestRoot;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, ScalarLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::fairness::PropertyForm;
@@ -37,6 +37,7 @@ use fsl_replay::{
     RunStats, SettlementBasis, SymmetryBrokenCause, SymmetryRefusal, TerminalValue,
     UnavailabilityCause, UndefinedLocus,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::model_request::ModelRequest;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
@@ -182,8 +183,12 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         .checked()
         .state_clause("Wide")
         .expect("Wide remains checked");
-    let low_key = fsl_foundation::node_wire::node_key_to_json(low.identity())
-        .expect("the checked Low identity has a wire node key");
+    let low_key = fsl_foundation::node_wire::node_key_to_json(
+        low.identity(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the checked Low identity has a wire node key");
     assert_eq!(low_key["package"], "package");
     assert_eq!(low_key["path"][0], "state");
     assert_eq!(low_key["path"][1], "state_clause");
@@ -256,8 +261,12 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         max: 3,
         link: false,
     });
-    let domain = fsl_model_intake::package_input([domain_bytes.as_slice()])
-        .expect("the model domain admits");
+    let domain = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the model domain admits");
     fsl_package::admit_checked_package(
         emitted_bytes,
         &domain,
@@ -430,16 +439,13 @@ fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness(
 }
 
 /// FR-161-AC-5: AC-4's already-concrete POR and constraint counterexamples
-/// fit exactly inside their exploration transition and work budgets.
+/// fit exactly inside their exploration transition budget: emitting the
+/// witness adds no transition edge, and one transition fewer stops the run.
 #[trace("TC-586", "FR-161-AC-5")]
 #[test]
-fn emitting_constrained_and_por_witnesses_adds_no_transition_or_work_charge() {
+fn emitting_constrained_and_por_witnesses_adds_no_transition_charge() {
     let world = count(&[infinite("always holds(x.v <= 0)")]);
     let atoms = || vec![atom(|v| Some(v <= 0))];
-    let meter = |work_units| ScalarLimits {
-        work_units,
-        ..crate::counter::UNLIMITED
-    };
     for selection in [constraint("Low"), partial_order()] {
         let unrestricted = world
             .run(
@@ -450,46 +456,31 @@ fn emitting_constrained_and_por_witnesses_adds_no_transition_or_work_charge() {
                 ModelCheckLimits::default(),
             )
             .expect("the concrete reduction run refutes");
-        let expected = violation(&unrestricted).clone();
+        let expected = violation(&unrestricted);
         let ModelCheckOutcome::Violated { stats, .. } = &unrestricted else {
             unreachable!("a violation");
         };
         let transition_budget = usize::try_from(stats.product_edges).expect("small");
-        let with_budgets = |max_transitions, work_units| {
+        let with_budget = |max_transitions| {
             let mut limits = ModelCheckLimits::default();
             limits.limits.max_transitions = max_transitions;
-            world.run_with_meter(
-                Some(0),
-                atoms(),
-                selection.clone(),
-                None,
-                limits,
-                meter(work_units),
-            )
+            world.run(Some(0), atoms(), selection.clone(), None, limits)
         };
-        let minimum_work = (0..=4096)
-            .find(|work_units| {
-                with_budgets(transition_budget, *work_units)
-                    .is_ok_and(|outcome| matches!(outcome, ModelCheckOutcome::Violated { .. }))
-            })
-            .expect("the run completes within its exploration budget");
-        let bounded = with_budgets(transition_budget, minimum_work)
-            .expect("the exact work and transition budgets admit the witness");
-        assert_eq!(violation(&bounded), &expected, "the witness is unchanged");
+        let bounded =
+            with_budget(transition_budget).expect("the exact transition budget admits the witness");
+        assert_eq!(violation(&bounded), expected, "the witness is unchanged");
         assert_eq!(
             bounded.stats().product_edges,
             u64::try_from(transition_budget).expect("small"),
             "witness emission adds no transition edges"
         );
-        let one_work_short = with_budgets(transition_budget, minimum_work - 1)
-            .expect("the work limit is a typed outcome");
+        let one_short =
+            with_budget(transition_budget - 1).expect("the transition limit is a typed outcome");
         assert!(matches!(
-            one_work_short,
+            one_short,
             ModelCheckOutcome::Stopped {
                 limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: filament_exact::LimitKind::WorkUnits,
-                    },
+                    limit: ModelCheckLimit::MaxTransitions,
                     ..
                 }),
                 ..
@@ -559,7 +550,11 @@ fn a_full_class_admits_with_its_generators_and_one_instance() {
         [(counters(), swap("a", "b")), (counters(), cycle)]
     );
     let bindings = system
-        .instances(&world.extra.clauses[0].over().1)
+        .instances(
+            &world.clause(0).over().1,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the clause has instances");
     let instances = instance_groups(Some(&bindings), &group);
     assert_eq!(instances.len(), 1);
@@ -592,7 +587,11 @@ fn an_orbit_is_bound_to_its_first_member_in_instance_order() {
     let declared = symmetry(&[&["a", "b", "c"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
     let mut bindings = system
-        .instances(&world.extra.clauses[0].over().1)
+        .instances(
+            &world.clause(0).over().1,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the clause has instances");
     bindings.reverse();
     let instances = instance_groups(Some(&bindings), &group);
@@ -722,7 +721,11 @@ fn an_unclosed_initial_state_breaks_symmetry_and_a_finer_class_admits() {
     let group = admit(&system, &finer.symmetry).expect("the declaration admits");
     assert_eq!(group.classes, [class(&counters(), &["b", "c"])]);
     let bindings = system
-        .instances(&world.extra.clauses[0].over().1)
+        .instances(
+            &world.clause(0).over().1,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the clause has instances");
     let instances: Vec<_> = instance_groups(Some(&bindings), &group)
         .into_iter()
@@ -793,21 +796,36 @@ fn the_sort_canonicaliser_orders_each_class_by_its_objects() {
     let world = cycle(true, &[[0, 1, 0], [0, 0, 1], [2, 0, 1]], &[]);
     let system = world.system();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let stabiliser = group(&[&["b", "c"]]);
     let (canonical, permutation) = system
-        .canonicalise(&initial[0], &stabiliser)
+        .canonicalise(
+            &initial[0],
+            &stabiliser,
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
         .expect("canonicalised");
     assert_eq!(values(&canonical), (0, 0, 1));
     assert_eq!(permutation, swap("b", "c"));
     let (canonical, permutation) = system
-        .canonicalise(&initial[1], &stabiliser)
+        .canonicalise(
+            &initial[1],
+            &stabiliser,
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
         .expect("canonicalised");
     assert_eq!(values(&canonical), (0, 0, 1));
     assert!(permutation.is_identity());
     let (canonical, _) = system
-        .canonicalise(&initial[2], &group(&[&["a", "b", "c"]]))
+        .canonicalise(
+            &initial[2],
+            &group(&[&["a", "b", "c"]]),
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
         .expect("canonicalised");
     assert_eq!(values(&canonical), (0, 1, 2));
 }
@@ -816,20 +834,23 @@ fn the_sort_canonicaliser_orders_each_class_by_its_objects() {
 fn every_state(system: &ModelSystem<'_>) -> Vec<ModelSimState> {
     let mut seen = BTreeMap::new();
     let mut frontier = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     while let Some(state) = frontier.pop() {
         let key = system
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
             )
             .expect("encodes")
             .0;
         if seen.contains_key(&key) {
             continue;
         }
-        let expansion = system.successors(&state).expect("expands");
+        let expansion = system
+            .successors(&state, &mut TestRoot::new().exec())
+            .expect("expands");
         frontier.extend(expansion.successors.into_iter().map(|(_, next)| next));
         seen.insert(key, state);
     }
@@ -854,33 +875,55 @@ fn canonical_forms_coalesce_the_orbits_of_reachable_states() {
     ] {
         let mut forms = BTreeSet::new();
         for state in &states {
-            let (canonical, permutation) = system.canonicalise(state, &classes).expect("canonical");
+            let (canonical, permutation) = system
+                .canonicalise(
+                    state,
+                    &classes,
+                    TestRoot::new().bounds(),
+                    TestRoot::new().exec().builder(),
+                )
+                .expect("canonical");
             let key = system
                 .state_key(
                     &canonical,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &TestRoot::new().exec(),
                 )
                 .expect("encodes")
                 .0;
-            let image = system.permute(state, &permutation).expect("permuted");
+            let image = system
+                .permute(
+                    state,
+                    &permutation,
+                    TestRoot::new().bounds(),
+                    TestRoot::new().exec().builder(),
+                )
+                .expect("permuted");
             assert_eq!(
                 system
                     .state_key(
                         &image,
-                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &TestRoot::new().exec()
                     )
                     .expect("encodes")
                     .0,
                 key
             );
             let (again, identity) = system
-                .canonicalise(&canonical, &classes)
+                .canonicalise(
+                    &canonical,
+                    &classes,
+                    TestRoot::new().bounds(),
+                    TestRoot::new().exec().builder(),
+                )
                 .expect("canonical");
             assert_eq!(
                 system
                     .state_key(
                         &again,
-                        filament_semantic_value::identity_limits::IdentityLimits::default()
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &TestRoot::new().exec()
                     )
                     .expect("encodes")
                     .0,
@@ -939,7 +982,7 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
     let world = World::new(shape, "", &[], &starts, &KEYS);
     let system = world.system();
     let states = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     let full = group(&[&["a", "b", "c"]]);
     let key = |state: &ModelSimState| {
@@ -947,6 +990,7 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
             )
             .expect("encodes")
             .0
@@ -967,7 +1011,16 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
         }
         permutations
             .iter()
-            .map(|permutation| key(&system.permute(state, permutation).expect("permuted")))
+            .map(|permutation| {
+                key(&system
+                    .permute(
+                        state,
+                        permutation,
+                        TestRoot::new().bounds(),
+                        TestRoot::new().exec().builder(),
+                    )
+                    .expect("permuted"))
+            })
             .collect()
     };
     let orbit = orbit_of(first);
@@ -976,17 +1029,38 @@ fn objects_with_equal_sort_keys_canonicalise_into_their_orbit() {
         "the two states share an orbit"
     );
     for state in [first, second] {
-        let (canonical, permutation) = system.canonicalise(state, &full).expect("canonical");
+        let (canonical, permutation) = system
+            .canonicalise(
+                state,
+                &full,
+                TestRoot::new().bounds(),
+                TestRoot::new().exec().builder(),
+            )
+            .expect("canonical");
         assert!(orbit.contains(&key(&canonical)));
         assert_eq!(
-            key(&system.permute(state, &permutation).expect("permuted")),
+            key(&system
+                .permute(
+                    state,
+                    &permutation,
+                    TestRoot::new().bounds(),
+                    TestRoot::new().exec().builder()
+                )
+                .expect("permuted")),
             key(&canonical)
         );
     }
     let mut forms: BTreeMap<Vec<u8>, BTreeSet<Vec<u8>>> = BTreeMap::new();
     for state in &states {
         let representative = orbit_of(state).into_iter().next().expect("an orbit");
-        let (canonical, _) = system.canonicalise(state, &full).expect("canonical");
+        let (canonical, _) = system
+            .canonicalise(
+                state,
+                &full,
+                TestRoot::new().bounds(),
+                TestRoot::new().exec().builder(),
+            )
+            .expect("canonical");
         forms
             .entry(representative)
             .or_default()
@@ -1009,43 +1083,66 @@ fn canonicalisation_is_a_function_of_the_state_and_the_group() {
     let world = cycle(true, &[[2, 0, 1]], &[]);
     let system = world.system();
     let state = &system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let full = group(&[&["a", "b", "c"]]);
-    let (once, first) = system.canonicalise(state, &full).expect("canonical");
-    let (twice, second) = system.canonicalise(state, &full).expect("canonical");
+    let (once, first) = system
+        .canonicalise(
+            state,
+            &full,
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
+        .expect("canonical");
+    let (twice, second) = system
+        .canonicalise(
+            state,
+            &full,
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
+        .expect("canonical");
     assert_eq!(
         system
             .state_key(
                 &once,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec()
             )
             .expect("encodes")
             .0,
         system
             .state_key(
                 &twice,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec()
             )
             .expect("encodes")
             .0
     );
     assert_eq!(first, second);
     let (same, identity) = system
-        .canonicalise(state, &SymmetryGroup::default())
+        .canonicalise(
+            state,
+            &SymmetryGroup::default(),
+            TestRoot::new().bounds(),
+            TestRoot::new().exec().builder(),
+        )
         .expect("canonical");
     assert_eq!(
         system
             .state_key(
                 &same,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec()
             )
             .expect("encodes")
             .0,
         system
             .state_key(
                 state,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec()
             )
             .expect("encodes")
             .0
@@ -1119,17 +1216,19 @@ fn an_authored_clauses_letter_is_read_before_a_state_constraint() {
     let world = count(&[infinite("always holds(odd_value(x.v))")]);
     let undefined_at_two = || vec![atom(|v| (v != 2).then_some(true))];
     let outcome = run(&world, Some(0), undefined_at_two(), constraint("Odd"));
-    let payload = violation(&outcome).clone();
-    let CounterexampleKind::UndefinedEvaluation(claimed) = payload.kind.clone() else {
+    let payload = violation(&outcome);
+    let CounterexampleKind::UndefinedEvaluation(claimed) = &payload.kind else {
         panic!("expected an undefined evaluation: {outcome:?}");
     };
     assert!(matches!(claimed.site.locus, UndefinedLocus::Atom(_)));
     assert_eq!(claimed.site.position, 2);
-    assert!(matches!(world.replay_clause(0, payload.clone()),
+    assert!(matches!(world.replay_clause(0, payload.fixture_copy()),
         ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
-            if actual == claimed && trace_position == payload.trace_position()));
-    let mut at_constraint = payload.clone();
-    let mut constrained = claimed;
+            if actual == *claimed && trace_position == payload.trace_position()));
+    let mut at_constraint = payload.fixture_copy();
+    let mut constrained = claimed
+        .copy_within(fixture_bounds(), fixture_storage())
+        .expect("the original undefined reading fits");
     constrained.site.locus = UndefinedLocus::Constraint("Odd".to_owned());
     at_constraint.kind = CounterexampleKind::UndefinedEvaluation(constrained);
     assert!(matches!(
@@ -1173,7 +1272,8 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
             .system()
             .state_key(
                 &last,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec()
             )
             .expect("encodes")
             .1,
@@ -1182,7 +1282,7 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
     // The deadlock-freedom item's refutation by the undefined constraint
     // replays through FR-128, which re-evaluates the constraint.
     let deadlock = run(&world, None, Vec::new(), constraint("Odd"));
-    let counterexample = violation(&deadlock).clone();
+    let counterexample = violation(&deadlock);
     let CounterexampleKind::UndefinedEvaluation(claimed) = &counterexample.kind else {
         panic!("expected an undefined evaluation: {deadlock:?}");
     };
@@ -1190,7 +1290,7 @@ fn undefined_absent_and_initially_false_constraints_and_bounds() {
         claimed.site.locus,
         UndefinedLocus::Constraint("Odd".to_owned())
     );
-    assert!(matches!(world.replay(counterexample.clone()),
+    assert!(matches!(world.replay(counterexample.fixture_copy()),
         ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
             if actual == *claimed && trace_position == counterexample.trace_position()));
     match world.run(
@@ -1292,7 +1392,8 @@ fn a_constrained_run_is_deterministic() {
 fn a_constraint_preserves_full_model_obligation_identity() {
     let world = count(&[infinite("always holds(x.v <= 3)")]);
     let subject = world.subject();
-    let context = SubjectContext::new(&subject).expect("the package emits");
+    let context =
+        SubjectContext::new(&subject, &TestRoot::new().exec()).expect("the package emits");
     let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
@@ -1391,7 +1492,7 @@ fn position_counting_forms_refuse_partial_order_reduction() {
     for (world, atoms) in [(&bounded, zero()), (&interval, both())] {
         let outcome = run(world, Some(0), atoms, symmetry(&[&["a", "b", "c"]]));
         assert!(
-            !matches!(outcome, ModelCheckOutcome::Reduction { .. }),
+            matches!(outcome, ModelCheckOutcome::HoldsReduced { .. }),
             "{outcome:?}"
         );
     }
@@ -1462,15 +1563,21 @@ impl TransitionSystem for Bare {
 
     type InitialError = std::convert::Infallible;
 
-    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
-        std::iter::once(Ok(0))
+    fn initial_iter(
+        &self,
+    ) -> impl fsl_eval::simulation::InitialStream<Self::State, Self::InitialError> + '_ {
+        fsl_eval::simulation::Plain(std::iter::once(Ok(0)))
     }
 
     fn key(&self, state: &u8) -> String {
         state.to_string()
     }
 
-    fn successors(&self, _state: &u8) -> Result<Expansion<String, u8, ()>, ExpansionStop> {
+    fn successors(
+        &self,
+        _state: &u8,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
+    ) -> Result<Expansion<String, u8, ()>, ExpansionStop> {
         Ok(Expansion {
             successors: Vec::new(),
             findings: Vec::new(),
@@ -1533,29 +1640,39 @@ fn model_hooks_answer_and_simulation_stays_unreduced() {
     let offered = system.offered_reductions();
     assert!(offered.symmetry && offered.partial_order && offered.constraint);
     let state = &system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
-    let successors = system.successors(state).expect("the state expands");
+    let successors = system
+        .successors(state, &mut TestRoot::new().exec())
+        .expect("the state expands");
     for (transition, _) in &successors.successors {
         assert!(matches!(
-            TransitionSystem::footprint(&system, transition),
+            TransitionSystem::footprint(&system, transition, &TestRoot::new().exec()),
             Some(Ok(_))
         ));
     }
-    assert!(system.canonical(state, &group(&[&["a", "b"]])).is_some());
+    assert!(system
+        .canonical(state, &group(&[&["a", "b"]]), &mut TestRoot::new().exec())
+        .is_some());
     assert!(matches!(
-        system.holds_constraint(state, "Low"),
+        system.holds_constraint(state, "Low", &mut TestRoot::new().exec()),
         Some(Ok(ConstraintValue::Holds))
     ));
     assert!(matches!(
-        system.holds_constraint(state, "Started"),
+        system.holds_constraint(state, "Started", &mut TestRoot::new().exec()),
         Some(Ok(ConstraintValue::Boundary))
     ));
     for symmetric in [true, false] {
         let world = cycle(symmetric, &[[0, 0, 0]], &[]);
         let system = world.system();
-        let exploration = explore_model(&system, 1 << 20, ExplorationLimits::default(), || false)
-            .expect("explored");
+        let exploration = explore_model(
+            &system,
+            1 << 20,
+            ExplorationLimits::default(),
+            || false,
+            &mut TestRoot::new().exec(),
+        )
+        .expect("explored");
         let Outcome::Exhaustive(stats) = exploration.outcome else {
             panic!(
                 "expected an exhaustive exploration: {:?}",
@@ -1616,7 +1733,13 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
         fsl_replay::ModelSettlementRequest {
             limits: &ModelCheckLimits::default(),
             certificate: &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
+                |subject| {
+                    fsl_analyze::analyze::checked_model_subject(
+                        subject,
+                        &crate::route::TestRoot::new().exec(),
+                    )
+                    .expect("the fixture proof bounds fit")
+                },
                 &world.subject(),
                 &[],
                 &ModelCheckItem::DeadlockFreedom,
@@ -1624,7 +1747,6 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
                 fsl_replay::SmtEncodingLimits::default(),
             )
             .expect("the certificate request names the subject's package and clause"),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -1635,6 +1757,7 @@ fn settle(world: &World, outcome: ModelCheckOutcome) -> fsl_replay::ModelCheckRe
             )),
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -1750,7 +1873,10 @@ fn a_constraint_only_proof_is_exhaustive_and_constraint_reached_wins_over_the_ho
         "the boundary states at depth two take precedence over the horizon"
     );
     assert_eq!(low.method(), "explicit-state (constraint: Low)");
-    assert_eq!(low.exploration().expect("EN-1 reports exploration").depth, 2);
+    assert_eq!(
+        low.exploration().expect("EN-1 reports exploration").depth,
+        2
+    );
 }
 
 /// FR-160-AC-3's symmetry row: §7.1 under symmetry only with `max_depth` 1
@@ -1813,9 +1939,11 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
         );
         let positions = world.positions(counterexample);
         assert_eq!(positions.last().map(|state| value(state, "a")), Some(2));
-        assert!(matches!(world.replay_clause(0, counterexample.clone()),
+        assert!(
+            matches!(world.replay_clause(0, counterexample.fixture_copy()),
             ModelTraceObservation::Reproduced { value: ModelTraceValue::Undefined(actual), trace_position }
-                if actual == *evaluation && trace_position == counterexample.trace_position()));
+                if actual == *evaluation && trace_position == counterexample.trace_position())
+        );
     }
     let record = world.settle_clause(0, undefined(), reduced, &mut output_owner);
     assert!(matches!(
@@ -1849,7 +1977,7 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
     assert_eq!(states.first(), Some(&(0, 0, 0)));
     assert_eq!(states.last(), Some(&(2, 2, 2)));
     assert!(matches!(
-        world.replay(violation(&reduced).clone()),
+        world.replay(violation(&reduced).fixture_copy()),
         ModelTraceObservation::Reproduced {
             value: ModelTraceValue::Truth(false),
             trace_position: None
@@ -1873,7 +2001,8 @@ fn a_reduced_prefix_concretises_to_a_subject_path() {
 fn reductions_but_the_constraint_enter_the_obligation_identity() {
     let world = cycle(true, &[[0, 0, 0]], &[infinite("always holds(x.v <= 2)")]);
     let subject = world.subject();
-    let context = SubjectContext::new(&subject).expect("the package emits");
+    let context =
+        SubjectContext::new(&subject, &TestRoot::new().exec()).expect("the package emits");
     let [clause] = world.package.checked().temporal_clauses() else {
         panic!("one declared clause");
     };
@@ -1937,8 +2066,10 @@ fn an_excluded_key_is_in_no_orbit() {
     let system = world.system();
     let declared = symmetry(&[&["a", "b"], &["c", "d"]]);
     let group = admit(&system, &declared.symmetry).expect("the declaration admits");
-    let over = world.extra.clauses[0].over().1.clone();
-    let bindings = system.instances(&over).expect("the clause has instances");
+    let over = &world.clause(0).over().1;
+    let bindings = system
+        .instances(over, fixture_bounds(), fixture_storage())
+        .expect("the clause has instances");
     let instances = instance_groups(Some(&bindings), &group);
     let [instance] = instances.as_slice() else {
         panic!("one instance: {}", instances.len());
@@ -1952,7 +2083,9 @@ fn an_excluded_key_is_in_no_orbit() {
     );
     assert_eq!(instance.orbit, keys(&["a", "b"]));
     assert_eq!(
-        system.excluded_keys(&over).expect("excluded keys"),
+        system
+            .excluded_keys(over, fixture_bounds(), fixture_storage())
+            .expect("excluded keys"),
         ["c", "d"]
     );
 }

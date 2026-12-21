@@ -4,7 +4,7 @@
 use crate::refinement_fixture::{cas_refines_counter, lost_update_refinement, Variant, World};
 use crate::refinement_proofs::{certificate, with_request};
 use crate::step_simulation_native::{hypotheses, issue, issue_with_limit, rows};
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, Origin, Role, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::step_simulation::{
     settle_step_simulations, StepRecordResult, StepSimulationItem, StepSimulationRefusal,
@@ -13,6 +13,18 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay::{CertificateCheckLimits, Certification, ItemLabel, ProofBasis, TerminalValue};
 use ix_trace_rs::trace;
+
+fn copy_occurrence(key: &OccurrenceKey, bounds: &Bounds, storage: &StorageBudget) -> OccurrenceKey {
+    let role = Role::construct(key.origin().role().as_str().to_owned(), bounds, storage)
+        .expect("the fixture occurrence role copies within bounds");
+    let origin = Origin::construct(role, key.origin().ordinal(), bounds, storage)
+        .expect("the fixture occurrence origin copies within bounds");
+    OccurrenceKey::new(
+        fsl_foundation::node_wire::node_key_from_view(key.node().view(), bounds, storage)
+            .expect("the fixture occurrence node copies within bounds"),
+        origin,
+    )
+}
 
 // This concrete invariant is itself preserved by every native operation;
 // the weaker busyA disjunction does not establish the retryA preservation case.
@@ -24,8 +36,7 @@ const PEEK: &str = "pre PeekReady using v on Impl::Counter::peek { true }\n";
 
 fn owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 100_000_000,
-        output_bytes: 100_000_000,
+        projected_nodes: 100_000_000,
     })
 }
 
@@ -34,12 +45,27 @@ fn owner() -> OutputAdmission {
 fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_metadata() {
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
-        let mut output = owner();
-        let (mut records, _) = rows(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (mut records, _) = rows(request, &mut exec);
         let entries = world.refinement().facts().step_simulations();
         let claim = entries[1].occurrence();
-        let first = issue_with_limit(request, claim.clone(), 1, 1, &mut output);
-        let other = issue_with_limit(request, claim.clone(), 1, 2, &mut output);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let first = issue_with_limit(
+            request,
+            copy_occurrence(claim, fixture.bounds(), fixture.storage()),
+            1,
+            1,
+            &mut exec,
+        );
+        let other = issue_with_limit(
+            request,
+            copy_occurrence(claim, fixture.bounds(), fixture.storage()),
+            1,
+            2,
+            &mut exec,
+        );
         assert_eq!(
             first.transfer_context().unwrap().claim(),
             other.transfer_context().unwrap().claim()
@@ -55,14 +81,17 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
             }) if value.to_owned() == limit as u64)
             );
         }
-        let (first, source) = first.try_share_value(&mut output).unwrap();
-        let (_other, foreign) = other.try_share_value(&mut output).unwrap();
+        let (first, source) = first.try_share_value(exec.bounds(), exec.builder()).unwrap();
+        let (_other, foreign) = other.try_share_value(exec.bounds(), exec.builder()).unwrap();
         assert!(!std::sync::Arc::ptr_eq(&source, &foreign));
         records[1] = StepRecordResult::from_terminal(first).unwrap();
         let settled = settle(request, records, None, Vec::new(), output).unwrap();
-        assert!(std::ptr::eq(settled.records()[1].value(), source.as_ref()));
-        assert!(std::ptr::eq(settled.safety().value, source.as_ref()));
-        let (items, aggregate) = settled.into_outcome_items().unwrap();
+        assert!(std::ptr::eq(
+            settled.records()[1].value(),
+            source.as_ref().as_ref(),
+        ));
+        assert!(std::ptr::eq(settled.safety().value, source.as_ref().as_ref()));
+        let (items, aggregate) = settled.into_outcome_items(&exec).unwrap();
         assert_eq!(items[1]["result"], "incomplete");
         let TerminalValue::Shared(retained) = aggregate.value() else {
             panic!("aggregate consumes only this parent's original retained cause")
@@ -91,7 +120,7 @@ fn settle(
             source_read: None,
             output_owner,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -107,9 +136,11 @@ fn assert_proved(value: &TerminalValue, expected: Certification) {
 fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
     let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
-        let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let hypotheses = hypotheses(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let hypotheses = hypotheses(request, &mut exec);
         for hypothesis in &hypotheses {
             assert_eq!(
                 hypothesis.value().certification(),
@@ -139,8 +170,10 @@ fn genuine_native_rows_and_invariant_keep_their_own_certificate_standing() {
 fn genuine_native_rows_without_hypotheses_keep_the_certified_aggregate_control() {
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
-        let mut output = owner();
-        let (records, labels) = rows(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, labels) = rows(request, &mut exec);
         assert!(labels.iter().all(|label| *label == ItemLabel::Proved));
         let settled = settle(
             request,
@@ -174,10 +207,12 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
         &format!("{}\n{PEEK}", cas_refines_counter()),
     );
     with_request(&world, |request| {
-        let concrete = world.concrete_system(crate::refinement_fixture::UNLIMITED);
-        let abstract_ = world.abstract_system(crate::refinement_fixture::UNLIMITED);
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let concrete = world.concrete_system(&mut exec);
+        let abstract_ = world.abstract_system(&mut exec);
         let states = concrete
-            .initial_states()
+            .initial_states(&exec)
             .expect("the original native initial domain");
         let fsl_replay::StepVerdict::Fails(failure) = fsl_replay::refinement::check_initial(
             &world.refinement(),
@@ -185,6 +220,7 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             &abstract_,
             0,
             states[0].state(),
+            &mut exec,
         ) else {
             panic!("the original concrete one cannot map to abstract zero")
         };
@@ -204,14 +240,16 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             final_delay: None,
             closure_stutters: Vec::new(),
         };
-        let mut output = owner();
-        let (records, labels) = rows(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, labels) = rows(request, &mut exec);
         assert_eq!(
             labels[0],
             ItemLabel::Refuted,
             "the Initial row comes from its actual native issuer"
         );
-        let hypotheses = hypotheses(request, &mut output);
+        let hypotheses = hypotheses(request, &mut exec);
         let settled = settle_step_simulations(
             StepSimulationItem {
                 request: &crate::refinement_proofs::smt_request(request),
@@ -229,7 +267,7 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
                 source_read: None,
                 output_owner: output,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the original selected Initial query independently reproduces");
         assert_eq!(settled.records().len(), 8);
@@ -252,7 +290,7 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
         let (items, aggregate) = settled
-            .into_outcome_items()
+            .into_outcome_items(&exec)
             .expect("the original owner funds row presentation before aggregate extraction");
         assert_eq!(items.len(), 8);
         assert!(matches!(
@@ -268,18 +306,25 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
         for size in [0, 1, 9] {
-            let mut output = owner();
-            let (mut records, _) = rows(request, &mut output);
+            let output = owner();
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
+            let (mut records, _) = rows(request, &mut exec);
             if size < 8 {
                 records.truncate(size);
             } else {
                 let entry = &world.refinement().facts().step_simulations()[0];
+                let fixture = fsl_replay_base::test_support::FixtureContext::new();
                 records.push(
                     StepRecordResult::from_terminal(issue(
                         request,
-                        entry.occurrence().clone(),
+                        copy_occurrence(
+                            entry.occurrence(),
+                            fixture.bounds(),
+                            fixture.storage(),
+                        ),
                         8,
-                        &mut output,
+                        &mut exec,
                     ))
                     .unwrap(),
                 );
@@ -294,8 +339,10 @@ fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_per
         &format!("{}\n{PEEK}", lost_update_refinement()),
     );
     with_request(&lost, |request| {
-        let mut output = owner();
-        let (mut records, labels) = rows(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (mut records, labels) = rows(request, &mut exec);
         let other = labels
             .iter()
             .position(|label| *label != labels[0])
@@ -319,12 +366,19 @@ fn public_step_boundary_rejects_empty_rows_after_actual_request_certification() 
             &selected,
             None,
             &CertificateCheckLimits::default(),
-            &cancel,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
             owner(),
         )
         .expect("the real checked refinement emits Initial and seven rows");
         assert!(matches!(
-            fsl_replay::settle_step_records(&[], certification, &[], None, None),
+            fsl_replay::settle_step_records(
+                &[],
+                certification,
+                &[],
+                None,
+                None,
+                &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+            ),
             Err(StepSimulationRefusal::RecordCount {
                 expected: 8,
                 given: 0
@@ -340,22 +394,30 @@ fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
     let world = World::new(&body);
     let foreign = World::new(&body);
     with_request(&world, |request| {
-        let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let native = hypotheses(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let native = hypotheses(request, &mut exec);
         let settled = settle(request, records, None, native, output).unwrap();
         assert_proved(settled.safety().value, Certification::Uncertified);
         with_request(&foreign, |foreign_request| {
-            let mut output = owner();
-            let (records, _) = rows(request, &mut output);
-            let other_owner = hypotheses(foreign_request, &mut output);
+            let output = owner();
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
+            let (records, _) = rows(request, &mut exec);
+            let foreign_root = crate::route::TestRoot::new();
+            let mut foreign_exec = foreign_root.exec();
+            let other_owner = hypotheses(foreign_request, &mut foreign_exec);
             assert!(matches!(
                 settle(request, records, None, other_owner, output),
                 Err(StepSimulationRefusal::Hypotheses)
             ));
         });
-        let mut output = owner();
-        let (records, _) = rows(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
         assert!(matches!(
             settle(request, records, None, Vec::new(), output),
             Err(StepSimulationRefusal::Hypotheses)
@@ -363,9 +425,11 @@ fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
     });
     let weak = World::new(&format!("{}\ninvariant CasInv using inf on Impl::Counter at current {{ self.busyA or self.tmpA <= self.value }}\n{PEEK}", cas_refines_counter()));
     with_request(&weak, |request| {
-        let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let native = hypotheses(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let native = hypotheses(request, &mut exec);
         let label = ItemLabel::of(native[0].value());
         assert_ne!(
             label,
@@ -384,9 +448,11 @@ fn native_hypothesis_issuance_preserves_unproved_and_foreign_owner_results() {
 fn an_empty_base_proof_keeps_the_real_rejection_locus() {
     let world = World::new(&format!("{}\n{CAS_INV}{PEEK}", cas_refines_counter()));
     with_request(&world, |request| {
-        let mut output = owner();
-        let (records, _) = rows(request, &mut output);
-        let hypotheses = hypotheses(request, &mut output);
+        let output = owner();
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let (records, _) = rows(request, &mut exec);
+        let hypotheses = hypotheses(request, &mut exec);
         let mut proof = certificate(request, 7);
         proof.base.proof.clear();
         let settled = settle(request, records, Some(proof), hypotheses, output).unwrap();

@@ -1,17 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-174/184: canonical finite prefixes. Group bookkeeping uses the run's
-//! scalar work meter, independently of the joint-move and stored-state limits.
+//! graph-visit count (`model_check.max_transitions`), independently of the joint-move and stored-state limits.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
-use filament_exact::{Cancel, Charge, ChargePoint, LimitKind, Meter};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{ClosedExecution, ParameterBinding};
 use fsl_eval::simulation::{ExpansionStop, Permutation};
+use fsl_foundation::stop_record::StopRecord;
 use fsl_replay_base::model_check::hyper_outcome::HyperOutcome;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
+use super::super::lift::permute_refusal;
 use super::super::{fault, reduce, widen, Run, Totals};
+use crate::model_check::check::key_refusal;
+use crate::model_check::exec;
 use crate::model_check::refusal::ModelCheckRefusal;
 
 type Position = (Vec<u8>, Option<(Vec<u8>, bool)>);
@@ -21,8 +25,8 @@ type Position = (Vec<u8>, Option<(Vec<u8>, bool)>);
 pub(super) struct TupleKey(Vec<Vec<Option<Position>>>);
 
 pub(super) enum Stop {
-    Cancelled,
-    Meter(LimitKind),
+    /// A cancellation, the deadline, or the exhausted visit count.
+    Stopped(Box<StopRecord>),
     Limit(ModelCheckLimit, u64),
     Expansion(usize, ExpansionStop),
     Refused(Box<ModelCheckRefusal>),
@@ -35,23 +39,14 @@ impl From<ModelCheckRefusal> for Stop {
     }
 }
 
-/// The same graph-work ownership as model_check::quotient::Analyzer: each
-/// traversal/permutation step charges GraphExpand and observes cancellation.
-pub(super) fn charge(meter: &mut Meter, cancel: &Cancel) -> Result<(), Stop> {
-    if cancel.poll() {
-        return Err(Stop::Cancelled);
+impl Run<'_, '_> {
+    /// One graph traversal or permutation step: observe cancellation and
+    /// admit the visit against `max_transitions`.
+    pub(super) fn charge(&self, ctx: &EvalContext<'_>) -> Result<(), Stop> {
+        let bound = widen(self.request.limits.limits.max_transitions);
+        exec::visit(ctx.route(), bound).map_err(Stop::Stopped)
     }
-    meter
-        .charge(Charge::new(ChargePoint::GraphExpand))
-        .map_err(|incomplete| {
-            if cancel.cause().is_some() {
-                Stop::Cancelled
-            } else {
-                Stop::Meter(incomplete.limit_kind)
-            }
-        })
 }
-
 #[derive(Clone, Eq, PartialEq)]
 pub(super) struct ClosedOrderMember {
     positions: Vec<usize>,
@@ -96,7 +91,7 @@ impl Run<'_, '_> {
         &self,
         instance: &[ParameterBinding],
         selected: bool,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<ClosedOrderMember>, Stop> {
         let mut members = vec![ClosedOrderMember {
             positions: (0..self.slots.len()).collect(),
@@ -110,13 +105,13 @@ impl Run<'_, '_> {
         while let Some(member) = members.get(next).cloned() {
             let mut following = Vec::new();
             for generator in self.copy.generators() {
-                charge(meter, self.cancel)?;
+                self.charge(ctx)?;
                 let mut image = member.clone();
                 image.positions.swap(generator.first(), generator.second());
                 following.push(image);
             }
             for (_, generator) in &generators {
-                charge(meter, self.cancel)?;
+                self.charge(ctx)?;
                 following.push(ClosedOrderMember {
                     positions: member.positions.clone(),
                     renaming: generator.compose(&member.renaming),
@@ -125,7 +120,7 @@ impl Run<'_, '_> {
             for image in following {
                 let mut known = false;
                 for existing in &members {
-                    charge(meter, self.cancel)?;
+                    self.charge(ctx)?;
                     if *existing == image {
                         known = true;
                         break;
@@ -149,7 +144,7 @@ impl Run<'_, '_> {
         ranges: &[Range<usize>],
         members: &[ClosedOrderMember],
         selected: bool,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Order, Stop> {
         if !selected {
             let mut order = Vec::with_capacity(choices.len());
@@ -160,7 +155,7 @@ impl Run<'_, '_> {
                     let system = &self.systems[self.slots[component]];
                     let mut steps = Vec::with_capacity(path.steps.len());
                     for step in &path.steps {
-                        charge(meter, self.cancel)?;
+                        self.charge(ctx)?;
                         steps.push((
                             system
                                 .transition_key(&step.transition)
@@ -168,7 +163,7 @@ impl Run<'_, '_> {
                             step.post_state.as_bytes().to_vec(),
                         ));
                     }
-                    charge(meter, self.cancel)?;
+                    self.charge(ctx)?;
                     let key = (path.initial, steps);
                     if least.as_ref().is_none_or(|known| key < *known) {
                         least = Some(key);
@@ -180,7 +175,7 @@ impl Run<'_, '_> {
         }
         let mut least = None;
         for member in members {
-            charge(meter, self.cancel)?;
+            self.charge(ctx)?;
             let mut components = Vec::with_capacity(choices.len());
             for (component, original) in member.positions.iter().copied().enumerate() {
                 let mut minimum = None;
@@ -189,7 +184,7 @@ impl Run<'_, '_> {
                         &choices[original][index],
                         component,
                         &member.renaming,
-                        meter,
+                        ctx,
                     )?;
                     if minimum.as_ref().is_none_or(|known| positions < *known) {
                         minimum = Some(positions);
@@ -215,12 +210,12 @@ impl Run<'_, '_> {
         admission: Admission,
         scope: &mut Scope,
         totals: &mut Totals,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<TupleKey, Stop> {
-        let actual = self.closed_key(paths, meter)?;
+        let actual = self.closed_key(paths, ctx)?;
         let selected = self.symmetric || self.request.reductions.constraint.is_some();
         let canonical = if selected {
-            self.closed_canonical(paths, instance, meter)?
+            self.closed_canonical(paths, instance, ctx)?
         } else {
             actual.clone()
         };
@@ -259,7 +254,7 @@ impl Run<'_, '_> {
     pub(super) fn closed_key(
         &self,
         tuple: &[ClosedExecution],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<TupleKey, Stop> {
         self.closed_image_key(
             tuple,
@@ -267,7 +262,7 @@ impl Run<'_, '_> {
                 positions: (0..tuple.len()).collect(),
                 renaming: Permutation::identity(),
             },
-            meter,
+            ctx,
         )
     }
 
@@ -279,13 +274,13 @@ impl Run<'_, '_> {
         &self,
         tuple: &[ClosedExecution],
         instance: &[ParameterBinding],
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<TupleKey, Stop> {
         let initial = ClosedOrderMember {
             positions: (0..tuple.len()).collect(),
             renaming: Permutation::identity(),
         };
-        let key = self.closed_image_key(tuple, &initial, meter)?;
+        let key = self.closed_image_key(tuple, &initial, ctx)?;
         let mut seen = BTreeSet::from([key.clone()]);
         let mut least = key;
         let mut orbit = vec![initial];
@@ -294,7 +289,7 @@ impl Run<'_, '_> {
         while let Some(member) = orbit.get(next) {
             let mut found = Vec::new();
             for generator in self.copy.generators() {
-                charge(meter, self.cancel)?;
+                self.charge(ctx)?;
                 let mut positions = member.positions.clone();
                 let (Some(_), Some(_)) = (
                     positions.get(generator.first()),
@@ -307,7 +302,7 @@ impl Run<'_, '_> {
                     positions,
                     renaming: member.renaming.clone(),
                 };
-                let key = self.closed_image_key(tuple, &exchanged, meter)?;
+                let key = self.closed_image_key(tuple, &exchanged, ctx)?;
                 if key < least {
                     least = key.clone();
                 }
@@ -316,12 +311,12 @@ impl Run<'_, '_> {
                 }
             }
             for (_, generator) in &generators {
-                charge(meter, self.cancel)?;
+                self.charge(ctx)?;
                 let renamed = ClosedOrderMember {
                     positions: member.positions.clone(),
                     renaming: generator.compose(&member.renaming),
                 };
-                let key = self.closed_image_key(tuple, &renamed, meter)?;
+                let key = self.closed_image_key(tuple, &renamed, ctx)?;
                 if key < least {
                     least = key.clone();
                 }
@@ -339,14 +334,14 @@ impl Run<'_, '_> {
         &self,
         tuple: &[ClosedExecution],
         member: &ClosedOrderMember,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<TupleKey, Stop> {
         let mut components = Vec::with_capacity(tuple.len());
         for (component, original) in member.positions.iter().enumerate() {
             let path = tuple
                 .get(*original)
                 .ok_or_else(|| fault("a-closed-image-names-an-actual-path"))?;
-            components.push(self.closed_component_key(path, component, &member.renaming, meter)?);
+            components.push(self.closed_component_key(path, component, &member.renaming, ctx)?);
         }
         Ok(Self::joint_key(components))
     }
@@ -356,7 +351,7 @@ impl Run<'_, '_> {
         path: &ClosedExecution,
         component: usize,
         renaming: &Permutation,
-        meter: &mut Meter,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<Position>, Stop> {
         let system = self
             .slots
@@ -365,24 +360,29 @@ impl Run<'_, '_> {
             .ok_or_else(|| fault("a-closed-image-has-a-component-system"))?;
         let mut positions = Vec::with_capacity(path.states.len());
         for (position, state) in path.states.iter().enumerate() {
-            charge(meter, self.cancel)?;
+            self.charge(ctx)?;
             let state = system
-                .permute(state, renaming)
-                .map_err(|_| fault("a-closed-key-permutation-preserves-state-encoding"))?;
+                .permute(state, renaming, ctx.bounds(), ctx.builder())
+                .map_err(|stop| {
+                    permute_refusal(stop, "a-closed-key-permutation-preserves-state-encoding")
+                })?;
             let key = system
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
-                .map_err(ModelCheckRefusal::Encoding)?
+                .map_err(key_refusal)?
                 .0;
             let incoming = position
                 .checked_sub(1)
                 .and_then(|index| path.steps.get(index))
                 .map(|step| -> Result<_, ModelCheckRefusal> {
                     let transition = system
-                        .permute_transition(&step.transition, renaming)
-                        .map_err(|_| fault("a-closed-key-permutation-preserves-step-encoding"))?;
+                        .permute_transition(&step.transition, renaming, ctx.bounds(), ctx.builder())
+                        .map_err(|stop| {
+                            permute_refusal(stop, "a-closed-key-permutation-preserves-step-encoding")
+                        })?;
                     Ok((
                         system
                             .transition_key(&transition)

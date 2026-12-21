@@ -5,13 +5,12 @@
 )]
 //! Shared hyperproperty outcome helpers.
 
-use filament_exact::{Charge, ChargePoint, Meter};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::{HyperCounterexample, HyperOutcome, HyperStep};
 
-use crate::counter::ZERO;
 use crate::hyper_world::{high, low, World};
 
 /// A Kernel-checked remainder function callable from a Linked match body.
@@ -62,10 +61,16 @@ pub(crate) fn positions(
     counterexample: &HyperCounterexample,
     trace: usize,
 ) -> Vec<(i64, i64)> {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut exec,
+    )
+    .expect("the subject admits");
     let trace = &counterexample.traces[trace];
     let mut state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[trace.initial as usize]
         .clone();
     let mut seen = vec![(high(&state), low(&state))];
@@ -74,7 +79,7 @@ pub(crate) fn positions(
             panic!("the vault has no terminal state");
         };
         state = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the vault expands")
             .successors
             .into_iter()
@@ -84,6 +89,7 @@ pub(crate) fn positions(
                         .state_key(
                             next,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("a key")
                         .0
@@ -105,7 +111,7 @@ impl StepMatch for Refusing {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(MatchReading::Refused {
             conjunct: 0,
@@ -117,14 +123,14 @@ impl StepMatch for Refusing {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }
 }
 
-/// A `match` whose evaluation exhausts its meter: it charges a meter that
-/// admits no work.
+/// A `match` whose evaluation is stopped: its first visit reads as a
+/// kernel stop.
 pub(crate) struct Exhausted;
 
 impl StepMatch for Exhausted {
@@ -132,22 +138,21 @@ impl StepMatch for Exhausted {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        Meter::new(ZERO)
-            .charge(Charge::new(ChargePoint::GraphExpand))
-            .map_err(|incomplete| fsl_eval::hyper::MatchIncomplete {
-                conjunct: 0,
-                incomplete,
-            })?;
-        Ok(MatchReading::Holds)
+        Err(fsl_eval::hyper::MatchIncomplete {
+            conjunct: 0,
+            stop: filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested,
+            },
+        })
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }

@@ -35,7 +35,6 @@ struct CallOutput {
 pub(super) struct ValueInvariantInput<'a> {
     pub(super) selection: &'a Value,
     pub(super) observations: &'a Value,
-    pub(super) accounting: Option<&'a Value>,
     pub(super) observation_limits: Option<&'a Value>,
 }
 
@@ -46,15 +45,10 @@ struct PreparedValueInvariants {
 
 /// FR-255: the `items` object carries only the four named members.
 fn refuse_unknown_members(items: &serde_json::Map<String, Value>) -> Result<()> {
-    match items.keys().find(|key| {
-        ![
-            "selections",
-            "observations",
-            "accounting",
-            "observation_limits",
-        ]
-        .contains(&key.as_str())
-    }) {
+    match items
+        .keys()
+        .find(|key| !["selections", "observations", "observation_limits"].contains(&key.as_str()))
+    {
         Some(unknown) => Err(refused(unknown, "unknown items member")),
         None => Ok(()),
     }
@@ -99,6 +93,20 @@ pub(super) fn run_bytes(
     if selections.is_empty() {
         return Err(refused("selections", "must not be empty"));
     }
+    let bounds = fsl_replay_spine::route::route_bounds(
+        <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides
+                .limits
+                .into_iter()
+                .flatten()
+                .map(|(setting, bound)| (*setting, *bound)),
+        ),
+        settle.cancel,
+    );
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let route_exec = fsl_replay_spine::route::route_exec(&bounds);
     let observation_keys = items
         .get("observations")
         .and_then(Value::as_object)
@@ -113,6 +121,25 @@ pub(super) fn run_bytes(
         .get("observations")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let observation_files = observations
+        .as_object()
+        .map(|observations| {
+            observations
+                .values()
+                .filter_map(Value::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+                .len()
+        })
+        .unwrap_or(0);
+    let mut intake = super::intake_with_bytes(
+        directory,
+        super::FileCounts {
+            observations: observation_files,
+            ..super::FileCounts::default()
+        },
+        limits.dependent_bytes,
+    )?
+    .with_cancel(settle.cancel);
     let mut normalized = Vec::with_capacity(selections.len());
     for (index, selection) in selections.iter().enumerate() {
         let Some(selection) = selection.as_object() else {
@@ -248,7 +275,7 @@ pub(super) fn run_bytes(
                 .get(key)
                 .and_then(Value::as_str)
                 .ok_or_else(|| refused(key, "observation key is not present"))?;
-            let bytes = super::read_file(&directory.join(file), limits.dependent_bytes)?;
+            let bytes = super::handoff::read_file(&mut intake, "", file, false)?;
             let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Json)?;
             if document.get("format").and_then(Value::as_str) != Some(expected) {
                 return Err(refused(member, format!("expected a {expected} document")));
@@ -257,7 +284,6 @@ pub(super) fn run_bytes(
         normalized.push((index, kind.clone(), value.clone()));
     }
 
-    let accounting = items.get("accounting").cloned();
     let observation_limits = items.get("observation_limits").cloned();
     let mut expanded = Vec::<(usize, String, Value, Option<Value>, Option<String>)>::new();
     let mut population_parameters = std::collections::BTreeMap::new();
@@ -296,7 +322,7 @@ pub(super) fn run_bytes(
                 .get(observation_key)
                 .and_then(Value::as_str)
                 .ok_or_else(|| refused(observation_key, "observation key is not present"))?;
-            let bytes = super::read_file(&directory.join(file), limits.dependent_bytes)?;
+            let bytes = super::handoff::read_file(&mut intake, "", file, false)?;
             let snapshot: Value = serde_json::from_slice(&bytes).map_err(RunCause::Json)?;
             let population_entry = snapshot
                 .get("populations")
@@ -366,9 +392,6 @@ pub(super) fn run_bytes(
                 .as_object()
                 .cloned()
                 .ok_or_else(|| refused("call", "expected a call object"))?;
-            if let Some(accounting) = accounting.clone() {
-                call.entry("accounting".to_owned()).or_insert(accounting);
-            }
             // FR-650-AC-15: a call selection's `snapshot` names an
             // observation key of the items request; the run reads the
             // snapshot file that key names.
@@ -386,9 +409,6 @@ pub(super) fn run_bytes(
             let selection = json!({kind.clone(): value});
             clause.insert("selection".to_owned(), selection);
             clause.insert("observations".to_owned(), observations.clone());
-            if let Some(accounting) = accounting.clone() {
-                clause.insert("accounting".to_owned(), accounting);
-            }
             if let Some(limits) = observation_limits.clone() {
                 clause.insert("observation_limits".to_owned(), limits);
             }
@@ -399,15 +419,14 @@ pub(super) fn run_bytes(
             let input = ValueInvariantInput {
                 selection: &value,
                 observations: &observations,
-                accounting: accounting.as_ref(),
                 observation_limits: observation_limits.as_ref(),
             };
             let parsed: super::wire::Request =
                 super::request_with_overrides(&single_bytes, overrides)?;
             if let Some(package) = &parsed.package {
                 // FR-940: the package route runs from the admitted package's
-                // own facts through the same selection, admission and
-                // accounting; no source is read or compiled.
+                // own facts through the same selection and admission; no
+                // source is read or compiled.
                 let prepared = super::package_run::prepare_value_invariants(
                     directory,
                     &parsed,
@@ -421,7 +440,8 @@ pub(super) fn run_bytes(
                 ItemExecution::ValueInvariants(value_invariant_items(
                     result,
                     Some(&package_id),
-                    Some(value_invariant_output_owner(input.accounting, overrides)?),
+                    Some(super::package_run::output_owner()),
+                    &route_ctx,
                 ))
             } else {
                 let prepared = prepare_value_invariants(
@@ -451,6 +471,7 @@ pub(super) fn run_bytes(
                 admitted_sources,
                 Some(&admission),
                 fsl_replay::ExecutionBackendChoice::Interpreter,
+                settle.cancel,
             ) {
                 Ok(super::PreparedRun::Clause(request)) => {
                     let mut request = *request.into_request();
@@ -498,16 +519,7 @@ pub(super) fn run_bytes(
                         certification_override,
                         packages: input.packages.clone(),
                         extension_catalog,
-                        output_admission: fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: input.call.accounting.work_units,
-                                output_bytes: super::overrides::stated_emit(overrides)
-                                    .unwrap_or_else(|| {
-                                        fsl_replay::spine::PackageEmissionLimits::default()
-                                            .output_bytes
-                                    }),
-                            },
-                        ),
+                        output_admission: super::package_run::output_owner(),
                     });
                     ItemExecution::Batch {
                         selection: Some(Box::new(fsl_replay::spine::ProgramBatchSelection::Call {
@@ -534,7 +546,7 @@ pub(super) fn run_bytes(
                         package.bind_population_argument(parameter, selected_object(object)?)?;
                     }
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
-                        *package, settle, settle.cancel,
+                        *package, settle,
                     )))
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
@@ -588,155 +600,165 @@ pub(super) fn run_bytes(
                                 .map(|source| (source.source.clone(), source.path.clone()))
                         });
                 }
-                let clause_selection = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(request.selection.clone())
-                    }
-                    _ => None,
-                };
                 let clause_output_owner = match batch_selection.as_ref() {
-                    fsl_replay::spine::ProgramBatchSelection::Clause(request) => {
-                        Some(fsl_foundation::budget::OutputAdmission::new(
-                            fsl_foundation::budget::OutputAdmissionLimits {
-                                work_units: request.accounting.work_units,
-                                output_bytes: fsl_package_base::internal::emit_limit_values(
-                                    &super::overrides::item_limits(overrides).subject.emit,
-                                )
-                                .0,
-                            },
-                        ))
+                    fsl_replay::spine::ProgramBatchSelection::Clause(_) => {
+                        Some(super::package_run::output_owner())
                     }
                     _ => None,
                 };
-                batch_slots.push((
-                    slot,
-                    call_output.take(),
-                    clause_selection,
-                    clause_output_owner,
-                ));
+                batch_slots.push((slot, call_output.take(), clause_output_owner));
                 batch_selections.push(*batch_selection);
             }
         }
     }
     if !batch_selections.is_empty() {
         let compilation = compilation.ok_or(RunCause::ItemsFault)?;
-        let batch = fsl_replay::spine::run_program_batch(compilation, batch_selections).map_err(
-            |error| match error {
-                fsl_replay::spine::ProgramBatchRefusal::DifferentCompilation => refused(
-                    "items.selections",
-                    "selections did not share one compilation",
-                ),
-                // FR-651: the one compile's refusal is the whole request's,
-                // at its refusing stage, as a single run reports it.
-                fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
-                    match report.disposition {
-                        fsl_replay::spine::ClauseDisposition::Compile(_) => report
-                            .disposition
-                            .into_compile_refusal()
-                            .map_or(RunCause::ItemsFault, |refusal| {
-                                located_compile_refusal(refusal, admitted_sources, batch_source)
-                            }),
-                        fsl_replay::spine::ClauseDisposition::EvaluateFault(_) => report
-                            .disposition
-                            .into_evaluation_fault()
-                            .map_or(RunCause::ItemsFault, |fault| {
-                                RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
-                                    fault,
-                                )))
-                            }),
-                        _ => RunCause::ItemsFault,
+        let batch = fsl_replay::spine::run_program_batch_with_cancel(
+            compilation,
+            batch_selections,
+            settle.cancel,
+        )
+        .map_err(|error| match error {
+            fsl_replay::spine::ProgramBatchRefusal::DifferentCompilation => refused(
+                "items.selections",
+                "selections did not share one compilation",
+            ),
+            // FR-651: the one compile's refusal is the whole request's,
+            // at its refusing stage, as a single run reports it.
+            // A stop of the shared compile is the whole request's stop.
+            fsl_replay::spine::ProgramBatchRefusal::Compile(report) => {
+                if let fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal) =
+                    &report.disposition
+                {
+                    if let fsl_replay::spine::RunRefusal::KernelStop(stop) = refusal.as_ref() {
+                        return RunCause::NativeStop(stop.clone());
                     }
                 }
-            },
-        )?;
+                let is_stop = matches!(
+                    &report.disposition,
+                    fsl_replay::spine::ClauseDisposition::ArgumentRefusal(refusal)
+                        if matches!(
+                            refusal.as_ref(),
+                            fsl_replay::spine::RunRefusal::Cancelled(_)
+                                | fsl_replay::spine::RunRefusal::Stopped(_)
+                        )
+                );
+                if is_stop {
+                    match report
+                        .disposition
+                        .into_stop(&route_ctx)
+                        .expect("the disposition was just checked as a stop")
+                    {
+                        Ok(record) => super::stopped(record),
+                        Err(refusal) => RunCause::SpineRun(refusal),
+                    }
+                } else if matches!(
+                    &report.disposition,
+                    fsl_replay::spine::ClauseDisposition::EvaluateFault(_)
+                ) {
+                    report.disposition.into_evaluation_fault().map_or(
+                        RunCause::ItemsFault,
+                        |fault| {
+                            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(
+                                fault,
+                            )))
+                        },
+                    )
+                } else if matches!(
+                    &report.disposition,
+                    fsl_replay::spine::ClauseDisposition::Compile(_)
+                ) {
+                    report
+                        .disposition
+                        .into_compile_refusal()
+                        .map_or(RunCause::ItemsFault, |refusal| {
+                            located_compile_refusal(refusal, admitted_sources, batch_source)
+                        })
+                } else {
+                    RunCause::ItemsFault
+                }
+            }
+        })?;
         if batch.items.len() != batch_slots.len() {
             return Err(RunCause::ItemsFault);
         }
-        for ((slot, call_output, clause_selection, clause_output_owner), outcome) in
+        for ((slot, call_output, clause_output_owner), outcome) in
             batch_slots.into_iter().zip(batch.items)
         {
-            let execution = match (outcome, call_output, clause_selection) {
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::Clause(report),
-                    None,
-                    Some(selection),
-                ) => match clause_output_owner {
-                    Some(mut owner) => ItemExecution::Run(Box::new(super::output::clause_report(
-                        *report, &selection, &mut owner,
-                    ))),
-                    None => return Err(RunCause::ItemsFault),
-                },
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::Call(result),
-                    Some(call_output),
-                    None,
-                ) => ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
-                    |batch_call| {
-                        let batch_call: fsl_replay::spine::ProgramBatchCallOutcome = *batch_call;
-                        let settled = match (call_output.requirements, batch_call.requirements) {
-                            (Some(selection), Some(requirements)) => {
-                                Some(super::settle::settle_call(
-                                    batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
-                                    &requirements,
-                                    &selection,
-                                    &call_output.packages,
-                                    &call_output.extension_catalog,
-                                    *call_output.item_limits,
-                                    settle,
-                                    fsl_replay::CertificationPolicy::for_profile_selected(
-                                        call_output.certification_override,
-                                        batch
-                                            .checked
-                                            .as_ref()
-                                            .ok_or(RunCause::ItemsFault)?
-                                            .package()
-                                            .checker_record()
-                                            .assurance_profile_selected(),
-                                    ),
-                                )?)
-                            }
-                            (None, None) => None,
-                            _ => return Err(RunCause::ItemsFault),
-                        };
-                        let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
-                        super::output::spine_run_result_for_source(
-                            &call_output.source,
-                            &call_output.function,
-                            execution.outcome,
-                            execution.backend,
-                            settled,
-                            Some(call_output.output_admission),
-                        )
-                    },
-                ))),
-                (
-                    fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result),
-                    None,
-                    None,
-                ) => {
-                    use filament_contract_model::CheckedTraversalBudgetError as Budget;
+            let execution = match (outcome, call_output) {
+                (fsl_replay::spine::ProgramBatchItemResult::Clause { report, selection }, None) => {
+                    match clause_output_owner {
+                        Some(mut owner) => {
+                            ItemExecution::Run(Box::new(super::output::clause_report(
+                                *report,
+                                &selection,
+                                &mut owner,
+                                fsl_replay_base::limits::default_value_limits(),
+                                settle.cancel,
+                            )))
+                        }
+                        None => return Err(RunCause::ItemsFault),
+                    }
+                }
+                (fsl_replay::spine::ProgramBatchItemResult::Call(result), Some(call_output)) => {
+                    ItemExecution::Run(Box::new(result.map_err(RunCause::SpineRun).and_then(
+                        |batch_call| {
+                            let batch_call: fsl_replay::spine::ProgramBatchCallOutcome =
+                                *batch_call;
+                            let settled = match (call_output.requirements, batch_call.requirements)
+                            {
+                                (Some(selection), Some(requirements)) => {
+                                    Some(super::settle::settle_call(
+                                        batch.checked.as_ref().ok_or(RunCause::ItemsFault)?,
+                                        &requirements,
+                                        &selection,
+                                        &call_output.packages,
+                                        &call_output.extension_catalog,
+                                        *call_output.item_limits,
+                                        settle,
+                                        fsl_replay::CertificationPolicy::for_profile_selected(
+                                            call_output.certification_override,
+                                            batch
+                                                .checked
+                                                .as_ref()
+                                                .ok_or(RunCause::ItemsFault)?
+                                                .package()
+                                                .checker_record()
+                                                .assurance_profile_selected(),
+                                        ),
+                                    )?)
+                                }
+                                (None, None) => None,
+                                _ => return Err(RunCause::ItemsFault),
+                            };
+                            let execution: fsl_replay::spine::CallExecution = batch_call.outcome;
+                            super::output::spine_run_result_for_source(
+                                &route_exec,
+                                &call_output.source,
+                                &call_output.function,
+                                execution.outcome,
+                                execution.backend,
+                                settled,
+                                Some(call_output.output_admission),
+                            )
+                        },
+                    )))
+                }
+                (fsl_replay::spine::ProgramBatchItemResult::ValueInvariants(result), None) => {
                     use fsl_replay::spine::ValueInvariantsBatchFailure::Funding;
                     let result = result.map_err(|failure| *failure);
                     // The table read is item work. A refusal of the program's
                     // strict read-back still stops the request before execution.
-                    let item_limit = matches!(
-                        &result,
-                        Err(Funding(fsl_package::BareFundingFailure::Budget(
-                            Budget::Exhausted { .. } | Budget::ReadStorageExhausted { .. }
-                        )))
-                    );
+                    if let Err(Funding(fsl_package::BareFundingFailure::Budget(stop))) = &result {
+                        return Err(super::ctx_stop(&route_ctx, stop.clone()));
+                    }
                     let item = value_invariant_items(
                         result,
                         batch.package_id.as_ref(),
-                        Some(value_invariant_output_owner(
-                            accounting.as_ref(),
-                            overrides,
-                        )?),
+                        Some(super::package_run::output_owner()),
+                        &route_ctx,
                     );
-                    match item {
-                        Err(cause) if !item_limit => return Err(cause),
-                        item => ItemExecution::ValueInvariants(item),
-                    }
+                    ItemExecution::ValueInvariants(item)
                 }
                 _ => return Err(RunCause::ItemsFault),
             };
@@ -862,9 +884,6 @@ fn prepare_value_invariants(
     super::validate_extension_entries(&request.extensions)?;
     let observation_files: std::collections::BTreeMap<String, String> =
         serde_json::from_value(input.observations.clone()).map_err(RunCause::Json)?;
-    let accounting: super::wire::Accounting =
-        serde_json::from_value(input.accounting.cloned().unwrap_or_else(|| json!({})))
-            .map_err(RunCause::Json)?;
     let observation_limits: Option<fsl_replay::spine::ObservationLimitsWire> = input
         .observation_limits
         .cloned()
@@ -883,7 +902,8 @@ fn prepare_value_invariants(
             extensions: request.extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let source = intake.source(&program.source, "program.source")?;
     super::require_native_header(source.source())?;
     let inputs = super::clause::read_observation_inputs(
@@ -931,6 +951,14 @@ fn prepare_value_invariants(
         compilation: fsl_replay::spine::ProgramCompilationRequest {
             source: source.source().identity().clone(),
             path: source.source().path().to_owned(),
+            value_limits: <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+                fsl_replay_base::limits::default_value_limits(),
+                overrides
+                    .limits
+                    .into_iter()
+                    .flatten()
+                    .map(|(setting, bound)| (*setting, *bound)),
+            ),
             bytes: source.source().text().as_bytes().to_vec(),
             package_name: super::package_name(source.source().identity()),
             packages: inputs.packages,
@@ -944,7 +972,14 @@ fn prepare_value_invariants(
             snapshot,
             invocation,
             observation_limits: inputs.observation_limits,
-            accounting: overrides.accounting_over(super::call_accounting(&accounting)),
+            accounting: <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+                fsl_replay_base::limits::default_value_limits(),
+                overrides
+                    .limits
+                    .into_iter()
+                    .flatten()
+                    .map(|(setting, bound)| (*setting, *bound)),
+            ),
             cancel: cancel.clone(),
         },
     })
@@ -964,6 +999,7 @@ fn compilation_from_clause(
     Ok(fsl_replay::spine::ProgramCompilationRequest {
         source: identity.clone(),
         path: path.clone(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         bytes: bytes.clone(),
         package_name: request.package_name.clone(),
         packages: request.packages.clone(),
@@ -980,6 +1016,7 @@ fn compilation_from_function(
     fsl_replay::spine::ProgramCompilationRequest {
         source: input.source.identity().clone(),
         path: input.source.path().to_owned(),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         bytes: input.source.text().as_bytes().to_vec(),
         package_name: input.package_name.clone(),
         packages: input.packages.clone(),
@@ -1014,6 +1051,7 @@ fn value_invariant_items(
     >,
     package_id: Option<&filament_contract_model::ContractSourceV1>,
     mut output_owner: Option<fsl_foundation::budget::OutputAdmission>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(Vec<Value>, u8)> {
     use fsl_semantics::model::observation::AdmissionFailure;
     match result {
@@ -1025,7 +1063,7 @@ fn value_invariant_items(
                 .map(|result| {
                     Ok(json!({
                         "invariant": {"package": result.clause.package, "node": result.clause.node},
-                        "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut())
+                        "path": fsl_replay::runtime_value_path_json(&result.path, output_owner.as_mut(), &super::output::wire_limits())
                             .map_err(fsl_replay::spine::NativeRunResultError::Witness)
                             .map_err(RunCause::clause_output)?,
                         "result": item_document(
@@ -1039,7 +1077,9 @@ fn value_invariant_items(
             let exit = match outcome.evaluation.outcome {
                 fsl_eval::value::ValueInvariantOutcome::True => 0,
                 fsl_eval::value::ValueInvariantOutcome::False => 10,
-                fsl_eval::value::ValueInvariantOutcome::Incomplete(_) => 22,
+                fsl_eval::value::ValueInvariantOutcome::Stopped { stop, .. } => {
+                    return Err(super::ctx_stop(route_ctx, stop));
+                }
             };
             Ok((values, exit))
         }
@@ -1048,6 +1088,7 @@ fn value_invariant_items(
                 AdmissionFailure::Refused(record) => (20, record),
                 AdmissionFailure::Incomplete(record) => (22, record),
                 AdmissionFailure::Fault(_) => return Err(RunCause::ItemsFault),
+                AdmissionFailure::Stopped(stop) => return Err(super::ctx_stop(route_ctx, stop)),
             };
             let result = item_document(
                 &fsl_replay::spine::ItemRunOutcome::Unadmitted {
@@ -1060,9 +1101,27 @@ fn value_invariant_items(
             )?;
             Ok((vec![json!({"result": result})], exit))
         }
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Stopped(stop)) => {
+            Err(super::ctx_stop(route_ctx, stop))
+        }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Fault(_),
         )) => Err(RunCause::ItemsFault),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Body(failure),
+        )) => Err(match *failure {
+            filament_eval::BodyFailure::Allocation { requested_bytes } => {
+                RunCause::NativeConstruction {
+                    requested: requested_bytes,
+                    location: None,
+                }
+            }
+            filament_eval::BodyFailure::Fault(_) => RunCause::ItemsFault,
+            failure => refused("evaluation", failure.to_string()),
+        }),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
+            filament_eval::CallFailure::Storage { stop, .. },
+        )) => Err(super::ctx_stop(route_ctx, stop)),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Evaluation(
             filament_eval::CallFailure::Cancelled(cause),
         )) => Err(cancelled_cause(cause)),
@@ -1080,7 +1139,7 @@ fn value_invariant_items(
             ))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(failure)) => {
-            Err(funding_cause(&failure))
+            Err(funding_cause(&failure, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Supply(refusal)) => {
             Err(super::settle::supply_cause(refusal))
@@ -1094,21 +1153,25 @@ fn value_invariant_items(
             )),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(original)) => {
-            use filament_contract_model::CheckedTraversalBudgetError;
-            use fsl_package::input_preparation::InputPreparationStop;
             match original.stop() {
-                Some(InputPreparationStop::Cancelled(cause)
-                    | InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled { cause, .. })) =>
-                    Err(cancelled_cause(cause)),
+                Some(stop) => Err(super::ctx_stop(route_ctx, stop.clone())),
                 _ => Err(super::analyze::preparation_cause(original)),
             }
         }
-        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(super::analyze::package_input_refusal(fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original), package_id.map(|package| package.name.as_ref()).unwrap_or_default())),
+        Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)) => Err(
+            super::analyze::package_input_refusal(
+                fsl_eval::simulation::model::PendingPackageForm::TimedProjection(original),
+                package_id
+                    .map(|package| package.name.as_ref())
+                    .unwrap_or_default(),
+                |stop| super::ctx_stop(route_ctx, stop),
+            ),
+        ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::ModelInput(refusal)) => Err(
             super::settle::pending_form_cause(&refusal, "/items/selections"),
         ),
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::Read(refusal)) => {
-            Err(super::settle::read_refusal_cause(&refusal))
+            Err(super::settle::read_refusal_cause(&refusal, route_ctx))
         }
         Err(fsl_replay::spine::ValueInvariantsBatchFailure::PackageName) => {
             Err(RunCause::AnalyzeFault)
@@ -1116,78 +1179,23 @@ fn value_invariant_items(
     }
 }
 
-fn value_invariant_output_owner(
-    accounting: Option<&Value>,
-    overrides: &RequestOverrides<'_>,
-) -> Result<fsl_foundation::budget::OutputAdmission> {
-    let accounting: super::wire::Accounting =
-        serde_json::from_value(accounting.cloned().unwrap_or_else(|| json!({})))
-            .map_err(RunCause::Json)?;
-    let accounting = overrides.accounting_over(super::call_accounting(&accounting));
-    let output_bytes = super::overrides::stated_emit(overrides)
-        .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes);
-    Ok(fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: accounting.work_units,
-            output_bytes,
-        },
-    ))
-}
-
 /// A cancelled request stops with its own refusal, never an item result.
 fn cancelled_cause(cause: filament_exact::CancelCause) -> RunCause {
     RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
 }
 
-/// The typed outcome of a denied or cancelled funded read of the invariant
-/// table (FR-940-AC-65): a denied native charge is its `i2.*` stage limit
-/// with the first unpaid charge, a cancel is the request's cancellation.
+/// Preserve bounded traversal Stops as the request's typed stop outcome.
 #[implements("FR-255-AC-66")]
-fn funding_cause(failure: &fsl_package::BareFundingFailure) -> RunCause {
-    use filament_contract_model::{
-        CheckedReferenceTraversalError as Traversal, CheckedTraversalBudgetError as Budget,
-        NativeJoinChargeKind,
-    };
-    let stage_limit = |setting: fsl_foundation::Setting| RunCause::AnalyzePackage {
-        code: fsl_foundation::Code::StageLimitExceeded,
-        cause: None,
-        pointer: None,
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
-    let native_join_limit = |setting, bound, actual| RunCause::NativeJoinLimit {
-        limit: Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
-            setting, bound, actual,
-        )),
-        message: format!("stage_limit_exceeded: {setting}: type invariant table read: {failure}"),
-    };
+fn funding_cause(
+    failure: &fsl_package::BareFundingFailure,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
+    use filament_contract_model::CheckedReferenceTraversalError as Traversal;
     match failure {
-        Traversal::Budget(Budget::Cancelled { cause, .. }) => cancelled_cause(*cause),
-        Traversal::Budget(Budget::Exhausted {
-            denied,
-            bound,
-            paid,
-            ..
-        }) => {
-            let (setting, attempted_total) = match denied.kind {
-                NativeJoinChargeKind::Work => (
-                    fsl_foundation::Setting::I2WorkUnits,
-                    u128::from(paid.work).saturating_add(denied.amount),
-                ),
-                NativeJoinChargeKind::Storage => (
-                    fsl_foundation::Setting::I2NativeJoinStorage,
-                    u128::from(paid.storage).saturating_add(denied.amount),
-                ),
-            };
-            native_join_limit(setting, *bound, attempted_total)
-        }
-        Traversal::Budget(Budget::ReadStorageExhausted { .. }) => {
-            stage_limit(fsl_foundation::Setting::I2ReadStorageBytes)
-        }
-        Traversal::Allocation { .. } => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::ResourceExhausted,
-            cause: None,
-            pointer: None,
-            message: format!("resource_exhausted: type invariant table read: {failure}"),
+        Traversal::Budget(stop) => super::ctx_stop(route_ctx, stop.clone()),
+        Traversal::Allocation { requested } => RunCause::NativeConstruction {
+            requested: *requested,
+            location: None,
         },
     }
 }
@@ -1546,9 +1554,16 @@ fn whole_request_failure(cause: &RunCause) -> bool {
     match cause {
         RunCause::SpineRun(refusal) => matches!(
             refusal.as_ref(),
-            fsl_replay::spine::RunRefusal::Cancelled(_) | fsl_replay::spine::RunRefusal::Fault(_)
+            fsl_replay::spine::RunRefusal::Cancelled(_)
+                | fsl_replay::spine::RunRefusal::Stopped(_)
+                | fsl_replay::spine::RunRefusal::KernelStop(_)
+                | fsl_replay::spine::RunRefusal::Fault(_)
         ),
-        RunCause::MonitorFault | RunCause::AnalyzeFault | RunCause::ItemsFault => true,
+        RunCause::NativeStop(_)
+        | RunCause::PackageReadStopped { .. }
+        | RunCause::MonitorFault
+        | RunCause::AnalyzeFault
+        | RunCause::ItemsFault => true,
         _ => cause.category().exit_code() == 30,
     }
 }
@@ -1591,6 +1606,15 @@ mod tests {
 
     const LABEL: &str = fsl_foundation::wire_format::WireFormat::RunResult.as_str();
 
+    fn route(
+        fixture: &fsl_replay_base::test_support::FixtureContext,
+    ) -> fsl_eval::context::EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        )
+    }
+
     fn read_clause(value: &serde_json::Value) -> fsl_replay::spine::ClauseRunRecord {
         let bytes = fsl_foundation::canonical_json::encode(value).expect("canonical bytes");
         match fsl_replay::spine::read_native_run_result(&bytes) {
@@ -1620,12 +1644,13 @@ mod tests {
     #[test]
     fn the_production_admit_refusal_item_is_the_fr_352_refusal_form() {
         use fsl_semantics::model::observation::AdmissionFailure;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let failure =
             fsl_replay::spine::ValueInvariantsBatchFailure::Admission(AdmissionFailure::Refused(
                 admission_record("invalid_runtime_input", "wrong-role-mapping"),
             ));
-        let (items, exit) =
-            value_invariant_items(Err(failure), None, None).expect("an admit refusal item");
+        let (items, exit) = value_invariant_items(Err(failure), None, None, &route(&fixture))
+            .expect("an admit refusal item");
         assert_eq!(exit, 20);
         let expected = json!({
             "format": LABEL,
@@ -1647,8 +1672,6 @@ mod tests {
             },
             "usage": {
                 "admission": {"document_bytes": 0, "objects": 0, "values": 0},
-                "evaluation_admissions": 0,
-                "evaluation_consumed": [],
             },
         });
         assert_eq!(items, vec![json!({"result": expected.clone()})]);
@@ -1666,14 +1689,15 @@ mod tests {
     #[test]
     fn the_production_incomplete_admit_item_reads_as_an_incomplete_clause_run() {
         use fsl_semantics::model::observation::AdmissionFailure;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let failure = fsl_replay::spine::ValueInvariantsBatchFailure::Admission(
             AdmissionFailure::Incomplete(admission_record(
                 "incomplete_population",
                 "incomplete-scope",
             )),
         );
-        let (items, exit) =
-            value_invariant_items(Err(failure), None, None).expect("an incomplete item");
+        let (items, exit) = value_invariant_items(Err(failure), None, None, &route(&fixture))
+            .expect("an incomplete item");
         assert_eq!(exit, 22);
         let document = items[0]["result"].clone();
         assert_eq!(document["disposition"]["category"], "incomplete");
@@ -1728,8 +1752,6 @@ mod tests {
                 },
                 "usage": {
                     "admission": {"document_bytes": 7, "objects": 2, "values": 3},
-                    "evaluation_admissions": 0,
-                    "evaluation_consumed": [],
                 },
             })
         );
@@ -1794,10 +1816,12 @@ mod tests {
     #[trace("TC-3019", "FR-1039-AC-21")]
     #[test]
     fn an_absent_type_invariant_table_refuses_the_selection_typed() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let refusal = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::TypeInvariantsUnavailable),
             None,
             None,
+            &route(&fixture),
         )
         .expect_err("an absent table is a refusal");
         let RunCause::AnalyzePackage {
@@ -1817,173 +1841,31 @@ mod tests {
             "{message}"
         );
     }
-    #[test]
-    #[trace("FR-255-AC-66")]
-    fn invariant_table_funding_retains_the_native_first_unpaid_charge() {
-        use filament_contract_model::{
-            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-            NativeJoinLocusSource,
-        };
-        use fsl_foundation::Setting;
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-        for (kind, setting) in [
-            (NativeJoinChargeKind::Work, Setting::I2WorkUnits),
-            (NativeJoinChargeKind::Storage, Setting::I2NativeJoinStorage),
-        ] {
-            let cancel = filament_exact::Cancel::new();
-            let mut budget = NativeJoinBudget::new(7, 7);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "type-invariant",
-            };
-            let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-            input.work(3).unwrap();
-            input.storage(3, 3).unwrap();
-            let charge = match kind {
-                NativeJoinChargeKind::Work => input.work(5),
-                NativeJoinChargeKind::Storage => input.storage(5, 5),
-            };
-            let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
-                panic!("expected a native denial");
-            };
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus: at,
-            } = stop
-            else {
-                panic!("expected a first unpaid charge");
-            };
-            assert_eq!(at, locus);
-            assert_eq!((denied.kind, denied.amount, bound), (kind, 5, 7));
-            assert_eq!((paid.work, paid.storage), (3, 3));
-            let failure = fsl_package::BareFundingFailure::Budget(stop);
-            let error = value_invariant_items(
-                Err(fsl_replay::spine::ValueInvariantsBatchFailure::Funding(
-                    failure,
-                )),
-                None,
-                None,
-            )
-            .unwrap_err();
-            assert!(!whole_request_failure(&error));
-            let RunCause::NativeJoinLimit { limit, message } = error else {
-                panic!("expected the typed native table-read limit: {error:?}");
-            };
-            assert_eq!(limit.setting(), setting);
-            assert_eq!(limit.kind(), setting.kind());
-            assert_eq!(limit.configured_bound(), 7);
-            assert_eq!(limit.actual(), 8);
-            assert!(message.contains(&format!("{setting}: type invariant table read")));
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.consumed(), paid);
-        }
-    }
-
-    #[test]
-    #[trace("FR-255-AC-66")]
-    fn invariant_table_funding_saturates_the_native_attempted_total() {
-        use filament_contract_model::{
-            CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
-            NativeJoinLocusSource,
-        };
-        use fsl_foundation::{diagnostic::LimitKind, Setting};
-        use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
-        for (kind, setting, expected_kind) in [
-            (
-                NativeJoinChargeKind::Work,
-                Setting::I2WorkUnits,
-                LimitKind::WorkBudget,
-            ),
-            (
-                NativeJoinChargeKind::Storage,
-                Setting::I2NativeJoinStorage,
-                LimitKind::LogicalStorage,
-            ),
-        ] {
-            let cancel = filament_exact::Cancel::new();
-            let mut budget = NativeJoinBudget::new(1, 1);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "type-invariant",
-            };
-            let stop = {
-                let mut input = InputPreparation::new(Some(&mut budget), &cancel, locus);
-                let charge = match kind {
-                    NativeJoinChargeKind::Work => {
-                        input.work(1).unwrap();
-                        input.work(u128::MAX)
-                    }
-                    NativeJoinChargeKind::Storage => {
-                        input.storage(1, 1).unwrap();
-                        input.storage(u128::MAX, 0)
-                    }
-                };
-                let InputPreparationStop::Native(stop) = charge.unwrap_err() else {
-                    panic!("expected a native denial");
-                };
-                stop
-            };
-            let CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound,
-                paid,
-                locus: at,
-            } = stop
-            else {
-                panic!("expected a first unpaid charge");
-            };
-            assert_eq!(at, locus);
-            assert_eq!((denied.kind, denied.amount, bound), (kind, u128::MAX, 1));
-            match kind {
-                NativeJoinChargeKind::Work => assert_eq!((paid.work, paid.storage), (1, 0)),
-                NativeJoinChargeKind::Storage => assert_eq!((paid.work, paid.storage), (0, 1)),
-            }
-            let failure = fsl_package::BareFundingFailure::Budget(stop);
-            let error = funding_cause(&failure);
-            let RunCause::NativeJoinLimit { limit, message } = error else {
-                panic!("expected the typed native table-read limit: {error:?}");
-            };
-            assert_eq!(limit.setting(), setting);
-            assert_eq!(limit.kind(), expected_kind);
-            assert_eq!(limit.configured_bound(), 1);
-            assert_eq!(limit.actual(), u128::MAX);
-            assert!(message.contains(&format!("{setting}: type invariant table read")));
-            assert_eq!(budget.first_unpaid(), Some(denied));
-            assert_eq!(budget.consumed(), paid);
-        }
-    }
-
-    #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_original_input_preparation_catalog() {
         use fsl_package::input_preparation::{
             InputPreparation, InputPreparationFailure, InputPreparationStop,
         };
         for cancelled in [false, true] {
-            let mut original = filament_contract_model::NativeJoinBudget::new(3, 100);
             let cancel = filament_exact::Cancel::new();
+            let fixture =
+                fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+            let route_ctx = route(&fixture);
+            let storage =
+                filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1);
             let mut input = InputPreparation::new(
-                Some(&mut original),
-                &cancel,
+                fixture.bounds(),
+                &storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "value-invariant-input",
                 },
             );
-            input.work(1).unwrap();
-            input.storage(2, 2).unwrap();
             if cancelled {
                 cancel.cancel(filament_exact::CancelCause::Deadline);
             }
-            let stop = input.work(4).unwrap_err();
-            let paid = original.consumed();
-            assert_eq!((paid.work, paid.storage), (1, 2));
-            assert_eq!(original.first_unpaid().is_none(), cancelled);
-            let failure = InputPreparationFailure::Graph(
-                fsl_package_base::wire_id::NativeWireGraphError::Funding(stop),
-            );
+            let stop = input.storage(2, 2).unwrap_err();
+            let failure = InputPreparationFailure::Stop(stop);
             let (expected_code, expected_cause) = failure.catalog();
             let error = value_invariant_items(
                 Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
@@ -1991,9 +1873,9 @@ mod tests {
                 )),
                 None,
                 None,
+                &route_ctx,
             )
             .unwrap_err();
-            assert_eq!(original.consumed(), paid);
             assert_eq!(whole_request_failure(&error), cancelled);
             assert_eq!(error.code(), expected_code);
             if cancelled {
@@ -2021,15 +1903,17 @@ mod tests {
             assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
             assert!(message.contains("bound: 3"), "{message}");
         }
-        let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled(
-            filament_exact::CancelCause::Requested,
-        ));
+        let direct = InputPreparationFailure::Stop(InputPreparationStop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
+        });
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::Preparation(
                 direct,
             )),
             None,
             None,
+            &route(&fixture),
         )
         .unwrap_err();
         assert!(matches!(error, RunCause::SpineRun(stop)
@@ -2038,11 +1922,13 @@ mod tests {
     #[test]
     #[trace("FR-940-AC-67")]
     fn value_invariant_items_preserve_the_timed_reader_invariant_class() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let original = fsl_package::TimedModelError::ClockPlaceReferenceHasWrongForm;
         let error = value_invariant_items(
             Err(fsl_replay::spine::ValueInvariantsBatchFailure::TimedProjection(original)),
             None,
             None,
+            &route(&fixture),
         )
         .unwrap_err();
         let RunCause::AnalyzePackage {

@@ -2,59 +2,56 @@
 //! Copies introduced by borrowing the original native projection request.
 
 use super::{AssessedRootDraft, ProjectionRefusal};
-use filament_exact::ValueFundingError;
+use filament_exact::{Bounds, Needed, PhysicalStop, Stop, StorageLease};
 use filament_semantic_value::value_path::ObservationIdentity;
-use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 
-#[implements("FSpec-FR-331-AC-87")]
-pub(super) fn text(value: &str, owner: &mut OutputAdmission) -> Result<String, ProjectionRefusal> {
-    owner
-        .admit_work(u64::try_from(value.len()).map_err(|_| {
-            ProjectionRefusal::Retention(ValueFundingError::Capacity {
-                requested: value.len(),
-            })
-        })?)
-        .map_err(|failure| ProjectionRefusal::Retention(ValueFundingError::Policy(failure)))?;
-    owner
-        .admit_output_materialization(value.len())
-        .map_err(|failure| ProjectionRefusal::Retention(ValueFundingError::Policy(failure)))?;
-    let mut copied = String::new();
-    copied.try_reserve_exact(value.len()).map_err(|_| {
-        ProjectionRefusal::Retention(ValueFundingError::Allocation {
-            requested: value.len(),
-        })
-    })?;
-    copied.push_str(value);
-    Ok(copied)
+pub(super) struct Copies<'a> {
+    bounds: &'a Bounds,
+    storage: StorageLease,
 }
 
-#[implements("FSpec-FR-331-AC-87")]
-pub(super) fn root(
-    value: &AssessedRootDraft,
-    owner: &mut OutputAdmission,
-) -> Result<AssessedRootDraft, ProjectionRefusal> {
-    let observation = value
-        .observation
-        .as_ref()
-        .map(|observation| {
-            Ok::<_, ProjectionRefusal>(ObservationIdentity {
-                authority: text(&observation.authority, owner)?,
-                identity: text(&observation.identity, owner)?,
+impl<'a> Copies<'a> {
+    pub(super) fn new(wire: &WireLimits<'a>) -> Result<Self, ProjectionRefusal> {
+        Ok(Self {
+            bounds: wire.bounds,
+            storage: wire.storage.reserve(0).map_err(ProjectionRefusal::Retention)?,
+        })
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    pub(super) fn text(&mut self, value: &str) -> Result<String, ProjectionRefusal> {
+        self.bounds.poll().map_err(ProjectionRefusal::Retention)?;
+        let bytes = self.storage.bytes()
+            .checked_add(filament_exact::length_amount(value.len()))
+            .ok_or(ProjectionRefusal::Retention(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })))?;
+        self.storage.resize(bytes).map_err(ProjectionRefusal::Retention)?;
+        let mut copied = String::new();
+        copied.try_reserve_exact(value.len()).map_err(|_| {
+            ProjectionRefusal::Retention(Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: value.len(),
+            }))
+        })?;
+        copied.push_str(value);
+        Ok(copied)
+    }
+
+    #[implements("FSpec-FR-331-AC-87")]
+    pub(super) fn root(&mut self, value: &AssessedRootDraft) -> Result<AssessedRootDraft, ProjectionRefusal> {
+        let observation = value
+            .observation
+            .as_ref()
+            .map(|observation| {
+                Ok::<_, ProjectionRefusal>(ObservationIdentity {
+                    authority: self.text(&observation.authority)?,
+                    identity: self.text(&observation.identity)?,
+                })
             })
-        })
-        .transpose()?;
-    let object = value
-        .object
-        .as_ref()
-        .map(|object| {
-            object
-                .try_clone_with_funding(&mut |request| owner.admit_value_funding(request))
-                .map_err(ProjectionRefusal::Retention)
-        })
-        .transpose()?;
-    Ok(AssessedRootDraft {
-        observation,
-        object,
-    })
+            .transpose()?;
+        self.bounds.poll().map_err(ProjectionRefusal::Retention)?;
+        Ok(AssessedRootDraft { observation, object: value.object.clone() })
+    }
 }

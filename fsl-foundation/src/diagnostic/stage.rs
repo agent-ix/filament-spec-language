@@ -13,7 +13,7 @@
 use alloc::{borrow::ToOwned, boxed::Box, collections::BTreeMap, string::String, string::ToString};
 use ix_trace_rs::implements;
 
-use filament_exact::CancelCause;
+use filament_exact::{CancelCause, Stop};
 
 use super::{Code, Locus};
 use crate::budget::OutputAdmissionFailure;
@@ -26,21 +26,16 @@ impl OutputAdmissionFailure {
     #[implements("FR-255-AC-68")]
     fn reached(&self) -> (&'static str, u64, u128) {
         let (setting, limit, consumed, requested) = match *self {
-            Self::Work {
+            Self::ProjectedNodes {
                 limit,
                 consumed,
                 requested,
             } => (
-                crate::AccountingSetting::WorkUnits.name(),
+                Setting::OutputProjectedNodes.name(),
                 limit,
                 consumed,
                 requested,
             ),
-            Self::OutputBytes {
-                limit,
-                consumed,
-                requested,
-            } => (Setting::EmitOutputBytes.name(), limit, consumed, requested),
         };
         (setting, limit, u128::from(consumed) + u128::from(requested))
     }
@@ -49,11 +44,10 @@ impl OutputAdmissionFailure {
 impl CatalogCoded for OutputAdmissionFailure {
     #[implements("FR-255-AC-68")]
     fn catalog_code(&self) -> CatalogCode {
-        let cause = match self {
-            Self::Work { .. } => LimitKind::WorkBudget.catalog_cause(),
-            Self::OutputBytes { .. } => "output-bytes-exceeded",
-        };
-        CatalogCode::new(Code::StageLimitExceeded.as_str(), cause)
+        CatalogCode::new(
+            Code::StageLimitExceeded.as_str(),
+            LimitKind::NodeCount.catalog_cause(),
+        )
     }
 
     #[implements("FR-255-AC-68")]
@@ -119,6 +113,12 @@ pub enum LimitKind {
     /// temporal evidence call reports it as `Incomplete`, never as a stage
     /// limit, so it is outside [`Self::ALL`].
     TickCount,
+    /// Elapsed time: a wall-clock bound in whole seconds (FR-255). It has no
+    /// `stage_limit_exceeded` cause: the bounded run reports its own typed
+    /// timeout outcome, or the route's deadline stop when the deadline was
+    /// the earlier bound (see [`crate::timeout::Timeout`]), so it is outside
+    /// [`Self::ALL`].
+    ElapsedTime,
 }
 
 impl LimitKind {
@@ -152,6 +152,7 @@ impl LimitKind {
             Self::RationalBits => "rational-bits-exceeded",
             Self::LineCount => "line-count-exceeded",
             Self::TickCount => "tick-count-exceeded",
+            Self::ElapsedTime => "elapsed-time-exceeded",
         }
     }
 
@@ -170,6 +171,7 @@ impl LimitKind {
             Self::RationalBits => "rational bit",
             Self::LineCount => "line",
             Self::TickCount => "tick",
+            Self::ElapsedTime => "second",
         }
     }
 }
@@ -375,7 +377,7 @@ mod tests {
     };
     use ix_trace_rs::trace;
 
-    use filament_exact::CancelCause;
+    use filament_exact::{CancelCause, Needed, PhysicalStop, Stop};
 
     use super::{LimitExceeded, LimitKind, RequestKind, StageFailure};
     use crate::diagnostic::category_of;
@@ -467,6 +469,28 @@ mod tests {
             assert_eq!(failure.category(), Category::Incomplete);
             assert_eq!(failure.category().exit_code(), 22);
         }
+    }
+
+    /// FR-285: a raw bounded-kernel stop stays intact and remains incomplete
+    /// when projected through a stage failure.
+    #[trace("TC-769", "FR-285-AC-3")]
+    #[test]
+    fn a_kernel_stop_is_incomplete_and_survives_refusal_projection() {
+        let stop = Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Exact(37),
+        });
+        let failure: StageFailure<Cause> = StageFailure::Stopped(stop);
+
+        assert_eq!(failure.category(), Category::Incomplete);
+        assert_eq!(failure.category().exit_code(), 22);
+        assert!(matches!(
+            failure.into_refused(),
+            Err(super::Stopped::Kernel(Stop::Physical(
+                PhysicalStop::Capacity {
+                    requested: Needed::Exact(37),
+                }
+            )))
+        ));
     }
 
     /// FR-096-AC-2: a `LimitExceeded` reports
@@ -628,6 +652,10 @@ pub enum StageFailure<C, P = ()> {
     /// The caller's [`filament_exact::Cancel`] handle was cancelled, and the
     /// stage stopped at its next charge (ADR-029 LC-3, FR-276).
     Cancelled(CancelCause),
+    /// A bounded kernel operation stopped. The kernel stop remains intact so
+    /// callers can distinguish limits, cancellation, semantic stops and
+    /// physical resource stops.
+    Stopped(Stop),
     /// An internal invariant failed (FR-275): never a refusal of the input,
     /// and never a panic across the public boundary.
     Fault(InternalFault),
@@ -640,11 +668,16 @@ impl<C, P> StageFailure<C, P> {
             Self::LimitWithPayload(_, payload) | Self::RefusedWithPayload(_, payload) => {
                 Some(payload)
             }
-            Self::Limit(_) | Self::Refused(_) | Self::Cancelled(_) | Self::Fault(_) => None,
+            Self::Limit(_)
+            | Self::Refused(_)
+            | Self::Cancelled(_)
+            | Self::Stopped(_)
+            | Self::Fault(_) => None,
         }
     }
 
     /// The stage's refusal cause, or what stopped it instead.
+    #[implements("FR-276-AC-5", "FR-285-AC-3")]
     pub fn into_refused(self) -> Result<C, Stopped> {
         match self {
             Self::Refused(cause) => Ok(cause),
@@ -652,6 +685,7 @@ impl<C, P> StageFailure<C, P> {
             Self::Limit(limit) => Err(Stopped::Limit(limit)),
             Self::LimitWithPayload(limit, _) => Err(Stopped::Limit(limit)),
             Self::Cancelled(cause) => Err(Stopped::Cancelled(cause)),
+            Self::Stopped(stop) => Err(Stopped::Kernel(stop)),
             Self::Fault(fault) => Err(Stopped::Fault(fault)),
         }
     }
@@ -665,6 +699,8 @@ pub enum Stopped {
     Limit(LimitExceeded),
     /// The caller cancelled the stage.
     Cancelled(CancelCause),
+    /// A bounded kernel operation stopped.
+    Kernel(Stop),
     /// An internal invariant failed.
     Fault(InternalFault),
 }
@@ -674,9 +710,13 @@ impl<C: CatalogCoded, P> StageFailure<C, P> {
     /// cause's: a profile-gated construct (`unsupported_construct`) is
     /// unsupported, any other refusal is a refusal. `Limit` and `Cancelled`
     /// are incomplete, and a `Fault` is the fault's own internal failure.
+    #[implements("FR-276-AC-5", "FR-285-AC-3")]
     pub fn category(&self) -> Category {
         match self {
-            Self::Limit(_) | Self::LimitWithPayload(_, _) | Self::Cancelled(_) => {
+            Self::Limit(_)
+            | Self::LimitWithPayload(_, _)
+            | Self::Cancelled(_)
+            | Self::Stopped(_) => {
                 Category::Incomplete
             }
             Self::Fault(fault) => fault.category(),

@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::ValueType;
+use filament_exact::{StorageBox, ValueType};
 
 use super::activation::ActivationFault;
 use super::identity::{InputIdentity, ResultIdentity};
@@ -71,7 +71,7 @@ pub struct SourceBinding {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CaptureEntry {
     name: Box<str>,
-    declared_type: ValueType,
+    declared_type: StorageBox<ValueType>,
     value: CapturedValue,
     source: SourceBinding,
     anchor: Box<str>,
@@ -80,7 +80,7 @@ pub struct CaptureEntry {
 impl CaptureEntry {
     pub(super) fn new(
         name: &str,
-        declared_type: ValueType,
+        declared_type: StorageBox<ValueType>,
         value: CapturedValue,
         source: SourceBinding,
         anchor: &str,

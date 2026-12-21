@@ -158,8 +158,12 @@ mod tests {
     }
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("test/statement", vec![PathSegment::Text(name.into())], 0)
-            .expect("valid node identity")
+        crate::check::test_exact::node_key_of(
+            "test/statement",
+            vec![PathSegment::Text(name.into())],
+            0,
+        )
+        .expect("valid node identity")
     }
 
     #[test]

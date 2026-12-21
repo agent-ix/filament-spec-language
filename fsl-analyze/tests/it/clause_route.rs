@@ -7,7 +7,8 @@
 //! verdict is supplied.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, Integer, Origin, Role};
+use filament_exact::Cancel;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_origin, fixture_storage, FixtureCheckedCopy};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -30,7 +31,7 @@ use fsl_route::{request::ExtentClassification, routing::RouteDisposition, Candid
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{CONTRACT, UNLIMITED};
+use crate::counter::CONTRACT;
 use crate::model_world::{self, Clause, Domain, World, INFINITE};
 
 fn world(domain: Domain) -> World {
@@ -48,11 +49,31 @@ fn world(domain: Domain) -> World {
 
 fn work(world: &World, backend: &str, run: ClauseExplorationLimits) -> NegotiatedItem {
     let node = &world.package.checked().temporal_clauses()[0];
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let identity = fsl_foundation::node_wire::node_key_from_view(
+        node.identity().view(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+        .expect("fixture clause identity copies within bounds");
+    let role = filament_exact::Role::construct(
+        node.claim().role().as_str().to_owned(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture claim role copies within bounds");
+    let origin = filament_exact::Origin::construct(
+        role,
+        node.claim().ordinal(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture claim origin copies within bounds");
     let candidate = Candidate::new(BackendId::new(backend));
     NegotiatedItem {
         item: ClaimItem {
             request_index: RequestIndex::new(0),
-            claim: OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+            claim: OccurrenceKey::new(identity, origin),
             kind: Capability::TemporalSatisfaction,
             extent: ExtentClassification::Bounded,
             backend: Some(BackendId::new(backend)),
@@ -148,7 +169,7 @@ fn analyze_routes_an_authored_clause_to_en1_and_settles_refuted_with_replay() {
             work(&world, "en-1", ClauseExplorationLimits::default()),
         ),
     ] {
-        assert!(matches!(record.value(), TerminalValue::Refuted));
+        assert!(matches!(record.value().native_value(), TerminalValue::Refuted));
         assert_eq!(record.value().category(), Category::Violation);
         assert_eq!(record.backend().map(BackendId::as_str), Some("en-1"));
         // FR-281: exactly one ItemCounterexample per refuted record, the
@@ -183,7 +204,7 @@ fn analyze_settles_an_authored_clause_under_one_state_incomplete() {
     };
     let record = through_analyze(&world, work(&world, "en-1", run));
     assert!(matches!(
-        record.value(),
+        record.value().native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
@@ -217,7 +238,7 @@ fn an_unbounded_extent_clause_settles_unsupported_through_the_provider_entry() {
         ),
     ] {
         assert!(matches!(
-            record.value(),
+            record.value().native_value(),
             TerminalValue::Unsupported(UnavailabilityCause::Disposition)
         ));
         assert_eq!(
@@ -260,38 +281,52 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
 
-    let subject = world.subject(&["c"], UNLIMITED);
-    let system = ModelSystem::new(subject.simulation).expect("the model subject admits");
+    let subject = world.subject(&["c"]);
+    let system = ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the model subject admits");
     let (node, path, _) = system
-        .rooted_domains()
+        .rooted_domains(&crate::route::TestRoot::new().exec())
+        .expect("the root domains classify")
         .into_iter()
         .find(|(_, _, value_type)| matches!(value_type, filament_exact::ValueType::Integer))
         .expect("the modified field is an unbounded integer root");
     let proof_bound = ProofBound::new(
         DomainKey::Node { node, path },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(3_i64))
+        FiniteBound::integer_range(
+            fixture_integer_value(i128::from(0_i64)),
+            fixture_integer_value(i128::from(3_i64)),
+            fixture_bounds(),
+            fixture_storage(),
+        )
             .expect("the proof range is nonempty"),
     )
     .expect("integer fields take integer-range proof bounds");
 
-    let mut bounded = work(&world, "en-1", ClauseExplorationLimits::default());
-    bounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
-        finite_bound_available: true,
+    let configured = |bounded: bool| {
+        let mut item = work(&world, "en-1", ClauseExplorationLimits::default());
+        item.item.extent = fsl_route::request::ExtentClassification::Unbounded {
+            finite_bound_available: true,
+        };
+        if bounded {
+            let Some(ItemForm::Temporal(temporal)) = item.item.form.as_mut() else {
+                panic!("the clause has a temporal item form");
+            };
+            temporal.proof_bounds.push(proof_bound.fixture_copy());
+        }
+        item
     };
-    let Some(ItemForm::Temporal(temporal)) = bounded.item.form.as_mut() else {
-        panic!("the clause has a temporal item form");
-    };
-    temporal.proof_bounds.push(proof_bound);
 
-    let mut direct_subject = world.subject(&["c"], UNLIMITED);
-    direct_subject.proof_bounds = temporal.proof_bounds.clone();
-    let direct_system = ModelSystem::new(direct_subject.simulation.clone())
+    let mut direct_subject = world.subject(&["c"]);
+    direct_subject.proof_bounds = vec![proof_bound.fixture_copy()];
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let direct_system = ModelSystem::new(direct_subject.simulation.clone(), &mut exec)
         .expect("the bounded model subject admits")
-        .with_proof_bounds(&direct_subject.proof_bounds);
+        .with_proof_bounds(&direct_subject.proof_bounds, exec.bounds(), exec.builder())
+        .expect("bounded proof-bound substitution");
     let direct_clause = &world.package.checked().temporal_clauses()[0];
     let direct_letters = direct_system
-        .clause_letters(direct_clause)
+        .clause_letters(direct_clause, &exec)
         .expect("the bounded subject reads the clause");
     let direct = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
@@ -310,34 +345,30 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     );
     assert!(
         matches!(direct, Ok(fsl_replay::ModelCheckOutcome::Holds { .. })),
         "the bounded EN-1 model check should hold: {direct:?}"
     );
-    let proved = through_analyze(&world, bounded.clone());
+    let proved = through_analyze(&world, configured(true));
     assert!(
-        matches!(proved.value(), TerminalValue::Proved { .. }),
+        matches!(proved.value().native_value(), TerminalValue::Proved { .. }),
         "the bounded analyze EN-1 search must settle a verdict: {:?}, diagnostic: {:?}",
         proved.value(),
         proved.diagnostic()
     );
     assert_eq!(proved.backend().map(BackendId::as_str), Some("en-1"));
-    let provider_result = through_run(&world, bounded);
+    let provider_result = through_run(&world, configured(true));
     assert!(
-        matches!(provider_result.value(), TerminalValue::Proved { .. }),
+        matches!(provider_result.value().native_value(), TerminalValue::Proved { .. }),
         "the bounded provider EN-1 search must settle a verdict: {:?}",
         provider_result.value()
     );
 
-    let mut unbounded = work(&world, "en-1", ClauseExplorationLimits::default());
-    unbounded.item.extent = fsl_route::request::ExtentClassification::Unbounded {
-        finite_bound_available: true,
-    };
-    let unsupported = through_analyze(&world, unbounded.clone());
+    let unsupported = through_analyze(&world, configured(false));
     assert!(matches!(
-        unsupported.value(),
+        unsupported.value().native_value(),
         TerminalValue::Unsupported(UnavailabilityCause::Disposition)
     ));
     assert_eq!(
@@ -347,11 +378,13 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             "unbounded-extent"
         ))
     );
-    let unbounded_subject = world.subject(&["c"], UNLIMITED);
-    let unbounded_system = ModelSystem::new(unbounded_subject.simulation.clone())
+    let unbounded_subject = world.subject(&["c"]);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let unbounded_system = ModelSystem::new(unbounded_subject.simulation.clone(), &mut exec)
         .expect("the unbounded model subject admits");
     let unbounded_letters = unbounded_system
-        .clause_letters(direct_clause)
+        .clause_letters(direct_clause, &exec)
         .expect("the unbounded subject reads the clause");
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
@@ -370,7 +403,7 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     );
     assert!(
         matches!(
@@ -382,9 +415,9 @@ fn an_unbounded_integer_field_uses_its_proof_bound_only_when_supplied() {
         "the unbounded EN-1 subject must be refused before search: {refusal:?}"
     );
 
-    let unsupported_provider = through_run(&world, unbounded);
+    let unsupported_provider = through_run(&world, configured(false));
     assert!(matches!(
-        unsupported_provider.value(),
+        unsupported_provider.value().native_value(),
         TerminalValue::Unsupported(UnavailabilityCause::Disposition)
     ));
     assert_eq!(
@@ -409,7 +442,7 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
     );
     assert!(
         matches!(
-            off.value(),
+            off.value().native_value(),
             TerminalValue::Declined {
                 cause: ProofRefusalCause::InvalidInput,
                 code: DeclineCode::Fsl(Code::InvalidRequest)
@@ -431,11 +464,11 @@ fn a_clause_routed_off_en1_or_absent_from_the_package_is_not_run() {
         world.package.checked().temporal_clauses()[0]
             .identity()
             .clone(),
-        Origin::new(Role::new("claim"), 99),
+        fixture_origin("claim", 99),
     );
     let record = through_analyze(&world, absent);
     assert!(matches!(
-        record.value(),
+        record.value().native_value(),
         TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
             code: DeclineCode::Fsl(Code::InvalidRequest),
@@ -471,7 +504,7 @@ fn a_non_en1_backend_advertising_the_temporal_pair_never_runs_the_clause_adapter
     );
     assert!(
         matches!(
-            record.value(),
+            record.value().native_value(),
             TerminalValue::Unsupported(UnavailabilityCause::Disposition)
         ),
         "{record:?}"

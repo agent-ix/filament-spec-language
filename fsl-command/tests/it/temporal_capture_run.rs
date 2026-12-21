@@ -124,7 +124,7 @@ fn run_kernel_package(directory: &Path, name: &str, trace: Value) -> Output {
             "clocks": clocks(),
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:temporal-capture",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -486,12 +486,19 @@ fn package_run(
     use fsl_replay::spine;
     let limits = spine::SpineLimits::default();
     let cancel = filament_exact::Cancel::new();
+    let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let parsed = spine::parse(unit, limits.source, &cancel)
         .unwrap()
         .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -499,27 +506,31 @@ fn package_run(
             &models,
             &Default::default(),
             limits,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         ),
     )
     .unwrap()
     .into_value();
-    let report = spine::run_package_temporal(&fsl_replay_clause::spine::clause::PackageTemporalRequest {
-        bounds: Default::default(),
+    let request = fsl_replay_clause::spine::clause::PackageTemporalRequest {
         package: checked.package(),
         packages,
         model_limits: limits.model,
         snapshots,
         observation_limits: Default::default(),
-        accounting: fsl_semantics::check::SCALAR_LIMITS_UNLIMITED,
         name,
         trace,
         over,
         ledger: None,
         sources: &[],
         authentication: None,
-        cancel: &cancel,
-    });
+        bounds: Default::default(),
+    };
+    let mut eval_context = fsl_replay_spine::route::route_ctx(
+        context.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let report = spine::run_package_temporal(&request, &mut eval_context);
     serde_json::from_slice(&spine::write_clause_run_result(&report).unwrap()).unwrap()
 }
 
@@ -665,7 +676,7 @@ fn the_canonical_false_guard_capture_example_is_inactive() {
     let source = &input["request"]["program"]["source"];
     let bytes = read(&source["file"]);
     let model = read(&input["request"]["models"][0]["source"]["file"]);
-    let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let packages = crate::fixture_package_input([model.as_slice()]).unwrap();
     let stop = read(&input["request"]["clause"]["observations"]["stop"]);
     let document: Value = serde_json::from_slice(&stop).unwrap();
     let label = fsl_semantics::model::observation::DocumentRef {

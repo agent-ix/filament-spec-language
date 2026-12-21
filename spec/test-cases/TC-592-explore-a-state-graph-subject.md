@@ -57,7 +57,8 @@ Tag the tests `#[trace("TC-592", "FR-167-AC-n")]`.
   `Start`, `Mid`, `Lost`, `Won`; 5 nodes and 5 edges; one exploration
   counting 9 nodes.
 - Step 2: `(1, 0)` and `(0, 1)` open `MaxDepth`, `(0, 0)` closed, end
-  `Completed`; end `Stopped(ResourceExhausted, MaxStates)` with discovered
+  `Completed`; end `Stopped(StopRecord{cause: search-limit,
+  setting: model_check.max_states, bound: 3, needed: 4})` with discovered
   unexpanded nodes open `NotExpanded`; the undecided node open
   `UndecidedSuccessor` and every other reachable node expanded.
 - Step 3: violation at `Lost` with path `play, lose`; `NoInitialState`;
@@ -77,7 +78,8 @@ Tag the tests `#[trace("TC-592", "FR-167-AC-n")]`.
   `ConstraintBoundary`; `NoDecision`, end `Completed`; each name refused
   before expansion.
 - Step 8: byte-equal graph and item results for `workers` 1, 2, 4 and 64;
-  the four-worker expansion uses four workers. With `max_states` 3, all
-  worker counts stop at three nodes and two edges, with nodes 0, 1 and 2 open
-  `NotExpanded` and `limit` `MaxStates` 3. `workers` 0 is refused before
+  the four-worker expansion uses four workers. With `model_check.max_states`
+  3, all worker counts stop at three nodes and two edges, with nodes 0, 1 and
+  2 open `NotExpanded` and the same `StopRecord{cause: search-limit,
+  setting: model_check.max_states, bound: 3, needed: 4}`. `workers` 0 is refused before
   reading a predicate or successor.

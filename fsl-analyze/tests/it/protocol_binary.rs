@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 mod capture_vectors;
@@ -78,4 +80,3 @@ mod weak_memory_support;
 #[path = "zone_support.rs"]
 mod zone_support;
 
-use fsl_replay::spine::default_accounting as units_default_accounting;

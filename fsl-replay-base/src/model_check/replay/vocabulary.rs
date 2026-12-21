@@ -14,7 +14,10 @@ use ix_trace_rs::implements;
 /// Compare canonical step identity and the actor supplied by a typed witness.
 /// Wire replay recovers the role from the matched native transition.
 #[implements("FR-217-AC-13")]
-pub fn same_typed_protocol_step(replayed: &ProtocolTransition, recorded: &ProtocolTransition) -> bool {
+pub fn same_typed_protocol_step(
+    replayed: &ProtocolTransition,
+    recorded: &ProtocolTransition,
+) -> bool {
     replayed == recorded && replayed.actor() == recorded.actor()
 }
 
@@ -49,7 +52,7 @@ pub struct ProtocolTraceSubject {
 /// The value a reproduced model counterexample evaluated to (FR-128
 /// Outputs): the item's truth for a deadlock, or the reproduced undefined
 /// evaluation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ModelTraceValue {
     /// The item's value on the replayed prefix.
     Truth(bool),

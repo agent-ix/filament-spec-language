@@ -48,12 +48,23 @@ pub fn compose(
         &cancel,
     )?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)?.into_value();
-    let checked = fixture_check(
-        (&parsed).into(),
-        UnitCheckOptions::new("fixture".to_owned(), &models, dependencies, limits, &cancel),
-    )?
-    .into_value();
+    let (models, checked) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let models = select(&parsed, packages, limits.model, ctx.bounds(), ctx.builder())?
+            .into_value();
+        let checked = fixture_check(
+            (&parsed).into(),
+            UnitCheckOptions::new(
+                "fixture".to_owned(),
+                &models,
+                dependencies,
+                limits,
+                ctx.bounds(),
+                ctx.builder(),
+            ),
+        )?
+        .into_value();
+        Ok::<_, super::FrontEndFailure>((models, checked))
+    })?;
     let emitted = fixture_package(&checked, &[], limits.package, &cancel)?.into_value();
     let emitted_package = emitted.package().clone();
     Ok(ComposedUnit {

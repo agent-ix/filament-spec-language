@@ -32,7 +32,6 @@ pub fn instance_end(cause: &IncompleteCause, limit: Option<&ReachedLimit>) -> En
         Some(
             ModelCheckLimit::MaxStates
             | ModelCheckLimit::MaxTransitions
-            | ModelCheckLimit::EvaluationMeter { .. }
             | ModelCheckLimit::AnalysisRetainedBytes
             | ModelCheckLimit::MaxClocks,
         ) => End::Run { cancel: false },
@@ -61,9 +60,7 @@ mod tests {
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
             ModelCheckLimit::AnalysisRetainedBytes,
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
+            ModelCheckLimit::MaxClocks,
         ] {
             assert_eq!(end(run), End::Run { cancel: false }, "{run:?}");
         }

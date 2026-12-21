@@ -4,7 +4,7 @@
 //! unrepresentable cause, obligation names, the stop order, the generator,
 //! the `fsl:` comment spelling, population bounds and `Init`.
 
-use crate::plan_export_surface::{braking_request, counter_export, outcome_json};
+use crate::plan_export_surface::{braking_request, counter_export, counter_request, outcome_json};
 use crate::support::config_version_spine::{spine, Case};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -88,8 +88,12 @@ fn export_checked(
     let mut checked: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("package.json")).unwrap())
             .unwrap();
-    fsl_package::wire_id::resolve_operand_slots(&mut checked)
-        .expect("the native operand slots resolve");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut checked,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the native operand slots resolve");
     (directory, result, checked)
 }
 
@@ -888,18 +892,27 @@ fn member_with_observer() -> Value {
 #[trace("FSpec-TC-2040", "FSpec-FR-817-AC-11")]
 fn an_incomplete_export_names_its_limit_reached() {
     let mut member = tla(json!(["Bounded"]));
-    member["limits"] = json!({"export.work_units": 1});
-    let (exit, value) = counter_export(member.clone());
-    assert_eq!(exit, 22, "{value}");
+    member["limits"] = json!({"export.nodes": 1});
+    member["output"] = json!({"file": "counter.tla"});
+    let directory = tempfile::tempdir().unwrap();
+    let path = counter_request(directory.path(), member.clone());
+    let result = fsl_command::command::run(&fsl_command::command::RunRequest::new(
+        &path,
+        &crate::negotiation::Fr290,
+    ))
+    .expect("the incomplete export returns its typed outcome");
+    let value = serde_json::to_value(result.value).unwrap();
+    assert_eq!(result.exit_code, 22, "{value}");
     assert_eq!(value["export"]["status"], "incomplete", "{value}");
     assert_eq!(value["export"]["records"], json!([]), "{value}");
+    assert!(!directory.path().join("counter.tla").exists());
     assert_eq!(
         value["export"]["cause"],
-        json!({"type": "limit-reached", "limit": "work_units", "value": 1,
-            "setting": "export.work_units"}),
+        json!({"type": "limit-reached", "limit": "nodes", "value": 1,
+            "setting": "export.nodes"}),
         "{value}"
     );
-    member["limits"] = json!({"export.nodes": 1, "export.work_units": 1});
+    member["limits"] = json!({"export.nodes": 1});
     let (exit, value) = counter_export(member);
     assert_eq!(exit, 22, "{value}");
     assert_eq!(
@@ -1177,54 +1190,6 @@ fn a_hybrid_skeleton_preserves_initial_choices_guards_and_relational_resets() {
     assert!(
         initial.contains("/\\ inv_Braking_N_Moving)"),
         "an authored condition cannot bypass the selected mode invariant: {initial}"
-    );
-
-    let repeated = unit.replace(
-        "v >= 0 and v <= 20 and a >= 1 and a <= 2",
-        &format!("v >= 0{}", " and v >= 0".repeat(64)),
-    );
-    let run = |nodes: u64, work: Option<u64>| {
-        let mut member = tla(json!(["SlowEnough"]));
-        member["minimum_fidelity"] = json!("any");
-        member["limits"] = json!({"export.nodes": nodes});
-        if let Some(work) = work {
-            member["limits"]["export.work_units"] = json!(work);
-        }
-        export(&repeated, false, member)
-    };
-    let (exit, value) = run(4096, None);
-    assert_eq!(exit, 0, "{value}");
-    let definitions = u64::try_from(
-        text(&value)
-            .split("\n\n")
-            .filter(|part| !part.is_empty())
-            .count()
-            - 2,
-    )
-    .unwrap();
-    let (mut below, mut admitted) = (0_u64, 4096_u64);
-    while admitted - below > 1 {
-        let middle = below + (admitted - below) / 2;
-        let (exit, value) = run(middle, None);
-        match exit {
-            22 => below = middle,
-            0 => admitted = middle,
-            _ => panic!("unexpected classification outcome: {value}"),
-        }
-    }
-    let exact = admitted + definitions;
-    let (exit, value) = run(admitted, Some(exact));
-    assert_eq!(
-        exit, 0,
-        "the exact classification-plus-definition tariff: {value}"
-    );
-    let (exit, value) = run(admitted, Some(exact - 1));
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(
-        value["export"]["cause"],
-        json!({"type": "limit-reached",
-        "limit": "work_units", "value": exact - 1, "setting": "export.work_units"}),
-        "{value}"
     );
 }
 

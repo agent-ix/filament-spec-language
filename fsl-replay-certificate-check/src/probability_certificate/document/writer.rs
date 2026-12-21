@@ -75,16 +75,27 @@ struct Events<'a> {
 pub(super) struct Text<'a> {
     limits: ProbabilityDocumentLimits,
     cancel: &'a Cancel,
+    bounds: &'a filament_exact::Bounds,
+    storage: filament_exact::StorageBudget,
     stopped: RefCell<Option<ProbabilityDocumentError>>,
     #[cfg(test)]
     texts: std::cell::Cell<usize>,
 }
 
 impl<'a> Text<'a> {
-    pub(super) fn new(limits: ProbabilityDocumentLimits, cancel: &'a Cancel) -> Self {
+    /// A text source that renders integers under `bounds` and `storage`, the
+    /// caller's check route.
+    pub(super) fn new(
+        limits: ProbabilityDocumentLimits,
+        cancel: &'a Cancel,
+        bounds: &'a filament_exact::Bounds,
+        storage: filament_exact::StorageBudget,
+    ) -> Self {
         Self {
             limits,
             cancel,
+            bounds,
+            storage,
             stopped: RefCell::new(None),
             #[cfg(test)]
             texts: std::cell::Cell::new(0),
@@ -95,6 +106,12 @@ impl<'a> Text<'a> {
     }
     pub(super) fn cancel(&self) -> &'a Cancel {
         self.cancel
+    }
+    pub(super) fn bounds(&self) -> &'a filament_exact::Bounds {
+        self.bounds
+    }
+    pub(super) fn storage(&self) -> filament_exact::StorageBudget {
+        self.storage.clone()
     }
     pub(super) fn take_stop(&self) -> Option<ProbabilityDocumentError> {
         self.stopped.borrow_mut().take()
@@ -184,22 +201,37 @@ impl<'a> Text<'a> {
             .bytes
             .saturating_sub(writer.produced())
             .saturating_sub(2);
-        fsl_foundation::scalar_wire::integer_text(integer, remaining, None)
-            .and_then(|rendered| {
-                self.text_reserved();
-                writer.string(&rendered)
-            })
-            .map_err(|error| match error {
-                Error::Limit(limit) => Error::Limit(filament_canonical::LimitExceeded {
-                    kind: limit.kind,
-                    bound: self.limits.bytes,
-                    required: writer
-                        .produced()
-                        .saturating_add(limit.required)
-                        .saturating_add(2),
-                }),
-                other => other,
-            })
+        let rendered = fsl_foundation::scalar_wire::integer_text(
+            integer,
+            remaining,
+            self.bounds,
+            &self.storage,
+        )
+        .map_err(|stop| match stop {
+            // Text past the document's remaining bytes is the document limit.
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::TextInputBytes,
+                bound,
+                needed,
+            } if bound == remaining => Error::Limit(filament_canonical::LimitExceeded {
+                kind: filament_canonical::LimitKind::CanonicalBytes,
+                bound: self.limits.bytes,
+                required: writer
+                    .produced()
+                    .saturating_add(match needed {
+                        filament_exact::Needed::Exact(amount)
+                        | filament_exact::Needed::AtLeast(amount) => amount,
+                        filament_exact::Needed::Unrepresentable => u64::MAX,
+                    })
+                    .saturating_add(2),
+            }),
+            stop => {
+                *self.stopped.borrow_mut() = Some(ProbabilityDocumentError::Kernel(Box::new(stop)));
+                Error::ReservationDenied { requested: 0 }
+            }
+        })?;
+        self.text_reserved();
+        writer.string(&rendered)
     }
     pub(super) fn unit<S: Sink + ?Sized>(
         &self,
@@ -641,6 +673,9 @@ fn encode_role_profile(
             rows as u64,
         ));
     }
+    // A writer has no caller check: it renders under the document's own limits.
+    let own_bounds = ProbabilityBounds::new(&limits, cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
     let events = Events {
         document,
         positive_infinity_values,
@@ -648,13 +683,12 @@ fn encode_role_profile(
         fair_mdp,
         fairness,
         role,
-        text: Text {
+        text: Text::new(
             limits,
             cancel,
-            stopped: RefCell::new(None),
-            #[cfg(test)]
-            texts: std::cell::Cell::new(0),
-        },
+            own_check.bounds(),
+            own_check.storage().clone(),
+        ),
     };
     encode_events(&events)
 }
@@ -754,6 +788,7 @@ pub(super) fn write_elapsed_quantile_subsystem(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     #[trace("FR-201-AC-9", "FR-255-AC-1")]
@@ -766,6 +801,7 @@ mod tests {
         document.ranking[0].0 = key.clone();
 
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new();
         let generous = super::super::tests::limits();
         let expected_events = Events {
             document: &document,
@@ -774,7 +810,12 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
-            text: Text::new(generous, &cancel),
+            text: Text::new(
+                generous,
+                &cancel,
+                fixture.bounds(),
+                fixture.storage().clone(),
+            ),
         };
         let expected = filament_canonical::to_vec(
             &expected_events,
@@ -799,7 +840,7 @@ mod tests {
             cyclic_mdp: false,
             fair_mdp: false,
             fairness: &[],
-            text: Text::new(limits, &cancel),
+            text: Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone()),
         };
         let actual = encode_events(&streamed_events).unwrap();
 
@@ -810,8 +851,10 @@ mod tests {
     #[test]
     fn bounded_kernel_decimal_output_is_admitted_before_retaining_transport_text() {
         let document = super::super::tests::document();
-        let integer = Integer::power_of_ten(10_000);
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new();
+        let integer = Integer::power_of_ten(10_000, fixture.bounds(), fixture.storage())
+            .expect("large integer fixture is within test limits");
         for (bytes, storage_bytes) in [(3, 1_000_000), (1_000_000, 0)] {
             let events = Events {
                 document: &document,
@@ -828,6 +871,8 @@ mod tests {
                         ..super::super::tests::limits()
                     },
                     cancel: &cancel,
+                    bounds: fixture.bounds(),
+                    storage: fixture.storage().clone(),
                     stopped: RefCell::new(None),
                     texts: std::cell::Cell::new(0),
                 },
@@ -882,15 +927,16 @@ mod tests {
         }
         let cancel = Cancel::new();
         let limits = super::super::tests::limits();
-        let integer = Integer::from(42_u64);
-        let text = Text::new(limits, &cancel);
+        let integer = fixture_integer_value(42);
+        let fixture = FixtureContext::new();
+        let text = Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone());
         let mut output = Vec::new();
         let mut writer = Writer::new(&mut output, filament_canonical::Limits::new(limits.bytes));
         text.integer(&integer, &mut writer).unwrap();
         assert_eq!(text.texts.get(), 1, "admitted decimal text was retained");
         assert_eq!(output, br#""42""#);
 
-        let text = Text::new(limits, &cancel);
+        let text = Text::new(limits, &cancel, fixture.bounds(), fixture.storage().clone());
         let calls = std::cell::Cell::new(0);
         let mut sink = RefusingSink(&calls);
         let mut writer = Writer::new(&mut sink, filament_canonical::Limits::new(limits.bytes));
@@ -915,6 +961,7 @@ mod tests {
         document.ranking[0].0 = key.clone();
         let cancel = Cancel::new();
         let generous = super::super::tests::limits();
+        let fixture = FixtureContext::new();
         let encoded_key = base64::encoded_len(key.as_bytes().len(), false).unwrap() as u64;
         // Refuse an array's second key before encoding it even when only its
         // separator, rather than a character of its payload, exceeds the cap.
@@ -932,6 +979,8 @@ mod tests {
                     ..generous
                 },
                 cancel: &cancel,
+                bounds: fixture.bounds(),
+                storage: fixture.storage().clone(),
                 stopped: RefCell::new(None),
                 texts: std::cell::Cell::new(0),
             },
@@ -976,6 +1025,8 @@ mod tests {
                         ..generous
                     },
                     cancel: &cancel,
+                    bounds: fixture.bounds(),
+                    storage: fixture.storage().clone(),
                     stopped: RefCell::new(None),
                     texts: std::cell::Cell::new(0),
                 },

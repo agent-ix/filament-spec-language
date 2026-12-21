@@ -10,7 +10,7 @@
 //! fence, whether the rows are complete and whether a literal is a member of
 //! its declared type are S3's (FR-135 to FR-138, FR-147).
 
-use filament_exact::Integer;
+use super::syntax::IntegerLiteral;
 use fsl_cst::{CstNode, CstToken, LosslessCst, Production, TokenKind};
 use fsl_foundation::Span;
 
@@ -295,7 +295,7 @@ pub struct HistoryUpdateForm {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HistoryLiteralForm {
     /// An integer, signed as written.
-    Integer(Integer),
+    Integer(IntegerLiteral),
     /// `true` or `false`.
     Boolean(bool),
     /// `none`.

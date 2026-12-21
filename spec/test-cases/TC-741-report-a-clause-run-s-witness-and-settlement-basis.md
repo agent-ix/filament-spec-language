@@ -25,7 +25,7 @@ Build `ClauseRunRequest`s through `fsl_replay::spine::run_clause`.
    second time.
 2. FR-108's corpus requests healthy-parent, violating-parent,
    changed-version, missing-model, dangling-parent, incomplete-population
-   and exhausted-work; FR-109-AC-4's `Function` selection of `sameIdentity`
+   and value-limit-stop; FR-109-AC-4's `Function` selection of `sameIdentity`
    over distinct identities, and with `b` naming `ghost`.
 3. FR-115's `Frame` selection over an invocation that changes a member
    outside the frame; a report whose S6a outcome is FR-109-AC-5's

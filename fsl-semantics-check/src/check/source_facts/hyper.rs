@@ -42,7 +42,7 @@ impl MatchConjunctFacts {
 
 /// What the checker knows of one hyper clause over `behaviours` beside the
 /// provider's record.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct HyperClauseFacts {
     pub(crate) span: Span,
     pub(crate) populations: Vec<Vec<PopulationDomain>>,

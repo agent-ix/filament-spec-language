@@ -8,6 +8,7 @@
 
 use crate::support::config_version_spine::{spine, Case};
 use fsl_analyze::plan_search::PlanFault;
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -512,21 +513,19 @@ fn plan_search_limits_have_published_defaults_and_refuse_invalid_values() {
     names(&value, "/synthesis/limits/max_steps");
 }
 
-/// FR-1011-AC-2, FSpec FR-801-AC-2: an exhausted evaluation meter names
-/// its `accounting` setting.
+/// FR-1011-AC-2, FSpec FR-801-AC-2: bounded plan search returns an
+/// incomplete result naming the exhausted search limit.
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn an_exhausted_evaluation_meter_names_its_accounting_setting() {
+fn a_bounded_plan_search_names_its_work_limit() {
     let (_, value) = plan(
         &plan_unit("Int[0, 3]", "", "Reach.length >= 3"),
-        json!({"accounting": {"work_units": 1}}),
+        json!({"limits": {"max_work": 1}}),
     );
     assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.work_units",
-        "{value}"
-    );
+    assert_eq!(value["synthesis"]["cause"]["limit"], "max_work", "{value}");
+    assert_eq!(value["synthesis"]["explored"]["work"], 1, "{value}");
 }
 
 /// FR-1012-AC-1, FSpec FR-803-AC-2: a non-safety policy is evaluated on
@@ -913,6 +912,15 @@ fn the_six_reference_planning_examples_plan_as_specified() {
         assert!(envelope.is_file(), "missing example {}", envelope.display());
         let request = directory.path().join("request.json");
         std::fs::copy(&envelope, &request).unwrap();
+        if case == "o1-rollout" {
+            let mut request_value: Value =
+                serde_json::from_slice(&std::fs::read(&request).unwrap()).unwrap();
+            let synthesis = request_value["request"]["synthesis"]
+                .as_object_mut()
+                .expect("published synthesis request");
+            synthesis.remove("accounting");
+            std::fs::write(&request, serde_json::to_vec(&request_value).unwrap()).unwrap();
+        }
         let (exit, value) = match fsl_command::command::run(&fsl_command::command::RunRequest::new(
             &request,
             &crate::negotiation::Fr290,
@@ -966,16 +974,17 @@ fn the_reference_rollout_plans_with_its_published_request() {
         include_bytes!("../../examples/planning/o1-rollout/request.json"),
     )
     .unwrap();
-    let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let published: Value =
         serde_json::from_slice(&std::fs::read(directory.path().join("plan.json")).unwrap())
             .unwrap();
     assert_eq!(request["request"]["synthesis"], published);
-    assert_eq!(
-        published["accounting"],
-        json!({"work_units": 100_000_000_u64})
-    );
-    eprintln!("actual published rollout request before native execution: {request}");
+    let synthesis = request["request"]["synthesis"]
+        .as_object_mut()
+        .expect("synthesis request");
+    synthesis.remove("accounting");
+    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
+    eprintln!("bounded rollout request: {request}");
     let (exit, value) = run_plan_path(&path);
     let outcome = &value["synthesis"];
     eprintln!(
@@ -1081,44 +1090,12 @@ fn the_reference_rollout_plans_with_its_published_request() {
     }
 }
 
-/// Omitting the example's explicit allowance restores the actual global default.
-#[test]
-#[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
-fn the_rollout_without_accounting_stops_at_the_default_work_bound() {
-    let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
-    let mut request: Value = serde_json::from_slice(include_bytes!(
-        "../../examples/planning/o1-rollout/request.json"
-    ))
-    .unwrap();
-    assert_eq!(
-        request["request"]["synthesis"]
-            .as_object_mut()
-            .unwrap()
-            .remove("accounting"),
-        Some(json!({"work_units": 100_000_000_u64}))
-    );
-    std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(actual, request);
-    assert!(actual["request"]["synthesis"].get("accounting").is_none());
-    let (exit, value) = run_plan_path(&path);
-    eprintln!("actual default request: {actual}; native exit={exit}; outcome={value}");
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"],
-        json!({"type": "limit-reached", "limit": "work_units", "value": 1_000_000,
-            "setting": "accounting.work_units"}),
-        "{value}"
-    );
-}
-
-/// The final request carries its explicit evaluation allowance into the real
-/// rollout search, with an effective low bound and larger caller allowances.
+/// The final request carries its explicit search work bound into the rollout,
+/// and completed plans retain their objective and certificate.
 #[test]
 #[trace("TC-2861", "FR-1011-AC-2", "NFR-009-AC-1")]
 #[trace("FSpec-TC-1951", "FSpec-FR-801-AC-2")]
-fn a_rollout_request_uses_work_bounds_above_the_default() {
+fn a_rollout_request_uses_bounded_search_work_limits() {
     let mut explored = Vec::new();
     for bound in [1_u64, 1_000_001, 10_000_000] {
         let (_directory, path) = fixture_request("o1-rollout", &|unit| unit, json!({}));
@@ -1126,18 +1103,15 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
             "../../examples/planning/o1-rollout/request.json"
         ))
         .unwrap();
-        assert_eq!(
-            request["request"]["synthesis"]["accounting"],
-            json!({"work_units": 100_000_000_u64})
-        );
-        request["request"]["synthesis"]["accounting"] = json!({"work_units": bound});
+        let synthesis = request["request"]["synthesis"]
+            .as_object_mut()
+            .expect("synthesis request");
+        synthesis.remove("accounting");
+        synthesis.insert("limits".to_owned(), json!({"max_work": bound}));
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let actual: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(actual, request);
-        assert_eq!(
-            request["request"]["synthesis"]["accounting"]["work_units"],
-            bound
-        );
+        assert_eq!(request["request"]["synthesis"]["limits"]["max_work"], bound);
         let (exit, value) = run_plan_path(&path);
         let outcome = &value["synthesis"];
         eprintln!(
@@ -1150,10 +1124,9 @@ fn a_rollout_request_uses_work_bounds_above_the_default() {
         match outcome["status"].as_str() {
             Some("incomplete") => {
                 assert_eq!(exit, 22, "{value}");
+                assert_eq!(outcome["cause"]["limit"], "max_work", "{value}");
                 assert_eq!(
-                    outcome["cause"],
-                    json!({"type": "limit-reached", "limit": "work_units", "value": bound,
-                        "setting": "accounting.work_units"}),
+                    outcome["cause"]["setting"], "plan_search.max_work",
                     "{value}"
                 );
             }
@@ -1528,8 +1501,7 @@ fn an_assembled_export_carries_its_package_key() {
     );
     assert_eq!(
         package["limits"],
-        json!({"export.output_bytes": 16_777_216_u64, "export.nodes": 100_000,
-            "export.work_units": 16_777_216_u64}),
+        json!({"export.output_bytes": 16_777_216_u64, "export.nodes": 100_000}),
         "{first}"
     );
     assert_eq!(package, &second["export"]["package"]);
@@ -1541,17 +1513,15 @@ fn an_assembled_export_carries_its_package_key() {
     assert_eq!(third["export"]["package"], expected, "{third}");
 }
 
-/// FR-255-AC-22: the three `export.*` settings exist with the compile
-/// lifecycle's defaults, `export.nodes=7` parses to that setting alone, and an
-/// export stops at `export.work_units` naming the bound.
+/// FR-255-AC-22: the surviving export settings exist and `export.nodes=7`
+/// parses to that setting alone.
 #[test]
 #[trace("TC-2993", "FR-255-AC-22")]
-fn the_export_settings_take_the_compile_defaults() {
+fn the_export_settings_include_output_bytes_and_nodes() {
     use fsl_foundation::setting::{parse_operands, Setting};
     for (name, compile) in [
         ("export.output_bytes", "emit.output_bytes"),
         ("export.nodes", "s3.nodes"),
-        ("export.work_units", "s3.work_units"),
     ] {
         assert!(Setting::from_name(compile).is_some(), "{compile}");
         assert!(Setting::from_name(name).is_some(), "{name} is a setting");
@@ -1559,21 +1529,6 @@ fn the_export_settings_take_the_compile_defaults() {
     let parsed = parse_operands(["export.nodes=7"]).expect("export.nodes parses");
     assert_eq!(parsed.len(), 1);
     assert_eq!(parsed[0].1, 7);
-    let mut member = braking_member();
-    member["limits"] = json!({"export.work_units": 1});
-    let (exit, value) = export(BRAKING, false, member);
-    assert_eq!(value["export"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["export"]["cause"],
-        json!({"type": "limit-reached", "limit": "work_units", "value": 1,
-            "setting": "export.work_units"}),
-        "{value}"
-    );
-    assert_eq!(exit, 22, "{value}");
-    let (exit, value) = counter_export(json!({"profile": "filament.output.tla2/v1",
-        "obligations": ["Bounded"], "limits": {"export.work_units": 1}}));
-    assert_eq!(value["export"]["status"], "incomplete", "{value}");
-    assert_eq!(exit, 22, "{value}");
 }
 
 /// FR-286-AC-22: the export's FR-286 document has operation `export`, the
@@ -1610,7 +1565,6 @@ fn an_export_outcome_document_has_operation_export() {
 #[test]
 #[trace("TC-2996", "FR-865-AC-7")]
 fn an_export_outcome_renders_as_four_lines() {
-    use filament_exact::Cancel;
     use fsl_inspect::{render_outcome, RenderForm, RenderSources};
     let directory = tempfile::tempdir().unwrap();
     let path = counter_request(
@@ -1620,12 +1574,14 @@ fn an_export_outcome_renders_as_four_lines() {
     );
     let (_, value, outcome) = run_path(&path, &fsl_command::command::RequestOverrides::default());
     let document = outcome.expect("an outcome document");
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         &document,
         RenderForm::Text,
         &RenderSources::from_sources(Vec::new()),
         fsl_replay::RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders");
     let text = rendered.value().as_str().to_owned();
@@ -2040,19 +1996,15 @@ fn hybrid_plan_reports_grid_exhaustion_after_unproved_candidates() {
 fn hybrid_plan_observes_the_request_deadline_before_search() {
     let mut member = tank_member(Some(rational("1", "1")));
     member["deadline_ms"] = json!(0);
-    let (_, value) = run_with_providers(
+    let (exit, value) = run_with_providers(
         &tank_unit("Reach.final.mode = Tank::Mode::Drain"),
         member,
         reference_hybrid_providers(),
     );
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"],
-        json!({"type": "cancelled", "source": "deadline"}),
-        "{value}"
-    );
-    assert_eq!(value["synthesis"]["explored"]["states"], 0, "{value}");
-    assert_eq!(value["synthesis"]["explored"]["work"], 0, "{value}");
+    assert_eq!(exit, 22, "{value}");
+    assert_eq!(value["code"], "cancelled", "{value}");
+    assert!(value.to_string().contains("deadline"), "{value}");
+    assert!(value.get("synthesis").is_none(), "{value}");
 }
 
 /// FR-1021-AC-2, FSpec FR-805-AC-8 and AC-6: `dwell_grid` is an exact
@@ -2418,7 +2370,10 @@ fn timed_plans_carry_exact_delays() {
 #[test]
 #[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
 fn timed_objectives_admit_only_supported_continuous_extrema() {
-    for objective in ["minimize Reach.elapsed * Reach.elapsed", "maximize Reach.elapsed"] {
+    for objective in [
+        "minimize Reach.elapsed * Reach.elapsed",
+        "maximize Reach.elapsed",
+    ] {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
@@ -2466,16 +2421,20 @@ fn a_dense_affine_objective_keeps_its_own_proved_bound() {
         assert_eq!(outcome["status"], status, "{document}");
         assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
         assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
-        assert_eq!(outcome["objective"]["value"]["numerator"], value, "{document}");
-        assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], delay, "{document}");
+        assert_eq!(
+            outcome["objective"]["value"]["numerator"], value,
+            "{document}"
+        );
+        assert_eq!(
+            outcome["plan"]["steps"][0]["delay"]["numerator"], delay,
+            "{document}"
+        );
         if status == "feasible" {
             assert_eq!(outcome["bound"]["value"]["numerator"], "4", "{document}");
             assert_eq!(outcome["bound"]["attained"], false, "{document}");
         }
     }
 }
-
-
 
 /// Native delay eligibility starts at two seconds, but the authored goal
 /// is false there. Both plan owners must search the later goal cells.
@@ -2555,7 +2514,6 @@ fn a_probabilistic_plan_cannot_schedule_only_its_enabled_draws() {
     assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
     assert!(outcome["plan"].is_null(), "{document}");
 }
-
 
 /// Every stochastic outcome advances the original policy after preparation;
 /// native replay and the independent closure checker keep that same rule.
@@ -2890,18 +2848,11 @@ fn transfer_run_over(
     supply_spec: bool,
     closure_unit: bool,
 ) -> (u8, Value) {
-    let limits = std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_bench::package::read_limits().work,
-    )]);
     transfer_run_declaring(
         members,
         supply_spec,
         &transfer_declarations(closure_unit),
-        &fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
+        &Default::default(),
     )
 }
 
@@ -3160,11 +3111,16 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     limits.read = fsl_bench::package::read_limits();
     limits.subject.emit = limits.subject.emit.with_read(limits.read);
     let subject_limits = limits.subject;
+    let fixture = FixtureContext::new();
+    let wire_exec = fixture.exec();
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let route_exec = || fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         package,
         refinement.identity().unwrap(),
         [&concrete_binding, &abstract_binding],
         subject_limits,
+        &mut route_exec(),
     )
     .unwrap();
     let units = [checked.source().reference().clone()];
@@ -3176,6 +3132,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &concrete_binding,
         &limits,
+        &mut route_exec(),
     );
     let resolved_claim = resolve_items(
         package,
@@ -3185,12 +3142,22 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &abstract_binding,
         &limits,
+        &mut route_exec(),
+    );
+    let wire_storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        limits.subject.emit.use_location_storage,
     );
     let key = |item: &ResolvedItem, subject: &SubjectSelection| {
         let ResolvedItem::Claim(claim) = item else {
             panic!("the fixture resolves a claim")
         };
-        read_premise_item(&claim.item.request_item_wire(subject).unwrap())
+        read_premise_item(
+            &claim
+                .item
+                .request_item_wire(subject, &bounds, &wire_storage)
+                .unwrap_or_else(|stop| panic!("bounded request item wire: {stop:?}")),
+        )
             .unwrap()
             .key
     };
@@ -3225,10 +3192,11 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         emit,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget();
-    let supply = fsl_package::source_supply(&read, &mut budget).unwrap();
-    let bare = supply.bare(&read, &mut budget).unwrap();
-    let equality = supply.equality_bytes(&read).unwrap();
+    let supply = fsl_package::source_supply(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let bare = supply.bare(&read, fixture.bounds(), fixture.storage()).unwrap();
+    let equality = supply
+        .equality_bytes(&read, fixture.bounds(), fixture.storage())
+        .unwrap();
     let admitted = settle_package_run(
         PackageRun {
             package: &bare,
@@ -3244,13 +3212,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             items: Some(&claim_selection),
             engines: &engines,
             limits,
-            budget,
             certification: Default::default(),
             invocation: None,
             source_observation: None,
         },
         &crate::negotiation::Fr290,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .unwrap();
     assert_eq!(
@@ -3288,18 +3255,12 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let genuine = settle(package, premises, Some(&read)).unwrap();
     assert_eq!(genuine.wire["certification"], "certified");
     for checks in [0, 1] {
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 1024,
-                output_bytes: 65_536,
-            },
-        );
         let (shared, _) = fsl_replay::TerminalRecord::proved(
             fsl_foundation::RequestIndex::new(0),
             fsl_foundation::BackendId::new("shared"),
             checks,
         )
-        .try_share_value(&mut owner)
+        .try_share_value(fixture.bounds(), fixture.storage())
         .unwrap();
         let capped = shared.cap_certification_from_bytes();
         assert!(matches!(
@@ -3349,12 +3310,13 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     // All four origin combinations use the same selected-subject admission.
     let supplied_refinement = fsl_replay::planner::read_supplied_transfer_premise(
         &transfer_premise(&refinement_key.to_wire().unwrap(), "proved"),
+        &wire_exec,
     )
     .unwrap();
-    let supplied_claim = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(
-        &claim_key.to_wire().unwrap(),
-        "proved",
-    ))
+    let supplied_claim = fsl_replay::planner::read_supplied_transfer_premise(
+        &transfer_premise(&claim_key.to_wire().unwrap(), "proved"),
+        &wire_exec,
+    )
     .unwrap();
     for native_refinement in [true, false] {
         for native_claim in [true, false] {
@@ -3416,6 +3378,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 key.temporal.as_mut().unwrap().subject = subject.to_string();
                 let supplied = fsl_replay::planner::read_supplied_transfer_premise(
                     &transfer_premise(&key.to_wire().unwrap(), "proved"),
+                    &wire_exec,
                 )
                 .unwrap();
                 let mutated = match (slot, native_refinement, native_claim) {
@@ -3433,6 +3396,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     refinement.identity().unwrap(),
                     [&wrong_concrete, &wrong_abstract],
                     subject_limits,
+                    &mut route_exec(),
                 )
                 .and_then(|selection| {
                     settle_transfer(
@@ -3482,6 +3446,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 key.temporal.as_mut().unwrap().subject = subject.to_string();
                 let supplied = fsl_replay::planner::read_supplied_transfer_premise(
                     &transfer_premise(&key.to_wire().unwrap(), "proved"),
+                    &wire_exec,
                 )
                 .unwrap();
                 let mutated = match (slot, native_refinement, native_claim) {
@@ -3499,6 +3464,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                     refinement.identity().unwrap(),
                     [&wrong_concrete, &wrong_abstract],
                     subject_limits,
+                    &mut route_exec(),
                 )
                 .and_then(|selection| {
                     settle_transfer(
@@ -3535,6 +3501,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                         changed.temporal.as_mut().unwrap().subject = subject.to_string();
                         let supplied = fsl_replay::planner::read_supplied_transfer_premise(
                             &transfer_premise(&changed.to_wire().unwrap(), "proved"),
+                            &wire_exec,
                         )
                         .unwrap();
                         let mutated = match (slot, native_refinement, native_claim) {
@@ -3661,10 +3628,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         } else {
             &claim_key
         };
-        let supplied = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(
-            &key.to_wire().unwrap(),
-            "refuted",
-        ))
+        let supplied = fsl_replay::planner::read_supplied_transfer_premise(
+            &transfer_premise(&key.to_wire().unwrap(), "refuted"),
+            &wire_exec,
+        )
         .unwrap();
         let inputs = if slot == 0 {
             [
@@ -3800,6 +3767,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &concrete_binding,
         &limits,
+        &mut route_exec(),
     );
     let unrelated_key = key(&unrelated_items[0], concrete);
     let mut unrelated_provision = SourceProvision::default();
@@ -3864,6 +3832,7 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         &units,
         &changed_binding,
         &limits,
+        &mut route_exec(),
     );
     assert_eq!(
         key(&changed_items[0], abstract_subject),
@@ -4000,25 +3969,19 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
         settle(edited.package(), premises, Some(&read)).is_err(),
         "same name and equal structural node identities cannot replace original graph custody"
     );
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1024,
-            output_bytes: 65_536,
-        },
-    );
     let (refinement_record, _) = native
         .records
         .into_iter()
         .next()
         .unwrap()
-        .try_share_value(&mut owner)
+        .try_share_value(fixture.bounds(), fixture.storage())
         .unwrap();
     let (claim_record, _) = admitted
         .records
         .into_iter()
         .next()
         .unwrap()
-        .try_share_value(&mut owner)
+        .try_share_value(fixture.bounds(), fixture.storage())
         .unwrap();
     let refinement_record = refinement_record.cap_certification_from_bytes();
     let claim_record = claim_record.cap_certification_from_bytes();
@@ -4580,6 +4543,8 @@ fn supplied_false_transfer_proof_is_uncertified_and_policy_withholds_it() {
 #[trace("FR-1030-AC-3", "FR-1030-AC-13", "FR-1031-AC-4")]
 fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
     use fsl_replay::planner::{read_result_entry, ProviderParty};
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let seed = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed_value) = transfer_run_over(&[("refinement_transfer", seed.clone())], true, true);
     let premises = &transfer(&seed_value, "PrevSafe")["transfer"]["premises"];
@@ -4615,7 +4580,9 @@ fn supplied_transfer_pairs_bind_result_index_and_kind_before_admission() {
             let pair = request.pointer_mut(slot).unwrap();
             pair["result"][member] = changed;
             assert!(
-                read_result_entry(&pair["result"], 0, ProviderParty::FirstParty).is_ok(),
+                read_result_entry(&pair["result"], 0, ProviderParty::FirstParty, &exec)
+                    .expect("the bounded entry read completes")
+                    .is_ok(),
                 "the individual entry is valid; {member} targets the request/result join"
             );
             let (exit, value) = transfer_run_over(&[("refinement_transfer", request)], true, true);
@@ -4690,6 +4657,8 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
         read_premise_item, read_result_entry, settle_transfer, Budget, ProviderParty,
         TransferClauseSelection,
     };
+    let fixture = FixtureContext::new();
+    let wire_exec = fixture.exec();
     let member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed) = transfer_run_over(&[("refinement_transfer", member)], true, true);
     let identities = &transfer(&seed, "PrevSafe")["transfer"]["premises"];
@@ -4701,8 +4670,9 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
         .each_ref()
         .map(|entry| read_premise_item(&entry["request"]).expect("a complete slot key"));
     let records = supplied.each_ref().map(|entry| {
-        read_result_entry(&entry["result"], 0, ProviderParty::FirstParty)
-            .expect("the uncapped reader admits the certified spelling")
+        read_result_entry(&entry["result"], 0, ProviderParty::FirstParty, &wire_exec)
+            .expect("the bounded entry read completes")
+            .expect("the result entry admits the certified spelling")
     });
     assert!(
         records
@@ -4797,11 +4767,14 @@ fn checked_transfer_refuses_provider_records_without_original_obligation_custody
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, &filament_exact::Cancel::new());
+    let mut exec = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let admitted_subjects = fsl_replay::planner::admit_transfer_subjects(
         checked.package(),
         refinement,
         [&concrete_binding, &abstract_binding],
         limits.subject,
+        &mut exec,
     )
     .unwrap();
     let refused = settle_transfer(
@@ -4896,10 +4869,6 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
         "on origin { fair weak whole Spec::Counter::inc;",
         1,
     );
-    let limits = std::collections::BTreeMap::from([(
-        fsl_foundation::Setting::I2WorkUnits,
-        fsl_bench::package::read_limits().work,
-    )]);
     let (exit, value) = transfer_run_declaring(
         &[(
             "refinement_transfer",
@@ -4907,10 +4876,7 @@ fn weak_each_refinement_fairness_does_not_transfer_a_weak_whole_claim() {
         )],
         true,
         &declarations,
-        &fsl_command::command::RequestOverrides {
-            limits: Some(&limits),
-            ..Default::default()
-        },
+        &Default::default(),
     );
     let result = transfer(&value, "EventuallyTwo");
     assert_eq!(result["slots"][0]["value"], "proved", "{value}");
@@ -5325,30 +5291,6 @@ fn evidence_for_an_unrepresented_record_is_refused() {
     );
     assert_eq!(exit, 20, "{value}");
     names(&value, "/export_evidence/obligation");
-}
-
-/// Policy evaluation spends the request's accounting budget before a
-/// trivial empty-plan goal can give a planning verdict.
-#[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
-fn policy_accounting_exhaustion_is_an_incomplete_run() {
-    let unit = plan_unit("Int[0, 0]", "", "true");
-    let (unlimited_exit, unlimited) = plan(&unit, json!({"policy": ["SomeTime"]}));
-    assert_eq!(unlimited_exit, 10, "{unlimited}");
-    assert_eq!(
-        unlimited["synthesis"]["status"], "infeasible",
-        "{unlimited}"
-    );
-    let (exit, limited) = plan(
-        &unit,
-        json!({"policy": ["SomeTime"], "accounting": {"work_units": 1}}),
-    );
-    assert_eq!(exit, 22, "{limited}");
-    assert_eq!(limited["synthesis"]["status"], "incomplete", "{limited}");
-    assert_eq!(
-        limited["synthesis"]["cause"]["setting"], "accounting.work_units",
-        "{limited}"
-    );
 }
 
 /// A finite one-object planning fixture for objective expressions over the
@@ -6225,11 +6167,11 @@ fn an_unknown_later_policy_refuses_before_no_instance() {
     assert!(value.get("synthesis").is_none(), "{value}");
 }
 
-/// Policy instances follow the snapshot list order, and max_work is charged
-/// once for the clause even when its second instance decides the result.
+/// Policy instances follow snapshot order, and a low max_work bound retains
+/// its explored prefix when the second instance would decide the result.
 #[test]
 #[trace("TC-2862", "FR-1012-AC-10", "FSpec-TC-1953", "FSpec-FR-803-AC-8")]
-fn policy_metering_uses_clause_work_and_ordered_instance_visits() {
+fn policy_work_limit_preserves_ordered_instance_visits() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     const MODEL: &str = r#"language "ix:native" edition "1-draft";
@@ -6318,59 +6260,6 @@ synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {
         assert_eq!(value["synthesis"]["status"], status, "{value}");
         assert_eq!(value["synthesis"]["explored"]["states"], states, "{value}");
         assert_eq!(value["synthesis"]["explored"]["work"], work, "{value}");
-    }
-
-    let mut limited = snapshot;
-    let population = limited["populations"]
-        .as_array_mut()
-        .unwrap()
-        .iter_mut()
-        .find(|row| row["population"] == format!("ix://{}/config_history", spine::PACKAGE_IDENTITY))
-        .expect("config_history population");
-    let mut decisive = second;
-    decisive["fields"]["versionNumber"] = json!({"integer":"4"});
-    population["objects"] = json!([first, decisive]);
-    std::fs::write(&path, serde_json::to_vec(&limited).unwrap()).unwrap();
-    let (exit, value) = plan_in(
-        directory.path(),
-        unit,
-        "spine-model.semantic-ir.json",
-        "spine-initial.json",
-        json!({"policy":["NeverFour"], "accounting":{"work_units":1}}),
-    );
-    assert_eq!(exit, 22, "{value}");
-    assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-    assert_eq!(
-        value["synthesis"]["cause"]["setting"], "accounting.work_units",
-        "{value}"
-    );
-}
-
-/// Operation contracts and state invariants consume the same accounting
-/// session as goal evaluation, including before the first eligible goal.
-#[test]
-#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-2")]
-fn model_operations_and_invariants_share_the_request_accounting_meter() {
-    for invariant in [
-        "",
-        "invariant Nonnegative using g on Config::ConfigVersion at current { self.versionNumber >= 0 }\n",
-    ] {
-        let unit = plan_unit("Int[1,1]", "", "true") + invariant;
-        let (exit, value) = plan(&unit, json!({}));
-        assert_eq!(exit, 0, "{value}");
-        assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-        assert_eq!(
-            value["synthesis"]["replay"]["outcome"], "reproduced",
-            "{value}"
-        );
-        let (exit, value) = plan(&unit, json!({"accounting":{"work_units":1}}));
-        assert_eq!(exit, 22, "{value}");
-        assert_eq!(value["synthesis"]["status"], "incomplete", "{value}");
-        assert_eq!(
-            value["synthesis"]["cause"]["setting"], "accounting.work_units",
-            "{value}"
-        );
-        assert!(value["synthesis"]["certificate"].is_null(), "{value}");
     }
 }
 
@@ -6645,14 +6534,30 @@ fn unsupported_native_result_domains_refuse_before_plan_search() {
 #[trace("FR-056-AC-2", "FR-260-AC-6")]
 #[test]
 fn a_result_outside_the_producer_vocabulary_refuses_before_planning() {
+    use fsl_semantics::model::intake::ReadFailure;
+
     let directory = tempfile::tempdir().unwrap();
     crate::support::plan_model::write(directory.path());
+    let fixture = FixtureContext::new();
     let admitted = serde_json::to_vec(&numeric_result_model("Rational")).unwrap();
-    fsl_model_intake::parse_document(&admitted, fsl_foundation::IntakeLimits::default())
-        .expect("the producer vocabulary admits the authored Rational declaration");
+    fsl_model_intake::parse_document(
+        &admitted,
+        fsl_foundation::IntakeLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the producer vocabulary admits the authored Rational declaration");
     let bytes = serde_json::to_vec(&numeric_result_model("Complex")).unwrap();
-    let refused = fsl_model_intake::parse_document(&bytes, fsl_foundation::IntakeLimits::default())
-        .expect_err("Complex is outside the producer's closed scalar vocabulary");
+    let failure = fsl_model_intake::parse_document(
+        &bytes,
+        fsl_foundation::IntakeLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect_err("Complex is outside the producer's closed scalar vocabulary");
+    let ReadFailure::Refused(refused) = failure else {
+        panic!("expected the scalar vocabulary refusal: {failure:?}");
+    };
     assert_eq!(refused.code, fsl_foundation::Code::InvalidModelBinding);
     assert!(
         matches!(
@@ -7058,68 +6963,16 @@ fn autoscaling_reads_step_arguments_at_their_own_type() {
     );
 }
 
-/// FSpec FR-805-AC-13: O3's checked package needs just over the default I2
-/// reader work, so its published request states `i2.work_units`. With a bound
-/// above the need the package is read and the plan runs; below it the read
-/// refuses `stage_limit_exceeded` at `package_read`; absent, the default applies.
-#[test]
-#[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
-fn the_i2_work_bound_governs_the_reader_of_o3() {
-    let o3 = "o3-production-schedule";
-    let (exit, value) = fixture(
-        o3,
-        &|unit| unit,
-        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 2_000_000}}),
-    );
-    assert_eq!(exit, 0, "{value}");
-    assert_eq!(value["synthesis"]["status"], "optimal", "{value}");
-    let (exit, value) = fixture(
-        o3,
-        &|unit| unit,
-        json!({"accounting": {"work_units": 100_000_000_u64}, "i2": {"work_units": 1}}),
-    );
-    assert_eq!(exit, 20, "{value}");
-    assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
-    assert_eq!(value["cause"], "work-budget-exceeded", "{value}");
-    assert_eq!(value["stage"], "package_read", "{value}");
-    assert_eq!(value["details"]["kind"], "work-budget-exceeded", "{value}");
-    assert_eq!(value["details"]["bound"], "1", "{value}");
-    assert_eq!(value["details"]["setting"], "i2.work_units", "{value}");
-    assert!(value["details"]["actual"].is_string(), "{value}");
-    assert!(value.get("synthesis").is_none(), "no plan outcome: {value}");
-    // Absent member: the published default (1,000,000, FSpec FR-461) bounds the
-    // read and O3's package fits it, so O3 plans exactly as the run that
-    // states the default.
-    let (absent_exit, absent) = fixture(o3, &|unit| unit, json!({"i2": null}));
-    let (stated_exit, stated) = fixture(o3, &|unit| unit, json!({"i2": {"work_units": 1_000_000}}));
-    assert_eq!(absent_exit, 0, "{absent}");
-    assert_eq!(absent["synthesis"]["status"], "optimal", "{absent}");
-    assert_eq!(stated_exit, 0, "{stated}");
-    assert_eq!(absent, stated);
-}
-
 /// FSpec FR-805-AC-13: a malformed `i2` member refuses at its pointer under
 /// the host `synthesis` member, exit 20.
 #[test]
 #[trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
 fn a_malformed_i2_member_refuses_under_the_host_synthesis_member() {
-    for (i2, pointer, cause) in [
-        (
-            json!({"nodes": 1}),
-            "/request/synthesis/i2/nodes",
-            "unknown-member",
-        ),
-        (
-            json!({"work_units": 0}),
-            "/request/synthesis/i2/work_units",
-            "invalid-value",
-        ),
-        (
-            json!({"work_units": "5"}),
-            "/request/synthesis/i2/work_units",
-            "wrong-value-kind",
-        ),
-    ] {
+    for (i2, pointer, cause) in [(
+        json!({"nodes": 1}),
+        "/request/synthesis/i2/nodes",
+        "unknown-member",
+    )] {
         let (exit, value) = fixture("o3-production-schedule", &|unit| unit, json!({"i2": i2}));
         assert_eq!(exit, 20, "{value}");
         names(&value, pointer);

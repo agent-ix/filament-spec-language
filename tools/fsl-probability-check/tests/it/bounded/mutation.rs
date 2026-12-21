@@ -8,7 +8,8 @@ use ix_trace_rs::trace;
 /// Trace: FR-1051-AC-11, FR-1051-AC-13.
 #[trace("FR-1051-AC-11", "FR-1051-AC-13")]
 #[test]
-pub(crate) fn finite_horizon_measure_certificate_rejects_each_single_mutation() {
+pub(crate) fn finite_horizon_measure_certificate_rejects_each_single_mutation(
+) -> Result<(), filament_exact::Stop> {
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 1, false: 3 }")
@@ -17,7 +18,7 @@ pub(crate) fn finite_horizon_measure_certificate_rejects_each_single_mutation() 
             "workload Steady on M { weight Msg::send_a = 1; weight Msg::send_b = 0; }",
         );
     source.push_str("\nprobabilistic Likely using inf on M over (m: M::Msg) under Steady on origin { mean of (fraction holds(m.delivered) over [0,2]) >= rational(2,5) }\n");
-    let (request, settlement) = request(&source, SNAPSHOT, ExactProbLimits::default());
+    let (request, settlement) = try_request(&source, SNAPSHOT, ExactProbLimits::default())?;
     let request = request.unwrap_or_else(|| panic!("exact measure fixture: {settlement:?}"));
     let document = document(&request);
     assert_eq!(
@@ -46,4 +47,5 @@ pub(crate) fn finite_horizon_measure_certificate_rejects_each_single_mutation() 
     )
     .expect("all unlisted mutations reject");
     assert!(result > 0, "the fixture has generated single mutations");
+    Ok(())
 }

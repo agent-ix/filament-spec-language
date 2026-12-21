@@ -17,7 +17,7 @@ use std::num::NonZeroUsize;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TemporalProfile;
-use filament_exact::Value;
+use filament_exact::{Cancel, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -32,14 +32,16 @@ use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::SubjectSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_package::{CheckedPackage, ClockConfiguration, TemporalClockSelection};
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::meaning;
+use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::{json, Value as Json};
 
-use crate::counter::UNLIMITED;
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
+use crate::route::TestRoot;
 
 pub(crate) const PACKAGE: &str = "test/fill";
 
@@ -497,6 +499,73 @@ pub(crate) fn package_source_over(
     CheckedPackage::link(graph)
 }
 
+/// Compile a published vector's exact source without routing it through the
+/// shared-world declaration fixture. The vector keys pin checked expression
+/// identities from this local source pipeline.
+pub(crate) fn package_source_over_local(
+    document: Vec<u8>,
+    package_name: &str,
+    text: &str,
+    mode: CheckMode,
+) -> CheckedPackage {
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model package admits");
+    let context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &context,
+        SourceIdentity::new("agent-ix", "counter"),
+        "counter.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("S1 parses the unit");
+    assert!(
+        parsed.is_admissible(),
+        "S1: {text}: {:?}",
+        parsed.diagnostics()
+    );
+    let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let models = admit_unit(
+        &built.selections().models,
+        &packages,
+        ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selection admits")
+    .with_parsed_operation_clauses(|clause| {
+        fsl_forms::parse_clause_form(
+            &context,
+            clause,
+            fsl_cst::SyntaxLimits::default(),
+            fixture.bounds().cancel(),
+        )
+    })
+    .expect("the operation clauses parse");
+    let graph = PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        package_name.to_owned(),
+        built,
+        models,
+        Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        mode,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
+    CheckedPackage::link(graph)
+}
+
 /// The S3 refusals of the unit with `body`, each with the source text it is
 /// located at, when it has a source region.
 pub(crate) fn check_refusals(
@@ -541,7 +610,9 @@ fn declarations_from_source(
     package_name: &str,
     text: &str,
 ) -> PackageDeclarations {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
+            .unwrap();
     declarations_from_packages(packages, package_name, text)
 }
 
@@ -572,7 +643,12 @@ pub(crate) fn package_with_documents(
     body: &str,
     documents: &[Vec<u8>],
 ) -> CheckedPackage {
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let graph = declarations_from_packages(packages, "package", &unit_text_with(profiles, body))
         .check(
             CheckMode::Linked,
@@ -733,7 +809,6 @@ pub(crate) fn model_subject<'a>(
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: UNLIMITED,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         },
@@ -776,8 +851,14 @@ pub(crate) fn source_memory(package: &CheckedPackage, protocol: &str) -> Resolve
 /// The concrete system of `subject` under `Sc`: its steps and post-state keys
 /// are the concrete ones a counterexample carries (FR-205-AC-13).
 pub(crate) fn concrete_sc_system<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSystem<'a, Sc> {
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
-    ProtocolSystem::new(model, subject, Sc).expect("the protocol system builds")
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut exec,
+    )
+    .expect("the subject admits");
+    ProtocolSystem::new(model, subject, Sc, &mut exec).expect("the protocol system builds")
 }
 
 /// The system of `subject` under `Sc`, using the checker's cycle keys, so an
@@ -791,8 +872,9 @@ pub(crate) fn v(state: &ModelSimState, object: &str) -> i64 {
     match state.state().populations[&key("cells")][object]
         .fields
         .get(&key("Cell/v"))
+        .map(|value| &**value)
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{object}.v is not an integer: {other:?}"),
     }
 }
@@ -808,19 +890,28 @@ pub(crate) fn compiled_with(
     body: &str,
 ) -> Result<fsl_replay::EmittedUnit, fsl_replay::ReplayRefusal> {
     let document = document();
-    fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("agent-ix", "counter"),
-            package_name: "package".to_owned(),
-            path: "counter.native",
-            bytes: unit_text_with(profiles, body).as_bytes(),
-        },
-        &fsl_model_intake::package_input([document.as_slice()])
-            .expect("fixture model packages admit"),
-        &fsl_replay::DependencyInput::default(),
-        fsl_replay::StageLimits::default(),
-        fsl_replay::ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
+    fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "counter"),
+                package_name: "package".to_owned(),
+                path: "counter.native",
+                bytes: unit_text_with(profiles, body).as_bytes(),
+            },
+            &packages,
+            &fsl_replay::DependencyInput::default(),
+            fsl_replay::StageLimits::default(),
+            fsl_replay::ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
 }
 
 /// One materialized reachable state for tests that inspect protocol payloads.
@@ -836,8 +927,12 @@ pub(crate) fn class_of<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
 ) -> TerminalClass {
-    let (expansion, cut) = system.successors_bounded(state).expect("the state expands");
-    SubjectSystem::terminal_class(system, state, &expansion, cut).expect("a class")
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let (expansion, cut) = system
+        .successors_bounded(state, &mut exec)
+        .expect("the state expands");
+    SubjectSystem::terminal_class(system, state, &expansion, cut, &mut exec).expect("a class")
 }
 
 /// A memory model whose protocol systems `fsl-eval` explores with
@@ -855,8 +950,9 @@ macro_rules! explored {
                 system: &ProtocolSystem<'_, Self>,
                 worker_limit: NonZeroUsize,
             ) -> Reachable<Self> {
+                let root = TestRoot::new();
                 system
-                    .reachable(worker_limit, fsl_eval::simulation::ExplorationLimits::default().max_states)
+                    .reachable(worker_limit, fsl_eval::simulation::ExplorationLimits::default().max_states, &|| root.exec())
                     .expect("the reachable states")
             }
         }
@@ -882,13 +978,14 @@ pub(crate) fn reachable_with_workers<M: Explored>(
     worker_limit: NonZeroUsize,
 ) -> (Vec<Reached<M>>, usize) {
     let reached = M::reach(system, worker_limit);
+    let root = TestRoot::new();
     let states = reached
         .states
         .iter()
         .enumerate()
         .map(|(index, node)| Reached {
             state: reached
-                .state_at(system, index)
+                .state_at(system, index, &root.exec())
                 .expect("the retained protocol path replays"),
             key: node.key.clone(),
             steps: node.steps.clone(),

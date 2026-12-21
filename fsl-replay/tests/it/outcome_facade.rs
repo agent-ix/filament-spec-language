@@ -56,6 +56,7 @@ fn a_driver_builds_a_prove_document_through_the_facade() {
 fn plugin_proof_keeps_the_trusted_certification() {
     let backend = BackendId::new("acme-prover");
     let basis = read_plugin_basis(&serde_json::json!({"type": "exhaustive"}))
+        .expect("plugin basis decoding completes")
         .expect("exhaustive is an admitted plugin basis");
     let mut record = TerminalRecord::from_plugin_proof(RequestIndex::new(0), backend, basis)
         .expect("plugin proof settles as trusted");
@@ -68,6 +69,60 @@ fn plugin_proof_keeps_the_trusted_certification() {
 
     assert_eq!(written["items"][0]["result"], "proved");
     assert_eq!(written["items"][0]["certification"], "trusted");
+}
+
+#[trace("TC-3300", "FR-286-AC-42")]
+#[test]
+fn strict_package_read_stop_uses_the_closed_common_record_schema() {
+    use serde_json::{json, Value};
+
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1)
+        .expect("published outcome schema JSON");
+    let validator = jsonschema::JSONSchema::options()
+        .with_draft(jsonschema::Draft::Draft202012)
+        .compile(&schema)
+        .expect("published outcome schema compiles");
+
+    let wire = json!({
+        "format": "filament-outcome/1", "operation": "export",
+        "last_stage": null, "category": "incomplete", "items": [],
+        "diagnostics": [{
+            "cause": "storage-limit", "code": "stage_limit_exceeded",
+            "details": {"stop": {
+                "cause": "storage-limit", "setting": "i2.read_storage_bytes",
+                "bound": "31", "needed": {"kind": "exact", "amount": "32", "unit": "bytes"},
+                "location": "/semantic_graph/nodes/0", "call_stack": null, "position": null
+            }},
+            "locus": null, "message": "strict package read storage exhausted"
+        }],
+        "artifacts": [], "result": null
+    });
+    assert!(validator.is_valid(&wire), "{wire}");
+    let mut lower_bound = wire.clone();
+    lower_bound["diagnostics"][0]["details"]["stop"]["needed"]["kind"] = json!("at-least");
+    assert!(validator.is_valid(&lower_bound));
+    let mut unrepresentable = wire.clone();
+    unrepresentable["diagnostics"][0]["details"]["stop"]["needed"] =
+        json!({"kind": "unrepresentable", "amount": null, "unit": "bytes"});
+    assert!(validator.is_valid(&unrepresentable));
+
+    for (pointer, value) in [
+        ("/diagnostics/0/details/bound", json!("31")),
+        ("/diagnostics/0/details/stop/foreign", json!(true)),
+        ("/diagnostics/0/details/stop/needed/amount", Value::Null),
+        ("/diagnostics/0/details/stop/needed/unit", json!("work")),
+        ("/diagnostics/0/details/stop/location", json!("invalid-pointer")),
+    ] {
+        let mut malformed = wire.clone();
+        let (parent, member) = pointer.rsplit_once('/').expect("member pointer");
+        malformed
+            .pointer_mut(parent)
+            .expect("parent exists")
+            .as_object_mut()
+            .expect("parent is an object")
+            .insert(member.to_owned(), value);
+        assert!(!validator.is_valid(&malformed), "{pointer}: {malformed}");
+    }
 }
 
 // ---- QSL-2063: determinism of the outcome document and order-free folds -----
@@ -88,10 +143,11 @@ mod determinism {
     use fsl_bench::prop;
     use fsl_foundation::SourceIdentity;
     use fsl_replay::spine::{
-        self, default_accounting, Call, CallOutcome, CallValue, DependencyInput,
-        ProgramBatchItemResult, ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
+        self, Call, CallOutcome, CallValue, DependencyInput, ProgramBatchItemResult,
+        ProgramBatchSelection, ProgramCompilationRequest, SpineLimits,
     };
     use fsl_replay::OutcomeDocument;
+    use fsl_replay_base::limits::default_value_limits;
     use ix_trace_rs::trace;
     use proptest::prelude::*;
 
@@ -186,7 +242,7 @@ mod determinism {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
-            default_accounting(spine::DEFAULT_WORK_UNITS),
+            default_value_limits(),
             Default::default(),
         );
         let mut result = spine::run(fsl_replay::RunRequest::new(
@@ -215,10 +271,15 @@ mod determinism {
         let compilation = ProgramCompilationRequest {
             source: SourceIdentity::new("agent-ix", "test:determinism-batch"),
             path: "program.native".to_owned(),
+            value_limits: default_value_limits(),
             bytes: source.as_bytes().to_vec(),
             package_name: "fixture".to_owned(),
-            packages: fsl_model_intake::package_input(std::iter::empty())
-                .expect("value-only functions need no model packages"),
+            packages: fsl_model_intake::package_input(
+                std::iter::empty(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("value-only functions need no model packages"),
             dependencies: DependencyInput::default(),
             limits: SpineLimits::default(),
             clocks: Default::default(),
@@ -229,13 +290,13 @@ mod determinism {
                 call: Box::new(Call::new(
                     (*function).to_owned(),
                     Vec::new(),
-                    default_accounting(spine::DEFAULT_WORK_UNITS),
+                    default_value_limits(),
                     Default::default(),
                 )),
                 include_requirements: false,
             })
             .collect();
-        let batch = spine::run_program_batch(compilation, selections)
+        let batch = spine::run_program_batch_with_cancel(compilation, selections, &Cancel::new())
             .expect("all functions share the same checked program");
         batch
             .items
@@ -291,7 +352,7 @@ mod determinism {
         let call = Call::new(
             "f".to_owned(),
             Vec::new(),
-            default_accounting(spine::DEFAULT_WORK_UNITS),
+            default_value_limits(),
             Default::default(),
         );
         match spine::run(fsl_replay::RunRequest::new(

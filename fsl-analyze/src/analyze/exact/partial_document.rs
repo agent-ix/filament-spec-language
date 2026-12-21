@@ -9,7 +9,10 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::{Cancel, WorkScope};
+use filament_checked::model::probabilistic::ProbForm;
+use filament_checked::model::probabilistic::ProbScheduler;
+use filament_checked::model::probabilistic::ReachTarget;
+use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_package::ObligationIdentity;
 use fsl_replay::{
@@ -17,13 +20,10 @@ use fsl_replay::{
     ProbabilityCertificateDocument, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits, ProbabilityProofDocument, ProofProfile,
 };
-use filament_checked::model::probabilistic::ProbForm;
-use filament_checked::model::probabilistic::ProbScheduler;
-use filament_checked::model::probabilistic::ReachTarget;
 use ix_trace_rs::implements;
 
 use super::model_graph::{poll, Graph};
-use super::proof_document::{charged_members, proof_base, rational, subject, Cx};
+use super::proof_document::{charged_members, proof_base, subject, Cx};
 
 /// The first `cyclic_dtmc` flag a partial product's `lower` document tries:
 /// the cyclic chain for an `eventually`, the acyclic profile for an expected
@@ -56,17 +56,16 @@ test_support_public!(pub(super),
     "FR-203-AC-38",
     "FR-203-AC-39"
     )]
-fn partial_lower_proof_document(
+fn partial_lower_proof_document<'exec>(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
     item: &ObligationIdentity,
     certificate: &ExactProbabilityCertificate,
     limits: ProbabilityDocumentLimits,
-    cancel: &Cancel,
-    work: Option<&WorkScope>,
+    exec: &'exec ItemExec<'exec>,
 ) -> Result<ProbabilityProofDocument, ProbabilityDocumentError> {
-    // Both attempts share one meter and storage ledger.
-    let mut cx = Cx::new(limits, cancel, work);
+    // Both attempts share one execution context and storage ledger.
+    let mut cx = Cx::new(limits, exec);
     let exhausted = match proof_base(system, claim, item, certificate, &[], &mut cx) {
         Err(
             error @ ProbabilityDocumentError::Limit {
@@ -111,7 +110,7 @@ fn partial_lower_proof_document(
     };
     let mut named = BTreeSet::new();
     for row in &certificate.values {
-        poll(cancel)?;
+        poll(exec.cancel())?;
         cx.charge(
             row.state
                 .as_bytes()
@@ -196,7 +195,16 @@ fn named_progress(
     let mut reverse = BTreeMap::<&[u8], Vec<&[u8]>>::new();
     let mut distances = BTreeMap::<&[u8], u64>::new();
     let mut pending = VecDeque::new();
-    for row in rows.iter().filter(|row| row.value > rational(0)) {
+    let zero = super::proof_document::rational(0, cx)?;
+    for row in rows {
+        let positive = match super::arithmetic::compare(cx.exec, &row.value, &zero) {
+            Ok(ordering) => ordering == std::cmp::Ordering::Greater,
+            Err(Fail::Stopped(record)) => return Err(ProbabilityDocumentError::Stopped(record)),
+            Err(Fail::Kernel(_)) => return Err(ProbabilityDocumentError::Malformed),
+        };
+        if !positive {
+            continue;
+        }
         let label = row.state.as_bytes();
         let node = graph
             .states

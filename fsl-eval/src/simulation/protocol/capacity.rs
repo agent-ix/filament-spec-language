@@ -190,7 +190,8 @@ impl Capacities {
                         .iter()
                         .find(|row| {
                             row.node_id == channel.node_id
-                                && row.role == filament_contract_model::CheckedOccurrenceRole::Declaration
+                                && row.role
+                                    == filament_contract_model::CheckedOccurrenceRole::Declaration
                         })?
                         .regions
                         .first()?;

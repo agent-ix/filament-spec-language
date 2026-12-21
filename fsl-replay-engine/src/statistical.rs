@@ -52,28 +52,35 @@ mod tests {
     use super::*;
 
     fn ratio(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("ratio")
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec = fsl_replay_spine::route::route_exec(&bounds);
+        Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            exec.storage().budget(),
+        )
+        .expect("ratio")
     }
 
     #[test]
     fn confidence_parameters_lie_in_the_open_unit_interval() {
-        let hundredth = ratio(1, 100);
         assert!(StatisticalConfidence::new(
-            hundredth.clone(),
-            hundredth.clone(),
-            hundredth.clone()
+            ratio(1, 100),
+            ratio(1, 100),
+            ratio(1, 100)
         )
         .is_ok());
         assert_eq!(
-            StatisticalConfidence::new(ratio(0, 1), hundredth.clone(), hundredth.clone()),
+            StatisticalConfidence::new(ratio(0, 1), ratio(1, 100), ratio(1, 100)),
             Err(ConfidenceRefusal::Alpha)
         );
         assert_eq!(
-            StatisticalConfidence::new(hundredth.clone(), ratio(1, 1), hundredth.clone()),
+            StatisticalConfidence::new(ratio(1, 100), ratio(1, 1), ratio(1, 100)),
             Err(ConfidenceRefusal::Beta)
         );
         assert_eq!(
-            StatisticalConfidence::new(hundredth.clone(), hundredth, ratio(3, 2)),
+            StatisticalConfidence::new(ratio(1, 100), ratio(1, 100), ratio(3, 2)),
             Err(ConfidenceRefusal::Indifference)
         );
     }

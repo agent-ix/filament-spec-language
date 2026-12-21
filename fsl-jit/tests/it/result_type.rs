@@ -4,7 +4,7 @@
 
 use ix_trace_rs::trace;
 
-use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_names, UNLIMITED};
+use crate::common::{int, interpreted, jitted, package_of, prepare, unsupported_names, ROOMY};
 
 #[trace("FR-560-AC-2")]
 #[test]
@@ -17,10 +17,9 @@ fn body_range_inside_declared_result_range_prepares() {
     assert!(unsupported_names(&prepared).is_empty());
     let arguments = [int(4)];
     for name in ["constant", "through"] {
-        let expected = interpreted(&package, name, &arguments, UNLIMITED);
-        let actual = jitted(&prepared, name, &arguments, UNLIMITED);
+        let expected = interpreted(&package, name, &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, name, &arguments, ROOMY);
         assert_eq!(actual.result, expected.result);
-        assert_eq!(actual.charges, expected.charges);
     }
 }
 
@@ -35,10 +34,9 @@ fn integer_callee_result_feeds_caller_arithmetic_like_the_interpreter() {
     assert!(unsupported_names(&prepared).is_empty());
     for a in [0, 3, 9] {
         let arguments = [int(a)];
-        let expected = interpreted(&package, "twice", &arguments, UNLIMITED);
-        let actual = jitted(&prepared, "twice", &arguments, UNLIMITED);
+        let expected = interpreted(&package, "twice", &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, "twice", &arguments, ROOMY);
         assert_eq!(actual.result, expected.result, "twice({a})");
-        assert_eq!(actual.charges, expected.charges, "twice({a}) charges");
     }
 }
 
@@ -53,10 +51,9 @@ fn contained_body_range_callee_result_feeds_caller_arithmetic() {
     assert!(unsupported_names(&prepared).is_empty());
     for a in [0, 3, 9] {
         let arguments = [int(a)];
-        let expected = interpreted(&package, "t", &arguments, UNLIMITED);
-        let actual = jitted(&prepared, "t", &arguments, UNLIMITED);
+        let expected = interpreted(&package, "t", &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, "t", &arguments, ROOMY);
         assert_eq!(actual.result, expected.result, "t({a})");
-        assert_eq!(actual.charges, expected.charges, "t({a}) charges");
     }
 }
 
@@ -98,20 +95,16 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
         );
         for depth in [0, 3, 9] {
             let arguments = [int(depth)];
-            let expected = interpreted(&package, function, &arguments, UNLIMITED);
-            let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+            let expected = interpreted(&package, function, &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, function, &arguments, ROOMY);
             assert_eq!(actual.result, expected.result, "{function}({depth})");
-            assert_eq!(
-                actual.charges, expected.charges,
-                "{function}({depth}) charges"
-            );
         }
     }
 }
 
 #[trace("FR-1056-AC-1")]
 #[test]
-fn right_operand_suspension_preserves_completed_left_call_charges() {
+fn right_operand_suspension_preserves_the_completed_left_call_value() {
     let package = package_of(
         "function leaf using v(n: Int[0, 10]): Integer pure { n }\n\
          function right_recursive using v(n: Int[0, 10], flip: Int[0, 1]): Integer pure decreases(n) { if n = 0 then 0 else if flip = 0 then leaf(n) + right_recursive(n - 1, flip) + 1 else leaf(n) + right_recursive(n - 1, flip) + 2 }",
@@ -121,15 +114,11 @@ fn right_operand_suspension_preserves_completed_left_call_charges() {
     for depth in [0, 3, 9] {
         for flip in [0, 1] {
             let arguments = [int(depth), int(flip)];
-            let expected = interpreted(&package, "right_recursive", &arguments, UNLIMITED);
-            let actual = jitted(&prepared, "right_recursive", &arguments, UNLIMITED);
+            let expected = interpreted(&package, "right_recursive", &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, "right_recursive", &arguments, ROOMY);
             assert_eq!(
                 actual.result, expected.result,
                 "right_recursive({depth}, {flip})"
-            );
-            assert_eq!(
-                actual.charges, expected.charges,
-                "right_recursive({depth}, {flip}) charges"
             );
         }
     }
@@ -145,13 +134,9 @@ fn bounded_non_tail_recursive_result_matches_the_interpreter() {
     assert!(unsupported_names(&prepared).is_empty());
     for depth in [0, 3, 9] {
         let arguments = [int(depth)];
-        let expected = interpreted(&package, "bounded_non_tail", &arguments, UNLIMITED);
-        let actual = jitted(&prepared, "bounded_non_tail", &arguments, UNLIMITED);
+        let expected = interpreted(&package, "bounded_non_tail", &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, "bounded_non_tail", &arguments, ROOMY);
         assert_eq!(actual.result, expected.result, "bounded_non_tail({depth})");
-        assert_eq!(
-            actual.charges, expected.charges,
-            "bounded_non_tail({depth}) charges"
-        );
     }
 }
 
@@ -166,13 +151,9 @@ fn both_conditional_arms_can_suspend_recursive_calls() {
     for depth in [0, 3, 9] {
         for flip in [0, 1] {
             let arguments = [int(depth), int(flip)];
-            let expected = interpreted(&package, "two_arm", &arguments, UNLIMITED);
-            let actual = jitted(&prepared, "two_arm", &arguments, UNLIMITED);
+            let expected = interpreted(&package, "two_arm", &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, "two_arm", &arguments, ROOMY);
             assert_eq!(actual.result, expected.result, "two_arm({depth}, {flip})");
-            assert_eq!(
-                actual.charges, expected.charges,
-                "two_arm({depth}, {flip}) charges"
-            );
         }
     }
 }
@@ -188,15 +169,11 @@ fn suspending_conditional_result_feeds_an_enclosing_expression() {
     for depth in [0, 3, 9] {
         for flip in [0, 1] {
             let arguments = [int(depth), int(flip)];
-            let expected = interpreted(&package, "nested_conditional", &arguments, UNLIMITED);
-            let actual = jitted(&prepared, "nested_conditional", &arguments, UNLIMITED);
+            let expected = interpreted(&package, "nested_conditional", &arguments, ROOMY);
+            let actual = jitted(&prepared, &package, "nested_conditional", &arguments, ROOMY);
             assert_eq!(
                 actual.result, expected.result,
                 "nested_conditional({depth}, {flip})"
-            );
-            assert_eq!(
-                actual.charges, expected.charges,
-                "nested_conditional({depth}, {flip}) charges"
             );
         }
     }

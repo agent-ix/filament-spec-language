@@ -31,7 +31,7 @@ rows, and the reader's refusal of a malformed `operations` member), which runs n
 
 Catches a source type that silently resolves to a model type of the same
 name, a redefinition that skips conformance, a node id derived from member
-content, and an evaluation whose value or charge log depends on who owns the
+content, and an evaluation whose completed semantics depend on who owns the
 type.
 
 ## Test Procedure
@@ -167,9 +167,10 @@ Tag each test with the criteria it asserts and `TC-1408`, for example
   and populations AC-8 states and the operations AC-16 states, and none over D; one source-operation row
   (`Order::bump`) over S and none over D; the file round-trips equal; each
   refusal supplier gives the reason FR-569-AC-8 or FR-390-AC-72 states at the
-  `Package` locus, with no view and no charge.
+  `Package` locus, with no partial view or state mutation.
 - Step 7: admission and refusals as AC-9 states.
 - Step 8: V1 true, V2 true, V3 true, V4 true, V5 `7`, V6 `frame_violation`/
-  `unauthorized-change` naming `o2.total` (FR-154), each with equal
-  outcomes and equal ordered charge logs over S and D.
+  `unauthorized-change` naming `o2.total` (FR-154), with equal completed
+  semantic outcomes over S and D. Where a value or search limit stops either
+  route, both return the same typed limit outcome.
 - Step 9: S, S-R, S-P and S-M each emit: the source declaration keys `{package: I, node: "ix://I/<Type>"}` for `Order`, `Sub` and `Shape`, the source identity rows of `identities.json`, the source clock-place join and the source `operation_bodies` rows (FSpec FR-788 to FR-790), and the handoff directory, with no `SourceObjectEmission` refusal; a refusal arises only for a case FR-995 or FR-996 names. D emits as before.

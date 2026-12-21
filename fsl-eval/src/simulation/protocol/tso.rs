@@ -28,7 +28,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::AccessClass;
-use filament_exact::Value;
+use filament_exact::{Bounds, Stop, StorageBox, StorageBudget, Value};
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::protocol::AccessOrdering;
 use ix_trace_rs::implements;
@@ -170,15 +170,17 @@ impl Tso {
                 if u64::try_from(buffer.len()).map_or(true, |held| held >= self.max_store_buffer) {
                     return Written::Cut;
                 }
-                let value = post.cell(shared.cell).cloned();
+                let value = post.retained_cell(shared.cell).cloned();
                 let mut model = unbuffered(pre, post, buffer);
-                model.set_cell(shared.cell, pre.cell(shared.cell).cloned());
+                model.set_cell(shared.cell, pre.retained_cell(shared.cell).cloned());
                 let mut next = component.clone();
                 if let Some(owned) = next.buffers.get_mut(thread) {
                     owned.push(Buffered {
                         location: shared.location.clone(),
                         cell: shared.cell.clone(),
-                        enc: value.as_ref().map_or(Enc::Null, untyped_value_enc),
+                        enc: value
+                            .as_ref()
+                            .map_or(Enc::Null, |value| untyped_value_enc(value)),
                         value,
                         location_enc: location_enc(shared.location, Some(shared.cell)),
                         race: RaceMap::new(),
@@ -206,7 +208,7 @@ pub struct Buffered {
     /// The cell of the model state it names.
     pub cell: Cell,
     /// The stored value; `None` leaves the field absent.
-    pub value: Option<Value>,
+    pub value: Option<StorageBox<Value>>,
     enc: Enc,
     location_enc: Enc,
     /// The race Booleans the store was given (ADR-025 DR-3); empty when the
@@ -819,7 +821,7 @@ fn overlay(model: &ModelSimState, buffer: &[Buffered]) -> ModelSimState {
 /// `pre`: what the observation overlaid is not written.
 fn unbuffered(pre: &ModelSimState, mut post: ModelSimState, buffer: &[Buffered]) -> ModelSimState {
     for entry in buffer {
-        post.set_cell(&entry.cell, pre.cell(&entry.cell).cloned());
+        post.set_cell(&entry.cell, pre.retained_cell(&entry.cell).cloned());
     }
     post
 }
@@ -852,10 +854,15 @@ impl MemoryModel for Tso {
     }
 
     #[implements("FR-255-AC-42")]
-    fn retained_component_bytes(&self, component: &TsoComponent) -> usize {
+    fn retained_component_bytes(
+        &self,
+        component: &TsoComponent,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<usize, Stop> {
         let encoded = filament_canonical::to_vec(&component.enc(), Limits::new(u64::MAX))
             .map_or(0, |bytes| bytes.len());
-        component.buffers.iter().fold(
+        component.buffers.iter().try_fold(
             std::mem::size_of::<TsoComponent>()
                 .saturating_add(encoded)
                 .saturating_add(retained_race_component_bytes(&component.race))
@@ -866,20 +873,25 @@ impl MemoryModel for Tso {
                         .saturating_mul(std::mem::size_of::<(ThreadPath, Vec<Buffered>)>()),
                 ),
             |bytes, (thread, buffer)| {
-                bytes
+                let mut bytes = bytes
                     .saturating_add(retained_thread_path_bytes(thread))
                     .saturating_add(
                         buffer
                             .capacity()
                             .saturating_mul(std::mem::size_of::<Buffered>()),
-                    )
-                    .saturating_add(buffer.iter().fold(0usize, |bytes, entry| {
-                        bytes
-                            .saturating_add(std::mem::size_of::<Cell>())
-                            .saturating_add(entry.cell.key.capacity())
-                            .saturating_add(entry.cell.name.capacity())
-                            .saturating_add(entry.value.as_ref().map_or(0, Value::retained_bytes))
-                    }))
+                    );
+                for entry in buffer {
+                    bytes = bytes
+                        .saturating_add(std::mem::size_of::<Cell>())
+                        .saturating_add(entry.cell.key.capacity())
+                        .saturating_add(entry.cell.name.capacity())
+                        .saturating_add(super::ra::retained_value_bytes(
+                            entry.value.as_ref(),
+                            bounds,
+                            storage,
+                        )?);
+                }
+                Ok(bytes)
             },
         )
     }
@@ -1306,7 +1318,10 @@ mod retained_component_tests {
             location: location.clone(),
             cell: cell.clone(),
             enc: untyped_value_enc(&value),
-            value: Some(value),
+            value: Some({
+                let (bounds, storage) = crate::test_support::context();
+                filament_exact::StorageBox::admitted(value, &bounds, &storage).expect("a small box")
+            }),
             location_enc: location_enc(&location, Some(&cell)),
             race: race.clone(),
         };
@@ -1372,14 +1387,7 @@ mod retained_component_tests {
         let mut owner = Owner::new(10_000_000, 10_000_000);
         owner
             .0
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                7,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "prior-tso-work",
-                },
-            )
+            .charge(super::super::memory::borrowed::tests::ChargeKind::Work, 7)
             .unwrap();
         let mut actual = Vec::new();
         {
@@ -1405,7 +1413,9 @@ mod retained_component_tests {
             );
             assert!(matches!(
                 model.write_component_into(&component, identity, &mut writer),
-                Err(crate::simulation::model::ModelKeyError::Denied)
+                Err(crate::simulation::model::ModelKeyError::Unsupported(
+                    super::super::memory::borrowed::ADMISSION_REFUSED
+                ))
             ));
         }
         assert_eq!(denied.0.consumed().work, 0);
@@ -1442,8 +1452,12 @@ mod retained_component_tests {
             .expect("empty buffers have canonical encodings");
 
         assert_eq!(compact_encoding, reserved_encoding);
-        assert!(
-            model.retained_component_bytes(&reserved) > model.retained_component_bytes(&compact)
-        );
+        let (bounds, storage) = crate::test_support::context();
+        let bytes = |component: &TsoComponent| {
+            model
+                .retained_component_bytes(component, &bounds, &storage)
+                .expect("empty buffers are measured")
+        };
+        assert!(bytes(&reserved) > bytes(&compact));
     }
 }

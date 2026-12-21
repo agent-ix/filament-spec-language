@@ -7,9 +7,9 @@
 
 use super::vocabulary::{FslOnlyCause, PluginResultRefusal, ValueFault};
 use super::{
-    Certification, InconclusiveCause, ProofBasis, TerminalValue,
-    PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND,
-    REPLAY_PARITY_KIND, REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
+    Certification, InconclusiveCause, ProofBasis, TerminalValue, PREMISE_UNPROVED_KIND,
+    PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND, REPLAY_PARITY_KIND,
+    REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
 };
 use crate::outcome::OutcomeDiagnostic;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -275,26 +275,40 @@ fn invalid(pointer: String) -> PluginResultRefusal {
 
 /// Resolve the FR-290 counterexample kind with the wire reader's pointer convention.
 #[doc(hidden)]
+///
+/// # Errors
+/// The outer error is the kernel stop reading under `w` raised; the inner
+/// one is the plugin refusal.
 pub fn read_hybrid_kind(
     kind_value: &Value,
     kind_pointer: &str,
     package: Option<&UndefinedPackage<'_>>,
-) -> Result<HybridCounterexampleKind, PluginResultRefusal> {
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<Result<HybridCounterexampleKind, PluginResultRefusal>, filament_exact::Stop> {
     // The `undefined-evaluation` envelope's pointers are rooted at the kind
     // (`/kind/where/locus`), the rest at the counterexample.
     let undefined = kind_value.get("type").and_then(Value::as_str) == Some("undefined-evaluation");
     let kind_text = if undefined { "/kind" } else { kind_pointer };
-    let kind_at = kind_text
-        .parse()
-        .map_err(|_| invalid(kind_pointer.to_owned()))?;
-    HybridCounterexampleKind::from_wire(kind_value, &kind_at, package).map_err(refusal)
+    let Ok(kind_at) = kind_text.parse() else {
+        return Ok(Err(invalid(kind_pointer.to_owned())));
+    };
+    settle(HybridCounterexampleKind::from_wire(
+        kind_value, &kind_at, package, w,
+    ))
 }
 
-/// A plugin refusal for a [`HybridWireRefusal`]: the one hybrid decoder's
-/// member-level defects, as FR-290 spells them.
-fn refusal(error: HybridWireRefusal) -> PluginResultRefusal {
+/// A hybrid read's result with its refusal spelled as FR-290 spells it and
+/// its stop carried out.
+fn settle<T>(
+    read: Result<T, HybridWireRefusal>,
+) -> Result<Result<T, PluginResultRefusal>, filament_exact::Stop> {
     use crate::shared_wire::WireDefectKind as Kind;
-    match error {
+    let error = match read {
+        Ok(value) => return Ok(Ok(value)),
+        Err(error) => error,
+    };
+    // The one hybrid decoder's member-level defects, as FR-290 spells them.
+    Ok(Err(match error {
         HybridWireRefusal::Shape { pointer, kind } => {
             let pointer = pointer.as_str().to_owned();
             match kind {
@@ -305,17 +319,25 @@ fn refusal(error: HybridWireRefusal) -> PluginResultRefusal {
             }
         }
         HybridWireRefusal::Trace(refusal) => invalid(refusal.pointer.as_str().to_owned()),
-    }
+        HybridWireRefusal::Stopped(stop) => return Err(stop),
+    }))
 }
 
 /// A `HybridTrace` in FSpec FR-193's wire form over `model`, after the
 /// correspondence refusals of "Hybrid trace".
+///
+/// # Errors
+/// The outer error is the kernel stop reading under `w` raised; the inner
+/// one is the plugin refusal.
 #[doc(hidden)]
 pub fn read_trace(
     model: &CheckedHybridModel,
     value: &Value,
     pointer: &str,
-) -> Result<HybridTrace, PluginResultRefusal> {
-    let at = pointer.parse().map_err(|_| invalid(pointer.to_owned()))?;
-    HybridTrace::from_wire_at(value, &at, model).map_err(refusal)
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<Result<HybridTrace, PluginResultRefusal>, filament_exact::Stop> {
+    let Ok(at) = pointer.parse() else {
+        return Ok(Err(invalid(pointer.to_owned())));
+    };
+    settle(HybridTrace::from_wire_at(value, &at, model, w))
 }

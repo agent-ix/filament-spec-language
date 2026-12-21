@@ -22,8 +22,7 @@ use fsl_foundation::source::Source;
 use fsl_replay::shared_wire::LocatedReason;
 use fsl_replay::spine::{
     read_cover, read_lower_boundary, read_progress_assertion, read_sample_text,
-    write_clause_run_result, OverObject, ProgressLowerBoundary, TimestampedMissingValuation,
-    TimestampedOrderKey,
+    OverObject, ProgressLowerBoundary, TimestampedMissingValuation, TimestampedOrderKey,
 };
 use fsl_replay_spine::spine::{read_ledger, read_trace_binding, write_ledger};
 use ix_trace_rs::implements;
@@ -31,6 +30,7 @@ use serde_json::{json, Value};
 
 mod protocol;
 
+use super::analyze::deadline::{self, DeadlineCheckpoint, RouteDeadline};
 use super::limits::{CommandLimits, MonitorPreparationLimits};
 use super::settle::Settle;
 use super::{
@@ -182,12 +182,19 @@ fn invalid_target(reason: impl Into<String>) -> RunCause {
     }
 }
 
-fn exact_rational(value: fsl_package_base::number::ExactRational) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(value.numerator()),
-        filament_exact::Integer::from(value.denominator()),
+fn exact_rational(
+    value: fsl_package_base::number::ExactRational,
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<filament_exact::Rational> {
+    let numerator = filament_exact::Integer::from(value.numerator());
+    let denominator = filament_exact::Integer::from(value.denominator());
+    filament_exact::Rational::from_parts(
+        &numerator,
+        &denominator,
+        exec.bounds(),
+        exec.storage().budget(),
     )
-    .expect("the wire target admits a reduced rational with positive denominator")
+    .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))
 }
 
 /// The request-stage cause a session refusal stands for.
@@ -198,6 +205,9 @@ fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
         StageFailure::Cancelled(cause) => {
             RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
         }
+        StageFailure::Stopped(stop) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+        }
         StageFailure::Fault(_) => RunCause::MonitorFault,
         StageFailure::Limit(limit) | StageFailure::LimitWithPayload(limit, _) => {
             invalid("limits", format!("{limit:?}"))
@@ -206,10 +216,35 @@ fn cause_of(failure: StageFailure<MonitorRefusal>) -> RunCause {
     }
 }
 
-fn report_value(status: &ClauseStatus) -> Result<(Value, Value, Value)> {
-    let bytes =
-        write_clause_run_result(status.record().report()).map_err(RunCause::clause_output)?;
-    let document: Value = serde_json::from_slice(&bytes).map_err(RunCause::Output)?;
+fn report_value(
+    status: &ClauseStatus,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Result<(Value, Value, Value)> {
+    let wire = fsl_foundation::identity_text::WireLimits::new(
+        context.bounds(),
+        context.builder(),
+    );
+    let bytes = fsl_replay::spine::write_clause_run_result_for_with_admission(
+        status.record().report(),
+        None,
+        None,
+        output,
+        &wire,
+    )
+    .map_err(|error| match error {
+        fsl_replay::spine::NativeRunResultError::Stopped(stop)
+        | fsl_replay::spine::NativeRunResultError::Witness(
+            fsl_replay::CauseCodecError::Stopped(stop)
+            | fsl_replay::CauseCodecError::ProofBasisIdentityCopy(stop)
+            | fsl_replay::CauseCodecError::IdentityComparison(stop)
+            | fsl_replay::CauseCodecError::ValueWire(
+                fsl_foundation::value_wire::ValueWireError::Stopped(stop),
+            ),
+        ) => super::package_run::route_stop(context, stop),
+        other => RunCause::clause_output(other),
+    })?;
+    let document: Value = serde_json::from_slice(bytes.as_ref()).map_err(RunCause::Output)?;
     let take = |member: &str| document.get(member).cloned().unwrap_or(Value::Null);
     Ok((take("disposition"), take("basis"), take("ledger")))
 }
@@ -219,8 +254,10 @@ fn event(
     position: Option<u64>,
     clause: &str,
     status: &ClauseStatus,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    context: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<Value> {
-    let (disposition, basis, _) = report_value(status)?;
+    let (disposition, basis, _) = report_value(status, output, context)?;
     let mut event = json!({
         "format": EVENT_FORMAT,
         "record": record,
@@ -655,7 +692,7 @@ fn read_record(
 /// FR-644 "Provider-routed items": the request's `items` with the
 /// `subject`, `documents` and `deadline_ms` beside them, each read as FR-620
 /// reads it in a `native-analyze/1` request; `None` for a request without
-/// `items`, which carries none of the three; `require_certified` is read the
+/// `items`, which carries neither subject nor documents; `require_certified` is read the
 /// same way (FR-1052).
 #[implements("FR-1052-AC-14")]
 fn read_routed(
@@ -673,7 +710,6 @@ fn read_routed(
         let beside = [
             ("subject", request.subject.is_some()),
             ("documents", !request.documents.is_empty()),
-            ("deadline_ms", request.deadline_ms.is_some()),
             ("require_certified", request.require_certified.is_some()),
         ];
         return match beside.iter().find(|(_, present)| *present) {
@@ -686,7 +722,9 @@ fn read_routed(
     }
     let mut limits = super::analyze::analyze_limits(
         &wire::AnalyzeRequestLimitOverrides::default(),
-        request.deadline_ms,
+        Some(request.deadline_ms.map_or(caller.deadline_ms(), |given| {
+            given.min(caller.deadline_ms())
+        })),
     );
     caller.apply_to_analyze(&mut limits);
     super::analyze::refuse_engine_conflict(Some(&items), &limits)?;
@@ -697,6 +735,8 @@ fn read_routed(
     let certification =
         super::analyze::read_certification_override(request.require_certified.take())?;
     Ok(Some(super::analyze::RoutedItems {
+        bounds: intake.bounds().clone(),
+        storage: intake.storage().clone(),
         certification,
         documents,
         population_paths,
@@ -733,6 +773,7 @@ fn read_inputs(
     caller: &CommandLimits,
     package: &fsl_package::CheckedPackage,
     target_preparer: &mut Option<&mut TargetPreparer<'_>>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Inputs> {
     let trace = request
         .trace
@@ -750,16 +791,23 @@ fn read_inputs(
                 .map_err(|_| invalid_target("invalid MonitorTarget"))
         })
         .transpose()?;
-    if target.as_ref().is_some_and(|target| {
-        !matches!(
+    if let Some(target) = target.as_ref() {
+        if !matches!(
             target.unit.as_str(),
             "step" | "event" | "sample" | "position"
-        ) && package
-            .checker_record()
-            .time_unit_scale(&target.unit)
-            .is_err()
-    }) {
-        return Err(invalid_target("invalid MonitorTarget"));
+        ) {
+            match package.checker_record().time_unit_scale(
+                &target.unit,
+                exec.bounds(),
+                exec.storage().budget(),
+            ) {
+                Ok(_) => {}
+                Err(fsl_semantics::check::TimeUnitCause::Stopped(stop)) => {
+                    return Err(super::stop_cause(stop, |stop| exec.stop_record(stop)));
+                }
+                Err(_) => return Err(invalid_target("invalid MonitorTarget")),
+            }
+        }
     }
     let max_activations = caller.monitor_max_activations();
     let target = match (target, max_activations) {
@@ -779,15 +827,24 @@ fn read_inputs(
     };
     let has_target = target.is_some();
     let routed = read_routed(intake, &mut request, caller, has_target)?;
-    let target = target.map(|(target, max_activations)| fsl_replay::MonitorTarget {
-        counter: target.counter,
-        unit: target.unit,
-        width_bits: target.width_bits,
-        uncertainty: exact_rational(target.uncertainty),
-        max_event_rate: target.max_event_rate.map(exact_rational),
-        max_reading_gap: target.max_reading_gap,
-        max_activations,
-    });
+    let target = target
+        .map(
+            |(target, max_activations)| -> Result<fsl_replay::MonitorTarget> {
+                Ok(fsl_replay::MonitorTarget {
+                    counter: target.counter,
+                    unit: target.unit,
+                    width_bits: target.width_bits,
+                    uncertainty: exact_rational(target.uncertainty, exec)?,
+                    max_event_rate: target
+                        .max_event_rate
+                        .map(|value| exact_rational(value, exec))
+                        .transpose()?,
+                    max_reading_gap: target.max_reading_gap,
+                    max_activations,
+                })
+            },
+        )
+        .transpose()?;
     if let Some(target) = target.as_ref() {
         let Some(prepare) = target_preparer.as_mut() else {
             return Err(invalid_target(
@@ -816,7 +873,9 @@ fn read_inputs(
         .as_deref()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            read_ledger(&bytes).map_err(|error| invalid(&error.at, error.reason))
+            read_ledger(&bytes, exec.bounds(), exec.storage().budget())
+                .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))?
+                .map_err(|error| invalid(&error.at, error.reason))
         })
         .transpose()?;
     let state = request
@@ -866,6 +925,7 @@ struct DriveRequest<'a> {
     caller: &'a CommandLimits,
     /// FR-640: the batch run's caller overrides, for the clock selections.
     overrides: &'a RequestOverrides<'a>,
+    deadline: &'a RouteDeadline<'a>,
 }
 
 /// Drive one stream. `lines` yields the records; `sink` gets each event.
@@ -883,6 +943,7 @@ fn drive(
         dependent_bytes,
         caller,
         overrides,
+        deadline,
     } = request_input;
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
     let integer_division = request_integer_division(request.integer_division.take())?;
@@ -919,10 +980,12 @@ fn drive(
             extensions: 0,
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(cancel);
     let program = intake.source(&request.program.source, "program.source")?;
     require_native_header(program.source())?;
     let compile = wire::CompileRequest {
+        deadline_ms: None,
         models: Some(std::mem::take(&mut request.models)),
         program: wire::CompileProgram {
             sources: Vec::new(),
@@ -977,17 +1040,30 @@ fn drive(
                     records,
                     sink,
                     cancel,
+                    deadline,
                 );
             }
             // A missing integer-division selection refuses during compilation;
             // defer reading observations until that stage has succeeded.
+            // Keep the reader's route limits and storage while allowing
+            // `read_inputs` to borrow the intake mutably for its decoded data.
+            let exec_bounds = intake.bounds().clone();
+            let exec = fsl_foundation::exec::Exec::route_root(
+                &exec_bounds,
+                fsl_foundation::exec::StorageOwner::new(
+                    intake.storage().clone(),
+                    fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+                ),
+            );
             let inputs = read_inputs(
                 intake,
                 request,
                 caller,
                 checked.package(),
                 &mut target_preparer,
+                &exec,
             )?;
+            drop(exec);
             let records: Box<dyn Iterator<Item = Result<Vec<u8>>> + '_> = match source {
                 Records::Batch => {
                     Box::new(file_lines(intake, records_file.as_deref())?.into_iter())
@@ -1000,42 +1076,24 @@ fn drive(
                 .routed
                 .as_ref()
                 .map(|routed| {
-                    // FR-644: the items settle under their own handle, which the
-                    // stream's cancellation reaches, so their `deadline_ms` stops
-                    // the items alone and every event stays the stream's.
-                    chained(settle.cancel, |items_cancel| {
-                        let settle = Settle {
-                            negotiate: settle.negotiate,
-                            engines: settle.engines,
-                            cancel: items_cancel,
-                        };
-                        // FR-635: a provider's `package` is this compile's own
-                        // emission, under the request's clock selections. The
-                        // emission is remembered so the provider request reads
-                        // these bytes; an emission the selections refuse leaves
-                        // the provider items `package-not-emitted` (FSpec FR-331).
-                        // FR-621 "Node ids in an item": every item, an incomplete one
-                        // included, holds its ids against this package's graph, so
-                        // the graph is always needed. The emission is therefore made
-                        // under a handle the stream's cancellation does not reach: a
-                        // cancelled emission would remember nothing and the analyze
-                        // read would emit without the clock selections.
-                        let _ = fsl_package::emit(
-                            checked.package(),
-                            &fsl_package::EmitRequest::new(routed.limits.subject.emit)
-                                .selections(selections)
-                                .cancel(&Cancel::new())
-                                .dependency(),
-                        );
-                        super::analyze::settle_items(
-                            checked.package(),
-                            &packages,
-                            std::iter::once(&program).chain(libraries.iter().copied()),
-                            selections,
-                            routed,
-                            &settle,
-                        )
-                    })
+                    // Provider-routed items belong to the stream's open window.
+                    // The same cancellation handle reaches emission and settlement.
+                    let _ = fsl_package::emit(
+                        checked.package(),
+                        &fsl_package::EmitRequest::new(routed.limits.subject.emit)
+                            .selections(selections)
+                            .cancel(settle.cancel)
+                            .dependency(),
+                    );
+                    super::poll_cancel(settle.cancel)?;
+                    super::analyze::settle_items(
+                        checked.package(),
+                        &packages,
+                        std::iter::once(&program).chain(libraries.iter().copied()),
+                        selections,
+                        routed,
+                        settle,
+                    )
                 })
                 .transpose()?;
             let mut sources: Vec<Source> = vec![program_source];
@@ -1053,18 +1111,25 @@ fn drive(
                 temporal_selections: selections,
             };
             let package = checked.package();
-            let start = |under: &Cancel| match &inputs.state {
-                Some(state) => MonitorSession::resume(package, state, open(), &limits, under),
-                None => MonitorSession::open(package, open(), &limits, under),
-            };
-            // FR-853: a tripped handle still opens the session, so an `open`
-            // or `resume` refusal wins over the cancellation; the stream then
-            // reads no record and returns the cancelled summary.
-            let session = match start(cancel) {
-                Err(StageFailure::Cancelled(_)) => start(&Cancel::new()),
-                started => started,
-            }
-            .map_err(cause_of)?;
+            let mut context = fsl_replay_spine::route::route_ctx(
+                intake.bounds(),
+                filament_eval::StorageLimits::default(),
+            );
+            let start =
+                |under: &Cancel, context: &mut fsl_eval::context::EvalContext<'_>| match &inputs
+                    .state
+                {
+                    Some(state) => {
+                        MonitorSession::resume(package, state, open(), &limits, under, context)
+                    }
+                    None => MonitorSession::open(package, open(), &limits, under, context),
+                };
+            // Open or resume uses the route's original cancellation handle.
+            let session = start(cancel, &mut context).map_err(cause_of)?;
+            deadline.poll();
+            deadline.finish_window();
+            super::poll_cancel(cancel)?;
+            let exec = intake.exec();
             stream(
                 directory,
                 session,
@@ -1077,6 +1142,9 @@ fn drive(
                     .collect(),
                 sink,
                 cancel,
+                &mut context,
+                deadline,
+                &exec,
             )
             .map(|summary| match &items {
                 Some(settled) => summary.with_items(settled),
@@ -1098,7 +1166,21 @@ fn stream(
     names: Vec<String>,
     sink: &mut dyn FnMut(&MonitorEvent),
     cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+    root: &RouteDeadline<'_>,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<MonitorSummary> {
+    let mut output = super::package_run::output_owner();
+    // The session's cancellation handle is already tripped when a prefix is
+    // rendered. Give serialization a fresh bounded context so writing that
+    // prefix does not turn the recorded cancellation back into a route error.
+    let render_cancel = Cancel::new();
+    let render_bounds = fsl_replay_spine::route::route_bounds(
+        *context.bounds().limits(),
+        &render_cancel,
+    );
+    let render_context =
+        fsl_replay_spine::route::route_ctx(&render_bounds, filament_eval::StorageLimits::default());
     let mut observed = session.observations_seen();
     let mut read = 0_u64;
     let mut refused = 0_u64;
@@ -1118,84 +1200,151 @@ fn stream(
             break;
         };
         let line = line?;
-        read += 1;
-        let position = observed.checked_sub(1);
-        let record = match read_record(&line, &inputs.snapshots, inputs.kind) {
-            Ok(record) => record,
-            Err(LocatedReason { at: member, reason }) => {
-                refused += 1;
-                emit(refusal_event(index, position, &member, &reason));
-                continue;
+        let keep_reading = root.next_window().run(|window| -> Result<bool> {
+            if let Some(cause) = cancel.cause() {
+                stopped = Some(cause);
+                return Ok(false);
             }
-        };
-        let stepped = match record {
-            Record::End => break,
-            Record::Checkpoint(path) => {
-                let target = directory.join(&path);
-                std::fs::write(&target, session.checkpoint().map_err(cause_of)?.as_bytes())
-                    .map_err(|error| RunCause::Io {
-                        path: target,
-                        error,
-                    })?;
-                continue;
-            }
-            Record::Progress(progress) => session.assert_progress(progress, cancel),
-            Record::Through(through) => session.assert_through(through, cancel),
-            Record::Observation(item) => {
-                let position = match &item.position {
-                    Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
-                    Position::Sample(text) => MonitorPosition::Sample(text),
-                };
-                let step = session.step(
-                    MonitorObservation {
-                        position,
-                        stamp: item.stamp.clone(),
-                        order_key: item.order_key.clone(),
-                        missing: &item.missing,
-                    },
-                    cancel,
-                );
-                if step.is_ok() {
-                    observed = session.observations_seen();
-                }
-                step
-            }
-        };
-        match stepped {
-            Ok(step) => {
-                let position = observed.checked_sub(1);
-                for value in step_events(index, position, &step)? {
-                    emit(value);
-                }
-            }
-            Err(StageFailure::Refused(refusal)) => {
-                refused += 1;
-                // FR-350-AC-35: an admission refusal sits at the position it names.
-                let at = match &refusal {
-                    MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
-                    _ => position,
-                };
-                emit(session_refusal_event(index, at, &refusal)?);
-            }
-            // FR-853: a step the cancellation interrupts is atomic: the
-            // session is unchanged, and the record is not counted as read.
-            Err(StageFailure::Cancelled(cause)) => {
+            read += 1;
+            let position = observed.checked_sub(1);
+            let decoded = read_record(&line, &inputs.snapshots, inputs.kind);
+            window.poll();
+            if let Some(cause) = cancel.cause() {
                 read -= 1;
                 stopped = Some(cause);
-                break;
+                return Ok(false);
             }
-            Err(other) => return Err(cause_of(other)),
+            let record = match decoded {
+                Ok(record) => record,
+                Err(LocatedReason { at: member, reason }) => {
+                    window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    if let Some(cause) = cancel.cause() {
+                        read -= 1;
+                        stopped = Some(cause);
+                        return Ok(false);
+                    }
+                    refused += 1;
+                    emit(refusal_event(index, position, &member, &reason));
+                    return Ok(true);
+                }
+            };
+            let stepped = match record {
+                Record::End => {
+                    window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    if let Some(cause) = cancel.cause() {
+                        read -= 1;
+                        stopped = Some(cause);
+                    }
+                    return Ok(false);
+                }
+                Record::Checkpoint(path) => {
+                    let target = directory.join(&path);
+                    let checkpoint = session.checkpoint(context).map_err(cause_of)?;
+                    window.poll();
+                    match super::output_file::replace_checkpoint(
+                        &target,
+                        checkpoint.as_bytes(),
+                        cancel,
+                        &|| {
+                            window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                        },
+                    ) {
+                        Err(_) if cancel.cause().is_some() => {
+                            read -= 1;
+                            stopped = cancel.cause();
+                            return Ok(false);
+                        }
+                        outcome => outcome?,
+                    }
+                    return Ok(true);
+                }
+                Record::Progress(progress) => {
+                    session.assert_progress_with_checkpoint(progress, cancel, context, &|| {
+                        window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    })
+                }
+                Record::Through(through) => {
+                    session.assert_through_with_checkpoint(through, cancel, context, &|| {
+                        window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    })
+                }
+                Record::Observation(item) => {
+                    let position = match &item.position {
+                        Position::Snapshot(bytes) => MonitorPosition::Snapshot(bytes),
+                        Position::Sample(text) => MonitorPosition::Sample(text),
+                    };
+                    let step = session.step_with_checkpoint(
+                        MonitorObservation {
+                            position,
+                            stamp: item.stamp.clone(),
+                            order_key: item.order_key.clone(),
+                            missing: &item.missing,
+                        },
+                        cancel,
+                        context,
+                        &|| {
+                            window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                        },
+                    );
+                    if step.is_ok() {
+                        observed = session.observations_seen();
+                    }
+                    step
+                }
+            };
+            match stepped {
+                Ok(step) => {
+                    let position = observed.checked_sub(1);
+                    for value in step_events(index, position, &step, &mut output, context)? {
+                        emit(value);
+                    }
+                }
+                Err(StageFailure::Refused(refusal)) => {
+                    window.commit_at(DeadlineCheckpoint::MonitorRecord(index));
+                    if let Some(cause) = cancel.cause() {
+                        read -= 1;
+                        stopped = Some(cause);
+                        return Ok(false);
+                    }
+                    refused += 1;
+                    // FR-350-AC-35: an admission refusal sits at the position it names.
+                    let at = match &refusal {
+                        MonitorRefusal::Admission { position, .. } => u64::try_from(*position).ok(),
+                        _ => position,
+                    };
+                    emit(session_refusal_event(index, at, &refusal)?);
+                }
+                // FR-853: a step the cancellation interrupts is atomic: the
+                // session is unchanged, and the record is not counted as read.
+                Err(StageFailure::Cancelled(cause)) => {
+                    read -= 1;
+                    stopped = Some(cause);
+                    return Ok(false);
+                }
+                Err(other) => return Err(cause_of(other)),
+            }
+            Ok(true)
+        })?;
+        if !keep_reading {
+            break;
         }
     }
     // This is the terminal cancellation decision. finish consumes the
     // session, so a second read of the live handle there could discard all
     // admitted records and settlements instead of reporting the prefix.
-    let stopped = stopped.or_else(|| cancel.cause());
-    let outcome = match stopped {
-        Some(cause) => session.cancelled(cause),
-        None => session.finish(&Cancel::new()),
-    }
-    .map_err(cause_of)?;
+    let (outcome, terminal_stop) = root
+        .next_window()
+        .run(|window| {
+            if let Some(cause) = stopped {
+                session.cancelled(cause).map(|result| (result, Some(cause)))
+            } else {
+                session.finish_or_cancelled_with_checkpoint(cancel, &|| {
+                    window.commit_at(DeadlineCheckpoint::RunPublication);
+                })
+            }
+        })
+        .map_err(cause_of)?;
+    let stopped = terminal_stop;
     let mut clauses = Vec::new();
     let mut codes = Vec::new();
     for (name, (record, settlement)) in names
@@ -1203,7 +1352,7 @@ fn stream(
         .zip(outcome.records.iter().zip(&outcome.settlements))
     {
         let status = ClauseStatus::Pending(record.clone());
-        let (disposition, basis, _) = report_value(&status)?;
+        let (disposition, basis, _) = report_value(&status, &mut output, &render_context)?;
         codes.push(record.category.exit_code());
         clauses.push(json!({
             "clause": name,
@@ -1218,7 +1367,9 @@ fn stream(
         }));
     }
     let ledger = match &outcome.ledger {
-        Some(ledger) => write_ledger(ledger).map_err(|error| invalid(&error.at, error.reason))?,
+        Some(ledger) => write_ledger(ledger, &render_bounds, exec.storage().budget())
+            .map_err(|stop| super::stop_cause(stop, |stop| exec.stop_record(stop)))?
+            .map_err(|error| invalid(&error.at, error.reason))?,
         None => Value::Null,
     };
     let lifecycle = outcome.document().unwrap_or_else(|_| {
@@ -1250,12 +1401,22 @@ fn stream(
     })
 }
 
-fn step_events(record: usize, position: Option<u64>, step: &MonitorStep) -> Result<Vec<Value>> {
-    step.statuses
+fn step_events(
+    record: usize,
+    position: Option<u64>,
+    step: &MonitorStep,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+    context: &fsl_eval::context::EvalContext<'_>,
+) -> Result<Vec<Value>> {
+    let mut events = Vec::new();
+    for (name, status) in step
+        .statuses
         .iter()
         .filter(|(name, _)| step.changed.contains(name))
-        .map(|(name, status)| event(record, position, name, status))
-        .collect()
+    {
+        events.push(event(record, position, name, status, output, context)?);
+    }
+    Ok(events)
 }
 
 fn file_lines(intake: &mut super::Intake<'_>, path: Option<&str>) -> Result<Vec<Result<Vec<u8>>>> {
@@ -1347,10 +1508,8 @@ impl<'a> MonitorPreparation<'a> {
 ///
 /// `caller` carries the monitor limits. FSL applies the stage settings, the
 /// window and the retention bounds. It also carries the plan preparation
-/// bounds, `monitor.preparation_work_units` and `monitor.preparation_storage`
-/// ([`CommandLimits::preparation`]), but FSL enforces neither: the driver
-/// enforces them in its own monitor plan preparation, and reports a reached
-/// one with [`MonitorPreparationLimits::refusal`].
+/// work and storage allowances ([`CommandLimits::preparation`]) to the
+/// driver; the driver enforces them in its own monitor plan preparation.
 ///
 /// # Errors
 ///
@@ -1387,6 +1546,7 @@ pub fn monitor(
 /// The callback receives the checked package, request target and caller
 /// limits before any trace records are read; the driver owns deriving and
 /// preparing its timed plan under those limits.
+#[implements("FR-255-AC-24")]
 pub fn monitor_with_target_preparer(
     path: &Path,
     records: impl Iterator<Item = std::io::Result<Vec<u8>>>,
@@ -1430,6 +1590,22 @@ fn monitor_inner<InputRecords>(
 where
     InputRecords: Iterator<Item = std::io::Result<Vec<u8>>>,
 {
+    deadline::with_route_deadline(
+        execution.cancel,
+        std::time::Duration::from_millis(
+            execution.limits.deadline_ms(execution.caller.deadline_ms()),
+        ),
+        |opening| monitor_open(execution, opening),
+    )
+}
+
+fn monitor_open<InputRecords>(
+    execution: MonitorExecution<'_, '_, InputRecords>,
+    opening: &RouteDeadline<'_>,
+) -> std::result::Result<MonitorSummary, Box<RunError>>
+where
+    InputRecords: Iterator<Item = std::io::Result<Vec<u8>>>,
+{
     let MonitorExecution {
         path,
         records,
@@ -1445,6 +1621,8 @@ where
         providers,
         options,
     } = routing;
+    super::poll_input_cancel(cancel, path)
+        .map_err(|cause| RunError::unlocated(fsl_replay::Operation::Monitor, cause))?;
     caller
         .require(super::limits::LimitedOperation::Monitor)
         .map_err(|mismatch| {
@@ -1465,43 +1643,55 @@ where
         negotiate,
         engines: &engines,
         cancel,
+        deadline: Some(opening),
     };
     let operation = fsl_replay::Operation::Monitor;
-    super::with_request_limits(operation, path, limits.request_bytes, |directory, bytes| {
-        super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
-        drive(
-            DriveRequest {
-                directory,
-                bytes,
-                dependent_bytes: limits.dependent_bytes,
-                caller,
-                overrides: &RequestOverrides::default(),
-            },
-            Records::Stream(Box::new(records.map(|line| {
-                line.map_err(|error| RunCause::Io {
-                    path: path.to_path_buf(),
-                    error,
-                })
-            }))),
-            sink,
-            &settle,
-            cancel,
-            target_preparer,
-        )
-    })
+    super::with_request_limits(
+        operation,
+        path,
+        limits.request_bytes,
+        cancel,
+        |directory, bytes| {
+            super::request_shape::admit(super::request_shape::Family::Monitor, bytes)?;
+            opening.shorten(deadline::request_milliseconds(bytes)?);
+            drive(
+                DriveRequest {
+                    directory,
+                    bytes,
+                    dependent_bytes: limits.dependent_bytes,
+                    caller,
+                    overrides: &RequestOverrides::default(),
+                    deadline: opening,
+                },
+                Records::Stream(Box::new(records.map(|line| {
+                    line.map_err(|error| RunCause::Io {
+                        path: path.to_path_buf(),
+                        error,
+                    })
+                }))),
+                sink,
+                &settle,
+                cancel,
+                target_preparer,
+            )
+        },
+    )
 }
 
 /// FR-644 batch form: a `native-monitor/1` request whose `records` file is the
 /// whole stream, run to its end as one `filament.monitor-run/1` document. Its
 /// `items` settle through the run's registry and negotiator (`settle`).
-#[implements("FR-350-AC-86")]
+#[implements("FR-350-AC-86", "FR-644-AC-37")]
 pub(super) fn run_bytes(
     directory: &Path,
     bytes: &[u8],
     dependent_bytes: usize,
     overrides: &RequestOverrides<'_>,
     settle: &Settle<'_>,
+    deadline: &RouteDeadline<'_>,
 ) -> Result<RunResult> {
+    deadline.poll();
+    super::poll_cancel(settle.cancel)?;
     let caller = super::overrides::command_limits(
         super::overrides::RunRoute::Monitor,
         CommandLimits::monitor(MonitorPreparationLimits {
@@ -1518,6 +1708,7 @@ pub(super) fn run_bytes(
             dependent_bytes,
             caller: &caller,
             overrides,
+            deadline,
         },
         Records::Batch,
         &mut |event| events.push(event.as_value().clone()),
@@ -1549,46 +1740,110 @@ pub(super) fn is_monitor_request(bytes: &[u8]) -> bool {
     })
 }
 
-/// Run `work` under a fresh handle that `outer`'s cancellation reaches, with
-/// its cause, while `work` runs; cancelling the fresh handle leaves `outer`
-/// live. A monitor's items settle under it (FR-644 "Provider-routed items"),
-/// so their deadline stops the items and never the stream.
-fn chained<T>(outer: &Cancel, work: impl FnOnce(&Cancel) -> T) -> T {
-    /// How often the forwarding thread reads `outer`.
-    const POLL: std::time::Duration = std::time::Duration::from_millis(5);
-    let inner = Cancel::new();
-    if let Some(cause) = outer.cause() {
-        inner.cancel(cause);
-    }
-    std::thread::scope(|scope| {
-        let (done, finished) = std::sync::mpsc::channel::<()>();
-        let (watched, forwarded) = (outer.clone(), inner.clone());
-        scope.spawn(move || {
-            loop {
-                if let Some(cause) = watched.cause() {
-                    forwarded.cancel(cause);
-                    break;
-                }
-                // The thread ends on `work`'s end, or when the channel closes.
-                if !matches!(
-                    finished.recv_timeout(POLL),
-                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-                ) {
-                    break;
-                }
-            }
-        });
-        let value = work(&inner);
-        // A closed channel also ends the thread.
-        let _ = done.send(());
-        value
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::severity_exit;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-644-AC-37")]
+    fn batch_records_each_inherit_the_full_finite_window() {
+        use super::*;
+        use std::sync::{
+            atomic::{AtomicU64, Ordering},
+            Arc,
+        };
+        use std::time::Duration;
+
+        struct NoNegotiation;
+        impl Negotiate for NoNegotiation {
+            fn negotiate(
+                &self,
+                _: &fsl_analyze::analyze::ClaimItem,
+                _: &fsl_route::CandidateOutcome,
+            ) -> (
+                fsl_route::routing::RouteDisposition,
+                Option<fsl_analyze::analyze::DispositionDiagnostic>,
+            ) {
+                panic!("monitor has no routed items")
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("unit.native"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.value.complete/v1\";\n\
+             profile i = \"filament.temporal.infinite-trace/v1\";\n\
+             record Reading { level: Int[0, 9]; }\n\
+             temporal Reaches using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 2) }\n",
+        ).unwrap();
+        std::fs::write(
+            directory.path().join("records.jsonl"),
+            concat!(
+                "{\"unknown\":true}\n",
+                "{\"unknown\":true}\n",
+                "{\"observation\":{\"sample\":{\"level\":{\"integer\":\"2\"}}}}\n",
+                "{\"end\":true}\n",
+            ),
+        )
+        .unwrap();
+        let bytes = serde_json::to_vec(&json!({"format":"native-monitor/1","request": {
+            "models":[], "program":{"source":{"file":"unit.native","authority":"test","identity":"test:unit","document":"Unit","formal_revision":1}},
+            "clauses":[{"name":"Reaches"}], "trace":{"kind":"finite"},
+            "records":"records.jsonl", "deadline_ms":100
+        }})).unwrap();
+        let caller = CommandLimits::monitor(MonitorPreparationLimits {
+            work: 16_777_216,
+            storage: 268_435_456,
+        });
+        let cancel = Cancel::new();
+        let engines =
+            super::super::analyze::engines_with(Vec::new(), &ProviderOptions::default()).unwrap();
+        let settle = Settle {
+            negotiate: &NoNegotiation,
+            engines: &engines,
+            cancel: &cancel,
+            deadline: None,
+        };
+        let elapsed = Arc::new(AtomicU64::new(0));
+        let now = elapsed.clone();
+        let mut events = Vec::new();
+        let summary = deadline::with_fake_now(
+            Arc::new(move |_| Duration::from_millis(now.load(Ordering::Relaxed))),
+            || {
+                deadline::with_route_deadline(&cancel, Duration::from_millis(100), |opening| {
+                    drive(
+                        DriveRequest {
+                            directory: directory.path(),
+                            bytes: &bytes,
+                            dependent_bytes: RunLimits::default().dependent_bytes,
+                            caller: &caller,
+                            overrides: &RequestOverrides::default(),
+                            deadline: opening,
+                        },
+                        Records::Batch,
+                        &mut |event| {
+                            events.push(event.as_value().clone());
+                            elapsed.fetch_add(60, Ordering::Relaxed);
+                        },
+                        &settle,
+                        &cancel,
+                        None,
+                    )
+                })
+            },
+        )
+        .unwrap();
+        assert!(elapsed.load(Ordering::Relaxed) > 100);
+        assert_eq!(cancel.cause(), None);
+        assert_eq!(summary.as_value()["records"], 4, "{summary:?}");
+        assert_eq!(summary.as_value()["refused"], 2);
+        assert!(
+            events.iter().any(|event| event["settled"] == true),
+            "{events:?}"
+        );
+    }
 
     // The handle can trip between the stream's last cause() and finish's
     // own cancellation check. Feed that exact stop to the command adapter.

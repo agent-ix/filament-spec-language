@@ -39,8 +39,8 @@ member's request index unless a step says otherwise; the request's
    `x = 9`; compare; `replay` the run's request under
    `CallerLimits::default().replay` and settle it.
 3. Run `r` with `x = 0` over R; build, replay and settle the request for its
-   member with `x = 0`. Run `q` with `x = 3` under call accounting
-   `work_units = 0` and build the request for its member with `x = 9`.
+   member with `x = 0`. Run `q` with `x = 3` under a value bound that stops
+   evaluation and build the request for its member with `x = 9`.
 4. Call step 1's context's `request` with the run's token and `r`'s
    member's request index, and with request index 99; settle each refusal.
 5. Run `q` with `x = 3` over R and over R2; verify the package identity and
@@ -49,7 +49,7 @@ member's request index unless a step says otherwise; the request's
    `request` with R2's `q` member's replay pairing key and settle the refusal;
    build each run's request for its own `q` member.
 6. Run `q` with `x = 3` over R under the FR-404-AC-6 `CallerLimits` and read
-   the request's `stage_limits` and `accounting_limits`; run it under
+   the request's `stage_limits` and evaluation bounds; run it under
    `s1.tokens` 1, and run `run_with_requirements` over the same inputs with
    `SpineLimits::default()`.
 7. With two proof bounds at one `DomainKey`, call step 1's context's
@@ -94,8 +94,8 @@ Tag the tests `#[trace("TC-1173", "<AC id>")]`.
    naming `acme`.
 3. `r` returns `undefined`, one member and a context; its request names `r`
    and the `process-provider` identity of the member's node and occurrence;
-   it settles `refuted`, naming `acme`. The `work_units = 0` call is
-   `incomplete` on `work_units`, and its request equals step 2's.
+   it settles `refuted`, naming `acme`. The bounded `q` call returns the
+   common stopped outcome, and its request equals step 2's.
 4. `NotACallItem` (`missing_declaration`/`missing-name`) with the index
    retained, twice, each settling `failed` naming `acme`.
 5. The same package identity and version, different checked-package values,
@@ -104,7 +104,7 @@ Tag the tests `#[trace("TC-1173", "<AC id>")]`.
    `failed` naming `acme`; each own request carries its run's package identity
    and version and source identity.
 6. `stage_limits` holds `s1.tokens` 200000 and `library.definitions` 9000;
-   `accounting_limits` has `work_units` 5000; `s1.tokens` 1 refuses `Compile`
+   copied evaluation bounds admit the call; `s1.tokens` 1 refuses `Compile`
    at the S1 token limit with no context, while `run_with_requirements` with
    the default limits completes.
 7. `ForeignRun` for R2's token; `NotACallItem` for the run's token with `r`'s

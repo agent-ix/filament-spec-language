@@ -219,11 +219,15 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn subject(name: &str) -> NodeSubject {
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
         NodeSubject {
-            anchor: NodeKey::new(
-                "fixture",
+            anchor: NodeKey::construct(
+                "fixture".to_owned(),
                 vec![filament_exact::PathSegment::Text(name.to_owned())],
                 0,
+                &bounds,
+                &storage,
             )
             .expect("fixture structural identity"),
             member: None,

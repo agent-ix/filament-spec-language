@@ -206,7 +206,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         "program":{"source":source_selection()},
         "output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"prove-option-forwarding",
-            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+            "native_join":{"storage":16777216_u64}}
     }});
     let compile_path = case.json("compile-options.json", &compile);
     command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -724,7 +724,7 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
         "program":{"source":source_selection()},
         "output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"prove-option-expansion",
-            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+            "native_join":{"storage":16777216_u64}}
     }});
     let compile_path = case.json("compile-expansion.json", &compile);
     command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -849,10 +849,7 @@ fn prove_outcome_reread_uses_the_caller_replay_input_bound() {
     let run_at = |bound| {
         let mut limits = CommandLimits::prove();
         limits
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
-                bound,
-            )
+            .set(fsl_foundation::Setting::ReplayInputBytes, bound)
             .expect("Prove accepts its replay input bound");
         command::prove_with_limits(
             &path,
@@ -918,7 +915,7 @@ fn prove_package_route_settles_from_the_admitted_handoff() {
         "program":{"source":source_selection()},
         "output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"qsl-4099-prove",
-            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+            "native_join":{"storage":16777216_u64}}
     }});
     let compile_path = case.json("compile.json", &compile);
     command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -1043,7 +1040,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
             "authority":"example","identity":"counter-model","document":"Counter","formal_revision":1}}],
         "program":{"source":selection},"output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"qsl-5706-prove-normalization",
-            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+            "native_join":{"storage":16777216_u64}}
     }}));
     command::compile(&fsl_command::command::CompileRequest::new(&package_request))
         .expect("protocol source emits a checked package handoff");
@@ -1116,10 +1113,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     let run_bounded = |path: &std::path::Path| {
         let mut limits = CommandLimits::prove();
         limits
-            .set(
-                fsl_foundation::SettingName::Stage(fsl_foundation::Setting::ReplayInputBytes),
-                replay_bound,
-            )
+            .set(fsl_foundation::Setting::ReplayInputBytes, replay_bound)
             .expect("prove accepts replay.input_bytes");
         command::prove_with_limits(
             path,

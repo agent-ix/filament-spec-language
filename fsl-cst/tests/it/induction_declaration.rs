@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1064-AC-1: `induction I of P { base B; step S; order O; }` parses to one
 //! `InductionDeclaration` holding one `InductionMember` per member (TC-3304).
-use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 

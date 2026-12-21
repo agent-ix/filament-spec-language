@@ -158,14 +158,21 @@ fn assert_fixed_outcome(
     let name = vector["name"].as_str().expect("fixture has a name");
     match &vector["expected"] {
         Value::String(bytes) => {
-            let key =
-                actual.unwrap_or_else(|error| panic!("{name}: expected bytes, got {error:?}"));
+            let key = actual.unwrap_or_else(|error| {
+                std::panic::panic_any((name.to_owned(), error))
+            });
             assert_eq!(key.as_bytes(), bytes.as_bytes(), "{name}");
         }
-        Value::Null => assert!(
-            actual.is_err(),
-            "{name}: expected rejection, got {actual:?}"
-        ),
+        Value::Null => match actual {
+            Err(ExactProbabilityGraphError::NativeConstruction(stop)) => {
+                std::panic::panic_any((name.to_owned(), stop))
+            }
+            Err(ExactProbabilityGraphError::Cancelled(cause)) => {
+                std::panic::panic_any((name.to_owned(), cause))
+            }
+            Err(_) => {}
+            Ok(key) => panic!("{name}: expected rejection, got {key:?}"),
+        },
         _ => panic!("{name}: expected outcome must be bytes or rejection"),
     }
 }

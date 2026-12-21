@@ -7,6 +7,8 @@
 pub enum TimedModelError {
     /// A funded read stopped; its outer entry returns the original typed failure.
     PreparationStopped,
+    /// A shape-only projection reached a kernel value it has no bounds for.
+    ShapeOnlyKernelValue,
     /// Clock place reference has wrong form.
     ClockPlaceReferenceHasWrongForm,
     /// Timed source reference has wrong form.
@@ -79,6 +81,7 @@ impl TimedModelError {
     pub const fn invariant(self) -> &'static str {
         match self {
             Self::PreparationStopped => "timed projection preparation stopped",
+            Self::ShapeOnlyKernelValue => "a shape-only timed projection reached a kernel value",
             Self::ClockPlaceReferenceHasWrongForm => "clock place reference has wrong form",
             Self::TimedSourceReferenceHasWrongForm => "timed source reference has wrong form",
             Self::UnknownTimedSourceKind => "unknown timed source kind",

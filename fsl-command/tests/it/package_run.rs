@@ -88,7 +88,7 @@ pub(super) fn compile_named(directory: &Path, unit: &str, package_name: &str) {
     let request = json!({"models": [], "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": package_name,
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -122,7 +122,7 @@ fn compile_temporal_package(directory: &Path) -> Value {
         "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -194,16 +194,16 @@ fn run_with_read_storage_limit(
 }
 
 fn has_read_storage_refusal(value: &Value) -> bool {
-    value["details"]["setting"] == "i2.read_storage_bytes"
+    value["details"]["stop"]["setting"] == "i2.read_storage_bytes"
         || value["diagnostics"]
             .as_array()
             .into_iter()
             .flatten()
-            .any(|diagnostic| diagnostic["details"]["setting"] == "i2.read_storage_bytes")
+            .any(|diagnostic| diagnostic["details"]["stop"]["setting"] == "i2.read_storage_bytes")
 }
 
 fn read_storage_details(value: &Value) -> &Value {
-    if value["details"]["setting"] == "i2.read_storage_bytes" {
+    if value["details"]["stop"]["setting"] == "i2.read_storage_bytes" {
         &value["details"]
     } else {
         &value["diagnostics"][0]["details"]
@@ -243,18 +243,36 @@ fn assert_read_storage_bound_results(
     for bound in [0, minimum - 1] {
         let (exit, value, outcome) = run_with_read_storage_limit(directory, request.clone(), bound);
         assert_eq!(exit, 22, "{value}");
+        assert_eq!(value["stage"], "package_read", "{value}");
+        assert_eq!(value["code"], "stage_limit_exceeded", "{value}");
         let details = read_storage_details(&value);
-        assert_eq!(details["setting"], "i2.read_storage_bytes", "{value}");
-        assert_eq!(details["bound"], bound.to_string(), "{value}");
-        assert!(details["actual"].as_str().is_some(), "{value}");
-        assert_eq!(details["kind"], "input-bytes-exceeded", "{value}");
+        let stop = &details["stop"];
+        assert_eq!(stop["setting"], "i2.read_storage_bytes", "{value}");
+        assert_eq!(stop["bound"], bound.to_string(), "{value}");
+        assert_eq!(stop["cause"], "storage-limit", "{value}");
+        assert_eq!(stop["needed"]["kind"], "exact", "{value}");
+        assert_eq!(stop["needed"]["unit"], "bytes", "{value}");
+        let needed = stop["needed"]["amount"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap();
+        assert!(needed > bound, "{value}");
+        if bound == minimum - 1 {
+            assert_eq!(needed, minimum, "{value}");
+        }
+        for key in ["kind", "bound", "actual", "setting"] {
+            assert!(details.get(key).is_none(), "{details}");
+        }
         let outcome = outcome.expect("strict-read refusal outcome document");
         super::cli_contract::assert_outcome_schema(&outcome);
         let diagnostic_details = &outcome["diagnostics"][0]["details"];
         assert_eq!(diagnostic_details, details, "{outcome}");
-        if let Some(path) = details.get("path") {
+        if !stop["location"].is_null() {
             assert!(
-                path.as_str().is_some_and(|path| path.starts_with('/')),
+                stop["location"]
+                    .as_str()
+                    .is_some_and(|path| path.starts_with('/')),
                 "package pointer must remain an RFC 6901 path: {value}"
             );
         }
@@ -1106,7 +1124,7 @@ fn a_package_call_refuses_a_record_argument_beyond_its_unit_bound() {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "package-run-unit",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -1228,7 +1246,7 @@ pub(super) fn compile_graph(directory: &Path) -> Value {
         "models": models, "program": {"source": source("program.fsl")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -1382,7 +1400,7 @@ fn compile_retention(directory: &Path) {
         "extensions": retention_entry(),
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "package-run-retention",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -1553,7 +1571,7 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
             "models": models, "program": {"source": source("program.fsl")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+                "native_join": {"storage": 1_u64 << 24}}}});
         let path = directory.path().join("compile.json");
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -1840,7 +1858,7 @@ fn compile_config_version_with_model(
         "models": models, "program": {"source": source("program.fsl")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     let path = directory.join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -2022,11 +2040,9 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
         } else {
             assert_eq!(disposition["category"], category, "{source:?}");
         }
-        if category == "success" {
-            assert_eq!(source.1["usage"]["evaluation_admissions"], 9, "{source:?}");
-            let charges = source.1["usage"]["evaluation_consumed"].as_array().unwrap();
-            let work = charges.iter().find(|charge| charge["kind"] == "work_units").unwrap();
-            assert_eq!(work["consumed"], 9, "{source:?}");
+        if category == "incomplete" {
+            assert_eq!(disposition["outcome"]["limit"], "integer_bits", "{source:?}");
+            assert_eq!(disposition["outcome"]["setting"], "value.integer_bits", "{source:?}");
         }
         assert_eq!(package, source, "{requires}, {ensures}");
     }

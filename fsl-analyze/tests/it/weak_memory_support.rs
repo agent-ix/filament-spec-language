@@ -21,7 +21,8 @@ use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 
 use filament_checked::model::protocol::AccessClass;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::memory::MemoryModelName;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::protocol::{
@@ -55,6 +56,7 @@ use crate::litmus::{
     unit_text_with, Documents, PROTOCOL_PROFILE,
 };
 use crate::model_settle_support::{envelope_at, request};
+use crate::route::TestRoot;
 
 /// The request entry selecting `model` for `parallel`.
 pub(crate) fn select(parallel: &str, model: MemoryModelName) -> MemorySelection {
@@ -84,7 +86,6 @@ impl Case {
     pub(crate) fn diagnostic_terminal<'s>(
         &'s self,
         mut subject: impl FnMut() -> ProtocolSubject<'s>,
-        work_units: u64,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> (
         fsl_replay::TerminalRecord,
@@ -95,6 +96,7 @@ impl Case {
         use fsl_foundation::budget::DiagnosticGrant;
         let certificate = fsl_analyze::model_check::protocol_certificate_request(
             subject(),
+            &TestRoot::new().exec(),
             &self.temporal_clock_selections,
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -102,6 +104,7 @@ impl Case {
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the original source or strict Bare subject admits its certificate identity");
         let applicable = certificate
             .subject
@@ -112,7 +115,7 @@ impl Case {
         let cancel = Cancel::new();
         let grant = DiagnosticGrant {
             retained_bytes: 1_073_741_824,
-            scalar_limits: filament_exact::ScalarLimits {
+            scalar_limits: filament_exact::ValueLimits {
                 integer_bits: 1_048_576,
                 decimal_digits: 1_048_576,
                 scale_expansion: 1_048_576,
@@ -121,9 +124,6 @@ impl Case {
                 normalized_scalars: 16_777_216,
                 unit_edges: 1_048_576,
                 value_occurrences: 16_777_216,
-                work_units,
-                result_units: 16_777_216,
-                projection_bytes: 16_777_216,
             },
             max_candidates: 1_000_000,
         };
@@ -177,7 +177,6 @@ impl Case {
         } else {
             let mut finalizer = DiagnosticFinalizer {
                 certificate: &certificate,
-                cancel: &cancel,
                 diagnostics: &diagnostics,
                 output_owner,
             };
@@ -198,8 +197,8 @@ impl Case {
                     ignore_memory_constraints: false,
                 },
                 None,
-                &cancel,
                 &mut finalizer,
+                &mut TestRoot::with_cancel(&cancel).exec(),
             )
             .expect("the actual original checker retains a protocol system for this fixture")
         };
@@ -245,6 +244,7 @@ impl Case {
                     ),
                 )),
                 engines: fsl_analyze::analyze::EngineBounds::default(),
+                value: crate::route::value_limits(),
             },
             fsl_analyze::analyze::ProtocolSettlementInputs {
                 constraint: None,
@@ -408,7 +408,9 @@ impl Case {
     /// The applications selected by the operation contracts of `SB`.
     pub(crate) fn accesses(&self, selection: &[MemorySelection]) -> WeakAccesses {
         let subject = self.subject(selection);
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("admits");
         let protocol = self.checked.checked().protocol("SB").expect("SB");
         classify_accesses(
             &model,
@@ -417,6 +419,7 @@ impl Case {
             &subject.over,
             &subject.capacities,
             fsl_eval::simulation::protocol::ClassificationMode::Contracted,
+            &mut exec,
         )
         .expect("classifies")
     }
@@ -431,12 +434,15 @@ impl Case {
             panic!("one declared clause");
         };
         let subject = self.subject(selection);
-        let context = SubjectContext::new(&subject.model).expect("the package emits");
+        let context = SubjectContext::new(&subject.model, &TestRoot::new().exec()).expect("the package emits");
         let mut written = ModelRequest::new();
         let index = context
             .author_clause(&mut written, clause)
             .expect("the clause has a record");
-        written.obligation(index).cloned().expect("an obligation")
+        crate::derived_request_support::model_obligation(
+            written.obligation(index).expect("an obligation"),
+            &subject.model,
+        )
     }
 
     /// The concrete protocol system of `SB` under `memory`: state keys keep
@@ -520,7 +526,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks");
         observe(&outcome);
@@ -530,6 +536,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject_within(selection, max_candidates, absent),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -537,14 +544,15 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(false)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds");
         record
@@ -554,8 +562,10 @@ impl Case {
         subject: &ProtocolSubject<'s>,
         memory: M,
     ) -> Result<ProtocolSystem<'s, M>, ProtocolRefusal> {
-        let model = ModelSystem::new(subject.model.simulation.clone()).expect("admits");
-        ProtocolSystem::new(model, subject, memory)
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("admits");
+        ProtocolSystem::new(model, subject, memory, &mut exec)
     }
 
     fn build<'s, M: MemoryModel>(
@@ -600,7 +610,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -658,6 +668,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(selection),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::DeadlockFreedom,
                     max_store_buffer,
@@ -665,14 +676,15 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(false)),
-                cancel,
             },
             output_owner,
+            &mut TestRoot::with_cancel(cancel).exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -694,6 +706,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     subject,
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::DeadlockFreedom,
                     max_store_buffer,
@@ -701,14 +714,15 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(false)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -757,6 +771,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(selection),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     item,
                     max_store_buffer,
@@ -764,12 +779,13 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(clocks),
                 replay: Ok(self.replay_data(false)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -788,6 +804,7 @@ impl Case {
                 limits: &ModelCheckLimits::default(),
                 certificate: &fsl_analyze::model_check::protocol_certificate_request(
                     self.subject(selection),
+                    &TestRoot::new().exec(),
                     &self.temporal_clock_selections,
                     ModelCheckItem::RaceFreedom,
                     None,
@@ -795,14 +812,15 @@ impl Case {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package"),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(self.replay_data(true)),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -890,7 +908,11 @@ pub(crate) struct NoBothZero;
 impl ModelLetters for NoBothZero {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -899,7 +921,7 @@ impl ModelLetters for NoBothZero {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let both = field(state, "cores", &instance.key, "r1") == 0
             && field(state, "cores", &instance.key, "r2") == 0;
@@ -1034,7 +1056,6 @@ pub(crate) fn load_ordered(node: &str, cell: &str, n: u8, ordering: &str) -> Str
 /// bounded main record; it does not bound or supply the independent H frontier.
 struct DiagnosticFinalizer<'borrow, 'subject> {
     certificate: &'borrow fsl_replay::ProtocolCertificateRequest<'subject>,
-    cancel: &'borrow Cancel,
     diagnostics: &'borrow fsl_eval::simulation::protocol::LoadBufferingDiagnostics<'borrow>,
     output_owner: &'borrow mut fsl_foundation::budget::OutputAdmission,
 }
@@ -1060,6 +1081,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 fsl_replay::outcome::accounting::AccountingError,
             >,
         >,
+        _ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         match result {
             Err(original) => Err(DiagnosticFinalizerError::Check(original)),
@@ -1080,8 +1102,9 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                 fsl_replay::outcome::accounting::AccountingError,
             >,
         >,
+        ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
-        let output = self.unprepared(result, accounting);
+        let output = self.unprepared(result, accounting, ctx);
         drop(model);
         output
     }
@@ -1093,6 +1116,7 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
             fsl_analyze::model_check::ModelCheckRefusal,
         >,
         system: ProtocolSystem<'_, M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Self::Output {
         use fsl_replay::{DiagnosticStreamReservation, DiagnosticWhere, RecordedDiagnosticStream};
         let outcome = result.map_err(DiagnosticFinalizerError::Check)?;
@@ -1110,9 +1134,9 @@ impl fsl_analyze::model_check::ProtocolFinalizer for DiagnosticFinalizer<'_, '_>
                         "depth-zero-replay-not-demanded",
                     ),
                 )),
-                cancel: self.cancel,
             },
             self.output_owner,
+            ctx,
         )
         .map_err(DiagnosticFinalizerError::Settlement)?;
         let terminal = fsl_replay::model_terminal(

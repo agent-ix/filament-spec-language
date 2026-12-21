@@ -42,12 +42,14 @@ serde_path_to_error = "0.1.20"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 
 [dev-dependencies]
+fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 filament-checked = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 fsl-package-read = { path = "../fsl-package-read", features = ["test-support"] }
 
 [lints.rust]

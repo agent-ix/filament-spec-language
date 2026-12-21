@@ -13,7 +13,8 @@ use crate::protocol_counted_support::tp3;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use crate::route::TestRoot;
+use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::ProtocolItem;
 use fsl_analyze::model_check::{
@@ -41,11 +42,11 @@ use fsl_replay::{
     ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, TemporalCertificateCheck,
     TemporalCounterexample, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::fill::{
     attempt, contracts, document, fill_unit, instance, model_subject, package, protocol, reachable,
     sc_system, subject, unit_text, universe, v, Reached,
@@ -192,7 +193,7 @@ impl Case {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol subject checks")
     }
@@ -247,9 +248,9 @@ impl Case {
                     self.temporal_clock_selections.clone(),
                 ),
                 replay: Ok(replay),
-                cancel: &Cancel::new(),
             },
             output_owner,
+            &mut TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     }
@@ -264,8 +265,11 @@ fn protocol_request_with_provision<'a>(
     max_live_instances: Option<u64>,
     claim: Option<&'a OccurrenceKey>,
 ) -> fsl_replay::ProtocolCertificateRequest<'a> {
+    let root = TestRoot::new();
+    let exec = root.exec();
     let request = fsl_analyze::model_check::protocol_certificate_request(
         subject,
+        &exec,
         &case.temporal_clock_selections,
         item,
         max_store_buffer,
@@ -273,6 +277,7 @@ fn protocol_request_with_provision<'a>(
         max_live_instances,
         claim,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the protocol item names its package");
     crate::model_intake_support::with_protocol_certificate_provision(
         request,
@@ -288,8 +293,7 @@ fn protocol_request_with_provision<'a>(
 fn protocol_en1_spill_preserves_temporal_violation_replay() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let seed = FingerprintSeed::from_hex(&"ac".repeat(32)).expect("valid fingerprint seed");
@@ -315,7 +319,7 @@ fn protocol_en1_spill_preserves_temporal_violation_replay() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("protocol check");
         let stats = outcome.stats();
@@ -393,7 +397,7 @@ fn protocol_en1_spill_storage_failure_is_typed() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect_err("the injected spill failure refuses the EN-1 run");
     let ModelCheckRefusal::SpillStorage(error) = refusal else {
@@ -430,7 +434,7 @@ fn protocol_en1_spill_stops_below_the_minimum_ceiling() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("a low spill ceiling is a typed stopped outcome");
     assert!(matches!(
@@ -487,6 +491,8 @@ impl Case {
         protocol: &str,
         letters: &'a dyn ModelLetters,
     ) -> ProtocolItem<'a> {
+        let root = TestRoot::new();
+        let exec = root.exec();
         let item = || ModelCheckItem::Clause {
             clause: self.clause(),
             letters,
@@ -512,6 +518,7 @@ impl Case {
             },
             certificate: fsl_analyze::model_check::protocol_certificate_request(
                 self.subject(protocol),
+                &exec,
                 &self.temporal_clock_selections,
                 item(),
                 None,
@@ -519,8 +526,10 @@ impl Case {
                 None,
                 None,
             )
+            .expect("the protocol certificate route remains bounded")
             .expect("the protocol item names its package"),
             engines: Default::default(),
+            value: crate::route::value_limits(),
             replay: Err(ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -583,11 +592,12 @@ fn a_refuted_protocol_clause_carries_its_spelled_counterexample() {
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
-    let (terminals, found) = split_records(records, &case.checked);
+    let (terminals, found) = split_records(records, &case.checked, &TestRoot::new().exec());
     assert!(matches!(
         (terminals[0].value()).native_value(),
         TerminalValue::Refuted
@@ -637,6 +647,7 @@ fn a_protocol_clause_item_is_settled_by_en1_not_refused() {
         &Engines::fsl().expect("the linked engines register"),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -663,8 +674,7 @@ pub(crate) struct CellV(pub(crate) fn(i64) -> bool);
 fn protocol_closure_rejects_the_producers_lying_letters() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let letters = CellV(|_| true);
@@ -697,7 +707,7 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the package's own subject admits");
         if expected {
@@ -734,8 +744,7 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
 fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let letters = CellV(|_| false);
@@ -753,7 +762,6 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
             "the counted prefix executes real steps"
         );
         let item = case.replaying_protocol_item("Fill", &letters);
-        let cancel = Cancel::new();
         let replayed = item
             .replay
             .expect("the original replay acquisition is available")
@@ -763,7 +771,7 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
                 &item.clocks,
                 &counterexample,
                 &mut protocol_owner,
-                &cancel,
+                &mut TestRoot::new().exec(),
             )
             .expect("the native protocol witness replays");
         if refuted {
@@ -794,7 +802,11 @@ fn protocol_replay_reads_the_checked_clause_instead_of_the_producer_atoms() {
 impl ModelLetters for CellV {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -803,7 +815,7 @@ impl ModelLetters for CellV {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if (self.0)(v(state, &instance.key)) {
             AtomReading::True
@@ -858,7 +870,7 @@ impl Behaviour {
             TemporalTrace::Finite { len },
             TemporalPosition::new(position),
             &mut self.letters(),
-            &mut Meter::new(UNLIMITED),
+            &mut TestRoot::new().exec(),
         )
         .expect("the trace is readable")
     }
@@ -880,7 +892,7 @@ impl TemporalLetters for Letters<'_> {
         &mut self,
         _atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(position.index()).expect("a small position");
         Ok(if (self.0.holds)(v(&self.0.states[index], "c")) {
@@ -893,7 +905,7 @@ impl TemporalLetters for Letters<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these claims have no `when` condition");
     }
@@ -1063,8 +1075,7 @@ fn counted_steps_decide_the_interval_over_the_compensation_paths() {
 fn the_model_checker_counts_steps_over_the_repaired_fill() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let proved = repaired_fill("eventually[0,2] holds(k.v >= 2)");
@@ -1088,13 +1099,13 @@ fn the_model_checker_counts_steps_over_the_repaired_fill() {
     let subject = refuted.subject("Fill");
     let system = sc_system(&subject);
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let (mut distance, mut values) = (0, vec![(0, v(&system.atom_state(&state), "c"))]);
     for step in &counterexample.prefix {
         let next = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("expands")
             .successors
             .into_iter()
@@ -1159,7 +1170,7 @@ fn a_model_subject_counts_every_step() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the model subject checks");
         let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
@@ -1221,8 +1232,7 @@ fn an_uncounted_cend_and_finish_end_the_window_after_the_refund() {
 fn a_past_window_is_measured_in_counted_steps() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = repaired_fill("always[0,5] (holds(k.v = 3) implies not once[1,1] holds(k.v = 3))");
@@ -1294,8 +1304,7 @@ fn lossy_claim(members: &str, clause: &str) -> Case {
 fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = lossy_channel("");
@@ -1322,8 +1331,7 @@ fn an_uncounted_cycle_that_a_thread_can_leave_is_not_a_fair_behaviour() {
 fn an_uncounted_cycle_that_keeps_an_interval_open_refutes_it_under_adversarial_scheduling() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = lossy_channel("scheduling adversarial;");
@@ -1385,13 +1393,13 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
         .expect("the Paid effect node checks")
         .node();
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .into_iter()
         .next()
         .expect("an initial state");
     loop {
-        let expansion = system.successors(&state).expect("the protocol expands");
+        let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("the protocol expands");
         if expansion.successors.iter().any(|(step, _)| {
             step.kind() == StepKind::Attempt
                 && step.node().is_some_and(|node| node.ends_with("/Pay"))
@@ -1410,7 +1418,7 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
     let mut effect_edges = Vec::new();
     for _ in 0..2 {
         loop {
-            let expansion = system.successors(&state).expect("the protocol expands");
+            let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("the protocol expands");
             let mut successors = expansion.successors;
             if let Some(index) = successors
                 .iter()
@@ -1430,7 +1438,7 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
                 .1;
         }
         loop {
-            let expansion = system.successors(&state).expect("the protocol expands");
+            let expansion = system.successors(&state, &mut TestRoot::new().exec()).expect("the protocol expands");
             if expansion.successors.iter().any(|(step, _)| {
                 step.kind() == StepKind::Attempt
                     && step.node().is_some_and(|node| node.ends_with("/Pay"))
@@ -1449,7 +1457,7 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
     assert_eq!(ordinals, [0, 1]);
     let concrete_keys: Vec<_> = effect_states
         .iter()
-        .map(|state| system.canonical_state_key(state).expect("concrete key"))
+        .map(|state| system.canonical_state_key(state, &TestRoot::new().exec()).expect("concrete key"))
         .collect();
     assert_ne!(concrete_keys[0], concrete_keys[1]);
     assert_ne!(concrete_keys[1], concrete_keys[2]);
@@ -1462,36 +1470,41 @@ fn unread_effect_ordinals_close_a_cycle_and_read_effect_ordinals_do_not() {
         .with_effect_identity_reads(std::collections::BTreeSet::from([effect]));
     assert_eq!(
         unread
-            .loop_state_key(&effect_states[0])
+            .loop_state_key(&effect_states[0], &TestRoot::new().exec())
             .expect("unread cycle key"),
         unread
-            .loop_state_key(&effect_states[1])
+            .loop_state_key(&effect_states[1], &TestRoot::new().exec())
             .expect("unread cycle key")
     );
     assert_eq!(
         unread
-            .loop_state_key(&effect_states[1])
+            .loop_state_key(&effect_states[1], &TestRoot::new().exec())
             .expect("unread cycle key"),
         unread
-            .loop_state_key(&effect_states[2])
+            .loop_state_key(&effect_states[2], &TestRoot::new().exec())
             .expect("unread cycle key")
     );
     assert_ne!(
-        read.loop_state_key(&effect_states[0])
+        read.loop_state_key(&effect_states[0], &TestRoot::new().exec())
             .expect("read cycle key"),
-        read.loop_state_key(&effect_states[1])
+        read.loop_state_key(&effect_states[1], &TestRoot::new().exec())
             .expect("read cycle key")
     );
     assert_ne!(
-        read.loop_state_key(&effect_states[1])
+        read.loop_state_key(&effect_states[1], &TestRoot::new().exec())
             .expect("read cycle key"),
-        read.loop_state_key(&effect_states[2])
+        read.loop_state_key(&effect_states[2], &TestRoot::new().exec())
             .expect("read cycle key")
     );
     let (_, first_effect, _) = &effect_edges[0];
     let (repeated_source, _, repeated_target) = &effect_edges[1];
     let lifted = unread
-        .concrete_cycle_step(repeated_source, first_effect, repeated_target)
+        .concrete_cycle_step(
+            repeated_source,
+            first_effect,
+            repeated_target,
+            &mut TestRoot::new().exec(),
+        )
         .expect("the repeated effect edge lifts");
     let (lifted, _) = lifted.expect("the no-channel cycle helper returns a concrete edge");
     assert_eq!(
@@ -1551,7 +1564,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
     let walker = crate::fill::concrete_sc_system(&subject);
     let at_pay = |system: &ProtocolSystem<'_, Sc>, state: &ProtocolState<Sc>| {
         system
-            .successors(state)
+            .successors(state, &mut TestRoot::new().exec())
             .expect("the protocol expands")
             .successors
             .iter()
@@ -1561,7 +1574,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
             })
     };
     let mut state = walker
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .into_iter()
         .next()
@@ -1569,7 +1582,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
     let mut pay_states = Vec::new();
     let mut effects = 0;
     while pay_states.len() < 3 {
-        let expansion = walker.successors(&state).expect("the protocol expands");
+        let expansion = walker.successors(&state, &mut TestRoot::new().exec()).expect("the protocol expands");
         if at_pay(&walker, &state) && pay_states.len() == effects {
             pay_states.push(state.clone());
         }
@@ -1584,7 +1597,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
     let key = |reads: CycleReads, state: &ProtocolState<Sc>| {
         crate::fill::concrete_sc_system(&subject)
             .with_cycle_reads(reads)
-            .loop_state_key(state)
+            .loop_state_key(state, &TestRoot::new().exec())
             .expect("cycle key")
     };
     let read = || CycleReads {
@@ -1643,7 +1656,7 @@ fn a_read_effect_keeps_its_ordinals_apart_in_the_cycle_key_and_an_unread_one_clo
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         };
-        let outcome = check_protocol_with_cycle_reads(request, &reads, &Cancel::new())
+        let outcome = check_protocol_with_cycle_reads(request, &reads, &mut TestRoot::new().exec())
             .expect("the protocol checks");
         assert!(
             matches!(outcome, ModelCheckOutcome::BoundReached { .. }),
@@ -1708,8 +1721,11 @@ fn closure_check_bounded(
     limits: &ModelCheckLimits,
     (max_store_buffer, max_messages, max_live_instances): (Option<u64>, Option<u64>, Option<u64>),
 ) -> TemporalCertificateCheck {
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject(protocol),
+        &exec,
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
@@ -1720,12 +1736,18 @@ fn closure_check_bounded(
         max_live_instances,
         None,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the protocol item names its package");
     request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
         &case.checked,
         &case.temporal_clock_selections,
     )));
-    check_protocol_closure(&request, certificate, limits, &Cancel::new())
+    check_protocol_closure(
+        &request,
+        certificate,
+        limits,
+        &mut TestRoot::new().exec(),
+    )
         .expect("the request is checked")
 }
 
@@ -1833,8 +1855,7 @@ fn a_closure_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
 fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
@@ -1863,7 +1884,7 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
             ),
             &certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the request is checked")
     };
@@ -1942,13 +1963,10 @@ fn protocol_tp4_liveness_product_spill_preserves_certificate() {
     "TC-3245",
     "FR-126-AC-26",
     "FR-126-AC-33",
-    "FR-126-AC-34",
-    "FR-621-AC-37"
+    "FR-126-AC-34"
 )]
 fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-    use fsl_engine_explicit::model_check::check_protocol_with_accounting;
-    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 
     let clause = claim("eventually holds(k.v = 1)").replace("using tb over", "using t0 over");
     let letters = CellV(|value| value == 1);
@@ -1958,11 +1976,7 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
             case.initial
                 .push(case.documents.start("duplicate", &[("c", 0)]));
         }
-        let mut ledger = ItemAccounting::new(
-            fsl_foundation::RequestIndex::new(0),
-            AccountingSettlement::Result,
-        );
-        let outcome = check_protocol_with_accounting(
+        let outcome = check_protocol(
             ProtocolCheckRequest {
                 fingerprint: Some(FingerprintOptions {
                     bits: FingerprintBits::Bits64,
@@ -1984,8 +1998,7 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
                 limits: ModelCheckLimits::default(),
                 ignore_memory_constraints: false,
             },
-            &Cancel::new(),
-            &mut ledger,
+            &mut TestRoot::new().exec(),
         )
         .expect("the protocol product completes");
         let ModelCheckOutcome::FingerprintComplete {
@@ -1996,10 +2009,6 @@ fn protocol_tp4_duplicate_root_is_counted_once_more_without_resettling() {
         else {
             panic!("the fair product is clean");
         };
-        assert_eq!(
-            ledger.unwrap().fingerprint().unwrap().key_inputs(),
-            fingerprint_key_inputs
-        );
         assert_eq!(stats.constructed_protocol_initial_states, 1);
         (
             fingerprint_key_inputs,
@@ -2025,8 +2034,7 @@ fn counted_case(members: &str, run: &str) -> Case {
 fn assert_proved_and_accepted(case: &Case) {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let letters = CellV(|value| value == 1);
@@ -2072,8 +2080,7 @@ fn an_uncounted_cycle_after_the_debt_is_met_is_not_a_refutation() {
 fn a_cycle_that_takes_a_counted_step_is_not_a_zero_progress_refutation() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let looping = format!(
@@ -2153,7 +2160,7 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2175,8 +2182,7 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
 fn a_tp3_proof_over_a_protocol_subject_settles_certified() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = Case::new(
@@ -2239,7 +2245,7 @@ impl CellAtoms {
         let automaton = fsl_eval::automaton::translate(
             &clause,
             256,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Cancel::new(),
         )
         .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
@@ -2262,7 +2268,11 @@ impl CellAtoms {
 impl ModelLetters for CellAtoms {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -2271,7 +2281,7 @@ impl ModelLetters for CellAtoms {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if self.truth(atom, v(state, &instance.key)) {
             AtomReading::True
@@ -2312,7 +2322,7 @@ fn entries_at(
     system: &ProtocolSystem<'_, Sc>,
     state: &ProtocolState<Sc>,
 ) -> Vec<ProductStateRef> {
-    let (key, _) = system.state_key(state).expect("encodes");
+    let (key, _) = system.state_key(state, &TestRoot::new().exec()).expect("encodes");
     let key = fsl_eval::simulation::StateKey::from_canonical_bytes(key);
     certificate
         .states
@@ -2329,7 +2339,7 @@ fn after(
     kind: StepKind,
 ) -> ProtocolState<Sc> {
     system
-        .successors(state)
+        .successors(state, &mut TestRoot::new().exec())
         .expect("expansion")
         .successors
         .into_iter()
@@ -2361,7 +2371,7 @@ fn walked_before_violation(
         &case.documents.packages,
         clause,
         &case.temporal_clock_selections,
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the package declares the clause");
@@ -2378,7 +2388,7 @@ fn walked_before_violation(
         translate_counted(
             &evaluator_clause,
             256,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Cancel::new(),
         )
         .expect("translates"),
         256,
@@ -2399,7 +2409,7 @@ fn walked_before_violation(
         }
     };
     let model_key = |state: &ProtocolState<Sc>| {
-        let (key, _) = system.state_key(state).expect("encodes");
+        let (key, _) = system.state_key(state, &TestRoot::new().exec()).expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(key)
     };
     let rejecting = keys.key(&[]).expect("encodes");
@@ -2433,11 +2443,11 @@ fn walked_before_violation(
             queue.push_back((state, next));
         }
     };
-    for initial in system.try_initial().expect("initial states settle") {
+    for initial in system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle") {
         reach(&mut monitor, initial, start, true, &mut queue);
     }
     while let Some((state, at)) = queue.pop_front() {
-        let successors = system.successors(&state).expect("expansion").successors;
+        let successors = system.successors(&state, &mut TestRoot::new().exec()).expect("expansion").successors;
         if successors.is_empty() {
             reach(&mut monitor, state, at, true, &mut queue);
             continue;
@@ -2460,15 +2470,15 @@ fn reachable_keys(
     system: &ProtocolSystem<'_, Sc>,
 ) -> std::collections::BTreeSet<fsl_eval::simulation::StateKey> {
     let mut seen = std::collections::BTreeSet::new();
-    let mut frontier = system.try_initial().expect("initial states settle");
+    let mut frontier = system.try_initial(&mut TestRoot::new().exec()).expect("initial states settle");
     while let Some(state) = frontier.pop() {
-        let (key, _) = system.state_key(&state).expect("encodes");
+        let (key, _) = system.state_key(&state, &TestRoot::new().exec()).expect("encodes");
         if !seen.insert(fsl_eval::simulation::StateKey::from_canonical_bytes(key)) {
             continue;
         }
         frontier.extend(
             system
-                .successors(&state)
+                .successors(&state, &mut TestRoot::new().exec())
                 .expect("expansion")
                 .successors
                 .into_iter()
@@ -2548,8 +2558,7 @@ fn repaired_tp3(activation: &str, formula: &str) -> Case {
 fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = repaired_tp3(
@@ -2590,7 +2599,7 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
     let subject = case.subject("Fill");
     let system = sc_system(&subject).with_cycle_keys(std::collections::BTreeSet::new());
     let origin = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let forked = after(&system, &origin, StepKind::Fork);
@@ -2665,8 +2674,7 @@ fn a_past_tp3_clause_over_the_repaired_fill_keys_distance_history() {
 fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = repaired_tp3(
@@ -2690,7 +2698,7 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
     let subject = case.subject("Fill");
     let system = sc_system(&subject).with_cycle_keys(std::collections::BTreeSet::new());
     let origin = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let forked = after(&system, &origin, StepKind::Fork);
@@ -2787,7 +2795,7 @@ fn a_proof_that_relies_on_the_scheduler_is_not_accepted_for_the_adversarial_clai
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the package's own subject admits")
     };
@@ -2850,7 +2858,7 @@ fn an_unread_effect_loop_settles_holds_in_the_production_check() {
         limits,
         ignore_memory_constraints: false,
     };
-    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
         .expect("the protocol checks");
     assert!(
         matches!(outcome, ModelCheckOutcome::Holds { .. }),
@@ -2913,7 +2921,7 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
             limits,
             ignore_memory_constraints: false,
         };
-        check_protocol_with_cycle_reads(request, &reads, &Cancel::new())
+        check_protocol_with_cycle_reads(request, &reads, &mut TestRoot::new().exec())
             .expect("the protocol checks")
     };
     let read = CycleReads {
@@ -2944,8 +2952,7 @@ fn a_read_effect_loop_is_never_proved_in_the_production_check() {
 fn a_counterexample_through_an_unread_effect_replays_with_its_ordinals() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let run = "sequence Main { sequence Body { \
@@ -3034,11 +3041,11 @@ fn production_check(
 ) -> ModelCheckOutcome<fsl_eval::simulation::protocol::ProtocolTransition> {
     let case = charge_case(&claim.replace("using tb over", "using t0 over"));
     let model = fsl_eval::simulation::model::ModelSystem::new(
-        case.subject("Charge").model.simulation.clone(),
+        case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2000;
@@ -3060,7 +3067,7 @@ fn production_check(
         limits,
         ignore_memory_constraints: false,
     };
-    fsl_analyze::model_check::check_protocol(request, &Cancel::new()).expect("the protocol checks")
+    fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec()).expect("the protocol checks")
 }
 
 /// FR-205-AC-16 and AC-17 through the production letters: the same unbounded
@@ -3240,7 +3247,7 @@ fn the_closure_checker_keeps_a_read_effects_ordinals_apart() {
         ignore_memory_constraints: false,
     };
     let ModelCheckOutcome::Holds { certificate, .. } =
-        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
             .expect("the protocol checks")
     else {
         panic!("an unread effect loop is proved");
@@ -3277,11 +3284,11 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
         + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over");
     let case = Case::new(&body);
     let model = fsl_eval::simulation::model::ModelSystem::new(
-        case.subject("Charge").model.simulation.clone(),
+        case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     let outcome = case.check("Charge", &letters);
     let ModelCheckOutcome::Holds {
@@ -3307,13 +3314,10 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
-        matches!(
-            checked.as_ref().ok(),
-            Some(TemporalCertificateCheck::Accepted)
-        ),
+        matches!(checked.as_ref(), Ok(TemporalCertificateCheck::Accepted)),
         "the checker reads the step identity at the edge's own position: {checked:?}"
     );
 }
@@ -3340,11 +3344,11 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
             .replace("using tb over", "using t0 over");
     let case = Case::new(&body);
     let model = fsl_eval::simulation::model::ModelSystem::new(
-        case.subject("Charge3").model.simulation.clone(),
+        case.subject("Charge3").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 2000;
@@ -3366,7 +3370,7 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
         limits,
         ignore_memory_constraints: false,
     };
-    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
         .expect("the protocol checks");
     let ModelCheckOutcome::Holds {
         certificate: fsl_replay::ProofCertificate::Closure(certificate),
@@ -3391,13 +3395,10 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
-        matches!(
-            checked.as_ref().ok(),
-            Some(TemporalCertificateCheck::Accepted)
-        ),
+        matches!(checked.as_ref(), Ok(TemporalCertificateCheck::Accepted)),
         "the checker certifies the Charge3 read clause: {checked:?}"
     );
 }
@@ -3415,11 +3416,11 @@ fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
     let case =
         Case::new(&(unit + &claim(READ_TAUTOLOGY).replace("using tb over", "using t0 over")));
     let model = fsl_eval::simulation::model::ModelSystem::new(
-        case.subject("Charge").model.simulation.clone(),
+        case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     let request = ProtocolCheckRequest {
         fingerprint: None,
@@ -3439,7 +3440,7 @@ fn a_step_read_over_an_on_each_subject_is_read_per_instance() {
         limits: ModelCheckLimits::default(),
         ignore_memory_constraints: false,
     };
-    let outcome = fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
         .expect("a step read over an on-each subject is read per instance");
     // The read of a tautology over the `on each` `Charge` has no counterexample
     // and, with one live instance allowed, settles `instance-bound-reached`:
@@ -3488,12 +3489,12 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
     let subject = case.subject("P");
     let system = crate::fill::concrete_sc_system(&subject);
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut step = |kind| {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("expansion")
             .successors
             .into_iter()
@@ -3541,11 +3542,11 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
 /// reason. The checker reads the clause with its own letters.
 fn checker_completes(case: &Case, protocol: &str) -> TemporalCertificateCheck {
     let model = fsl_eval::simulation::model::ModelSystem::new(
-        case.subject(protocol).model.simulation.clone(),
+        case.subject(protocol).model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     let mut certificate = ClosureCertificate { states: Vec::new() };
     for _ in 0..500 {
@@ -3820,10 +3821,10 @@ fn checker_refusal_with(
     subject: ProtocolSubject<'_>,
     certificate: &ClosureCertificate,
 ) -> Result<TemporalCertificateCheck, fsl_replay::ClosureRefusal> {
-    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
+    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     let claim = fsl_replay::node_occurrence(&case.checked.checked().temporal_clauses()[0]);
     check_protocol_closure(
@@ -3841,7 +3842,7 @@ fn checker_refusal_with(
         ),
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -3888,11 +3889,11 @@ fn check_charge(
     fsl_analyze::model_check::ModelCheckRefusal,
 > {
     let model = fsl_eval::simulation::model::ModelSystem::new(
-        case.subject("Charge").model.simulation.clone(),
+        case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the clause has letters");
     check_charge_with(case, &letters)
 }
@@ -3925,7 +3926,7 @@ fn check_charge_with(
         limits,
         ignore_memory_constraints: false,
     };
-    fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+    fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
 }
 
 /// FSpec FR-828 "Identities and types" and FSL FR-894-AC-6 through the production
@@ -3996,9 +3997,9 @@ fn a_model_subject_step_read_is_refused_before_exploration() {
             .replace("using tb over", "using t0 over");
     let case = Case::new(&unit);
     let subject = case.subject("Charge").model;
-    let system = ModelSystem::new(subject.simulation.clone()).expect("the model subject admits");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the model subject admits");
     let letters = system
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
         .expect("the checked clause has model letters");
     let refusal = check_model(
         ModelCheckRequest {
@@ -4017,7 +4018,7 @@ fn a_model_subject_step_read_is_refused_before_exploration() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect_err("step reads have no position on a model subject");
     let diagnostic = refusal.to_string();
@@ -4043,16 +4044,16 @@ fn a_step_reading_claim_sees_every_protocol_step() {
     let visible = |formula: &str| {
         let case = charge_case(&claim(formula).replace("using tb over", "using t0 over"));
         let model = fsl_eval::simulation::model::ModelSystem::new(
-            case.subject("Charge").model.simulation.clone(),
+            case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let letters = model
-            .clause_letters(&case.checked.checked().temporal_clauses()[0])
+            .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
             .expect("the clause has letters");
         fsl_analyze::model_check::every_protocol_step_is_visible_for_test(ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
-        })
+        }, &TestRoot::new().exec())
         .expect("the item prepares")
     };
     assert!(visible(READ_TAUTOLOGY));
@@ -4073,11 +4074,11 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
                 .replace("on origin {", "on each (x: M::Cell) when (true) {");
         let case = Case::new(&(unit + &claim(formula).replace("using tb over", "using t0 over")));
         let model = fsl_eval::simulation::model::ModelSystem::new(
-            case.subject("Charge").model.simulation.clone(),
+            case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let letters = model
-            .clause_letters(&case.checked.checked().temporal_clauses()[0])
+            .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
             .expect("the clause has letters");
         if !letters.step_reads().reads_any() {
             crate::package_protocol_forms::with_routes(
@@ -4116,7 +4117,7 @@ fn a_source_clause_with_no_read_over_an_on_each_protocol_is_not_refused() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         };
-        fsl_analyze::model_check::check_protocol(request, &Cancel::new())
+        fsl_analyze::model_check::check_protocol(request, &mut TestRoot::new().exec())
     };
     // FSpec FR-828-AC-8 (QSL-4251): a clause that reads a step identity is
     // read per obligation instance by the safety engine, so it is not refused
@@ -4151,18 +4152,18 @@ impl ModelLetters for PositionSpy<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, ctx)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, ctx)
     }
 
     fn step_reads(&self) -> fsl_eval::simulation::protocol::StepReads {
@@ -4174,12 +4175,19 @@ impl ModelLetters for PositionSpy<'_> {
         self.inner.at_step(position);
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(
+        &self,
+        atom: FormulaNodeId,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 }
 
@@ -4193,11 +4201,11 @@ fn only_a_clause_that_reads_a_step_has_a_position_fixed() {
     let positions = |formula: &str| {
         let case = charge_case(&claim(formula).replace("using tb over", "using t0 over"));
         let model = fsl_eval::simulation::model::ModelSystem::new(
-            case.subject("Charge").model.simulation.clone(),
+            case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let letters = model
-            .clause_letters(&case.checked.checked().temporal_clauses()[0])
+            .clause_letters(&case.checked.checked().temporal_clauses()[0], &TestRoot::new().exec())
             .expect("the clause has letters");
         let spy = PositionSpy {
             inner: &letters,
@@ -4228,9 +4236,12 @@ fn the_closure_checker_bounds_an_on_each_protocol_on_both_routes() {
         || case.subject("Charge"),
         "Charge",
         |source, package, clocks| {
+            let root = TestRoot::new();
+            let exec = root.exec();
             for route in [source, package] {
                 let request = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &exec,
                     if route.model.simulation.source_package().is_some() {
                         clocks
                     } else {
@@ -4242,6 +4253,7 @@ fn the_closure_checker_bounds_an_on_each_protocol_on_both_routes() {
                     None,
                     None,
                 )
+                .expect("the protocol certificate route remains bounded")
                 .expect("the protocol item names its package");
                 let mut certificate = ClosureCertificate { states: Vec::new() };
                 let settled = loop {
@@ -4249,7 +4261,7 @@ fn the_closure_checker_bounds_an_on_each_protocol_on_both_routes() {
                         &request,
                         &certificate,
                         &ModelCheckLimits::default(),
-                        &Cancel::new(),
+                        &mut TestRoot::new().exec(),
                     )
                     .unwrap_or_else(|refusal| panic!("route {}: {refusal:?}", seen.len()));
                     match checked {

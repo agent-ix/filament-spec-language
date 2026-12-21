@@ -35,7 +35,6 @@ mod model_systems_admission;
 mod model_unit_request;
 mod model_unit_subsets;
 mod monitor_second_snapshot;
-mod native_join_checker_limits;
 mod native_source_projection;
 mod native_workflow_family_cases;
 mod negotiation;
@@ -72,6 +71,20 @@ mod short_circuit_integer_division;
 mod spill_ceiling;
 #[path = "../support/mod.rs"]
 pub(crate) mod support;
+
+mod bounded_fixtures;
+pub(crate) use bounded_fixtures::{fixture_package_input, read_wire_graph};
+
+/// Compile named model sources under a fresh bounded fixture context.
+pub(crate) fn fixture_package_input_from_sources<'a>(
+    sources: impl IntoIterator<Item = (&'a str, &'a fsl_foundation::Source)>,
+) -> Result<
+    fsl_model_intake::ModelPackageInput,
+    fsl_semantics::model::intake::ReadFailure<fsl_semantics::model::normalize::ModelRefusal>,
+> {
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input_from_sources(sources, context.bounds(), context.storage())
+}
 mod temporal_clause_run;
 mod temporal_owner_cohort;
 mod wire_schema;

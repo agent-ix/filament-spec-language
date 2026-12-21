@@ -5,12 +5,17 @@
 //! (`it/model_operations.rs`) re-exports it.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, IntegerInterval, ValueType};
+use filament_exact::{Integer, ValueType};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use serde_json::{json, Value};
+
+// Keep this shared fixture independent of its host integration binary's
+// crate-root modules. The wrapper supplies bounded contexts for these calls.
+#[path = "kernel.rs"]
+mod kernel;
 
 pub(crate) fn package_input<'a>(
     documents: impl IntoIterator<Item = &'a [u8]>,
@@ -711,7 +716,7 @@ pub(crate) fn version_number_identity() -> String {
 /// `Int[0, 1000]`.
 pub(crate) fn version_number_bound() -> ValueType {
     ValueType::Int(
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(1000_i64))
+        kernel::interval(Integer::from(0_i64), Integer::from(1000_i64))
             .expect("0 <= 1000 is a nonempty interval"),
     )
 }
@@ -948,7 +953,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = config_unit_with_profiles(document, profiles, body);
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -974,7 +979,7 @@ pub(crate) fn admit_and_assemble_with_profiles(
     .source()
     .reference()
     .clone();
-    PackageDeclarations::assemble(
+    kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -997,9 +1002,8 @@ pub(crate) fn try_assemble_units(
     documents: &[&[u8]],
 ) -> Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    use filament_exact::Cancel;
+
     use fsl_semantics::check::AssemblyLimits;
-    use fsl_semantics::model::intake::admit_units_with_cancel;
 
     let units: Vec<_> = units
         .iter()
@@ -1023,20 +1027,15 @@ pub(crate) fn try_assemble_units(
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let selected = admit_units_with_cancel(
-        &selections,
-        &packages,
-        ModelNormalizationLimits::default(),
-        &Cancel::new(),
-    )
-    .expect("each unit's model selection admits");
-    PackageDeclarations::assemble_units(
+    let selected =
+        kernel::admit_units(&selections, &packages, ModelNormalizationLimits::default())
+            .expect("each unit's model selection admits");
+    kernel::assemble_units(
         crate::TEST_PACKAGE_NAME.to_owned(),
         units,
         selected,
         Vec::new(),
         AssemblyLimits::default(),
-        &Cancel::new(),
     )
 }
 
@@ -1447,11 +1446,12 @@ pub(crate) fn admit(
 > {
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    admit_unit(
+    kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
+    .map_err(|refusal| *refusal)
 }
 
 /// Admits and assembles `document` into `PackageDeclarations`, over a unit
@@ -1461,7 +1461,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let (unit, packages) = config_unit(document);
     let built = parse_and_build(&unit);
-    let models = admit_unit(
+    let models = kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
@@ -1478,7 +1478,7 @@ pub(crate) fn admit_and_assemble(document: &[u8]) -> Result<PackageDeclarations,
     .source()
     .reference()
     .clone();
-    PackageDeclarations::assemble(
+    kernel::assemble(
         raw,
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,

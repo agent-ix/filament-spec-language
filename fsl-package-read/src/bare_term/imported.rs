@@ -99,13 +99,7 @@ fn reserve<T>(
         .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
         .ok_or(UseSourceRefusal::SizeOverflow)?;
     preparation.work(values.len() as u128)?;
-    filament_contract_model::CheckedTraversalBudget::charge(
-        preparation,
-        filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-            bytes,
-            locus: LOCUS,
-        },
-    )?;
+    preparation.storage(0, bytes as u128)?;
     values
         .try_reserve_exact(additional)
         .map_err(WireGraphPreparationError::Allocation)
@@ -192,9 +186,8 @@ impl BarePackage<'_> {
                 graph,
                 world,
                 model,
-                &root,
+                (&root, owner.clone()),
                 &mut frame,
-                owner.clone(),
                 preparation,
             )?;
             native_row::node(preparation, LOCUS, &node.node_id)?;
@@ -234,7 +227,9 @@ impl BarePackage<'_> {
         preparation: &mut InputPreparation<'_>,
     ) -> Result<(DeclarationKey, EffectiveId, bool), ImportedClauseFailure> {
         preparation.work(1)?;
-        let (context, name) = self.operation_anchor_ref(anchor).ok_or_else(malformed)?;
+        let (context, name) = self
+            .operation_anchor_ref(anchor, preparation.bounds(), preparation.storage_owner())?
+            .ok_or_else(malformed)?;
         preparation.work(name.len() as u128)?;
         let (package, original) = self
             .model_context_owner(context, preparation)?
@@ -299,11 +294,11 @@ impl BarePackage<'_> {
         graph: &WireGraph,
         world: &crate::BareWorld,
         model: &StateModel,
-        root: &NodeKey,
+        expression: (&NodeKey, ExpressionOwner),
         frame: &mut ImportedBinders,
-        owner: ExpressionOwner,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<ReaderProtocolProjection, ImportedClauseFailure> {
+        let (root, owner) = expression;
         let (_, identities) = self.witness()?;
         let context = std::cell::RefCell::new(preparation);
         let lookup = LookupPreparation::new(&context);

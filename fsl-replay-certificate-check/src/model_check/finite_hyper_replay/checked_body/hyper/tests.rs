@@ -4,11 +4,12 @@
 use super::*;
 use crate::spine::{self, ComposedUnit};
 use filament_eval::FamilyOutcome;
-use filament_exact::{FieldValue, Integer, ObjectId, Outcome, ScalarLimits, UniverseId};
+use filament_exact::{FieldValue, Outcome, UniverseId};
 use filament_semantic_value::catalog::UndefinedCoded;
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_model_intake::package_input;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -21,9 +22,14 @@ fn fixture(
     ComposedUnit,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    let packages =
-        package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
-            .expect("the real ConfigVersion domain admits");
+    let root = crate::exec_fixture::Root::new();
+    let context = root.ctx();
+    let packages = package_input(
+        [crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()],
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the real ConfigVersion domain admits");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -45,22 +51,6 @@ fn fixture(
     (unit, packages)
 }
 
-fn limits() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 4096,
-        decimal_digits: 1000,
-        scale_expansion: 1000,
-        text_input_bytes: 1000,
-        text_scalars: 1000,
-        normalized_scalars: 1000,
-        unit_edges: 100,
-        value_occurrences: 10000,
-        work_units: 10000,
-        result_units: 10000,
-        projection_bytes: 10000,
-    }
-}
-
 fn clause(unit: &ComposedUnit) -> &CheckedHyperClause {
     &unit.package.checked().hyper_clauses()[0]
 }
@@ -78,17 +68,40 @@ fn reference(unit: &ComposedUnit, clause: &CheckedHyperClause) -> ObjectReferenc
     let key = unit
         .package
         .checked()
-        .object_type_key(&object_type.clone())
+        .object_type_key(&object_type)
         .expect("the actual checked object type resolves");
-    let universe = fsl_semantics::model::key::object_type_node_key(key)
-        .expect("the domain declaration has its structural universe key");
-    ObjectReference::new(
-        UniverseId::new(universe),
+    let universe = fsl_semantics::model::key::object_type_node_key(
+        key,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the domain declaration has its structural universe key");
+    fsl_replay_base::test_support::fixture_object_reference(
+        UniverseId::construct(
+            universe,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the fixture universe fits"),
         object_type,
-        ObjectId::new("v").expect("nonempty key"),
+        "v",
+    )
+}
+fn with_identity(reference: &ObjectReference, identity: &str) -> ObjectReference {
+    let universe = UniverseId::construct(
+        reference.universe().root_type().clone(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the fixture universe fits");
+    fsl_replay_base::test_support::fixture_object_reference(
+        universe,
+        reference.object_type().clone(),
+        identity,
     )
 }
 fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> ObjectEnvironment {
+    let fixture = FixtureContext::new();
     ObjectEnvironment::new(
         ObjectClosure::new(
             unit.package.checked().scope().types(),
@@ -96,10 +109,12 @@ fn environment(unit: &ComposedUnit, key: &ObjectReference, version: i64) -> Obje
                 key.clone(),
                 vec![(
                     "versionNumber",
-                    FieldValue::Present(Value::Integer(Integer::from(version))),
+                    FieldValue::Present(Value::Integer(fixture_integer_value(i128::from(version)))),
                 )],
             )],
             &[],
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the typed model object closure admits"),
     )
@@ -125,13 +140,13 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
     let reference = reference(&unit, clause);
     let zero = environment(&unit, &reference, 0);
     let one = environment(&unit, &reference, 1);
-    let cancel = Cancel::new();
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
     let package = SubjectPackage::Source {
         package: &unit.package,
         read: None,
     };
     for (components, expected) in [([&zero, &zero], true), ([&zero, &one], false)] {
-        let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
         truth(
             evaluate_hyper_atom(
                 &package,
@@ -140,7 +155,7 @@ fn source_atom_reads_each_actual_component_with_one_shared_reference() {
                 bindings(clause, &reference),
                 &components,
                 None,
-                &mut meter,
+                context.exec_mut(),
             )
             .expect("the real source atom evaluates"),
             expected,
@@ -172,8 +187,8 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
             }
         })
         .collect();
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
     let result = evaluate_hyper_atom(
         &SubjectPackage::Source {
             package: &unit.package,
@@ -184,7 +199,7 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         slots,
         &[&absent, &present],
         None,
-        &mut meter,
+        context.exec_mut(),
     )
     .expect("absence is a typed evaluation result");
     let FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause)) = result.outcome else {
@@ -198,14 +213,6 @@ fn absent_parameter_survives_helper_argument_and_let_until_its_actual_read() {
         }
         .undefined_record()
     );
-    assert_eq!(
-        meter
-            .admitted_charges()
-            .iter()
-            .filter(|charge| charge.point == filament_exact::ChargePoint::FunctionCall)
-            .count(),
-        1
-    );
 }
 
 #[test]
@@ -218,24 +225,39 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
     let one = environment(&unit, &reference, 1);
     let read_limits =
         fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-    let mut joins = read_limits.native_join_budget();
-    let evidence =
-        fsl_package_read::internal::package_admission::checked_package_evidence(&packages, &std::collections::BTreeMap::new())
-            .expect("the actual selected domain supplies native admission evidence");
-    let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
-        unit.emitted.bytes(),
-        &evidence,
-        &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-        read_limits,
-        &mut joins,
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
+    let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+        &packages,
+        &std::collections::BTreeMap::new(),
     )
-    .expect("the genuine emitted package admits");
-    let identities =
-        fsl_package_read::source_read::identity_rows(unit.emitted_unit.emission(), &admitted, &mut joins)
-            .expect("the actual emission identity rows join");
-    let equality =
-        fsl_package_read::source_read::equality_witness(unit.emitted_unit.emission(), &admitted, &mut joins)
-            .expect("the actual equality witness joins");
+    .expect("the actual selected domain supplies native admission evidence");
+    let admitted =
+        fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
+            unit.emitted.bytes(),
+            &evidence,
+            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+            read_limits,
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("the genuine emitted package admits");
+    let root = crate::exec_fixture::Root::new();
+    let mut context = root.ctx();
+    let identities = fsl_package_read::source_read::identity_rows(
+        unit.emitted_unit.emission(),
+        &admitted,
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the actual emission identity rows join");
+    let equality = fsl_package_read::source_read::equality_witness(
+        unit.emitted_unit.emission(),
+        &admitted,
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the actual equality witness joins");
     let bare = BarePackage::new(&admitted)
         .with_canonical_bytes(unit.emitted.bytes())
         .with_supply(
@@ -243,19 +265,24 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut joins,
+            context.bounds(),
+            context.builder(),
         )
         .expect("the actual package supplies admit");
-    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
-        .expect("the original package model metadata admits");
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the original package model metadata admits");
     let claim = source_clause
         .occurrence()
         .expect("the assembled source clause has its occurrence");
     let rebuilt = input
-        .hyper_clause(claim, 10000)
+        .hyper_clause(claim, 10000, context.bounds(), context.builder())
         .expect("the admitted clause rebuilds");
-    let cancel = Cancel::new();
-    let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
     truth(
         evaluate_hyper_atom(
             &SubjectPackage::Package(&input),
@@ -264,7 +291,7 @@ fn admitted_package_atom_uses_its_own_projection_and_component_slots() {
             bindings(&rebuilt, &reference),
             &[&zero, &one],
             None,
-            &mut meter,
+            context.exec_mut(),
         )
         .expect("the actual bytes-only atom evaluates"),
         false,
@@ -277,11 +304,7 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
     let (unit, _) = fixture("v.versionNumber @ a = v.versionNumber @ b", "");
     let clause = clause(&unit);
     let named = reference(&unit, clause);
-    let other = ObjectReference::new(
-        named.universe().clone(),
-        named.object_type().clone(),
-        ObjectId::new("w").expect("nonempty key"),
-    );
+    let other = with_identity(&named, "w");
     let reads = BTreeMap::new();
     let (context, _) = Context::bind(
         vec![
@@ -290,11 +313,7 @@ fn an_absent_reference_naming_no_absent_parameter_faults_instead_of_naming_anoth
                 population: fsl_semantics::model::key::PopulationKey::decode("first".to_owned()),
             },
             HyperSlot::Absent {
-                key: ObjectReference::new(
-                    other.universe().clone(),
-                    other.object_type().clone(),
-                    ObjectId::new("x").expect("nonempty key"),
-                ),
+                key: with_identity(&other, "x"),
                 population: fsl_semantics::model::key::PopulationKey::decode("second".to_owned()),
             },
         ],
@@ -325,11 +344,14 @@ fn a_node_naming_no_component_faults_with_two_environments_and_reads_the_only_on
         matches!(context.objects(node), Err(Halt::Fault(_))),
         "a node that names no component must not read component 0 of two"
     );
+    let root = crate::exec_fixture::Root::new();
+    let mut execution = root.ctx();
     let reference_fault = context.reference(
         node,
         World::Source(unit.package.checker_record()),
         reference.object_type(),
         b"v",
+        execution.exec_mut(),
     );
     assert!(matches!(reference_fault, Err(Halt::Fault(_))));
 

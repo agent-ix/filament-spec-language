@@ -9,15 +9,7 @@ pub(crate) fn replay_with_temporal_selections(
     selections: &[fsl_package_base::TemporalClockSelection],
     limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
-        route: fsl_replay_engine::execute::ReplayRoute::Source {
-            temporal_selections: selections,
-        },
-        ..fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, &mut owner)
-    })
+    replay_source_fixture(wire, selections, limits, &filament_exact::Cancel::new())
 }
 
 pub(crate) fn replay_with_cancel(
@@ -25,13 +17,7 @@ pub(crate) fn replay_with_cancel(
     limits: ReplayLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
-        cancel: Some(cancel),
-        ..fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, &mut owner)
-    })
+    replay_source_fixture(wire, &[], limits, cancel)
 }
 
 pub(crate) fn replay_with_cancel_and_temporal_selections(
@@ -40,14 +26,5 @@ pub(crate) fn replay_with_cancel_and_temporal_selections(
     limits: ReplayLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
-    let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = test_output_owner(&wire);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire, limits);
-    fsl_replay_engine::execute::replay(fsl_replay_engine::execute::ReplayJob {
-        route: fsl_replay_engine::execute::ReplayRoute::Source {
-            temporal_selections: selections,
-        },
-        cancel: Some(cancel),
-        ..fsl_replay_engine::execute::ReplayJob::new(request, &packages, limits, &mut owner)
-    })
+    replay_source_fixture(wire, selections, limits, cancel)
 }

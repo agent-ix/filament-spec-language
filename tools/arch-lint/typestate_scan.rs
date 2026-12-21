@@ -902,7 +902,7 @@ mod tests {
 
     /// Every item allowed to hand back an owned stage-output type, by
     /// (file, `Self` type, name), and why.
-    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 37] = [
+    const STAGE_CONSTRUCTORS: [(&str, Option<&str>, &str); 38] = [
         // S3: the checker, every entry point of `S3_ENTRY_NAMES`.
         (
             S3_CONSTRUCTOR.file,
@@ -948,6 +948,14 @@ mod tests {
             S3_CONSTRUCTOR.file,
             Some("SourceCheckedGraph"),
             "try_map_unit_refusals",
+        ),
+        // The bounded copy of a graph the checker returned, in place of
+        // `Clone`: it copies that graph under the caller's bounds and storage
+        // and builds none from unchecked input.
+        (
+            S3_CONSTRUCTOR.file,
+            Some("SourceCheckedGraph"),
+            "checked_copy",
         ),
         // S3: the Assembly stage of `check_retaining_protocols`; it builds the
         // one graph that entry point returns and is `pub(in crate::check)`.
@@ -1633,7 +1641,7 @@ mod tests {
     /// FR-088-AC-8 (TC-260, partial: steps 1 and 2, and step 3 for fields
     /// whose name says they hold a type): `ValueTypeRef` is defined once in
     /// the FSL crates, as exactly `{Clock, Native(NativeValueType),
-    /// Package(DeclarationKey), Unit(String), Resolved(Box<ValueType>)}`.
+    /// Package(DeclarationKey), Unit(String), Resolved(StorageBox<ValueType>)}`.
     /// `Resolved` holds only source object member types (FR-569).
     /// `Clock` is a place in a timed
     /// model (FR-230) and carries no field; `Unit`'s string is a unit name the
@@ -1664,7 +1672,7 @@ mod tests {
         let native: BTreeSet<String> = ["NativeValueType".to_owned()].into();
         let package: BTreeSet<String> = ["DeclarationKey".to_owned()].into();
         let unit: BTreeSet<String> = ["String".to_owned()].into();
-        let resolved: BTreeSet<String> = ["Box".to_owned(), "ValueType".to_owned()].into();
+        let resolved: BTreeSet<String> = ["StorageBox".to_owned(), "ValueType".to_owned()].into();
         assert_eq!(
             variants,
             [

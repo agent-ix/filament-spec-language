@@ -3,11 +3,13 @@
 
 mod modes;
 
-use super::refinement_fixture::{World, UNLIMITED};
-use filament_exact::{Cancel, Origin, Role};
+use super::refinement_fixture::World;
+use filament_exact::{Origin, Role};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_eval::simulation::model::PackageModelInput;
+use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
 use fsl_package::{emit, temporal_clock_selection, EmitRequest};
 use fsl_package_base::{EmitLimits, V2ReadLimits};
 use fsl_package_read::analysis_view::AnalysisView;
@@ -19,7 +21,7 @@ use fsl_replay::{
 use fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks;
 use ix_trace_rs::trace;
 use serde_json::json;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[test]
 #[trace("FR-1051-AC-43")]
@@ -115,10 +117,11 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
         let admitted =
             fsl_package::admit_checked_package(&bytes, world.package_provision(), limits)
                 .expect("both exact same-kind selections are legitimate package input");
-        let mut budget = limits.native_join_budget();
+        let bounds = test_bounds();
+        let ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
         // These unchanged model/object/field identities come from the
         // shared owner; no source-body equality is asserted for the wire variant.
-        let identities = fsl_package_read::identity_rows(&emission, &admitted, &mut budget)
+        let identities = fsl_package_read::identity_rows(&emission, &admitted, ctx.bounds(), ctx.builder())
             .expect("the unchanged model identities");
         let bare = BarePackage::new(&admitted)
             .with_supply(
@@ -126,20 +129,20 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                     identities: &identities,
                     equality: None,
                 },
-                &mut budget,
+                ctx.bounds(),
+                ctx.builder(),
             )
             .expect("the original identity supply");
-        let cancel = Cancel::new();
-        let input = PackageModelInput::of_with_native_budget(
+        let input = PackageModelInput::of_bounded(
             &bare,
             world.package_provision(),
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            &cancel,
-            Some(&mut budget),
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("the package's native model forms")
         .with_reference_budget(
-            Arc::new(Mutex::new(budget)),
+            Arc::new(ReferenceExecution::new(ctx.bounds(), ctx.builder())),
             IdentityLimits {
                 input_bytes: 1_000_000,
             },
@@ -152,14 +155,26 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                 .find(|row| row.name.as_ref() == name)
                 .unwrap();
             let claim = OccurrenceKey::new(
-                bare.node_key(&named.declaration).unwrap(),
-                Origin::new(Role::new("claim"), named.occurrence),
+                bare.node_key(&named.declaration, ctx.bounds(), ctx.builder())
+                    .expect("bounded key read")
+                    .expect("the clock clause is present"),
+                Origin::construct(
+                    Role::construct("claim".to_owned(), fixture_bounds(), fixture_storage())
+                        .unwrap(),
+                    named.occurrence,
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .unwrap(),
             );
             let clause = input
-                .temporal_run_clause(&claim, 100_000)
+                .temporal_run_clause(&claim, 100_000, fixture_bounds(), fixture_storage())
                 .expect("the actual package clause and profile");
             if name == "ClockA" {
-                let view = bare.temporal_subject(&named.declaration).unwrap();
+                let view = bare
+                    .temporal_subject(&named.declaration, ctx.bounds(), ctx.builder())
+                    .expect("the live route can read the temporal subject")
+                    .expect("the named declaration is a temporal subject");
                 let uses = view.formula_graph();
                 assert!(
                     uses.iter().enumerate().any(|(at, node)| {
@@ -174,13 +189,15 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                         &admitted,
                         &named.declaration,
                         1,
+                        ctx.bounds(),
+                        ctx.builder(),
                     ),
-                    Err(fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge)
+                    Ok(Err(fsl_package_read::checked_views::ViewRefusal::FormulaTooLarge))
                 ));
             }
             let mut selected = source_rows[index].clone();
             selected.definition.authority = authorities[index].into();
-            let simulation = world.concrete_request(UNLIMITED);
+            let simulation = world.concrete_request();
             let subject = CheckedSubject {
                 package: SubjectPackage::Package(&input),
                 binding: SubjectBinding {
@@ -195,14 +212,15 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                 reference_budget: None,
             };
             validate_settlement_clocks(&subject, CheckItem::Clause { claim: &claim }, &[],
-                &SettlementClockSelection::RetainedNative)
+                &SettlementClockSelection::RetainedNative, &ctx)
                 .expect("the top-level gate authenticates the actual retained bounded clock without a formula read");
             assert!(
                 validate_settlement_clocks(
                     &subject,
                     CheckItem::Clause { claim: &claim },
                     &[],
-                    &SettlementClockSelection::Configured(Vec::new())
+                    &SettlementClockSelection::Configured(Vec::new()),
+                    &ctx,
                 )
                 .is_err(),
                 "an explicitly empty configured clock is not the retained-native selector"
@@ -212,7 +230,8 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                     &subject,
                     CheckItem::Clause { claim: &claim },
                     std::slice::from_ref(&selected),
-                    &SettlementClockSelection::RetainedNative
+                    &SettlementClockSelection::RetainedNative,
+                    &ctx,
                 )
                 .is_err(),
                 "retained-native cannot accept repeated external clock rows"
@@ -222,6 +241,7 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                 CheckItem::Clause { claim: &claim },
                 std::slice::from_ref(&selected),
                 &SettlementClockSelection::Configured(vec![selected.clone()]),
+                &ctx,
             )
             .expect(
                 "the top-level configured gate retains the exact full profile authority and region",
@@ -244,6 +264,7 @@ fn package_clock_preflight_binds_distinct_authorities_of_the_same_profile_kind()
                     CheckItem::Clause { claim: &claim },
                     std::slice::from_ref(&wrong),
                     &SettlementClockSelection::Configured(vec![wrong.clone()]),
+                    &ctx,
                 )
                 .expect_err("another full authority or declaration region cannot supply the clock");
                 let ReplayRefusal::ModelTrace(error) = refusal else {

@@ -43,6 +43,7 @@ fsl-package-base = { workspace = true, features = ["std"] }
 fsl-replay = { path = "../fsl-replay" }
 fsl-replay-base = { workspace = true }
 fsl-replay-certificate-check = { workspace = true }
+fsl-replay-spine = { workspace = true }
 # EN-1 reads the checked temporal clause and the subject's admission
 # failure (layer 3), and the fairness set and property form (SV).
 fsl-semantics = { path = "../fsl-semantics" }
@@ -85,13 +86,14 @@ tl-syntax = { git = "https://github.com/agent-ix/tl-syntax.git", rev = "9f7b1c86
 # and the candidate that `Por::ample` decides on. Only the dev-dependency on
 # this crate enables the feature; no shipped build has the methods.
 [features]
-test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-engine-kernel/test-support", "fsl-engine-arms/test-support", "fsl-engine-explicit/test-support", "fsl-engine-zone/test-support", "fsl-engine-probabilistic/test-support", "fsl-engine-statistical/test-support", "fsl-engine-protocol/test-support"]
+test-support = ["fsl-eval/test-support", "fsl-replay/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support", "fsl-engine-kernel/test-support", "fsl-engine-arms/test-support", "fsl-engine-explicit/test-support", "fsl-engine-zone/test-support", "fsl-engine-probabilistic/test-support", "fsl-engine-statistical/test-support", "fsl-engine-protocol/test-support"]
 engine-probe = ["fsl-eval/engine-probe", "fsl-engine-explicit/engine-probe"]
 [dev-dependencies]
+fsl-replay-base = { workspace = true, features = ["test-support"] }
 # Unit tests exercise the shared producer kernel's scripted test seam.
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
 fsl-forms = { path = "../fsl-forms" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "c57d072c7628ab46d50c5753d0c0f5f7040ec674" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", branch = "track/bounded-exec" }
 # Isolate scratch-lifecycle observations from concurrent test processes.
 tempfile = "3.27.0"
 fsl-definitional-reference = { path = "../fsl-definitional-reference", features = ["test-support"] }
@@ -100,7 +102,7 @@ fsl-definitional-reference = { path = "../fsl-definitional-reference", features 
 semver = "1.0.28"
 sha2 = "0.10.9"
 fsl-certificate-mutation = { path = "../fsl-certificate-mutation", features = ["test-support"] }
-# FR-940-AC-24 compares complete tuple-evaluation charge logs on both routes.
+# The bounded exact kernel used for value comparisons and cancellation stops.
 filament-exact = { workspace = true, features = ["test-support"] }
 filament-specification = { workspace = true }
 # The analyze request stubs (FR-620 to FR-636) read `native-analyze/1`

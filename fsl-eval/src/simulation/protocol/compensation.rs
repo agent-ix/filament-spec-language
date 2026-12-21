@@ -21,10 +21,11 @@
 //! its instance finishes, or until a new registration of the same template
 //! and thread takes its ordinal.
 
+use crate::context::EvalContext;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::CheckedBody;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Outcome, Value};
+use filament_exact::{Outcome, Stop, StorageBox, Value};
 use ix_trace_rs::implements;
 
 use super::identity::{ProtocolTransition, StepKind, ThreadPath, WaitCause};
@@ -114,29 +115,51 @@ pub(super) enum Decided {
 
 impl<M: MemoryModel> ProtocolSystem<'_, M> {
     /// The values of `instance`'s protocol captures, which the template
-    /// stages bind ahead of the template's own captures (FR-381).
-    pub(super) fn protocol_values(instance: &Instance) -> impl Iterator<Item = Option<Value>> + '_ {
-        instance.captures.iter().map(|bound| bound.value.clone())
+    /// stages bind ahead of the template's own captures (FR-381), copied
+    /// under `ctx`.
+    ///
+    /// # Errors
+    /// The stop of copying a value under `ctx`.
+    pub(super) fn protocol_values(
+        instance: &Instance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<Option<Value>>, Stop> {
+        instance
+            .captures
+            .iter()
+            .map(|bound| super::frame_value(bound.value.as_ref(), ctx))
+            .collect()
     }
 
     /// The activation binder's value in `instance`, when the protocol
-    /// activates `on each`.
-    pub(super) fn activation_value(&self, instance: &Instance) -> Option<Option<Value>> {
-        self.program.activation_slot.map(|_| {
-            instance
-                .trigger
-                .as_ref()
-                .and_then(|bound| bound.value.clone())
-        })
+    /// activates `on each`, copied under `ctx`.
+    ///
+    /// # Errors
+    /// The stop of copying the value under `ctx`.
+    pub(super) fn activation_value(
+        &self,
+        instance: &Instance,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<Option<Value>>, Stop> {
+        if self.program.activation_slot.is_none() {
+            return Ok(None);
+        }
+        let value = instance.trigger.as_ref().and_then(|bound| bound.value.as_ref());
+        super::frame_value(value, ctx).map(Some)
     }
 
-    /// The capture values of `registration`'s first `count` captures.
-    fn captured(registration: &Registration, count: usize) -> Vec<Option<Value>> {
+    /// The capture values of `registration`'s first `count` captures,
+    /// copied under `ctx`.
+    fn captured(
+        registration: &Registration,
+        count: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Vec<Option<Value>>, Stop> {
         registration
             .captures
             .iter()
             .take(count)
-            .map(|bound| bound.value.clone())
+            .map(|bound| super::frame_value(bound.value.as_ref(), ctx))
             .collect()
     }
 
@@ -149,8 +172,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &Expression<'_>,
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decided, ExpansionStop> {
-        self.decide_expression(&template.name, body, frame, &next.model)
+        self.decide_expression(&template.name, body, frame, &next.model, ctx)
     }
 
     /// The value of `body` over `frame` at the model state `model`, or the
@@ -163,8 +187,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &CheckedBody,
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decided, ExpansionStop> {
-        self.decide_expression(owner, &Expression::Source(body), frame, model)
+        self.decide_expression(owner, &Expression::Source(body), frame, model, ctx)
     }
 
     #[implements("FR-1048-AC-3")]
@@ -174,12 +199,14 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         body: &Expression<'_>,
         frame: Vec<Option<Value>>,
         model: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Decided, ExpansionStop> {
-        let evaluation = self.evaluate_expression(body, frame, model)?;
-        if let FamilyOutcome::Evaluated(Outcome::Completed(value)) = &evaluation.outcome {
-            return Ok(Decided::Value(value.clone()));
-        }
-        match verdict(evaluation.outcome, evaluation.location.as_ref()) {
+        let evaluation = self.evaluate_expression(body, frame, model, ctx)?;
+        let outcome = match evaluation.outcome {
+            FamilyOutcome::Evaluated(Outcome::Completed(value)) => return Ok(Decided::Value(value)),
+            outcome => outcome,
+        };
+        match verdict(outcome, evaluation.location.as_ref()) {
             ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(stop) = outcome.allocation_stop() {
                     return Err(stop);
@@ -200,8 +227,9 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         frame: Vec<Option<Value>>,
         next: &ProtocolState<M>,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<bool>, ExpansionStop> {
-        match self.decide_template(template, body, frame, next)? {
+        match self.decide_template(template, body, frame, next, ctx)? {
             Decided::Value(Value::Boolean(value)) => Ok(Some(value)),
             Decided::Value(_) => Err(super::broken()),
             Decided::Undecided(finding) => {
@@ -228,6 +256,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         node: ProtocolNodeId,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         if self.program.templates.is_empty() {
             return Ok(true);
@@ -248,16 +277,16 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let record = record.as_ref().ok_or_else(|| {
                         ProtocolRefusal::fault("an-activation-step-binds-its-record")
                     })?;
-                    self.activate(next, ordinal, index, template, record, findings)
+                    self.activate(next, ordinal, (index, template), record, findings, ctx)
                 }
                 RecordFold::Register(index, template) => {
                     if Self::closed(Self::instance(next, ordinal)?, template) {
                         return Ok(true);
                     }
                     let forward = record
-                        .clone()
+                        .as_ref()
                         .ok_or_else(|| ProtocolRefusal::fault("an-effect-binds-its-record"))?;
-                    self.register(next, ordinal, path, index, forward, findings)
+                    self.register(next, (ordinal, path), index, forward, findings, ctx)
                 }
             },
         )
@@ -269,31 +298,35 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
     fn register(
         &self,
         next: &mut ProtocolState<M>,
-        ordinal: u64,
-        path: &ThreadPath,
+        (ordinal, path): (u64, &ThreadPath),
         index: usize,
-        forward: Value,
+        forward: &StorageBox<Value>,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let template = self.program.template(index)?;
         // `[forward, over, activation binder, protocol captures, ...]`.
         let leading: Vec<Option<Value>> = {
             let instance = Self::instance(next, ordinal)?;
-            [Some(forward), Some(instance.over.clone())]
-                .into_iter()
-                .chain(self.activation_value(instance))
-                .chain(Self::protocol_values(instance))
-                .collect()
+            let mut leading = vec![
+                super::frame_value(Some(forward), ctx)?,
+                super::frame_value(Some(&instance.over), ctx)?,
+            ];
+            leading.extend(self.activation_value(instance, ctx)?);
+            leading.extend(Self::protocol_values(instance, ctx)?);
+            leading
         };
         let mut captures: Vec<Bound> = Vec::with_capacity(template.registration.len());
         for (_, initializer) in &template.registration {
-            let mut frame = leading.clone();
-            frame.extend(captures.iter().map(|bound| bound.value.clone()));
-            match self.decide_template(template, initializer, frame, next)? {
-                Decided::Value(value) => captures.push(Bound {
-                    enc: value_enc(&value, self.model.typing()),
-                    value: Some(value),
-                }),
+            let mut frame = super::copy_frame(&leading, ctx)?;
+            for bound in &captures {
+                frame.push(super::frame_value(bound.value.as_ref(), ctx)?);
+            }
+            match self.decide_template(template, initializer, frame, next, ctx)? {
+                Decided::Value(value) => {
+                    let enc = value_enc(&value, self.model.typing());
+                    captures.push(Bound::retained(value, enc, ctx)?);
+                }
                 Decided::Undecided(finding) => {
                     findings.push(*finding);
                     return Ok(false);
@@ -332,10 +365,10 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         &self,
         next: &mut ProtocolState<M>,
         ordinal: u64,
-        index: usize,
-        template: &Template<'_>,
+        (index, template): (usize, &Template<'_>),
         trigger: &Value,
         findings: &mut Vec<ModelFinding>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<bool, ExpansionStop> {
         let waiting: Vec<(Registered, Registration)> = Self::instance(next, ordinal)?
             .lifecycle
@@ -350,17 +383,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let (protocol, instance_over) = {
             let instance = Self::instance(next, ordinal)?;
             (
-                Self::protocol_values(instance).collect::<Vec<Option<Value>>>(),
+                Self::protocol_values(instance, ctx)?,
                 instance.over.clone(),
             )
         };
         for (key, mut registration) in waiting {
             // `[trigger, protocol captures, registration captures, over]`.
-            let mut frame = vec![Some(trigger.clone())];
-            frame.extend(protocol.iter().cloned());
-            frame.extend(Self::captured(&registration, count));
-            frame.push(Some(instance_over.clone()));
-            match self.holds(template, &template.guard, frame, next, findings)? {
+            let mut frame = vec![Some(trigger.checked_copy(ctx.bounds(), ctx.builder())?)];
+            frame.extend(super::copy_frame(&protocol, ctx)?);
+            frame.extend(Self::captured(&registration, count, ctx)?);
+            frame.push(super::frame_value(Some(&instance_over), ctx)?);
+            match self.holds(template, &template.guard, frame, next, findings, ctx)? {
                 None => return Ok(false),
                 Some(false) => continue,
                 Some(true) => {}
@@ -368,14 +401,17 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             for (_, initializer) in &template.activation {
                 // `[trigger, over, protocol captures, registration captures,
                 // earlier activation captures]`.
-                let mut frame = vec![Some(trigger.clone()), Some(instance_over.clone())];
-                frame.extend(protocol.iter().cloned());
-                frame.extend(Self::captured(&registration, usize::MAX));
-                match self.decide_template(template, initializer, frame, next)? {
-                    Decided::Value(value) => registration.captures.push(Bound {
-                        enc: value_enc(&value, self.model.typing()),
-                        value: Some(value),
-                    }),
+                let mut frame = vec![
+                    Some(trigger.checked_copy(ctx.bounds(), ctx.builder())?),
+                    super::frame_value(Some(&instance_over), ctx)?,
+                ];
+                frame.extend(super::copy_frame(&protocol, ctx)?);
+                frame.extend(Self::captured(&registration, usize::MAX, ctx)?);
+                match self.decide_template(template, initializer, frame, next, ctx)? {
+                    Decided::Value(value) => {
+                        let enc = value_enc(&value, self.model.typing());
+                        registration.captures.push(Bound::retained(value, enc, ctx)?);
+                    }
                     Decided::Undecided(finding) => {
                         findings.push(*finding);
                         return Ok(false);
@@ -453,6 +489,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         path: &ThreadPath,
         rest: Rest,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let (index, retry) = match rest {
             Rest::Compensate(index) => (index, false),
@@ -491,7 +528,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             expired,
         ));
         if retry {
-            self.cend(state, ordinal, path, template, registration, gathered)?;
+            self.cend(state, ordinal, path, (template, registration), gathered, ctx)?;
         }
         if compensating.count >= template.attempts || Self::closed(instance, template) {
             return Ok(());
@@ -506,6 +543,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
             template,
             retry,
             gathered,
+            ctx,
         )?;
         if !self.gate(state, path, GatedStep::Attempt) {
             return Ok(());
@@ -514,7 +552,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let observed = self.memory.observe(&state.memory, path, &state.model);
         let (dispatched, applications) =
             self.model
-                .apply_compensation(&observed, &operation, &mut gathered.budget)?;
+                .apply_compensation(&observed, &operation, &mut gathered.budget, ctx)?;
         gathered.findings.extend(applications.findings);
         // ST-16 and ST-17 depend on dispatch, once per admitted record,
         // independently of the number of calls and their post-states.
@@ -619,6 +657,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         template: &Template<'_>,
         retry: bool,
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Bound>, ExpansionStop> {
         let AttemptOf {
             instance,
@@ -627,7 +666,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         } = of;
         let values = self
             .model
-            .values_of(&template.attempt_type, &state.model, &mut gathered.budget)?
+            .values_of(&template.attempt_type, &state.model, &mut gathered.budget, ctx)?
             .ok_or_else(|| ProtocolRefusal::fault("an-attempt-type-is-bounded"))?;
         let earlier = if retry && template.keeps_attempt {
             let held = compensating
@@ -641,25 +680,27 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         let mut records = Vec::with_capacity(values.len());
         for value in values {
             if retry {
-                let mut frame = vec![earlier.clone(), Some(value.clone())];
-                frame.extend(Self::protocol_values(instance));
-                frame.extend(Self::captured(registration, usize::MAX));
-                frame.push(Some(instance.over.clone()));
+                let mut frame = vec![
+                    super::frame_value(earlier.as_ref(), ctx)?,
+                    Some(value.checked_copy(ctx.bounds(), ctx.builder())?),
+                ];
+                frame.extend(Self::protocol_values(instance, ctx)?);
+                frame.extend(Self::captured(registration, usize::MAX, ctx)?);
+                frame.push(super::frame_value(Some(&instance.over), ctx)?);
                 if self.holds(
                     template,
                     &template.retry,
                     frame,
                     state,
                     &mut gathered.findings,
+                    ctx,
                 )? != Some(true)
                 {
                     continue;
                 }
             }
-            records.push(Bound {
-                enc: value_enc(&value, self.model.value_typing()),
-                value: Some(value),
-            });
+            let enc = value_enc(&value, self.model.value_typing());
+            records.push(Bound::retained(value, enc, ctx)?);
         }
         Ok(records)
     }
@@ -673,13 +714,13 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         state: &ProtocolState<M>,
         ordinal: u64,
         path: &ThreadPath,
-        template: &Template<'_>,
-        registration: &Registration,
+        (template, registration): (&Template<'_>, &Registration),
         gathered: &mut Gathered<M>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let records = if template.reads_recovery {
             self.model
-                .values_of(&template.recovery_type, &state.model, &mut gathered.budget)?
+                .values_of(&template.recovery_type, &state.model, &mut gathered.budget, ctx)?
                 .ok_or_else(|| ProtocolRefusal::fault("a-recovery-type-is-bounded"))?
                 .into_iter()
                 .map(Some)
@@ -689,16 +730,20 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         };
         let instance = Self::instance(state, ordinal)?;
         for record in records {
-            let mut frame = vec![record.clone()];
-            frame.extend(Self::protocol_values(instance));
-            frame.extend(Self::captured(registration, usize::MAX));
-            frame.push(Some(instance.over.clone()));
+            let record = record
+                .map(|value| StorageBox::admitted(value, ctx.bounds(), ctx.builder()))
+                .transpose()?;
+            let mut frame = vec![super::frame_value(record.as_ref(), ctx)?];
+            frame.extend(Self::protocol_values(instance, ctx)?);
+            frame.extend(Self::captured(registration, usize::MAX, ctx)?);
+            frame.push(super::frame_value(Some(&instance.over), ctx)?);
             let Some(recovered) = self.holds(
                 template,
                 &template.recover,
                 frame,
                 state,
                 &mut gathered.findings,
+                ctx,
             )?
             else {
                 continue;
@@ -743,6 +788,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         instance: &Instance,
         path: &ThreadPath,
         index: usize,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<WaitCause, ExpansionStop> {
         let template = self.program.template(index)?;
         if let Some(cause) = self.no_role_instance(instance, template.role) {
@@ -761,7 +807,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         Ok(
             match self
                 .model
-                .first_application(&observed, &operation, &|_| true)?
+                .first_application(&observed, &operation, &|_| true, ctx)?
             {
                 FirstApplication::Precondition(clause) => WaitCause::Precondition { clause },
                 FirstApplication::None | FirstApplication::Enabled(_) => WaitCause::NoPostState,

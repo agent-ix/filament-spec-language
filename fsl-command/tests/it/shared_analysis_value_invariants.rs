@@ -4,6 +4,7 @@
 //! Value-invariant qualification for the package-backed analysis front end.
 
 use super::*;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 fn models() -> Value {
     json!([{"format":"semantic-ir/2.0.0",
@@ -106,7 +107,7 @@ fn compile(directory: &Path) -> Value {
                 "models":models(), "program":{"source":source("unit.native", "Unit")},
                 "output":{"package":"package.json"},
                 "handoff":{"directory":"handoff", "package_name":"shared-invariant-unit",
-                    "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}
+                    "native_join":{"storage":1_u64 << 24}}
             }
         }))
         .unwrap(),
@@ -255,21 +256,10 @@ fn a_taxed_money_value_keeps_the_inherited_invariant_on_the_package_route() {
     );
 }
 
-/// The allowances a package-route run states beside its request.
-#[derive(Default)]
-struct Allowances {
-    /// The semantic `work_units` allowance of the walk.
-    work_units: Option<u64>,
-    /// The native `i2.work_units` allowance the admission and the funded
-    /// invariant-table read share.
-    native_work: Option<u64>,
-}
-
-/// Run the package route's `value_invariants` item under `allowances` and
-/// `cancel`, retaining the original typed refusal if the request stops.
+/// Run the package route's `value_invariants` item under `cancel`, retaining
+/// the original typed refusal if the request stops.
 fn run_package_items(
     directory: &Path,
-    allowances: &Allowances,
     cancel: &filament_exact::Cancel,
     selections: Value,
 ) -> Result<(i32, Value), Box<fsl_command::command::RunError>> {
@@ -284,20 +274,8 @@ fn run_package_items(
         .unwrap(),
     )
     .unwrap();
-    let accounting = allowances.work_units.map(|bound| {
-        std::collections::BTreeMap::from([(fsl_foundation::AccountingSetting::WorkUnits, bound)])
-    });
-    let limits = allowances.native_work.map(|bound| {
-        std::collections::BTreeMap::from([(fsl_foundation::Setting::I2WorkUnits, bound)])
-    });
-    let overrides = fsl_command::command::RequestOverrides {
-        accounting: accounting.as_ref(),
-        limits: limits.as_ref(),
-        ..Default::default()
-    };
     let result = fsl_command::command::run(&fsl_command::command::RunRequest {
         limits: fsl_command::command::RunLimits::default(),
-        overrides,
         providers: Vec::new(),
         options: fsl_analyze::provider::ProviderOptions::default(),
         cancel: Some(cancel),
@@ -307,27 +285,6 @@ fn run_package_items(
         i32::from(result.exit_code),
         serde_json::from_str(&result.value.to_string()).unwrap(),
     ))
-}
-
-/// Whether the package walk ran both paths to success under `allowances`.
-fn walks_both_paths(directory: &Path, allowances: &Allowances) -> (bool, Result<Value, Value>) {
-    match run_package_items(
-        directory,
-        allowances,
-        &filament_exact::Cancel::new(),
-        items(),
-    ) {
-        Ok((exit, document)) => {
-            let outcomes = invariant_outcomes(&document);
-            let walked = exit == 0
-                && outcomes.len() == 2
-                && outcomes
-                    .iter()
-                    .all(|outcome| outcome["disposition"]["category"] == "success");
-            (walked, Ok(document))
-        }
-        Err(refusal) => (false, Err(refusal.value().expect("a refusal envelope"))),
-    }
 }
 
 /// The smallest bound in `1..=ceiling` for which `succeeds` holds, which the
@@ -354,112 +311,29 @@ fn compiled_package_without_source(amount: i64) -> tempfile::TempDir {
     directory
 }
 
-/// FR-940-AC-65: the walk pays the caller's own semantic allowance. The exact
-/// allowance walks both paths; one unit short stops at the first unpaid
-/// charge, so the unpaid path has no result.
-#[trace("FR-940-AC-65", "FR-940-AC-68")]
-#[test]
-fn the_package_walk_pays_the_callers_semantic_allowance() {
-    let directory = compiled_package_without_source(7);
-    let path = directory.path();
-    assert!(walks_both_paths(path, &Allowances::default()).0);
-    let exact = smallest_sufficient(1 << 40, |bound| {
-        walks_both_paths(
-            path,
-            &Allowances {
-                work_units: Some(bound),
-                ..Allowances::default()
-            },
-        )
-        .0
-    });
-    let (_, short) = walks_both_paths(
-        path,
-        &Allowances {
-            work_units: Some(exact - 1),
-            ..Allowances::default()
-        },
-    );
-    let short = short.expect("a short semantic allowance is an item result");
-    assert_eq!(short["category"], "incomplete", "{short}");
-    assert!(invariant_outcomes(&short).len() < 2, "{short}");
-}
-
-/// FR-940-AC-65: the funded read of the invariant table pays the request's
-/// native `i2.work_units` allowance through the command route. The exact
-/// allowance walks both paths; one unit short is the typed stage-limit
-/// refusal of that setting at the table read, never an invalid request.
-#[trace("FR-940-AC-65")]
-#[test]
-fn the_package_table_read_pays_the_callers_native_allowance() {
-    let directory = compiled_package_without_source(7);
-    let path = directory.path();
-    let native = |bound: u64| Allowances {
-        native_work: Some(bound),
-        ..Allowances::default()
-    };
-    let exact = smallest_sufficient(1 << 40, |bound| walks_both_paths(path, &native(bound)).0);
-    let (_, short) = walks_both_paths(path, &native(exact - 1));
-    let short = short.expect("a short native allowance is an item result");
-    let result = &short["items"][0]["result"];
-    assert_eq!(result["code"], "stage_limit_exceeded", "{short}");
-    let text = result["message"].as_str().unwrap_or_default();
-    assert!(text.contains("i2.work_units"), "{short}");
-    assert!(text.contains("type invariant table read"), "{short}");
-}
-
-/// A live handle that counts the charges made under it and trips itself at
-/// the `trip_at`th, so a request is cancelled in the middle of a read.
-fn counting_cancel(
-    trip_at: Option<usize>,
-) -> (
-    std::sync::Arc<filament_exact::Cancel>,
-    std::sync::Arc<std::sync::atomic::AtomicUsize>,
-) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, Weak};
-    let polls = Arc::new(AtomicUsize::new(0));
-    let cancel = Arc::new_cyclic(|handle: &Weak<filament_exact::Cancel>| {
-        let (polls, handle) = (Arc::clone(&polls), handle.clone());
-        filament_exact::Cancel::observing(move || {
-            let seen = polls.fetch_add(1, Ordering::SeqCst) + 1;
-            if trip_at == Some(seen) {
-                handle
-                    .upgrade()
-                    .unwrap()
-                    .cancel(filament_exact::CancelCause::Requested);
-            }
-        })
-    });
-    (cancel, polls)
-}
-
-/// A cancellation observed during model preparation stops the request
-/// before another package selection can replace its original cause.
+/// A pre-cancelled request stops before another package selection can replace
+/// its original cause.
 #[trace("FR-940-AC-65", "FR-940-AC-68", "FR-940-AC-67")]
 #[test]
-fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
-    use std::sync::atomic::Ordering;
+fn a_pre_cancelled_request_stops_the_package_request_as_cancelled() {
     let directory = compiled_package_without_source(7);
     let path = directory.path();
-    let (live, polls) = counting_cancel(None);
-    let (exit, _) =
-        run_package_items(path, &Allowances::default(), &live, items()).expect("a live run");
+    let live_fixture = FixtureContext::new();
+    let live = live_fixture.bounds().cancel();
+    let (exit, _) = run_package_items(path, live, items()).expect("a live run");
     assert_eq!(exit, 0);
-    let complete = polls.load(Ordering::SeqCst);
-    assert!(complete > 2, "the walk charges the request's Cancel");
 
-    let middle = complete / 2;
     let mut repeated = items();
     let selections = repeated["selections"].as_array_mut().unwrap();
     selections.push(selections[0].clone());
     for request in [items(), repeated] {
-        let (tripping, polls) = counting_cancel(Some(middle));
+        let fixture = FixtureContext::new();
+        let tripping = fixture.bounds().cancel();
+        tripping.cancel(filament_exact::CancelCause::Requested);
         let before = fsl_command::command::package_admissions();
-        let refusal = run_package_items(path, &Allowances::default(), &tripping, request)
-            .expect_err("a handle tripped mid-walk stops the request");
+        let refusal = run_package_items(path, tripping, request)
+            .expect_err("a pre-cancelled handle stops the request");
         assert_eq!(fsl_command::command::package_admissions() - before, 1);
-        assert_eq!(polls.load(Ordering::SeqCst), middle);
         assert_eq!(
             tripping.tripped(),
             Some(filament_exact::CancelCause::Requested)
@@ -648,12 +522,6 @@ fn supplied_bare_text_members_refuse_unread_on_both_routes() {
                 json!({"activation": "unavailable", "execution": null, "settlement": "unavailable", "truth": null}),
                 "{result}"
             );
-            assert_eq!(result["usage"]["evaluation_admissions"], 0, "{result}");
-            assert_eq!(
-                result["usage"]["evaluation_consumed"],
-                json!([]),
-                "{result}"
-            );
             assert_eq!(
                 result["disposition"]["refusal"],
                 json!({
@@ -736,12 +604,11 @@ fn a_refused_program_read_back_stops_the_item_with_the_readers_refusal() {
 }
 
 /// Run the `value_invariants` item on the package route (`package`) or the
-/// source route with the caller limit `setting=bound`, returning the exit
+/// source route with the caller's native storage bound, returning the exit
 /// code and the items document, or the refusal envelope.
 fn run_with_native_limit(
     directory: &Path,
     package: bool,
-    setting: fsl_foundation::Setting,
     bound: u64,
 ) -> Result<(i32, Value), Value> {
     let mut request = json!({"models":models(), "items":items()});
@@ -756,7 +623,8 @@ fn run_with_native_limit(
         serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
     )
     .unwrap();
-    let limits = std::collections::BTreeMap::from([(setting, bound)]);
+    let limits =
+        std::collections::BTreeMap::from([(fsl_foundation::Setting::I2NativeJoinStorage, bound)]);
     let result = fsl_command::command::run(&fsl_command::command::RunRequest {
         overrides: fsl_command::command::RequestOverrides {
             limits: Some(&limits),
@@ -772,14 +640,9 @@ fn run_with_native_limit(
 }
 
 /// Earlier intake denials do not demonstrate the funded table-read boundary.
-fn check_table_limit(
-    directory: &Path,
-    on_package: bool,
-    setting: fsl_foundation::Setting,
-    expected_bound: u64,
-    expected_actual: u64,
-) {
-    let run = |bound| run_with_native_limit(directory, on_package, setting, bound);
+fn check_table_limit(directory: &Path, on_package: bool) {
+    let setting = fsl_foundation::Setting::I2NativeJoinStorage;
+    let run = |bound| run_with_native_limit(directory, on_package, bound);
     let passes = |bound| {
         run(bound).is_ok_and(|(exit, document)| {
             exit == 0 && document["format"] == "native-run-items/1"
@@ -794,8 +657,6 @@ fn check_table_limit(
         "{} bounds the route",
         setting.name()
     );
-    assert_eq!(need - 1, expected_bound, "package={on_package}");
-    assert_eq!(need, expected_actual, "package={on_package}");
     let (exit, short) = run(need - 1).expect("the item owns an exhausted table read");
     assert_eq!(exit, 22, "{short}");
     assert_eq!(short["format"], "native-run-items/1");
@@ -810,22 +671,14 @@ fn check_table_limit(
     assert_eq!(result["format"], "native-run-result/2");
     assert_eq!(result["stage"], "request");
     assert_eq!(result["code"], "stage_limit_exceeded");
-    let kind = match setting {
-        fsl_foundation::Setting::I2WorkUnits => "work-budget-exceeded",
-        fsl_foundation::Setting::I2NativeJoinStorage => "logical-storage-exceeded",
-        _ => panic!("the table-read control uses a native join limit"),
-    };
+    let kind = "logical-storage-exceeded";
     assert_eq!(result["cause"], kind);
-    assert_eq!(
-        result["details"],
-        json!({
-            "kind": kind,
-            "setting": setting.name(),
-            "bound": expected_bound.to_string(),
-            "actual": expected_actual.to_string(),
-        }),
-        "package={on_package}, {short}"
-    );
+    let details = &result["details"];
+    assert_eq!(details["kind"], kind, "{short}");
+    assert_eq!(details["setting"], setting.name(), "{short}");
+    assert_eq!(details["bound"], (need - 1).to_string(), "{short}");
+    let actual: u128 = details["actual"].as_str().unwrap().parse().unwrap();
+    assert!(actual >= u128::from(need), "{short}");
     assert!(
         result["message"].as_str().unwrap().starts_with(&format!(
             "stage_limit_exceeded: {setting}: type invariant table read:"
@@ -834,33 +687,15 @@ fn check_table_limit(
     );
 }
 
-/// The funded invariant table read owns the first denied charge on both
-/// routes. Its native work and storage limits are item results (FR-651).
+/// The invariant table read reports a native storage denial as an item result
+/// on both routes (FR-651).
 #[trace("FR-255-AC-66")]
 #[test]
-fn the_callers_i2_limits_bound_the_native_join_budget_on_both_routes() {
-    use fsl_foundation::Setting;
+fn the_callers_i2_storage_bounds_the_native_join_on_both_routes() {
     let package = compiled_package_without_source(7);
     let source = tempfile::tempdir().unwrap();
     write_inputs(source.path(), 7);
 
-    // The package route also prepares imported operation clauses. That scan
-    // charges one setup unit and one per admitted graph node, even when no
-    // node carries an imported clause; all nodes must be visited to know the
-    // match set is empty.
-    check_table_limit(package.path(), true, Setting::I2WorkUnits, 24_384, 24_385);
-    check_table_limit(
-        package.path(),
-        true,
-        Setting::I2NativeJoinStorage,
-        10_945,
-        10_946,
-    );
-    check_table_limit(
-        source.path(),
-        false,
-        Setting::I2NativeJoinStorage,
-        13_231,
-        13_232,
-    );
+    check_table_limit(package.path(), true);
+    check_table_limit(source.path(), false);
 }

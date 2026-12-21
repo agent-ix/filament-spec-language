@@ -60,6 +60,8 @@ fn refusals(declarations: &str) -> Vec<(String, Option<String>)> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     ) {
         Ok(assembled) => assembled,
         Err(refusal) => {
@@ -390,6 +392,8 @@ fn causes(declarations: &str) -> Vec<crate::check::CheckCause> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("assembles");
     assembled
@@ -472,6 +476,8 @@ fn missing_names(declarations: &str) -> Vec<String> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("the unit assembles");
     assembled
@@ -568,6 +574,8 @@ fn step_causes(declarations: &str) -> Vec<String> {
         unit,
         vec![obligation_model()],
         Vec::new(),
+        crate::check::test_exact::bounds(),
+        crate::check::test_exact::storage(),
     )
     .expect("the unit assembles");
     assembled

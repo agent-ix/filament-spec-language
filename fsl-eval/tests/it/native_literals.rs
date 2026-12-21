@@ -3,33 +3,19 @@
 //! (FR-056-AC-40, TC-1231).
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    FieldValue, Meter, Outcome, ScalarLimits, TextProvenance, Timestamp, Uuid, Value, ValueType,
-};
+use filament_exact::{FieldValue, Outcome, TextProvenance, Timestamp, Uuid, Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 const U1: &str = "00112233-4455-6677-8899-aabbccddeeff";
 const U2: &str = "00112233-4455-6677-8899-aabbccddeefe";
@@ -84,7 +70,7 @@ fn fixture_of(functions: &str) -> Fixture {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -92,7 +78,7 @@ fn fixture_of(functions: &str) -> Fixture {
         Vec::new(),
     )
     .expect("the assembler builds the declarations");
-    let types = declarations.types.clone();
+    let types = built(declarations.types.checked_copy(&bounds(), &storage()));
     let package = CheckedPackage::link(
         declarations
             .check(
@@ -109,10 +95,10 @@ fn truth(fixture: &Fixture, name: &str, arguments: Vec<Value>) -> bool {
     let evaluation = fixture
         .package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     match evaluation.outcome {
@@ -122,7 +108,11 @@ fn truth(fixture: &Fixture, name: &str, arguments: Vec<Value>) -> bool {
 }
 
 fn string(text: &str) -> Value {
-    Value::String(text.to_owned())
+    built(Value::string(text, &bounds(), &storage()))
+}
+
+fn bytes(octets: &[u8]) -> Value {
+    built(Value::bytes(octets, &bounds(), &storage()))
 }
 
 fn uuid(text: &str) -> Value {
@@ -130,7 +120,11 @@ fn uuid(text: &str) -> Value {
 }
 
 fn timestamp(text: &str) -> Value {
-    Value::Timestamp(Timestamp::from_canonical_text(text).expect("canonical Timestamp"))
+    Value::Timestamp(built(Timestamp::from_canonical_text(
+        text,
+        &bounds(),
+        &storage(),
+    )))
 }
 
 #[trace(
@@ -146,10 +140,10 @@ fn checked_bytes_length_and_concat_evaluate_in_source_order() {
     let length = fixture
         .package
         .call(
-            &QualifiedName::unqualified("len").unwrap(),
-            vec![Value::Bytes(vec![0xde, 0xad, 0xbe, 0xef])],
+            &QualifiedName::unqualified("len", &bounds(), &storage()).expect("an identifier"),
+            vec![bytes(&[0xde, 0xad, 0xbe, 0xef])],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("length executes");
     match length.outcome {
@@ -161,15 +155,15 @@ fn checked_bytes_length_and_concat_evaluate_in_source_order() {
     let concatenated = fixture
         .package
         .call(
-            &QualifiedName::unqualified("cat").unwrap(),
-            vec![Value::Bytes(vec![0x00]), Value::Bytes(vec![0xff, 0x01])],
+            &QualifiedName::unqualified("cat", &bounds(), &storage()).expect("an identifier"),
+            vec![bytes(&[0x00]), bytes(&[0xff, 0x01])],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("concat executes");
     match concatenated.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Bytes(value))) => {
-            assert_eq!(value, [0x00, 0xff, 0x01]);
+            assert_eq!(value.as_slice(), [0x00, 0xff, 0x01]);
         }
         other => panic!("a completed Bytes value, not {other:?}"),
     }
@@ -219,7 +213,6 @@ fn a_literal_compares_in_a_call_a_binding_and_a_field_read() {
         .expect("viaField")
         .parameters()[0]
         .1
-        .clone()
     else {
         panic!("R is a composite");
     };
@@ -229,6 +222,8 @@ fn a_literal_compares_in_a_call_a_binding_and_a_field_read() {
             .record(
                 key.clone(),
                 vec![("label", FieldValue::Present(string(label)))],
+                &bounds(),
+                &storage(),
             )
             .expect("an R");
         assert_eq!(truth(&fixture, "viaField", vec![record]), equal, "{label}");
@@ -256,10 +251,10 @@ fn completed(fixture: &Fixture, name: &str) -> Value {
     let evaluation = fixture
         .package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier"),
             vec![],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     match evaluation.outcome {
@@ -299,20 +294,24 @@ fn text_literals_keep_their_source_spelling_as_provenance() {
         }
     }
     let fixture = fixture_of(&functions);
-    let mut seen: Vec<(usize, &str, TextProvenance)> = Vec::new();
+    let mut seen: Vec<(usize, &str, Option<String>)> = Vec::new();
     for (name, text, spelling, group) in &expected {
         let Value::Text(value) = completed(&fixture, name) else {
             panic!("{name}: a Text value");
         };
         assert_eq!(value.payload().as_str(), *text, "{name}");
         assert_eq!(value.payload().bytes(), text.as_bytes(), "{name}");
-        let provenance = value.payload().provenance().clone();
+        let provenance = value.payload().provenance();
         assert_eq!(
             provenance,
-            TextProvenance::SourceLiteral((*spelling).into()),
+            &TextProvenance::SourceLiteral((*spelling).into()),
             "{name}"
         );
-        seen.push((*group, spelling, provenance));
+        let source = match provenance {
+            TextProvenance::SourceLiteral(source) => Some(source.to_string()),
+            TextProvenance::Runtime => None,
+        };
+        seen.push((*group, spelling, source));
     }
     for (group, spelling, provenance) in &seen {
         for (other_group, other_spelling, other) in &seen {
@@ -336,28 +335,40 @@ fn raw_escaped_and_runtime_text_compare_equal() {
     let fixture = fixture();
     let binary = filament_exact::TextType::new(0, 8, filament_exact::TextProfile::BinaryUtf8)
         .expect("a Text type");
-    let admit = |payload: filament_exact::TextPayload| {
+    let admit = |text: &str, spelling: Option<&str>| {
+        let payload = built(filament_exact::TextPayload::construct(
+            text,
+            spelling,
+            &bounds(),
+            &storage(),
+        ));
         let Outcome::Completed(text) =
-            filament_exact::admit_text(&payload, &binary, &mut Meter::new(UNLIMITED))
+            filament_exact::admit_text(&payload, &binary, &bounds(), &storage())
         else {
             panic!("the payload is admitted");
         };
         Value::Text(text)
     };
-    let runtime = admit(filament_exact::TextPayload::from_utf8(&[0xc3, 0xa9]).expect("UTF-8"));
-    let raw = admit(filament_exact::TextPayload::from_source_literal(
-        "\u{e9}",
-        "\"\u{e9}\"",
-    ));
-    let escaped = admit(filament_exact::TextPayload::from_source_literal(
-        "\u{e9}",
-        "\"\\u00e9\"",
-    ));
+    let runtime = admit("\u{e9}", None);
+    let raw = admit("\u{e9}", Some("\"\u{e9}\""));
+    let escaped = admit("\u{e9}", Some("\"\\u00e9\""));
     for argument in [&runtime, &raw, &escaped] {
-        assert!(truth(&fixture, "isE", vec![argument.clone()]));
-        assert!(truth(&fixture, "isEscapedE", vec![argument.clone()]));
+        assert!(truth(
+            &fixture,
+            "isE",
+            vec![built(argument.checked_copy(&bounds(), &storage()))]
+        ));
+        assert!(truth(
+            &fixture,
+            "isEscapedE",
+            vec![built(argument.checked_copy(&bounds(), &storage()))]
+        ));
     }
-    let other = admit(filament_exact::TextPayload::from_utf8(b"e").expect("UTF-8"));
-    assert!(!truth(&fixture, "isE", vec![other.clone()]));
+    let other = admit("e", None);
+    assert!(!truth(
+        &fixture,
+        "isE",
+        vec![built(other.checked_copy(&bounds(), &storage()))]
+    ));
     assert!(!truth(&fixture, "isEscapedE", vec![other]));
 }

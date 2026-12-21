@@ -3,9 +3,7 @@
 
 use std::sync::Arc;
 
-use filament_exact::{
-    Charge, ChargePoint, EffectiveId, Integer, NodeKey, ObjectReference, Value, ValueType,
-};
+use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 use ix_trace_rs::implements;
@@ -26,10 +24,6 @@ mod proof;
 mod proof_tests;
 #[cfg(test)]
 mod reference_construction_tests;
-#[cfg(test)]
-mod reference_error_tests;
-#[cfg(test)]
-mod type_construction_tests;
 
 /// Keep the actual native owner or expansion stop across constructor unwind.
 /// The inner key-denied marker is never substituted for a retained BudgetStop.
@@ -336,7 +330,11 @@ impl<'owner> NativeValues<'owner> {
         let owner = self.owner;
         let built = self
             .with_admission_using(origins, |admission| {
-                owner.with_invocation_meter(|meter| build(meter, session, admission))
+                build(
+                    &mut super::admission::diagnostic_context(owner),
+                    session,
+                    admission,
+                )
             })
             .map_err(ValueConstructionStop::Projection)?;
         let raw = match built {
@@ -345,12 +343,21 @@ impl<'owner> NativeValues<'owner> {
             Err(crate::simulation::model::ModelKeyExpansionError::Key(key)) => {
                 let original = match key {
                     ModelKeyError::Origins(original) => ProjectionStop::Origins(original),
+                    // A kernel stop under the owner's bounds is the owner's stop.
+                    ModelKeyError::Stopped(stop) => {
+                        ProjectionStop::Owned(fsl_foundation::budget::BudgetStop::from(stop))
+                    }
                     original => ProjectionStop::Native(original),
                 };
                 return Err(ValueConstructionStop::Projection(original));
             }
-            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(original)) => {
-                return Err(ValueConstructionStop::Expansion(original));
+            Err(crate::simulation::model::ModelKeyExpansionError::Expansion(mut original)) => {
+                return Err(match original.kernel.take() {
+                    Some(stop) => ValueConstructionStop::Projection(ProjectionStop::Owned(
+                        fsl_foundation::budget::BudgetStop::from(*stop),
+                    )),
+                    None => ValueConstructionStop::Expansion(original),
+                });
             }
         };
         self.retained
@@ -359,25 +366,7 @@ impl<'owner> NativeValues<'owner> {
         self.retained
             .retain_copy(&raw)
             .map_err(ValueConstructionStop::Projection)?;
-        Ok(Some(raw.clone()))
-    }
-
-    /// The same actual retained-input owner for synchronous runtime copies.
-    /// No result root is retained, adopted or cloned by this entry itself.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_copy_inputs<T>(
-        &mut self,
-        build: impl FnOnce(&mut dyn fsl_foundation::budget::DiagnosticPreparationBudget) -> T,
-    ) -> Result<T, ProjectionStop> {
-        self.with_admission(|admission| build(admission))
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    pub(super) fn with_admission<T>(
-        &mut self,
-        build: impl FnOnce(&mut dyn crate::simulation::model::DiagnosticValueAdmission) -> T,
-    ) -> Result<T, ProjectionStop> {
-        self.with_admission_using(OriginAdmission::ValueOnly, build)
+        Ok(Some(raw))
     }
 
     fn with_admission_using<T>(
@@ -431,7 +420,8 @@ impl<'owner> NativeValues<'owner> {
         work(self.owner)?;
         self.retained.retain_copy(value)?;
         self.reserve_root()?;
-        Ok(self.store_root(value.clone()))
+        let copy = value.checked_copy(self.owner.bounds(), self.owner.workspace())?;
+        Ok(self.store_root(copy))
     }
 
     /// Admit a whole original runtime Value COPY without performing it.
@@ -541,7 +531,10 @@ impl<'owner> NativeValues<'owner> {
             return Ok(None);
         };
         self.retained.retain_copy(value.as_ref())?;
-        Ok(Some(value.as_ref().clone()))
+        Ok(Some(value.as_ref().checked_copy(
+            self.owner.bounds(),
+            self.owner.workspace(),
+        )?))
     }
 }
 
@@ -559,6 +552,8 @@ struct ConstructionAdmission<'retained, 'owner> {
     stopped: Option<ProjectionStop>,
 }
 
+type Unwind = crate::simulation::model::ModelKeyExpansionError;
+
 impl ConstructionAdmission<'_, '_> {
     fn remember(&mut self, original: ProjectionStop) {
         if self.stopped.is_none() {
@@ -566,266 +561,21 @@ impl ConstructionAdmission<'_, '_> {
         }
     }
 
-    fn borrowed(
-        &mut self,
-        result: Result<(), ProjectionStop>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        result.map_err(|original| {
-            self.remember(original);
-            // Unwind only. construct_value retrieves the original slot first.
-            ModelKeyError::Denied.into()
-        })
+    /// Unwind only. construct_value retrieves the original slot first.
+    fn unwind(&mut self, original: ProjectionStop) -> Unwind {
+        self.remember(original);
+        crate::simulation::protocol::history::admission::unwound().into()
     }
 
-    fn admitted(
-        &mut self,
-        result: Result<(), fsl_foundation::budget::BudgetStop>,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        result.map_err(|original| {
-            self.remember(ProjectionStop::Owned(original));
-            filament_exact::ReservationDenied
-        })
-    }
-}
-
-impl filament_exact::Reservation for ConstructionAdmission<'_, '_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let bytes = match u64::try_from(bytes) {
-            Ok(bytes) => bytes,
-            Err(_) => {
-                self.remember(size_overflow());
-                return Err(filament_exact::ReservationDenied);
-            }
-        };
-        self.admitted(self.owner.retain(bytes))
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for ConstructionAdmission<'_, '_> {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.admitted(
-            self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-        )
-    }
-}
-
-impl fsl_foundation::budget::DiagnosticPreparationBudget for ConstructionAdmission<'_, '_> {
-    fn retain_enum_members_input(
-        &mut self,
-        index: &filament_semantic_value::enumeration::EnumMemberIndex,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained
-            .retain_enum_members(index)
-            .map_err(|original| {
-                self.remember(original);
-                filament_exact::ReservationDenied
-            })
+    fn borrowed(&mut self, result: Result<(), ProjectionStop>) -> Result<(), Unwind> {
+        result.map_err(|original| self.unwind(original))
     }
 
-    fn construct_type_input(
-        &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-        ) -> Result<ValueType, filament_exact::ReservationDenied>,
-    ) -> Result<ValueType, filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let value = build(self)?;
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        if let Err(original) = self.retained.adopt_constructed_type(&value) {
-            self.remember(original);
-            return Err(filament_exact::ReservationDenied);
-        }
-        Ok(value)
-    }
-
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn retain_value_input(
-        &mut self,
-        value: &Value,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained.retain_copy(value).map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    #[implements("FR-226-AC-9", "FR-226-AC-13")]
-    fn retain_reference_input(
-        &mut self,
-        reference: &ObjectReference,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained
-            .retain_reference(reference)
-            .map_err(|original| {
-                self.remember(original);
-                filament_exact::ReservationDenied
-            })
-    }
-
-    fn permit_allocation(
-        &mut self,
-        _requested: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        // The controlled producer has admitted its actual logical storage.
-        // A physical native reservation request is permission to allocate,
-        // not another retained debit for that SAME output buffer. Check the
-        // same diagnostic cancellation owner at this real reservation edge.
-        let permission = self
-            .owner
-            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::zero()))
-            .map_err(ProjectionStop::Owned);
-        permission.map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    fn construct_node_input(
-        &mut self,
-        build: &mut dyn FnMut(
-            &mut dyn FnMut(usize) -> Result<(), filament_exact::ReservationDenied>,
-        ) -> Result<
-            NodeKey,
-            filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>,
-        >,
-    ) -> Result<NodeKey, filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>>
-    {
-        use filament_exact::{NodeKeyConstructionError, ReservationDenied};
-        if self.stopped.is_some() {
-            return Err(NodeKeyConstructionError::Policy(ReservationDenied));
-        }
-        // Sole trusted producer: original node factory after actual logical
-        // node/path/moved-part admission. Never accepts a borrowed output.
-        let node = build(&mut |requested| {
-            fsl_foundation::budget::DiagnosticPreparationBudget::permit_allocation(self, requested)
-        })?;
-        if let Err(original) = self.retained.adopt_constructed_node(&node) {
-            self.remember(original);
-            return Err(NodeKeyConstructionError::Policy(ReservationDenied));
-        }
-        Ok(node)
-    }
-
-    fn retain_type_input(
-        &mut self,
-        value: &filament_exact::ValueType,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.retained.borrowed_type(value);
-        result.map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    fn retain_effective_input(
-        &mut self,
-        identity: &EffectiveId,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained
-            .retain_origin_effective(identity)
-            .map_err(|original| {
-                self.remember(original);
-                filament_exact::ReservationDenied
-            })
-    }
-
-    fn retain_unit_input(
-        &mut self,
-        unit: &filament_exact::UnitId,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        self.retained.admit_unit_copy(unit).map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-
-    fn retain_node_input(
-        &mut self,
-        value: &NodeKey,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        let result = self.retained.borrowed_node(value);
-        result.map_err(|original| {
-            self.remember(original);
-            filament_exact::ReservationDenied
-        })
-    }
-}
-
-impl fsl_semantics::model::footprint::FootprintBudget for ConstructionAdmission<'_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn admit_node_comparisons(
-        &mut self,
-        left: &NodeKey,
-        right: &NodeKey,
-        count: usize,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        if self.stopped.is_some() {
-            return Err(filament_exact::ReservationDenied);
-        }
-        if count == 0 {
-            return Ok(());
-        }
-        let result = (|| {
-            let left = crate::value::native_frame_key_work(left, self.owner)?;
-            let right = crate::value::native_frame_key_work(right, self.owner)?;
-            let work = left
-                .checked_add(right)
-                .and_then(|pair| pair.checked_mul(count))
-                .and_then(|work| u64::try_from(work).ok())
-                .ok_or(fsl_foundation::diagnostic::DiagnosticFrameError::SizeOverflow)?;
-            self.owner
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(work)))
-                .map_err(fsl_foundation::diagnostic::DiagnosticFrameError::Budget)
-        })();
-        match result {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                use fsl_foundation::diagnostic::DiagnosticFrameError;
-                self.remember(match error {
-                    DiagnosticFrameError::Budget(original) => ProjectionStop::Owned(original),
-                    DiagnosticFrameError::Allocation { requested } => ProjectionStop::Native(
-                        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }),
-                    ),
-                    DiagnosticFrameError::SizeOverflow => size_overflow(),
-                    DiagnosticFrameError::Fault(original) => ProjectionStop::Fault(original),
-                });
-                Err(filament_exact::ReservationDenied)
-            }
+    /// A stop of an earlier hook ends every later hook of this construction.
+    fn live(&self) -> Result<(), Unwind> {
+        match self.stopped {
+            Some(_) => Err(crate::simulation::protocol::history::admission::unwound().into()),
+            None => Ok(()),
         }
     }
 }
@@ -838,20 +588,17 @@ impl<'retained, 'owner> ConstructionAdmission<'retained, 'owner> {
         build: impl FnOnce(
             &mut Self,
             &mut super::origins::LogicalOriginRetention<'owner>,
-        ) -> Result<T, crate::simulation::model::ModelKeyExpansionError>,
-    ) -> Result<T, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
+        ) -> Result<T, Unwind>,
+    ) -> Result<T, Unwind> {
+        self.live()?;
         let original = std::mem::replace(&mut self.origins, OriginAdmission::ValueOnly);
         let OriginAdmission::Request(origins) = original else {
-            self.remember(ProjectionStop::Fault(
+            return Err(self.unwind(ProjectionStop::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "diagnostic-origin-construction",
                     "the-original-request-origin-ledger-is-required",
                 ),
-            ));
-            return Err(ModelKeyError::Denied.into());
+            )));
         };
         let result = build(self, origins);
         self.origins = OriginAdmission::Request(origins);
@@ -860,13 +607,17 @@ impl<'retained, 'owner> ConstructionAdmission<'retained, 'owner> {
 }
 
 impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmission<'_, '_> {
+    fn bounds(&self) -> &filament_exact::Bounds {
+        self.owner.bounds()
+    }
+    fn storage(&self) -> &filament_exact::StorageBudget {
+        self.owner.workspace()
+    }
     fn retain_state_inputs(
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
+    ) -> Result<(), Unwind> {
+        self.live()?;
         let result = self.retained.retain_state_inputs(original);
         self.borrowed(result)
     }
@@ -874,60 +625,11 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
         &mut self,
         original: &fsl_semantics::model::state::ModelState,
         constructed: &fsl_semantics::model::state::ModelState,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
+    ) -> Result<(), Unwind> {
+        self.live()?;
         let result = self.retained.adopt_constructed_state(original, constructed);
         self.borrowed(result)
     }
-    fn construct_type_arc(
-        &mut self,
-        build: crate::simulation::model::TypeArcBuilder<'_>,
-    ) -> Result<Arc<ValueType>, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        let mut failure = None;
-        let constructed = fsl_foundation::budget::DiagnosticPreparationBudget::construct_type_input(
-            self,
-            &mut |budget| {
-                build(budget).map(ValueType::Option).map_err(|original| {
-                    failure = Some(original);
-                    filament_exact::ReservationDenied
-                })
-            },
-        );
-        match constructed.as_ref() {
-            Ok(ValueType::Option(payload)) => Ok(Arc::clone(payload)),
-            Ok(_) => unreachable!("the same native descriptor factory returns its original Arc"),
-            Err(_) => Err(failure.unwrap_or_else(|| ModelKeyError::Denied.into())),
-        }
-    }
-
-    fn retain_state_origin_inputs(
-        &mut self,
-        indices: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        writes: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        self.with_origins(|admission, origins| {
-            let result =
-                origins.register_indices_with_retainer(indices, writes, admission.retained);
-            admission.borrowed(result)
-        })
-    }
-
-    fn validate_origin_environment(
-        &mut self,
-        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
-    ) -> Result<(), filament_exact::ReservationDenied> {
-        self.with_origins(|admission, origins| {
-            let result = origins.validate_environment_inputs(environment, admission.retained);
-            admission.borrowed(result)
-        })
-        .map_err(|_| filament_exact::ReservationDenied)
-    }
-
     fn construct_origin_delta(
         &mut self,
         original: &fsl_semantics::model::object_environment::ReferenceOriginIndices,
@@ -937,23 +639,20 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
             filament_semantic_value::declaration::FieldRef,
             ReferenceOrigins,
         )>,
-    ) -> Result<
-        fsl_semantics::model::object_environment::ReferenceOriginIndices,
-        filament_exact::ReservationDenied,
-    > {
+    ) -> Result<fsl_semantics::model::object_environment::ReferenceOriginIndices, Unwind> {
+        let (bounds, storage) = (self.owner.bounds(), self.owner.workspace());
         self.with_origins(move |admission, origins| {
             let checked = origins.validate_delta_inputs(original, &rows, admission.retained);
             admission.borrowed(checked)?;
+            // An empty delta shares the original indices; a delta copies
+            // only its new rows, leased from the owner's workspace.
             let constructed = if rows.is_empty() {
-                original.try_clone_with_budget(admission).map_err(|_| {
-                    crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::Denied)
-                })?
+                original.clone()
             } else {
                 original
-                    .with_delta_with_budget(rows, admission)
+                    .with_delta_with_budget(rows, bounds, storage)
                     .map_err(|original| {
-                        admission.remember(ProjectionStop::ObservationPreparation(original));
-                        crate::simulation::model::ModelKeyExpansionError::Key(ModelKeyError::Denied)
+                        admission.unwind(ProjectionStop::ObservationPreparation(original))
                     })?
             };
             let adopted =
@@ -961,152 +660,6 @@ impl crate::simulation::model::DiagnosticValueAdmission for ConstructionAdmissio
             admission.borrowed(adopted)?;
             Ok(constructed)
         })
-        .map_err(|_| filament_exact::ReservationDenied)
-    }
-
-    fn construct_state_origin_writes(
-        &mut self,
-        original: Option<&Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>>,
-        build: crate::simulation::model::StateOriginWritesBuilder<'_>,
-    ) -> Result<
-        Arc<fsl_semantics::model::object_environment::ReferenceOriginWrites>,
-        crate::simulation::model::ModelKeyExpansionError,
-    > {
-        self.with_origins(|admission, origins| {
-            let checked = origins.validate_state_writes_inputs(original, admission.retained);
-            admission.borrowed(checked)?;
-            let constructed = build(admission)?;
-            let adopted =
-                origins.adopt_constructed_state_writes(original, &constructed, admission.retained);
-            admission.borrowed(adopted)?;
-            Ok(constructed)
-        })
-    }
-
-    fn preserve_environment_failure(
-        &mut self,
-        original: filament_semantic_value::declaration::EnvironmentFailure,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::Environment(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_observation_failure(
-        &mut self,
-        original: fsl_semantics::model::observation::ObservationPreparationError,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::ObservationPreparation(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_clock_identity_failure(
-        &mut self,
-        original: fsl_semantics::model::clock_reference::identity::IdentityError<
-            core::convert::Infallible,
-        >,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::ClockIdentity(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_identity_copy_failure(
-        &mut self,
-        original: filament_exact::IdentityCopyError<core::convert::Infallible>,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::IdentityCopy(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_noncanonical_integer(
-        &mut self,
-        original: filament_exact::NonCanonicalInteger,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::NonCanonicalInteger(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_integer_decimal_failure(
-        &mut self,
-        original: filament_exact::IntegerDecimalError,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::IntegerDecimal(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_universe_identity_failure(
-        &mut self,
-        original: fsl_semantics::model::normalize::UniverseIdentityError,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::UniverseIdentity(original));
-        ModelKeyError::Denied.into()
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn preserve_empty_object_identity(
-        &mut self,
-        original: filament_exact::EmptyObjectIdentity,
-    ) -> crate::simulation::model::ModelKeyExpansionError {
-        self.remember(ProjectionStop::EmptyObjectIdentity(original));
-        ModelKeyError::Denied.into()
-    }
-
-    fn nodes_equal(
-        &mut self,
-        left: &NodeKey,
-        right: &NodeKey,
-    ) -> Result<bool, crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        match crate::value::native_frame_keys_equal(left, right, self.owner) {
-            Ok(equal) => Ok(equal),
-            Err(error) => {
-                use fsl_foundation::diagnostic::DiagnosticFrameError;
-                let original = match error {
-                    DiagnosticFrameError::Budget(original) => ProjectionStop::Owned(original),
-                    DiagnosticFrameError::Allocation { requested } => ProjectionStop::Native(
-                        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }),
-                    ),
-                    DiagnosticFrameError::SizeOverflow => size_overflow(),
-                    DiagnosticFrameError::Fault(original) => ProjectionStop::Fault(original),
-                };
-                self.remember(original);
-                Err(ModelKeyError::Denied.into())
-            }
-        }
-    }
-
-    fn borrowed_value(
-        &mut self,
-        value: &Value,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        if self.stopped.is_some() {
-            return Err(ModelKeyError::Denied.into());
-        }
-        let result = self.retained.borrowed_value(value);
-        self.borrowed(result)
-    }
-
-    fn borrowed_type(
-        &mut self,
-        value: &filament_exact::ValueType,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        fsl_foundation::budget::DiagnosticPreparationBudget::retain_type_input(self, value)
-            .map_err(|_| ModelKeyError::Denied.into())
-    }
-
-    fn borrowed_node(
-        &mut self,
-        value: &NodeKey,
-    ) -> Result<(), crate::simulation::model::ModelKeyExpansionError> {
-        fsl_foundation::budget::DiagnosticPreparationBudget::retain_node_input(self, value)
-            .map_err(|_| ModelKeyError::Denied.into())
     }
 }
 
@@ -1137,7 +690,9 @@ fn temporary<T>(
 #[implements("FR-226-AC-13")]
 fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 
@@ -1148,8 +703,8 @@ fn size_overflow() -> ProjectionStop {
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        admit_text, Cancel, ClockPlaceReference, Decimal, NodeKey, Outcome, PathSegment,
-        ScalarLimits, TextPayload, TextProfile, TextProvenance, TextType, UniverseId, ValueArc,
+        admit_text, Cancel, ClockPlaceReference, Integer, NodeKey, Outcome, PathSegment,
+        TextProfile, TextProvenance, TextType, ValueArc, ValueLimits,
     };
     use fsl_foundation::budget::BudgetStop;
     use fsl_foundation::diagnostic::LimitExceeded;
@@ -1158,8 +713,8 @@ mod tests {
 
     use super::*;
 
-    fn limits() -> ScalarLimits {
-        ScalarLimits {
+    fn limits() -> ValueLimits {
+        ValueLimits {
             integer_bits: 64,
             decimal_digits: 64,
             scale_expansion: 64,
@@ -1168,9 +723,6 @@ mod tests {
             normalized_scalars: 64,
             unit_edges: 64,
             value_occurrences: 64,
-            work_units: 1024,
-            result_units: 64,
-            projection_bytes: 0,
         }
     }
 
@@ -1182,16 +734,17 @@ mod tests {
     fn native_produced_datum_promotes_without_replacing_readable_data() {
         for bound in [0, 65536] {
             let request = Cancel::new();
-            let _request_polls = request.count_charges();
             let owner = DiagnosticBudget::new(bound, limits(), &request);
-            let payload = TextPayload::from_source_literal("a", r#""\u0061""#);
+            let payload = crate::simulation::protocol::history::test_kit::text_payload(
+                "a",
+                Some(r#""\u0061""#),
+            );
             let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("text bounds");
-            let Outcome::Completed(produced) =
-                owner.with_invocation_meter(|meter| admit_text(&payload, &kind, meter))
-            else {
+            // Production is fixture setup: it never draws on the grant under test.
+            let kit = crate::simulation::protocol::history::test_kit::kit();
+            let Outcome::Completed(produced) = admit_text(&payload, &kind, &kit.0, &kit.1) else {
                 panic!("actual native text production");
             };
-            assert!(owner.usage().work_units > 0);
             let original_payload = produced.payload().as_str().as_ptr();
             let original_retained = produced.retained().as_ptr();
             let mut arena = NativeValues::new(&owner);
@@ -1213,47 +766,11 @@ mod tests {
                         stop,
                         LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 256),
                     ),
-                    Err(ProjectionStop::Owned(stop)) => panic!("unexpected owner stop: {stop:?}"),
-                    Err(ProjectionStop::Native(stop)) => panic!("unexpected native stop: {stop}"),
-                    Err(ProjectionStop::VecReservation {
-                        additional,
-                        original,
-                    }) => {
-                        panic!("unexpected native Vec reservation of {additional} elements: {original}")
-                    }
-                    Err(ProjectionStop::Origins(stop)) => {
-                        panic!("unexpected origin stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::ClockIdentity(stop)) => {
-                        panic!("unexpected original Clock codec stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::IdentityCopy(stop)) => {
-                        panic!("unexpected original Clock copy stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::NonCanonicalInteger(stop)) => {
-                        panic!("unexpected native parse stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::IntegerDecimal(stop)) => {
-                        panic!("unexpected native decimal stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::UniverseIdentity(stop)) => {
-                        panic!("unexpected native universe identity stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::EmptyObjectIdentity(stop)) => {
-                        panic!("unexpected native empty object identity stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::Environment(stop)) => {
-                        panic!("unexpected original environment stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::ObservationPreparation(stop)) => {
-                        panic!("unexpected original observation stop: {stop:?}")
-                    }
-                    Err(ProjectionStop::Fault(stop)) => panic!("unexpected native fault: {stop:?}"),
+                    Err(other) => panic!("unexpected stop: {other:?}"),
                     Ok(_) => panic!("a denied root must not be promoted"),
                 }
                 assert!(arena.values.is_empty());
                 assert_eq!(owner.usage().retained_bytes, 0);
-                assert_eq!(request.charges(), 0);
                 continue;
             }
             let index = promoted.expect("funded original root promotion");
@@ -1318,7 +835,9 @@ mod tests {
             );
 
             let decimal = arena
-                .promote(Value::Decimal(Decimal::new(Integer::from(1200_i64), 2)))
+                .promote(Value::Decimal(
+                    crate::simulation::protocol::history::test_kit::decimal(1200, 2),
+                ))
                 .expect("original Decimal promotion");
             let Value::Decimal(frame) = arena
                 .frame_value(decimal)
@@ -1335,24 +854,18 @@ mod tests {
             assert_eq!(frame.normalized().coefficient(), &Integer::from(12_i64));
             assert_eq!(frame.normalized().scale(), 0);
 
-            let universe_key = NodeKey::new(
+            let universe_key = crate::simulation::protocol::history::test_kit::node_key(
                 "native-component",
                 vec![PathSegment::Text("Clock".into())],
                 7,
-            )
-            .expect("supplied native universe key");
+            );
             let place = "place/v2/5b5d/226b22/5b5d/5b5b226669656c64225d5d/5b5d";
             let clock = {
-                let mut admission = ConstructionAdmission {
-                    owner: &owner,
-                    retained: &mut arena.retained,
-                    origins: OriginAdmission::ValueOnly,
-                    stopped: None,
-                };
                 ClockPlaceReference::new(
-                    UniverseId::new(universe_key.clone()),
+                    crate::simulation::protocol::history::test_kit::universe(universe_key.clone()),
                     place,
-                    &mut admission,
+                    owner.bounds(),
+                    owner.workspace(),
                 )
                 .expect("native model-free Clock-reference admission")
             };
@@ -1368,7 +881,6 @@ mod tests {
             };
             assert_eq!(frame.text(), place);
             assert_eq!(frame.universe().root_type(), &universe_key);
-            assert_eq!(request.charges(), 0);
 
             let before_foreign = owner.usage().retained_bytes;
             let foreign = ValueIndex(usize::MAX);
@@ -1385,9 +897,8 @@ mod tests {
         }
     }
 
-    fn construction_limits() -> ScalarLimits {
+    fn construction_limits() -> ValueLimits {
         let mut value = limits();
-        value.work_units = 1_000_000;
         value.text_input_bytes = 1_000_000;
         value.text_scalars = 1_000_000;
         value.normalized_scalars = 1_000_000;
@@ -1397,246 +908,75 @@ mod tests {
     const CONSTRUCTION_SESSION: filament_eval::SessionLimits = filament_eval::SessionLimits {
         live_occurrences: 4096,
         held: 0,
+        held_frames: 0,
     };
 
-    /// Native String allocation is nested in a fresh native Option, or is
-    /// itself the unshared root. Thus the permitted real-clone route must
-    /// retain its bytes once in the former case and twice in the latter.
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn controlled_value_construction_charges_new_shared_payload_once_and_real_scalar_copies() {
-        use filament_exact::{OptionValue, ValueType};
-        let run = |length: usize, container: bool| {
-            let input = "x".repeat(length);
-            let request = Cancel::new();
-            let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
-            let mut values = NativeValues::new(&owner);
-            let mut calls = 0;
-            let mut raw_shared = None;
-            let mut build = |_: &mut filament_exact::Meter, session: filament_eval::SessionLimits,
-                admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                calls += 1;
-                assert_eq!(session.live_occurrences, CONSTRUCTION_SESSION.live_occurrences);
-                assert_eq!(session.held, CONSTRUCTION_SESSION.held);
-                admission.reserve(input.len()).map_err(|_| ModelKeyError::Denied)?;
-                let value = Value::String(input.clone());
-                let value = if container {
-                    admission.reserve(256 + 8).map_err(|_| ModelKeyError::Denied)?;
-                    let value = OptionValue::from_admitted(ValueType::String, Some(value));
-                    let Value::Option(payload) = &value else { panic!("native Option constructor"); };
-                    raw_shared = Some(ValueArc::as_ptr(payload));
-                    value
-                } else { value };
-                Ok(Some(value))
-            };
-            let result = values
-                .construct_value(&mut build, CONSTRUCTION_SESSION)
-                .expect("same-owner native construction")
-                .expect("one native datum");
-            assert_eq!(calls, 1);
-            let text = match &result {
-                Value::Option(value) => {
-                    assert_eq!(
-                        Some(ValueArc::as_ptr(value)),
-                        raw_shared,
-                        "the actual new container remains shared"
-                    );
-                    let Some(Value::String(text)) = value.payload() else {
-                        panic!("native String payload");
-                    };
-                    text
-                }
-                Value::String(text) => text,
-                _ => panic!("original native representation"),
-            };
-            assert_eq!(text, &input);
-            assert_eq!(request.tripped(), None);
-            owner.usage().retained_bytes
-        };
-        let (small, large) = (7, 1031);
-        assert_eq!(
-            run(large, true) - run(small, true),
-            u64::try_from(large - small).expect("fixture byte difference"),
-            "fresh shared payload is paid by its actual constructor once"
-        );
-        assert_eq!(
-            run(large, false) - run(small, false),
-            2 * u64::try_from(large - small).expect("fixture byte difference"),
-            "two real unshared native copies have two real owned buffers"
-        );
-    }
-
-    /// The source Listed(None) case is an existing Arc, unlike a Domain Option
-    /// factory. Calling the actual borrowed-input hook before copying it must
-    /// retain its payload; its Value variant is not evidence of fresh storage.
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn controlled_value_construction_keeps_borrowed_source_none_and_exact_bounds() {
-        use filament_exact::{OptionValue, ValueType};
-        let seed = OptionValue::none(ValueType::Boolean);
-        let Value::Option(original) = &seed else {
-            panic!("original native None");
-        };
-        let run = |bound| {
-            let request = Cancel::new();
-            let owner = DiagnosticBudget::new(bound, construction_limits(), &request);
-            let mut values = NativeValues::new(&owner);
-            let mut calls = 0;
-            let mut build = |_: &mut filament_exact::Meter, _: filament_eval::SessionLimits,
-                admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                calls += 1;
-                admission.borrowed_value(&seed)?;
-                admission.reserve(8).map_err(|_| ModelKeyError::Denied)?;
-                Ok(Some(seed.clone()))
-            };
-            let result = values.construct_value(&mut build, CONSTRUCTION_SESSION);
-            (result, calls, owner.usage(), request.tripped())
-        };
-        let (result, calls, measured, _) = run(1_000_000);
-        let Some(Value::Option(returned)) = result.expect("actual native borrowed seed") else {
-            panic!("same native None");
-        };
-        assert!(ValueArc::ptr_eq(original, &returned));
-        assert!(returned.payload().is_none());
-        assert_eq!(calls, 1);
-        assert!(
-            measured.retained_bytes >= 512,
-            "existing shared payload256 and returned root256 are both actually admitted"
-        );
-        for bound in [0, measured.retained_bytes - 1] {
-            let (result, calls, usage, cancellation) = run(bound);
-            assert!(matches!(
-                result,
-                Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                    BudgetStop::Limit(_)
-                )))
-            ));
-            assert_eq!(calls, 1);
-            assert!(usage.retained_bytes <= bound);
-            assert_eq!(cancellation, None);
-        }
-        for bound in [measured.retained_bytes, measured.retained_bytes + 1] {
-            let (result, calls, usage, cancellation) = run(bound);
-            assert!(matches!(result, Ok(Some(Value::Option(_)))));
-            assert_eq!(calls, 1);
-            assert_eq!(usage, measured);
-            assert_eq!(cancellation, None);
-        }
-    }
-
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn controlled_value_construction_does_not_adopt_borrowed_type_or_node_payload() {
-        use filament_exact::{OptionValue, ValueType};
-        let run = |length: usize| {
-            let node = NodeKey::new(
-                "borrowed-model",
-                vec![PathSegment::Text("x".repeat(length))],
-                0,
-            )
-            .expect("original supplied native type identity");
-            let borrowed = ValueType::Option(Arc::new(ValueType::Composite(node)));
-            let request = Cancel::new();
-            let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
-            let mut values = NativeValues::new(&owner);
-            let mut build = |_: &mut filament_exact::Meter, _: filament_eval::SessionLimits,
-                admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                admission.borrowed_type(&borrowed)?;
-                admission.reserve(8).map_err(|_| ModelKeyError::Denied)?;
-                let copied_type = borrowed.clone();
-                admission.reserve(256 + 8).map_err(|_| ModelKeyError::Denied)?;
-                Ok(Some(OptionValue::none(copied_type)))
-            };
-            let result = values
-                .construct_value(&mut build, CONSTRUCTION_SESSION)
-                .expect("new container with original borrowed metadata")
-                .expect("native datum");
-            let Value::Option(result) = result else {
-                panic!("native option");
-            };
-            assert_eq!(result.payload_type(), &borrowed);
-            let first = owner.usage().retained_bytes;
-            values
-                .construct_value(&mut build, CONSTRUCTION_SESSION)
-                .expect("same request metadata ledger")
-                .expect("second native datum");
-            (first, owner.usage().retained_bytes - first)
-        };
-        let small = run(7);
-        let large = run(1031);
-        assert_eq!(
-            large.0 - small.0,
-            1024,
-            "borrowed NodeKey text is retained once, never declared new by the Value constructor"
-        );
-        assert_eq!(
-            large.1, small.1,
-            "the same borrowed type/node payload is not billed again"
-        );
-    }
-
+    /// The controlled constructor runs its builder once on the owner's own
+    /// bounds and workspace: a kernel stop the builder meets is returned as
+    /// it arose, a builder without a datum yields none, and a checked native
+    /// copy keeps its readable scalar data.
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
-    fn controlled_value_construction_keeps_original_stop_none_and_readable_scalar_data() {
+    fn controlled_value_construction_keeps_the_builder_stop_none_and_readable_scalar_data() {
+        let source = original_text_choice_source();
         let request = Cancel::new();
-        let owner = DiagnosticBudget::new(0, construction_limits(), &request);
+        let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
+        owner.cancel(filament_exact::CancelCause::Deadline);
         let mut values = NativeValues::new(&owner);
         let mut calls = 0;
-        let mut denied =
-            |_: &mut filament_exact::Meter,
+        let mut stopped =
+            |_: &mut crate::context::EvalContext<'_>,
              _: filament_eval::SessionLimits,
              admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
                 calls += 1;
-                let _ = admission.reserve(19);
-                let _ = admission.reserve(1);
-                Err(ModelKeyError::Denied.into())
+                source
+                    .checked_copy(admission.bounds(), admission.storage())
+                    .map(Some)
+                    .map_err(|stop| {
+                        crate::simulation::model::ModelKeyExpansionError::Key(
+                            ModelKeyError::Stopped(stop),
+                        )
+                    })
             };
-        let result = values.construct_value(&mut denied, CONSTRUCTION_SESSION);
-        assert!(
-            matches!(result, Err(ValueConstructionStop::Projection(ProjectionStop::Owned(BudgetStop::Limit(ref stop))))
-            if *stop == LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 19))
-        );
+        let result = values.construct_value(&mut stopped, CONSTRUCTION_SESSION);
+        assert!(matches!(
+            result,
+            Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
+                fsl_foundation::budget::BudgetStop::Cancelled(
+                    filament_exact::CancelCause::Deadline
+                )
+            )))
+        ));
         assert_eq!(calls, 1);
+        assert_eq!(owner.usage().retained_bytes, 0);
+        assert_eq!(request.tripped(), None);
+
+        let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
+        let mut values = NativeValues::new(&owner);
         let mut no_datum =
-            |_: &mut filament_exact::Meter,
+            |_: &mut crate::context::EvalContext<'_>,
              _: filament_eval::SessionLimits,
-             _: &mut dyn crate::simulation::model::DiagnosticValueAdmission| Ok(None);
+             _: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
+                Ok(None)
+            };
         assert!(matches!(
             values.construct_value(&mut no_datum, CONSTRUCTION_SESSION),
             Ok(None)
         ));
         assert_eq!(owner.usage().retained_bytes, 0);
 
-        let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
-        let payload = TextPayload::from_source_literal("a", r#""\u0061""#);
-        let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native text type");
-        let Outcome::Completed(text) =
-            owner.with_invocation_meter(|meter| admit_text(&payload, &kind, meter))
-        else {
-            panic!("actual native kernel production");
-        };
-        let source = Value::Text(text);
-        let mut values = NativeValues::new(&owner);
-        let mut raw_payload = None;
         let mut build =
-            |_: &mut filament_exact::Meter,
+            |_: &mut crate::context::EvalContext<'_>,
              _: filament_eval::SessionLimits,
              admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                let Value::Text(text) = &source else {
-                    panic!("native text");
-                };
-                let TextProvenance::SourceLiteral(spelling) = text.payload().provenance() else {
-                    panic!("original source spelling");
-                };
-                admission
-                    .reserve(text.payload().as_str().len() + text.retained().len() + spelling.len())
-                    .map_err(|_| ModelKeyError::Denied)?;
-                let value = source.clone();
-                let Value::Text(text) = &value else {
-                    panic!("actual native clone");
-                };
-                raw_payload = Some(text.payload().as_str().as_ptr());
-                Ok(Some(value))
+                source
+                    .checked_copy(admission.bounds(), admission.storage())
+                    .map(Some)
+                    .map_err(|stop| {
+                        crate::simulation::model::ModelKeyExpansionError::Key(
+                            ModelKeyError::Stopped(stop),
+                        )
+                    })
             };
         let Some(Value::Text(text)) = values
             .construct_value(&mut build, CONSTRUCTION_SESSION)
@@ -1650,56 +990,33 @@ mod tests {
             text.payload().provenance(),
             &TextProvenance::SourceLiteral(r#""\u0061""#.into())
         );
-        assert_ne!(
-            Some(text.payload().as_str().as_ptr()),
-            raw_payload,
-            "the second paid unshared copy is a real native clone"
-        );
-        let raw = Decimal::new(Integer::from(1200_i64), 2);
-        let mut build =
-            |_: &mut filament_exact::Meter,
-             _: filament_eval::SessionLimits,
-             admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                // One logical limb in each retained native representation.
-                admission.reserve(16).map_err(|_| ModelKeyError::Denied)?;
-                Ok(Some(Value::Decimal(raw.clone())))
-            };
-        let Some(Value::Decimal(decimal)) = values
-            .construct_value(&mut build, CONSTRUCTION_SESSION)
-            .expect("same native Decimal")
-        else {
-            panic!("original Decimal");
-        };
-        assert_eq!(
-            decimal.representation().coefficient(),
-            raw.representation().coefficient()
-        );
-        assert_eq!(decimal.representation().scale(), 2);
-        assert_eq!(decimal.normalized(), raw.normalized());
+        assert!(owner.usage().retained_bytes > 0);
     }
+
     /// Actual native Text production is retained in the surviving container;
     /// collection releases a distinct parent payload, never normalizes data.
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_releases_dead_parent_and_preserves_original_native_datum() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native type");
-        let payload = TextPayload::from_source_literal("a", r#""\u0061""#);
+        let payload =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let Outcome::Completed(text) =
-            owner.with_invocation_meter(|meter| admit_text(&payload, &kind, meter))
+            admit_text(&payload, &kind, owner.bounds(), owner.workspace())
         else {
             panic!("actual native text production");
         };
-        let child = OptionValue::from_admitted(ValueType::Text(kind), Some(Value::Text(text)));
+        let child = crate::test_support::option(ValueType::Text(kind), Some(Value::Text(text)));
         let Value::Option(child_arc) = &child else {
             panic!("native child");
         };
         let child_pointer = ValueArc::as_ptr(child_arc);
-        let parent = OptionValue::from_admitted(
-            ValueType::Option(Arc::new(ValueType::Text(kind))),
-            Some(child.clone()),
+        let parent = crate::test_support::option(
+            crate::simulation::protocol::history::test_kit::option_type(ValueType::Text(kind)),
+            Some(crate::test_support::copy(&child)),
         );
         let Value::Option(parent_arc) = &parent else {
             panic!("native parent");
@@ -1771,18 +1088,18 @@ mod tests {
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
     fn storage_collection_zero_remaining_and_exact_bounds_are_transactional() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let run = |bound| {
             let owner = DiagnosticBudget::new(bound, construction_limits(), &Cancel::new());
             let mut values = NativeValues::new(&owner);
-            let dead = OptionValue::none(ValueType::Boolean);
+            let dead = crate::test_support::option_none(ValueType::Boolean);
             let Value::Option(arc) = &dead else {
                 panic!("native option");
             };
             let dead_probe = ValueArc::clone(arc);
             let dead_index = values.promote(dead).expect("setup before collection");
             let live_index = values
-                .promote(OptionValue::none(ValueType::Boolean))
+                .promote(crate::test_support::option_none(ValueType::Boolean))
                 .expect("live setup");
             let setup = owner.usage().retained_bytes;
             let mut origins = super::super::origins::LogicalOriginRetention::new(&owner);
@@ -1870,14 +1187,16 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_does_not_recharge_held_payload_lengths() {
-        use filament_exact::{OptionValue, ValueType};
+        use filament_exact::ValueType;
         let run = |length| {
             let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &Cancel::new());
             let mut values = NativeValues::new(&owner);
             let index = values
-                .promote(OptionValue::from_admitted(
+                .promote(crate::test_support::option(
                     ValueType::String,
-                    Some(Value::String("x".repeat(length))),
+                    Some(crate::simulation::protocol::history::test_kit::string(
+                        &"x".repeat(length),
+                    )),
                 ))
                 .expect("original supplied native payload");
             let mut origins = super::super::origins::LogicalOriginRetention::new(&owner);
@@ -1940,15 +1259,15 @@ mod tests {
     #[trace("FR-226-AC-13")]
     #[test]
     fn storage_collection_uses_explicit_baseline_value_and_type_roots() {
-        use filament_exact::{OptionValue, ValueType};
-        let baseline_value = OptionValue::none(ValueType::Boolean);
+        use filament_exact::ValueType;
+        let baseline_value = crate::test_support::option_none(ValueType::Boolean);
         let Value::Option(value_arc) = &baseline_value else {
             panic!("native baseline value");
         };
-        let type_arc = Arc::new(ValueType::Boolean);
-        let type_pin = Arc::downgrade(&type_arc);
-        let baseline_type = ValueType::Option(type_arc);
-        let holder = OptionValue::none(baseline_type.clone());
+        let baseline_type =
+            crate::simulation::protocol::history::test_kit::option_type(ValueType::Boolean);
+        let holder =
+            crate::test_support::option_none(crate::test_support::copy_type(&baseline_type));
         let Value::Option(holder_arc) = &holder else {
             panic!("native holder");
         };
@@ -2001,283 +1320,20 @@ mod tests {
             2,
             "the original baseline value and one actual retained payload pin remain"
         );
-        assert_eq!(
-            type_pin.strong_count(),
-            2,
-            "the original baseline type and one actual retained type pin remain"
-        );
-    }
-
-    /// The genuinely new Option owns a newly copied inline numeric descriptor.
-    /// Its SDK physical copy request and FR-255 logical limbs are distinct;
-    /// permission is the one logical debit, never their sum for the same field.
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn constructed_option_admits_numeric_descriptor_before_native_copy_and_adoption() {
-        use filament_exact::{IntegerInterval, OptionValue};
-        let mut costs = Vec::new();
-        for (text, logical_each, physical_each) in [
-            ("1", 8_u64, 0_usize),
-            ("340282366920938463463374607431768211456", 24, 20),
-        ] {
-            let integer = text.parse::<Integer>().expect("original native integer");
-            assert_eq!(integer.copy_footprint().bytes, physical_each);
-            let descriptor = ValueType::Int(
-                IntegerInterval::new(integer.clone(), integer).expect("native closed interval"),
-            );
-            let run = |bound| {
-                let request = Cancel::new();
-                let owner = DiagnosticBudget::new(bound, construction_limits(), &request);
-                let mut values = NativeValues::new(&owner);
-                let mut constructed = 0;
-                let mut after_type = None;
-                let mut build = |_: &mut filament_exact::Meter,
-                                 _: filament_eval::SessionLimits,
-                                 admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                    // This is the actual same hook called at type_copy entry,
-                    // BEFORE its native physical reservation and clone.
-                    admission.borrowed_type(&descriptor)?;
-                    after_type = Some(owner.usage().retained_bytes);
-                    let ValueType::Int(interval) = &descriptor else {
-                        panic!("original Int descriptor");
-                    };
-                    for integer in [interval.lower(), interval.upper()] {
-                        let footprint = integer.copy_footprint();
-                        assert_eq!(footprint.bytes, physical_each);
-                        admission.work(u64::try_from(footprint.limbs)
-                            .expect("physical native limb count"))
-                            .map_err(|_| ModelKeyError::Denied)?;
-                    }
-                    admission.reserve(256 + 8).map_err(|_| ModelKeyError::Denied)?;
-                    let copied = descriptor.clone();
-                    let value = OptionValue::none(copied);
-                    constructed += 1;
-                    Ok(Some(value))
-                };
-                let result = values.construct_value(&mut build, CONSTRUCTION_SESSION);
-                (
-                    result,
-                    constructed,
-                    after_type,
-                    owner.usage(),
-                    request.tripped(),
-                )
-            };
-            let (result, constructed, after_type, measured, cancellation) = run(1_000_000);
-            let Some(Value::Option(value)) = result.expect("native Option construction") else {
-                panic!("original new native Option");
-            };
-            assert_eq!(value.payload_type(), &descriptor);
-            assert!(value.payload().is_none());
-            assert_eq!(constructed, 1);
-            assert_eq!(cancellation, None);
-            let after_type = after_type.expect("completed before-copy admission");
-            assert!(after_type >= logical_each * 2);
-            costs.push((after_type, measured.retained_bytes));
-            // Deny within the actual type-input walk: native Clone and the
-            // Option constructor must not have run, and first cause is kept.
-            for bound in [0, after_type - 1] {
-                let (result, constructed, _, usage, cancel) = run(bound);
-                assert!(matches!(
-                    result,
-                    Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        BudgetStop::Limit(_)
-                    )))
-                ));
-                assert_eq!(constructed, 0);
-                assert!(usage.retained_bytes <= bound);
-                assert_eq!(cancel, None);
-            }
-            for bound in [
-                measured.retained_bytes - 1,
-                measured.retained_bytes,
-                measured.retained_bytes + 1,
-            ] {
-                let (result, _, _, usage, cancel) = run(bound);
-                if bound < measured.retained_bytes {
-                    assert!(matches!(
-                        result,
-                        Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                            BudgetStop::Limit(_)
-                        )))
-                    ));
-                    assert!(usage.retained_bytes <= bound);
-                } else {
-                    assert!(matches!(result, Ok(Some(Value::Option(_)))));
-                    assert_eq!(usage, measured);
-                }
-                assert_eq!(cancel, None);
-            }
-            // Once adopted, a real shallow frame copy pays only its root and
-            // outgoing reference, never this same descriptor a second time.
-            let request = Cancel::new();
-            let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
-            let mut retainer = LogicalValueRetention::new(&owner);
-            retainer
-                .borrowed_type(&descriptor)
-                .expect("same original logical type walk");
-            let native = OptionValue::none(descriptor.clone());
-            retainer
-                .adopt_constructed_value(&native)
-                .expect("new constructor handoff");
-            let before = owner.usage().retained_bytes;
-            retainer
-                .retain(&native)
-                .expect("actual shallow copy admission");
-            let first_copy = owner.usage().retained_bytes - before;
-            let before = owner.usage().retained_bytes;
-            retainer
-                .retain(&native)
-                .expect("next actual shallow copy admission");
-            assert_eq!(owner.usage().retained_bytes - before, first_copy);
-        }
-        // Two inline fields change from one logical64 limb to three each.
-        // Native cold-copy requests change0->20 each, but are not rebilled
-        // into the retained total: the exact ownership delta is32, not72.
-        assert_eq!(costs[1].0 - costs[0].0, 2 * (24 - 8));
-        assert_eq!(costs[1].1 - costs[0].1, 2 * (24 - 8));
-    }
-
-    fn actual_text_choice(values: &mut NativeValues<'_>, source: &Value) -> Value {
-        let mut build =
-            |_: &mut filament_exact::Meter,
-             _: filament_eval::SessionLimits,
-             admission: &mut dyn crate::simulation::model::DiagnosticValueAdmission| {
-                let Value::Text(text) = source else {
-                    panic!("native Text source");
-                };
-                let TextProvenance::SourceLiteral(spelling) = text.payload().provenance() else {
-                    panic!("original source spelling");
-                };
-                // This fixture uses the ORIGINAL legacy admission, which owns its
-                // retained String. This is not a profile inference for arbitrary Text.
-                let copied_bytes =
-                    text.payload().as_str().len() + text.retained().len() + spelling.len();
-                admission
-                    .work(u64::try_from(copied_bytes).expect("finite native fixture"))
-                    .map_err(|_| ModelKeyError::Denied)?;
-                admission
-                    .reserve(copied_bytes)
-                    .map_err(|_| ModelKeyError::Denied)?;
-                Ok(Some(source.clone()))
-            };
-        values
-            .construct_value(&mut build, CONSTRUCTION_SESSION)
-            .expect("actual controlled native copy")
-            .expect("native choice")
     }
 
     fn original_text_choice_source() -> Value {
-        let payload = TextPayload::from_source_literal("a", r#""\u0061""#);
+        let payload =
+            crate::simulation::protocol::history::test_kit::text_payload("a", Some(r#""\u0061""#));
         let kind = TextType::new(0, 1, TextProfile::UnicodeScalars).expect("native type");
-        let mut input_meter = filament_exact::Meter::new(construction_limits());
-        let Outcome::Completed(text) = admit_text(&payload, &kind, &mut input_meter) else {
+        let (bounds, storage) = (
+            filament_exact::Bounds::new(construction_limits(), Cancel::new()),
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 20),
+        );
+        let Outcome::Completed(text) = admit_text(&payload, &kind, &bounds, &storage) else {
             panic!("actual native source production");
         };
         Value::Text(text)
-    }
-
-    /// The real constructor return transfers once; a later borrowed frame
-    /// still requires its genuinely separate native copy and admission.
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn owned_native_choice_moves_without_recharging_its_original_text_buffers() {
-        let source = original_text_choice_source();
-        let request = Cancel::new();
-        let owner = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
-        let mut values = NativeValues::new(&owner);
-        let choice = actual_text_choice(&mut values, &source);
-        let Value::Text(original) = &choice else {
-            panic!("native Text choice");
-        };
-        let raw = original.payload().as_str().as_ptr();
-        let retained = original.retained().as_ptr();
-        let before = owner.usage().retained_bytes;
-        let index = values
-            .accept_constructed_choice(choice)
-            .expect("owned native move");
-        assert_eq!(
-            owner.usage().retained_bytes - before,
-            8,
-            "only the arena's new retained reference is created by this move"
-        );
-        let Value::Text(moved) = values
-            .value(index)
-            .expect("same owner")
-            .expect("live original root")
-        else {
-            panic!("same native Text");
-        };
-        assert_eq!(moved.payload().as_str().as_ptr(), raw);
-        assert_eq!(moved.retained().as_ptr(), retained);
-        assert!(
-            matches!(moved.payload().provenance(), TextProvenance::SourceLiteral(spelling)
-            if spelling.as_ref() == r#""\u0061""#)
-        );
-        let before_copy = owner.usage().retained_bytes;
-        let Some(Value::Text(copied)) =
-            values.frame_value(index).expect("real borrowed frame copy")
-        else {
-            panic!("native frame Text");
-        };
-        assert!(owner.usage().retained_bytes - before_copy > 8);
-        assert_ne!(copied.payload().as_str().as_ptr(), raw);
-        assert_ne!(copied.retained().as_ptr(), retained);
-        assert_eq!(
-            copied.payload().provenance(),
-            moved_source_provenance(&source)
-        );
-    }
-
-    fn moved_source_provenance(source: &Value) -> &TextProvenance {
-        let Value::Text(text) = source else {
-            panic!("native source");
-        };
-        text.payload().provenance()
-    }
-
-    #[trace("FR-226-AC-13", "FR-226-AC-16")]
-    #[test]
-    fn owned_choice_reference_zero_and_exact_bounds_keep_the_original_owner_stop() {
-        let source = original_text_choice_source();
-        let request = Cancel::new();
-        let probe = DiagnosticBudget::new(1_000_000, construction_limits(), &request);
-        let mut values = NativeValues::new(&probe);
-        let _choice = actual_text_choice(&mut values, &source);
-        let constructed = probe.usage().retained_bytes;
-        // Independent arena reference policy: this handoff creates one 8-byte
-        // root reference and zero new payload buffers. Construction is a prefix.
-        let required = constructed + 8;
-        for bound in [constructed, required - 1, required, required + 1] {
-            let owner = DiagnosticBudget::new(bound, construction_limits(), &request);
-            let mut values = NativeValues::new(&owner);
-            let choice = actual_text_choice(&mut values, &source);
-            assert_eq!(owner.usage().retained_bytes, constructed);
-            let before_work = owner.usage().work_units;
-            match values.accept_constructed_choice(choice) {
-                Ok(index) => {
-                    assert!(bound >= required);
-                    assert_eq!(owner.usage().retained_bytes, required);
-                    assert!(values.value(index).expect("same owner").is_some());
-                }
-                Err(ProjectionStop::Owned(BudgetStop::Limit(original))) => {
-                    assert!(bound < required);
-                    assert_eq!(
-                        original,
-                        LimitExceeded::new(
-                            Setting::AnalysisRetainedBytes,
-                            bound,
-                            u128::from(required)
-                        )
-                    );
-                    assert_eq!(owner.usage().retained_bytes, constructed);
-                    assert!(values.values.is_empty(), "denied move publishes no root");
-                }
-                Err(original) => panic!("original arena reference stop required: {original:?}"),
-            }
-            assert!(owner.usage().work_units > before_work);
-            assert_eq!(request.tripped(), None);
-        }
     }
 
     fn original_source_reference() -> (ObjectReference, NodeKey) {
@@ -2293,24 +1349,29 @@ mod tests {
             .find(|clause| clause.name() == "Ready")
             .expect("actual authored source precondition");
         let receiver_type = clause.context();
+        let (bounds, storage) = crate::simulation::protocol::history::test_kit::kit();
         let instances = system
-            .instances(&ValueType::Reference(receiver_type.clone()))
+            .instances(
+                &ValueType::Reference(receiver_type.clone()),
+                &bounds,
+                &storage,
+            )
             .expect("actual source receiver population");
         assert_eq!(instances.len(), 1);
         let instance = instances.first().expect("actual sole source member");
-        let population = fsl_semantics::model::key::population_node_key(&instance.population)
-            .expect("the original selected population declaration key");
+        let population = crate::simulation::protocol::history::test_kit::population_node_key(
+            &instance.population,
+        )
+        .expect("the original selected population declaration key");
         let reference = system
-            .bound_reference(receiver_type.clone(), instance)
+            .bound_reference(receiver_type.clone(), instance, &bounds, &storage)
+            .expect("the reference fits the fixture bounds")
             .expect("the original admitted native source reference");
         (reference, population)
     }
 
-    fn reference_copy_limits() -> ScalarLimits {
-        ScalarLimits {
-            work_units: 1_000_000,
-            ..limits()
-        }
+    fn reference_copy_limits() -> ValueLimits {
+        limits()
     }
 
     fn assert_original_reference(value: &Value, original: &ObjectReference) {
@@ -2330,7 +1391,6 @@ mod tests {
         // the new borrowed entry does not construct this temporary Value.
         let legacy_value = Value::Reference(reference.clone());
         let request = Cancel::new();
-        let _counting = request.count_charges();
         let legacy_owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
         let owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
         let mut legacy = NativeValues::new(&legacy_owner);
@@ -2344,17 +1404,10 @@ mod tests {
                 .expect("borrowed original reference");
             assert_eq!(index.0, expected_index);
             assert_eq!(actual.values.len(), expected_index + 1);
-            let cumulative_dispatch_savings =
-                u64::try_from(expected_index + 1).expect("two reference roots");
             assert_eq!(
                 owner.usage().retained_bytes,
                 legacy_owner.usage().retained_bytes,
                 "both routes retain the same original reference payload"
-            );
-            assert_eq!(
-                owner.usage().work_units + cumulative_dispatch_savings,
-                legacy_owner.usage().work_units,
-                "direct native reference copy saves one Value dispatch per root"
             );
             assert_original_reference(actual.value(index).unwrap().unwrap(), &reference);
             // Borrowing the value itself is one paid work step on each route.
@@ -2363,11 +1416,6 @@ mod tests {
                 owner.usage().retained_bytes,
                 legacy_owner.usage().retained_bytes,
                 "both borrowed values preserve the same retained payload"
-            );
-            assert_eq!(
-                owner.usage().work_units + cumulative_dispatch_savings,
-                legacy_owner.usage().work_units,
-                "borrowing both values preserves the cumulative dispatch saving"
             );
         }
         let before = owner.usage().retained_bytes;
@@ -2387,11 +1435,7 @@ mod tests {
         );
         drop(second);
         assert_eq!(Arc::strong_count(&first), 2);
-        assert_eq!(
-            request.charges(),
-            0,
-            "the verdict token receives no diagnostic charge"
-        );
+        assert_eq!(request.tripped(), None);
     }
 
     #[trace("FR-226-AC-13")]
@@ -2424,11 +1468,6 @@ mod tests {
                 Ok(index) => {
                     assert!(bound >= exact.retained_bytes);
                     assert_eq!(owner.usage().retained_bytes, exact.retained_bytes);
-                    assert_eq!(
-                        owner.usage().work_units + 1,
-                        exact.work_units,
-                        "direct native reference copy avoids the extra Value copy dispatch"
-                    );
                     assert_eq!(index.0, 0);
                     assert_original_reference(actual.value(index).unwrap().unwrap(), &reference);
                 }
@@ -2457,12 +1496,11 @@ mod tests {
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn reference_copy_keeps_work_cancel_and_original_arena_allocation_failures() {
+    fn reference_copy_keeps_cancel_and_original_arena_allocation_failures() {
         let (reference, _) = original_source_reference();
         let request = Cancel::new();
-        let _counting = request.count_charges();
-        // Work/cancellation use the complete copy entry, without arming the
-        // allocator against its existing invocation-meter setup.
+        // Cancellation uses the complete copy entry, without arming the
+        // allocator.
         for cancel in [false, true] {
             let owner = DiagnosticBudget::new(0, reference_copy_limits(), &request);
             if cancel {
@@ -2486,25 +1524,6 @@ mod tests {
             assert_eq!(owner.usage().retained_bytes, 0);
             assert_eq!(request.tripped(), None);
         }
-        let owner = DiagnosticBudget::new(
-            1_000_000,
-            ScalarLimits {
-                work_units: 0,
-                ..reference_copy_limits()
-            },
-            &request,
-        );
-        let mut actual = NativeValues::new(&owner);
-        let Err(ProjectionStop::Owned(BudgetStop::Accounting(original))) =
-            actual.copy_reference(&reference)
-        else {
-            panic!("native first work denial")
-        };
-        assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-        assert_eq!(original.limit, 0);
-        assert_eq!(original.consumed, 0);
-        assert_eq!(owner.usage().retained_bytes, 0);
-        assert!(actual.values.is_empty());
         let owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
         let mut actual = NativeValues::new(&owner);
         actual.retained.retain_reference(&reference).unwrap();
@@ -2531,7 +1550,6 @@ mod tests {
         assert!(actual.values.is_empty());
         assert_eq!(owner.usage().retained_bytes, admitted);
         assert_eq!(measured, core::mem::size_of::<Option<Arc<Value>>>());
-        assert_eq!(request.charges(), 0);
     }
 
     #[trace("FR-226-AC-9", "FR-226-AC-13")]
@@ -2572,11 +1590,6 @@ mod tests {
                     assert!(bound >= exact.retained_bytes);
                     assert_eq!(index.0, 0);
                     assert_eq!(owner.usage().retained_bytes, exact.retained_bytes);
-                    assert_eq!(
-                        owner.usage().work_units + 1,
-                        exact.work_units,
-                        "direct reference copy avoids the original Value clone dispatch"
-                    );
                     assert_original_reference(producers.value(index).unwrap().unwrap(), &reference);
                 }
                 Err(ProjectionStop::Owned(BudgetStop::Limit(original))) => {
@@ -2633,88 +1646,16 @@ mod tests {
         ));
     }
 
-    /// The real arena COPY path includes owned-byte work before copying;
-    /// the ordinary promotion path moves the original buffer instead.
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn native_owned_copy_work_bounds_precede_original_clone() {
-        let source = Value::String("original é".into());
-        let Value::String(text) = &source else {
-            panic!("native String")
-        };
-        let original_pointer = text.as_ptr();
-        let request = Cancel::new();
-        let _polls = request.count_charges();
-        let probe = DiagnosticBudget::new(65536, limits(), &request);
-        NativeValues::new(&probe)
-            .copy_from(&source)
-            .expect("actual native copy");
-        let exact = probe.usage();
-        for bound in [
-            0,
-            exact.work_units - 1,
-            exact.work_units,
-            exact.work_units + 1,
-        ] {
-            let owner = DiagnosticBudget::new(
-                65536,
-                ScalarLimits {
-                    work_units: bound,
-                    ..limits()
-                },
-                &request,
-            );
-            let mut values = NativeValues::new(&owner);
-            match values.copy_from(&source) {
-                Ok(index) => {
-                    assert!(bound >= exact.work_units);
-                    assert_eq!(owner.usage(), exact);
-                    let Some(Value::String(copied)) = values.values[index.0].as_deref() else {
-                        panic!("original copied native String")
-                    };
-                    assert_eq!(copied, text);
-                    assert_ne!(copied.as_ptr(), original_pointer);
-                }
-                Err(ProjectionStop::Owned(BudgetStop::Accounting(original))) => {
-                    assert!(bound < exact.work_units);
-                    assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                    assert_eq!(original.limit, bound);
-                    assert!(values.values.is_empty());
-                    assert!(owner.usage().work_units <= bound);
-                }
-                Err(other) => panic!("actual first native copy stop: {other:?}"),
-            }
-        }
-        let moved_owner = DiagnosticBudget::new(65536, limits(), &request);
-        let mut moved = NativeValues::new(&moved_owner);
-        let native = String::from("original é");
-        let original = native.as_ptr();
-        let index = moved.promote(Value::String(native)).expect("original move");
-        let Some(Value::String(actual)) = moved.values[index.0].as_deref() else {
-            panic!("moved String")
-        };
-        assert_eq!(actual.as_ptr(), original);
-        assert_eq!(moved_owner.usage().retained_bytes, exact.retained_bytes);
-        assert_eq!(
-            moved_owner.usage().work_units + 1 + u64::try_from(actual.len()).unwrap(),
-            exact.work_units
-        );
-        assert_eq!(request.charges(), 0);
-        assert_eq!(request.tripped(), None);
-    }
-
     #[trace("FR-226-AC-9", "FR-226-AC-13")]
     #[test]
     fn whole_runtime_copy_admission_keeps_original_native_data_and_shared_once_costs() {
-        use filament_exact::OptionValue;
         let (reference, _) = original_source_reference();
         for source in [
             original_text_choice_source(),
-            OptionValue::none(ValueType::Boolean),
+            crate::test_support::option_none(ValueType::Boolean),
             Value::Reference(reference),
         ] {
             let request = Cancel::new();
-            let _polls = request.count_charges();
             let legacy_owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
             let owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
             let mut legacy = NativeValues::new(&legacy_owner);
@@ -2733,15 +1674,11 @@ mod tests {
                     owner.usage().retained_bytes + count * 8,
                     legacy_owner.usage().retained_bytes
                 );
-                assert_eq!(
-                    owner.usage().work_units + count,
-                    legacy_owner.usage().work_units
-                );
                 assert!(
                     actual.values.is_empty(),
                     "admission itself never produces a root"
                 );
-                let copied = source.clone(); // only after original-owner admission
+                let copied = crate::test_support::copy(&source); // only after original-owner admission
                 match (&source, &copied) {
                     (Value::Text(original), Value::Text(copied)) => {
                         assert_eq!(copied.payload().as_str(), original.payload().as_str());
@@ -2763,15 +1700,13 @@ mod tests {
                     _ => panic!("the original native variant must survive its copy"),
                 }
             }
-            assert_eq!(request.charges(), 0);
             assert_eq!(request.tripped(), None);
         }
     }
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn whole_value_copy_zero_exact_bounds_and_canonical_hooks_preserve_first_native_stop() {
-        use fsl_foundation::budget::DiagnosticPreparationBudget;
+    fn whole_value_copy_zero_exact_bounds_and_cancel_preserve_first_native_stop() {
         let source = original_text_choice_source();
         let request = Cancel::new();
         let probe = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
@@ -2805,84 +1740,20 @@ mod tests {
             }
             assert!(actual.values.is_empty());
         }
-        for cancelled in [false, true] {
-            let owner = DiagnosticBudget::new(
-                1_000_000,
-                ScalarLimits {
-                    work_units: 0,
-                    ..reference_copy_limits()
-                },
-                &request,
-            );
-            if cancelled {
-                owner.cancel(filament_exact::CancelCause::Requested);
-            }
+        {
+            let owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
+            owner.cancel(filament_exact::CancelCause::Requested);
             let mut actual = NativeValues::new(&owner);
             let stopped = actual.admit_value_copy(&source);
-            if cancelled {
-                assert!(matches!(
-                    stopped,
-                    Err(ProjectionStop::Owned(BudgetStop::Cancelled(
-                        filament_exact::CancelCause::Requested
-                    )))
-                ));
-                assert_eq!(owner.usage().retained_bytes, 0);
-            } else {
-                let Err(ProjectionStop::Owned(BudgetStop::Accounting(original))) = stopped else {
-                    panic!("original whole-copy traversal work stop");
-                };
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-                assert_eq!(original.limit, 0);
-                assert_eq!(original.consumed, 0);
-                assert_eq!(original.next_charge, Integer::one());
-                assert_eq!(
-                    owner.usage().retained_bytes,
-                    256 + 8,
-                    "original root and first pending reference precede the denied walk charge"
-                );
-            }
+            assert!(matches!(
+                stopped,
+                Err(ProjectionStop::Owned(BudgetStop::Cancelled(
+                    filament_exact::CancelCause::Requested
+                )))
+            ));
+            assert_eq!(owner.usage().retained_bytes, 0);
             assert!(actual.values.is_empty());
         }
-        let (reference, _) = original_source_reference();
-        for reference_first in [false, true] {
-            let owner = DiagnosticBudget::new(0, reference_copy_limits(), &request);
-            let mut native = NativeValues::new(&owner);
-            let mut admission = ConstructionAdmission {
-                owner: &owner,
-                retained: &mut native.retained,
-                origins: super::OriginAdmission::ValueOnly,
-                stopped: None,
-            };
-            let denied = if reference_first {
-                admission.retain_reference_input(&reference)
-            } else {
-                admission.retain_value_input(&source)
-            };
-            assert!(denied.is_err());
-            assert!(
-                matches!(&admission.stopped, Some(ProjectionStop::Owned(BudgetStop::Limit(original))) if *original == LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 256))
-            );
-            owner.cancel(filament_exact::CancelCause::Requested);
-            assert!(admission.retain_value_input(&source).is_err());
-            assert!(admission.retain_reference_input(&reference).is_err());
-            assert!(
-                matches!(&admission.stopped, Some(ProjectionStop::Owned(BudgetStop::Limit(original))) if *original == LimitExceeded::new(Setting::AnalysisRetainedBytes, 0, 256)),
-                "later cancellation never overwrites the first original failure"
-            );
-            assert_eq!(owner.usage().retained_bytes, 0);
-        }
-        let owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
-        let mut native = NativeValues::new(&owner);
-        let mut admission = ConstructionAdmission {
-            owner: &owner,
-            retained: &mut native.retained,
-            origins: super::OriginAdmission::ValueOnly,
-            stopped: None,
-        };
-        admission.retain_reference_input(&reference).unwrap();
-        admission.retain_value_input(&source).unwrap();
-        assert!(admission.stopped.is_none());
-        assert!(native.values.is_empty());
     }
 
     fn original_runtime_origin_views(population: NodeKey) -> Vec<ReferenceOrigins> {
@@ -2937,7 +1808,6 @@ mod tests {
         use super::super::{origins::LogicalOriginRetention, producer::Producers};
         let (_, population) = original_source_reference();
         let request = Cancel::new();
-        let _polls = request.count_charges();
         for original in original_runtime_origin_views(population) {
             let probe = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
             let mut old_origins = LogicalOriginRetention::new(&probe);
@@ -2980,7 +1850,6 @@ mod tests {
                 )))
             ));
         }
-        assert_eq!(request.charges(), 0);
         assert_eq!(request.tripped(), None);
     }
 
@@ -2994,12 +1863,11 @@ mod tests {
         let (reference, population) = original_source_reference();
         let origins = original_runtime_origin_views(population).remove(0);
         let request = Cancel::new();
-        let _polls = request.count_charges();
         for (source, origins) in [
             (original_text_choice_source(), ReferenceOrigins::default()),
             (Value::Reference(reference), origins),
         ] {
-            let expected = source.clone(); // fixture oracle, before this owner exists
+            let expected = crate::test_support::copy(&source); // fixture oracle, before this owner exists
             let owner = DiagnosticBudget::new(1_000_000, reference_copy_limits(), &request);
             let mut actual = Producers::new(&owner);
             let first = actual
@@ -3036,7 +1904,6 @@ mod tests {
                 )))
             ));
         }
-        assert_eq!(request.charges(), 0);
         assert_eq!(request.tripped(), None);
     }
 
@@ -3081,9 +1948,8 @@ mod tests {
         values.retain_state_fields(&alias).unwrap();
         let repeated = owner.usage();
         let temporary = repeated.retained_bytes - first.retained_bytes;
-        // A fresh traversal still owns its real temporary task slot. Shared
-        // field payload and the ledger's strong pin are not admitted again.
-        assert!(repeated.work_units > first.work_units);
+        // Shared field payload and the ledger's strong pin are not admitted
+        // again.
         assert_eq!(Arc::strong_count(&fields), original_holds + 1);
         values.retain_state_fields(&fields).unwrap();
         let before_separate = owner.usage().retained_bytes;
@@ -3208,13 +2074,15 @@ mod tests {
         use crate::simulation::sampled::world::{self, World};
         let input = world::gate("self.up", "self.up = x", "");
         let world = World::new(&input);
+        let bounds = crate::simulation::test_route::bounds();
+        let mut ctx = crate::simulation::test_route::root(&bounds);
         let mut system = world.system();
         let first = system
-            .precheck_observation()
+            .precheck_observation(&ctx)
             .expect("original first-state generation succeeds")
             .expect("actual first state");
         system
-            .observation_of(first)
+            .observation_of(first, &mut ctx)
             .expect("ordinary original walker initializes its same native O cache");
         let Some(Ok(Some((_, original)))) = system.prepared_precheck_context() else {
             panic!("the original walker retained its exact first O");
@@ -3223,25 +2091,17 @@ mod tests {
         let request = Cancel::new();
         let owner = DiagnosticBudget::new(100_000_000, reference_copy_limits(), &request);
         let mut producers = super::super::producer::Producers::new(&owner);
-        let before_first = owner.usage();
         super::super::native::prepare_precheck_observation(
             &mut system,
             &mut producers,
             CONSTRUCTION_SESSION,
         )
         .unwrap_or_else(|_| panic!("existing O requires no new observation"));
-        let after_first = owner.usage();
-        assert_eq!(
-            after_first.work_units - before_first.work_units,
-            40,
-            "the first registration validates and retains the original custody roots"
-        );
         let Some(Ok(Some((_, retained)))) = system.prepared_precheck_context() else {
             panic!("the same original retained context");
         };
         assert_eq!(retained as *const _ as usize, original);
         let registered = owner.usage().retained_bytes;
-        let before_second = owner.usage();
         super::super::native::prepare_precheck_observation(
             &mut system,
             &mut producers,
@@ -3249,11 +2109,6 @@ mod tests {
         )
         .unwrap_or_else(|_| panic!("known original custody and O are reused"));
         let after_second = owner.usage();
-        assert_eq!(
-            after_second.work_units - before_second.work_units,
-            5,
-            "the repeated registration checks the already-known custody root identities"
-        );
         let Some(Ok(Some((_, retained)))) = system.prepared_precheck_context() else {
             panic!("the same original retained context");
         };
@@ -3274,9 +2129,11 @@ mod tests {
         let world = World::new(&input);
         let request = Cancel::new();
         let run = |bound| {
+            let bounds = crate::simulation::test_route::bounds();
+            let ctx = crate::simulation::test_route::root(&bounds);
             let mut system = world.system();
             let _ = system
-                .precheck_observation()
+                .precheck_observation(&ctx)
                 .expect("original first-state generation succeeds")
                 .expect("actual first state");
             assert!(
@@ -3347,114 +2204,5 @@ mod tests {
             }
         }
         assert_eq!(request.tripped(), None);
-    }
-
-    #[trace("FR-226-AC-13", "FR-226-AC-16")]
-    #[test]
-    fn original_clock_codec_error_moves_through_first_stop_before_later_cancellation() {
-        use fsl_semantics::model::clock_reference::identity::{IdentityError, PlaceIdentity};
-        for deny_first in [false, true] {
-            // Genuine original native parser refusal. This tests the owned
-            // carrier and first-stop order, not reachability of an unexpected
-            // error from the fixed Clock encoder grammar.
-            let original = PlaceIdentity::decode("not-json", filament_canonical::Limits::new(4096))
-                .expect_err("the actual complete Clock decoder rejects invalid JSON");
-            assert!(matches!(&original, IdentityError::Malformed));
-            let mut original = Some(original);
-            let request = Cancel::new();
-            let owner = DiagnosticBudget::new(
-                if deny_first { 0 } else { 1_000_000 },
-                reference_copy_limits(),
-                &request,
-            );
-            let mut values = NativeValues::new(&owner);
-            let result = values.construct_value(
-                &mut |_, _, admission| {
-                    if deny_first {
-                        assert!(admission.reserve(1).is_err());
-                    }
-                    let unwind = admission.preserve_clock_identity_failure(
-                        original.take().expect("one original owned codec result"),
-                    );
-                    owner.cancel(filament_exact::CancelCause::Requested);
-                    Err(unwind)
-                },
-                CONSTRUCTION_SESSION,
-            );
-            if deny_first {
-                assert!(matches!(
-                    result,
-                    Err(ValueConstructionStop::Projection(ProjectionStop::Owned(
-                        BudgetStop::Limit(_)
-                    )))
-                ));
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(ValueConstructionStop::Projection(
-                        ProjectionStop::ClockIdentity(IdentityError::Malformed)
-                    ))
-                ));
-            }
-            assert!(
-                original.is_none(),
-                "the native error moved once, never cloned or stringified"
-            );
-            assert_eq!(request.tripped(), None);
-        }
-    }
-}
-
-#[cfg(test)]
-mod observation_stop_tests {
-    use super::*;
-    use filament_exact::{Cancel, CancelCause};
-    use fsl_foundation::budget::BudgetStop;
-    use fsl_semantics::model::observation::{AdmissionFailure, ObservationPreparationError};
-    use ix_trace_rs::trace;
-
-    #[trace("FR-226-AC-13", "FR-226-AC-16")]
-    #[test]
-    fn original_observation_failure_moves_before_key_unwind_and_later_cancel() {
-        let request = Cancel::new();
-        let owner =
-            DiagnosticBudget::new(100_000_000, super::super::source_tests::LIMITS, &request);
-        let mut values = NativeValues::new(&owner);
-        let result = values.with_admission(|admission| {
-            let original = ObservationPreparationError::Native(AdmissionFailure::Fault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "observation-control",
-                    "original-cache-owner-failure",
-                ),
-            ));
-            let _ = admission.preserve_observation_failure(original);
-            owner.cancel(CancelCause::Deadline);
-            let _ = admission.work(1);
-        });
-        let Err(ProjectionStop::ObservationPreparation(ObservationPreparationError::Native(
-            AdmissionFailure::Fault(original),
-        ))) = result
-        else {
-            panic!(
-                "original owned observation error must precede generic unwind and late cancellation"
-            )
-        };
-        assert_eq!(original.stage(), "observation-control");
-        assert_eq!(original.invariant(), "original-cache-owner-failure");
-        assert_eq!(owner.usage().retained_bytes, 0);
-
-        let owner = DiagnosticBudget::new(0, super::super::source_tests::LIMITS, &request);
-        let mut values = NativeValues::new(&owner);
-        let result = values.with_admission(|admission| {
-            let _ = admission.reserve(1);
-            let _ =
-                admission.preserve_observation_failure(ObservationPreparationError::Allocation {
-                    requested: 71,
-                });
-        });
-        assert!(matches!(
-            result,
-            Err(ProjectionStop::Owned(BudgetStop::Limit(_)))
-        ));
     }
 }

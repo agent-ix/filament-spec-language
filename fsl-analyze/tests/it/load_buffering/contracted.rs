@@ -3,7 +3,7 @@
 //! tests separately check attempt predicates and effective post-state writes.
 
 use super::*;
-use filament_exact::{Value, ValueType};
+use filament_exact::{EffectiveId, OriginalDeclarationKey, Value, ValueType};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
     classify_package_accesses, load_buffering_shapes, package_load_buffering_shapes, Capacities,
@@ -13,7 +13,11 @@ use fsl_eval::simulation::protocol::{
 fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usize, usize)) {
     let selected = selection(memory);
     let subject = case.subject(&selected);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("source model");
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source model");
     let protocol = case.checked().checked().protocol("SB").unwrap();
     let source = case.accesses(&selected);
     let warnings = load_buffering_shapes(
@@ -22,6 +26,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         &subject.memory,
         &subject.over,
         &subject.capacities,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("contracted source advice");
     let (count, shared, instances) = expected;
@@ -63,12 +68,44 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
         simulation.input = input.input();
         assert!(simulation.source_package().is_none());
         let package_input = input.input();
-        let program = PackageProtocolProgram::new(&package_input, "SB", &selected).unwrap();
-        let model = ModelSystem::new(simulation).unwrap();
-        let ValueType::Reference(ty) = &program.over_type else {
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
+        let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx).unwrap();
+        let model = ModelSystem::new(simulation, &mut ctx).unwrap();
+        let over_type = program
+            .over_type
+            .checked_copy(ctx.bounds(), ctx.builder())
+            .expect("the fixture type fits");
+        let ValueType::Reference(ty) = &over_type
+        else {
             panic!("reference over")
         };
-        let over = Value::Reference(model.written_reference(ty.clone(), &subject.over).unwrap());
+        let mut effective_type: Option<EffectiveId> = None;
+        for part in ty.owner_chain() {
+            let original = OriginalDeclarationKey::construct(
+                part.package().to_owned(),
+                part.node().to_owned(),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the effective type part fits the route");
+            effective_type = Some(
+                EffectiveId::construct(
+                    effective_type.as_ref(),
+                    original,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .expect("the effective type fits the route"),
+            );
+        }
+        let ty = effective_type.expect("the reference type has an identity");
+        let over = Value::Reference(
+            model
+                .written_reference(ty, &subject.over, ctx.bounds(), ctx.builder())
+                .unwrap()
+                .unwrap(),
+        );
         let capacities =
             Capacities::admit_input(&package_input, "SB", &subject.capacities).unwrap();
         let package = classify_package_accesses(
@@ -77,6 +114,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
             &subject.over,
             ClassificationMode::Contracted,
             &capacities,
+            &mut ctx,
         )
         .unwrap();
         assert_eq!(source.shared(), package.shared(), "{name}");
@@ -89,7 +127,7 @@ fn check(name: &str, case: &Case, memory: MemoryModelName, expected: (usize, usi
             assert_eq!(package.attempt(&row.node), Some(row), "{name}");
         }
         let package_warnings =
-            package_load_buffering_shapes(&model, &program, Some(&over), &capacities)
+            package_load_buffering_shapes(&model, &program, Some(&over), &capacities, &mut ctx)
                 .expect("contracted package advice");
         assert_eq!(warnings, package_warnings, "{name}");
     });

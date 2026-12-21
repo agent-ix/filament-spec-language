@@ -32,7 +32,7 @@ pub use cause::{ObligationCause, ObligationOwner, ObligationStage, ReadClass};
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{IllTypedCause, ValueType};
+use filament_exact::{IllTypedCause, Stop, ValueType};
 use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -49,7 +49,9 @@ use ix_trace_rs::implements;
 use super::check::{
     bind_parameters, reserved_slot_refusal, NamedScope, Scope, StateContext, Typer,
 };
+use super::exact_ops::Exact;
 use super::facts::Definedness;
+use super::stage_exec::StageExec;
 use super::lowering::{protocol_location, ProtocolSite};
 use crate::check::observations_of;
 use super::protocol_clause::ProtocolDraft;
@@ -224,23 +226,33 @@ struct Site {
 }
 
 impl Site {
-    fn bind(&mut self, name: &str, value_type: &Option<ValueType>) {
+    /// Bind `name` at a copy of `value_type`, made under `exact`.
+    fn bind(
+        &mut self,
+        name: &str,
+        value_type: &Option<ValueType>,
+        exact: Exact<'_>,
+    ) -> Result<(), Stop> {
         if let Some(value_type) = value_type {
-            self.bound.push((name.to_owned(), value_type.clone()));
+            let copy = value_type.checked_copy(exact.bounds(), exact.storage())?;
+            self.bound.push((name.to_owned(), copy));
         }
+        Ok(())
     }
 
-    fn bind_pair(&mut self, pair: &Option<(String, ValueType)>) {
+    fn bind_pair(&mut self, pair: &Option<(String, ValueType)>, exact: Exact<'_>) -> Result<(), Stop> {
         if let Some((name, value_type)) = pair {
-            self.bound.push((name.clone(), value_type.clone()));
+            let copy = value_type.checked_copy(exact.bounds(), exact.storage())?;
+            self.bound.push((name.clone(), copy));
         }
+        Ok(())
     }
 
-    fn bind_input(&mut self, input: &Option<(String, ValueType)>) {
+    fn bind_input(&mut self, input: &Option<(String, ValueType)>, exact: Exact<'_>) -> Result<(), Stop> {
         if input.is_some() {
             self.input = Some(self.bound.len());
         }
-        self.bind_pair(input);
+        self.bind_pair(input, exact)
     }
 }
 
@@ -272,12 +284,17 @@ pub(crate) fn check<'a>(
     declarations: &ClauseDeclarations<'a>,
     cx: &mut CheckContext<'a, ClauseDeclarations<'a>>,
 ) -> Obligations {
+    let exec = StageExec::checking(
+        &declarations.checking_limits,
+        declarations.cancel.cloned().unwrap_or_default(),
+    );
     let mut checker = Checker {
         protocol,
         anchors,
         profile,
         temporal,
         input: declarations,
+        exec: &exec,
         universe: Universe::of(protocol),
         nodes: declarations.nodes_used,
         refusals: Vec::new(),
@@ -308,6 +325,9 @@ struct Checker<'c, 'a> {
     /// under one of them.
     temporal: &'c [(&'c str, TemporalProfile)],
     input: &'c ClauseDeclarations<'a>,
+    /// The bounds and storage the obligations' types are copied and checked
+    /// under.
+    exec: &'c StageExec,
     universe: Universe,
     nodes: u64,
     refusals: Vec<(Span, SemanticCheckRefusal)>,
@@ -318,14 +338,35 @@ struct Checker<'c, 'a> {
     compensation_spans: Vec<Span>,
 }
 
-impl Checker<'_, '_> {
+impl<'c> Checker<'c, '_> {
     fn scope(&self) -> &Scope {
         self.input.scope
     }
 
+    /// The bounds and storage of this protocol's check.
+    fn exact(&self) -> Exact<'c> {
+        Exact::new(self.exec.bounds(), self.exec.storage())
+    }
+
+    /// `value_type` copied under this check's bounds.
+    fn copy(&self, value_type: &ValueType) -> Result<ValueType, Stop> {
+        let exact = self.exact();
+        value_type.checked_copy(exact.bounds(), exact.storage())
+    }
+
+    /// Record the kernel stop of an operation this check ran: the stop is
+    /// the observed cause of the protocol's refusal.
+    fn stopped(&mut self, stop: &Stop) {
+        let location = protocol_location(&self.protocol.name.name, ProtocolSite::Declaration);
+        self.refusals.push((
+            Span { start: 0, end: 0 },
+            super::stage_exec::stop_refusal(&location, stop),
+        ));
+    }
+
     /// The package scope as the protocol's source unit reads its type names.
     fn types(&self) -> crate::check::check::SourceScope<'_> {
-        self.input.scope.for_declaration(&self.protocol.name.name)
+        self.input.scope.for_declaration(&self.protocol.name.name, self.exact())
     }
 
     fn resolve(&self, form: &TypeForm) -> Option<ValueType> {
@@ -466,7 +507,12 @@ impl Checker<'_, '_> {
         for (position, (capture, declared)) in
             protocol.captures.iter().zip(&types.captures).enumerate()
         {
-            let site = self.site(&types, ObligationStage::ProtocolCapture, None, position);
+            let Some(site) =
+                self.site_or_stop(&types, ObligationStage::ProtocolCapture, None, position)
+            else {
+                self.incomplete = true;
+                continue;
+            };
             match self.capture(
                 &site,
                 capture,
@@ -517,8 +563,9 @@ impl Checker<'_, '_> {
         stage: ObligationStage,
         template: Option<Template<'_>>,
         position: usize,
-    ) -> Site {
+    ) -> Result<Site, Stop> {
         let protocol = self.protocol;
+        let exact = self.exact();
         let owner = template.map_or(ObligationOwner::Protocol, |template| {
             ObligationOwner::Compensation(template.form.name.name.clone())
         });
@@ -531,10 +578,11 @@ impl Checker<'_, '_> {
             later: Vec::new(),
             location: None,
         };
-        let protocol_captures = |site: &mut Site, count: usize| {
+        let protocol_captures = |site: &mut Site, count: usize| -> Result<(), Stop> {
             for (capture, declared) in protocol.captures.iter().zip(&types.captures).take(count) {
-                site.bind(&capture.parameter.name.name, declared);
+                site.bind(&capture.parameter.name.name, declared, exact)?;
             }
+            Ok(())
         };
         let Some(template) = template else {
             match stage {
@@ -543,8 +591,8 @@ impl Checker<'_, '_> {
                         &protocol.name.name,
                         ProtocolSite::ActivationGuard,
                     ));
-                    site.bind_pair(&types.activation);
-                    site.bind_input(&types.input);
+                    site.bind_pair(&types.activation, exact)?;
+                    site.bind_input(&types.input, exact)?;
                 }
                 ObligationStage::ProtocolCapture => {
                     site.location = protocol.captures.get(position).map(|capture| {
@@ -553,9 +601,9 @@ impl Checker<'_, '_> {
                             ProtocolSite::CaptureInitializer(&capture.parameter.name.name),
                         )
                     });
-                    site.bind_input(&types.input);
-                    site.bind_pair(&types.activation);
-                    protocol_captures(&mut site, position);
+                    site.bind_input(&types.input, exact)?;
+                    site.bind_pair(&types.activation, exact)?;
+                    protocol_captures(&mut site, position)?;
                     site.later = protocol
                         .captures
                         .iter()
@@ -569,29 +617,31 @@ impl Checker<'_, '_> {
                 | ObligationStage::Retry
                 | ObligationStage::Recovery => {}
             }
-            return site;
+            return Ok(site);
         };
         let form = template.form;
         let own = template.types;
-        let registration = |site: &mut Site, count: usize| {
+        let registration = |site: &mut Site, count: usize| -> Result<(), Stop> {
             for (capture, declared) in form
                 .registration_captures
                 .iter()
                 .zip(&own.registration)
                 .take(count)
             {
-                site.bind(&capture.parameter.name.name, declared);
+                site.bind(&capture.parameter.name.name, declared, exact)?;
             }
+            Ok(())
         };
-        let activation = |site: &mut Site, count: usize| {
+        let activation = |site: &mut Site, count: usize| -> Result<(), Stop> {
             for (capture, declared) in form
                 .activation_captures
                 .iter()
                 .zip(&own.activation)
                 .take(count)
             {
-                site.bind(&capture.parameter.name.name, declared);
+                site.bind(&capture.parameter.name.name, declared, exact)?;
             }
+            Ok(())
         };
         match stage {
             ObligationStage::RegistrationCapture => {
@@ -603,11 +653,11 @@ impl Checker<'_, '_> {
                         position,
                     ),
                 ));
-                site.bind(&form.forward.name.name, &own.forward);
-                site.bind_input(&types.input);
-                site.bind_pair(&types.activation);
-                protocol_captures(&mut site, usize::MAX);
-                registration(&mut site, position);
+                site.bind(&form.forward.name.name, &own.forward, exact)?;
+                site.bind_input(&types.input, exact)?;
+                site.bind_pair(&types.activation, exact)?;
+                protocol_captures(&mut site, usize::MAX)?;
+                registration(&mut site, position)?;
                 site.later = form
                     .registration_captures
                     .iter()
@@ -620,21 +670,21 @@ impl Checker<'_, '_> {
                     &protocol.name.name,
                     ProtocolSite::CompensationBody(&form.name.name, "trigger-guard", 0),
                 ));
-                site.bind(&form.trigger.name.name, &own.trigger);
-                protocol_captures(&mut site, usize::MAX);
-                registration(&mut site, usize::MAX);
-                site.bind_input(&types.input);
+                site.bind(&form.trigger.name.name, &own.trigger, exact)?;
+                protocol_captures(&mut site, usize::MAX)?;
+                registration(&mut site, usize::MAX)?;
+                site.bind_input(&types.input, exact)?;
             }
             ObligationStage::ActivationCapture => {
                 site.location = Some(protocol_location(
                     &protocol.name.name,
                     ProtocolSite::CompensationBody(&form.name.name, "activation-capture", position),
                 ));
-                site.bind(&form.trigger.name.name, &own.trigger);
-                site.bind_input(&types.input);
-                protocol_captures(&mut site, usize::MAX);
-                registration(&mut site, usize::MAX);
-                activation(&mut site, position);
+                site.bind(&form.trigger.name.name, &own.trigger, exact)?;
+                site.bind_input(&types.input, exact)?;
+                protocol_captures(&mut site, usize::MAX)?;
+                registration(&mut site, usize::MAX)?;
+                activation(&mut site, position)?;
                 site.later = form
                     .activation_captures
                     .iter()
@@ -647,27 +697,44 @@ impl Checker<'_, '_> {
                     &protocol.name.name,
                     ProtocolSite::CompensationBody(&form.name.name, "retry", 0),
                 ));
-                site.bind(&form.retry.earlier.name.name, &own.earlier);
-                site.bind(&form.retry.later.name.name, &own.later);
-                protocol_captures(&mut site, usize::MAX);
-                registration(&mut site, usize::MAX);
-                activation(&mut site, usize::MAX);
-                site.bind_input(&types.input);
+                site.bind(&form.retry.earlier.name.name, &own.earlier, exact)?;
+                site.bind(&form.retry.later.name.name, &own.later, exact)?;
+                protocol_captures(&mut site, usize::MAX)?;
+                registration(&mut site, usize::MAX)?;
+                activation(&mut site, usize::MAX)?;
+                site.bind_input(&types.input, exact)?;
             }
             ObligationStage::Recovery => {
                 site.location = Some(protocol_location(
                     &protocol.name.name,
                     ProtocolSite::CompensationBody(&form.name.name, "recovery", 0),
                 ));
-                site.bind(&form.recover.binder.name.name, &own.recovery);
-                protocol_captures(&mut site, usize::MAX);
-                registration(&mut site, usize::MAX);
-                activation(&mut site, usize::MAX);
-                site.bind_input(&types.input);
+                site.bind(&form.recover.binder.name.name, &own.recovery, exact)?;
+                protocol_captures(&mut site, usize::MAX)?;
+                registration(&mut site, usize::MAX)?;
+                activation(&mut site, usize::MAX)?;
+                site.bind_input(&types.input, exact)?;
             }
             ObligationStage::ProtocolActivation | ObligationStage::ProtocolCapture => {}
         }
-        site
+        Ok(site)
+    }
+
+    /// [`Self::site`], a stop recorded as this check's refusal.
+    fn site_or_stop(
+        &mut self,
+        types: &Types,
+        stage: ObligationStage,
+        template: Option<Template<'_>>,
+        position: usize,
+    ) -> Option<Site> {
+        match self.site(types, stage, template, position) {
+            Ok(site) => Some(site),
+            Err(stop) => {
+                self.stopped(&stop);
+                None
+            }
+        }
     }
 
     fn activation(
@@ -682,16 +749,23 @@ impl Checker<'_, '_> {
         let guard = match when {
             None => Some((None, Vec::new())),
             Some(when) => {
-                let site = self.site(types, ObligationStage::ProtocolActivation, None, 0);
-                self.expression(&site, when, Goal::Boolean, cx)
+                self.site_or_stop(types, ObligationStage::ProtocolActivation, None, 0)
+                    .and_then(|site| self.expression(&site, when, Goal::Boolean, cx))
                     .map(|(guard, slot_names)| (Some(guard), slot_names))
             }
         };
         match (&types.activation, guard) {
             (Some((_, record_type)), Some((guard, guard_slot_names))) => {
+                let record_type = match self.copy(record_type) {
+                    Ok(copy) => copy,
+                    Err(stop) => {
+                        self.stopped(&stop);
+                        return None;
+                    }
+                };
                 Some(CheckedActivation::OnEach {
                     binder: parameter.name.name.clone(),
-                    record_type: Box::new(record_type.clone()),
+                    record_type: Box::new(record_type),
                     guard,
                     guard_slot_names,
                 })
@@ -717,9 +791,16 @@ impl Checker<'_, '_> {
             declared,
         };
         let (initializer, slot_names) = self.expression(site, &form.value, goal, cx)?;
+        let declared = match self.copy(declared) {
+            Ok(copy) => copy,
+            Err(stop) => {
+                self.stopped(&stop);
+                return None;
+            }
+        };
         Some(construct::checked_capture(
             form.parameter.name.name.clone(),
-            declared.clone(),
+            declared,
             stage,
             initializer,
             slot_names,
@@ -791,12 +872,18 @@ impl Checker<'_, '_> {
         if let (Some(effect), Some(actual)) = (effect, &own.forward) {
             if let Some(expected) = self.effect_type(effect) {
                 if expected != *actual {
-                    self.refuse(ObligationCause::ForwardType {
-                        compensation: name.to_owned(),
-                        expected,
-                        actual: actual.clone(),
-                        span: form.forward.value_type.span,
-                    });
+                    match self.copy(actual) {
+                        Ok(actual) => self.refuse(ObligationCause::ForwardType {
+                            compensation: name.to_owned(),
+                            expected,
+                            actual,
+                            span: form.forward.value_type.span,
+                        }),
+                        Err(stop) => {
+                            self.stopped(&stop);
+                            return None;
+                        }
+                    }
                 }
             }
         }
@@ -830,13 +917,19 @@ impl Checker<'_, '_> {
             for binder in [&form.retry.earlier, &form.retry.later] {
                 if let Some(actual) = self.resolve(&binder.value_type) {
                     if actual != *attempt {
-                        self.refuse(ObligationCause::RetryBinder {
-                            compensation: name.to_owned(),
-                            binder: binder.name.name.clone(),
-                            expected: attempt.clone(),
-                            actual,
-                            span: binder.value_type.span,
-                        });
+                        match self.copy(attempt) {
+                            Ok(expected) => self.refuse(ObligationCause::RetryBinder {
+                                compensation: name.to_owned(),
+                                binder: binder.name.name.clone(),
+                                expected,
+                                actual,
+                                span: binder.value_type.span,
+                            }),
+                            Err(stop) => {
+                                self.stopped(&stop);
+                                return None;
+                            }
+                        }
                     }
                 }
             }
@@ -873,12 +966,12 @@ impl Checker<'_, '_> {
             .zip(&own.registration)
             .enumerate()
         {
-            let site = self.site(
+            let site = self.site_or_stop(
                 types,
                 ObligationStage::RegistrationCapture,
                 Some(template),
                 position,
-            );
+            )?;
             registration.extend(self.capture(
                 &site,
                 capture,
@@ -891,7 +984,7 @@ impl Checker<'_, '_> {
             ));
         }
 
-        let site = self.site(types, ObligationStage::TriggerGuard, Some(template), 0);
+        let site = self.site_or_stop(types, ObligationStage::TriggerGuard, Some(template), 0)?;
         let guard = self.expression(&site, &form.guard, Goal::Boolean, cx);
 
         let mut activation = Vec::new();
@@ -901,12 +994,12 @@ impl Checker<'_, '_> {
             .zip(&own.activation)
             .enumerate()
         {
-            let site = self.site(
+            let site = self.site_or_stop(
                 types,
                 ObligationStage::ActivationCapture,
                 Some(template),
                 position,
-            );
+            )?;
             activation.extend(self.capture(
                 &site,
                 capture,
@@ -919,10 +1012,10 @@ impl Checker<'_, '_> {
             ));
         }
 
-        let site = self.site(types, ObligationStage::Retry, Some(template), 0);
+        let site = self.site_or_stop(types, ObligationStage::Retry, Some(template), 0)?;
         let relation = self.expression(&site, &form.retry.relation, Goal::Boolean, cx);
 
-        let site = self.site(types, ObligationStage::Recovery, Some(template), 0);
+        let site = self.site_or_stop(types, ObligationStage::Recovery, Some(template), 0)?;
         let predicate = self.expression(&site, &form.recover.predicate, Goal::Boolean, cx);
 
         let commit = match &form.commit {
@@ -935,11 +1028,28 @@ impl Checker<'_, '_> {
             self.commit_dominance(form, commit, effect);
         }
 
-        let binder = |declared: &Option<ValueType>, name: &str| {
-            declared
-                .as_ref()
-                .map(|value_type| construct::checked_binder(name.to_owned(), value_type.clone()))
+        // Each binder's type copied once, before the template is built.
+        let exact = self.exact();
+        let mut stopped = None;
+        let mut binder = |declared: &Option<ValueType>, name: &str| {
+            let value_type = declared.as_ref()?;
+            match value_type.checked_copy(exact.bounds(), exact.storage()) {
+                Ok(copy) => Some(construct::checked_binder(name.to_owned(), copy)),
+                Err(stop) => {
+                    stopped.get_or_insert(stop);
+                    None
+                }
+            }
         };
+        let forward = binder(&own.forward, &form.forward.name.name);
+        let trigger = binder(&own.trigger, &form.trigger.name.name);
+        let earlier = binder(&own.earlier, &form.retry.earlier.name.name);
+        let later = binder(&own.later, &form.retry.later.name.name);
+        let recovery = binder(&own.recovery, &form.recover.binder.name.name);
+        if let Some(stop) = stopped {
+            self.stopped(&stop);
+            return None;
+        }
         let temporal_profile = self
             .temporal
             .iter()
@@ -962,9 +1072,9 @@ impl Checker<'_, '_> {
                 role?,
                 operation?,
                 frame_population?,
-                binder(&own.forward, &form.forward.name.name)?,
+                forward?,
                 registration_captures,
-                binder(&own.trigger, &form.trigger.name.name)?,
+                trigger?,
                 guard,
                 guard_slot_names,
                 activation_captures,
@@ -972,14 +1082,14 @@ impl Checker<'_, '_> {
                 form.attempts.count,
                 attempt_type?,
                 construct::checked_retry(
-                    binder(&own.earlier, &form.retry.earlier.name.name)?,
-                    binder(&own.later, &form.retry.later.name.name)?,
+                    earlier?,
+                    later?,
                     relation,
                     relation_slot_names,
                 ),
                 commit?,
                 construct::checked_recovery(
-                    binder(&own.recovery, &form.recover.binder.name.name)?,
+                    recovery?,
                     predicate,
                     predicate_slot_names,
                 ),
@@ -1020,14 +1130,34 @@ impl Checker<'_, '_> {
             });
             return None;
         };
-        match scope.operations().resolve(scope.types(), object, member) {
+        let exact = self.exact();
+        let lookup = match scope.operations().resolve(
+            scope.types(),
+            object,
+            member,
+            exact.bounds(),
+            exact.storage(),
+        ) {
+            Ok(lookup) => lookup,
+            Err(stop) => {
+                self.stopped(&stop);
+                return None;
+            }
+        };
+        match lookup {
             OperationLookup::Declared {
                 declaring,
                 operation,
-            } => Some(filament_checked::construct::clause_operation(
-                declaring,
-                operation.clone(),
-            )),
+            } => match super::declaration_copy::operation(operation, exact.bounds(), exact.storage())
+            {
+                Ok(operation) => Some(filament_checked::construct::clause_operation(
+                    declaring, operation,
+                )),
+                Err(stop) => {
+                    self.stopped(&stop);
+                    None
+                }
+            },
             OperationLookup::Missing => {
                 self.refuse(ObligationCause::MissingOperation {
                     compensation: name.to_owned(),
@@ -1061,9 +1191,14 @@ impl Checker<'_, '_> {
             self.input.models,
             operation.declaring().clone(),
             self.scope().types(),
+            self.exact(),
         ) {
-            Ok(domain) => Some(domain),
-            Err(populations) => {
+            Ok(Ok(domain)) => Some(domain),
+            Err(stop) => {
+                self.stopped(&stop);
+                None
+            }
+            Ok(Err(populations)) => {
                 self.refuse(ObligationCause::AmbiguousPopulation {
                     compensation: form.name.name.clone(),
                     populations,
@@ -1088,8 +1223,13 @@ impl Checker<'_, '_> {
                 });
                 None
             }
-            Ok(value_type) if is_record(self.scope(), &value_type) => Some(value_type),
-            Ok(_) => {
+            Ok(value_type) => match is_record(self.scope(), &value_type, self.exact()) {
+                Ok(true) => Some(value_type),
+                Err(stop) => {
+                    self.stopped(&stop);
+                    None
+                }
+                Ok(false) => {
                 self.refuse(ObligationCause::AttemptType {
                     compensation: name,
                     name: match &record.head {
@@ -1100,9 +1240,10 @@ impl Checker<'_, '_> {
                         | TypeFormHead::Population => None,
                     },
                     span: record.span,
-                });
-                None
-            }
+                    });
+                    None
+                }
+            },
         }
     }
 
@@ -1230,6 +1371,7 @@ impl Checker<'_, '_> {
             site.bound.len(),
             self.input.dispatch_tables,
             &self.input.scope.dispatch_operations,
+            self.exact(),
         )
         .with_source_facts(&self.input.scope.facts)
         .with_observations(&observations)
@@ -1262,14 +1404,17 @@ impl Checker<'_, '_> {
                 let mut nodes = self.nodes;
                 let actual = type_body(form, &site.bound, Goal::Infer, self.input, &mut nodes, cx)
                     .ok()
-                    .map(|body| body.root().value_type().clone());
+                    .map(|body| self.copy(body.root().value_type()));
                 if let Some(actual) = actual {
-                    self.refuse(ObligationCause::CaptureType {
-                        capture: capture.to_owned(),
-                        expected: declared.clone(),
-                        actual,
-                        span,
-                    });
+                    match actual.and_then(|actual| Ok((self.copy(declared)?, actual))) {
+                        Ok((expected, actual)) => self.refuse(ObligationCause::CaptureType {
+                            capture: capture.to_owned(),
+                            expected,
+                            actual,
+                            span,
+                        }),
+                        Err(stop) => self.stopped(&stop),
+                    }
                     return;
                 }
             }
@@ -1513,14 +1658,14 @@ fn contains(outer: Span, inner: Span) -> bool {
 /// Whether `value_type` is a record type or an event type: the types an
 /// attempt may be (FR-381 "Activation, attempts and deadline"). An object
 /// type, a scalar, a collection, a tuple and a variant type are not.
-fn is_record(scope: &Scope, value_type: &ValueType) -> bool {
+fn is_record(scope: &Scope, value_type: &ValueType, exact: Exact<'_>) -> Result<bool, Stop> {
     let ValueType::Composite(key) = value_type else {
-        return false;
+        return Ok(false);
     };
-    scope
+    Ok(scope
         .types()
-        .composite(key.clone())
-        .is_some_and(|declaration| matches!(declaration.shape(), CompositeShape::Record(_)))
+        .composite(key, exact.bounds(), exact.storage())?
+        .is_some_and(|declaration| matches!(declaration.shape(), CompositeShape::Record(_))))
 }
 
 /// The refusal for a protocol whose declared types did not resolve while

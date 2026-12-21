@@ -8,6 +8,8 @@ use std::ops::Not;
 #[test]
 #[trace("FR-315-AC-57")]
 fn checker_normalizes_two_linear_presentations_to_the_authored_literal() {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let x = || Term::constant("x");
     let y = || Term::constant("y");
     let first = Term::int(1)
@@ -16,32 +18,42 @@ fn checker_normalizes_two_linear_presentations_to_the_authored_literal() {
     let second = Term::int(1)
         .times(x().minus(Term::int(-1).plus(y())))
         .unwrap();
-    assert_eq!(first.normal().unwrap().text(), "(+ x (- y) 1)");
-    assert_eq!(second.normal().unwrap().text(), "(+ x (- y) 1)");
+    assert_eq!(
+        first.normal(&exec).unwrap().text(&exec).unwrap(),
+        "(+ x (- y) 1)"
+    );
+    assert_eq!(
+        second.normal(&exec).unwrap().text(&exec).unwrap(),
+        "(+ x (- y) 1)"
+    );
     assert!(x().times(y()).is_none());
 }
 
 #[test]
 #[trace("FR-315-AC-56")]
 fn checker_normalization_removes_constant_and_duplicate_boolean_operands() {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let p = Term::constant("p");
     let term = Term::all([
         Term::truth(true),
         p.clone(),
         Term::all([p.clone(), p.clone().not().not()]),
     ]);
-    assert_eq!(term.normal().unwrap().text(), "p");
+    assert_eq!(term.normal(&exec).unwrap().text(&exec).unwrap(), "p");
 }
 
 #[test]
 #[trace("FR-315-AC-44")]
 fn checker_script_counts_the_closing_command_at_the_exact_byte_boundary() {
+    let root = crate::exec_fixture::Root::new();
+    let exec = root.exec();
     let expected = b"(set-logic QF_LIA)\n(assert false)\n(check-sat)\n";
     let mut exact = Script::with_max_bytes(expected.len() as u64);
-    exact.assert(&Term::truth(false));
+    exact.assert(&Term::truth(false), &exec).unwrap();
     assert!(!exact.closing_command_exceeded());
     assert_eq!(exact.render(), expected);
     let mut short = Script::with_max_bytes(expected.len() as u64 - 1);
-    short.assert(&Term::truth(false));
+    short.assert(&Term::truth(false), &exec).unwrap();
     assert!(short.closing_command_exceeded());
 }

@@ -241,13 +241,22 @@ pub trait MemoryModel {
     /// Conservative retained bytes for the owned component and nested
     /// allocations that its canonical encoding does not expose, such as
     /// spare collection capacity. The canonical state key is charged
-    /// separately by the analysis cache.
+    /// separately by the analysis cache. A retained value is measured under
+    /// the caller's `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of measuring a retained value.
     #[implements("FR-255-AC-42")]
-    fn retained_component_bytes(&self, component: &Self::Component) -> usize {
-        std::mem::size_of::<Self::Component>().saturating_add(
+    fn retained_component_bytes(
+        &self,
+        component: &Self::Component,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, filament_exact::Stop> {
+        Ok(std::mem::size_of::<Self::Component>().saturating_add(
             filament_canonical::to_vec(component, filament_canonical::Limits::new(u64::MAX))
                 .map_or(0, |bytes| bytes.len()),
-        )
+        ))
     }
 
     /// Write this owner's component through the caller's admitted canonical writer.

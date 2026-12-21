@@ -3,8 +3,8 @@
 
 use std::num::NonZeroUsize;
 
-use filament_exact::Cancel;
 use fsl_engine_kernel::instance_records::InstanceFold;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_replay::{Combined, InstanceRecordStep, InstanceVerdict, ModelCheckOutcome};
 use ix_trace_rs::implements;
@@ -20,15 +20,14 @@ pub use fsl_engine_explicit::model_check::digital::{
 /// Returns the native route's [`DigitalRefusal`] without settling an outcome.
 pub fn check_digital<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
-    check_digital_with_search(request, cancel, Default::default(), None)
+    check_digital_with_search(request, Default::default(), None, exec)
 }
 
 #[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
 pub(crate) fn check_digital_with_search<L: ModelLetters>(
     request: &DigitalRequest<'_, '_, '_, L>,
-    cancel: &Cancel,
     search: crate::analyze::ModelCheckSearchOptions,
     accounting: Option<
         &mut Result<
@@ -36,14 +35,15 @@ pub(crate) fn check_digital_with_search<L: ModelLetters>(
             fsl_replay::outcome::accounting::AccountingError,
         >,
     >,
+    exec: &mut EvalContext<'_>,
 ) -> Result<DigitalCheckOutcome, DigitalRefusal> {
     fsl_engine_explicit::model_check::digital::run_digital(
         request,
-        cancel,
         search.fingerprint,
         search.spill_memory_ceiling_bytes,
         accounting,
         combine_instances,
+        exec,
     )
 }
 

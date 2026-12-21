@@ -2,7 +2,7 @@
 //! The producer's own cyclic-DTMC subject admission (FR-1051 P-5): an
 //! unwindowed `eventually` or a first-hit expected reward over an untimed,
 //! unfair infinite-trace subject whose stopped graph is a chain, under the
-//! certificate's ceilings and the item's work. It computes no value. The
+//! certificate's ceilings and the item's execution context. It computes no value. The
 //! checker admits the same subject with its own code; neither calls the
 //! other.
 //!
@@ -14,6 +14,13 @@
 //! cyclic-DTMC profile of the producer's reward admission.
 
 #[cfg(feature = "test-support")]
+use crate::exact_probabilistic::ItemExec;
+#[cfg(feature = "test-support")]
+#[cfg(feature = "test-support")]
+use filament_checked::model::probabilistic::ProbForm;
+#[cfg(feature = "test-support")]
+use filament_checked::model::probabilistic::ReachTarget;
+#[cfg(feature = "test-support")]
 use filament_checked::model::temporal::TemporalProfile;
 use filament_exact::Rational;
 #[cfg(feature = "test-support")]
@@ -21,22 +28,17 @@ use filament_exact::{Cancel, ObjectReference};
 #[cfg(feature = "test-support")]
 use filament_semantic_value::identity_limits::IdentityLimits;
 #[cfg(feature = "test-support")]
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::context::EvalContext;
 #[cfg(feature = "test-support")]
-use fsl_replay::ProbabilityKeyAdmission;
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_replay::{
     ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
     ProbabilityDocumentLimits,
 };
-#[cfg(feature = "test-support")]
-#[cfg(feature = "test-support")]
-use filament_checked::model::probabilistic::ProbForm;
-#[cfg(feature = "test-support")]
-use filament_checked::model::probabilistic::ReachTarget;
 
 use super::model_graph::Built;
 #[cfg(feature = "test-support")]
-use super::model_graph::{self, charge, poll, tick, Question, Reading, Scope};
+use super::model_graph::{self, charge, poll, Question, Reading, Scope};
 
 /// Admit `claim`'s cyclic-DTMC subject in `system`.
 ///
@@ -44,7 +46,7 @@ use super::model_graph::{self, charge, poll, tick, Question, Reading, Scope};
 /// `Unsupported` outside the profile (another form, a finite-trace,
 /// fair or timed subject, or a state with several choices); the exhausted
 /// state, edge, storage, scalar, rank or identity ceiling; the key owner's,
-/// accounting or expansion refusal; an undefined or refused target; or the
+/// stop or expansion refusal; an undefined or refused target; or the
 /// cancellation cause.
 #[cfg(feature = "test-support")]
 pub fn admit_cyclic_eventual_subject(
@@ -52,12 +54,14 @@ pub fn admit_cyclic_eventual_subject(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<(), ProbabilityDocumentError> {
     admit_cyclic_eventual_subject_with_identity(
         system,
         claim,
         limits,
         cancel,
+        exec,
         IdentityLimits::default(),
     )
 }
@@ -73,6 +77,7 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     claim: fsl_replay::ClaimRef<'_>,
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<(), ProbabilityDocumentError> {
     use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
@@ -80,16 +85,17 @@ pub fn admit_cyclic_eventual_subject_with_identity(
     let infinite = fsl_semantics::check::temporal_profile_from_identity(claim.profile().identity())
         == Some(TemporalProfile::InfiniteTrace);
     let untimed = matches!(
-        TimedSystem::for_subject(system, claim.subject()),
+        TimedSystem::for_subject(system, claim.subject(), &exec.ctx()),
         Err(TimedSubjectRefusal::NoTimedModel { .. })
     );
     if !infinite || !untimed || !claim.fairness().is_empty() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut storage = 0_u64;
+    let mut context = exec.ctx_mut();
     let mut scope = Scope {
-        meter: &mut meter,
+        item: exec,
+        exec: &mut context,
         storage: &mut storage,
     };
     let predicate = match &claim.form() {
@@ -99,14 +105,16 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         } => predicate,
         ProbForm::ExpectedReward { .. } => {
             return super::reward_admission::admit_cyclic_dtmc_reward_subject(
-                system, claim, limits, cancel, identity, &mut scope,
+                system, claim, limits, cancel, exec, identity, &mut scope,
             );
         }
         _ => return Err(ProbabilityDocumentError::Unsupported),
     };
-    let binding = super::claim_subject::claim_binding(system, claim)?;
+    let binding = super::claim_subject::claim_binding(system, claim, exec)
+        .map_err(super::reward_admission::claim_subject_error)?;
     let reference = binding.as_ref().map(|bound| &bound.reference);
-    let workload = super::claim_subject::claim_workload(system, claim)?;
+    let workload = super::claim_subject::claim_workload(system, claim)
+        .map_err(|_| ProbabilityDocumentError::Unsupported)?;
     let question = Question {
         target: Some(predicate),
         binding: reference,
@@ -126,19 +134,19 @@ pub fn admit_cyclic_eventual_subject_with_identity(
         identity,
         cancel,
     };
-    let graph = model_graph::build(system, question, &mut reading, &mut scope, cancel)
+    let graph = model_graph::build(system, question, &mut reading, &mut scope)
         .map_err(|stop| shape(stop, limits))?;
     for node in graph.states.values() {
-        tick(cancel, scope.meter)?;
+        poll(cancel)?;
         if node.choices.len() > 1 {
             return Err(ProbabilityDocumentError::Unsupported);
         }
         for edge in node.choices.iter().flatten() {
-            tick(cancel, scope.meter)?;
+            poll(cancel)?;
             scalar(&edge.probability, limits.scalar_bits)?;
         }
     }
-    super::reward_admission::progress_ranks(&graph, limits, cancel, &mut scope).map(drop)
+    super::reward_admission::progress_ranks(&graph, limits, exec, &mut scope).map(drop)
 }
 
 /// A graph stop: the states or edges ceiling, or the refusal as it is.
@@ -192,39 +200,33 @@ struct FullKeys<'a, 'm> {
 impl Reading for FullKeys<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         binding: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
         poll(self.cancel)?;
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
+        let exec: &EvalContext<'_> = scope.exec;
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, exec)
+            .and_then(|raw| {
+                super::keys::model_state_key_with_budget(binding, &raw, self.identity, exec)
+            })
+            .map(|key| key.as_bytes().to_vec())
+            .map_err(|error| super::candidate::key_refusal(exec, error))?;
+        // The key is retained in the graph: it counts against the
+        // document's working storage.
+        charge(
             scope.storage,
             self.limits.storage_bytes,
-            self.cancel,
-        );
-        let key = (|| {
-            let raw = self.system.state_key_bytes_with_budget(
-                state,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )?;
-            super::keys::model_state_key_with_budget(
-                binding,
-                &raw,
-                self.identity,
-                &mut admission,
-                self.cancel,
-            )
-        })();
-        key.map(|key| key.as_bytes().to_vec())
-            .map_err(|error| admission.refusal(error))
+            u64::try_from(key.len()).unwrap_or(u64::MAX),
+        )?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
         charge(scope.storage, self.limits.storage_bytes, bytes as u64)
@@ -232,12 +234,12 @@ impl Reading for FullKeys<'_, '_> {
 
     fn visit(
         &mut self,
-        scope: &mut Scope<'_>,
+        _: &mut Scope<'_, '_>,
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,
         _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
-        tick(self.cancel, scope.meter)
+        poll(self.cancel)
     }
 }

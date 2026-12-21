@@ -7,7 +7,7 @@ use super::{BarePackage, BareSupply};
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_world::BareWorld;
 use crate::protocol_selection::SlotSelectionFailure;
-use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
@@ -16,10 +16,6 @@ struct Owner {
     package: CheckedPackageV2,
     identities: crate::ReadIdentityRows,
     equality: crate::ReadEqualityRows,
-}
-
-fn budget() -> NativeJoinBudget {
-    crate::V2ReadLimits::fixture().native_join_budget()
 }
 
 /// The package `name`, whose unit `ms` is `1/divisor` of a second.
@@ -58,6 +54,7 @@ fn admitted(name: &str, declarations: &str) -> Owner {
 /// The package `name` of `declarations` under `profile`, emitted and admitted
 /// with its witnesses.
 fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"{profile}\";\n{declarations}"
     );
@@ -75,7 +72,7 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
         fsl_forms::build_unit(&parsed).expect("the unit forms"),
         Vec::new(),
         Vec::new(),
-    )
+     &bounds, &storage)
     .expect("the unit assembles");
     let checked = crate::CheckedPackage::link(
         declarations
@@ -97,10 +94,19 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
         crate::V2ReadLimits::fixture(),
     )
     .expect("the emission admits");
-    let mut budget = budget();
-    let identities = crate::emit::identity_rows::identity_rows(&emission, &package, &mut budget)
+    let identities = crate::emit::identity_rows::identity_rows(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
         .expect("identity rows");
-    let equality = crate::emit::equality_reader::equality_witness(&emission, &package, &mut budget)
+    let equality = crate::emit::equality_reader::equality_witness(
+        &emission,
+        &package,
+        &bounds,
+        &storage,
+    )
         .expect("equality rows");
     Owner {
         package,
@@ -110,20 +116,23 @@ fn admitted_in(profile: &str, name: &str, declarations: &str) -> Owner {
 }
 
 fn joined(owner: &Owner) -> BarePackage<'_> {
+    let (bounds, storage) = crate::emit::tests::execution();
     BarePackage::new(&owner.package)
         .with_supply(
             BareSupply {
                 identities: &owner.identities,
                 equality: Some(&owner.equality),
             },
-            &mut budget(),
+            &bounds,
+            &storage,
         )
         .expect("the package joins its own witnesses")
 }
 
 /// Both public world constructors over `bare`.
 fn worlds(bare: &BarePackage<'_>) -> [Result<BareWorld, BareSelectionFailure>; 2] {
-    [bare.world(), bare.world_with_source_objects()]
+    let (bounds, storage) = crate::emit::tests::execution();
+    [bare.world(&bounds, &storage), bare.world_with_source_objects(&bounds, &storage)]
 }
 
 /// Both constructors refuse `bare` with the unit-agreement fault.
@@ -202,11 +211,10 @@ fn unequal_ratios_for_one_equivalence_key_are_a_world_fault() {
     }
 }
 
-/// The owning world charges actual semantic-value work before each native
-/// operation, including when earlier package work has already used the ledger.
+/// The owning world runs under the caller's storage and cancellation.
 #[trace("TC-3220", "FR-1044-AC-16")]
 #[test]
-fn owning_world_uses_the_cumulative_native_work_budget() {
+fn owning_world_refuses_without_storage_and_on_cancellation() {
     let owner = admitted_in(
         "filament.model.complete/v1",
         "world",
@@ -214,46 +222,27 @@ fn owning_world_uses_the_cumulative_native_work_budget() {
     );
     let bare = joined(&owner);
 
-    let mut measured = NativeJoinBudget::new(1_000_000, 1_000_000);
-    bare.world_with_native_budget(&mut measured)
-        .expect("the owning world fits the generous ledger");
-    let required = measured.consumed().work;
-    assert!(required > 0, "the fixture must exercise native work");
+    let (bounds, storage) = crate::emit::tests::execution();
+    bare.world(&bounds, &storage)
+        .expect("the owning world fits the storage budget");
 
-    let mut exact = NativeJoinBudget::new(required, 1_000_000);
-    bare.world_with_native_budget(&mut exact)
-        .expect("the exact work allowance admits the world");
-    assert_eq!(exact.consumed().work, required);
-
-    let mut first_denial = NativeJoinBudget::new(0, 1_000_000);
+    let no_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     assert!(matches!(
-        bare.world_with_native_budget(&mut first_denial),
-        Err(BareSelectionFailure::NativeJoin(failure)) if failure.limit().is_some()
+        bare.world(&bounds, &no_storage),
+        Err(BareSelectionFailure::NativeJoin(failure))
+            if matches!(failure.stop(), Some(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
     ));
-    assert_eq!(first_denial.consumed().work, 0);
-    assert_eq!(
-        first_denial.first_unpaid().map(|charge| charge.kind),
-        Some(filament_contract_model::NativeJoinChargeKind::Work)
-    );
-    assert!(
-        first_denial
-            .first_unpaid()
-            .is_some_and(|charge| charge.amount > 0),
-        "the denial names the attempted amount"
-    );
+    assert_eq!(no_storage.live(), 0);
 
-    // Model a prior admitted composition-fact charge in the same invocation.
-    let mut later_denial = NativeJoinBudget::new(required, 1_000_000);
-    let locus = crate::native_row::start(&mut later_denial, "composition-facts")
-        .expect("the prior phase starts");
-    crate::native_row::work(&mut later_denial, locus, 1).expect("the prior phase is admitted");
+    bounds.cancel().cancel(filament_exact::CancelCause::Requested);
     assert!(matches!(
-        bare.world_with_native_budget(&mut later_denial),
-        Err(BareSelectionFailure::NativeJoin(failure)) if failure.limit().is_some()
+        bare.world(&bounds, &storage),
+        Err(BareSelectionFailure::NativeJoin(failure))
+            if matches!(failure.stop(), Some(filament_exact::Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            }))
     ));
-    assert!(later_denial.consumed().work >= 1);
-    assert_eq!(
-        later_denial.first_unpaid().map(|charge| charge.kind),
-        Some(filament_contract_model::NativeJoinChargeKind::Work)
-    );
 }

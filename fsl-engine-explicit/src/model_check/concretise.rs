@@ -22,8 +22,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ModelKeyError, ModelKeyExpansionError, ModelSimState, ModelSystem,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{
-     ExpansionStop, Permutation, SubjectSystem, SymmetryGroup, TransitionSystem,
+    ExpansionStop, InitialStream, Permutation, StateKeyError, SubjectSystem, SymmetryGroup,
+    TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::model_check::counterexample::{CounterexampleKind, ModelStep};
@@ -59,9 +61,21 @@ impl From<ModelKeyExpansionError> for LiftStop {
         match error {
             ModelKeyExpansionError::Expansion(stop) => Self::Expansion(stop),
             ModelKeyExpansionError::Key(ModelKeyError::Encoding(refusal)) => refusal.into(),
+            ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => {
+                Self::Expansion(ExpansionStop::from_stop(stop))
+            }
             ModelKeyExpansionError::Key(_) => {
                 fault("a-concretised-key-has-byte-admission-only").into()
             }
+        }
+    }
+}
+
+impl From<StateKeyError> for LiftStop {
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => refusal.into(),
+            StateKeyError::Stopped(stop) => Self::Expansion(ExpansionStop::from_stop(stop)),
         }
     }
 }
@@ -75,15 +89,22 @@ pub(super) trait Permuter<State, Transition> {
         state: &State,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<(State, Permutation), ModelKeyExpansionError>;
 
-    fn permute(&self, state: &State, permutation: &Permutation) -> Result<State, ExpansionStop>;
+    fn permute(
+        &self,
+        state: &State,
+        permutation: &Permutation,
+        ctx: &EvalContext<'_>,
+    ) -> Result<State, ExpansionStop>;
 
     fn permute_transition(
         &self,
         transition: &Transition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<Transition, ModelKeyExpansionError>;
 
     /// The image of the FR-120 identity an undefined guard names.
@@ -92,10 +113,8 @@ pub(super) trait Permuter<State, Transition> {
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelTransition, ModelKeyExpansionError>;
-
-    /// Charge one state or transition permutation application to the run.
-    fn charge_permutation_work(&self) -> Result<(), ExpansionStop>;
 }
 
 impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
@@ -105,16 +124,25 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         state: &ModelSimState,
         group: &SymmetryGroup,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<(ModelSimState, Permutation), ModelKeyExpansionError> {
-        ModelSystem::canonicalise_with_identity(self, state, group, identity)
+        ModelSystem::canonicalise_with_identity(
+            self,
+            state,
+            group,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 
     fn permute(
         &self,
         state: &ModelSimState,
         permutation: &Permutation,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelSimState, ExpansionStop> {
-        ModelSystem::permute(self, state, permutation)
+        ModelSystem::permute(self, state, permutation, ctx.bounds(), ctx.builder())
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -123,8 +151,16 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelTransition, ModelKeyExpansionError> {
-        ModelSystem::permute_transition_with_identity(self, transition, permutation, identity)
+        ModelSystem::permute_transition_with_identity(
+            self,
+            transition,
+            permutation,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
@@ -133,12 +169,16 @@ impl Permuter<ModelSimState, ModelTransition> for ModelSystem<'_> {
         transition: &ModelTransition,
         permutation: &Permutation,
         identity: IdentityLimits,
+        ctx: &EvalContext<'_>,
     ) -> Result<ModelTransition, ModelKeyExpansionError> {
-        ModelSystem::permute_transition_with_identity(self, transition, permutation, identity)
-    }
-
-    fn charge_permutation_work(&self) -> Result<(), ExpansionStop> {
-        self.charge_concretisation_work()
+        ModelSystem::permute_transition_with_identity(
+            self,
+            transition,
+            permutation,
+            identity,
+            ctx.bounds(),
+            ctx.builder(),
+        )
     }
 }
 
@@ -180,25 +220,31 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         root: &S::State,
         budget: usize,
         identity: IdentityLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(usize, Self), LiftStop> {
         let permuter = if group.is_trivial() {
             None
         } else {
             Some(permuter.ok_or_else(|| fault("a-reduced-path-has-a-symmetry"))?)
         };
-        let wanted = system.encoded_state_key(root, identity)?;
-        for (index, initial) in system.initial_iter().enumerate() {
+        let wanted = system.encoded_state_key(root, identity, ctx)?;
+        let mut initials = system.initial_iter();
+        let mut index = 0_usize;
+        while let Some(initial) = initials.next_with(ctx) {
+            let at = index;
+            index += 1;
             let initial = initial.map_err(|error| ModelCheckRefusal::Protocol(error.into()))?;
             let (canonical, permutation) = match permuter {
                 Some(permuter) => permuter
-                    .canonicalise(&initial, group, identity)
+                    .canonicalise(&initial, group, identity, ctx)
                     .map_err(LiftStop::from)?,
                 None => (initial.clone(), Permutation::identity()),
             };
-            if system.encoded_state_key(&canonical, identity)? != wanted {
+            if system.encoded_state_key(&canonical, identity, ctx)? != wanted {
                 continue;
             }
-            let key = system.encoded_state_key(&initial, identity)?;
+            let key = system.encoded_state_key(&initial, identity, ctx)?;
+            let index = at;
             return Ok((
                 index,
                 Self {
@@ -231,6 +277,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         transition: &S::TransitionId,
         target: &S::State,
         permutation: &Permutation,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(), LiftStop> {
         let Some(permuter) = self.permuter else {
             if let Some((step, state)) = self
@@ -240,6 +287,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                     transition,
                     target,
                     self.identity,
+                    ctx,
                 )
                 .map_err(LiftStop::from)?
             {
@@ -248,7 +296,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                 }
                 self.budget -= 1;
                 self.charged_steps += 1;
-                self.key = self.system.encoded_state_key(&state, self.identity)?;
+                self.key = self.system.encoded_state_key(&state, self.identity, ctx)?;
                 self.steps.push(ModelStep {
                     transition: self
                         .system
@@ -260,7 +308,7 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
                 self.concrete = state;
                 return Ok(());
             }
-            self.key = self.system.encoded_state_key(target, self.identity)?;
+            self.key = self.system.encoded_state_key(target, self.identity, ctx)?;
             self.concrete = target.clone();
             self.steps.push(ModelStep {
                 transition: self
@@ -277,20 +325,14 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         }
         self.budget -= 1;
         self.charged_steps += 1;
-        permuter
-            .charge_permutation_work()
-            .map_err(LiftStop::Expansion)?;
         let step = permuter
-            .permute_transition(transition, &self.sigma, self.identity)
+            .permute_transition(transition, &self.sigma, self.identity, ctx)
             .map_err(LiftStop::from)?;
         let sigma = self.sigma.compose(&permutation.inverse());
-        permuter
-            .charge_permutation_work()
-            .map_err(LiftStop::Expansion)?;
         let next = permuter
-            .permute(target, &sigma)
+            .permute(target, &sigma, ctx)
             .map_err(LiftStop::Expansion)?;
-        let key = self.system.encoded_state_key(&next, self.identity)?;
+        let key = self.system.encoded_state_key(&next, self.identity, ctx)?;
         // The canonical graph admitted this edge at its source state. The
         // subject symmetry maps its transition identity and target together,
         // so the lifted edge remains a subject step. Re-expanding the
@@ -314,10 +356,13 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
 
     /// Loop closure uses the cycle key; reported post-states use `key`.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn loop_key(&self) -> Result<fsl_eval::simulation::StateKey, LiftStop> {
+    pub(super) fn loop_key(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<fsl_eval::simulation::StateKey, LiftStop> {
         Ok(self
             .system
-            .loop_state_key_with_identity(&self.concrete, self.identity)?)
+            .loop_state_key_with_identity(&self.concrete, self.identity, ctx)?)
     }
 
     /// The number of concrete steps so far.
@@ -346,7 +391,11 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
     /// [`LiftStop`] when the expansion stops or the concrete guard is not a
     /// guard of the subject.
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
-    pub(super) fn site(&self, kind: &mut CounterexampleKind) -> Result<(), LiftStop> {
+    pub(super) fn site(
+        &self,
+        kind: &mut CounterexampleKind,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(), LiftStop> {
         let CounterexampleKind::UndefinedEvaluation(evaluation) = kind else {
             return Ok(());
         };
@@ -356,11 +405,11 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
         };
         if let Some(guard) = &evaluation.site.transition {
             let guard = permuter
-                .permute_model_transition(guard, &self.sigma, self.identity)
+                .permute_model_transition(guard, &self.sigma, self.identity, ctx)
                 .map_err(LiftStop::from)?;
             let expansion = self
                 .system
-                .successors(&self.concrete)
+                .successors(&self.concrete, ctx)
                 .map_err(LiftStop::Expansion)?;
             let found = expansion.findings.iter().any(|finding| {
                 finding
@@ -380,22 +429,15 @@ impl<'s, S: SubjectSystem> Lift<'s, S> {
 mod tests {
     use super::*;
     use crate::counter::CounterStarts as _;
-    use filament_exact::{LimitKind, ScalarLimits};
     use filament_semantic_value::checking::CheckMode;
     use fsl_eval::simulation::model::ModelSystem;
-    use fsl_eval::simulation::{ExpansionLimit, SymmetryClass};
+    use fsl_eval::simulation::SymmetryClass;
     use ix_trace_rs::trace;
-
-    fn meter(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            work_units,
-            ..crate::counter::UNLIMITED
-        }
-    }
 
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     #[test]
     fn trivial_lift_applies_the_selected_identity_allowance() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_mode(
             &document,
@@ -409,16 +451,15 @@ mod tests {
             &documents,
             initial,
             &["a"],
-            crate::counter::UNLIMITED,
         );
-        let system = ModelSystem::new(subject.simulation).expect("counter admits");
+        let system = ModelSystem::new(subject.simulation, ctx).expect("counter admits");
         let root = system
             .initial_iter()
-            .next()
+            .next_with(ctx)
             .expect("one root")
             .expect("root builds");
         let key = system
-            .encoded_state_key(&root, IdentityLimits::default())
+            .encoded_state_key(&root, IdentityLimits::default(), ctx)
             .expect("root key");
         let exact = u64::try_from(key.as_bytes().len()).expect("fixture length fits");
         let group = SymmetryGroup::default();
@@ -429,10 +470,11 @@ mod tests {
             &root,
             0,
             IdentityLimits { input_bytes: exact },
+            ctx,
         ) else {
             panic!("trivial lift admits the exact completed root key");
         };
-        let Ok(loop_key) = lift.loop_key() else {
+        let Ok(loop_key) = lift.loop_key(ctx) else {
             panic!("exact loop key admits");
         };
         assert_eq!(loop_key, key);
@@ -444,6 +486,7 @@ mod tests {
                 &root,
                 0,
                 IdentityLimits { input_bytes: bound },
+                ctx,
             );
             let Err(LiftStop::Refusal(ModelCheckRefusal::Encoding(EncodingRefusal::Limit(limit)))) =
                 result
@@ -454,11 +497,13 @@ mod tests {
             assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
             assert!(limit.actual() > u128::from(bound));
         }
+        });
     }
 
     #[trace("FR-161-AC-5")]
     #[test]
-    fn lift_charges_two_work_units_per_edge() {
+    fn lift_charges_one_transition_per_edge() {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let document = crate::counter::symmetric_document();
         let package = crate::counter::package_with_mode(
             &document,
@@ -472,9 +517,8 @@ mod tests {
             &documents,
             initial,
             &["a", "b", "c"],
-            crate::counter::UNLIMITED,
         );
-        let system = ModelSystem::new(subject.simulation).expect("the counter subject admits");
+        let system = ModelSystem::new(subject.simulation, ctx).expect("the counter subject admits");
         let group = SymmetryGroup {
             classes: vec![SymmetryClass {
                 population: crate::counter::key("counters"),
@@ -483,11 +527,11 @@ mod tests {
         };
         let root = system
             .initial_iter()
-            .next()
+            .next_with(ctx)
             .expect("one initial state")
             .expect("the initial state builds");
         let (mut canonical, _) = system
-            .canonicalise(&root, &group)
+            .canonicalise(&root, &group, ctx.bounds(), ctx.builder())
             .expect("the initial state canonicalises");
         let (_, mut lift) = match Lift::start(
             &system,
@@ -496,6 +540,7 @@ mod tests {
             &canonical,
             3,
             IdentityLimits::default(),
+            ctx,
         ) {
             Ok(lift) => lift,
             Err(LiftStop::Expansion(_)) => panic!("the canonical root lifts"),
@@ -506,58 +551,56 @@ mod tests {
         let mut path = Vec::new();
         for _ in 0..3 {
             let (transition, target) = system
-                .successors(&canonical)
+                .successors(&canonical, ctx)
                 .expect("the counter expands")
                 .successors
                 .into_iter()
                 .next()
                 .expect("the counter has an enabled increment");
-            let (next, permutation) = system
-                .canonicalise(&target, &group)
+            let (next, permutation) = Permuter::canonicalise(
+                &system,
+                &target,
+                &group,
+                IdentityLimits::default(),
+                ctx,
+            )
                 .expect("the successor canonicalises");
             path.push((transition, next.clone(), permutation));
             canonical = next;
         }
 
-        system.share_evaluation_meter(meter(5));
-        let stop = path.iter().find_map(|(transition, target, permutation)| {
-            match lift.edge(transition, target, permutation) {
-                Ok(()) => None,
-                Err(LiftStop::Expansion(stop)) => Some(stop),
+        for (transition, target, permutation) in &path {
+            match lift.edge(transition, target, permutation, ctx) {
+                Ok(()) => {}
+                Err(LiftStop::Expansion(_)) => panic!("the lift expands"),
                 Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
                 Err(LiftStop::Refusal(refusal)) => panic!("the lift is well formed: {refusal:?}"),
             }
-        });
-        assert_eq!(
-            stop.and_then(|stop| stop.limit),
-            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
-        );
+        }
         assert_eq!(lift.charged(), 3);
 
-        let (_, mut exact_lift) = match Lift::start(
+        let (_, mut short_lift) = match Lift::start(
             &system,
             Some(&system),
             &group,
             &root,
-            3,
+            2,
             IdentityLimits::default(),
+            ctx,
         ) {
             Ok(lift) => lift,
             Err(LiftStop::Expansion(_)) => panic!("the canonical root lifts again"),
-            Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
+            Err(LiftStop::Transitions) => panic!("the lift has two transition units"),
             Err(LiftStop::Refusal(_)) => panic!("the root is an initial state"),
         };
-        system.share_evaluation_meter(meter(6));
-        for (transition, target, permutation) in &path {
-            match exact_lift.edge(transition, target, permutation) {
-                Ok(()) => {}
-                Err(LiftStop::Expansion(_)) => {
-                    panic!("three lifted edges use exactly six work units")
-                }
-                Err(LiftStop::Transitions) => panic!("the lift has three transition units"),
-                Err(LiftStop::Refusal(_)) => panic!("the canonical path lifts"),
+        let stopped = path.iter().find_map(|(transition, target, permutation)| {
+            match short_lift.edge(transition, target, permutation, ctx) {
+                Ok(()) => None,
+                Err(stop) => Some(matches!(stop, LiftStop::Transitions)),
             }
-        }
-        assert_eq!(exact_lift.charged(), 3);
+        });
+        assert_eq!(stopped, Some(true));
+        assert_eq!(short_lift.charged(), 2);
+        });
     }
 }

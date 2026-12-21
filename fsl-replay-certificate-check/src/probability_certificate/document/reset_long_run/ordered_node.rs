@@ -7,7 +7,7 @@ pub(super) fn insert_ordered_node(
     graph: &mut Graph,
     root_key: ProbabilityProductKey,
     mut node: Node,
-    cx: &mut Context<'_>,
+    cx: &mut Context<'_, '_>,
 ) -> Result<(), ProbabilityDocumentError> {
     let mut ordered = node
         .actions

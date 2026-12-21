@@ -2,10 +2,10 @@
 //! EN-5's refusal of a subject whose draws are not Markov, with the
 //! transition written under the invocation's reference ledger.
 
-use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
+use super::item::ItemExec;
 use super::ProductRefusal;
 use crate::engine_kernel::reference_system::with_system;
 
@@ -13,9 +13,9 @@ use crate::engine_kernel::reference_system::with_system;
 pub(super) fn not_markov(
     system: &ModelSystem<'_>,
     cause: Box<fsl_eval::simulation::model::NotMarkov>,
-    cancel: &Cancel,
+    item: &ItemExec<'_>,
 ) -> ProductRefusal {
-    match with_system(system, cancel, |scope| {
+    match with_system(system, item.bounds(), item.storage(), |scope| {
         scope.retain_transition(&cause.drawn_transition)
     }) {
         Ok(Some(output)) => ProductRefusal::NotMarkovOutput(cause, Box::new(output)),

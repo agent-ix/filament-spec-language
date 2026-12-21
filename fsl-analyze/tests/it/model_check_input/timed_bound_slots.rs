@@ -2,28 +2,45 @@
 //! A bounded family retains the selected held slot and its original data.
 
 use super::*;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedSystem};
+use fsl_replay_base::test_support::fixture_rational;
 use serde_json::json;
 
-fn third_clock(timed: &TimedSystem<'_, '_>) -> TimedState {
-    let initial = timed.initial().expect("the original initial domain");
+fn third_clock(
+    timed: &TimedSystem<'_, '_>,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> TimedState {
+    let initial = timed.initial(exec).expect("the original initial domain");
     let [initial] = initial.as_slice() else {
         panic!("one genuine initial state");
     };
-    let mut values = initial.clocks().values().to_vec();
+    let mut values: Vec<_> = initial
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(exec.bounds(), exec.builder())
+                .expect("the initial clock copies")
+        })
+        .collect();
     let mut slots = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        assert!(timed.live(place, initial.discrete()));
+        assert!(timed
+            .live(place, initial.discrete(), exec)
+            .expect("live-place query"));
         let [slot] = place.slots() else {
             panic!("one original collection selector");
         };
         slots.push(*slot);
-        values[index] =
-            Rational::from_integer(Integer::from(if *slot == 2 { 2_i64 } else { 0_i64 }));
+        values[index] = fixture_rational(if *slot == 2 { 2 } else { 0 }, 1);
     }
     assert_eq!(slots, [0, 1, 2]);
-    TimedState::new(initial.discrete().clone(), ClockValuation::new(values))
+    TimedState::new(
+        initial.discrete().clone(),
+        ClockValuation::new(values, exec.bounds(), exec.builder())
+            .expect("fixture clock valuation"),
+    )
 }
 
 fn bounded_world(body: &str) -> crate::timed_world::World {
@@ -45,21 +62,24 @@ fn bounded_world(body: &str) -> crate::timed_world::World {
 
 fn assert_bounded_family_keeps_held_two(body: &str) {
     let world = bounded_world(body);
-    let source_system = world.system();
-    let source = TimedSystem::new(&source_system, "M").expect("source timed model");
-    let source_state = third_clock(&source);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
+    let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
+    let source_state = third_clock(&source, &exec);
     let source_steps = source
-        .steps(&source_state)
+        .steps(&source_state, &mut exec)
         .expect("the original bounded guard evaluates");
     assert_eq!(source_steps.len(), 1, "only Held(2) satisfies {body}");
     let expected = source
-        .state_key(&source_steps[0].1)
+        .state_key(&source_steps[0].1, &exec)
         .expect("original successor key");
 
     let handoff = timed_forms::admitted(&world);
     let bare = bare(&handoff);
-    let timed_rows = fsl_package::TimedModelNodes::from_admitted(bare.package())
-        .expect("the strictly admitted timed rows");
+    let timed_rows =
+        fsl_package::TimedModelNodes::from_admitted(bare.package(), exec.bounds(), exec.builder())
+            .expect("the strictly admitted timed rows");
     let binder_facts = timed_rows
         .iter()
         .flat_map(|root| &root.guards)
@@ -74,10 +94,12 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
                 .map(|node| &node.body)
         })
         .collect::<Vec<_>>();
-    let owner = PackageModelInput::of(
+    let owner = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
+            exec.bounds(),
+            exec.builder(),
         )
         .unwrap_or_else(|error| {
             panic!(
@@ -86,9 +108,10 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
         });
     let mut request = world.request();
     request.input = owner.input();
-    let package_system = ModelSystem::new(request).expect("the same admitted model");
-    let package = TimedSystem::new(&package_system, "test/timed").expect("package timed model");
-    let package_state = third_clock(&package);
+    let package_system = ModelSystem::new(request, &mut exec).expect("the same admitted model");
+    let package =
+        TimedSystem::new(&package_system, "test/timed", &exec).expect("package timed model");
+    let package_state = third_clock(&package, &exec);
     assert_eq!(source.places().len(), package.places().len());
     for index in 0..source.places().len() {
         assert_eq!(
@@ -98,11 +121,13 @@ fn assert_bounded_family_keeps_held_two(body: &str) {
     }
     assert_eq!(source_state.clocks(), package_state.clocks());
     let steps = package
-        .steps(&package_state)
+        .steps(&package_state, &mut exec)
         .expect("the same bounded guard evaluates");
     assert_eq!(steps.len(), 1, "the package keeps Held(2): {body}");
     assert_eq!(
-        package.state_key(&steps[0].1).expect("package successor"),
+        package
+            .state_key(&steps[0].1, &exec)
+            .expect("package successor"),
         expected
     )
 }
@@ -124,11 +149,14 @@ fn admitted_bounded_family_keeps_held_two_and_its_element_data() {
 #[test]
 fn bounded_clock_only_producer_retains_its_strict_admission_refusal() {
     let world = bounded_world("e.x >= 1 ms");
-    let source_system = world.system();
-    let source = TimedSystem::new(&source_system, "M").expect("source timed model");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let source_system = ModelSystem::new(world.request(), &mut exec).expect("source model system");
+    let source = TimedSystem::new(&source_system, "M", &exec).expect("source timed model");
+    let source_state = third_clock(&source, &exec);
     assert_eq!(
         source
-            .steps(&third_clock(&source))
+            .steps(&source_state, &mut exec)
             .expect("original guard")
             .len(),
         1

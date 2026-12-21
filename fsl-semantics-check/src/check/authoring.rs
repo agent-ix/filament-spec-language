@@ -7,7 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::{EndSide, RecordField};
-use filament_exact::{Cancel, EffectiveId, NodeKey, ValueType};
+use filament_exact::{
+    Cancel, EffectiveId, Needed, NodeKey, PhysicalStop, Stop, StorageBox, StorageLease, ValueType,
+};
 use filament_semantic_value::declaration::FieldRef;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -94,13 +96,13 @@ pub enum ResolvedDeclarationType {
     /// The checked type node of a value, or the checked domain of a trace role.
     SemanticType(NodeKey),
     /// The checker’s resolved value type where the graph has no corresponding type node.
-    AdmittedValue(ValueType),
+    AdmittedValue(StorageBox<ValueType>),
     /// A callable signature that retains the checker’s types directly.
     AdmittedCallable {
         /// Resolved parameter types in declaration order.
-        parameters: Vec<ValueType>,
+        parameters: Vec<StorageBox<ValueType>>,
         /// The operation’s resolved result type.
-        result: ValueType,
+        result: StorageBox<ValueType>,
     },
     /// An admitted callable signature.
     Callable {
@@ -190,12 +192,24 @@ struct Observation {
     state: Mutex<State>,
 }
 
+/// A checked authoring query stopped before settling a complete answer.
+#[derive(Clone, Debug, thiserror::Error)]
+pub enum AuthoringQueryFailure {
+    /// The request's projected-node ceiling was reached.
+    #[error("{0}")]
+    ProjectedNodes(OutputAdmissionFailure),
+    /// Cancellation, value limits or live storage stopped the query.
+    #[error("the checked authoring query stopped: {0:?}")]
+    Stopped(Stop),
+}
+
 #[derive(Debug)]
 pub(crate) struct State {
     cancel: Cancel,
-    counted_polls: u64,
     budget: OutputAdmission,
-    limit: Option<OutputAdmissionFailure>,
+    values: super::stage_exec::StageExec,
+    failure: Option<AuthoringQueryFailure>,
+    retained: Option<StorageLease>,
     pub(crate) uses: Vec<(Span, Target)>,
     pub(crate) definitions: BTreeMap<Target, Span>,
     pub(crate) scope: Option<ScopeObservation>,
@@ -307,10 +321,11 @@ impl AuthoringObservation {
             position,
             kind,
             state: Mutex::new(State {
+                values: super::stage_exec::StageExec::observing(cancel.clone()),
                 cancel,
-                counted_polls: 0,
                 budget: OutputAdmission::new(limits),
-                limit: None,
+                failure: None,
+                retained: None,
                 uses: Vec::new(),
                 definitions: BTreeMap::new(),
                 scope: None,
@@ -347,10 +362,11 @@ impl AuthoringObservation {
     /// Take the original owner denial or the settled checked output.
     pub fn finish(
         &self,
-    ) -> Result<(Option<PositionProfile>, AuthoringQueryOutput), OutputAdmissionFailure> {
+    ) -> Result<(Option<PositionProfile>, AuthoringQueryOutput), AuthoringQueryFailure> {
         let mut state = self.0.state.lock().expect("authoring state lock");
-        if let Some(limit) = state.limit {
-            return Err(limit);
+        state.stopped();
+        if let Some(failure) = &state.failure {
+            return Err(failure.clone());
         }
         let output = state.output.take().unwrap_or_else(|| {
             if !state.ambiguous.is_empty() {
@@ -364,29 +380,20 @@ impl AuthoringObservation {
         Ok((state.profile.take(), output))
     }
 
-    /// Polls belonging to output preparation while a front-end work count was active.
-    pub fn counted_polls(&self) -> u64 {
-        self.0
-            .state
-            .lock()
-            .expect("authoring state lock")
-            .counted_polls
-    }
-
     /// Admit existing source-location traversal for the query before doing it.
     pub fn admit_source_work(&self) -> bool {
         self.with_state(|state| state.charge(1, 0)).unwrap_or(false)
     }
 
     /// Reserve the facade's final source projection in the original output owner.
-    pub fn admit_projection(&self, work: u64, bytes: usize) -> Result<(), OutputAdmissionFailure> {
-        self.with_state(|state| state.charge(work, bytes));
-        self.0
-            .state
-            .lock()
-            .expect("authoring state lock")
-            .limit
-            .map_or(Ok(()), Err)
+    pub fn admit_projection(
+        &self,
+        projected_nodes: u64,
+        bytes: usize,
+    ) -> Result<(), AuthoringQueryFailure> {
+        let mut state = self.0.state.lock().expect("authoring state lock");
+        state.charge(projected_nodes, bytes);
+        state.failure.clone().map_or(Ok(()), Err)
     }
 
     /// The exact byte point supplied with this query.
@@ -639,7 +646,10 @@ impl AuthoringObservation {
                 .get(body)
                 .is_none_or(|bindings| !bindings.contains_key(&namespace));
             if new_namespace
-                && !state.charge(0, size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>())
+                && !state.charge(
+                    0,
+                    size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>(),
+                )
             {
                 return;
             }
@@ -759,7 +769,7 @@ impl AuthoringObservation {
                     }
                     let admitted_type = match &candidate.value_type {
                         Some(value_type) => {
-                            let Some(value_type) = state.copy_type(value_type) else {
+                            let Some(value_type) = state.retained_copy(value_type) else {
                                 break;
                             };
                             Some(ResolvedDeclarationType::AdmittedValue(value_type))
@@ -1033,7 +1043,15 @@ impl AuthoringObservation {
             }
             let key = match value {
                 ValueType::Composite(key) => Some(key.clone()),
-                _ => scalar.and_then(|scalar| super::builtin_scalar_type_key(package, scalar).ok()),
+                _ => scalar.and_then(|scalar| {
+                    super::builtin_scalar_type_key(
+                        package,
+                        scalar,
+                        state.values.bounds(),
+                        state.values.storage(),
+                    )
+                    .ok()
+                }),
             };
             if let Some(key) = key {
                 state.alias_types.insert(index, key);
@@ -1076,7 +1094,7 @@ impl AuthoringObservation {
     #[implements("FSpec-FR-303-AC-4", "FSpec-FR-303-AC-5")]
     pub(crate) fn settle(&self, graph: &SourceCheckedGraph) {
         self.with_state(|state| {
-            if !state.ambiguous.is_empty() || state.limit.is_some() {
+            if !state.ambiguous.is_empty() || state.failure.is_some() {
                 return;
             }
             state.output = match self.kind() {
@@ -1192,7 +1210,7 @@ impl AuthoringObservation {
                 references.push(source_region(source, span)?);
             }
         }
-        if !state.charge(sort_work(references.len()), 0) {
+        if state.stopped() {
             return None;
         }
         references.sort_unstable();
@@ -1236,7 +1254,7 @@ impl AuthoringObservation {
                 resolved_type: admitted_type.or(resolved.resolved_type)?,
             });
         }
-        if !state.charge(sort_work(candidates.len()), 0) {
+        if state.stopped() {
             return None;
         }
         candidates.sort_unstable_by(|left, right| {
@@ -1248,11 +1266,6 @@ impl AuthoringObservation {
             candidates,
         }))
     }
-}
-
-fn sort_work(length: usize) -> u64 {
-    let length = u64::try_from(length).unwrap_or(u64::MAX);
-    length.saturating_mul(u64::from(u64::BITS - length.leading_zeros()))
 }
 
 fn source_region(source: &RawSourceRef, span: Span) -> Option<SourceRegion> {
@@ -1377,7 +1390,13 @@ fn resolve_target(
             let MemberTerm::Binding(binding) = group.members.get(*index)? else {
                 return None;
             };
-            let member = super::sum_case::mint_union_member_key(&union, &binding.name).ok()?;
+            let member = super::sum_case::mint_union_member_key(
+                &union,
+                &binding.name,
+                state.values.bounds(),
+                state.values.storage(),
+            )
+            .ok()?;
             let resolved_type = if materialize_type {
                 Some(Callable {
                     parameters: binding_types(state, &binding.value, |parameter| {
@@ -1431,8 +1450,9 @@ fn resolve_target(
         Target::ModelObject(object) => {
             let owner = model_object_owner(state, graph, object)?;
             let resolved_type = if materialize_type {
+                let object = state.copy_object(object)?;
                 Some(ResolvedDeclarationType::AdmittedValue(
-                    ValueType::Reference(state.copy_object(object)?),
+                    state.retained_type(ValueType::Reference(object))?,
                 ))
             } else {
                 None
@@ -1713,63 +1733,107 @@ impl State {
 
     #[implements("FR-255-AC-72")]
     fn stopped(&mut self) -> bool {
-        let before = self.cancel.charges();
-        let cancelled = self.cancel.poll();
-        self.counted_polls = self
-            .counted_polls
-            .saturating_add(u64::from(self.cancel.charges().saturating_sub(before)));
-        cancelled || self.limit.is_some()
+        if self.failure.is_none() {
+            if let Err(stop) = self.values.bounds().poll() {
+                self.failure = Some(AuthoringQueryFailure::Stopped(stop));
+            }
+        }
+        self.failure.is_some()
     }
 
-    pub(crate) fn remaining_work(&self) -> u64 {
-        self.budget
-            .work_limit()
-            .saturating_sub(self.budget.work_units())
-    }
-
-    pub(crate) fn observe_native<T>(&mut self, run: impl FnOnce(&Cancel) -> T) -> T {
-        let before = self.cancel.charges();
-        let result = run(&self.cancel);
-        self.counted_polls = self
-            .counted_polls
-            .saturating_add(u64::from(self.cancel.charges().saturating_sub(before)));
-        result
+    /// Run a native step under the query's cancellation and the bounded
+    /// exact arithmetic its values are admitted under.
+    pub(crate) fn observe_native<T>(
+        &mut self,
+        run: impl FnOnce(&Cancel, super::exact_ops::Exact<'_>) -> T,
+    ) -> T {
+        run(
+            &self.cancel,
+            super::exact_ops::Exact::new(self.values.bounds(), self.values.storage()),
+        )
     }
 
     pub(crate) fn copy_type(&mut self, value_type: &ValueType) -> Option<ValueType> {
-        value_type
-            .try_clone_with_funding(&mut |request| self.fund_value(request))
-            .ok()
+        if self.stopped() {
+            return None;
+        }
+        let copied = value_type.checked_copy(self.values.bounds(), self.values.storage());
+        self.keep_stop(copied)
+    }
+
+    /// `value_type` retained shared under the query's bounds.
+    pub(crate) fn retained_type(&mut self, value_type: ValueType) -> Option<StorageBox<ValueType>> {
+        if self.stopped() {
+            return None;
+        }
+        let retained =
+            StorageBox::admitted(value_type, self.values.bounds(), self.values.storage());
+        self.keep_stop(retained)
+    }
+
+    /// A copy of `value_type` retained shared under the query's bounds.
+    pub(crate) fn retained_copy(
+        &mut self,
+        value_type: &ValueType,
+    ) -> Option<StorageBox<ValueType>> {
+        let copy = self.copy_type(value_type)?;
+        self.retained_type(copy)
+    }
+
+    pub(crate) fn option_type(&mut self, payload: ValueType) -> Option<ValueType> {
+        if self.stopped() {
+            return None;
+        }
+        let option = ValueType::option(payload, self.values.bounds(), self.values.storage());
+        self.keep_stop(option)
     }
 
     pub(crate) fn copy_object(&mut self, object: &EffectiveId) -> Option<EffectiveId> {
-        object
-            .try_clone_with_funding(&mut |request| self.fund_value(request))
-            .ok()
-    }
-
-    fn fund_value(&mut self, request: filament_exact::ValueFundingRequest) -> Result<(), ()> {
         if self.stopped() {
-            return Err(());
+            return None;
         }
-        self.budget.admit_value_funding(request).map_err(|limit| {
-            self.limit = Some(limit);
-        })
+        Some(object.clone())
     }
 
-    pub(crate) fn charge(&mut self, work: u64, storage: usize) -> bool {
+    fn keep_stop<T>(&mut self, result: Result<T, Stop>) -> Option<T> {
+        match result {
+            Ok(value) => Some(value),
+            Err(stop) => {
+                self.failure = Some(AuthoringQueryFailure::Stopped(stop));
+                None
+            }
+        }
+    }
+
+    pub(crate) fn charge(&mut self, projected_nodes: u64, storage: usize) -> bool {
         if self.stopped() {
             return false;
         }
-        if let Err(limit) = self
-            .budget
-            .admit_work(work)
-            .and_then(|()| self.budget.admit_output_materialization(storage))
-        {
-            self.limit = Some(limit);
+        if let Err(limit) = self.budget.admit_projected_nodes(projected_nodes) {
+            self.failure = Some(AuthoringQueryFailure::ProjectedNodes(limit));
             return false;
         }
-        true
+        let reserved = self.reserve_retained(storage);
+        self.keep_stop(reserved).is_some()
+    }
+
+    fn reserve_retained(&mut self, bytes: usize) -> Result<(), Stop> {
+        if bytes == 0 {
+            return Ok(());
+        }
+        let capacity = || {
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })
+        };
+        let bytes = u64::try_from(bytes).map_err(|_| capacity())?;
+        match &mut self.retained {
+            Some(lease) => lease.resize(lease.bytes().checked_add(bytes).ok_or_else(capacity)?),
+            None => {
+                self.retained = Some(self.values.storage().reserve(bytes)?);
+                Ok(())
+            }
+        }
     }
 }
 

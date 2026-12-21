@@ -8,12 +8,14 @@
 //! so a carried witness has one shape whichever protocol claim decided it.
 
 use filament_contract_model::CheckedNodeId;
+use filament_exact::{Bounds, StorageBudget};
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
 
 use crate::protocol_analysis::{AssessedRoot, MissingMember};
-use fsl_replay_base::result::{CauseCodecError, SeparatingWitnessRecord};
 use fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire;
+use fsl_replay_base::result::{CauseCodecError, SeparatingWitnessRecord};
 
 /// Why a refinement witness was not built, written or read.
 #[derive(Debug, thiserror::Error)]
@@ -56,10 +58,12 @@ impl RefinementWitness {
         root: &AssessedRoot,
         deciding: &CheckedNodeId,
         trace_position: usize,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, RefinementWitnessError> {
         let record = root.record(deciding, trace_position)?;
         Ok(Self {
-            wire: ProtocolWitnessWire::of(&record)?,
+            wire: ProtocolWitnessWire::of(&record, &WireLimits::new(bounds, storage))?,
         })
     }
 
@@ -88,8 +92,12 @@ impl RefinementWitness {
         &self,
         record: &SeparatingWitnessRecord,
         owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<bool, RefinementWitnessError> {
-        Ok(self.wire.equal_record_using(record, owner)?)
+        Ok(self
+            .wire
+            .equal_record_using(record, owner, bounds, storage)?)
     }
 
     /// The record as RFC 8785 bytes: the `witness` member PA-24 writes on a
@@ -118,9 +126,13 @@ impl RefinementWitness {
     /// # Errors
     ///
     /// [`RefinementWitnessError`] for a record outside that shape.
-    pub fn from_bytes(bytes: &[u8]) -> Result<Self, RefinementWitnessError> {
+    pub fn from_bytes(
+        bytes: &[u8],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, RefinementWitnessError> {
         let wire: ProtocolWitnessWire = serde_json::from_slice(bytes)?;
-        wire.validate()?;
+        wire.validate(&WireLimits::new(bounds, storage))?;
         let read = Self { wire };
         if read.to_bytes()? != bytes {
             return Err(RefinementWitnessError::NotCanonical);

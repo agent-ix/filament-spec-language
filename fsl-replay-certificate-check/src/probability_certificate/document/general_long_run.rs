@@ -4,13 +4,13 @@
 
 use super::ModelKeyScope;
 use super::{ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityProductKey};
+use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
 use crate::Schedule;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use filament_canonical::{Encode, Node, NodeRef, Sink, Writer};
 use fsl_eval::simulation::model::ModelKeyError;
 pub use fsl_replay_base::probability_certificate::document::vocabulary::GeneralLongRunControl;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
 use fsl_replay_base::product_action::ScheduleExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -88,8 +88,7 @@ pub trait NativeGeneralLongRunControl: Sized {
     fn clone_with_budget(
         &self,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, ModelKeyError>;
 
     /// Validate and write the closed monitor. Complete references are admitted
@@ -117,8 +116,7 @@ pub trait NativeGeneralLongRunControl: Sized {
     fn from_key_with_budget(
         key: &ProbabilityProductKey,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, ModelKeyError>;
 
     /// Read complete unpadded KeyText through the existing eight-slot native
@@ -135,8 +133,7 @@ pub trait NativeGeneralLongRunControl: Sized {
     fn read_key_with_budget(
         text: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError>;
 }
 
@@ -152,10 +149,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     fn clone_with_budget(
         &self,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, ModelKeyError> {
-        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
         scope.work(1)?;
         let key = |key: &ProbabilityProductKey| -> Result<ProbabilityProductKey, ModelKeyError> {
             scope.work(key.as_bytes().len())?;
@@ -293,10 +289,9 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     fn from_key_with_budget(
         key: &ProbabilityProductKey,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<Self, ModelKeyError> {
-        let scope = ModelKeyScope::new(identity, budget, cancel);
+        let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
         let parsed = scope.read(key.as_bytes())?;
         super::key::admit_general_node_with_scope(parsed.root(), &scope)
     }
@@ -322,10 +317,13 @@ impl NativeGeneralLongRunControl for GeneralLongRunControl {
     fn read_key_with_budget(
         text: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<ProbabilityProductKey, ModelKeyError> {
-        read_key_with_scope(text, &ModelKeyScope::new(identity, budget, cancel)).map(|(key, _)| key)
+        read_key_with_scope(
+            text,
+            &ModelKeyScope::new(identity, ctx.bounds(), ctx.builder()),
+        )
+        .map(|(key, _)| key)
     }
 }
 
@@ -430,10 +428,12 @@ fn with_default_admission<T>(
     operation: impl FnOnce(&ModelKeyScope<'_>) -> Result<T, ModelKeyError>,
 ) -> Result<T, ProbabilityDocumentError> {
     let cancel = filament_exact::Cancel::new();
-    let mut meter = limits.accounting_meter(&cancel);
+    let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut admission = super::super::ProbabilityKeyAdmission::new(
-        &mut meter,
+        meter,
         &mut storage,
         limits.storage_bytes,
         &cancel,
@@ -441,7 +441,8 @@ fn with_default_admission<T>(
     let identity = filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: limits.bytes,
     };
-    let result = operation(&ModelKeyScope::new(identity, &mut admission, &cancel));
+    let (bounds, storage) = admission.bounds();
+    let result = operation(&ModelKeyScope::new(identity, bounds, storage));
     result.map_err(|error| match error {
         ModelKeyError::Unsupported(_) => ProbabilityDocumentError::Malformed,
         other => admission.refusal(other),
@@ -714,7 +715,7 @@ fn transport_limits() -> ProbabilityDocumentLimits {
         states: usize::MAX,
         edges: usize::MAX,
         scalar_bits: u64::MAX,
-        accounting: crate::AccountingLimits::default().0,
+        state_edge_visits: 10_000_000,
     }
 }
 
@@ -737,7 +738,8 @@ mod tests {
         ActivationPhase, ClaimClock, ClockPlace, Corner, DigitalTail, ProductAction, RegionClock,
         RegionKey,
     };
-    use filament_exact::{Cancel, ObjectId, ObjectReference};
+    use filament_exact::{Cancel, ObjectReference};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
     use serde_json::json;
 
@@ -746,11 +748,18 @@ mod tests {
     }
 
     fn reference() -> ObjectReference {
-        ObjectReference::new(
+        fsl_replay_base::test_support::fixture_object_reference(
             crate::fixture_universe(1),
             crate::fixture_effective(2),
-            ObjectId::new("receiver").unwrap(),
+            "receiver",
         )
+    }
+
+    fn parse_action(
+        bytes: &[u8],
+    ) -> Result<Result<ProductAction, crate::ProductActionRefusal>, filament_exact::Stop> {
+        let fixture = FixtureContext::new();
+        ProductAction::parse(bytes, fixture.bounds(), fixture.storage())
     }
 
     fn reference_json() -> Value {
@@ -771,12 +780,18 @@ mod tests {
     }
 
     fn boundary(control: &GeneralLongRunControl) -> RegionKey {
+        let fixture = FixtureContext::new();
         RegionKey {
             binding: Some(reference_json()),
             discrete: serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap(),
             unit: json!([
                 "declared",
-                fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(2)).unwrap()
+                fsl_foundation::node_wire::node_key_to_json(
+                    &crate::fixture_node(2),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .unwrap()
             ]),
             scale: 1,
             clocks: Vec::new(),
@@ -845,16 +860,27 @@ mod tests {
             assert_eq!(native[2], reference_json());
             let action = ProductAction::PostState(activated.clone());
             let bytes = action.to_bytes().unwrap();
-            assert_eq!(ProductAction::parse(&bytes).unwrap(), action);
             assert_eq!(
-                ProductAction::parse(&bytes).unwrap().to_bytes().unwrap(),
+                parse_action(&bytes)
+                    .expect("bounded action parsing completes")
+                    .expect("the canonical action parses"),
+                action
+            );
+            assert_eq!(
+                parse_action(&bytes)
+                    .expect("bounded action parsing completes")
+                    .expect("the canonical action parses")
+                    .to_bytes()
+                    .unwrap(),
                 bytes
             );
             let choice = crate::ProbabilisticSchedulerChoice::Deterministic(action.clone());
             let body = write_scheduler_choice(&choice, limits(), &cancel).unwrap();
-            let mut meter = limits().accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             assert_eq!(
-                read_scheduler_choice(&body, limits(), &cancel, (&mut meter, &mut 0)).unwrap(),
+                read_scheduler_choice(&body, limits(), &cancel, (meter, &mut 0)).unwrap(),
                 choice
             );
             let mut document = envelope_document(
@@ -928,8 +954,8 @@ mod tests {
         ] {
             let bytes = ProductAction::PostState(malformed).to_bytes().unwrap();
             assert!(matches!(
-                ProductAction::parse(&bytes),
-                Err(crate::ProductActionRefusal::Shape)
+                parse_action(&bytes),
+                Ok(Err(crate::ProductActionRefusal::Shape))
             ));
         }
     }
@@ -1013,7 +1039,12 @@ mod tests {
             );
             let action = ProductAction::PostState(key.clone());
             let bytes = action.to_bytes().unwrap();
-            assert_eq!(ProductAction::parse(&bytes).unwrap(), action);
+            assert_eq!(
+                parse_action(&bytes)
+                    .expect("bounded action parsing completes")
+                    .expect("the canonical action parses"),
+                action
+            );
             let raw: Value = serde_json::from_slice(&bytes).unwrap();
             assert!(
                 raw[1].is_array(),
@@ -1287,15 +1318,15 @@ mod tests {
                 predicate_states: vec![state.clone()],
                 values: vec![ExactProbabilityValue {
                     state: state.clone(),
-                    value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                    value: crate::exec_fixture::fixture_rational(1, 1),
                 }],
                 components: vec![LongRunProbabilityComponent {
                     zero_weight: None,
-                    value: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
-                    gain: filament_exact::Rational::new(1_i64.into(), 1_i64.into()).unwrap(),
+                    value: crate::exec_fixture::fixture_rational(1, 1),
+                    gain: crate::exec_fixture::fixture_rational(1, 1),
                     bias: vec![ExactProbabilityValue {
                         state: state.clone(),
-                        value: filament_exact::Rational::new(0_i64.into(), 1_i64.into()).unwrap(),
+                        value: crate::exec_fixture::fixture_rational(0, 1),
                     }],
                     policy: Some(vec![LongRunPolicyRow {
                         state,
@@ -1314,15 +1345,8 @@ mod tests {
 
     fn reset_root(key: &ProbabilityProductKey, root: u32, roots: usize) -> ProbabilityProductKey {
         let limits = limits();
-        let cancel = Cancel::new();
-        let mut meter = limits.accounting_meter(&cancel);
-        let mut storage = 0;
-        let mut admission = crate::ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut storage,
-            limits.storage_bytes,
-            &cancel,
-        );
+        let route = crate::exec_fixture::Root::new();
+        let ctx = route.ctx();
         reset_product_key_with_budget(
             key,
             root,
@@ -1330,8 +1354,7 @@ mod tests {
             filament_semantic_value::identity_limits::IdentityLimits {
                 input_bytes: limits.bytes,
             },
-            &mut admission,
-            &cancel,
+            &ctx,
         )
         .unwrap()
     }
@@ -1366,8 +1389,12 @@ mod tests {
             "[\"post-state\",{}]",
             std::str::from_utf8(first.as_bytes()).unwrap()
         );
-        assert!(ProductAction::parse(post.as_bytes()).is_err());
-        assert!(ProductAction::parse(br#"{"type":"reset"}"#).is_err());
+        assert!(parse_action(post.as_bytes())
+            .expect("bounded action parsing completes")
+            .is_err());
+        assert!(parse_action(br#"{"type":"reset"}"#)
+            .expect("bounded action parsing completes")
+            .is_err());
         let mut document = envelope_document(
             LongRunOptimization::Minimum,
             ProbabilityLimitReading::Liminf,
@@ -1492,11 +1519,31 @@ mod tests {
             ProbabilityLimitReading::Liminf,
         );
         let component = &mut document.certificate.components[0];
+        let copy_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+        let copy_check = ProbabilityCheck::start(&copy_bounds);
+        let copied_bias = component
+            .bias
+            .iter()
+            .map(|row| super::super::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: copy_check.copy(&row.value).unwrap(),
+            })
+            .collect();
+        let copied_policy = component
+            .policy
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|row| super::super::LongRunPolicyRow {
+                state: row.state.clone(),
+                choice: super::super::long_run::copy_choice(&row.choice, &copy_check).unwrap(),
+            })
+            .collect();
         component.zero_weight = Some(super::super::LongRunClassPair {
-            value: component.value.clone(),
-            gain: filament_exact::Rational::from_integer(0_u64.into()),
-            bias: component.bias.clone(),
-            policy: component.policy.clone().unwrap(),
+            value: crate::exec_fixture::copy_rational(&component.value),
+            gain: fixture_rational(0, 1),
+            bias: copied_bias,
+            policy: copied_policy,
         });
         assert!(matches!(
             write_general_long_run_probability_certificate(&document, limits(), &Cancel::new()),
@@ -1622,9 +1669,11 @@ mod tests {
                 .is_err());
                 altered[member] = Value::Null;
                 let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-                let mut meter = limits().accounting_meter(&cancel);
+                let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+                let own_check = ProbabilityCheck::start(&own_bounds);
+                let meter = &own_check;
                 assert!(
-                    identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err(),
+                    identity_with_budget(&bytes, limits(), &cancel, meter, &mut 0).is_err(),
                     "a forbidden null {member} is still a present outer member"
                 );
             }
@@ -1697,7 +1746,7 @@ mod tests {
 
     #[trace("FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-13")]
     #[test]
-    fn general_decoder_preserves_the_callers_consumed_work_and_storage() {
+    fn general_decoder_shares_the_callers_visit_count_and_keeps_its_storage() {
         use super::super::LongRunOptimization;
         let cancel = Cancel::new();
         let bytes = write_general_long_run_probability_certificate(
@@ -1710,26 +1759,23 @@ mod tests {
         )
         .unwrap();
         let mut limits = limits();
-        limits.accounting.work_units = 5;
-        let scope = filament_exact::WorkScope::new(limits.accounting);
-        let mut meter = scope.meter();
-        meter
-            .charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::GraphEdge)
-                    .work(filament_exact::Integer::from(4_u64)),
-            )
-            .unwrap();
+        limits.state_edge_visits = 5;
+        let item_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let item = ProbabilityCheck::start(&item_bounds);
+        let meter = &item;
+        meter.visit_edges(4).unwrap();
         let mut storage = 17;
         assert!(matches!(
-            read_with_budget(&bytes, limits, &cancel, &mut meter, &mut storage),
-            Err(ProbabilityDocumentError::Accounting(_))
+            read_with_budget(&bytes, limits, &cancel, meter, &mut storage),
+            Err(ProbabilityDocumentError::Stopped(_))
         ));
-        assert_eq!(scope.consumed_work(), 4);
         assert_eq!(storage, 17);
-        let mut meter = self::limits().accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&self::limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = self::limits().storage_bytes;
         assert!(matches!(
-            read_with_budget(&bytes, self::limits(), &cancel, &mut meter, &mut storage),
+            read_with_budget(&bytes, self::limits(), &cancel, meter, &mut storage),
             Err(ProbabilityDocumentError::Limit {
                 limit: super::super::ProbabilityDocumentLimit::StorageBytes,
                 ..
@@ -1757,10 +1803,12 @@ mod tests {
             let mut altered = wire.clone();
             edit(&mut altered);
             let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-            let mut meter = limits().accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             assert_eq!(
-                identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut storage).unwrap(),
+                identity_with_budget(&bytes, limits(), &cancel, meter, &mut storage).unwrap(),
                 expected.certificate.identity
             );
             assert!(
@@ -1770,8 +1818,10 @@ mod tests {
         let mut altered = wire;
         altered["invented_member"] = json!([]);
         let bytes = super::super::canonical(&altered, limits().bytes).unwrap();
-        let mut meter = limits().accounting_meter(&cancel);
-        assert!(identity_with_budget(&bytes, limits(), &cancel, &mut meter, &mut 0).is_err());
+        let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
+        assert!(identity_with_budget(&bytes, limits(), &cancel, meter, &mut 0).is_err());
     }
     #[trace("FR-196-AC-15", "FR-920-AC-12", "FR-921-AC-33", "FSpec-FR-725-AC-15")]
     #[test]
@@ -1815,7 +1865,7 @@ mod tests {
             .iter()
             .map(|state| ExactProbabilityValue {
                 state: state.clone(),
-                value: filament_exact::Rational::from_integer(1_u64.into()),
+                value: fixture_rational(1, 1),
             })
             .collect();
         expected.ranking = keys.iter().map(|state| (state.clone(), 0)).collect();
@@ -1854,7 +1904,9 @@ mod tests {
                 "activation probabilities remain finite and canonically ordered"
             );
         }
-        let mut meter = limits().accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits(), &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = limits().storage_bytes;
         assert!(
             matches!(
@@ -1862,7 +1914,7 @@ mod tests {
                     &bytes,
                     limits(),
                     &cancel,
-                    &mut meter,
+                    meter,
                     &mut storage
                 ),
                 Err(ProbabilityDocumentError::Limit {
@@ -1899,26 +1951,26 @@ mod tests {
                 "unexpected {member} widens activation role"
             );
         }
-        let mut forged = expected.clone();
-        forged.optimization = ProbabilityObjective::WorkloadMinimum;
+        expected.optimization = ProbabilityObjective::WorkloadMinimum;
         assert!(
             super::super::write_general_activation_probability_certificate(
-                &forged,
+                &expected,
                 limits(),
                 &cancel
             )
             .is_err()
         );
-        let mut forged = expected.clone();
-        forged.cyclic_dtmc = false;
+        expected.optimization = ProbabilityObjective::Workload;
+        expected.cyclic_dtmc = false;
         assert!(
             super::super::write_general_activation_probability_certificate(
-                &forged,
+                &expected,
                 limits(),
                 &cancel
             )
             .is_err()
         );
+        expected.cyclic_dtmc = true;
         let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
         wire["kind"] = json!("upper");
         assert!(

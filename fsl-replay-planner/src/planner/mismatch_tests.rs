@@ -6,10 +6,9 @@ mod mismatch_budget_tests {
     use super::*;
     use ix_trace_rs::trace;
 
-    fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
-        let mut budget = NativeJoinBudget::new(work, storage);
-        budget.resume();
-        budget
+    fn decide(facts: MismatchFacts<'_>) -> Result<Option<InterfaceMismatch>, MismatchRefusal> {
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        interface_mismatch_bounded(facts, context.bounds(), context.storage())
     }
 
     fn peer(name: &str) -> ClauseRef {
@@ -27,7 +26,7 @@ mod mismatch_budget_tests {
     ) -> ClauseConstraint {
         ClauseConstraint {
             context: context.clone(),
-            operation: Identifier::new("inc").unwrap(),
+            operation: identifier("inc"),
             constraint: constraint(kind, granularity),
         }
     }
@@ -84,28 +83,26 @@ mod mismatch_budget_tests {
             supplies: &[],
         };
         assert_eq!(
-            interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+            decide(facts).unwrap(),
             witness(&pings, 4, MismatchReason::Absent)
         );
         assert_eq!(
-            interface_mismatch_over(
+            decide(
                 MismatchFacts {
                     declared: &[],
                     ..facts
                 },
-                &mut ledger(10_000, 10_000)
             )
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Absent)
         );
         let both = [&fenced, &pings];
         assert_eq!(
-            interface_mismatch_over(
+            decide(
                 MismatchFacts {
                     declared: &both,
                     ..facts
                 },
-                &mut ledger(10_000, 10_000)
             )
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Weaker)
@@ -122,12 +119,11 @@ mod mismatch_budget_tests {
             },
         ];
         assert_eq!(
-            interface_mismatch_over(
+            decide(
                 MismatchFacts {
                     needs: &repeated,
                     ..facts
                 },
-                &mut ledger(10_000, 10_000)
             )
             .unwrap(),
             witness(&fenced, 3, MismatchReason::Weaker)
@@ -157,14 +153,14 @@ mod mismatch_budget_tests {
                 supplies: &[],
             };
             assert_eq!(
-                interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+                decide(facts).unwrap(),
                 witness(&original, 7, MismatchReason::Absent)
             );
         }
         let context = node_in("producer", "Counter");
         let foreign = node_in("other-owner", "Counter");
-        let operation = Identifier::new("inc").unwrap();
-        let other_operation = Identifier::new("other").unwrap();
+        let operation = identifier("inc");
+        let other_operation = identifier("other");
         let required = [needed(
             &context,
             FairnessKind::Weak,
@@ -189,7 +185,7 @@ mod mismatch_budget_tests {
                 supplies: &supplies,
             };
             assert_eq!(
-                interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+                decide(facts).unwrap(),
                 witness(&original, 7, MismatchReason::Weaker)
             );
         }
@@ -201,7 +197,7 @@ mod mismatch_budget_tests {
     fn mismatch_strength_matrix_matches_the_existing_fairness_law() {
         let peer = peer("Sends");
         let context = node_in("producer", "Counter");
-        let operation = Identifier::new("inc").unwrap();
+        let operation = identifier("inc");
         let needs = [MismatchNeed {
             premise: 3,
             peer: &peer,
@@ -246,7 +242,7 @@ mod mismatch_budget_tests {
                     witness(&peer, 3, MismatchReason::Weaker)
                 };
                 assert_eq!(
-                    interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+                    decide(facts).unwrap(),
                     expected,
                     "supply row {row}, need column {column}"
                 );
@@ -274,42 +270,22 @@ mod mismatch_budget_tests {
                 clauses,
                 supplies: &[],
             };
-            let mut budget = ledger(10_000, 0);
-            assert_eq!(interface_mismatch_over(facts, &mut budget).unwrap(), None);
-            assert_eq!(
-                budget.consumed().storage,
-                0,
-                "no owned output means no output allocation charge"
-            );
+            // A storage owner with no room still settles: no owned output
+            // means no output lease.
+            let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+            let storage = StorageBudget::new(StorageClass::Workspace, 0);
+            assert_eq!(interface_mismatch_bounded(facts, context.bounds(), &storage).unwrap(), None);
+            assert_eq!(storage.live(), 0);
         }
-        let facts = MismatchFacts {
-            needs: &[],
-            declared: &[],
-            clauses: &[],
-            supplies: &[],
-        };
-        let mut prior = ledger(11, 5);
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "caller_selection",
-        };
-        let original = prior
-            .accounted_charge(NativeJoinChargeKind::Storage, 6, locus)
-            .unwrap_err();
-        let before = prior.consumed();
-        assert!(matches!(interface_mismatch_over(facts, &mut prior),
-            Err(MismatchRefusal::Native { denied, locus: Some(actual), configured_bound: 5 })
-                if denied == original && actual == locus));
-        assert_eq!(prior.consumed(), before);
     }
 
     /// Trace: FR-1044-AC-14
     #[test]
-    fn mismatch_exact_short_and_zero_budgets_preserve_original_native_metadata() {
+    fn mismatch_witness_is_found_and_a_storage_owner_without_room_refuses_it() {
         let mut peer = peer("Sends");
         peer.component = "Produçer".into();
         let context = node_in("producer", "Counter");
-        let operation = Identifier::new("inc").unwrap();
+        let operation = identifier("inc");
         let required = [needed(
             &context,
             FairnessKind::Strong,
@@ -336,76 +312,23 @@ mod mismatch_budget_tests {
             clauses: &clauses,
             supplies: &supplies,
         };
-        let mut measured = ledger(10_000, 10_000);
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
         let expected = witness(&peer, 3, MismatchReason::Weaker);
         assert_eq!(
-            interface_mismatch_over(facts, &mut measured).unwrap(),
+            interface_mismatch_bounded(facts, context.bounds(), context.storage()).unwrap(),
             expected
         );
-        let paid = measured.consumed();
-        assert_eq!(
-            paid.storage,
-            2 + u64::try_from(peer.component.len()).unwrap()
-        );
-        let mut exact = ledger(paid.work, paid.storage);
-        assert_eq!(
-            interface_mismatch_over(facts, &mut exact).unwrap(),
-            expected
-        );
-        assert_eq!(exact.consumed(), paid);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            for bound in [
-                0,
-                match kind {
-                    NativeJoinChargeKind::Work => paid.work - 1,
-                    NativeJoinChargeKind::Storage => paid.storage - 1,
-                },
-            ] {
-                let mut short = ledger(
-                    if kind == NativeJoinChargeKind::Work {
-                        bound
-                    } else {
-                        paid.work
-                    },
-                    if kind == NativeJoinChargeKind::Storage {
-                        bound
-                    } else {
-                        paid.storage
-                    },
-                );
-                let refusal = interface_mismatch_over(facts, &mut short).unwrap_err();
-                let MismatchRefusal::Native {
-                    denied,
-                    locus,
-                    configured_bound,
-                } = refusal
-                else {
-                    panic!("the caller's original native ledger denies before copying");
-                };
-                assert_eq!(denied.kind, kind);
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert_eq!(configured_bound, bound);
-                assert_eq!(locus.unwrap().form, "composition_interface_mismatch");
-                assert!(denied.amount > 0);
-                if kind == NativeJoinChargeKind::Work && bound == 0 {
-                    assert_eq!(denied.amount, 1);
-                    assert_eq!(short.consumed().storage, 0);
-                }
-            }
-        }
-        let mut reused = ledger(paid.work * 2, paid.storage * 2 - 1);
-        interface_mismatch_over(facts, &mut reused).unwrap();
+        assert_eq!(context.storage().live(), 0, "the witness lease ends with the call");
+        // The witness owns its component name; a storage owner with no room
+        // refuses it before copying.
+        let no_room = StorageBudget::new(StorageClass::Workspace, 0);
         assert!(matches!(
-            interface_mismatch_over(facts, &mut reused),
-            Err(MismatchRefusal::Native {
-                denied: NativeJoinDeniedCharge {
-                    kind: NativeJoinChargeKind::Storage,
-                    ..
-                },
-                ..
-            })
+            interface_mismatch_bounded(facts, context.bounds(), &no_room),
+            Err(MismatchRefusal::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            )))
         ));
+        assert_eq!(no_room.live(), 0);
     }
 
     /// Trace: FR-530-AC-1, FR-1044-AC-14
@@ -484,19 +407,16 @@ mod mismatch_budget_tests {
             supplies: &supplies,
         };
         assert_eq!(
-            interface_mismatch_over(facts, &mut ledger(10_000, 10_000)).unwrap(),
+            decide(facts).unwrap(),
             None
         );
     }
 }
 use super::{
-    interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
+    interface_mismatch, interface_mismatch_bounded, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
-use filament_exact::{Identifier, NodeKey};
+use super::test_values::identifier;
+use filament_exact::{NodeKey, StorageBudget, StorageClass};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{ClauseConstraint, ClauseRef, SlotRole};

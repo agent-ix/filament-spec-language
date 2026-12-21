@@ -4,9 +4,53 @@
 
 use ix_trace_rs::trace;
 
-use fsl_model_intake::package_input;
+use fsl_model_intake::ReadFailure;
 use fsl_semantics::model::intake::admit;
 use fsl_semantics::model::normalize::{ModelRefusal, ModelRefusalCause};
+
+fn limits() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+    let values = filament_exact::ValueLimits {
+        integer_bits: 1 << 16,
+        decimal_digits: 1 << 16,
+        scale_expansion: 1 << 16,
+        text_input_bytes: 1 << 16,
+        text_scalars: 1 << 16,
+        normalized_scalars: 1 << 16,
+        unit_edges: 1 << 16,
+        value_occurrences: 1 << 16,
+    };
+    (
+        filament_exact::Bounds::new(values, filament_exact::Cancel::new()),
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 1 << 34),
+    )
+}
+
+/// The intake refusal; a stop under these generous limits is a test failure.
+fn unstopped<T>(result: Result<T, ReadFailure<ModelRefusal>>) -> Result<T, ModelRefusal> {
+    result.map_err(|failure| match failure {
+        ReadFailure::Refused(refusal) => refusal,
+        ReadFailure::Stopped(stop) => panic!("the generous limits stopped intake: {stop:?}"),
+    })
+}
+
+fn parse_document(
+    bytes: &[u8],
+    limits_: fsl_foundation::IntakeLimits,
+) -> Result<fsl_semantics::model::intake::ModelPackageDocument, ModelRefusal> {
+    let (bounds, storage) = limits();
+    unstopped(fsl_model_intake::parse_document(
+        bytes, limits_, &bounds, &storage,
+    ))
+}
+
+fn package_input<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> Result<fsl_semantics::model::intake::ModelPackageInput, ModelRefusal> {
+    let (bounds, storage) = limits();
+    unstopped(fsl_model_intake::package_input(
+        documents, &bounds, &storage,
+    ))
+}
 
 /// Producer validation keeps the actual first erroneous member and its source
 /// origin, while retaining every validation diagnostic in the detail.
@@ -25,14 +69,14 @@ fn producer_validation_preserves_the_first_member_origin_and_all_diagnostics() {
         "sourceIdentity": "ix://acme/orders/spec", "path": "orders.fspec",
         "startLine": 23, "startColumn": 7
     }});
-    fsl_model_intake::parse_document(
+    parse_document(
         &serde_json::to_vec(&document).unwrap(),
         IntakeLimits::default(),
     )
     .expect("the actual producer accepts the located base before mutation");
     document["types"][0]["fields"][0]["multiplicity"]["lower"] = json!(-1);
     document["types"][0]["fields"][0]["multiplicity"]["upper"] = json!(-1);
-    let refused = fsl_model_intake::parse_document(
+    let refused = parse_document(
         &serde_json::to_vec(&document).unwrap(),
         IntakeLimits::default(),
     )
@@ -154,7 +198,7 @@ fn numeric_refusals_precede_schema_checks_and_preserve_source_order() {
         ("[1e400", "inexact-integer", "/0", "1e400"),
         (r#"{"n":1e-400}"#, "inexact-number", "/n", "1e-400"),
     ] {
-        let refused = fsl_model_intake::parse_document(raw.as_bytes(), IntakeLimits::default())
+        let refused = parse_document(raw.as_bytes(), IntakeLimits::default())
             .expect_err("the numeric refusal precedes schema validation");
         assert_eq!(refused.code, Code::NoncanonicalWire, "{raw}: {refused:?}");
         assert!(
@@ -164,9 +208,8 @@ fn numeric_refusals_precede_schema_checks_and_preserve_source_order() {
         );
         assert!(refused.detail.contains(lexeme), "{raw}: {refused:?}");
     }
-    let repeated =
-        fsl_model_intake::parse_document(br#"{"a":1,"a":2,"n":1e-400}"#, IntakeLimits::default())
-            .expect_err("a duplicate member is the reader fault before an underflow");
+    let repeated = parse_document(br#"{"a":1,"a":2,"n":1e-400}"#, IntakeLimits::default())
+        .expect_err("a duplicate member is the reader fault before an underflow");
     assert_eq!(repeated.code, Code::InvalidModelBinding);
 }
 

@@ -4,7 +4,7 @@ use super::prob_world::World;
 use super::several_initial_bounds::{costs_under, for_claim, proved, run};
 use base64::Engine as _;
 use filament_exact::Cancel;
-use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_replay::settle::ProofBasisSettlement;
@@ -12,20 +12,27 @@ use fsl_replay::{
     BoundsMethod, CertificateRole, ExactBound, ExactProbabilityCertificateCheck,
     ProbabilityProductKey, ProofBasis,
 };
+use fsl_replay_base::test_support::{fixture_less, FixtureContext};
 use ix_trace_rs::trace;
 
 pub(super) fn known_roots(world: &World, name: &str) -> Vec<ProbabilityProductKey> {
-    let system = ModelSystem::new(world.subject().simulation).expect("admitted subject");
-    let binding = claim_binding(&system, world.claim(name))
-        .expect("admitted binding")
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut exec,
+    )
+    .expect("admitted subject");
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
         .map(|binding| binding.reference);
-    system
-        .try_initial()
-        .expect("authored initials")
+    let initials = system
+        .try_initial(&mut exec)
+        .expect("authored initials");
+    initials
         .iter()
         .map(|state| {
             let model = system
-                .state_key(state, Default::default())
+                .state_key(state, Default::default(), &exec)
                 .expect("complete state key")
                 .0;
             fsl_replay::model_state_product_key(binding.as_ref(), &model)
@@ -86,7 +93,9 @@ fn pair(
     counterpart: &ExactProbabilityCertificateCheck,
     method: BoundsMethod,
 ) -> Option<ProofBasis> {
-    ProofBasis::from_probability_bounds(claim, counterpart, method, None, None)
+    let fixture = FixtureContext::new();
+    ProofBasis::from_probability_bounds(claim, counterpart, method, None, None, &fixture.exec())
+        .expect("bounded settlement")
 }
 
 fn omit_root(document: &serde_json::Value, root: &ProbabilityProductKey) -> serde_json::Value {
@@ -107,6 +116,8 @@ fn omit_root(document: &serde_json::Value, root: &ProbabilityProductKey) -> serd
 #[trace("FR-1042-AC-16", "FR-1042-AC-37")]
 #[test]
 fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     for scheduler in ["Even", "every scheduler"] {
         for order in [[0, 2], [2, 0]] {
             let world = costs_under(scheduler, &order);
@@ -120,19 +131,25 @@ fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
                 ExactBound::Infinity,
                 method,
                 None,
-                None
+                None,
+                &exec
             )
+            .expect("bounded settlement")
             .is_some());
             assert!(ProofBasis::from_partial_probability_bounds(
                 &counterpart,
                 ExactBound::Infinity,
                 method,
                 None,
-                None
+                None,
+                &exec
             )
+            .expect("bounded settlement")
             .is_none());
             for bound in [&claim, &counterpart] {
-                assert!(ProofBasis::from_exact_probability(bound, None, None).is_none());
+                assert!(ProofBasis::from_exact_probability(bound, None, None, &exec)
+                    .expect("bounded settlement")
+                    .is_none());
             }
             let lower_only = checked(&world, "Floor", &lower, CertificateRole::Counterpart);
             assert!(pair(&lower_only, &counterpart, method).is_none());
@@ -141,8 +158,10 @@ fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
                 ExactBound::Infinity,
                 method,
                 None,
-                None
+                None,
+                &exec
             )
+            .expect("bounded settlement")
             .is_none());
 
             let false_lower = checked(
@@ -166,11 +185,15 @@ fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
                 ExactBound::Infinity,
                 method,
                 None,
-                None
+                None,
+                &exec
             )
+            .expect("bounded settlement")
             .is_none());
             for bound in [&false_lower, &false_upper] {
-                assert!(ProofBasis::from_exact_probability(bound, None, None).is_none());
+                assert!(ProofBasis::from_exact_probability(bound, None, None, &exec)
+                    .expect("bounded settlement")
+                    .is_none());
             }
 
             let (upper, lower, method) = documents(&world, "Ceiling", 5);
@@ -182,22 +205,30 @@ fn qsl4498_settlement_refuses_wrong_roles_in_full_partial_and_exact_proofs() {
                 ExactBound::Infinity,
                 method,
                 None,
-                None
+                None,
+                &exec
             )
+            .expect("bounded settlement")
             .is_none());
-            assert!(ProofBasis::from_exact_probability(&upper, None, None).is_none());
+            assert!(ProofBasis::from_exact_probability(&upper, None, None, &exec)
+                .expect("bounded settlement")
+                .is_none());
 
             let record = run(&world, "Floor", |_| {});
             let exact = checked(&world, "Floor", &proved(&record).1, CertificateRole::Claim);
-            assert!(ProofBasis::from_exact_probability(&exact, None, None).is_some());
+            assert!(ProofBasis::from_exact_probability(&exact, None, None, &exec)
+                .expect("bounded settlement")
+                .is_some());
             assert!(pair(&exact, &counterpart, method).is_none());
             assert!(ProofBasis::from_partial_probability_bounds(
                 &exact,
                 ExactBound::Infinity,
                 method,
                 None,
-                None
+                None,
+                &exec
             )
+            .expect("bounded settlement")
             .is_none());
         }
     }
@@ -242,7 +273,7 @@ fn qsl4498_settlement_refuses_different_claims_and_same_index_foreign_roots() {
             unreachable!()
         };
         assert!(
-            low.value() <= high.value(),
+            !fixture_less(high.value(), low.value()),
             "the identity test is numerically ordered"
         );
         assert!(pair(&lower, &upper, method).is_none());

@@ -17,15 +17,17 @@ use ix_trace_rs::implements;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, Stop, StorageBox, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::{AnchorKind, SelectedAnchor};
 use fsl_semantics::model::state::ModelState;
 
 use super::{
-    pre_observations, text_limits, text_of, transition_of, FrameRefused, OrderedResults, Run,
+    arguments_of, boxed, construction_stop, copied, domain_radices, pre_observations, room_stop,
+    text_limits, text_of, transition_of, FrameRefused, OrderedResults, Run,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::model::contracts::{conjunction, requires, Conjunction};
 use crate::simulation::model::domain::{Domain, Odometer};
@@ -106,9 +108,9 @@ pub struct ResolvedStep {
     /// The receiver, an object of the pre-state.
     pub receiver: ObjectReference,
     /// The arguments, in declaration order.
-    pub arguments: Vec<Value>,
+    pub arguments: Vec<StorageBox<Value>>,
     /// The step's result; `None` for an operation with no result.
-    pub result: Option<Value>,
+    pub result: Option<StorageBox<Value>>,
 }
 
 /// The identity text of the operation declaration `key` (FR-181): the text
@@ -146,9 +148,10 @@ impl ModelSystem<'_> {
     pub fn expand_state(
         &self,
         state: &ModelState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
         let state = ModelSimState::anchored(state.clone(), mapped_anchor());
-        expand_state(self, &state, None)
+        expand_state(self, &state, None, ctx)
     }
 
     /// The receiver, arguments and result that `transition` applied at `pre`
@@ -168,9 +171,10 @@ impl ModelSystem<'_> {
         pre: &ModelState,
         transition: &ModelTransition,
         post: &ModelSimState,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<ResolvedStep>, ExpansionStop> {
         let state = ModelSimState::anchored(pre.clone(), mapped_anchor());
-        let walk = walk_of(self, &state, None)?;
+        let walk = walk_of(self, &state, None, ctx)?;
         let references = walk.references();
         for row in &walk.rows {
             let receiver = reference_enc(&row.reference)
@@ -187,30 +191,37 @@ impl ModelSystem<'_> {
                 continue;
             };
             let parameters = application.declaration.parameters();
-            let domains = parameters
-                .iter()
-                .map(|(_, value_type)| self.value_domain(value_type, &references))
-                .collect::<Result<Option<Vec<_>>, _>>()?
-                .ok_or_else(|| stop(BROKEN))?;
-            let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
-            while let Some(digits) = arguments.next_digits() {
-                let args = parameters
-                    .iter()
-                    .zip(&domains)
-                    .zip(&digits)
-                    .map(|(((name, _), domain), index)| {
-                        domain.nth(*index).map(|value| (name.clone(), value))
-                    })
-                    .collect::<Option<Vec<_>>>()
+            let mut domains = Vec::new();
+            domains
+                .try_reserve_exact(parameters.len())
+                .map_err(|_| room_stop::<Domain>(parameters.len()))?;
+            for (_, value_type) in parameters {
+                let domain = self
+                    .value_domain(value_type, &references, &walk.ctx())?
                     .ok_or_else(|| stop(BROKEN))?;
+                domains.push(domain);
+            }
+            let mut arguments = Odometer::new(domain_radices(&walk, &domains)?);
+            while let Some(digits) = arguments.next_digits() {
+                let args = arguments_of(&walk, application, &domains, &digits)?;
                 if transition_of(row, application, &args, self.typing())? != *transition {
                     continue;
                 }
-                let result = self.result_of(application, post)?;
-                return Ok(result.map(|result| ResolvedStep {
+                let Some(result) = self.result_of(&walk, application, post)? else {
+                    return Ok(None);
+                };
+                let mut retained = Vec::new();
+                retained
+                    .try_reserve_exact(args.len())
+                    .map_err(|_| room_stop::<StorageBox<Value>>(args.len()))?;
+                for (_, value) in args {
+                    retained.push(boxed(&walk, value)?);
+                }
+                let result = result.map(|value| boxed(&walk, value)).transpose()?;
+                return Ok(Some(ResolvedStep {
                     operation: application.key.clone(),
                     receiver: row.reference.clone(),
-                    arguments: args.into_iter().map(|(_, value)| value).collect(),
+                    arguments: retained,
                     result,
                 }));
             }
@@ -224,6 +235,7 @@ impl ModelSystem<'_> {
     /// and `None` when no value has that text.
     fn result_of(
         &self,
+        walk: &super::Walk<'_, '_, '_>,
         application: &super::super::Application,
         post: &ModelSimState,
     ) -> Result<Option<Option<Value>>, ExpansionStop> {
@@ -233,18 +245,22 @@ impl ModelSystem<'_> {
         let recorded = post
             .reached_by()
             .and_then(|effect| effect.result.as_deref());
-        let references: Vec<ObjectReference> = rows_of(self, post.state())?
+        let references: Vec<ObjectReference> = rows_of(self, post.state(), &walk.ctx())?
             .into_iter()
             .map(|row| row.reference)
             .collect();
         let domain = self
-            .value_domain(result_type, &references)?
+            .value_domain(result_type, &references, &walk.ctx())?
             .ok_or_else(|| stop(BROKEN))?;
-        if domain.len() > super::RESULT_ORDER_LIMIT {
+        let count = domain.len(&walk.ctx()).map_err(construction_stop)?;
+        if count > super::RESULT_ORDER_LIMIT {
             return Err(stop(crate::simulation::model::EXHAUSTED));
         }
-        for index in 0..domain.len() {
-            let value = domain.nth(index).ok_or_else(|| stop(BROKEN))?;
+        for index in 0..count {
+            let value = domain
+                .nth(index, &walk.ctx())
+                .map_err(construction_stop)?
+                .ok_or_else(|| stop(BROKEN))?;
             if Some(text_of(&value, self.typing())?.as_str()) == recorded {
                 return Ok(Some(Some(value)));
             }
@@ -268,12 +284,17 @@ impl ModelSystem<'_> {
 
     /// Whether the object type `sub` is `sup` or one of its subtypes in this
     /// subject's model.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the conformance walk under `ctx`'s bounds.
     pub fn identity_conforms(
         &self,
         sub: &filament_exact::EffectiveId,
         sup: &filament_exact::EffectiveId,
-    ) -> bool {
-        self.types.conforms(sub.clone(), sup.clone())
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        self.types.conforms(sub, sup, ctx.bounds(), ctx.builder())
     }
 
     /// The declared parameter types of the operation `operation` names, in
@@ -281,7 +302,7 @@ impl ModelSystem<'_> {
     pub fn operation_parameter_types(
         &self,
         operation: &DeclarationKey,
-    ) -> Option<Vec<filament_exact::ValueType>> {
+    ) -> Option<Vec<&filament_exact::ValueType>> {
         let text = declaration_text(operation, CanonicalLimits::new(u64::MAX)).ok()?;
         self.applications
             .values()
@@ -292,7 +313,7 @@ impl ModelSystem<'_> {
                     .declaration
                     .parameters()
                     .iter()
-                    .map(|(_, value_type)| value_type.clone())
+                    .map(|(_, value_type)| value_type)
                     .collect()
             })
     }
@@ -303,16 +324,17 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// An [`ExpansionStop`] when a clause cannot be evaluated: a spent
-    /// evaluation meter, or a broken invariant (a receiver that is no object
+    /// An [`ExpansionStop`] when a clause cannot be evaluated: a
+    /// kernel stop, or a broken invariant (a receiver that is no object
     /// of `pre`, or an operation the receiver's type does not have).
     #[implements("FR-940-AC-85")]
     pub fn judge_application(
         &self,
         request: &AbstractApplication<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<Judged>, ExpansionStop> {
         let state = ModelSimState::anchored(request.pre.clone(), mapped_anchor());
-        let walk = walk_of(self, &state, None)?;
+        let walk = walk_of(self, &state, None, ctx)?;
         let row = walk
             .rows
             .iter()
@@ -330,42 +352,53 @@ impl ModelSystem<'_> {
             return Err(stop(BROKEN));
         }
         let references = walk.references();
-        let domains = parameters
-            .iter()
-            .zip(request.arguments)
-            .map(|((_, value_type), supplied)| match supplied {
-                Some(_) => Ok(None),
-                None => self
-                    .value_domain(value_type, &references)?
-                    .map(Some)
-                    .ok_or_else(|| stop(BROKEN)),
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let mut arguments = Odometer::new(
-            domains
-                .iter()
-                .map(|domain| domain.as_ref().map_or(1, Domain::len))
-                .collect(),
-        );
-        let selected = walk.model_selected(row, application, |_| true);
+        let mut domains = Vec::new();
+        let mut radices = Vec::new();
+        domains
+            .try_reserve_exact(parameters.len())
+            .map_err(|_| room_stop::<Option<Domain>>(parameters.len()))?;
+        radices
+            .try_reserve_exact(parameters.len())
+            .map_err(|_| room_stop::<u128>(parameters.len()))?;
+        for ((_, value_type), supplied) in parameters.iter().zip(request.arguments) {
+            let domain = match supplied {
+                Some(_) => None,
+                None => Some(
+                    self.value_domain(value_type, &references, &walk.ctx())?
+                        .ok_or_else(|| stop(BROKEN))?,
+                ),
+            };
+            let radix = match &domain {
+                Some(domain) => domain.len(&walk.ctx()).map_err(construction_stop)?,
+                None => 1,
+            };
+            domains.push(domain);
+            radices.push(radix);
+        }
+        let mut arguments = Odometer::new(radices);
+        let selected = walk.model_selected(row, application, |_| true)?;
         let mut judged = Vec::new();
         let frames = super::ArgumentFrames::default();
         while let Some(digits) = arguments.next_digits() {
-            let args = parameters
+            let mut args = Vec::new();
+            args.try_reserve_exact(parameters.len())
+                .map_err(|_| room_stop::<(String, Value)>(parameters.len()))?;
+            for ((((name, _), supplied), domain), index) in parameters
                 .iter()
                 .zip(request.arguments)
                 .zip(&domains)
                 .zip(&digits)
-                .map(|((((name, _), supplied), domain), index)| {
-                    match (supplied, domain) {
-                        (Some(value), _) => Some(value.clone()),
-                        (None, Some(domain)) => domain.nth(*index),
-                        (None, None) => None,
-                    }
-                    .map(|value| (name.clone(), value))
-                })
-                .collect::<Option<Vec<_>>>()
-                .ok_or_else(|| stop(BROKEN))?;
+            {
+                let value = match (supplied, domain) {
+                    (Some(value), _) => copied(&walk, value)?,
+                    (None, Some(domain)) => domain
+                        .nth(*index, &walk.ctx())
+                        .map_err(construction_stop)?
+                        .ok_or_else(|| stop(BROKEN))?,
+                    (None, None) => return Err(stop(BROKEN)),
+                };
+                args.push((name.clone(), value));
+            }
             let transition = transition_of(row, application, &args, self.typing())?;
             let transition_bytes =
                 filament_canonical::to_vec(&transition, text_limits()).map_err(|_| stop(BROKEN))?;
@@ -395,7 +428,7 @@ impl ModelSystem<'_> {
     }
 }
 
-impl Run<'_, '_, '_> {
+impl Run<'_, '_, '_, '_> {
     /// This application's three checks over `request.post`, in the order
     /// expansion makes them (FR-120 "Post-states").
     #[implements("FR-940-AC-85")]
@@ -405,7 +438,7 @@ impl Run<'_, '_, '_> {
         request: &AbstractApplication<'_>,
     ) -> Result<Judgement, ExpansionStop> {
         let ordinary = conjunction(self.walk, &selected.preconditions, |info| {
-            Ok(pre_observations(self.walk, info, self.row, self.args))
+            pre_observations(self.walk, info, self.row, self.args)
         })?;
         match requires(
             self.walk,
@@ -435,12 +468,11 @@ impl Run<'_, '_, '_> {
             Err(FrameRefused(code)) => return Ok(Judgement::Rejected(Rejection::Frame { code })),
         };
         let effect = self.effect_of(request.post, &delta)?;
-        let post_references: Vec<ObjectReference> = rows_of(self.walk.system, request.post)?
-            .into_iter()
-            .map(|row| row.reference)
-            .collect();
+        let rows = rows_of(self.walk.system, request.post, &self.walk.ctx())?;
+        let post_references: Vec<ObjectReference> =
+            rows.into_iter().map(|row| row.reference).collect();
         let results: Vec<Option<Value>> = match request.result {
-            Some(bound) => vec![Some(bound.clone())],
+            Some(bound) => vec![Some(copied(self.walk, bound)?)],
             None => match self.result_order(&post_references, None)? {
                 None => vec![None],
                 Some(OrderedResults::Ordinary(values)) => values.into_iter().map(Some).collect(),

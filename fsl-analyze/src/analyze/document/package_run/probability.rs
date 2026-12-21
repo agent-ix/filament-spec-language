@@ -2,7 +2,6 @@
 //! Probabilistic satisfaction dispatched over the package's own claim forms.
 
 use filament_checked::model::capability::Capability;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedNodeId;
 use fsl_route::request::ExtentClassification;
@@ -13,7 +12,7 @@ use ix_trace_rs::implements;
 use super::super::{candidate_list, invalid_kind, unknown_option, ItemSelection, ResolvedClaim};
 use super::{ClaimReads, PackageRunError, Resolution};
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     #[implements("FR-940-AC-39", "FR-940-AC-67", "FR-254-AC-16", "FR-254-AC-17")]
     pub(super) fn probability(
         &self,
@@ -26,12 +25,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let fault = || PackageRunError::from(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
         let node = input
-            .prepare_node_key(self.package, declaration)
+            .prepare_node_key(
+                self.package,
+                declaration,
+                self.exec.bounds(),
+                self.exec.builder(),
+            )
             .map_err(super::input_refusal)?;
-        let occurrence = OccurrenceKey::new(
-            node,
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
-        );
+        let occurrence = self.occurrence_key(node, "claim", ordinal)?;
         let kind = match selection.kind.as_deref() {
             Some(label) => match capability_from_wire(label) {
                 Ok(kind) => kind,
@@ -86,13 +87,16 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             fsl_package::ProbabilityReadFailure::Form(
                 fsl_package::BareClauseRefusal::Selection(_),
             ) => fault(),
+            fsl_package::ProbabilityReadFailure::Form(fsl_package::BareClauseRefusal::Stopped(
+                stop,
+            )) => self.stopped(stop),
             fsl_package::ProbabilityReadFailure::Preparation(original) => super::input_refusal(
                 fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(original)),
             ),
         };
         if probability.evidence == EvidenceKind::Statistical {
             input
-                .probability_claim_policy(&occurrence)
+                .probability_claim_policy(&occurrence, self.exec.bounds(), self.exec.builder())
                 .map_err(read_failure)?;
             return Err(PackageRunError::Pending(Box::new(
                 super::PendingPackageFamily {
@@ -104,7 +108,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             )));
         }
         let prepared = input
-            .prepared_probability_claim(&occurrence)
+            .prepared_probability_claim(&occurrence, self.exec.bounds(), self.exec.builder())
             .map_err(|original| {
                 super::input_refusal(
                     fsl_eval::simulation::model::PendingPackageForm::Preparation(Box::new(
@@ -114,7 +118,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             })?;
         if prepared.is_none() {
             input
-                .probability_claim_form(&occurrence)
+                .probability_claim_form(&occurrence, self.exec.bounds(), self.exec.builder())
                 .map_err(read_failure)?;
             // A readable form must already have its original prepared pair.
             // Pending forms above keep their existing typed refusal.
@@ -179,13 +183,14 @@ fn package_probabilistic_input<'a>(
 }
 
 #[implements("FR-940-AC-39", "FR-940-AC-67")]
-pub(super) fn item<'a>(
+pub(super) fn item<'a: 'e, 'e>(
     input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
     binding: &super::SubjectBinding<'a>,
     limits: &super::AnalyzeLimits,
     item: &super::ClaimItem,
     form: &super::super::super::ProbabilisticItem,
-) -> super::AnalyzeItem<'a> {
+    exec: &'e fsl_eval::context::EvalContext<'e>,
+) -> super::AnalyzeItem<'e> {
     let (EvidenceKind::Exact, super::super::super::ProbabilisticLimits::Exact(exact)) =
         (form.evidence, form.limits.under(&limits.engines))
     else {
@@ -199,6 +204,8 @@ pub(super) fn item<'a>(
     let limits = *limits;
     let occurrence = item.claim.clone();
     let index = item.request_index;
+    let bounds = exec.bounds();
+    let storage = exec.builder();
     super::AnalyzeItem::new(
         item.request_index,
         Capability::ProbabilisticSatisfaction,
@@ -209,7 +216,7 @@ pub(super) fn item<'a>(
             let model = input.input();
             // Borrow the original claim and the checker facts prepared beside
             // it, without repeating the admitted-form projection.
-            let claim = match input.prepared_probability_claim(&occurrence) {
+            let claim = match input.prepared_probability_claim(&occurrence, bounds, storage) {
                 Ok(claim) => claim,
                 Err(original) => {
                     return super::super::super::EngineReport::Refused(
@@ -235,6 +242,7 @@ pub(super) fn item<'a>(
                     limits: exact,
                 },
                 cancel,
+                limits.value,
             )
         },
     )
@@ -254,42 +262,56 @@ mod tests {
     #[test]
     fn package_probability_route_settles_raw_only_input_as_invalid() {
         let checked = crate::analyze::document::probabilistic_input_tests::checked_package();
-        let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("empty model package input");
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let packages = fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let emission = fsl_package::emit(
             &checked,
             &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
         )
-        .expect("the checked fixture emits");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let read_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
         let admitted =
             fsl_package::admit_checked_package(emission.package().bytes(), &packages, read_limits)
-                .expect("the emitted fixture admits");
-        let mut budget = read_limits.native_join_limits().budget();
-        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
-            .expect("identity rows join");
-        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
-            .expect("equality rows join");
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        let identities =
+            fsl_package::identity_rows(&emission, &admitted, exec.bounds(), exec.builder())
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        let equality =
+            fsl_package::equality_witness(&emission, &admitted, exec.bounds(), exec.builder())
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let bare = fsl_package::BarePackage::new(&admitted)
             .with_supply(
                 fsl_package::BareSupply {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                exec.bounds(),
+                exec.builder(),
             )
-            .expect("the package supply joins");
-        let input = fsl_eval::simulation::model::PackageModelInput::of(
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+        let input = fsl_eval::simulation::model::PackageModelInput::of_bounded(
             &bare,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            exec.bounds(),
+            exec.builder(),
         )
-        .expect("the package model input admits");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let declaration = admitted
             .structural_key_at(0)
             .expect("the fixture has a checked node")
             .clone();
-        assert!(bare.node_key(&declaration).is_some());
+        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+        assert!(bare
+            .node_key(&declaration, exec.bounds(), exec.builder())
+            .unwrap_or_else(|error| std::panic::panic_any(error))
+            .is_some());
         let snapshots = DocumentProvision::new();
         let binding = SubjectBinding {
             universe_selectors: Vec::new(),
@@ -298,7 +320,6 @@ mod tests {
             initial: Vec::new(),
             universes: Vec::new(),
         };
-        let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let subject = SubjectSelection::default();
         let registry = fsl_route::Registry::new();
         let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
@@ -309,6 +330,7 @@ mod tests {
             definition_catalog: &catalog,
         };
         let reads = ClaimReads {
+            exec: &exec,
             package: &bare,
             input: Some(&input),
             package_bytes: emission.package().bytes(),

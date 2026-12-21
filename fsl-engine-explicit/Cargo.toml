@@ -12,6 +12,7 @@ description = "ADR-040 layer A2: explicit-state model checking."
 filament-canonical = { workspace = true }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }
+filament-eval = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
 filament-walk = { workspace = true }
@@ -36,16 +37,18 @@ thiserror = "2.0.20"
 [features]
 default = []
 engine-probe = ["fsl-eval/engine-probe"]
-test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay-base/test-support"]
+test-support = ["fsl-engine-kernel/test-support", "fsl-eval/test-support", "fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 
 [dev-dependencies]
 filament-canonical = { workspace = true }
 filament-specification = { workspace = true }
 fsl-engine-kernel = { path = "../fsl-engine-kernel", features = ["test-support"] }
+fsl-eval = { path = "../fsl-eval", features = ["test-support"] }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 
 [lints.rust]

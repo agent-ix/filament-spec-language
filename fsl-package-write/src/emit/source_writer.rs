@@ -2,6 +2,7 @@
 //! The package writer's binding of the compiler's source operations.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use filament_exact::Cancel;
 use fsl_package_base::internal::source::ProtocolProvision;
@@ -63,7 +64,7 @@ impl UseEmissionBudget {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal> {
+    ) -> Result<Arc<Emission>, EmitRefusal> {
         original_source_operation(package)?.emit(
             &EmitRequest::new(limits)
                 .selections(selections)
@@ -108,7 +109,7 @@ impl UseEmissionBudget {
         package: &CheckedPackage,
         limits: EmitLimits,
         admitted: Option<&AdmittedPackages>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, ImportViewRefusal> {
+    ) -> Result<BTreeMap<LibraryName, Arc<Emission>>, ImportViewRefusal> {
         provide_closure_emissions(package, limits, admitted)
     }
 }

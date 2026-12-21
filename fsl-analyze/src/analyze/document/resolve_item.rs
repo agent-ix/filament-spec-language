@@ -48,6 +48,7 @@ pub(super) fn resolve_one_at_occurrence(
     registry: &Registry,
     binding: &SubjectBinding<'_>,
     occurrence: Option<OccurrenceKey>,
+    exec: &EvalContext<'_>,
 ) -> ResolvedItem {
     resolve_one_at_occurrence_with_protocol_ordinals(
         ItemResolutionSubject { package, subject },
@@ -57,6 +58,7 @@ pub(super) fn resolve_one_at_occurrence(
         binding,
         occurrence,
         &BTreeMap::new(),
+        exec,
     )
 }
 
@@ -70,6 +72,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     resolution: ItemResolutionSubject<'_, '_>,
     index: RequestIndex,
@@ -78,6 +81,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     binding: &SubjectBinding<'_>,
     occurrence: Option<OccurrenceKey>,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    exec: &EvalContext<'_>,
 ) -> ResolvedItem {
     let ItemResolutionSubject { package, subject } = resolution;
     let (name, node) = match resolve_named_claim_request(
@@ -88,6 +92,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         registry,
         binding,
         protocol_ordinals,
+        exec,
     ) {
         Ok(resolved) => resolved,
         Err(settled) => return settled,
@@ -98,15 +103,25 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     // FR-940 "Claim occurrence ordinals": an authored temporal clause is its
     // own `claim` occurrence of a node structurally equal clauses share, so
     // the name keys the whole occurrence, never the node's first.
-    let Some(claim) = occurrence.or_else(|| {
-        package
+    let claim = match occurrence {
+        Some(occurrence) => Some(occurrence),
+        None => match package
             .checked()
             .temporal_clauses()
             .iter()
             .find(|clause| clause.clause().name() == name)
-            .map(|clause| OccurrenceKey::new(clause.identity().clone(), clause.claim().clone()))
-            .or_else(|| claim_occurrence(package, &records, &node, Some(name)))
-    }) else {
+        {
+            Some(clause) => Some(OccurrenceKey::new(
+                clause.identity().clone(),
+                clause.claim().clone(),
+            )),
+            None => match claim_occurrence(package, &records, &node, Some(name), exec) {
+                Ok(occurrence) => occurrence,
+                Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+            },
+        },
+    };
+    let Some(claim) = claim else {
         return selection.early_settlement(unknown_claim(index, name));
     };
     // A record keys the declaration, or the value clause a `Boolean`
@@ -205,7 +220,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         Capability::LocalProjection | Capability::Realizability
     );
     let protocol_global_kind = kind == Capability::GlobalConformance;
-    let assessed_root_draft = match recording_assessed_root(index, name, selection, kind) {
+    let assessed_root_draft = match recording_assessed_root(index, name, selection, kind, exec) {
         Ok(root) => root,
         Err(refused) => return refused.with_settlement_kind(kind),
     };
@@ -276,6 +291,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         protocol_analysis_kind,
         probabilistic: probabilistic.as_ref(),
         backend_options: &backend_options,
+        exec,
     };
     let (extent, candidates) = match route.select() {
         Ok(result) => result,
@@ -301,6 +317,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
         probabilistic,
         backend_options,
         projection_role,
+        exec,
     }
     .finish(extent, candidates);
     induction::source(package, registry, resolved).with_settlement_kind(kind)
@@ -315,6 +332,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
 #[implements("FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FR-896-AC-12", "FSpec-FR-331-AC-52", "FSpec-FR-331-AC-53")]
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
+#[allow(clippy::too_many_arguments)]
 fn resolve_named_claim_request<'selection, 'binding>(
     package: &CheckedPackage,
     subject: &SubjectSelection,
@@ -323,6 +341,7 @@ fn resolve_named_claim_request<'selection, 'binding>(
     registry: &Registry,
     binding: &SubjectBinding<'binding>,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
+    exec: &EvalContext<'_>,
 ) -> Result<(&'selection str, filament_exact::NodeKey), ResolvedItem> {
     let Some(name) = selection.claim.as_deref() else {
         // FR-634: a claimless `simulation` item runs on the in-process
@@ -359,11 +378,12 @@ fn resolve_named_claim_request<'selection, 'binding>(
         registry,
         name,
         protocol_ordinals,
+        exec,
     ) {
         return Err(selection.settlement(resolved, Some(Capability::TemporalSatisfaction)));
     }
     if let Some(resolved) =
-        resolve_schedule_claim(package, subject, index, selection, registry, name)
+        resolve_schedule_claim(package, subject, index, selection, registry, name, exec)
     {
         return Err(selection.settlement(resolved, Some(Capability::Schedulability)));
     }
@@ -383,14 +403,18 @@ fn resolve_named_claim_request<'selection, 'binding>(
         && package.checked().protocol(name).is_none()
     {
         return Err(selection.early_settlement(
-            resolve_derived(package, subject, index, selection, registry, binding, name)
-                .unwrap_or_else(|| unknown_claim(index, name)),
+            resolve_derived(
+                package, subject, index, selection, registry, binding, name, exec,
+            )
+            .unwrap_or_else(|| unknown_claim(index, name)),
         ));
     }
     let Some(node) = declarations(package).get(name).cloned() else {
         return Err(selection.early_settlement(
-            resolve_derived(package, subject, index, selection, registry, binding, name)
-                .unwrap_or_else(|| unknown_claim(index, name)),
+            resolve_derived(
+                package, subject, index, selection, registry, binding, name, exec,
+            )
+            .unwrap_or_else(|| unknown_claim(index, name)),
         ));
     };
     Ok((name, node))
@@ -413,6 +437,7 @@ struct RouteState<'a, 'b> {
     protocol_analysis_kind: bool,
     probabilistic: Option<&'a super::super::ProbabilisticItem>,
     backend_options: &'a std::collections::BTreeMap<String, String>,
+    exec: &'a EvalContext<'a>,
 }
 
 impl RouteState<'_, '_> {
@@ -442,6 +467,7 @@ impl RouteState<'_, '_> {
             protocol_analysis_kind,
             probabilistic,
             backend_options,
+            exec,
         } = self;
         let extent = match record {
             Some(record) => record.extent(),
@@ -462,7 +488,8 @@ impl RouteState<'_, '_> {
                 })
                 .unwrap_or(ExtentClassification::Bounded),
             None if kind == Capability::ValueValidity => {
-                value_clause_extent(package, name, &node, &claim)
+                value_clause_extent(package, name, &node, &claim, exec)
+                    .map_err(|stop| ResolvedItem::SelectionStopped(stop.into(), None))?
             }
             None => match hyper_clause_extent(package, &claim) {
                 Ok(extent) => extent.unwrap_or(ExtentClassification::Bounded),
@@ -530,7 +557,9 @@ impl RouteState<'_, '_> {
             named.as_ref(),
             model_subject,
             candidates,
-        );
+            exec.route(),
+        )
+        .map_err(|stop| ResolvedItem::SelectionStopped(stop.into(), None))?;
         // FR-173: no provider advertises an HP-4 form, so its item reaches the
         // negotiator with no candidate.
         let candidates = match package
@@ -590,6 +619,7 @@ struct FinishState<'a, 'b> {
     probabilistic: Option<super::super::ProbabilisticItem>,
     backend_options: std::collections::BTreeMap<String, String>,
     projection_role: Option<String>,
+    exec: &'a EvalContext<'a>,
 }
 
 impl FinishState<'_, '_> {
@@ -623,11 +653,18 @@ impl FinishState<'_, '_> {
             probabilistic,
             backend_options,
             projection_role,
+            exec,
         } = self;
         let temporal = selection.temporal.clone().unwrap_or_default();
         let protocol_analysis = if protocol_analysis_kind {
-            match protocol_analysis_selection(index, name, selection, kind, projection_role.clone())
-            {
+            match protocol_analysis_selection(
+                index,
+                name,
+                selection,
+                kind,
+                projection_role.clone(),
+                exec,
+            ) {
                 Ok(selection) => Some(selection),
                 Err(refused) => return refused,
             }
@@ -704,6 +741,22 @@ impl FinishState<'_, '_> {
             },
             None => fsl_replay::SolverBudget::default(),
         };
+        let finite_hyper = if kind == Capability::TemporalSatisfaction {
+            match package
+                .checker_record()
+                .finite_hyper_clauses()
+                .iter()
+                .find(|clause| clause.identity() == Some(claim.node()))
+            {
+                Some(clause) => match clause.checked_copy(exec.bounds(), exec.builder()) {
+                    Ok(clause) => Some(clause),
+                    Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+                },
+                None => None,
+            }
+        } else {
+            None
+        };
         let form = if hybrid_claim {
             Some(ItemForm::Hybrid(super::super::HybridItem {
                 proof_bounds: Vec::new(),
@@ -712,17 +765,7 @@ impl FinishState<'_, '_> {
             }))
         } else if let Some(probabilistic) = probabilistic {
             Some(ItemForm::Probabilistic(probabilistic))
-        } else if let Some(clause) = (kind == Capability::TemporalSatisfaction)
-            .then(|| {
-                package
-                    .checker_record()
-                    .finite_hyper_clauses()
-                    .iter()
-                    .find(|clause| clause.identity() == Some(claim.node()))
-                    .cloned()
-            })
-            .flatten()
-        {
+        } else if let Some(clause) = finite_hyper {
             Some(ItemForm::FiniteHyper(clause.into()))
         } else if kind == Capability::TemporalSatisfaction
             || kind == Capability::GlobalConformance

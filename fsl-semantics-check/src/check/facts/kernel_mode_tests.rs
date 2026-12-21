@@ -17,7 +17,8 @@ use ix_trace_rs::trace;
 
 use super::super::source_facts::{BodyBuilder, NodeDraft, SourceFactsCell};
 use super::super::{CheckCause, Obligation};
-use super::Definedness;
+use super::{Definedness, Exact};
+use crate::check::stage_exec::StageExec;
 use filament_checked::node::NodeId;
 use filament_checked::CheckedBody;
 
@@ -35,10 +36,23 @@ fn node(kind: NodeKind<NodeId>, value_type: ValueType) -> NodeDraft {
 }
 
 fn domain() -> RationalDomain {
+    let exec = StageExec::roomy();
     let interval = |low: i64, high: i64| {
-        IntegerInterval::new(Integer::from(low), Integer::from(high)).expect("a non-empty interval")
+        IntegerInterval::construct(
+            Integer::from(low),
+            Integer::from(high),
+            exec.bounds(),
+            exec.storage(),
+        )
+        .expect("a non-empty interval")
     };
-    RationalDomain::new(interval(0, 1), interval(1, 2)).expect("the denominators are positive")
+    RationalDomain::construct(
+        interval(0, 1),
+        interval(1, 2),
+        exec.bounds(),
+        exec.storage(),
+    )
+    .expect("the denominators are positive")
 }
 
 /// `1 + 1` and `-1` over `Integer` operands, each typed as a Rational.
@@ -62,7 +76,7 @@ fn malformed_bodies() -> [CheckedBody; 2] {
                 right,
                 domain: domain(),
             },
-            rational.clone(),
+            ValueType::Rational(domain()),
         ),
         &facts,
     );
@@ -78,9 +92,10 @@ fn malformed_bodies() -> [CheckedBody; 2] {
 #[trace("FR-495-AC-13", "TC-1420")]
 #[test]
 fn a_rational_operation_over_an_integer_operand_is_refused_under_both_check_modes() {
+    let exec = StageExec::roomy();
     for body in malformed_bodies() {
         for mode in [CheckMode::Linked, CheckMode::Kernel] {
-            let refusal = Definedness::new(0, &[], &[])
+            let refusal = Definedness::new(0, &[], &[], Exact::new(exec.bounds(), exec.storage()))
                 .with_check_mode(mode)
                 .check(body.root())
                 .expect_err("the malformed operation is refused");

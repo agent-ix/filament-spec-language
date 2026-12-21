@@ -127,7 +127,11 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .model_object_fields(field_declaration)
                     .is_ok() =>
             {
-                Some(print_effective_id(&self.index.key(field_declaration)?))
+                Some(print_effective_id(
+                    &self.index.key(field_declaration)?,
+                    self.index.bounds,
+                    self.index.storage,
+                )?)
             }
             _ => None,
         };
@@ -176,7 +180,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             return Err(fault("reader-record-projection-operand-has-composite-type").into());
         };
         let record_key = match self.map_funding() {
-            Some(caller) => caller.copy_key(record_key).map_err(BuildError::from)?,
+            Some(caller) => caller.copy_key(record_key)?,
             None => record_key.clone(),
         };
         let selected_record = match selected {
@@ -223,9 +227,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     .ok_or_else(|| fault("reader-selected-record-has-admitted-node"))?;
                 let optional = match self.map_funding() {
                     Some(caller) => {
-                        let fields = caller
-                            .record_fields(self.admitted(), record_id)
-                            .map_err(BuildError::from)?;
+                        let fields = caller.record_fields(self.admitted(), record_id)?;
                         let mut optional = None;
                         for field in fields.fields() {
                             if self.same_text(field.name(), field_name)? {

@@ -353,12 +353,14 @@ fn text_of(path: &std::path::Path, overrides: &RequestOverrides<'_>) -> String {
     })
     .expect("the compile succeeds");
     let sources = crate::render_sources(outcome.sources());
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     fsl_inspect::render_outcome(
         outcome.document(),
         fsl_inspect::RenderForm::Text,
         &sources,
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()
@@ -414,7 +416,7 @@ fn compile_document_names_the_package_and_where_it_was_written() {
 
     let mut with_handoff = request("parcel.fsl");
     with_handoff["request"]["handoff"] = json!({"directory": "handoff", "package_name": "parcel",
-        "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}});
+        "native_join": {"storage": 1_u64 << 24}});
     let handed = plain(&case.json("reqs/handoff.json", &with_handoff));
     let handoff = case.path("reqs/handoff");
     assert_eq!(
@@ -487,7 +489,7 @@ fn compile_text_says_what_was_produced_and_where() {
     );
     let mut with_handoff = request("parcel.fsl");
     with_handoff["request"]["handoff"] = json!({"directory": "handoff", "package_name": "parcel",
-        "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}});
+        "native_join": {"storage": 1_u64 << 24}});
     let handoff = case.path("reqs/handoff");
     assert_eq!(
         text_of(
@@ -525,12 +527,14 @@ fn compile_without_the_selected_model_carries_the_model_selection() {
         panic!("the compile is refused");
     };
     let document = error.outcome_document();
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let text = fsl_inspect::render_outcome(
         &document,
         fsl_inspect::RenderForm::Text,
         &crate::render_sources(&error.sources),
         fsl_replay::RenderLimits::default(),
-        &filament_exact::Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders")
     .value()
@@ -601,7 +605,7 @@ pub(crate) fn imported(library: &str, function: &str) -> Value {
 pub(crate) fn writes_both() -> Value {
     json!({"output": {"package": "out.json"},
         "handoff": {"directory": "handoff", "package_name": "parcel",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}})
+            "native_join": {"storage": 1_u64 << 24}}})
 }
 
 pub(crate) fn libraries_of_ac_15() -> [(&'static str, String); 2] {

@@ -6,11 +6,24 @@
 //! `ClaimBinding`, `StateContext`).
 
 use filament_exact::ObjectReference;
+use fsl_engine_probabilistic::exact_probabilistic::{Fail, ItemExec};
 use fsl_eval::automaton::{ContextActivation, ContextBinding, ContextRoot, StateContext};
 use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
 use fsl_eval::simulation::NotSimulated;
 use fsl_replay::{ClaimBinding, ExactProbabilityGraphError};
 use ix_trace_rs::implements;
+
+pub(super) enum ClaimSubjectError {
+    Graph(ExactProbabilityGraphError),
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    Kernel(Box<filament_exact::Stop>),
+}
+
+impl From<ExactProbabilityGraphError> for ClaimSubjectError {
+    fn from(error: ExactProbabilityGraphError) -> Self {
+        Self::Graph(error)
+    }
+}
 
 #[cfg(test)]
 use crate::engine_kernel::claim_identity::claim_identity;
@@ -42,12 +55,13 @@ test_support_public!(pub(crate),
 fn claim_binding(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-) -> Result<Option<ClaimBinding>, ExactProbabilityGraphError> {
-    let mut bindings = claim_bindings(system, claim)?;
+    exec: &ItemExec<'_>,
+) -> Result<Option<ClaimBinding>, ClaimSubjectError> {
+    let mut bindings = claim_bindings(system, claim, exec)?;
     match bindings.len() {
         0 => Ok(None),
         1 => Ok(bindings.pop()),
-        _ => Err(ExactProbabilityGraphError::UnsupportedBinding),
+        _ => Err(ExactProbabilityGraphError::UnsupportedBinding.into()),
     }
 }
 );
@@ -59,15 +73,16 @@ fn claim_binding(
 pub(super) fn claim_bindings(
     system: &ModelSystem<'_>,
     claim: fsl_replay::ClaimRef<'_>,
-) -> Result<Vec<ClaimBinding>, ExactProbabilityGraphError> {
+    exec: &ItemExec<'_>,
+) -> Result<Vec<ClaimBinding>, ClaimSubjectError> {
     let Some(over) = &claim.over() else {
         return Ok(Vec::new());
     };
     let filament_exact::ValueType::Reference(object) = over.1 else {
-        return Err(ExactProbabilityGraphError::UnsupportedBinding);
+        return Err(ExactProbabilityGraphError::UnsupportedBinding.into());
     };
     let listed = system
-        .claim_instances(over.1)
+        .claim_instances(over.1, exec.bounds(), exec.storage())
         .map_err(|refusal| match refusal {
             NoClaimInstances::NotSimulated(NotSimulated::RequiresBound(_)) => {
                 ExactProbabilityGraphError::RequiresBound
@@ -87,7 +102,11 @@ pub(super) fn claim_bindings(
         .iter()
         .map(|instance| {
             let reference = system
-                .written_reference(object.clone(), instance)
+                .written_reference(object.clone(), instance, exec.bounds(), exec.storage())
+                .map_err(|stop| match exec.fail(stop) {
+                    Fail::Stopped(record) => ClaimSubjectError::Stopped(record),
+                    Fail::Kernel(stop) => ClaimSubjectError::Kernel(stop),
+                })?
                 .map_err(|_| ExactProbabilityGraphError::ExpansionRefused)?;
             Ok(ClaimBinding {
                 instance: instance.clone(),
@@ -181,8 +200,14 @@ mod tests {
         let model = include_bytes!(
             "../../../../tools/fsl-probability-check/tests/fixtures/link.semantic-ir.json"
         );
-        let packages =
-            fsl_model_intake::package_input([model.as_slice()]).expect("the Link model admits");
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = format!(
             "{}\nprobabilistic Likely using ev on M over (m: M::Msg) under Even on origin \
              {{ probability >= 0.9 [ eventually[0,2] holds(m.delivered) ] }}",
@@ -205,11 +230,17 @@ mod tests {
             spine.source,
             &cancel,
         )
-        .expect("the Link claim parses")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
-            .expect("the Link model is selected")
-            .into_value();
+        let models = select(
+            &parsed,
+            &packages,
+            spine.model,
+            context.bounds(),
+            context.builder(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+        .into_value();
         check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -217,19 +248,31 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
-        .expect("the Link claim checks")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value()
     }
 
-    fn reference(key: &str) -> ObjectReference {
-        ObjectReference::new(
+    fn make_reference(key: &str) -> ObjectReference {
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
+        let object = filament_exact::ObjectId::construct(
+            key.to_owned(),
+            context.bounds(),
+            context.builder(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
+        ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new(key).expect("a key"),
+            object,
+            context.bounds(),
+            context.builder(),
         )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     #[test]
@@ -255,7 +298,7 @@ mod tests {
             panic!("one probabilistic claim");
         };
         let claim = *claim;
-        let bound = reference("m1");
+        let bound = make_reference("m1");
         let context = monitor_context(claim, Some(&bound)).expect("a context");
         let parameter = claim
             .over()
@@ -290,6 +333,9 @@ mod tests {
         let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
         let limits = crate::exact_probabilistic::ExactProbLimits::default();
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = ItemExec::new(root.exec(), u64::MAX);
         let errors = [
             (ExactProbabilityGraphError::Cycle, "cycle-product"),
             (
@@ -306,12 +352,12 @@ mod tests {
             ),
         ];
         for (error, form) in errors {
-            let meter = fsl_replay::AccountingLimits::default().0;
             let subject = super::super::SubjectLimits {
                 expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-                meter: &meter,
+                meter: exec.bounds().limits(),
             };
-            let report = super::super::graph_failure_at_claim(error, &limits, subject, Some(claim));
+            let report =
+                super::super::graph_failure_at_claim(error, &limits, subject, Some(claim), &exec);
             let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
                 code,
                 detail,
@@ -337,11 +383,13 @@ mod tests {
         let claim = *claim;
         let occurrence = claim.claim().occurrence().expect("an assembled claim");
         let locus = fsl_replay::claim_locus_wire(occurrence).expect("a wire locus");
-        let meter = fsl_replay::AccountingLimits::default().0;
+        let root = crate::test_context::TestRoot::new();
+        let context = root.exec();
         let subject = super::super::SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 },
-            meter: &meter,
+            meter: context.bounds().limits(),
         };
+        let exec = ItemExec::new(context, u64::MAX);
         let report = super::super::bounded_monitor_failure(
             fsl_eval::automaton::QualifiedBoundedError::Translation(
                 fsl_eval::automaton::TranslationRefusal::NotTranslated(
@@ -350,6 +398,7 @@ mod tests {
             ),
             subject,
             claim,
+            &exec,
         );
         let super::super::EngineReport::Refused(super::super::Refusal::UnsupportedWithDetail(
             code,

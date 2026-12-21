@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact type intervals for Euclidean integer modulus (FR-495).
 
-use filament_exact::{Integer, IntegerInterval, NonZeroInteger, ValueType};
+use crate::check::exact_ops::Exact;
+use filament_exact::{DivisionProfile, Integer, OrderingOperator, Stop, ValueType};
 
 /// An impossible arithmetic or interval invariant failed while deriving a
 /// type. The caller turns this into a located checker fault.
@@ -14,6 +15,7 @@ pub(crate) fn result_type(
     right: &ValueType,
     left_range: Option<&(Integer, Integer)>,
     right_range: Option<&(Integer, Integer)>,
+    ops: Exact<'_>,
     mut charge: impl FnMut() -> Result<(), crate::check::SemanticCheckRefusal>,
 ) -> Result<ValueType, ModuloRangeError> {
     let left_bounds = bounded(left, left_range);
@@ -25,52 +27,44 @@ pub(crate) fn result_type(
             Ok(ValueType::Integer)
         }
         (None, Some((divisor_lower, divisor_upper))) => {
-            let maximum = max_abs(divisor_lower, divisor_upper);
+            let maximum = max_abs(ops, divisor_lower, divisor_upper)?;
             if maximum.is_zero() {
                 charge().map_err(ModuloRangeError::Refused)?;
                 return Ok(ValueType::Integer);
             }
             charge().map_err(ModuloRangeError::Refused)?;
-            interval_type(Integer::zero(), maximum.sub(&Integer::one()))
+            interval_type(ops, Integer::zero(), ops.sub(&maximum, &Integer::one())?)
         }
         (Some((left_lower, left_upper)), Some((right_lower, right_upper))) => {
-            let (minimum, maximum) = nonzero_magnitudes(right_lower, right_upper);
+            let (minimum, maximum) = nonzero_magnitudes(ops, right_lower, right_upper)?;
             if maximum.is_zero() {
                 charge().map_err(ModuloRangeError::Refused)?;
                 return Ok(ValueType::Integer);
             }
             let (lower, upper) =
-                exact_interval(left_lower, left_upper, &minimum, &maximum, &mut charge)?;
-            interval_type(lower, upper)
+                exact_interval(ops, left_lower, left_upper, &minimum, &maximum, &mut charge)?;
+            interval_type(ops, lower, upper)
         }
         (Some((left_lower, left_upper)), None) => {
             if left_lower.is_negative() {
                 charge().map_err(ModuloRangeError::Refused)?;
                 return Ok(ValueType::Integer);
             }
-            let maximum = left_upper.clone();
-            if maximum.is_zero() {
+            if left_upper.is_zero() {
                 charge().map_err(ModuloRangeError::Refused)?;
-                return interval_type(Integer::zero(), Integer::zero());
+                return interval_type(ops, Integer::zero(), Integer::zero());
             }
             let (walk_lower, walk_upper) = exact_interval(
+                ops,
                 left_lower,
                 left_upper,
                 &Integer::one(),
-                &maximum,
+                left_upper,
                 &mut charge,
             )?;
-            let lower = if left_lower < &walk_lower {
-                left_lower.clone()
-            } else {
-                walk_lower
-            };
-            let upper = if left_upper > &walk_upper {
-                left_upper.clone()
-            } else {
-                walk_upper
-            };
-            interval_type(lower, upper)
+            let lower = ops.min_copy(left_lower, &walk_lower)?;
+            let upper = ops.max_copy(left_upper, &walk_upper)?;
+            interval_type(ops, lower, upper)
         }
     }
 }
@@ -79,8 +73,16 @@ pub(crate) fn result_type(
 pub(crate) enum ModuloRangeError {
     /// The checker work ceiling denied a closed form or quotient run.
     Refused(crate::check::SemanticCheckRefusal),
+    /// The kernel stopped an operation on the endpoints.
+    Stopped(Stop),
     /// An impossible arithmetic or interval invariant failed.
     Invariant(ModuloRangeInvariant),
+}
+
+impl From<Stop> for ModuloRangeError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 fn bounded<'a>(
@@ -92,46 +94,43 @@ fn bounded<'a>(
     }
     match value_type {
         ValueType::Int(interval) => Some((interval.lower(), interval.upper())),
-        ValueType::Integer => None,
         _ => None,
     }
 }
 
-fn interval_type(lower: Integer, upper: Integer) -> Result<ValueType, ModuloRangeError> {
-    IntegerInterval::new(lower, upper)
-        .map(ValueType::Int)
-        .map_err(|_| ModuloRangeError::Invariant(ModuloRangeInvariant))
+fn interval_type(
+    ops: Exact<'_>,
+    lower: Integer,
+    upper: Integer,
+) -> Result<ValueType, ModuloRangeError> {
+    if !ops.holds(&lower, OrderingOperator::LessOrEqual, &upper)? {
+        return Err(ModuloRangeError::Invariant(ModuloRangeInvariant));
+    }
+    Ok(ValueType::Int(ops.interval(lower, upper)?))
 }
 
-fn max_abs(left: &Integer, right: &Integer) -> Integer {
-    let left = left.abs();
-    let right = right.abs();
-    if left >= right {
-        left
-    } else {
-        right
-    }
+fn max_abs(ops: Exact<'_>, left: &Integer, right: &Integer) -> Result<Integer, Stop> {
+    ops.max_copy(&ops.abs(left)?, &ops.abs(right)?)
 }
 
 /// Magnitudes of every nonzero member of one integer interval.
-fn nonzero_magnitudes(lower: &Integer, upper: &Integer) -> (Integer, Integer) {
-    let minimum = if lower <= &Integer::zero() && upper >= &Integer::zero() {
+fn nonzero_magnitudes(
+    ops: Exact<'_>,
+    lower: &Integer,
+    upper: &Integer,
+) -> Result<(Integer, Integer), Stop> {
+    let minimum = if (lower.is_negative() || lower.is_zero()) && !upper.is_negative() {
         Integer::one()
     } else {
-        let lower_abs = lower.abs();
-        let upper_abs = upper.abs();
-        if lower_abs <= upper_abs {
-            lower_abs
-        } else {
-            upper_abs
-        }
+        ops.min_copy(&ops.abs(lower)?, &ops.abs(upper)?)?
     };
-    (minimum, max_abs(lower, upper))
+    Ok((minimum, max_abs(ops, lower, upper)?))
 }
 
 /// The exact Euclidean remainder interval for a finite dividend range and a
 /// finite positive divisor-magnitude range.
 pub(super) fn exact_interval<F>(
+    ops: Exact<'_>,
     lower: &Integer,
     upper: &Integer,
     divisor_lower: &Integer,
@@ -141,51 +140,53 @@ pub(super) fn exact_interval<F>(
 where
     F: FnMut() -> Result<(), crate::check::SemanticCheckRefusal> + ?Sized,
 {
-    let width = upper.sub(lower).add(&Integer::one());
-    if &width >= divisor_upper {
+    let one = Integer::one();
+    let width = ops.add(&ops.sub(upper, lower)?, &one)?;
+    if ops.holds(&width, OrderingOperator::GreaterOrEqual, divisor_upper)? {
         charge().map_err(ModuloRangeError::Refused)?;
-        return Ok((Integer::zero(), divisor_upper.sub(&Integer::one())));
+        return Ok((Integer::zero(), ops.sub(divisor_upper, &one)?));
     }
-    if !lower.is_negative() && upper < divisor_lower {
+    if !lower.is_negative() && ops.holds(upper, OrderingOperator::Less, divisor_lower)? {
         charge().map_err(ModuloRangeError::Refused)?;
-        return Ok((lower.clone(), upper.clone()));
+        return Ok((ops.copy(lower)?, ops.copy(upper)?));
     }
 
-    let mut current = divisor_upper.clone();
+    let full_upper = ops.sub(divisor_upper, &one)?;
+    let mut current = ops.copy(divisor_upper)?;
     let mut result_lower: Option<Integer> = None;
     let mut result_upper: Option<Integer> = None;
     loop {
         charge().map_err(ModuloRangeError::Refused)?;
-        let lower_quotient = floor_quotient(lower, &current)?;
-        let upper_quotient = floor_quotient(upper, &current)?;
-        let lower_run = quotient_run_lower(lower, &lower_quotient)?;
-        let upper_run = quotient_run_lower(upper, &upper_quotient)?;
-        let run_lower = max_integer(divisor_lower, &max_integer(&lower_run, &upper_run));
+        let lower_quotient = floor_quotient(ops, lower, &current)?;
+        let upper_quotient = floor_quotient(ops, upper, &current)?;
+        let lower_run = quotient_run_lower(ops, lower, &lower_quotient)?;
+        let upper_run = quotient_run_lower(ops, upper, &upper_quotient)?;
+        let run_lower = ops.max_copy(divisor_lower, &ops.max_copy(&lower_run, &upper_run)?)?;
 
         let (run_result_lower, run_result_upper) = if lower_quotient == upper_quotient {
-            let lower_at_start = lower.sub(&lower_quotient.mul(&run_lower));
-            let lower_at_end = lower.sub(&lower_quotient.mul(&current));
-            let upper_at_start = upper.sub(&upper_quotient.mul(&run_lower));
-            let upper_at_end = upper.sub(&upper_quotient.mul(&current));
+            let lower_at_start = ops.sub(lower, &ops.mul(&lower_quotient, &run_lower)?)?;
+            let lower_at_end = ops.sub(lower, &ops.mul(&lower_quotient, &current)?)?;
+            let upper_at_start = ops.sub(upper, &ops.mul(&upper_quotient, &run_lower)?)?;
+            let upper_at_end = ops.sub(upper, &ops.mul(&upper_quotient, &current)?)?;
             (
-                min_integer(&lower_at_start, &lower_at_end),
-                max_integer(&upper_at_start, &upper_at_end),
+                ops.min_copy(&lower_at_start, &lower_at_end)?,
+                ops.max_copy(&upper_at_start, &upper_at_end)?,
             )
         } else {
-            (Integer::zero(), current.sub(&Integer::one()))
+            (Integer::zero(), ops.sub(&current, &one)?)
         };
-        include_minimum(&mut result_lower, run_result_lower);
-        include_maximum(&mut result_upper, run_result_upper);
+        include(ops, &mut result_lower, run_result_lower, OrderingOperator::Less)?;
+        include(ops, &mut result_upper, run_result_upper, OrderingOperator::Greater)?;
 
-        if result_lower.as_ref() == Some(&Integer::zero())
-            && result_upper.as_ref() == Some(&divisor_upper.sub(&Integer::one()))
+        if result_lower.as_ref().is_some_and(Integer::is_zero)
+            && result_upper.as_ref() == Some(&full_upper)
         {
             break;
         }
         if run_lower == *divisor_lower {
             break;
         }
-        current = run_lower.sub(&Integer::one());
+        current = ops.sub(&run_lower, &one)?;
     }
 
     match (result_lower, result_upper) {
@@ -195,65 +196,52 @@ where
 }
 
 fn floor_quotient(
+    ops: Exact<'_>,
     value: &Integer,
     positive_divisor: &Integer,
 ) -> Result<Integer, ModuloRangeError> {
-    let divisor = NonZeroInteger::try_from(positive_divisor)
-        .map_err(|_| ModuloRangeError::Invariant(ModuloRangeInvariant))?;
-    Ok(value.div_mod_floor(divisor).0)
+    if positive_divisor.is_zero() {
+        return Err(ModuloRangeError::Invariant(ModuloRangeInvariant));
+    }
+    Ok(ops.quotient(DivisionProfile::Floor, value, positive_divisor)?)
 }
 
 /// Smallest positive divisor magnitude for which `floor(value / d)` remains
 /// equal to `quotient` as `d` descends from the current run's upper endpoint.
-fn quotient_run_lower(value: &Integer, quotient: &Integer) -> Result<Integer, ModuloRangeError> {
+fn quotient_run_lower(
+    ops: Exact<'_>,
+    value: &Integer,
+    quotient: &Integer,
+) -> Result<Integer, ModuloRangeError> {
+    let one = Integer::one();
     if quotient.is_zero() {
-        return Ok(value.add(&Integer::one()));
+        return Ok(ops.add(value, &one)?);
     }
     if quotient.is_negative() {
-        let divisor = NonZeroInteger::try_from(quotient)
-            .map_err(|_| ModuloRangeError::Invariant(ModuloRangeInvariant))?;
-        let (quotient, remainder) = value.div_rem_truncating(divisor);
+        let truncated = ops.quotient(DivisionProfile::Truncating, value, quotient)?;
+        let remainder = ops.remainder(DivisionProfile::Truncating, value, quotient)?;
         return Ok(if remainder.is_zero() {
-            quotient
+            truncated
         } else {
-            quotient.add(&Integer::one())
+            ops.add(&truncated, &one)?
         });
     }
-    let next_quotient = quotient.add(&Integer::one());
-    let divisor = NonZeroInteger::try_from(&next_quotient)
-        .map_err(|_| ModuloRangeError::Invariant(ModuloRangeInvariant))?;
-    let quotient_at_boundary = value.div_mod_floor(divisor).0;
-    Ok(quotient_at_boundary.add(&Integer::one()))
+    let next_quotient = ops.add(quotient, &one)?;
+    let quotient_at_boundary = ops.quotient(DivisionProfile::Floor, value, &next_quotient)?;
+    Ok(ops.add(&quotient_at_boundary, &one)?)
 }
 
-fn max_integer(left: &Integer, right: &Integer) -> Integer {
-    if left >= right {
-        left.clone()
-    } else {
-        right.clone()
-    }
-}
-
-fn min_integer(left: &Integer, right: &Integer) -> Integer {
-    if left <= right {
-        left.clone()
-    } else {
-        right.clone()
-    }
-}
-
-fn include_minimum(bound: &mut Option<Integer>, value: Integer) {
+/// Widen `bound` to `value` when `value` lies past it by `beyond`.
+fn include(
+    ops: Exact<'_>,
+    bound: &mut Option<Integer>,
+    value: Integer,
+    beyond: OrderingOperator,
+) -> Result<(), Stop> {
     match bound {
-        Some(current) if value < *current => *current = value,
+        Some(current) if ops.holds(&value, beyond, current)? => *current = value,
         Some(_) => {}
         None => *bound = Some(value),
     }
-}
-
-fn include_maximum(bound: &mut Option<Integer>, value: Integer) {
-    match bound {
-        Some(current) if value > *current => *current = value,
-        Some(_) => {}
-        None => *bound = Some(value),
-    }
+    Ok(())
 }

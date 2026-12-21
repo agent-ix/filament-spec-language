@@ -7,7 +7,8 @@
 //! The certificates are the engine's own; each tampering edits one part of
 //! a valid certificate.
 
-use filament_exact::{Cancel, Integer};
+use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, TimedRefinementUndecided, TimedSafetyOutcome,
 };
@@ -15,10 +16,12 @@ use fsl_foundation::diagnostic::{Locus, StageFailure};
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_replay::{
     check_free_delay_zone_certificate, check_zone_certificate, CertificateCheckLimits,
-    CertificateLocus, CertificateMember, CertificateRejection, CertificateRule, IncompleteCause,
-    InconclusiveCause, ModelCheckLimit, RefinementFailure, Taken, TerminalValue, ZoneCertificate,
-    ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict,
+    CertificateLocus, CertificateMember, CertificateRejection, CertificateRule, InconclusiveCause,
+    RefinementFailure, Taken, TerminalValue, ZoneCertificate, ZoneCertificateRefusal,
+    ZoneCertificateRequest, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::fixture_integer_value;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
@@ -34,6 +37,10 @@ type Certificate = fsl_replay::StoredZoneCertificate<ItemObligation<serde_json::
 type Checked =
     Result<ZoneCertificateVerdict, ZoneCertificateRefusal<ItemObligation<serde_json::Value>>>;
 
+fn assert_stored_certificate_eq(left: &Certificate, right: &Certificate, message: &str) {
+    assert_eq!(format!("{left:#?}"), format!("{right:#?}"), "{message}");
+}
+
 /// The certificate of `world`'s holding safety half.
 fn certified(world: &Refining) -> Certificate {
     match safety(world) {
@@ -42,27 +49,43 @@ fn certified(world: &Refining) -> Certificate {
     }
 }
 
-/// FR-245's check of `certificate` under `request`, for `world`'s item.
 fn check_with(
     world: &Refining,
     request: ZoneCertificateRequest<'_>,
     certificate: &Certificate,
 ) -> Checked {
+    check_with_cancel(world, request, certificate, &Cancel::new())
+}
+
+/// [`check_with`] under a route observing `cancel`.
+fn check_with_cancel(
+    world: &Refining,
+    request: ZoneCertificateRequest<'_>,
+    certificate: &Certificate,
+    cancel: &Cancel,
+) -> Checked {
+    let root = TestRoot::with_cancel(cancel);
     check_zone_certificate(
         request,
         &obligation(world),
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
 }
 
 fn check(world: &Refining, certificate: &Certificate) -> Checked {
-    check_with(world, certificate_request(world), certificate)
+    let (provision, abstract_package) = refinement_provisions(world);
+    check_with(
+        world,
+        certificate_request(world, &provision, abstract_package),
+        certificate,
+    )
 }
 
 fn verdict(world: &Refining, certificate: &Certificate) -> ZoneCertificateVerdict {
-    check(world, certificate).expect("the check runs")
+    check(world, certificate).unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 fn rejected(rule: CertificateRule, at: CertificateLocus) -> ZoneCertificateVerdict {
@@ -183,11 +206,16 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     // ZoneCertificateWire does not encode the refinement member. Compare
     // the entire stored certificates, including the canonical state keys
     // and each stored matrix, before checking them under the two loci.
-    assert_eq!(certificate, second_run_certificate);
+    assert_stored_certificate_eq(&certificate, &second_run_certificate, "two runs agree");
 
-    let primary = check_with(&world, certificate_request(&world), &certificate)
-        .expect("the primary diagnostic source is admitted");
-    let mut secondary_request = certificate_request(&world);
+    let (source_provision, source_abstract) = refinement_provisions(&world);
+    let primary = check_with(
+        &world,
+        certificate_request(&world, &source_provision, source_abstract.clone()),
+        &certificate,
+    )
+    .expect("the primary diagnostic source is admitted");
+    let mut secondary_request = certificate_request(&world, &source_provision, source_abstract);
     let fsl_replay::CertifiedItem::Refinement {
         abstract_package: Ok(abstract_package),
         ..
@@ -206,14 +234,18 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     // an intentionally wrong expected name, varying only the source.
     let (provision, abstract_package) = refinement_provisions(&world);
     let reader_locus = |artifact_identity: &RawSourceRef| {
+        let limits = world.concrete_request().limits.emit.read_limits();
+        let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
         let result = fsl_package::test_support::read_import_view(
             &abstract_package.package,
             artifact_identity.clone(),
             fsl_semantics::library::LibraryName::new("test/different-package").unwrap(),
             world.concrete_request().packages,
             &mut fsl_package::AdmittedPackages::default(),
-            world.concrete_request().limits.emit.read_limits(),
+            limits,
             &provision.closure,
+            &bounds,
+            &storage,
         );
         let Err(fsl_package::ImportViewRefusal::Read { refusal, .. }) = result else {
             panic!("the package name mismatch is an I2 read refusal");
@@ -238,7 +270,7 @@ fn changing_refinement_diagnostic_source_preserves_verdict_and_stored_certificat
     }
 
     let nonmember = RawSourceRef::new("test", "not-in-package").expect("valid identity");
-    let mut nonmember_request = certificate_request(&world);
+    let mut nonmember_request = certificate_request(&world, &provision, abstract_package);
     let fsl_replay::CertifiedItem::Refinement {
         abstract_package: Ok(abstract_package),
         ..
@@ -271,11 +303,11 @@ fn a_timed_abstract_refinement_returns_a_replayable_certificate() {
         ZoneCertificateVerdict::Accepted
     );
 
-    let mut altered = certificate.clone();
+    let mut altered = crate::timed_zone_checker::copy_certificate(&certificate);
     crate::timed_zone_checker::edit_zone(
         &mut altered.nodes[certificate.initials[0]].zone,
         |zone| {
-            zone.reset(2, &Integer::one())
+            zone.reset(2, &fixture_integer_value(1), &TestRoot::new().exec())
                 .expect("the auxiliary clock is a zone clock");
         },
     );
@@ -292,38 +324,43 @@ fn a_timed_abstract_refinement_returns_a_replayable_certificate() {
 #[test]
 fn a_free_delay_refinement_certificate_has_only_the_abstract_clock() {
     let world = free_delay_world("self.y >= 0 ms");
-    let certificate = match check_free_delay_refinement(safety_request(&world), &Cancel::new())
-        .expect("the free-delay refinement is admitted")
+    let root = TestRoot::new();
+    let certificate = match check_free_delay_refinement(safety_request(&world), &mut root.exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety
     {
         TimedSafetyOutcome::Holds { certificate, .. } => *certificate,
         other => panic!("the guard always holds: {other:?}"),
     };
     assert_eq!(certificate.nodes[0].zone.dim(), 2);
-    let certificate = fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
+    let checked_certificate =
+        fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+    let (provision, abstract_package) = refinement_provisions(&world);
     let checked = check_free_delay_zone_certificate(
-        certificate_request(&world),
+        certificate_request(&world, &provision, abstract_package.clone()),
         &obligation(&world),
-        &certificate,
+        &checked_certificate,
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
-    .expect("FR-245 checks the free-delay certificate");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_zone_verdict!(checked, ZoneCertificateVerdict::Accepted);
 
-    let mut altered = certificate.clone();
+    let mut altered = fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     altered.nodes[certificate.initials[0]]
         .zone
-        .reset(1, &Integer::from(-1_i64))
-        .expect("the abstract clock is a zone clock");
+        .reset(1, &fixture_integer_value(-1), &TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let rejected = check_free_delay_zone_certificate(
-        certificate_request(&world),
+        certificate_request(&world, &provision, abstract_package),
         &obligation(&world),
         &altered,
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
-    .expect("the altered certificate is checked");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(matches!(rejected, ZoneCertificateVerdict::Rejected(_)));
 }
 
@@ -413,7 +450,8 @@ fn the_treq_certificate_is_a_refinement_form_the_checker_accepts() {
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
-    assert_eq!(certified(&world), certificate, "two runs agree");
+    let repeated = certified(&world);
+    assert_stored_certificate_eq(&repeated, &certificate, "two runs agree");
 }
 
 /// FR-244-AC-5 and FR-430-AC-8 (TC-699, TC-700): FR-430-AC-6's `Holds`
@@ -466,9 +504,10 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
         &verdict(&world, &certificate),
         &ZoneCertificateVerdict::Accepted,
     );
-    assert_eq!(certified(&world), certificate, "two runs agree");
+    let repeated = certified(&world);
+    assert_stored_certificate_eq(&repeated, &certificate, "two runs agree");
 
-    let mut unmarked = certificate.clone();
+    let mut unmarked = crate::timed_zone_checker::copy_certificate(&certificate);
     unmarked.nodes[*entry].locked = false;
     let ZoneCertificateVerdict::Rejected(rejection) = verdict(&world, &unmarked) else {
         panic!("the unmarked entry rejects");
@@ -487,7 +526,11 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     let cause = written_cause(
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: rejection.rule,
-            at: fsl_replay::SharedCertificateLocus::try_new(rejection.at, &mut output_admission)
+            at: fsl_replay::SharedCertificateLocus::try_new(
+                rejection.at,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
                 .expect("the actual fixture request admits the original step locus"),
         }),
         &mut output_admission,
@@ -510,7 +553,7 @@ fn the_locked_undo_post_state_is_a_locked_entry_node() {
     // region and on a passing edge are each `Rejected` `PostDiffers` at that
     // edge.
     let tamper = |at: usize, taken: Option<Taken>| {
-        let mut forged = certificate.clone();
+        let mut forged = crate::timed_zone_checker::copy_certificate(&certificate);
         forged.refinement.as_mut().expect("the part").taken[at] = taken;
         verdict(&world, &forged)
     };
@@ -563,7 +606,7 @@ fn a_step_inside_the_locked_region_lists_no_taken() {
         ZoneCertificateVerdict::Accepted
     );
     for at in inside {
-        let mut forged = certificate.clone();
+        let mut forged = crate::timed_zone_checker::copy_certificate(&certificate);
         forged.refinement.as_mut().expect("the part").taken[at] = Some(Taken::Failing);
         assert_zone_verdict!(
             verdict(&world, &forged),
@@ -586,7 +629,7 @@ fn a_tampered_treq_certificate_is_rejected() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
 
-    let mut no_positions = certificate.clone();
+    let mut no_positions = crate::timed_zone_checker::copy_certificate(&certificate);
     no_positions
         .refinement
         .as_mut()
@@ -600,7 +643,7 @@ fn a_tampered_treq_certificate_is_rejected() {
             CertificateLocus::CertificateMember(CertificateMember::Positions)
         )
     );
-    let mut no_part = certificate.clone();
+    let mut no_part = crate::timed_zone_checker::copy_certificate(&certificate);
     no_part.refinement = None;
     assert_zone_verdict!(
         verdict(&world, &no_part),
@@ -619,13 +662,13 @@ fn a_tampered_treq_certificate_is_rejected() {
         certificate.nodes[target].automaton_state,
         certificate.nodes[initial].automaton_state
     );
-    let mut moved = certificate.clone();
+    let mut moved = crate::timed_zone_checker::copy_certificate(&certificate);
     moved.nodes[target].automaton_state = certificate.nodes[initial].automaton_state;
     assert_zone_verdict!(
         verdict(&world, &moved),
         rejected(CertificateRule::PostDiffers, edge(first))
     );
-    let mut stutter = certificate.clone();
+    let mut stutter = crate::timed_zone_checker::copy_certificate(&certificate);
     stutter.refinement.as_mut().expect("the part").taken[first] = Some(Taken::Stutter);
     assert_zone_verdict!(
         verdict(&world, &stutter),
@@ -633,7 +676,7 @@ fn a_tampered_treq_certificate_is_rejected() {
     );
     // A passing step never enters the locked region: its target marked a
     // `locked` entry node with the reserved index is `PostDiffers`.
-    let mut locked = certificate.clone();
+    let mut locked = crate::timed_zone_checker::copy_certificate(&certificate);
     locked.nodes[target].automaton_state = reserved(&certificate);
     locked.nodes[target].locked = true;
     assert_zone_verdict!(
@@ -678,7 +721,8 @@ fn a_forged_initial_position_is_an_initial_mismatch() {
 fn the_treq_certificate_refuses_foreign_join_evidence() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
-    let mut request = certificate_request(&world);
+    let (provision, abstract_package) = refinement_provisions(&world);
+    let mut request = certificate_request(&world, &provision, abstract_package);
     let fsl_replay::CertifiedItem::Refinement {
         abstract_package: Ok(abstract_package),
         ..
@@ -704,29 +748,28 @@ fn the_treq_certificate_refuses_foreign_join_evidence() {
     ));
 }
 
-/// FR-245-AC-8 (TC-700): the `TReq` certificate checked with an evaluation
-/// meter of no work units stops `LimitReached` naming the evaluation meter
-/// at the first `check_initial` or `check_step`, never `Rejected`; checked
-/// against the refinement over another abstract package it refuses
-/// `stale_dependency`.
+/// FR-245-AC-8 (TC-700): the `TReq` certificate checked on a route whose
+/// cancellation has tripped stops at the first `check_initial` or
+/// `check_step`, never `Rejected`; checked against the refinement over
+/// another abstract package it refuses `stale_dependency`.
 #[trace("TC-1197", "FR-245-AC-7")]
 #[trace("TC-700", "FR-245-AC-8")]
 #[test]
-fn a_meter_stop_is_no_rejection_and_another_package_is_stale() {
+fn a_stop_is_no_rejection_and_another_package_is_stale() {
     let world = holds("self.inflight");
     let certificate = certified(&world);
-    let mut request = certificate_request(&world);
-    request.subject.limits.meter.work_units = 0;
-    match check_with(&world, request, &certificate) {
-        Ok(ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter { .. },
-            ..
-        })) => {}
-        other => panic!("a meter stop: {other:?}"),
+    let (provision, abstract_package) = refinement_provisions(&world);
+    let request = certificate_request(&world, &provision, abstract_package.clone());
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    match check_with_cancel(&world, request, &certificate, fixture.bounds().cancel()) {
+        Ok(ZoneCertificateVerdict::Stopped(_)) => {}
+        other => panic!("a stop: {other:?}"),
     }
 
     let other = dead_undo(true);
-    let mut request = certificate_request(&world);
+    let mut request = certificate_request(&world, &provision, abstract_package);
     let fsl_replay::CertifiedItem::Refinement {
         refinement,
         abstract_initial,
@@ -809,28 +852,29 @@ fn three_initial_states_one_time_locked_are_certified() {
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
-    assert_eq!(certified(&world), certificate, "two runs agree");
+    let repeated = certified(&world);
+    assert_stored_certificate_eq(&repeated, &certificate, "two runs agree");
 
-    let mut unmarked = certificate.clone();
+    let mut unmarked = crate::timed_zone_checker::copy_certificate(&certificate);
     unmarked.nodes[locked].locked = false;
     assert_zone_verdict!(
         verdict(&world, &unmarked),
         rejected(CertificateRule::InitialMismatch, node(locked))
     );
-    let mut marked = certificate.clone();
+    let mut marked = crate::timed_zone_checker::copy_certificate(&certificate);
     marked.nodes[first].locked = true;
     assert_zone_verdict!(
         verdict(&world, &marked),
         rejected(CertificateRule::InitialMismatch, node(first))
     );
     let missing = || CertificateLocus::ModelState(certificate.nodes[last].state_key.clone());
-    let mut replaced = certificate.clone();
+    let mut replaced = crate::timed_zone_checker::copy_certificate(&certificate);
     replaced.initials[2] = first;
     assert_zone_verdict!(
         verdict(&world, &replaced),
         rejected(CertificateRule::InitialMissing, missing())
     );
-    let mut dropped = certificate.clone();
+    let mut dropped = crate::timed_zone_checker::copy_certificate(&certificate);
     dropped.initials.truncate(2);
     assert_zone_verdict!(
         verdict(&world, &dropped),
@@ -856,7 +900,7 @@ fn a_locked_first_initial_state_does_not_decide_admitted() {
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
     );
-    let mut moved = certificate.clone();
+    let mut moved = crate::timed_zone_checker::copy_certificate(&certificate);
     moved.admitted.as_mut().unwrap().start = locked;
     assert_zone_verdict!(
         verdict(&world, &moved),
@@ -887,7 +931,8 @@ fn a_forged_locked_initial_state_that_diverges_is_a_bad_state() {
         panic!("three initial nodes");
     };
     forged.obligation = obligation(&free);
-    forged.nodes[locked].zone = forged.nodes[first].zone.clone();
+    forged.nodes[locked].zone =
+        crate::timed_zone_checker::copy_stored_zone(&forged.nodes[first].zone);
     assert_zone_verdict!(
         verdict(&free, &forged),
         rejected(CertificateRule::BadState, node(locked))
@@ -934,8 +979,10 @@ fn a_forged_step_level_locked_entry_that_diverges_is_a_bad_state() {
         .expect("the locked entry node");
     forged.obligation = obligation(&live);
     let dim = forged.nodes[entry].zone.dim();
+    let route = TestRoot::new();
+    let exec = route.exec();
     crate::timed_zone_checker::edit_zone(&mut forged.nodes[entry].zone, |zone| {
-        *zone = Zone::universe(dim);
+        *zone = Zone::universe(dim, &exec).expect("fixture zone fits");
     });
     assert_zone_verdict!(
         verdict(&live, &forged),
@@ -973,11 +1020,11 @@ fn a_hidden_field_timed_abstract_refinement_returns_a_replayable_certificate() {
         ZoneCertificateVerdict::Accepted
     );
 
-    let mut altered = certificate.clone();
+    let mut altered = crate::timed_zone_checker::copy_certificate(&certificate);
     crate::timed_zone_checker::edit_zone(
         &mut altered.nodes[certificate.initials[0]].zone,
         |zone| {
-            zone.reset(2, &Integer::one())
+            zone.reset(2, &fixture_integer_value(1), &TestRoot::new().exec())
                 .expect("the auxiliary clock is a zone clock");
         },
     );
@@ -1069,11 +1116,11 @@ fn a_certificate_valid_only_at_position_zero_is_rejected() {
     let honest = certified(&world);
     let unreset = certified(&two_positions(false));
     assert_eq!(honest.nodes.len(), unreset.nodes.len());
-    let mut forged = honest.clone();
+    let mut forged = crate::timed_zone_checker::copy_certificate(&honest);
     let mut changed = 0;
     for (node, other) in forged.nodes.iter_mut().zip(&unreset.nodes) {
         if node.zone != other.zone {
-            node.zone = other.zone.clone();
+            node.zone = crate::timed_zone_checker::copy_stored_zone(&other.zone);
             changed += 1;
         }
     }

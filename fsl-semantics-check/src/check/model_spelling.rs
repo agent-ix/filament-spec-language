@@ -27,7 +27,7 @@ use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 
 /// What one package-owned type name `M::T` names.
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Debug, Default, Eq, PartialEq)]
 pub(crate) struct ModelName {
     /// Every type the name binds, in resolution order.
     pub(crate) types: Vec<ValueType>,
@@ -35,6 +35,25 @@ pub(crate) struct ModelName {
     pub(crate) object: Option<EffectiveId>,
     /// The variant type the name declares, by its effective identity.
     pub(crate) variant: Option<EffectiveId>,
+}
+
+impl ModelName {
+    /// This name with every bound type copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            types: self
+                .types
+                .iter()
+                .map(|value_type| value_type.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            object: self.object.clone(),
+            variant: self.variant.clone(),
+        })
+    }
 }
 
 /// One selected package's type names, by member `T` of `M::T`.
@@ -82,7 +101,7 @@ pub(crate) enum Spelled<'a> {
 }
 
 /// One selected package: its selection and its type names.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct Package {
     selection: DomainPackageRef,
     names: PackageNames,
@@ -98,7 +117,7 @@ struct Package {
 }
 
 /// Each selected package's type names and each source unit's model aliases.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub(crate) struct ModelSpellings {
     /// The unit a lookup with no source unit is written in (the single-source
     /// assembly path).
@@ -117,7 +136,55 @@ pub(crate) struct ModelSpellings {
     package_positions: BTreeMap<String, usize>,
 }
 
+impl Package {
+    /// This package with its type names copied under `bounds` and `storage`.
+    fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            selection: self.selection.clone(),
+            names: self
+                .names
+                .iter()
+                .map(|(member, name)| Ok((member.clone(), name.checked_copy(bounds, storage)?)))
+                .collect::<Result<_, filament_exact::Stop>>()?,
+            units: self.units.clone(),
+            aliases: self.aliases.clone(),
+            unbounded_rationals: self.unbounded_rationals.clone(),
+            owners: self.owners.clone(),
+        })
+    }
+}
+
 impl ModelSpellings {
+    /// These spellings with every package's type names copied under `bounds`
+    /// and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            primary: self.primary.clone(),
+            units: self.units.clone(),
+            declaration_order: self.declaration_order.clone(),
+            others: self.others.clone(),
+            model_aliases: self.model_aliases.clone(),
+            packages: self
+                .packages
+                .iter()
+                .map(|package| package.checked_copy(bounds, storage))
+                .collect::<Result<_, _>>()?,
+            package_positions: self.package_positions.clone(),
+        })
+    }
+
     /// No packages yet, with `primary` the unit a lookup with no source unit
     /// is written in.
     pub(crate) fn new(primary: RawSourceRef) -> Self {
@@ -354,13 +421,12 @@ impl ModelSpellings {
         budget: &mut B,
         mut visit: impl FnMut(&'a str, &'a str, super::SourceUseLocus, &mut B) -> Result<(), B::Error>,
     ) -> Result<(), B::Error> {
-        use filament_contract_model::NativeJoinChargeKind::Work;
         use super::SourceUseLocus::ModelAlias;
 
-        budget.charge(Work, 0, ModelAlias(0))?;
+        budget.visit(0, ModelAlias(0))?;
         for (position, alias) in self.declared_aliases(Some(unit)).iter().enumerate() {
             let locus = ModelAlias(position);
-            budget.charge(Work, 1, locus)?;
+            budget.visit(1, locus)?;
             if super::source_model::is_source_alias(alias) {
                 continue;
             }
@@ -521,10 +587,18 @@ impl ModelSpellings {
         &'a self,
         unit: Option<&RawSourceRef>,
         spelling: &'a str,
-    ) -> (&'a str, impl Iterator<Item = (&'a str, Option<&'a EffectiveId>)>) {
-        let alias = spelling.split_once("::").map_or(super::source_model::ALIAS, |(alias, _)| alias);
+    ) -> (
+        &'a str,
+        impl Iterator<Item = (&'a str, Option<&'a EffectiveId>)>,
+    ) {
+        let alias = spelling
+            .split_once("::")
+            .map_or(super::source_model::ALIAS, |(alias, _)| alias);
         let entries = self.package(unit, alias).into_iter().flat_map(|package| {
-            package.names.iter().map(|(name, row)| (name.as_str(), row.object.as_ref()))
+            package
+                .names
+                .iter()
+                .map(|(name, row)| (name.as_str(), row.object.as_ref()))
         });
         (alias, entries)
     }
@@ -677,10 +751,7 @@ mod tests {
     #[test]
     #[trace("FR-363-AC-9")]
     fn a_source_model_object_type_name_keeps_its_single_segment_spelling() {
-        let object = EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("source", "Account"),
-        );
+        let object = crate::check::test_exact::effective_id(None, "source", "Account");
         let mut spellings = ModelSpellings::new(source("a"));
         let package = spellings.add_package(selection("source"));
         spellings.bind_model(
@@ -741,7 +812,10 @@ mod tests {
     fn each_unit_reads_a_spelling_through_its_own_alias() {
         let spellings = spellings();
         let read = |unit: &str, name: &str| match spellings.spelled(Some(&source(unit)), name) {
-            Spelled::Model(found) => found.cloned(),
+            Spelled::Model(found) => found.map(|name| {
+                name.checked_copy(crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                    .expect("within the fixture limits")
+            }),
             Spelled::Other => panic!("{name} is a model spelling"),
         };
         assert_eq!(read("a", "N::T"), Some(scalar(ValueType::String)));

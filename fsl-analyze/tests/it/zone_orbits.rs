@@ -19,6 +19,7 @@ use crate::zone_search::{claim_with, violated, Outcome, INFINITE};
 use filament_exact::Value;
 use fsl_eval::simulation::model::{ClauseOutcome, ModelFinding, ModelSimState};
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
 use std::ops::Deref;
 
 /// How far the fixture goes past the initial state `R`, where only `t3` is
@@ -77,12 +78,16 @@ fn scripted_orbits(
     evaluation: ClauseOutcome,
 ) -> Orbits {
     let world = orbits_world(shape, atom, keys, armed);
-    let transition = {
+    let transition = fsl_eval::simulation::test_route::with_ctx(|ctx| {
         let system = world.system();
-        let initial = system.try_initial().expect("an initial state");
-        let expansion = system.successors(&initial[0]).expect("expands");
+        let initial = system
+            .try_initial(ctx)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        let expansion = system
+            .successors(&initial[0], ctx)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
         expansion.successors[0].0.clone()
-    };
+    });
     let evaluation = std::sync::Arc::new(evaluation);
     let refuses = move |clause: &str| {
         Script::Finding(ModelFinding::ContractUndetermined {
@@ -131,7 +136,7 @@ fn receiver_of_t3(state: &ModelSimState) -> (i64, bool) {
             package: PACKAGE.to_owned(),
             node: ident(&format!("Call/{name}")),
         };
-        object.fields.get(&key).cloned()
+        object.fields.get(&key).map(AsRef::as_ref)
     };
     let Some(Value::Integer(phase)) = field("phase") else {
         panic!("t3.phase is not an integer");
@@ -139,7 +144,10 @@ fn receiver_of_t3(state: &ModelSimState) -> (i64, bool) {
     let Some(Value::Boolean(inflight)) = field("inflight") else {
         panic!("t3.inflight is not a Boolean");
     };
-    (phase.to_string().parse().expect("a small phase"), inflight)
+    (
+        phase.fixture_to_string().parse().expect("a small phase"),
+        *inflight,
+    )
 }
 
 fn orbits_world(shape: Shape, atom: &str, keys: &[&str], armed: &[&str]) -> World {

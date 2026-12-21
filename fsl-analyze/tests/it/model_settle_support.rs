@@ -15,7 +15,7 @@ use std::borrow::Borrow;
 use crate::counter::{
     document, package_with_mode, subject, unit_text, universe, Letters, UNLIMITED,
 };
-use filament_exact::{Cancel, Identifier, NodeKey, Origin, Role};
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
@@ -26,6 +26,10 @@ use fsl_replay::{
     ModelCheckOutcome, ModelTraceReplayResult, ModelTraceSubject, QualifiedName, ReplayLimits,
     ReplayRefusal, ReplayRequestWire, ReplaySource, StateEnvironment, TemporalCounterexample,
     Witness, WitnessEnvelope, WitnessPacket,
+};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_identifier, fixture_key, fixture_origin, fixture_storage,
+    FixtureCheckedCopy,
 };
 
 /// Typed allocator boundary failure, without forcing host OOM or mocking a run.
@@ -44,7 +48,13 @@ pub(crate) fn assert_allocation_outcome(
     requested: usize,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) {
-    let document = fsl_analyze::analyze::analyze_document(records, &[], output_admission).unwrap();
+    let document = fsl_analyze::analyze::analyze_document(
+        records,
+        &[],
+        &crate::route::TestRoot::new().exec(),
+        output_admission,
+    )
+    .unwrap();
     assert_eq!(document.category().exit_code(), 22);
     assert_eq!(
         records[0].diagnostic(),
@@ -94,6 +104,7 @@ pub(crate) fn replay_model_item(
     cancel: &Cancel,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let root = crate::route::TestRoot::with_limits(item.value, cancel);
     item.replay?.model(
         fsl_replay::ModelTraceReplaySelection {
             selected: &item.certificate,
@@ -104,7 +115,7 @@ pub(crate) fn replay_model_item(
         payload,
         item.stutter_closure,
         owner,
-        cancel,
+        &mut root.exec(),
     )
 }
 
@@ -131,14 +142,29 @@ pub(crate) fn handoff_package(
     let bytes = emission.package().bytes().to_vec();
     let admitted = fsl_package::admit_checked_package(&bytes, packages, V2ReadLimits::fixture())
         .expect("the strict reader admits the bytes");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("the identity rows");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("the identity rows");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
         .expect("the equality rows");
     Handoff {
-        identity_bytes: identities.to_bytes(&admitted).expect("identities.json"),
-        equality_bytes: equality.to_bytes(&admitted).expect("equality.json"),
+        identity_bytes: identities
+            .to_bytes(&admitted, witness_bounds, &witness_storage)
+            .expect("identities.json"),
+        equality_bytes: equality
+            .to_bytes(&admitted, witness_bounds, &witness_storage)
+            .expect("equality.json"),
         bytes,
         admitted,
         identities,
@@ -156,7 +182,8 @@ impl Handoff {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the supply joins")
     }
@@ -193,13 +220,7 @@ impl Case {
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: subject(
-                    &self.checked,
-                    &self.documents,
-                    self.initial.clone(),
-                    &["c"],
-                    UNLIMITED,
-                ),
+                subject: subject(&self.checked, &self.documents, self.initial.clone(), &["c"]),
                 item: ModelCheckItem::DeadlockFreedom,
                 max_depth: None,
                 limits: ModelCheckLimits::default(),
@@ -211,6 +232,7 @@ impl Case {
             certificate: self.request(),
             engines: Default::default(),
             replay: Ok(self.replay_data()),
+            value: UNLIMITED,
         }
     }
 
@@ -262,13 +284,7 @@ impl Case {
 
     /// The case's model subject, as a run reads it.
     pub(crate) fn subject(&self) -> fsl_eval::model_subject::ModelSubject<'_> {
-        subject(
-            &self.checked,
-            &self.documents,
-            self.initial.clone(),
-            &["c"],
-            UNLIMITED,
-        )
+        subject(&self.checked, &self.documents, self.initial.clone(), &["c"])
     }
 
     /// The deadlock-freedom item's certificate request over the case's
@@ -276,8 +292,12 @@ impl Case {
     pub(crate) fn request(&self) -> CertificateRequest<'_> {
         CertificateRequest {
             temporal_clock_selections: &[],
-            subject: fsl_analyze::analyze::checked_model_subject(&self.subject())
-                .expect("the subject names its package"),
+            subject: fsl_analyze::analyze::checked_model_subject(
+                &self.subject(),
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("the subject proof bounds fit")
+            .expect("the subject names its package"),
             package_provision: fsl_package::provide_package(
                 self.checked(),
                 &[],
@@ -318,7 +338,7 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: subject(&checked, &documents, initial.clone(), &["c"], UNLIMITED),
+            subject: subject(&checked, &documents, initial.clone(), &["c"]),
             item: ModelCheckItem::DeadlockFreedom,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -326,7 +346,7 @@ fn case_in_mode(body: &str, values: &[i64], mode: CheckMode) -> Case {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
     )
     .expect("checked");
     Case {
@@ -379,13 +399,15 @@ where
 
 pub(crate) fn counterexample(case: &Case) -> TemporalCounterexample {
     match &case.outcome {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => {
+            counterexample.as_ref().fixture_copy()
+        }
         other => panic!("expected a violation, got {other:?}"),
     }
 }
 
 fn selected() -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new("Noop").expect("an identifier")]).expect("a name")
+    QualifiedName::new(vec![fixture_identifier("Noop")]).expect("a name")
 }
 
 /// The fixture's existing external Noop transport, without executing replay.
@@ -408,13 +430,13 @@ pub(crate) fn source_trace_data(
             emission_selections: Ok(selections.to_vec()),
         },
         packet: envelope_at(fsl_replay::NoPayload, node, occurrence)
-            .to_packet()
+            .to_packet(fixture_bounds(), fixture_storage())
             .expect("the existing fixture target is external"),
         target: fsl_replay::RequestTargetWire::function(
             selected(),
             OccurrenceKey::new(
                 crate::fixture_ids::node_key([7]),
-                Origin::new(Role::new("declaration"), 0),
+                fixture_origin("declaration", 0),
             ),
         ),
         limits: ReplayLimits::default(),
@@ -501,10 +523,10 @@ pub(crate) fn request<'a>(
             selected(),
             OccurrenceKey::new(
                 crate::fixture_ids::node_key([7]),
-                fsl_replay::Origin::new(fsl_replay::Role::new("declaration"), 0),
+                fixture_origin("declaration", 0),
             ),
         ),
-        source: witness_source(),
+        source: std::sync::Arc::new(witness_source()),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -524,7 +546,7 @@ pub(crate) fn request<'a>(
         obligation_identity: crate::fixture_ids::obligation_identity(),
         backend: "fsl-en-1".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: std::collections::BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -538,16 +560,15 @@ pub(crate) fn request<'a>(
 /// selected model's `model_root` node of the domain package `identity`, with
 /// the `generated` occurrence 0.
 pub(crate) fn model_anchor(identity: &str) -> (NodeKey, OccurrenceKey) {
-    let node = NodeKey::new(
+    let node = fixture_key(
         identity,
         vec![
             filament_exact::PathSegment::Text("model".to_owned()),
             filament_exact::PathSegment::Text("model_root".to_owned()),
         ],
         0,
-    )
-    .expect("a model root is admissible");
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), 0));
+    );
+    let occurrence = OccurrenceKey::new(node.clone(), fixture_origin("generated", 0));
     (node, occurrence)
 }
 
@@ -565,7 +586,7 @@ pub(crate) fn protocol_anchor(
         .protocol_node_keys(protocol)
         .and_then(|keys| keys.clause().cloned())
         .unwrap_or_else(|| crate::fixture_ids::node_key("protocol-clause"));
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("declaration"), 0));
+    let occurrence = OccurrenceKey::new(node.clone(), fixture_origin("declaration", 0));
     (node, occurrence)
 }
 
@@ -597,6 +618,8 @@ pub(crate) fn envelope_at<P: FamilyPayload>(
             family_payload: Some(payload),
         },
         ReplayLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("a complete packet reconstructs")
 }

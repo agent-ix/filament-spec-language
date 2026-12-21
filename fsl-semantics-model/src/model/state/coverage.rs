@@ -4,7 +4,7 @@
 use super::ModelDeclarationTable;
 use filament_checked::key::DeclarationKey;
 use filament_checked::node::AuthoredBound;
-use filament_exact::EffectiveId;
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget};
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
@@ -41,16 +41,19 @@ pub fn population_candidates(
     )],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Result<Option<PopulationCandidate>, Vec<DeclarationKey>> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Option<PopulationCandidate>, Vec<DeclarationKey>>, Stop> {
     let mut package_roots = BTreeSet::new();
-    let found: Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> = models
-        .iter()
-        .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
-        .flat_map(|(model, bounds)| {
-            model.populations_of(&object, bounds, |sub, sup| types.conforms(sub, sup))
-        })
-        .collect();
-    match found.as_slice() {
+    let mut found = Vec::new();
+    for (model, authored) in models {
+        if package_roots.insert(model.selection.identity.as_str()) {
+            found.extend(model.populations_of(&object, authored, |sub, sup| {
+                types.conforms(sub, sup, bounds, storage)
+            })?);
+        }
+    }
+    Ok(match found.as_slice() {
         [] => Ok(None),
         [(ordinal, _, member, bound)] => Ok(Some((
             member.clone(),
@@ -63,7 +66,7 @@ pub fn population_candidates(
             keys.sort();
             Err(keys)
         }
-    }
+    })
 }
 
 /// Resolve all populations whose member types overlap `object`.
@@ -75,18 +78,21 @@ pub fn overlapping_population_candidates(
     )],
     object: EffectiveId,
     types: &TypeEnvironment,
-) -> Vec<PopulationCandidate> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<PopulationCandidate>, Stop> {
     let mut package_roots = BTreeSet::new();
-    let mut found: Vec<KeyedPopulationCandidate<'_>> = models
-        .iter()
-        .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
-        .flat_map(|(model, bounds)| {
-            model.populations_overlapping(&object, bounds, |sub, sup| types.conforms(sub, sup))
-        })
-        .map(|(ordinal, key, member, bound)| {
-            (key, (member, ordinal, bound.map(|bound| bound.maximum)))
-        })
-        .collect();
+    let mut found: Vec<KeyedPopulationCandidate<'_>> = Vec::new();
+    for (model, authored) in models {
+        if package_roots.insert(model.selection.identity.as_str()) {
+            let overlapping = model.populations_overlapping(&object, authored, |sub, sup| {
+                types.conforms(sub, sup, bounds, storage)
+            })?;
+            found.extend(overlapping.into_iter().map(|(ordinal, key, member, bound)| {
+                (key, (member, ordinal, bound.map(|bound| bound.maximum)))
+            }));
+        }
+    }
     found.sort_by_key(|(key, _)| *key);
-    found.into_iter().map(|(_, candidate)| candidate).collect()
+    Ok(found.into_iter().map(|(_, candidate)| candidate).collect())
 }

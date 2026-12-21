@@ -10,9 +10,10 @@
 //! `fsl_replay` root and never names [`crate::spine`] (FR-060 T12-A).
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{planned_equality, Meter, Outcome, Value};
+use filament_exact::{planned_equality, Outcome, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::RequestIndex;
 use fsl_semantics::check::RequirementMap;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -20,7 +21,7 @@ use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-use crate::spine::{default_accounting, Call, CallArgument, CallOutcome, RunRefusal, RunRequest};
+use crate::spine::{Call, CallArgument, CallOutcome, RunRefusal, RunRequest};
 
 /// One requirement item of the selected call: the record's occurrence key and
 /// the item's request index (FR-075), the position of the key in the
@@ -54,7 +55,7 @@ impl CallRequirement {
 /// The requirement items of the selected call (FR-395 Outputs): the call as
 /// received and its members in ascending occurrence-key order. The pairing key
 /// of a member and its item is its request index.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CallRequirements {
     function: String,
     arguments: Vec<CallArgument>,
@@ -90,29 +91,52 @@ impl CallRequirements {
     /// in (FR-395 "Selected call"). Values compare by the kernel's value
     /// equality, and populations by their id, so a call is the same call as
     /// itself whatever its argument kinds.
-    pub fn same_call(&self, other: &Self) -> bool {
+    ///
+    /// # Errors
+    ///
+    /// The original kernel stop when equality did not decide: a stopped
+    /// comparison says nothing about whether the calls are the same.
+    #[implements("FR-395-AC-11")]
+    pub fn same_call(&self, other: &Self, exec: &Exec) -> Result<bool, Stop> {
         if self.function != other.function || self.arguments.len() != other.arguments.len() {
-            return false;
+            return Ok(false);
         }
-        self.arguments.iter().all(|argument| {
-            let mut named = other
-                .arguments
-                .iter()
-                .filter(|candidate| candidate.parameter == argument.parameter);
-            matches!(
-                (named.next(), named.next()),
-                (Some(candidate), None)
-                    if same_value(&argument.value, &candidate.value)
-            )
-        })
+        for argument in &self.arguments {
+            exec.bounds().poll()?;
+            let mut named = None;
+            let mut duplicate = false;
+            for candidate in &other.arguments {
+                exec.bounds().poll()?;
+                if candidate.parameter == argument.parameter {
+                    if named.is_some() {
+                        duplicate = true;
+                        break;
+                    }
+                    named = Some(candidate);
+                }
+            }
+            let same = if let (Some(candidate), false) = (named, duplicate) {
+                same_value(&argument.value, &candidate.value, exec)?
+            } else {
+                false
+            };
+            if !same {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 }
 
 /// Internal operations on [`CallRequirements`] used by higher replay layers.
 #[doc(hidden)]
 pub trait CallRequirementsExt: Sized {
-    /// The requirement items `members` of `call`.
-    fn new(call: &Call, members: Vec<CallRequirement>) -> Self;
+    /// The requirement items `members` of `call`, its argument values
+    /// copied under the route's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop copying an argument value.
+    fn new(call: &Call, members: Vec<CallRequirement>, exec: &Exec) -> Result<Self, Stop>;
     fn with_temporal_selections(
         self,
         selections: Arc<[fsl_package_base::TemporalClockSelection]>,
@@ -120,13 +144,31 @@ pub trait CallRequirementsExt: Sized {
 }
 
 impl CallRequirementsExt for CallRequirements {
-    fn new(call: &Call, members: Vec<CallRequirement>) -> Self {
-        Self {
+    fn new(call: &Call, members: Vec<CallRequirement>, exec: &Exec) -> Result<Self, Stop> {
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let mut arguments = Vec::new();
+        arguments
+            .try_reserve_exact(call.arguments.len())
+            .map_err(|_| {
+                Stop::Physical(filament_exact::PhysicalStop::Allocation {
+                    requested_bytes: call
+                        .arguments
+                        .len()
+                        .saturating_mul(std::mem::size_of::<CallArgument>()),
+                })
+            })?;
+        for argument in &call.arguments {
+            arguments.push(CallArgument {
+                parameter: argument.parameter.clone(),
+                value: argument.value.checked_copy(bounds, storage)?,
+            });
+        }
+        Ok(Self {
             function: call.function.clone(),
-            arguments: call.arguments.clone(),
+            arguments,
             members,
             temporal_selections: Arc::default(),
-        }
+        })
     }
     #[implements("FR-621-AC-31")]
     fn with_temporal_selections(
@@ -140,14 +182,15 @@ impl CallRequirementsExt for CallRequirements {
 
 /// Whether two argument values are equal: a population by its id (the
 /// kernel's equality refuses a population pair), any other value by the
-/// kernel's planned equality under unlimited accounting.
-fn same_value(left: &Value, right: &Value) -> bool {
+/// kernel's planned equality under the route's bounds.
+#[implements("FR-395-AC-11")]
+fn same_value(left: &Value, right: &Value, exec: &Exec) -> Result<bool, Stop> {
     match (left, right) {
-        (Value::Population(left), Value::Population(right)) => left == right,
-        _ => matches!(
-            planned_equality(left, right, &mut Meter::new(default_accounting(u64::MAX))),
-            Outcome::Completed(true)
-        ),
+        (Value::Population(left), Value::Population(right)) => Ok(left == right),
+        _ => match planned_equality(left, right, exec.bounds(), exec.storage().budget()) {
+            Outcome::Completed(equal) => Ok(equal),
+            Outcome::Stopped(stop) => Err(stop),
+        },
     }
 }
 
@@ -210,6 +253,7 @@ impl RunWithRequirements {
 #[implements("FR-621-AC-31", "FR-100-AC-27")]
 pub fn run_with_requirements<W: super::SourceWriter, T>(
     request: RunRequest<'_>,
+    exec: &Exec,
     read: impl FnOnce(&crate::spine::CheckedUnit, &CallRequirements) -> T,
 ) -> Result<(RunWithRequirements, T), Box<RunRefusal>> {
     let library_name = package_name_of(&request.unit.package_name)?;
@@ -221,7 +265,8 @@ pub fn run_with_requirements<W: super::SourceWriter, T>(
             let graph = checked.package().checker_record();
             let members = associate(graph.requirements(), graph, &call.function)
                 .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-            let requirements = CallRequirements::new(call, members)
+            let requirements = CallRequirements::new(call, members, exec)
+                .map_err(|stop| requirements_stop(exec, stop))?
                 .with_temporal_selections(Arc::from(selections));
             let read = read(checked, &requirements);
             Ok((requirements, read))
@@ -244,11 +289,19 @@ pub fn run_with_requirements<W: super::SourceWriter, T>(
 pub fn call_requirements_for(
     checked: &crate::spine::CheckedUnit,
     call: &crate::spine::Call,
+    exec: &Exec,
 ) -> Result<CallRequirements, Box<RunRefusal>> {
     let graph = checked.package().checker_record();
     let members = associate(graph.requirements(), graph, &call.function)
         .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
-    Ok(CallRequirements::new(call, members))
+    CallRequirements::new(call, members, exec).map_err(|stop| requirements_stop(exec, stop))
+}
+
+/// A kernel stop copying the selected call's arguments: a cancellation is
+/// carried as one, every other stop as its record. A semantic stop copying an
+/// admitted value breaks an established invariant.
+fn requirements_stop(exec: &Exec, stop: Stop) -> Box<RunRefusal> {
+    super::call::stop_refusal(exec, stop)
 }
 
 /// The library name the manifest's package name spells.
@@ -310,6 +363,11 @@ mod tests {
         let source = SourceIdentity::new("a", "u");
         let limits = SpineLimits::default();
         let cancel = Cancel::new();
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
         let parsed = spine::parse(
             &ParseRequest {
                 source: &source,
@@ -325,7 +383,8 @@ mod tests {
             &parsed,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             limits.model,
-            &cancel,
+            &bounds,
+            &storage,
         )
         .expect("selects")
         .into_value();
@@ -336,7 +395,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                &bounds,
+                &storage,
             ),
         )
         .expect("checks")
@@ -372,11 +432,60 @@ mod tests {
     #[test]
     fn a_population_argument_is_equal_to_itself_and_not_to_another() {
         use filament_exact::{Integer, PopulationId};
-        let population = |fill| Value::Population(PopulationId::new(crate::fixture_node(fill)));
-        assert!(same_value(&population(1), &population(1)));
-        assert!(!same_value(&population(1), &population(2)));
+        let bounds = crate::route::test_bounds();
+        let exec = crate::route::route_exec(&bounds);
+        let population = |fill| {
+            let id = PopulationId::construct(
+                crate::fixture_node(fill),
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("a fixture population id is well formed");
+            Value::Population(id)
+        };
+        assert!(same_value(&population(1), &population(1), &exec).unwrap());
+        assert!(!same_value(&population(1), &population(2), &exec).unwrap());
         let integer = |value: i64| Value::Integer(Integer::from(value));
-        assert!(same_value(&integer(3), &integer(3)));
-        assert!(!same_value(&integer(3), &integer(4)));
+        assert!(same_value(&integer(3), &integer(3), &exec).unwrap());
+        assert!(!same_value(&integer(3), &integer(4), &exec).unwrap());
+
+        let cancel = filament_exact::Cancel::new();
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let stopped_bounds = crate::route::route_bounds(crate::route::test_limits(), &cancel);
+        let stopped_exec = crate::route::route_exec(&stopped_bounds);
+        assert!(matches!(
+            same_value(&integer(3), &integer(3), &stopped_exec),
+            Err(Stop::Cancelled {
+                cause: filament_exact::CancelCause::Requested
+            })
+        ));
+    }
+
+    #[trace("TC-1089", "FR-395-AC-11")]
+    #[test]
+    fn a_value_bound_stop_keeps_its_setting_and_bound() {
+        use filament_exact::{Integer, ValueLimits};
+
+        let bounds = crate::route::route_bounds(
+            ValueLimits {
+                integer_bits: 1,
+                ..crate::route::test_limits()
+            },
+            &filament_exact::Cancel::new(),
+        );
+        let exec = crate::route::route_exec(&bounds);
+        let value = Value::Integer(Integer::from(3_i64));
+        let stopped = same_value(&value, &value, &exec);
+        assert!(
+            matches!(
+                &stopped,
+                Err(Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::IntegerBits,
+                    bound: 1,
+                    ..
+                })
+            ),
+            "same_value must preserve the value-limit setting and bound: {stopped:?}"
+        );
     }
 }

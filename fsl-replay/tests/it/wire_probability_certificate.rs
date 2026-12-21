@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-201's public replay-wire certificate facade.
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_replay::{
-    check_probability_certificate, CertificateCheck, ExactProbabilityGraphError, Identifier,
-    ModelTraceSubject, ProbabilityCertificateDocument, ProbabilityCertificateWireError,
-    ProbabilityDocumentError, ProbabilityDocumentLimits, ProbabilityObjective,
-    ProbabilitySourceError, QualifiedName, ReplayLimits, ReplayPackage, ReplayRequest,
-    ReplayRequestWire, ReplaySource, RequestTargetWire, StateEnvironment,
+    check_probability_certificate, CertificateCheck, ExactProbabilityGraphError, ModelTraceSubject,
+    ProbabilityCertificateDocument, ProbabilityCertificateWireError, ProbabilityDocumentError,
+    ProbabilityDocumentLimits, ProbabilityObjective, ProbabilitySourceError, QualifiedName,
+    ReplayLimits, ReplayPackage, ReplayRequest, ReplayRequestWire, ReplaySource, RequestTargetWire,
+    StateEnvironment,
 };
+use fsl_replay_base::test_support::fixture_storage;
+use fsl_replay_spine::route::{route_bounds, test_limits};
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -30,7 +32,7 @@ const MODEL: &[u8] =
     include_bytes!("../../../tools/fsl-probability-check/tests/fixtures/coin.semantic-ir.json");
 const EMPTY_COIN_SNAPSHOT: &[u8] = br#"{"anchor":{"kind":"initialization","name":"start"},"format":"filament.state.snapshot/v1","identity":{"authority":"test","identity":"empty"},"model":{"identity":"test/coin-atom"},"observation":"current","populations":[{"complete":true,"objects":[],"population":"ix://test/coin-atom/coins"}]}"#;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
+const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -39,9 +41,6 @@ const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 fn subject(
@@ -80,9 +79,14 @@ fn wire_and_item(
     )
     .expect("the probabilistic fixture parses")
     .into_value();
-    let models = fsl_model_intake::package_input(std::iter::once(MODEL))
-        .expect("the checked domain model is admitted");
-    let selected = spine::select(&parsed, &models, limits.model, cancel)
+    let models = fsl_model_intake::package_input(
+        std::iter::once(MODEL),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the checked domain model is admitted");
+    let bounds = route_bounds(test_limits(), cancel);
+    let selected = spine::select(&parsed, &models, limits.model, &bounds, fixture_storage())
         .expect("the model is selected")
         .into_value();
     let checked = spine::check(
@@ -92,7 +96,8 @@ fn wire_and_item(
             &selected,
             &DependencyInput::default(),
             limits,
-            cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("the probabilistic claim checks")
@@ -108,8 +113,10 @@ fn wire_and_item(
         .node()
         .clone();
     let item = ObligationIdentity::new(item_node.clone(), None, 0);
-    let target = QualifiedName::new(vec![Identifier::new("probeFunction").unwrap()])
-        .expect("the target name is valid");
+    let target = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+        "probeFunction",
+    )])
+    .expect("the target name is valid");
     let target_node = checked
         .package()
         .checked()
@@ -130,9 +137,14 @@ fn wire_and_item(
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(
             target,
-            fsl_replay::OccurrenceKey::declaration(target_node),
+            fsl_replay::OccurrenceKey::declaration(
+                target_node,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture occurrence admits"),
         ),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -152,7 +164,7 @@ fn wire_and_item(
         obligation_identity: item.clone(),
         backend: "wire-test".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -183,13 +195,14 @@ fn limits() -> fsl_replay::ProbabilitySourceLimits {
             states: 128,
             edges: 1024,
             scalar_bits: 256,
-            accounting: UNLIMITED,
+            state_edge_visits: u64::MAX,
         },
     }
 }
 
 fn admitted_request(wire: ReplayRequestWire) -> ReplayRequest {
-    fsl_replay::decode_replay_request(wire, ReplayLimits::default()).expect("the replay request admits")
+    fsl_replay::decode_replay_request(wire, ReplayLimits::default())
+        .expect("the replay request admits")
 }
 
 fn conflicting_identity_wire(
@@ -248,11 +261,22 @@ fn conflicting_identity_wire(
     )
     .expect("the conflict fixture parses")
     .into_value();
-    let models = fsl_model_intake::package_input(std::iter::once(model.as_slice()))
-        .expect("the overlapping type model admits");
-    let selected = spine::select(&parsed, &models, spine_limits.model, cancel)
-        .expect("the model is selected")
-        .into_value();
+    let models = fsl_model_intake::package_input(
+        std::iter::once(model.as_slice()),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the overlapping type model admits");
+    let bounds = route_bounds(test_limits(), cancel);
+    let selected = spine::select(
+        &parsed,
+        &models,
+        spine_limits.model,
+        &bounds,
+        fixture_storage(),
+    )
+    .expect("the model is selected")
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -260,7 +284,8 @@ fn conflicting_identity_wire(
             &selected,
             &DependencyInput::default(),
             spine_limits,
-            cancel,
+            &bounds,
+            fixture_storage(),
         ),
     )
     .expect("the claim checks")
@@ -276,8 +301,10 @@ fn conflicting_identity_wire(
         .node()
         .clone();
     let item = ObligationIdentity::new(item_node, None, 0);
-    let target = QualifiedName::new(vec![Identifier::new("probeFunction").unwrap()])
-        .expect("the target name is valid");
+    let target = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+        "probeFunction",
+    )])
+    .expect("the target name is valid");
     let target_node = checked
         .package()
         .checked()
@@ -314,9 +341,14 @@ fn conflicting_identity_wire(
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(
             target,
-            fsl_replay::OccurrenceKey::declaration(target_node),
+            fsl_replay::OccurrenceKey::declaration(
+                target_node,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the fixture occurrence admits"),
         ),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "test".to_owned(),
             identity: "ix://test/invocation".to_owned(),
@@ -336,7 +368,7 @@ fn conflicting_identity_wire(
         obligation_identity: item.clone(),
         backend: "wire-test".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: UNLIMITED,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -371,6 +403,8 @@ fn conflicting_identity_wire(
 fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
     let cancel = Cancel::new();
     let (wire, item) = wire_and_item(&cancel, 0, None);
+    let package_bytes = wire.package.bytes().len();
+    let document_bytes = wire.documents.iter().map(Vec::len).sum::<usize>();
     let document = ProbabilityCertificateDocument {
         cyclic_dtmc: false,
         identity: item,
@@ -388,7 +422,12 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
 
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages = package_input(
+        [MODEL],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model package admits");
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -396,6 +435,11 @@ fn wire_facade_returns_no_initial_state_for_a_well_formed_claim_document() {
         &certificate,
         limits(),
         &cancel,
+    );
+    eprintln!(
+        "QSL4938 decoded-input-measure route=wire-probability-certificate outcome=no-initial-state package_input_bytes={} decoded_document_bytes={} location=fsl-replay/tests/it/wire_probability_certificate.rs::wire_facade_returns_no_initial_state_for_a_well_formed_claim_document",
+        package_bytes,
+        document_bytes,
     );
     assert_eq!(
         result.expect("the wire request checks"),
@@ -424,7 +468,12 @@ fn wire_facade_returns_no_instance_for_an_empty_bounded_population() {
     let certificate =
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages = package_input(
+        [MODEL],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model package admits");
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -472,7 +521,12 @@ fn wire_facade_preserves_requires_bound_before_no_initial_state() {
     let certificate =
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
-    let packages = package_input([MODEL]).expect("the model package admits");
+    let packages = package_input(
+        [MODEL],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model package admits");
     let result = check_probability_certificate(
         admitted_request(wire),
         &packages,
@@ -512,9 +566,12 @@ fn wire_facade_preserves_conflicting_identity_refusal() {
     let certificate =
         fsl_replay::write_probability_certificate(&document, limits().document, &cancel)
             .expect("the certificate document is well formed");
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("the conflict fixture supplies its own test/timed model");
+    let packages = fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the conflict fixture supplies its own test/timed model");
     let request = admitted_request(wire);
     let result = check_probability_certificate(
         request,

@@ -19,7 +19,7 @@ use super::super::{
 use crate::term_scan::deep::{aggregate_chain, binding_chain, dismantle, on_small_stack, DEPTH};
 
 fn key(ordinal: u64) -> NodeKey {
-    NodeKey::new("pkg", vec![PathSegment::Text("k".to_owned())], ordinal).expect("a node key")
+    crate::emit::tests::node_key("pkg", vec![PathSegment::Text("k".to_owned())], ordinal)
 }
 
 fn id(ids: &StructuralIds, ordinal: u64) -> CheckedNodeId {
@@ -32,6 +32,7 @@ fn recursive_operands(
     term: &CheckedTerm,
     operands: &mut Vec<PathSegment>,
 ) -> Result<(), EmitRefusal> {
+    let (bounds, storage) = crate::emit::tests::execution();
     match term {
         CheckedTerm::Aggregate { members, .. } => {
             for member in members {
@@ -44,13 +45,13 @@ fn recursive_operands(
         }
         CheckedTerm::Reference { target } => {
             operands.push(PathSegment::Node(
-                keys.key(target)
+                keys.key(target, &bounds, &storage)
                     .map_err(|_| EmitRefusal::SourceMapInvariant)?,
             ));
         }
         CheckedTerm::Literal { type_id, value, .. } => {
             operands.push(PathSegment::Node(
-                keys.key(type_id)
+                keys.key(type_id, &bounds, &storage)
                     .map_err(|_| EmitRefusal::SourceMapInvariant)?,
             ));
             let text = value
@@ -87,6 +88,7 @@ fn timed_body(ids: &StructuralIds) -> CheckedTerm {
 /// shape with the same operands already appended.
 #[test]
 fn timed_body_operands_match_the_recursive_form() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let ids = StructuralIds::default();
     let mut bodies = vec![timed_body(&ids)];
     bodies.push(CheckedTerm::aggregate(vec![
@@ -104,13 +106,20 @@ fn timed_body_operands_match_the_recursive_form() {
     ]));
     for body in &bodies {
         let (mut walked, mut recursed) = (Vec::new(), Vec::new());
-        let walk = timed_body_operands(&mut ids.key_reader(), body, &mut walked);
+        let walk = timed_body_operands(&mut ids.key_reader(), body, &mut walked, &bounds, &storage);
         let reference = recursive_operands(&mut ids.key_reader(), body, &mut recursed);
         assert_eq!(walk, reference);
         assert_eq!(walked, recursed);
     }
     let mut operands = Vec::new();
-    assert!(timed_body_operands(&mut ids.key_reader(), &bodies[0], &mut operands).is_ok());
+    assert!(timed_body_operands(
+        &mut ids.key_reader(),
+        &bodies[0],
+        &mut operands,
+        &bounds,
+        &storage
+    )
+    .is_ok());
     assert_eq!(operands.len(), 9);
 }
 
@@ -118,13 +127,20 @@ fn timed_body_operands_match_the_recursive_form() {
 /// operands on a 512 KiB stack.
 #[test]
 fn timed_body_operands_walk_a_deep_body_on_a_small_stack() {
-    on_small_stack(|| {
+    let (bounds, storage) = crate::emit::tests::execution();
+    on_small_stack(move || {
         let ids = StructuralIds::default();
         let leaf = CheckedTerm::literal_text(id(&ids, 1), "x");
         let body = aggregate_chain(DEPTH, binding_chain(DEPTH, "b", leaf));
         let mut operands = Vec::new();
-        timed_body_operands(&mut ids.key_reader(), &body, &mut operands)
-            .expect("a body of the closed grammar");
+        timed_body_operands(
+            &mut ids.key_reader(),
+            &body,
+            &mut operands,
+            &bounds,
+            &storage,
+        )
+        .expect("a body of the closed grammar");
         assert_eq!(operands.len(), DEPTH + 2);
         dismantle(body);
     });
@@ -236,10 +252,15 @@ fn rows(ids: &StructuralIds) -> CheckedTerm {
 /// recursive form did.
 #[test]
 fn clock_place_rewrite_matches_the_recursive_form() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package = super::source_objects::fixture_s_package();
-    let source_keys =
-        fsl_semantics::check::source_declarations_from_graph(package.checker_record())
-            .expect("actual checked source-owner declarations");
+    let source_keys = fsl_semantics::check::source_declarations_from_graph(
+        package.checker_record(),
+        &bounds,
+        &storage,
+    )
+    .expect("actual checked source-owner declarations")
+    .expect("unique source declarations");
     let ids = StructuralIds::default();
     let mut node = clock_place(rows(&ids));
     let mut recursed = rows(&ids);
@@ -270,10 +291,15 @@ fn order_row(ids: &StructuralIds) -> CheckedTerm {
 /// alone, which is not the row as written.
 #[test]
 fn clock_place_rewrite_walks_a_deep_body_on_a_small_stack() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let package = super::source_objects::fixture_s_package();
-    let source_keys =
-        fsl_semantics::check::source_declarations_from_graph(package.checker_record())
-            .expect("actual checked source-owner declarations");
+    let source_keys = fsl_semantics::check::source_declarations_from_graph(
+        package.checker_record(),
+        &bounds,
+        &storage,
+    )
+    .expect("actual checked source-owner declarations")
+    .expect("unique source declarations");
     on_small_stack(move || {
         let ids = StructuralIds::default();
         let mut expected = order_row(&ids);
@@ -313,15 +339,16 @@ fn reference_leaf(ordinal: u64) -> LeafTerm {
 
 /// The recursive form of `member_term` this module's walk replaced.
 fn recursive_member(ids: &StructuralIds, member: &MemberTerm) -> Result<CheckedTerm, EmitRefusal> {
+    let (bounds, storage) = crate::emit::tests::execution();
     use super::super::{admitted_id, group_term, leaf_term, tuple_term};
     Ok(match member {
-        MemberTerm::Leaf(leaf) => leaf_term(ids, leaf)?,
-        MemberTerm::Group(group) => group_term(ids, group)?,
+        MemberTerm::Leaf(leaf) => leaf_term(ids, leaf, &bounds, &storage)?,
+        MemberTerm::Group(group) => group_term(ids, group, &bounds, &storage)?,
         MemberTerm::Binding(binding) => {
             let value = match &binding.value {
-                BindingValue::Leaf(leaf) => leaf_term(ids, leaf)?,
-                BindingValue::Group(group) => group_term(ids, group)?,
-                BindingValue::Tuple(tuple) => tuple_term(ids, tuple)?,
+                BindingValue::Leaf(leaf) => leaf_term(ids, leaf, &bounds, &storage)?,
+                BindingValue::Group(group) => group_term(ids, group, &bounds, &storage)?,
+                BindingValue::Tuple(tuple) => tuple_term(ids, tuple, &bounds, &storage)?,
                 BindingValue::Aggregate(aggregate) => CheckedTerm::aggregate(
                     aggregate
                         .members
@@ -439,15 +466,24 @@ fn refusing_members(bytes_first: bool) -> MemberTerm {
 /// The fold builds an ordinary member term as the recursive form did.
 #[test]
 fn member_term_matches_the_recursive_form() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let ids = StructuralIds::default();
     let member = nested_members();
-    assert_eq!(member_term(&ids, &member), recursive_member(&ids, &member));
     assert_eq!(
-        member_term(&ids, &MemberTerm::Leaf(reference_leaf(1))),
+        member_term(&ids, &member, &bounds, &storage),
+        recursive_member(&ids, &member)
+    );
+    assert_eq!(
+        member_term(
+            &ids,
+            &MemberTerm::Leaf(reference_leaf(1)),
+            &bounds,
+            &storage
+        ),
         recursive_member(&ids, &MemberTerm::Leaf(reference_leaf(1)))
     );
     for member in [refusing_members(true), refusing_members(false)] {
-        let walk = member_term(&ids, &member);
+        let walk = member_term(&ids, &member, &bounds, &storage);
         assert!(walk.is_err());
         assert_eq!(walk, recursive_member(&ids, &member));
     }
@@ -457,7 +493,8 @@ fn member_term_matches_the_recursive_form() {
 /// stack.
 #[test]
 fn member_term_writes_a_deep_member_on_a_small_stack() {
-    on_small_stack(|| {
+    let (bounds, storage) = crate::emit::tests::execution();
+    on_small_stack(move || {
         let ids = StructuralIds::default();
         let member = (0..DEPTH).fold(MemberTerm::Leaf(reference_leaf(1)), |inner, _| {
             binding(
@@ -469,7 +506,7 @@ fn member_term_writes_a_deep_member_on_a_small_stack() {
                 None,
             )
         });
-        let term = member_term(&ids, &member).expect("a writable member");
+        let term = member_term(&ids, &member, &bounds, &storage).expect("a writable member");
         let mut innermost = &term;
         let mut levels = 0;
         while let CheckedTerm::Binding { value, .. } = innermost {
@@ -486,7 +523,23 @@ fn member_term_writes_a_deep_member_on_a_small_stack() {
 }
 
 fn operand_key(path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
-    NodeKey::new("operands", path, ordinal).expect("a structural operand key")
+    crate::emit::tests::node_key("operands", path, ordinal)
+}
+
+/// The owned direct path of `key`, rebuilt from its borrowed view.
+fn owned_segments(key: filament_exact::NodeKeyView<'_>) -> Vec<PathSegment> {
+    key.path()
+        .map(|segment| match segment {
+            filament_exact::PathSegmentView::Text(text) => PathSegment::Text(text.to_owned()),
+            filament_exact::PathSegmentView::Node(operand) => {
+                PathSegment::Node(crate::emit::tests::node_key(
+                    operand.package(),
+                    owned_segments(operand),
+                    operand.ordinal(),
+                ))
+            }
+        })
+        .collect()
 }
 
 fn recursive_key_operands(
@@ -494,8 +547,10 @@ fn recursive_key_operands(
     package: &str,
     operands: &mut BTreeMap<NodeKey, Box<str>>,
 ) {
-    for segment in key.path() {
-        if let PathSegment::Node(operand) = segment {
+    for segment in key.view().path() {
+        if let filament_exact::PathSegmentView::Node(view) = segment {
+            let operand =
+                crate::emit::tests::node_key(view.package(), owned_segments(view), view.ordinal());
             operands
                 .entry(operand.clone())
                 .or_insert_with(|| package.into());
@@ -507,6 +562,7 @@ fn recursive_key_operands(
 #[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
+    let bounds = crate::emit::tests::execution().0;
     for depth in 0..6 {
         for repeated in 1..4 {
             let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
@@ -530,7 +586,8 @@ fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
             let seed = BTreeMap::from([(shared.clone(), Box::<str>::from("existing"))]);
             let (mut walked, mut reference) = (seed.clone(), seed);
             for package in ["first", "later"] {
-                super::super::add_key_operands(&root, package, &mut walked);
+                super::super::add_key_operands(&root, package, &mut walked, &bounds)
+                    .expect("the operands collect");
                 recursive_key_operands(&root, package, &mut reference);
                 assert_eq!(walked, reference);
             }
@@ -549,7 +606,8 @@ fn key_operands_match_recursive_order_and_preseeded_package_precedence() {
 #[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
-    on_small_stack(|| {
+    let bounds = crate::emit::tests::execution().0;
+    on_small_stack(move || {
         let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
         let mut chain = leaf.clone();
         let mut expected = Vec::with_capacity(DEPTH + 1);
@@ -577,7 +635,8 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
         );
         let cloned = root.clone();
         let mut operands = BTreeMap::from([(chain.clone(), Box::<str>::from("existing"))]);
-        super::super::add_key_operands(&root, "component", &mut operands);
+        super::super::add_key_operands(&root, "component", &mut operands, &bounds)
+            .expect("the operands collect");
         assert_eq!(operands.len(), DEPTH + 1);
         assert!(expected.iter().all(|key| operands.contains_key(key)));
         assert_eq!(operands.get(&chain).map(AsRef::as_ref), Some("existing"));
@@ -591,7 +650,8 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
         );
         drop(root);
         let mut again = BTreeMap::new();
-        super::super::add_key_operands(&cloned, "surviving-owner", &mut again);
+        super::super::add_key_operands(&cloned, "surviving-owner", &mut again, &bounds)
+            .expect("the operands collect");
         assert_eq!(again.len(), DEPTH + 1);
         assert!(expected.iter().all(|key| again.contains_key(key)));
         assert!(again
@@ -604,6 +664,7 @@ fn key_operands_walk_a_deep_mixed_root_and_release_it_on_a_small_stack() {
 #[trace("FR-356-AC-14")]
 #[test]
 fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
+    let bounds = crate::emit::tests::execution().0;
     let leaf = operand_key(vec![PathSegment::Text("leaf".into())], 0);
     let mut shared = leaf.clone();
     for level in 0..24 {
@@ -618,7 +679,8 @@ fn key_operands_expand_shared_descendants_independently_of_preseeded_entries() {
     }
     let root = operand_key(vec![PathSegment::Node(shared.clone())], 0);
     let mut operands = BTreeMap::from([(shared.clone(), Box::<str>::from("preseeded"))]);
-    super::super::add_key_operands(&root, "component", &mut operands);
+    super::super::add_key_operands(&root, "component", &mut operands, &bounds)
+        .expect("the operands collect");
     assert_eq!(operands.len(), 25);
     assert_eq!(operands.get(&shared).map(AsRef::as_ref), Some("preseeded"));
     assert_eq!(operands.get(&leaf).map(AsRef::as_ref), Some("component"));

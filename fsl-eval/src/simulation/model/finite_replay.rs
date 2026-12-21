@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Finite protocol replay admits borrowed bindings on the analyzer item's meter.
+//! Finite protocol replay admits borrowed bindings under the analyzer item's
+//! execution context.
 
-use super::plan_ledger::PlanLedger;
 use super::{
     fault, InitialSet, ModelCheckInput, ModelSimulationRequest, ModelSystem, PopulationUniverse,
     ProbabilityAdmissionFailure, SubjectRunLimits,
 };
 use super::{refused, Code};
 use crate::automaton::PolicyStateError;
+use crate::context::EvalContext;
 use filament_checked::key::DeclarationKey;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, DocumentRef};
@@ -17,29 +18,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) type SetupBudget<'a> = fsl_eval_kernel::policy_budget::Budget<'a, PolicyStateError>;
 
-impl PlanLedger {
-    /// Fund finite replay work and retained bytes before the operation.
-    /// The meter is released before returning to the producer.
-    ///
-    /// # Errors
-    /// Propagates the original cancellation or accounting stop.
-    #[implements("FR-941-AC-15", "FR-941-AC-16", "FR-255-AC-70")]
-    pub fn finite_replay_charge(&self, work: usize, bytes: usize) -> Result<(), PolicyStateError> {
-        let mut meter = self.meter();
-        let budget = SetupBudget::new(&mut meter);
-        budget.work(work)?;
-        if bytes != 0 {
-            budget.reserve(bytes)?;
-        }
-        Ok(())
-    }
-}
-
 impl ModelSystem<'_> {
     /// Route-local stop, recorded before the simulation lowers a kernel
-    /// denial to an expansion counter or a protocol finding.
+    /// denial to an expansion stop or a protocol finding.
     #[implements("FR-941-AC-16")]
-    pub fn finite_replay_stop(&self) -> Option<&filament_exact::Incomplete> {
+    pub fn finite_replay_stop(&self) -> Option<&filament_exact::Stop> {
         self.replay_denial.as_ref()?.get()
     }
 
@@ -53,17 +36,13 @@ impl ModelSystem<'_> {
         let Some(first) = &self.replay_denial else {
             return Ok(());
         };
-        if let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(stop)) =
+        if let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(stop)) =
             outcome
         {
-            let original = first.get_or_init(|| {
-                #[cfg(feature = "test-support")]
-                super::finite_replay_probe::visit(self, super::finite_replay_probe::ReplayWorkEvent::Denied);
-                stop.clone()
-            });
-            return Err(super::walk::exhausted(
-                crate::simulation::ExpansionLimit::EvaluationMeter(original.limit_kind),
-            ));
+            if !matches!(stop, filament_exact::Stop::Semantic(_)) {
+                let original = first.get_or_init(|| stop.clone());
+                return Err(super::walk::stopped(original.clone()));
+            }
         }
         Ok(())
     }
@@ -71,9 +50,7 @@ impl ModelSystem<'_> {
     /// An undecided guard, contract or invariant may carry an original
     /// scalar denial even when the expansion itself completed.
     #[implements("FR-941-AC-16")]
-    pub fn finite_replay_denial(
-        findings: &[super::ModelFinding],
-    ) -> Option<filament_exact::Incomplete> {
+    pub fn finite_replay_denial(findings: &[super::ModelFinding]) -> Option<filament_exact::Stop> {
         findings.iter().find_map(|finding| {
             let evaluation = match finding {
                 super::ModelFinding::InvariantUndetermined { evaluation, .. } => {
@@ -82,30 +59,29 @@ impl ModelSystem<'_> {
                 _ => finding.refused_evaluation()?,
             };
             match evaluation {
-                super::ClauseOutcome::Incomplete(stop) => Some(stop.clone()),
+                super::ClauseOutcome::KernelStopped(stop) => Some(stop.clone()),
                 _ => None,
             }
         })
     }
 
-    /// Check the supplied binding on the item ledger, including comparisons
-    /// of keys with long common prefixes.
+    /// Check the supplied binding under the item's context, including
+    /// comparisons of keys with long common prefixes.
     ///
     /// # Errors
-    /// Retains instancing failures and original scalar stops.
+    /// Retains instancing failures and original kernel stops.
     #[implements("FR-941-AC-16", "FR-255-AC-69")]
     pub fn finite_replay_contains(
         &self,
         over: &filament_exact::ValueType,
         binding: &crate::model_subject::ModelInstance,
-        ledger: &PlanLedger,
+        ctx: &EvalContext<'_>,
     ) -> Result<bool, PolicyStateError> {
-        let mut meter = ledger.meter();
-        let instances = self.instances_with_meter(over, &mut meter)?;
+        let instances = self.instances_with_context(over, ctx)?;
         if !self.has_initial_state() {
             return Ok(false);
         }
-        let budget = SetupBudget::new(&mut meter);
+        let budget = SetupBudget::new(ctx.bounds(), ctx.builder());
         for candidate in instances {
             if budget
                 .compare_declarations(&candidate.population, &binding.population)?
@@ -114,13 +90,6 @@ impl ModelSystem<'_> {
                     .compare_bytes(candidate.key.as_bytes(), binding.key.as_bytes())?
                     .is_eq()
             {
-                #[cfg(feature = "test-support")]
-                {
-                    use super::finite_replay_probe::{record, ReplayWorkEvent};
-                    record(ReplayWorkEvent::SettledResultUnits(
-                        meter.consumed(filament_exact::LimitKind::ResultUnits),
-                    ));
-                }
                 return Ok(true);
             }
         }
@@ -128,7 +97,7 @@ impl ModelSystem<'_> {
     }
 }
 
-/// A model admission failure or the original caller's scalar stop.
+/// A model admission failure or the original caller's kernel stop.
 #[derive(Debug, thiserror::Error)]
 pub enum FiniteReplayAdmissionError {
     /// The original structural or reward-sign failure.
@@ -207,7 +176,7 @@ pub(super) fn admit_universes(
             // A key is an object identity (FR-035): the empty key names
             // no object, so it is refused here, not where a key context
             // binds it.
-            if filament_exact::ObjectId::new(key.as_str()).is_err() {
+            if key.is_empty() {
                 return Err(refused(
                     Code::InvalidRuntimeInput,
                     "invalid-value",
@@ -246,12 +215,12 @@ pub(super) fn admit_universes(
 }
 
 impl<'a> ModelSystem<'a> {
-    /// Admit the original bindings without an uncharged request clone.
-    /// Shared evaluations and independent protocol expressions draw on the
-    /// same work scope. The item meter already carries its cancellation.
+    /// Admit the original bindings without an uncharged request clone, under
+    /// the item's context: its bounds carry the cancellation and its builder
+    /// owner holds the copies.
     ///
     /// # Errors
-    /// The first structural failure, accounting denial or cancellation.
+    /// The first structural failure, kernel stop or cancellation.
     #[implements("FR-255-AC-70")]
     pub fn for_finite_replay(
         input: ModelCheckInput<'a>,
@@ -259,19 +228,14 @@ impl<'a> ModelSystem<'a> {
         snapshots: &'a DocumentProvision,
         initial: &[DocumentRef],
         universes: &[PopulationUniverse],
-        mut limits: SubjectRunLimits,
-        ledger: &PlanLedger,
+        limits: SubjectRunLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, FiniteReplayAdmissionError> {
-        let work = ledger
-            .replay_work
-            .clone()
-            .ok_or(PolicyStateError::Invalid)?;
-        let cancel = {
-            let mut meter = ledger.meter();
-            admit_copy(&SetupBudget::new(&mut meter), universes, initial)?;
-            meter.cancel().cloned().ok_or(PolicyStateError::Invalid)?
-        };
-        limits.meter = ledger.limits();
+        admit_copy(
+            &SetupBudget::new(ctx.bounds(), ctx.builder()),
+            universes,
+            initial,
+        )?;
         let selections = input.model_inputs();
         let request = ModelSimulationRequest {
             input,
@@ -281,24 +245,17 @@ impl<'a> ModelSystem<'a> {
             universes: universes.to_vec(),
             limits,
         };
-        let system = Self::over_scoped(
-            request,
-            selections,
-            Some(&cancel),
-            None,
-            Some(work),
-            InitialSet::Snapshots,
-            Some(ledger),
-        )?;
-        // Release the setup loan before evaluation borrows the same meter.
-        let rewards = system.check_rewards_metered(None);
-        if let Some(cause) = cancel.cause() {
+        let mut system =
+            Self::over_without_replay(request, selections, None, InitialSet::Snapshots, ctx)?;
+        system.replay_denial = Some(std::sync::OnceLock::new());
+        let rewards = system.check_rewards_stopping(ctx);
+        if let Some(cause) = ctx.bounds().cancel().cause() {
             return Err(PolicyStateError::Cancelled(cause).into());
         }
         rewards.map_err(|failure| match failure {
             ProbabilityAdmissionFailure::Admission(original) => original.into(),
             ProbabilityAdmissionFailure::Evaluation(stop) => {
-                FiniteReplayAdmissionError::Setup(PolicyStateError::Accounting(stop))
+                FiniteReplayAdmissionError::Setup(PolicyStateError::from(stop))
             }
             ProbabilityAdmissionFailure::NativeConstruction(stop) => {
                 match stop.allocation_record() {
@@ -310,15 +267,19 @@ impl<'a> ModelSystem<'a> {
         Ok(system)
     }
 
-    /// Copy the admitted inputs for the protocol subject on this item's meter.
+    /// Copy the admitted inputs for the protocol subject under this item's
+    /// context.
     ///
     /// # Errors
-    /// The original accounting stop or cancellation before the copy.
+    /// The original kernel stop or cancellation before the copy.
     #[implements("FR-255-AC-70")]
-    pub fn finite_replay_simulation(&self) -> Result<ModelSimulationRequest<'a>, PolicyStateError> {
+    pub fn finite_replay_simulation(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ModelSimulationRequest<'a>, PolicyStateError> {
         let request = &self.worker_request;
         admit_copy(
-            &SetupBudget::new(&mut self.evaluation_meter()),
+            &SetupBudget::new(ctx.bounds(), ctx.builder()),
             &request.universes,
             &request.initial,
         )?;

@@ -5,7 +5,7 @@ use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, NativeJoinChargeKind};
+use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
 use filament_exact::NodeKey;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus};
 use ix_trace_rs::implements;
@@ -52,11 +52,10 @@ impl<'a> OriginalRoots<'a> {
         budget: &mut UseEmissionBudget,
     ) -> Result<Self, EmitRefusal> {
         let locus = SourceUseLocus::Root(0);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         count
             .checked_mul(std::mem::size_of::<(usize, Option<RootSeed<'a>>)>())
             .ok_or(fsl_package_base::EmitRefusal::UseLocationSizeOverflow { locus })?;
-        budget.metadata_items(count, locus)?;
         let mut by_package = HashMap::new();
         by_package.try_reserve(count).map_err(|source| {
             fsl_package_base::EmitRefusal::UseLocationEntryAllocation {
@@ -66,12 +65,12 @@ impl<'a> OriginalRoots<'a> {
             }
         })?;
         for index in 0..count {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let seed = seed(index);
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let address = Arc::as_ptr(&seed.id.package).cast::<()>() as usize;
             let entry = by_package.entry(address);
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             match entry {
                 Entry::Vacant(entry) => {
                     entry.insert(Some(seed));
@@ -91,7 +90,7 @@ impl<'a> OriginalRoots<'a> {
         budget: &mut UseEmissionBudget,
         locus: SourceUseLocus,
     ) -> Result<Option<NodeKey>, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let address = Arc::as_ptr(&id.package).cast::<()>() as usize;
         let Some(seed) = self.by_package.get(&address).copied().flatten() else {
             return Ok(None);
@@ -99,7 +98,7 @@ impl<'a> OriginalRoots<'a> {
         if !Self::same_header(seed.id, id, budget, locus)? {
             return Ok(None);
         }
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         Ok(Some(seed.key.clone()))
     }
 
@@ -110,7 +109,7 @@ impl<'a> OriginalRoots<'a> {
         budget: &mut UseEmissionBudget,
         locus: SourceUseLocus,
     ) -> Result<bool, EmitRefusal> {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         if !Arc::ptr_eq(&original.package, &current.package)
             || original.package.len() != current.package.len()
             || original.ordinal != current.ordinal
@@ -119,7 +118,7 @@ impl<'a> OriginalRoots<'a> {
             return Ok(false);
         }
         for (original, current) in original.path.iter().zip(&current.path) {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             let same = match (original, current) {
                 (CheckedNodePathSegment::Name(a), CheckedNodePathSegment::Name(b)) => {
                     Arc::ptr_eq(a, b) && a.len() == b.len()
@@ -145,19 +144,19 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn key(package: &str, alias: &str, ordinal: u64) -> NodeKey {
-        NodeKey::new(package, vec![PathSegment::Text(alias.into())], ordinal).unwrap()
+        crate::emit::tests::node_key(package, vec![PathSegment::Text(alias.into())], ordinal)
     }
 
     #[test]
     #[trace("FR-531-AC-65", "FR-531-AC-67", "FR-531-AC-68")]
     fn original_roots_share_only_unchanged_complete_candidate_headers() {
+        let (bounds, storage) = crate::emit::tests::execution();
         let child = key("child", "Value", 0);
-        let original = NodeKey::new(
+        let original = crate::emit::tests::node_key(
             "one",
             vec![PathSegment::Text("Alias".into()), PathSegment::Node(child)],
             0,
-        )
-        .unwrap();
+        );
         let keys = [
             original,
             key("two", "Alias", 0),
@@ -192,15 +191,25 @@ mod tests {
         let mut changed = original.clone();
         changed.ordinal += 10;
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
-        let expected = NodeKey::new("one", keys[0].path(), 10).unwrap();
-        assert_eq!(StructuralKeys::default().key(&changed).unwrap(), expected);
+        let expected = crate::emit::tests::node_key("one", segments(keys[0].view()), 10);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&changed, &bounds, &storage)
+                .unwrap(),
+            expected
+        );
         changed = original.clone();
         changed.package = Arc::from(original.package.as_ref());
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
         changed = original.clone();
         changed.path[0] = CheckedNodePathSegment::Name(Arc::from("Alias"));
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
-        assert_eq!(StructuralKeys::default().key(&changed).unwrap(), keys[0]);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&changed, &bounds, &storage)
+                .unwrap(),
+            keys[0]
+        );
         changed = original.clone();
         changed.path.swap(0, 1);
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
@@ -210,11 +219,21 @@ mod tests {
         };
         changed.path[1] = CheckedNodePathSegment::Node(Arc::new((**operand).clone()));
         assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
-        assert_eq!(StructuralKeys::default().key(&changed).unwrap(), keys[0]);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&changed, &bounds, &storage)
+                .unwrap(),
+            keys[0]
+        );
         let unseeded = key("unknown", "Unseeded", 0);
         let unknown = ids.id(&unseeded);
         assert!(roots.key(&unknown, &mut budget, locus).unwrap().is_none());
-        assert_eq!(StructuralKeys::default().key(&unknown).unwrap(), unseeded);
+        assert_eq!(
+            StructuralKeys::default()
+                .key(&unknown, &bounds, &storage)
+                .unwrap(),
+            unseeded
+        );
         for (segment, expected) in [
             (
                 CheckedNodePathSegment::Index(3),
@@ -239,7 +258,9 @@ mod tests {
             changed.path[0] = segment;
             assert!(roots.key(&changed, &mut budget, locus).unwrap().is_none());
             assert_eq!(
-                StructuralKeys::default().key(&changed).unwrap_err(),
+                StructuralKeys::default()
+                    .key(&changed, &bounds, &storage)
+                    .unwrap_err(),
                 expected
             );
         }
@@ -252,7 +273,6 @@ mod tests {
         let ids = StructuralIds::default();
         let encoded = [ids.id(&keys[0]), ids.id(&keys[1])];
         let cancel = Cancel::new();
-        let mut spent = None;
         for order in [[0, 0, 1, 0], [0, 1, 0, 0], [1, 0, 0, 0]] {
             let mut budget = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
             let roots = OriginalRoots::build(
@@ -273,54 +293,63 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(found, keys[1]);
-            if let Some(expected) = spent {
-                assert_eq!(budget.consumed(), expected);
-            }
-            spent = Some(budget.consumed());
         }
     }
 
     #[test]
     #[trace("FR-531-AC-67", "FR-531-AC-68")]
-    fn original_roots_admit_exact_setup_and_lookup_and_deny_short_allowances() {
+    fn original_roots_admit_setup_and_lookup_and_stop_on_a_cancelled_handle() {
         let key = key("one", "A", 0);
         let ids = StructuralIds::default();
         let id = ids.id(&key);
         let cancel = Cancel::new();
-        let run = |limits| -> Result<_, EmitRefusal> {
-            let mut budget = UseEmissionBudget::new(limits, &cancel);
-            let roots = OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut budget)?;
-            assert_eq!(
-                roots
-                    .key(&id, &mut budget, SourceUseLocus::Root(0))?
-                    .unwrap(),
-                key
-            );
-            Ok(budget.consumed())
-        };
-        let (work, storage) = run(super::super::EmitLimits::fixture()).unwrap();
+        let mut budget = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
+        let roots =
+            OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut budget).unwrap();
         assert_eq!(
-            run(super::super::EmitLimits::fixture().with_use_location_limits(work, storage))
+            roots
+                .key(&id, &mut budget, SourceUseLocus::Root(0))
+                .unwrap()
                 .unwrap(),
-            (work, storage)
+            key
         );
-        for (work, storage, kind) in [
-            (work - 1, storage, NativeJoinChargeKind::Work),
-            (work, storage - 1, NativeJoinChargeKind::Storage),
-            (0, storage, NativeJoinChargeKind::Work),
-            (work, 0, NativeJoinChargeKind::Storage),
-        ] {
-            let error =
-                run(super::super::EmitLimits::fixture().with_use_location_limits(work, storage))
-                    .unwrap_err();
-            let (native, _) = error
-                .native_use_charge()
-                .expect("original native owner denial");
-            assert_eq!(native.kind, kind);
-            let fsl_package_base::EmitRefusal::UseLocationLimit { limit, .. } = error else {
-                panic!("typed allowance refusal")
-            };
-            assert!(limit.actual() > u128::from(limit.configured_bound()));
-        }
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let stopped = |refusal: EmitRefusal| {
+            matches!(
+                refusal,
+                EmitRefusal::Stopped(stop) if *stop == filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Deadline
+                }
+            )
+        };
+        assert!(stopped(
+            roots
+                .key(&id, &mut budget, SourceUseLocus::Root(0))
+                .unwrap_err()
+        ));
+        let mut cancelled = UseEmissionBudget::new(super::super::EmitLimits::fixture(), &cancel);
+        assert!(stopped(
+            OriginalRoots::build(1, |_| RootSeed { id: &id, key: &key }, &mut cancelled)
+                .err()
+                .expect("a cancelled handle refuses the setup")
+        ));
+    }
+
+    /// The owned direct path of `key`, rebuilt from its borrowed view.
+    fn segments(key: filament_exact::NodeKeyView<'_>) -> Vec<filament_exact::PathSegment> {
+        key.path()
+            .map(|segment| match segment {
+                filament_exact::PathSegmentView::Text(text) => {
+                    filament_exact::PathSegment::Text(text.to_owned())
+                }
+                filament_exact::PathSegmentView::Node(operand) => {
+                    filament_exact::PathSegment::Node(crate::emit::tests::node_key(
+                        operand.package(),
+                        segments(operand),
+                        operand.ordinal(),
+                    ))
+                }
+            })
+            .collect()
     }
 }

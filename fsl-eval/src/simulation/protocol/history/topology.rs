@@ -36,7 +36,7 @@ fn child_path(
         .len()
         .checked_add(label.len())
         .ok_or_else(driver::overflow)?;
-    driver::work(owner, bytes)?;
+    driver::work(owner)?;
     let bytes = u64::try_from(bytes)
         .ok()
         .and_then(|n| n.checked_add(256))
@@ -50,13 +50,13 @@ fn prefix(
     right: &ThreadPath,
     owner: &DiagnosticBudget,
 ) -> Result<bool, ProjectionStop> {
-    driver::work(owner, 2)?;
+    driver::work(owner)?;
     if left.instance != right.instance || left.steps.len() > right.steps.len() {
         return Ok(false);
     }
     let mut admission = Admission::new(owner);
     for (left, right) in left.steps.iter().zip(&right.steps) {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         let equal = match (left, right) {
             (
                 PathStep::Branch {
@@ -99,7 +99,7 @@ fn equal_path(
     right: &ThreadPath,
     owner: &DiagnosticBudget,
 ) -> Result<bool, ProjectionStop> {
-    driver::work(owner, 1)?;
+    driver::work(owner)?;
     Ok(left.steps.len() == right.steps.len() && prefix(left, right, owner)?)
 }
 
@@ -111,7 +111,7 @@ fn joined(join: &Join, branch: usize, owner: &DiagnosticBudget) -> Result<bool, 
         .0;
     let mut admission = Admission::new(owner);
     for candidate in &join.joined {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if admission.compare(candidate.as_bytes(), label.as_bytes())? {
             return Ok(true);
         }
@@ -139,10 +139,10 @@ fn free_ordinal(
     let text = program.text(node).map_err(Stop::Invariant)?;
     let mut ordinal = 0u64;
     loop {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         let mut held = false;
         for parallel in &configuration.parallels {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if !parallel.alive || parallel.node != node || parallel.ordinal != ordinal {
                 continue;
             }
@@ -159,7 +159,7 @@ fn free_ordinal(
             for (label, _) in &join.branches {
                 let branch = child_path(&parent.path, text, label, ordinal, owner)?;
                 for thread in &configuration.threads {
-                    driver::work(owner, 1)?;
+                    driver::work(owner)?;
                     if thread.alive && prefix(&branch, &thread.path, owner)? {
                         held = true;
                         break;
@@ -187,7 +187,7 @@ pub(super) fn fork(
     program: &Program<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<ParallelIndex, Stop> {
-    driver::work(owner, program.controls.len().saturating_add(1))?;
+    driver::work(owner)?;
     let join = program
         .joins
         .get(&node)
@@ -259,7 +259,7 @@ pub(super) fn join_enabled_all(
     program: &Program<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<Option<bool>, Stop> {
-    driver::work(owner, program.controls.len().saturating_add(1))?;
+    driver::work(owner)?;
     let parallel = configuration
         .parallels
         .get(parallel.0)
@@ -278,7 +278,7 @@ pub(super) fn join_enabled_all(
     for label in &join.joined {
         let mut index = None;
         for (at, (candidate, _)) in join.branches.iter().enumerate() {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if admission.compare(label.as_bytes(), candidate.as_bytes())? {
                 index = Some(at);
                 break;
@@ -307,7 +307,7 @@ pub(super) fn join(
     program: &Program<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<(), Stop> {
-    driver::work(owner, program.controls.len().saturating_add(1))?;
+    driver::work(owner)?;
     let parallel = configuration
         .parallels
         .get(index.0)
@@ -336,7 +336,7 @@ pub(super) fn join(
         }
         for at in 0..configuration.threads.len() {
             for root in &roots {
-                driver::work(owner, 1)?;
+                driver::work(owner)?;
                 if configuration.threads[at].alive
                     && running(configuration.threads[at].status)
                     && prefix(
@@ -353,7 +353,7 @@ pub(super) fn join(
         for at in 0..configuration.parallels.len() {
             let holder = configuration.parallels[at].parent;
             for root in &roots {
-                driver::work(owner, 1)?;
+                driver::work(owner)?;
                 if configuration.parallels[at].alive
                     && prefix(
                         &configuration.threads[root.0].path,
@@ -380,7 +380,7 @@ pub(super) fn join(
                 .ok_or_else(|| fault("a-branch-index-is-authored"))?
                 .1;
             for (node, binding) in configuration.threads[child.0].bindings.entries(owner)? {
-                driver::work(owner, program.controls.len().saturating_add(1))?;
+                driver::work(owner)?;
                 if program.escapes(body, node).map_err(Stop::Invariant)? {
                     driver::push_ready(&mut escaped, (node, binding), 16, owner)?;
                 }
@@ -412,13 +412,13 @@ fn reaches(
     program: &Program<'_>,
     owner: &DiagnosticBudget,
 ) -> Result<bool, Stop> {
-    driver::work(owner, program.controls.len().saturating_add(1))?;
+    driver::work(owner)?;
     let Some(slot) = program.binder_of.get(&node).copied() else {
         return Ok(false);
     };
     let mut holder = holder;
     loop {
-        driver::work(owner, program.controls.len().saturating_add(1))?;
+        driver::work(owner)?;
         let thread = configuration
             .threads
             .get(holder.0)
@@ -482,7 +482,7 @@ pub(super) fn normalize(
     owner: &DiagnosticBudget,
 ) -> Result<(), Stop> {
     for at in 0..configuration.threads.len() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if !configuration.threads[at].alive {
             continue;
         }
@@ -497,7 +497,7 @@ pub(super) fn normalize(
         }
     }
     for parallel in &mut configuration.parallels {
-        driver::work(owner, parallel.children.len().saturating_add(1))?;
+        driver::work(owner)?;
         if parallel.alive && parallel.joined {
             parallel.alive = parallel.children.iter().any(|child| {
                 configuration
@@ -520,7 +520,7 @@ pub(super) fn normalize(
         configuration.threads[at]
             .bindings
             .retain_with(owner, |node, _| {
-                driver::work(owner, kept.len().saturating_add(1))?;
+                driver::work(owner)?;
                 Ok::<_, Stop>(kept.contains(&node))
             })?;
     }

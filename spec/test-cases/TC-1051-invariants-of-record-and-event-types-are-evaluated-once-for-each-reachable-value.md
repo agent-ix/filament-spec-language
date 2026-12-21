@@ -15,7 +15,7 @@ relationships:
 Verify `evaluate_value_invariants` and the `ValueInvariants` selection: the
 values an observation and an invocation reach, one result for each, the
 logical violation with no code or cause, the FR-207 path of each result, the
-result order, the outcome, the shared budget, and the evaluation of an
+result order, the outcome, caller bounds, and the evaluation of an
 object-type, process and state-machine invariant. These are FSpec
 [TC-235](ix://agent-ix/filament-specification/TC-235) M13 run 1, M14 run 1 and M16
 run 1. Scope: FR-366-AC-4 to FR-366-AC-9 and FR-106-AC-48.
@@ -24,8 +24,8 @@ Catches an evaluation that reads only the object's own fields and skips a
 collection element, a present optional or a parameter; one that deduplicates
 equal values; one that reports a violation with a code; one that roots a
 parameter value at the current observation; one that evaluates an event type
-with no value; one that follows a reference field; and one that charges a
-record field read.
+with no value; one that follows a reference field; and one that evaluates a
+record field as a separate invariant value.
 
 ## Test Procedure
 
@@ -40,7 +40,7 @@ current observation `s1` holds one `Order` object `o1` with `total`
 snapshot is labelled `s2` and its `post` snapshot `s3`. Labels are compared as
 FSpec FR-207 compares an observation key, so `s1` orders before `s2`. Admit by
 `ValueInvariants { snapshot: s1, invocation: i1 }` and evaluate with an
-unlimited meter unless a step says otherwise. Tag the tests
+sufficient bounds unless a step says otherwise. Tag the tests
 `#[trace("TC-1051", "FR-366-AC-n")]`.
 
 1. Admit and evaluate **F** (FR-106-AC-48, FR-366-AC-4).
@@ -65,8 +65,8 @@ unlimited meter unless a step says otherwise. Tag the tests
    `Money` values (FR-366-AC-7).
 8. Admit step 1 with a `pre` document as `snapshot`, then with `i1` missing
    `amount` (FR-106-AC-48).
-9. Evaluate step 1 with a meter that denies the fourth charge, then the third
-   (FR-366-AC-8).
+9. Evaluate step 1 with a value bound that stops during `history[0]`, then a
+   smaller bound that stops the first value (FR-366-AC-8).
 10. **F** plus `Money/Stable`, an `ocl` clause (FR-366-AC-8).
 11. The M16 process `Fulfilment` with the type-level invariant
     `NonNegativeAttempts` (`self.attempts >= 0`), observation `s1` holding the
@@ -93,7 +93,7 @@ unlimited meter unless a step says otherwise. Tag the tests
    at `(s2, invocation i1 parameter amount)` with no steps. The outcome is
    `False`.
 2. The six results are equal in value and order; two evaluations give equal
-   charge logs.
+   results.
 3. The result at `o1.quoted` is unchanged, and `o1.history[0]` is
    `Completed(true)` still.
 4. No result for `Occurred` and outcome `True`.
@@ -108,13 +108,10 @@ unlimited meter unless a step says otherwise. Tag the tests
    buddy`.
 8. The `pre` document refuses `wrong_snapshot`/`wrong-observation`; the missing
    parameter refuses `invalid_runtime_input`/`missing-member`.
-9. Each value costs three charges: `ordering.operands`,
-   `ordering.arithmetic`, `ordering.result-retain`; reading a record field
-   charges nothing. With the fourth charge denied the evaluation returns the
-   one result for `discount` and `Incomplete` with
-   `resource_exhausted`/`insufficient-next-charge`, the denied charge being the
-   `ordering.operands` of `[member history, index 0]`, which has no result.
-   With the third charge denied it returns no result and `Incomplete`.
+9. With the first bound the evaluation returns the one result for `discount`
+   and `Incomplete`; the stopped value at `[member history, index 0]` and later
+   values have no result. With the smaller bound it returns no result and
+   `Incomplete`.
 10. The six results of step 1 are unchanged and none is for `Stable`.
 11. `NonNegativeAttempts` has two results, `Completed(true)` at `(s1, object
     r1)` and `Completed(false)` at `(s1, object r2)`, no steps, and outcome

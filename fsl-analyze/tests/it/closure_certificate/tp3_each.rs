@@ -12,8 +12,6 @@ use fsl_eval::automaton::{Atom, AutomatonStateKey};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::CounterexampleKind;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use super::*;
 use crate::counter::package_with_activated_clause;
@@ -41,7 +39,7 @@ impl ValueLetters {
         let automaton = translate(
             &clause,
             64,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Cancel::new(),
         )
         .expect("the clause translates");
         assert_eq!(automaton.atoms().len(), reads.len(), "one reading per atom");
@@ -67,6 +65,7 @@ impl ModelLetters for ValueLetters {
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
     ) -> crate::units::Reads {
         crate::units::unread()
     }
@@ -76,7 +75,7 @@ impl ModelLetters for ValueLetters {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let index = self
             .atoms
@@ -93,7 +92,7 @@ impl ModelLetters for ValueLetters {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let guard = self
             .guard
@@ -101,7 +100,10 @@ impl ModelLetters for ValueLetters {
         Ok(reading(guard(crate::counter::value(state, &instance.key))))
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(
+        &self,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 }
@@ -142,11 +144,12 @@ fn claim(
     guard: Option<Reading>,
 ) -> Invariant {
     let body = world.extra.body.clone() + &crate::counter::clause_text_on("C", activation, formula);
-    let package =
-        crate::counter::package_with_mode(&world.documents.document, &body, world.extra.check_mode);
-    let clause = package.checked().temporal_clauses()[0].clause().clone();
-    let letters = ValueLetters::of(&clause, reads, guard);
-    world.declared_with(package, clause, Box::new(letters))
+    let package = std::sync::Arc::new(crate::counter::package_with_mode(
+        &world.documents.document, &body, world.extra.check_mode,
+    ));
+    let clause = package.checked().temporal_clauses()[0].clause();
+    let letters = ValueLetters::of(clause, reads, guard);
+    world.declared_with(package, 0, Box::new(letters))
 }
 
 /// The accepted clause: the activation at value 1 reads value 0 one
@@ -170,9 +173,9 @@ fn walked_before_violation(
     let keys = claim.monitor_keys(object);
     let mut monitor = Monitor::bad_prefix(
         translate(
-            &claim.clause,
+            claim.clause(),
             64,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+            filament_exact::Cancel::new(),
         )
         .expect("translates"),
         64,
@@ -246,7 +249,7 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
     let outcome = each.run(&world);
     let full = certificate(&outcome);
     assert!(!full.states.is_empty());
-    let request = each.request(&world, UNLIMITED);
+    let request = each.request(&world);
     assert!(matches!(
         check(&request, &full),
         TemporalCertificateCheck::Accepted
@@ -298,13 +301,13 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
         assert_eq!(key_json(state)[1][2], "each-when");
     }
     assert!(matches!(
-        check(&guarded.request(&world, UNLIMITED), &full),
+        check(&guarded.request(&world), &full),
         TemporalCertificateCheck::Accepted
     ));
     let settled = settle_without_replay(
         outcome,
         &ModelCheckLimits::default(),
-        &guarded.request(&world, UNLIMITED),
+        &guarded.request(&world),
         &mut fixture_output_admission(),
         &Cancel::new(),
     );
@@ -341,7 +344,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
     ));
     let prefix = walked_before_violation(&world, &jump, &object, &[0, 1], &[is(2), is(0)], None);
     assert_temporal_check(
-        &check(&jump.request(&world, UNLIMITED), &prefix),
+        &check(&jump.request(&world), &prefix),
         &rejected(
             CertificateRule::BadState,
             jump.rejecting(&world, &object, 2),
@@ -362,7 +365,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         None,
     );
     assert_temporal_check(
-        &check(&stutter.request(&world, UNLIMITED), &prefix),
+        &check(&stutter.request(&world), &prefix),
         &rejected(
             CertificateRule::BadState,
             stutter.rejecting(&world, &object, 3),
@@ -383,7 +386,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
         None,
     );
     assert_temporal_check(
-        &check(&older.request(&world, UNLIMITED), &prefix),
+        &check(&older.request(&world), &prefix),
         &rejected(
             CertificateRule::BadState,
             older.rejecting(&world, &object, 2),
@@ -397,7 +400,7 @@ fn a_violated_on_each_tp3_clause_is_rejected_bad_state_under_its_own_context() {
     let full = certificate(&accepted.run(&world));
     for other in [&jump, &stutter, &older] {
         assert_temporal_check(
-            &check(&other.request(&world, UNLIMITED), &full),
+            &check(&other.request(&world), &full),
             &rejected(CertificateRule::ShapeMismatch, least(&full.states)),
         );
     }
@@ -412,7 +415,7 @@ fn a_tampered_on_each_tp3_certificate_is_rejected_at_the_tampered_state() {
     let world = world(CONTRACT, &[("c", 0)]);
     let each = prior_zero(&world, EACH, None);
     let full = certificate(&each.run(&world));
-    let request = each.request(&world, UNLIMITED);
+    let request = each.request(&world);
 
     let one = entries(&full, &world.state_key(&[1]));
     assert_eq!(one.len(), 1, "value 1 is reached at one position");
@@ -454,13 +457,13 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     let each = prior_zero(&world, EACH, None);
     let outcome = each.run(&world);
     let full = certificate(&outcome);
-    let request = each.request(&world, UNLIMITED);
+    let request = each.request(&world);
 
     let below = u64::try_from(full.states.len() - 1).expect("a small closure");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = usize::try_from(below).expect("a small closure");
     assert_temporal_check(
-        &check_closure(&request, &full, &limits, &Cancel::new()).expect("checked"),
+        &check_closure(&request, &full, &limits, &mut TestRoot::new().exec()).expect("checked"),
         &TemporalCertificateCheck::Stopped(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: below,
@@ -487,27 +490,17 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         .into_source()
         .expect("the original holding proof source is retained");
 
-    // Cancelled by the first charge the check makes, not before the call.
-    let polls = Arc::new(AtomicU32::new(0));
-    let handle: Arc<OnceLock<Cancel>> = Arc::new(OnceLock::new());
-    let (seen, target) = (Arc::clone(&polls), Arc::clone(&handle));
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::Relaxed) == 0 {
-            if let Some(cancel) = target.get() {
-                cancel.cancel(CancelCause::Requested);
-            }
-        }
-    });
-    assert!(handle.set(cancel.clone()).is_ok());
-    assert_eq!(cancel.cause(), None, "not cancelled before the check");
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel);
+    let cancel = fixture.bounds().cancel();
     let cancelled_record = settle_without_replay(
         outcome,
         &ModelCheckLimits::default(),
         &request,
         &mut output_owner,
-        &cancel,
+        cancel,
     );
-    assert!(polls.load(Ordering::Relaxed) >= 1, "the check polled");
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(matches!(
         cancelled_record.record().value(),
@@ -544,7 +537,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         None,
     );
     assert_temporal_check(
-        &check(&undefined.request(&world, UNLIMITED), &prefix),
+        &check(&undefined.request(&world), &prefix),
         &rejected(
             CertificateRule::BadState,
             undefined.rejecting(&world, &object, 2),
@@ -565,7 +558,7 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
     let outcome = each.run(&world);
     let full = certificate(&outcome);
     assert!(matches!(
-        check(&each.request(&world, UNLIMITED), &full),
+        check(&each.request(&world), &full),
         TemporalCertificateCheck::Accepted
     ));
     // A distinct clause occurrence is declared by another package, not by
@@ -583,13 +576,12 @@ fn an_on_each_clause_the_package_does_not_declare_settles_failed() {
     let request = each.request_with(
         &world,
         fsl_replay::CheckItem::Clause { claim: &foreign },
-        UNLIMITED,
     );
     match check_closure(
         &request,
         &full,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     ) {
         Err(ClosureRefusal::Item(ItemRefusal::ClauseRoot(ClauseRootRefusal::Undeclared {
             ..

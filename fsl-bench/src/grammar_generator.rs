@@ -81,7 +81,10 @@ pub fn oracle(outcome: &Result<EmittedUnit, FrontEndFailure>) -> Result<Verdict,
         }
         Err(StageFailure::Refused(refusal)) => &**refusal,
         Err(StageFailure::RefusedWithPayload(refusal, _)) => &***refusal,
-        Err(stopped @ (StageFailure::Cancelled(_) | StageFailure::Fault(_))) => {
+        Err(
+            stopped
+            @ (StageFailure::Cancelled(_) | StageFailure::Stopped(_) | StageFailure::Fault(_)),
+        ) => {
             return Err(OracleViolation {
                 reason: format!("not a refusal: {stopped:?}"),
             })

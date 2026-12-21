@@ -2,12 +2,58 @@
 //! The heap-stack domain walks of [`Domain::of_with_clock_references`],
 //! [`Domain::len_with_cache`] and [`Domain::nth_with_cache`] (and the
 //! [`Space`] walks they drive) against the recursive bodies they replaced.
+//! The recursion is the oracle; its leaves (a text domain, a size-ordered
+//! integer) and every value construction are the kernel's, under bounds
+//! wide enough that no fixture stops.
 
 use ix_trace_rs::trace;
 
+use filament_exact::CardinalityBound;
+
+use super::roomy::{self, composite, copy, interval, run};
+use super::values::Values;
 use super::*;
 
-/// The recursive body this module's walk replaced, kept as its oracle.
+/// Whether two generated values are one value under the kernel member
+/// equality: a value's `Debug` names only its kind.
+fn same_member(left: Option<&Value>, right: Option<&Value>) -> bool {
+    match (left, right) {
+        (Some(left), Some(right)) => matches!(
+            filament_exact::member_equal(
+                left,
+                right,
+                &super::values::tests::roomy_bounds(filament_exact::Cancel::new()),
+                &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 30),
+            ),
+            filament_exact::Outcome::Completed(true)
+        ),
+        (left, right) => left.is_none() && right.is_none(),
+    }
+}
+
+/// `index` as mixed-radix digits over `radices`, the first most
+/// significant; `None` when `index` is out of range or a radix is zero.
+fn product_digits(
+    mut index: u128,
+    radices: impl DoubleEndedIterator<Item = u128>,
+) -> Option<Vec<u128>> {
+    let mut digits = Vec::new();
+    for radix in radices.rev() {
+        digits.push(index.checked_rem(radix)?);
+        index = index.checked_div(radix)?;
+    }
+    if index != 0 {
+        return None;
+    }
+    digits.reverse();
+    Some(digits)
+}
+
+/// `base` to the `exponent`, saturating.
+fn power(base: u128, exponent: u64) -> u128 {
+    (0..exponent).fold(1u128, |product, _| product.saturating_mul(base))
+}
+
 /// The recursive body this module's walk replaced, kept as its oracle.
 fn space_of_recursive(
     value_type: &ValueType,
@@ -16,25 +62,24 @@ fn space_of_recursive(
     types: &TypeEnvironment,
     orders: &RecordOrders,
     visiting: &mut Vec<NodeKey>,
+    ctx: &EvalContext<'_>,
 ) -> Option<Space> {
     match value_type {
-        ValueType::Enum(shape) => Some(Space::Enum(
-            shape
-                .variants()
-                .enumerate()
-                .map(|(rank, variant)| {
-                    u32::try_from(rank)
-                        .ok()
-                        .map(|rank| Value::Enum(EnumMember::new(variant.clone(), rank)))
-                })
-                .collect::<Option<Vec<Value>>>()?,
-        )),
+        ValueType::Enum(shape) => {
+            let mut values = Values::new(ctx);
+            Some(Space::Enum(
+                shape
+                    .variants()
+                    .enumerate()
+                    .map(|(rank, variant)| values.enum_value(variant, u32::try_from(rank).ok()?))
+                    .collect::<Option<Vec<Value>>>()?,
+            ))
+        }
         ValueType::Composite(declaration) => {
             if visiting.contains(declaration) {
                 return None;
             }
-            let members: Vec<(bool, &ValueType)> = match types
-                .composite(declaration.clone())
+            let members: Vec<(bool, &ValueType)> = match composite(types, declaration)
                 .map(CompositeDeclaration::shape)?
             {
                 CompositeShape::Record(fields) => fields
@@ -57,7 +102,7 @@ fn space_of_recursive(
                     let spaces = declared
                         .into_iter()
                         .map(|member| {
-                            let verified = member.member()?.clone();
+                            let verified = Values::new(ctx).union_member_copy(member.member()?)?;
                             let positions = member
                                 .positions()
                                 .iter()
@@ -69,6 +114,7 @@ fn space_of_recursive(
                                         types,
                                         orders,
                                         visiting,
+                                        ctx,
                                     )
                                 })
                                 .collect::<Option<Vec<_>>>()?;
@@ -83,8 +129,16 @@ fn space_of_recursive(
             let fields = members
                 .into_iter()
                 .map(|(optional, member)| {
-                    space_of_recursive(member, objects, clock_references, types, orders, visiting)
-                        .map(|space| (optional, space))
+                    space_of_recursive(
+                        member,
+                        objects,
+                        clock_references,
+                        types,
+                        orders,
+                        visiting,
+                        ctx,
+                    )
+                    .map(|space| (optional, space))
                 })
                 .collect::<Option<Vec<_>>>()?;
             visiting.pop();
@@ -100,50 +154,58 @@ fn space_of_recursive(
                 selectors: None,
             })
         }
-        other => {
-            domain_of_recursive(other, objects, clock_references, types, orders).map(Space::Plain)
-        }
+        other => domain_of_recursive(other, objects, clock_references, types, orders, ctx)
+            .map(Space::Plain),
     }
 }
 
 /// The recursive body this module's walk replaced, kept as its oracle.
-fn space_len_recursive(space: &Space) -> u128 {
+fn space_len_recursive(space: &Space, ctx: &EvalContext<'_>) -> u128 {
     match space {
-        Space::Plain(domain) => domain_len_recursive(domain, &mut TextCache::default()),
+        Space::Plain(domain) => domain_len_recursive(domain, &mut TextCache::default(), ctx),
         Space::Enum(values) => values.len() as u128,
         Space::Union(members) => members.iter().fold(0u128, |total, (_, positions)| {
             total.saturating_add(positions.iter().fold(1u128, |product, space| {
-                product.saturating_mul(space_len_recursive(space))
+                product.saturating_mul(space_len_recursive(space, ctx))
             }))
         }),
         Space::Composite { fields, .. } => fields.iter().fold(1u128, |total, (optional, space)| {
-            total.saturating_mul(space_len_recursive(space).saturating_add(u128::from(*optional)))
+            total.saturating_mul(
+                space_len_recursive(space, ctx).saturating_add(u128::from(*optional)),
+            )
         }),
     }
 }
 
 /// The value at `index`; `None` past the end.
-fn space_nth_recursive(space: &Space, index: u128) -> Option<Value> {
+fn space_nth_recursive(space: &Space, index: u128, ctx: &EvalContext<'_>) -> Option<Value> {
     match space {
-        Space::Plain(domain) => domain_nth_recursive(domain, index, &mut TextCache::default()),
-        Space::Enum(values) => values.get(usize::try_from(index).ok()?).cloned(),
+        Space::Plain(domain) => domain_nth_recursive(domain, index, &mut TextCache::default(), ctx),
+        Space::Enum(values) => {
+            Values::new(ctx).copied_value(values.get(usize::try_from(index).ok()?)?)
+        }
         Space::Union(members) => {
             let mut remaining = index;
             for (member, positions) in members {
                 let count = positions.iter().fold(1u128, |product, space| {
-                    product.saturating_mul(space_len_recursive(space))
+                    product.saturating_mul(space_len_recursive(space, ctx))
                 });
                 if remaining >= count {
                     remaining -= count;
                     continue;
                 }
-                let digits = product_digits(remaining, positions.iter().map(space_len_recursive))?;
+                let digits = product_digits(
+                    remaining,
+                    positions
+                        .iter()
+                        .map(|space| space_len_recursive(space, ctx)),
+                )?;
                 let payload = positions
                     .iter()
                     .zip(digits)
-                    .map(|(space, digit)| space_nth_recursive(space, digit))
+                    .map(|(space, digit)| space_nth_recursive(space, digit, ctx))
                     .collect::<Option<Vec<_>>>()?;
-                return Some(UnionValue::from_admitted(member.clone(), payload));
+                return Values::new(ctx).union_value(member, payload);
             }
             None
         }
@@ -153,27 +215,26 @@ fn space_nth_recursive(space: &Space, index: u128) -> Option<Value> {
             order,
             ..
         } => {
-            if index >= space_len_recursive(space) {
+            if index >= space_len_recursive(space, ctx) {
                 return None;
             }
             let mut remaining = index;
-            let mut slots: Vec<Option<FieldValue>> = vec![None; fields.len()];
+            let mut slots: Vec<Option<FieldValue>> = (0..fields.len()).map(|_| None).collect();
             for slot in order.iter().rev() {
                 let (optional, space) = fields.get(*slot)?;
-                let radix = space_len_recursive(space).saturating_add(u128::from(*optional));
+                let radix = space_len_recursive(space, ctx).saturating_add(u128::from(*optional));
                 let digit = remaining.checked_rem(radix)?;
                 remaining = remaining.checked_div(radix)?;
                 *slots.get_mut(*slot)? = Some(match (optional, digit.checked_sub(1)) {
                     (true, None) => FieldValue::Absent,
-                    (true, Some(inner)) => FieldValue::Present(space_nth_recursive(space, inner)?),
-                    (false, _) => FieldValue::Present(space_nth_recursive(space, digit)?),
+                    (true, Some(inner)) => {
+                        FieldValue::Present(space_nth_recursive(space, inner, ctx)?)
+                    }
+                    (false, _) => FieldValue::Present(space_nth_recursive(space, digit, ctx)?),
                 });
             }
             let slots = slots.into_iter().collect::<Option<Vec<_>>>()?;
-            Some(from_admitted_slots(
-                declaration.clone(),
-                slots.into_boxed_slice(),
-            ))
+            Values::new(ctx).composite_value(declaration, slots)
         }
     }
 }
@@ -185,25 +246,30 @@ fn domain_of_recursive(
     clock_references: &[ClockPlaceReference],
     types: &TypeEnvironment,
     orders: &RecordOrders,
+    ctx: &EvalContext<'_>,
 ) -> Option<Domain> {
     match value_type {
         ValueType::Boolean => Some(Domain::Boolean),
         ValueType::Text(text_type) => Some(Domain::Text(*text_type)),
         ValueType::Int(interval) => {
-            let span = interval.upper().sub(interval.lower()).add(&Integer::one());
+            let mut values = Values::new(ctx);
+            let span = values.integer_sub(interval.upper(), interval.lower())?;
+            let span = values.integer_add(&span, &Integer::one())?;
+            let lower = values.integer_copy(interval.lower())?;
             Some(Domain::Int {
-                lower: interval.lower().clone(),
+                lower,
                 len: span.to_u64().map_or(u128::MAX, u128::from),
             })
         }
         ValueType::Option(payload) => Some(Domain::Option {
-            payload_type: payload.clone(),
+            payload_type: Arc::new(copy(payload)),
             inner: Box::new(domain_of_recursive(
                 payload,
                 objects,
                 clock_references,
                 types,
                 orders,
+                ctx,
             )?),
         }),
         // FR-120 "Applications" (STD-508): an enum, a record or tuple
@@ -218,6 +284,7 @@ fn domain_of_recursive(
             types,
             orders,
             &mut Vec::new(),
+            ctx,
         )
         .map(|space| Domain::Space(Box::new(space))),
         // FR-106 "Clock-reference domains": use the exact candidates the
@@ -228,18 +295,29 @@ fn domain_of_recursive(
             Some(Domain::Reference(
                 clock_references
                     .iter()
-                    .map(clock_reference_as_object)
+                    .map(roomy::clock_reference_as_object)
                     .collect::<Option<Vec<_>>>()?,
             ))
         }
-        ValueType::ClockReference => Some(Domain::ClockReference(clock_references.to_vec())),
-        ValueType::Reference(target) => Some(Domain::Reference(
-            objects
-                .iter()
-                .filter(|object| types.conforms(object.object_type().clone(), target.clone()))
-                .cloned()
-                .collect(),
-        )),
+        ValueType::ClockReference => {
+            let mut values = Values::new(ctx);
+            Some(Domain::ClockReference(
+                clock_references
+                    .iter()
+                    .map(|reference| values.clock_copy(reference))
+                    .collect::<Option<Vec<_>>>()?,
+            ))
+        }
+        ValueType::Reference(target) => {
+            let mut values = Values::new(ctx);
+            let mut admitted = Vec::new();
+            for object in objects {
+                if values.conforms(types, object.object_type(), target)? {
+                    admitted.push(roomy::copy_reference(object));
+                }
+            }
+            Some(Domain::Reference(admitted))
+        }
         // FR-120-AC-26: a sequence, set or bag with a declared maximum
         // over a finite element, an ordered set by its arrangements.
         ValueType::Collection(collection) => {
@@ -250,9 +328,12 @@ fn domain_of_recursive(
                 clock_references,
                 types,
                 orders,
+                ctx,
             )?);
-            let (collection, min, max) = ((**collection).clone(), bound.minimum(), bound.maximum());
-            match collection.kind() {
+            let kind = collection.kind();
+            let collection = Box::new(Values::new(ctx).copied_collection(collection)?);
+            let (min, max) = (bound.minimum(), bound.maximum());
+            match kind {
                 CollectionKind::Sequence => Some(Domain::Sequence {
                     collection,
                     element,
@@ -260,7 +341,7 @@ fn domain_of_recursive(
                     max,
                 }),
                 CollectionKind::Set | CollectionKind::Bag => Some(Domain::Combinations {
-                    repeat: collection.kind() == CollectionKind::Bag,
+                    repeat: kind == CollectionKind::Bag,
                     collection,
                     element,
                     min,
@@ -278,23 +359,24 @@ fn domain_of_recursive(
     }
 }
 
-/// The recursive body this module's walk replaced, kept as its oracle.
-fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
+/// The recursive body this module's walk replaced, kept as its oracle. A
+/// text leaf is counted by the kernel's own text walk.
+fn domain_len_recursive(domain: &Domain, cache: &mut TextCache, ctx: &EvalContext<'_>) -> u128 {
     match domain {
-        Domain::Attributed { inner, .. } => domain_len_recursive(inner, cache),
+        Domain::Attributed { inner, .. } => domain_len_recursive(inner, cache, ctx),
         Domain::Boolean => 2,
         Domain::SizeInteger { bits } => (1_u128 << (u32::from(*bits) + 1)) - 1,
         Domain::Int { len, .. } => *len,
-        Domain::Option { inner, .. } => domain_len_recursive(inner, cache).saturating_add(1),
+        Domain::Option { inner, .. } => domain_len_recursive(inner, cache, ctx).saturating_add(1),
         Domain::Reference(objects) => objects.len() as u128,
         Domain::ClockReference(references) => references.len() as u128,
         Domain::Listed(values) => values.len() as u128,
         Domain::CarriedQuantity(_) => unreachable!("the recursive oracle has no tester mode"),
-        Domain::Space(space) => space_len_recursive(space),
+        Domain::Space(space) => space_len_recursive(space, ctx),
         Domain::Sequence {
             element, min, max, ..
         } => {
-            let base = domain_len_recursive(element, cache);
+            let base = domain_len_recursive(element, cache, ctx);
             (*min..=*max).fold(0u128, |total, length| {
                 total.saturating_add(power(base, length))
             })
@@ -306,7 +388,7 @@ fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
             repeat,
             ..
         } => {
-            let base = domain_len_recursive(element, cache);
+            let base = domain_len_recursive(element, cache, ctx);
             (*min..=*max).fold(0u128, |total, count| {
                 total.saturating_add(combinations(base, u128::from(count), *repeat))
             })
@@ -314,61 +396,74 @@ fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
         Domain::Arrangements {
             element, min, max, ..
         } => {
-            let base = domain_len_recursive(element, cache);
+            let base = domain_len_recursive(element, cache, ctx);
             (*min..=*max).fold(0u128, |total, length| {
                 total.saturating_add(arrangements(base, u128::from(length)))
             })
         }
-        Domain::Text(text_type) => text_domain_count(text_type, cache)
-            .and_then(|count| count.to_string().parse::<u128>().ok())
+        Domain::Text(text_type) => Domain::Text(*text_type)
+            .len_with_cache(cache, ctx)
             .unwrap_or(u128::MAX),
     }
 }
 
-fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> Option<Value> {
+/// The value at `index`; `None` past the end. A text or size-ordered
+/// integer leaf is unranked by the kernel's own leaf walk.
+fn domain_nth_recursive(
+    domain: &Domain,
+    index: u128,
+    cache: &mut TextCache,
+    ctx: &EvalContext<'_>,
+) -> Option<Value> {
     match domain {
-        Domain::Attributed { inner, .. } => domain_nth_recursive(inner, index, cache),
+        Domain::Attributed { inner, .. } => domain_nth_recursive(inner, index, cache, ctx),
         Domain::Boolean => match index {
             0 => Some(Value::Boolean(false)),
             1 => Some(Value::Boolean(true)),
             _ => None,
         },
-        Domain::SizeInteger { bits } => size_integer_nth(*bits, index),
+        Domain::SizeInteger { bits } => Domain::SizeInteger { bits: *bits }
+            .nth_with_cache(index, cache, ctx)
+            .ok()?,
         Domain::Int { lower, len } => {
             if index >= *len {
                 return None;
             }
-            let offset = u64::try_from(index).ok()?;
-            Some(Value::Integer(lower.add(&Integer::from(offset))))
+            let mut values = Values::new(ctx);
+            let offset = values.index_integer(index)?;
+            Some(Value::Integer(values.integer_add(lower, &offset)?))
         }
         Domain::Option {
             payload_type,
             inner,
-        } => match index.checked_sub(1) {
-            None => Some(OptionValue::none(payload_type.as_ref().clone())),
-            Some(payload) => Some(OptionValue::from_admitted(
-                payload_type.as_ref().clone(),
-                Some(domain_nth_recursive(inner, payload, cache)?),
-            )),
-        },
+        } => {
+            let payload = match index.checked_sub(1) {
+                None => None,
+                Some(payload) => Some(domain_nth_recursive(inner, payload, cache, ctx)?),
+            };
+            Values::new(ctx).option_value(payload_type, payload)
+        }
         Domain::Reference(objects) => objects
             .get(usize::try_from(index).ok()?)
-            .cloned()
-            .map(Value::Reference),
-        Domain::ClockReference(references) => references
-            .get(usize::try_from(index).ok()?)
-            .cloned()
-            .map(Value::ClockReference),
-        Domain::Listed(values) => values.get(usize::try_from(index).ok()?).cloned(),
+            .map(|object| Value::Reference(roomy::copy_reference(object))),
+        Domain::ClockReference(references) => {
+            let reference = references.get(usize::try_from(index).ok()?)?;
+            Values::new(ctx)
+                .clock_copy(reference)
+                .map(Value::ClockReference)
+        }
+        Domain::Listed(values) => {
+            Values::new(ctx).copied_value(values.get(usize::try_from(index).ok()?)?)
+        }
         Domain::CarriedQuantity(_) => unreachable!("the recursive oracle has no tester mode"),
-        Domain::Space(space) => space_nth_recursive(space, index),
+        Domain::Space(space) => space_nth_recursive(space, index, ctx),
         Domain::Sequence {
             collection,
             element,
             min,
             max,
         } => {
-            let base = domain_len_recursive(element, cache);
+            let base = domain_len_recursive(element, cache, ctx);
             let mut remaining = index;
             for length in *min..=*max {
                 let count = power(base, length);
@@ -381,9 +476,9 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
                     digits.reverse();
                     let elements = digits
                         .into_iter()
-                        .map(|digit| domain_nth_recursive(element, digit, cache))
+                        .map(|digit| domain_nth_recursive(element, digit, cache, ctx))
                         .collect::<Option<Vec<Value>>>()?;
-                    return Some(from_admitted(collection.clone(), elements));
+                    return Values::new(ctx).collection_value(collection, elements);
                 }
                 remaining -= count;
             }
@@ -396,7 +491,7 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
             max,
             repeat,
         } => {
-            let base = domain_len_recursive(element, cache);
+            let base = domain_len_recursive(element, cache, ctx);
             let mut remaining = index;
             for count in *min..=*max {
                 let count = u128::from(count);
@@ -430,9 +525,9 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
                 }
                 let elements = indices
                     .into_iter()
-                    .map(|digit| domain_nth_recursive(element, digit, cache))
+                    .map(|digit| domain_nth_recursive(element, digit, cache, ctx))
                     .collect::<Option<Vec<Value>>>()?;
-                return Some(from_admitted(collection.clone(), elements));
+                return Values::new(ctx).collection_value(collection, elements);
             }
             None
         }
@@ -442,7 +537,7 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
             min,
             max,
         } => {
-            let base = domain_len_recursive(element, cache);
+            let base = domain_len_recursive(element, cache, ctx);
             let mut remaining = index;
             for length in *min..=*max {
                 let length = u128::from(length);
@@ -468,17 +563,15 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
                     }
                     used.push(digit);
                     used.sort_unstable();
-                    elements.push(domain_nth_recursive(element, digit, cache)?);
+                    elements.push(domain_nth_recursive(element, digit, cache, ctx)?);
                 }
-                return Some(from_admitted(collection.clone(), elements));
+                return Values::new(ctx).collection_value(collection, elements);
             }
             None
         }
-        Domain::Text(text_type) => {
-            let index = Integer::from_str(&index.to_string()).ok()?;
-            text_unrank(text_type, &index, cache)
-                .and_then(|text| admitted_text_value(text_type, &text))
-        }
+        Domain::Text(text_type) => Domain::Text(*text_type)
+            .nth_with_cache(index, cache, ctx)
+            .ok()?,
     }
 }
 
@@ -494,10 +587,26 @@ impl Rng {
 }
 
 fn int(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(
-        filament_exact::IntegerInterval::new(Integer::from(lower), Integer::from(upper))
-            .expect("nonempty"),
-    )
+    ValueType::Int(interval(Integer::from(lower), Integer::from(upper)))
+}
+
+fn option(payload: ValueType) -> ValueType {
+    run(|ctx| ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("roomy bounds"))
+}
+
+fn collection(
+    kind: CollectionKind,
+    element: ValueType,
+    bound: Option<CardinalityBound>,
+) -> ValueType {
+    run(|ctx| {
+        ValueType::collection(
+            CollectionType::new(kind, element, bound),
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("roomy bounds")
+    })
 }
 
 fn key(index: u8) -> NodeKey {
@@ -530,7 +639,7 @@ fn environment() -> TypeEnvironment {
                 FieldDeclaration::new("p", ValueType::Composite(key(1)), Presence::Required),
                 FieldDeclaration::new(
                     "q",
-                    ValueType::option(ValueType::Composite(key(0))),
+                    option(ValueType::Composite(key(0))),
                     Presence::Optional,
                 ),
             ]),
@@ -545,7 +654,7 @@ fn environment() -> TypeEnvironment {
             )]),
         ),
     ];
-    TypeEnvironment::new(declarations, []).expect("the declarations admit")
+    roomy::environment(declarations, []).expect("the declarations admit")
 }
 
 /// A random type over small scalars, the declared composites, an
@@ -564,7 +673,7 @@ fn random_type(rng: &mut Rng, depth: usize) -> ValueType {
         3 => ValueType::Reference(crate::test_ids::effective_id(b"Thing")),
         4 if rng.below(4) == 0 => ValueType::Integer,
         4 | 5 => ValueType::Boolean,
-        6 => ValueType::option(random_type(rng, depth - 1)),
+        6 => option(random_type(rng, depth - 1)),
         _ => {
             let kind = [
                 CollectionKind::Sequence,
@@ -573,14 +682,9 @@ fn random_type(rng: &mut Rng, depth: usize) -> ValueType {
                 CollectionKind::OrderedSet,
             ][rng.below(4)];
             let maximum = u64::try_from(rng.below(3)).expect("small");
-            let bound = (rng.below(6) != 0).then(|| {
-                filament_exact::CardinalityBound::new(0, maximum).expect("a nonempty bound")
-            });
-            ValueType::collection(CollectionType::new(
-                kind,
-                random_type(rng, depth - 1),
-                bound,
-            ))
+            let bound = (rng.below(6) != 0)
+                .then(|| CardinalityBound::new(0, maximum).expect("a nonempty bound"));
+            collection(kind, random_type(rng, depth - 1), bound)
         }
     }
 }
@@ -607,39 +711,46 @@ fn domain_walks_match_the_recursive_bodies() {
         } else {
             &RecordOrders::new()
         };
-        let walked = Domain::of_with_clock_references(&value_type, &objects, &[], &types, orders);
-        let expected = domain_of_recursive(&value_type, &objects, &[], &types, orders);
-        let (walked, expected) = match (walked, expected) {
-            (Some(walked), Some(expected)) => (walked, expected),
-            (None, None) => {
-                absent += 1;
-                continue;
-            }
-            (walked, expected) => panic!(
-                "{value_type:?}: walk {} against recursion {}",
-                walked.is_some(),
-                expected.is_some()
-            ),
-        };
-        built += 1;
-        let mut cache = TextCache::default();
-        let len = walked.len_with_cache(&mut cache);
-        assert_eq!(
-            len,
-            domain_len_recursive(&expected, &mut cache),
-            "{value_type:?}"
-        );
-        let probes = (0..len.min(200)).chain([len.saturating_sub(1), len]);
-        for index in probes {
-            let value = walked.nth_with_cache(index, &mut cache);
-            let oracle = domain_nth_recursive(&expected, index, &mut cache);
+        run(|ctx| {
+            let walked =
+                Domain::of_with_clock_references(&value_type, &objects, &[], &types, orders, ctx)
+                    .expect("roomy bounds");
+            let expected = domain_of_recursive(&value_type, &objects, &[], &types, orders, ctx);
+            let (walked, expected) = match (walked, expected) {
+                (Some(walked), Some(expected)) => (walked, expected),
+                (None, None) => {
+                    absent += 1;
+                    return;
+                }
+                (walked, expected) => panic!(
+                    "{value_type:?}: walk {} against recursion {}",
+                    walked.is_some(),
+                    expected.is_some()
+                ),
+            };
+            built += 1;
+            let mut cache = TextCache::default();
+            let len = walked
+                .len_with_cache(&mut cache, ctx)
+                .expect("roomy bounds");
             assert_eq!(
-                format!("{value:?}"),
-                format!("{oracle:?}"),
-                "{value_type:?} at {index}"
+                len,
+                domain_len_recursive(&expected, &mut cache, ctx),
+                "{value_type:?}"
             );
-            values += usize::from(value.is_some());
-        }
+            let probes = (0..len.min(200)).chain([len.saturating_sub(1), len]);
+            for index in probes {
+                let value = walked
+                    .nth_with_cache(index, &mut cache, ctx)
+                    .expect("roomy bounds");
+                let oracle = domain_nth_recursive(&expected, index, &mut cache, ctx);
+                assert!(
+                    same_member(value.as_ref(), oracle.as_ref()),
+                    "{value_type:?} at {index}"
+                );
+                values += usize::from(value.is_some());
+            }
+        });
     }
     assert!(built > 1000, "the generator builds domains: {built}");
     assert!(

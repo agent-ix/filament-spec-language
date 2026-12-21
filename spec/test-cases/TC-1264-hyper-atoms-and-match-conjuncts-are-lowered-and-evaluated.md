@@ -46,20 +46,22 @@ Acceptance Criteria.
    `evaluate_hyper_holds` for `NonInterference`'s atom:
    1. with components `(0, 0)` and `(1, 0)`, then `(0, 1)` and `(0, 0)`;
    2. for FR-176-AC-5's atom, with `(1, 0)` and `(0, 0)`;
-   3. with a zero-budget meter;
+   3. with a finite value or storage bound that stops the condition;
    4. with a `slots` vector of length 1;
-   5. with the first call repeated, keeping both charge logs.
+   5. with the first call repeated, comparing completed results and typed stops.
 4. Call `CheckedStepMatch::universal` for `NonInterference`'s `match` over
    `(step(0), step(0))`, `(stutter, stutter)`, `(step(0), step(1))` and
-   `(step(0), stutter)`, keeping each charge log.
+   `(step(0), stutter)`; verify short-circuiting after the first false
+   conjunct.
 5. Add, in turn, each of these as conjunct 2:
    - FR-176-AC-4's conjunct;
-   - a conjunct calling a declared function that exhausts the meter;
+   - a conjunct calling a declared function that reaches a finite bound;
    - a conjunct comparing `filament::value::ieee::sqrt` under `Float64[exact]`
      of a constant that is not a perfect square with a constant.
 
    For each, call `universal` over `(step(0), step(0))` and over
-   `(step(0), step(1))`, keeping the charge logs.
+   `(step(0), step(1))`, comparing completed readings, refusals and typed
+   stops.
 6. Run EN-1 (FR-176) with `CheckedHyperLetters` and `CheckedStepMatch` over
    ADR-023 §8's leaky and secure vaults. Repeat over the secure vault with
    step 5's FR-176-AC-4 conjunct.
@@ -133,18 +135,16 @@ Tag the tests `#[trace("TC-1264", "FR-487-AC-n")]`. Tag step 9's test
 - **Step 3:** in order:
   1. `Completed(true)`, then `Completed(false)`;
   2. `Undefined` with `division-by-zero`;
-  3. `Incomplete` with `resource_exhausted`/`insufficient-next-charge`;
-  4. `CallFailure::Fault`, with no charge;
-  5. an equal evaluation and an equal charge log.
-- **Step 4:** `Holds`, `Holds`, `Fails` and `Fails`. The third charge log
-  holds the charges of conjuncts 0 and 1, and the fourth holds conjunct 0's
-  charges only.
+  3. a typed stop naming its finite bound, needed amount and location;
+  4. `CallFailure::Fault` before evaluation;
+  5. equal completed evaluations and typed stops.
+- **Step 4:** `Holds`, `Holds`, `Fails` and `Fails`. Evaluation stops at the
+  first false conjunct, so later conjuncts do not affect either `Fails` result.
 - **Step 5:** over `(step(0), step(0))`, the three give
   `Undefined { conjunct: 2, cause: division-by-zero }`,
-  `Err(MatchIncomplete { conjunct: 2, .. })` and `Refused { conjunct: 2,
+  `Err(MatchStopped { conjunct: 2, .. })` and `Refused { conjunct: 2,
   outcome }` with the kernel `Refused` `ieee_not_exact` outcome. Over
-  `(step(0), step(1))`, each gives `Fails`, with no charge of conjunct 2 in
-  its log.
+  `(step(0), step(1))`, each gives `Fails` without evaluating conjunct 2.
 - **Step 6:** the leaky product has 10 reachable states and returns
   `Violated` with the §8.1 `Lockstep` counterexample. The secure product has
   8 states and returns `Holds{Exhaustive}`. The added conjunct gives

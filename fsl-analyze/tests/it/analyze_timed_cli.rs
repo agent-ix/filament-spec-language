@@ -9,17 +9,20 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Integer, Meter, Rational, Undefined};
+use filament_exact::{Cancel, Rational, Undefined};
 use fsl_analyze::model_check::digital::{
     check_digital, DigitalLimits, DigitalRefusal, DigitalRequest,
 };
+use crate::route::TestRoot;
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::TimedVacuity;
 use fsl_eval::simulation::model::{ModelSimState, TimedSystem};
 use fsl_eval::temporal::{AtomReading, CaptureReading, UndefinedCause};
+use fsl_eval::context::EvalContext;
 use fsl_replay::ZoneCertificateRefusal;
 use fsl_replay::{CounterexampleKind, ModelCheckOutcome};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -1111,19 +1114,16 @@ fn certified_delayed_send(item: &Value) -> &Value {
         step["transition"]["operation"], "ix://test/timed/Call/send",
         "{item}"
     );
-    let numerator: Integer = step["delay"]["numerator"]
-        .as_str()
-        .expect("a delay numerator")
-        .parse()
-        .expect("an integer");
-    let denominator: Integer = step["delay"]["denominator"]
-        .as_str()
-        .expect("a delay denominator")
-        .parse()
-        .expect("an integer");
-    let delay = Rational::new(numerator, denominator).expect("an exact delay");
+    let numerator = fixture_integer(step["delay"]["numerator"].as_str().expect("a delay numerator"));
+    let denominator = fixture_integer(
+        step["delay"]["denominator"]
+            .as_str()
+            .expect("a delay denominator"),
+    );
+    let delay = Rational::from_parts(&numerator, &denominator, fixture_bounds(), fixture_storage())
+        .expect("an exact delay");
     assert!(
-        delay >= Rational::from_integer(Integer::from(1_i64)),
+        !fixture_less(&delay, &fixture_rational(1, 1)),
         "the send guard requires at least 1 ms: {item}"
     );
     step
@@ -1233,12 +1233,17 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the same compiled package is admitted");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let fixture = FixtureContext::new();
     let identities = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, &mut budget)
+    let identities = fsl_package::ReadIdentityRows::read(&identities, &admitted, fixture.bounds(), fixture.storage())
         .expect("the original identity rows join");
     let equality = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
-    let equality = fsl_package::ReadEqualityRows::read(&equality, &admitted)
+    let equality = fsl_package::ReadEqualityRows::read(
+        &equality,
+        &admitted,
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the original equality rows join");
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
@@ -1246,13 +1251,16 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the original package supply joins");
-    let retained = fsl_eval::simulation::model::PackageModelInput::of(
+    let retained = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         request.packages,
         request.limits.normalization,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the timed input is admitted");
     let consumer = retained.input();
@@ -1260,26 +1268,31 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         panic!("one retained timed model");
     };
     let model_name = model.model().to_owned();
+    let root = TestRoot::with_cancel(fixture.bounds().cancel());
+    let mut exec = root.exec();
     let system = fsl_eval::simulation::model::ModelSystem::new(
         fsl_eval::simulation::model::ModelSimulationRequest {
             input: consumer,
             ..request
         },
+        &mut exec,
     )
     .expect("the same snapshot and population bind to the package");
-    let timed = TimedSystem::new(&system, &model_name).expect("the carried timed model");
-    let initial = timed.initial().expect("the original initial state");
+    let timed = TimedSystem::new(&system, &model_name, &exec).expect("the carried timed model");
+    let initial = timed
+        .initial(&exec)
+        .expect("the original initial state");
     let [initial] = initial.as_slice() else {
         panic!("one original initial state");
     };
     let sends: Vec<_> = timed
-        .guarded_steps(initial.discrete())
+        .guarded_steps(initial.discrete(), &mut exec)
         .expect("the admitted guards expand")
         .into_iter()
         .filter(|step| step.operation().contains("ix://test/timed/Call/send"))
         .collect();
     assert!(!sends.is_empty(), "the send has genuine successors");
-    let whole = |value: i64| Rational::from_integer(Integer::from(value));
+    let whole = |value: i64| fixture_rational(value, 1);
     for send in &sends {
         // Composition keeps the first clause as the display owner. Both
         // clauses' independent bounds remain in the joined part below.
@@ -1290,8 +1303,11 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
         assert_eq!(part.len(), 2, "both independent constraints: {send:?}");
         assert!(part.iter().all(|constraint| constraint.place() == 0));
         let enabled = |value| {
-            part.iter()
-                .all(|constraint| constraint.holds(&[whole(value)][..]))
+            part.iter().all(|constraint| {
+                constraint
+                    .holds(&[whole(value)][..], fixture_bounds(), fixture_storage())
+                    .expect("the fixture comparison fits")
+            })
         };
         assert!(!enabled(0), "the first clause excludes an early send");
         assert!(enabled(1));
@@ -1492,9 +1508,9 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
         &["a", "z"],
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let inner = system.clause_letters(node).expect("clause letters");
+    let inner = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let letters = DifferentBindingAtoms {
         inner: &inner,
         reads: RefCell::new(BTreeMap::new()),
@@ -1511,7 +1527,8 @@ fn digital_automaton_states_are_the_maximum_per_binding() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+    let outcome = check_digital(&request, &mut TestRoot::new().exec())
+        .expect("digital route accepts");
     let ModelCheckOutcome::Violated { stats, .. } = outcome.outcome else {
         panic!("the false binding refutes: {outcome:?}");
     };
@@ -1535,7 +1552,7 @@ impl ModelLetters for DifferentBindingAtoms<'_> {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         *self
             .reads
@@ -1553,26 +1570,26 @@ impl ModelLetters for DifferentBindingAtoms<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, exec)
     }
 
     fn captures(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, exec)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(&self, atom: FormulaNodeId, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
@@ -1589,21 +1606,21 @@ impl ModelLetters for UndefinedOnIdleActivation<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, exec)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let reads = self.activation_reads.get();
         self.activation_reads.set(reads.saturating_add(1));
         if reads == 0 {
-            self.inner.activation(instance, state, meter)
+            self.inner.activation(instance, state, exec)
         } else {
             Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
@@ -1615,17 +1632,17 @@ impl ModelLetters for UndefinedOnIdleActivation<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, exec)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(&self, atom: FormulaNodeId, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
@@ -1647,9 +1664,9 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let letters = UndefinedOnIdleActivation {
         inner: &letters,
         activation_reads: Cell::new(0),
@@ -1666,7 +1683,8 @@ fn digital_idle_tail_undefined_reading_is_a_violation() {
             max_automaton_states: u64::MAX,
         },
     };
-    let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+    let outcome = check_digital(&request, &mut TestRoot::new().exec())
+        .expect("digital route accepts");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
         panic!("the idle-tail read is a violation: {outcome:?}");
     };
@@ -1729,9 +1747,9 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
     for keys in [["a", "z"], ["z", "a"]] {
         let world = undefined_beside_a_refuted_branch(&keys);
         let system = world.system();
-        let timed = TimedSystem::new(&system, "M").expect("timed model");
+        let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("clause letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
         let request = DigitalRequest {
             subject: &timed,
             clause: node.clause(),
@@ -1747,7 +1765,8 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
                 max_automaton_states: u64::MAX,
             },
         };
-        let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+        let outcome = check_digital(&request, &mut TestRoot::new().exec())
+            .expect("digital route accepts");
         let ModelCheckOutcome::Violated { counterexample, .. } = outcome.outcome else {
             panic!("{keys:?}: the cycle at phase 2 refutes instance a: {outcome:?}");
         };
@@ -1764,7 +1783,7 @@ fn digital_undefined_position_without_divergence_does_not_hide_a_refutation() {
         assert_eq!(counterexample.prefix.len(), 1, "{keys:?}: Timeout(a)");
         assert_eq!(
             counterexample.prefix[0].delay,
-            Some(Rational::from_integer(Integer::from(0_u64))),
+            Some(fixture_rational(0, 1)),
             "{keys:?}"
         );
     }
@@ -2292,9 +2311,9 @@ fn digital_on(
     world: &crate::timed_world::World,
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) -> ModelCheckOutcome {
-    let timed = TimedSystem::new(system, "M").expect("timed model");
+    let timed = TimedSystem::new(system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
@@ -2303,7 +2322,7 @@ fn digital_on(
         letters: &letters,
         limits: UNLIMITED,
     };
-    check_digital(&request, &Cancel::new())
+    check_digital(&request, &mut TestRoot::new().exec())
         .expect("digital route accepts")
         .outcome
 }
@@ -2312,9 +2331,9 @@ fn digital_on(
 /// (FR-243 rule (f)).
 fn digital_declines_fairness(world: &crate::timed_world::World) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let request = DigitalRequest {
         subject: &timed,
         clause: node.clause(),
@@ -2323,7 +2342,8 @@ fn digital_declines_fairness(world: &crate::timed_world::World) {
         letters: &letters,
         limits: UNLIMITED,
     };
-    let found = check_digital(&request, &Cancel::new()).map(|checked| checked.outcome);
+    let found = check_digital(&request, &mut TestRoot::new().exec())
+        .map(|checked| checked.outcome);
     assert!(
         matches!(
             found,
@@ -2402,10 +2422,10 @@ fn digital_clocks_pass_an_undefined_time_locked_initial_state() {
             identity: "locked".to_owned(),
         },
     );
-    let system = fsl_eval::simulation::model::ModelSystem::new(request).expect("admits");
+    let system = fsl_eval::simulation::model::ModelSystem::new(request, &mut crate::route::TestRoot::new().exec()).expect("admits");
     assert_eq!(
         system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .len(),
         2
@@ -2463,10 +2483,10 @@ impl ModelLetters for CountedLetters<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         self.atoms.set(self.atoms.get() + 1);
-        let reading = self.inner.atom(atom, instance, state, meter)?;
+        let reading = self.inner.atom(atom, instance, state, exec)?;
         if matches!(reading, AtomReading::False) && self.undefine_first_false.replace(false) {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
@@ -2479,26 +2499,26 @@ impl ModelLetters for CountedLetters<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, exec)
     }
 
     fn captures(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, exec)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(&self, atom: FormulaNodeId, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
@@ -2512,9 +2532,9 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         &format!("{}{body}", crate::timed_world::DENSE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed model");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).expect("timed model");
     let node = &world.package.checked().temporal_clauses()[0];
-    let inner = system.clause_letters(node).expect("clause letters");
+    let inner = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let letters = CountedLetters::new(&inner, undefine_first_false);
     let request = DigitalRequest {
         subject: &timed,
@@ -2524,7 +2544,8 @@ fn digital_over(model: &[u8], body: &str, undefine_first_false: bool) -> (ModelC
         letters: &letters,
         limits: UNLIMITED,
     };
-    let outcome = check_digital(&request, &Cancel::new()).expect("digital route accepts");
+    let outcome = check_digital(&request, &mut TestRoot::new().exec())
+        .expect("digital route accepts");
     (outcome.outcome, letters.atoms.get())
 }
 
@@ -2987,7 +3008,7 @@ fn a_tampered_undefined_position_state_is_rejected() {
         locked_undefined_world("always eventually holds(true)"),
     ];
     for (index, world) in worlds.iter().enumerate() {
-        let certificate = proved(claim(world, ZoneCheckLimits::default(), &Cancel::new()));
+        let mut certificate = proved(claim(world, ZoneCheckLimits::default(), &Cancel::new()));
         let rejects = |tampered: &crate::zone_search::Certificate, what: &str| {
             let verdict = crate::zone_search::check(
                 world,
@@ -3011,20 +3032,20 @@ fn a_tampered_undefined_position_state_is_rejected() {
             .filter(|node| node.automaton_state == reserved)
             .count();
         assert_eq!(past > 0, index < 2, "world {index}");
-        for (at, node) in certificate.nodes.iter().enumerate() {
-            let mut tampered = certificate.clone();
-            tampered.nodes[at].automaton_state = if node.automaton_state == reserved {
+        for at in 0..certificate.nodes.len() {
+            let original = certificate.nodes[at].automaton_state;
+            certificate.nodes[at].automaton_state = if original == reserved {
                 defined
             } else {
                 reserved
             };
-            rejects(&tampered, &format!("node {at}"));
+            rejects(&certificate, &format!("node {at}"));
+            certificate.nodes[at].automaton_state = original;
         }
-        let mut tampered = certificate.clone();
-        for node in &mut tampered.nodes {
+        for node in &mut certificate.nodes {
             node.automaton_state = reserved;
         }
-        rejects(&tampered, "every node reserved");
+        rejects(&certificate, "every node reserved");
     }
 }
 
@@ -3040,7 +3061,7 @@ fn no_component_reason_certifies_a_divergent_undefined_reading() {
 
     let fair =
         unfair_phase_world("fair weak M::Call::go; always eventually holds(mod_defined(c.phase))");
-    let certificate = proved(claim(&fair, ZoneCheckLimits::default(), &Cancel::new()));
+    let mut certificate = proved(claim(&fair, ZoneCheckLimits::default(), &Cancel::new()));
     let open = unfair_phase_world("always eventually holds(mod_defined(c.phase))");
     let reasons = [
         None,
@@ -3049,18 +3070,17 @@ fn no_component_reason_certifies_a_divergent_undefined_reading() {
         Some(ComponentReason::Lacks(AcceptanceSet::Position)),
         Some(ComponentReason::Lacks(AcceptanceSet::Automaton(0))),
     ];
+    certificate.obligation.kind = fsl_route::deadlock::ObligationKind::Authored(
+        crate::zone_search::claim_occurrence(&open),
+    );
     for reason in reasons {
-        let mut forged = certificate.clone();
-        forged.obligation.kind = fsl_route::deadlock::ObligationKind::Authored(
-            crate::zone_search::claim_occurrence(&open),
-        );
         if let Some(reason) = &reason {
-            let components = forged.components.as_mut().expect("a component part");
+            let components = certificate.components.as_mut().expect("a component part");
             components.reasons.fill(reason.clone());
         }
         let verdict = crate::zone_search::check(
             &open,
-            &forged,
+            &certificate,
             fsl_replay::CertificateCheckLimits::default(),
         );
         assert!(

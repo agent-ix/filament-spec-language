@@ -9,7 +9,10 @@ use ix_trace_rs::trace;
 #[trace("FR-862-AC-10", "FR-862-AC-15")]
 #[test]
 fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
-    let graph = WireGraph::new([]).unwrap();
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    let graph = WireGraph::new([], bounds, storage).unwrap_or_else(|stop| {
+        std::panic::panic_any(stop)
+    });
     let raw = br#"{"kind":"boolean","value":true}"#;
     let value = read_corpus_witness_value(
         raw,
@@ -20,7 +23,7 @@ fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
         },
         &Cancel::new(),
     )
-    .unwrap();
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(matches!(value, WitnessValue::Boolean(true)));
     match read_corpus_declared_domain(
         b"null",
@@ -40,6 +43,9 @@ fn public_corpus_leaves_retain_native_values_and_distinguishable_payloads() {
     token.cancel(CancelCause::Deadline);
     assert!(
         matches!(read_corpus_declared_domain(b"null", "/d", &graph, ReplayLimits::default(), &token),
-        Err(ReplayLeafReadError::Cancelled { pointer, cause: CancelCause::Deadline }) if pointer == "/d")
+        Err(ReplayLeafReadError::Stopped {
+            pointer,
+            stop: filament_exact::Stop::Cancelled { cause: CancelCause::Deadline },
+        }) if pointer == "/d")
     );
 }

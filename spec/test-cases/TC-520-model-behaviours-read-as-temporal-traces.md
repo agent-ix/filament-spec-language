@@ -27,8 +27,8 @@ Scope: FR-125-AC-1 to FR-125-AC-5 and FR-125-AC-7 to FR-125-AC-18, FR-125-AC-23;
    behaviour's positions and anchors, under event-position false-extension
    and under infinite-trace.
 2. Evaluate FR-125-AC-2's three formulas over that behaviour.
-3. Evaluate FR-125-AC-3's two formulas over ADR-018 §6's lasso, reading the
-   meter's charges.
+3. Evaluate FR-125-AC-3's two formulas over ADR-018 §6's lasso, observing
+   the temporal result and its visited node-position pairs.
 4. Instantiate a clause with `over (c: Config::ConfigVersion)` over ADR-018
    §6's subject; build a subject with an empty `initial` list.
 5. Evaluate FR-125-AC-5's formula over ADR-018 §6's lasso, reading the
@@ -117,7 +117,8 @@ Tag the tests `#[trace("TC-520", "FR-125-AC-n")]`.
   position 3, with a transition identity distinct from `inc`'s.
 - Step 2: `false` under false-extension and `true` under infinite-trace for
   `always[0,5]`; `true`; `false`.
-- Step 3: `true` and `false`, one work unit per (node, position) visit.
+- Step 3: `true` and `false`; temporal visits are over the finite set of
+  clause node-position pairs in the lasso.
 - Step 4: two instances, `a` and `b`; `NoInitialState` before exploration.
 - Step 5: past reach 1, two loop copies (6 positions); the conjunction is
   `false` at 0, `true` at 3 and `true` at 9 by congruence; the formula is

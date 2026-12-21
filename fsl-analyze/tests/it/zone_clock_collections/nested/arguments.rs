@@ -54,9 +54,18 @@ fn round_trip(
     wire: &Value,
     clock: usize,
 ) -> usize {
-    let (read, identity) =
-        Certificate::from_wire_with_source(wire, certificate.obligation.clone(), timed).unwrap();
-    assert_eq!(read.to_wire_with_source(identity, timed).unwrap(), *wire);
+    let (read, identity) = Certificate::from_wire_with_source(
+        wire,
+        certificate.obligation.clone(),
+        timed,
+        &crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    assert_eq!(
+        read.to_wire_with_source(identity, timed, &crate::route::TestRoot::new().exec())
+            .unwrap(),
+        *wire
+    );
     assert_verdict(
         &verdict_within(world, NonZeroU64::MIN, &read),
         &ZoneCertificateVerdict::Accepted,
@@ -98,9 +107,17 @@ fn interleaved_zone_clock_binding_keeps_data_on_both_sides() {
 fn check_flat(clock: usize, gate: usize) {
     let world = flat(clock);
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN).unwrap();
+    let timed = TimedSystem::with_max_clocks(
+        &system,
+        "M",
+        NonZeroU64::MIN,
+        &crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let certificate = proved(claim_within(&world, NonZeroU64::MIN)).checked();
-    let wire = certificate.to_wire_with_source(json!({}), &timed).unwrap();
+    let wire = certificate
+        .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let edge = round_trip(&world, &timed, &certificate, &wire, clock);
     let transition = &wire["edges"][edge]["transition"];
     let schema = provider_definition("SourceTransitionIdentity");
@@ -136,8 +153,12 @@ fn check_flat(clock: usize, gate: usize) {
         let step = &mut forged["edges"][edge]["transition"];
         step["arguments"] = arguments;
         assert_valid(&schema, step, "structural shape does not bind parameters");
-        let read =
-            Certificate::from_wire_with_source(&forged, certificate.obligation.clone(), &timed);
+        let read = Certificate::from_wire_with_source(
+            &forged,
+            certificate.obligation.clone(),
+            &timed,
+            &crate::route::TestRoot::new().exec(),
+        );
         assert!(
             matches!(&read, Err(ZoneCertificateWireError::Shape(error))
                 if error.reason == TaskProductShapeReason::NotCanonical
@@ -207,9 +228,13 @@ pub(super) fn check_nested(
         ])
     );
     let reject = |wire: &Value, index: usize| {
-        let (read, _) =
-            Certificate::from_wire_with_source(wire, certificate.obligation.clone(), timed)
-                .unwrap();
+        let (read, _) = Certificate::from_wire_with_source(
+            wire,
+            certificate.obligation.clone(),
+            timed,
+            &crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         assert_verdict(
             &verdict_within(world, NonZeroU64::MIN, &read),
             &rejected(
@@ -254,9 +279,13 @@ fn earlier_missing_successor_precedes_later_stale_place() {
 
     let max = NonZeroU64::MIN;
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", max).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let certificate = proved(claim_within(&world, max)).checked();
-    let mut wire = certificate.to_wire_with_source(json!({}), &timed).unwrap();
+    let mut wire = certificate
+        .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let edges = wire["edges"].as_array_mut().unwrap();
     let find = |name: &str| {
         let operation = ident(&format!("Call/{name}"));
@@ -278,8 +307,13 @@ fn earlier_missing_successor_precedes_later_stale_place() {
     *slot = json!("0");
     edges.remove(idle);
     edges.push(stale);
-    let (read, _) =
-        Certificate::from_wire_with_source(&wire, certificate.obligation.clone(), &timed).unwrap();
+    let (read, _) = Certificate::from_wire_with_source(
+        &wire,
+        certificate.obligation.clone(),
+        &timed,
+        &crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     assert_verdict(
         &verdict_within(&world, max, &read),
         &rejected(

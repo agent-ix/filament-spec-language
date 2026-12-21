@@ -8,7 +8,7 @@ pub use fsl_semantics_value::value::{
     DimensionEquivalencePreimage, DimensionPreimage, FairnessTarget, HeaderLayer, LayerForm,
     Member, ModelRole, ModelSubject, NATIVE_DIAGNOSTICS_IDENTITY, NodeOwner, NominalRefusal,
     OwnerSelection, OwnerSubject, TemporalRole, Trigger, TypeArgumentAlias, UnitPreimage,
-    WitnessKind, WitnessRequest, identity_limit,
+    WitnessKind, WitnessRequest,
 };
 
 /// Closed enumeration identities and declaration admission.
@@ -17,6 +17,11 @@ pub mod enumeration {
         enum_value_key, enum_value_key_in, mint_union_variant_id, mint_variant_id,
         AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
     };
+}
+
+/// Shared value limits for callers that do not impose a value bound.
+pub mod limits {
+    pub use fsl_semantics_value::value::limits::VALUE_LIMITS_UNLIMITED;
 }
 
 /// Environment limits and stage-specific refusal construction.

@@ -5,7 +5,7 @@ use filament_contract_model::{CheckedNodeId, SelectedTupleDeclarationRow};
 use filament_exact::NodeKey;
 use serde::{Deserialize, Serialize};
 
-use super::{malformed, IdentityFileRefusal, IdentityMember};
+use super::{original, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::OriginalNodeKey;
 
 #[derive(Deserialize, Serialize)]
@@ -18,21 +18,29 @@ pub(super) struct ModelTupleJson {
 }
 
 impl ModelTupleJson {
-    pub(super) fn of(row: &SelectedTupleDeclarationRow) -> Result<Self, IdentityFileRefusal> {
+    pub(super) fn of(
+        row: &SelectedTupleDeclarationRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
         Ok(Self {
             structural_node: row.structural_node.clone(),
             selected_document: row.selected_document.to_string(),
             original_identity: row.original_identity.to_string(),
-            node_key: OriginalNodeKey::of(&row.node_key)
-                .map_err(|_| malformed(IdentityMember::ModelTuples))?,
+            node_key: OriginalNodeKey::of(&row.node_key, bounds, storage)
+                .map_err(original(IdentityMember::ModelTuples))?,
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedTupleDeclarationRow, IdentityFileRefusal> {
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedTupleDeclarationRow, IdentityFileRefusal> {
         let node_key: NodeKey = self
             .node_key
-            .key()
-            .map_err(|_| malformed(IdentityMember::ModelTuples))?;
+            .key(bounds, storage)
+            .map_err(original(IdentityMember::ModelTuples))?;
         Ok(SelectedTupleDeclarationRow::new(
             self.structural_node,
             self.selected_document,

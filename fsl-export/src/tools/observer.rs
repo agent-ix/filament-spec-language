@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Bounded TLC execution for an already mapped TLA+ module.
 
-use super::{probe, run, HostTools, Probed, RunBounds, RunEnd, Sandbox, Tool, ToolUnavailable};
+use super::{
+    probe, run_with_cancel, HostTools, Probed, RunBounds, RunEnd, Sandbox, Tool, ToolUnavailable,
+};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 use std::ffi::OsString;
@@ -10,14 +12,19 @@ use std::ffi::OsString;
 /// A missing or unusable tool is the export's `tool-unavailable` refusal
 /// (FR-1015), never a package without its observer.
 #[implements("FR-1015-AC-20")]
-pub(crate) fn probe_tlc() -> Result<Probed, ToolUnavailable> {
-    probe(Tool::Tlc, &HostTools::from_env())
+pub(crate) fn probe_tlc(cancel: &filament_exact::Cancel) -> Result<Probed, ToolUnavailable> {
+    probe(Tool::Tlc, &HostTools::from_env(), cancel)
 }
 
 /// Run the probed TLC as the observer of a successfully mapped TLA+ module.
 #[implements("FR-1018-AC-2")]
 #[ix_trace_rs::string_edge]
-pub(crate) fn observe_tlc(probed: &Probed, text: &str, obligations: &[String]) -> Value {
+pub(crate) fn observe_tlc(
+    probed: &Probed,
+    text: &str,
+    obligations: &[String],
+    cancel: &filament_exact::Cancel,
+) -> Value {
     let Some(module_line) = text.lines().next() else {
         return json!({"outcome": "tool-error", "reason": "the mapped module is empty"});
     };
@@ -59,7 +66,7 @@ pub(crate) fn observe_tlc(probed: &Probed, text: &str, obligations: &[String]) -
         config_path.file_name().unwrap_or_default().to_os_string(),
         module_path.file_name().unwrap_or_default().to_os_string(),
     ];
-    let output = run(
+    let output = run_with_cancel(
         probed,
         &args,
         &sandbox,
@@ -68,6 +75,7 @@ pub(crate) fn observe_tlc(probed: &Probed, text: &str, obligations: &[String]) -
             rss_bytes: 2 * 1024 * 1024 * 1024,
             output_bytes: 4 * 1024 * 1024,
         },
+        cancel,
     );
     let (code, stdout, stderr) = match output {
         RunEnd::Exited {
@@ -83,6 +91,9 @@ pub(crate) fn observe_tlc(probed: &Probed, text: &str, obligations: &[String]) -
         }
         RunEnd::OutputExceeded => {
             return json!({"outcome": "tool-error", "reason": "TLC output limit exceeded"});
+        }
+        RunEnd::Cancelled(_) => {
+            return json!({"outcome": "tool-error", "reason": "route cancelled"});
         }
     };
     let stdout = String::from_utf8_lossy(&stdout);

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Differential state and edge counts over the shared independent catalogue.
 
-use filament_exact::Cancel;
+use crate::route::TestRoot;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits};
 use fsl_route::reductions::Reductions;
 
-use crate::counter::UNLIMITED;
 use crate::state_space_catalogue::{Case, Family};
 use crate::state_space_oracle_support::{enumerate, Counts};
 
@@ -16,11 +15,12 @@ fn reference_counts(case: &Case) -> Counts {
 
 fn engine_counts(case: &Case) -> Counts {
     let world = case.world();
+    let root = TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            subject: world.subject(&["x"], UNLIMITED),
+            subject: world.subject(&["x"]),
             workers: 1,
             temporal_clock_selections: &[],
             item: ModelCheckItem::DeadlockFreedom,
@@ -30,7 +30,7 @@ fn engine_counts(case: &Case) -> Counts {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the finite graph is checked");
     let stats = outcome.stats();

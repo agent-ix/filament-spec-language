@@ -4,10 +4,10 @@
 mod native_key;
 mod recording_view;
 
+use crate::support::route;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use filament_exact::ScalarLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -33,20 +33,6 @@ use serde_json::json;
     reason = "shared TC-1070 fixture constructors are used by sibling integration tests"
 )]
 mod tc1070;
-
-const METER: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 struct Fixture {
     package: CheckedPackage,
@@ -147,8 +133,12 @@ fn fixture_for_template_with_event(
             .expect("Count maximum")["operands"]["value"] = "1".into();
     }
     let domain = serde_json::to_vec(&domain).expect("domain fixture serializes");
-    let packages =
-        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let mut source = tc1070::SOURCE.to_owned();
     source = source
         .replace("  capture order: M::Total = view.total;\n", "")
@@ -291,6 +281,8 @@ fn fixture_for_template_with_event(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let package = CheckedPackage::link(
@@ -300,6 +292,8 @@ fn fixture_for_template_with_event(
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("unit assembled")
         .check(
@@ -361,7 +355,6 @@ fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -391,8 +384,13 @@ fn subject(fixture: &Fixture) -> ProtocolSubject<'_> {
 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let subject = subject(fixture);
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("model subject built");
-    ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+    let model = ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("model subject built");
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built")
 }
 
 /// The package adapter executes the same retry histories, records and
@@ -420,10 +418,11 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic package admits");
-    let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -431,13 +430,16 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the selected witnesses admit");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &fixture.packages,
         ModelNormalizationLimits::default(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let mut native = subject(&fixture);
@@ -451,9 +453,14 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
     )
     .expect("native memory selection");
     assert!(native.model.simulation.source_package().is_none());
-    let model = ModelSystem::new(native.model.simulation.clone()).expect("package model subject");
+    let model = ModelSystem::new(
+        native.model.simulation.clone(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("package model subject");
     let package =
-        ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
+        ProtocolSystem::new_package(model, &native, Sc, &mut route::root(&route::bounds()))
+            .expect("package protocol subject");
     let expected = complete_fixture_graph(&source);
     let actual = complete_fixture_graph(&package);
     assert!(actual.states.iter().flat_map(|state| &state.steps)
@@ -499,7 +506,7 @@ fn package_protocol_forms_two_attempt_compensation_graph_and_footprints_match_so
                         let footprint = format!(
                             "{:?}",
                             system
-                                .footprint(live, transition)
+                                .footprint(live, transition, &mut route::root(&route::bounds()))
                                 .expect("transition footprint")
                         );
                         (id, reachable.states[*next].key.clone(), footprint)
@@ -548,10 +555,11 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("the authentic package admits");
-    let budget = || V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, read.admitted(), &mut budget())
+    let (witness_bounds, witness_storage) = fsl_package_base::V2ReadLimits::fixture()
+        .execution_resources(&filament_exact::Cancel::new());
+    let identities = fsl_package::identity_rows(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("identity witness");
-    let equality = fsl_package::equality_witness(&emission, read.admitted(), &mut budget())
+    let equality = fsl_package::equality_witness(&emission, read.admitted(), &witness_bounds, &witness_storage)
         .expect("equality witness");
     let bare = BarePackage::new(read.admitted())
         .with_supply(
@@ -559,13 +567,16 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget(),
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the selected witnesses admit");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &fixture.packages,
         ModelNormalizationLimits::default(),
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let mut native = subject(&fixture);
@@ -578,9 +589,14 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         &[],
     )
     .expect("native memory selection");
-    let model = ModelSystem::new(native.model.simulation.clone()).expect("package model subject");
+    let model = ModelSystem::new(
+        native.model.simulation.clone(),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("package model subject");
     let package =
-        ProtocolSystem::new_package(model, &native, Sc).expect("package protocol subject");
+        ProtocolSystem::new_package(model, &native, Sc, &mut route::root(&route::bounds()))
+            .expect("package protocol subject");
 
     let scheduler = package
         .fairness_set_with_targets(&[], &[])
@@ -760,29 +776,45 @@ type CendSuccessors = (
     Vec<(ProtocolTransition, ProtocolState<Sc>)>,
 );
 
+#[derive(Debug)]
+enum ProtocolWalkFailure {
+    Initial(fsl_eval::simulation::protocol::ProtocolRefusal),
+    Expansion(fsl_eval::simulation::ExpansionStop),
+    StateKey(fsl_eval::simulation::StateKeyError),
+    StateJson(serde_json::Error),
+}
+
 /// Find the first recovery step in a bounded breadth-first walk. This visits
 /// only the prefix needed by the assertion and stops after 256 unique states.
-fn recovery_cend_successors(system: &ProtocolSystem<'_, Sc>) -> Option<CendSuccessors> {
+fn recovery_cend_successors(
+    system: &ProtocolSystem<'_, Sc>,
+) -> Result<Option<CendSuccessors>, ProtocolWalkFailure> {
     bounded_step_successors(system, StepKind::CEnd)
 }
 
 fn bounded_step_successors(
     system: &ProtocolSystem<'_, Sc>,
     kind: StepKind,
-) -> Option<CendSuccessors> {
+) -> Result<Option<CendSuccessors>, ProtocolWalkFailure> {
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 
     const MAX_STATES: usize = 256;
     let initial = system
-        .try_initial()
-        .expect("initial states settle")
+        .try_initial(&mut route::root(&route::bounds()))
+        .map_err(ProtocolWalkFailure::Initial)?
         .into_iter()
-        .next()?;
-    let (key, _) = SubjectSystem::state_key(system, &initial).ok()?;
+        .next();
+    let Some(initial) = initial else {
+        return Ok(None);
+    };
+    let (key, _) = SubjectSystem::state_key(system, &initial, &route::root(&route::bounds()))
+        .map_err(ProtocolWalkFailure::StateKey)?;
     let mut queue = VecDeque::from([(initial, Vec::new())]);
     let mut visited = BTreeSet::from([key]);
     while let Some((state, prefix)) = queue.pop_front() {
-        let expansion = system.successors(&state).ok()?;
+        let expansion = system
+            .successors(&state, &mut route::root(&route::bounds()))
+            .map_err(ProtocolWalkFailure::Expansion)?;
         let cends: Vec<_> = expansion
             .successors
             .iter()
@@ -790,24 +822,27 @@ fn bounded_step_successors(
             .cloned()
             .collect();
         if !cends.is_empty() {
-            return Some((prefix, cends));
+            return Ok(Some((prefix, cends)));
         }
         for (transition, next) in expansion.successors {
-            let (key, _) = SubjectSystem::state_key(system, &next).ok()?;
+            let (key, _) = SubjectSystem::state_key(system, &next, &route::root(&route::bounds()))
+                .map_err(ProtocolWalkFailure::StateKey)?;
             if visited.contains(&key) {
                 continue;
             }
             if visited.len() == MAX_STATES {
-                return None;
+                return Ok(None);
             }
             visited.insert(key);
-            let identity = fsl_eval::simulation::protocol::transition_json(&transition)?;
+            let Some(identity) = fsl_eval::simulation::protocol::transition_json(&transition) else {
+                return Ok(None);
+            };
             let mut path = prefix.clone();
             path.push(identity);
             queue.push_back((next, path));
         }
     }
-    None
+    Ok(None)
 }
 
 /// Explore the complete small fixture, failing rather than treating a prefix
@@ -825,9 +860,12 @@ fn complete_fixture_graph(
     let mut states: Vec<ReachedState<Sc>> = Vec::new();
     let mut known = fsl_eval::simulation::StateKeyMap::default();
     let mut key_bytes = 0;
-    for state in system.try_initial().expect("initial states settle") {
+    for state in system
+        .try_initial(&mut route::root(&route::bounds()))
+        .expect("initial states settle")
+    {
         let key = system
-            .canonical_state_key(&state)
+            .canonical_state_key(&state, &route::root(&route::bounds()))
             .expect("initial state key");
         let reconstruction = system
             .reconstruction(&state)
@@ -846,11 +884,14 @@ fn complete_fixture_graph(
     let mut at = 0;
     while at < states.len() {
         let expansion = system
-            .successors(states[at].state.as_ref().expect("fixture retains states"))
+            .successors(
+                states[at].state.as_ref().expect("fixture retains states"),
+                &mut route::root(&route::bounds()),
+            )
             .expect("fixture expands completely");
         for (transition, state) in expansion.successors {
             let key = system
-                .canonical_state_key(&state)
+                .canonical_state_key(&state, &route::root(&route::bounds()))
                 .expect("successor state key");
             let next = if let Some(&index) = known.get(&key) {
                 index
@@ -882,23 +923,57 @@ fn complete_fixture_graph(
 fn replay_transition_path(
     system: &ProtocolSystem<'_, Sc>,
     path: &[serde_json::Value],
-) -> Option<serde_json::Value> {
+) -> Result<Option<serde_json::Value>, ProtocolWalkFailure> {
     use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 
     let mut state = system
-        .try_initial()
-        .expect("initial states settle")
+        .try_initial(&mut route::root(&route::bounds()))
+        .map_err(ProtocolWalkFailure::Initial)?
         .into_iter()
-        .next()?;
+        .next();
+    let Some(mut state) = state else {
+        return Ok(None);
+    };
     for expected in path {
-        let expansion = system.successors(&state).ok()?;
-        let (_, next) = expansion.successors.into_iter().find(|(transition, _)| {
+        let expansion = system
+            .successors(&state, &mut route::root(&route::bounds()))
+            .map_err(ProtocolWalkFailure::Expansion)?;
+        let Some((_, next)) = expansion.successors.into_iter().find(|(transition, _)| {
             fsl_eval::simulation::protocol::transition_json(transition).as_ref() == Some(expected)
-        })?;
+        }) else {
+            return Ok(None);
+        };
         state = next;
     }
-    let (bytes, _) = system.state_key(&state).ok()?;
-    serde_json::from_slice(&bytes).ok()
+    let (bytes, _) = system
+        .state_key(&state, &route::root(&route::bounds()))
+        .map_err(ProtocolWalkFailure::StateKey)?;
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(ProtocolWalkFailure::StateJson)
+}
+
+fn unrecovered_successor<'a>(
+    system: &ProtocolSystem<'_, Sc>,
+    cends: &'a [(ProtocolTransition, ProtocolState<Sc>)],
+) -> Result<Option<&'a (ProtocolTransition, ProtocolState<Sc>)>, ProtocolWalkFailure> {
+    for cend in cends {
+        let Some(record) = system
+            .binder_record_json(&cend.0)
+            .map_err(ProtocolWalkFailure::Expansion)?
+        else {
+            continue;
+        };
+        if named_member(&record, "bal")
+            .and_then(scalar_text)
+            .map(str::to_owned)
+            .as_deref()
+            == Some("1")
+        {
+            return Ok(Some(cend));
+        }
+    }
+    Ok(None)
 }
 
 fn replace_named_scalar(value: &mut serde_json::Value, name: &str, from: &str, to: &str) -> bool {
@@ -1038,11 +1113,12 @@ fn finish_is_stepped() {
     let fixture = fixture(1);
     let system = system(&fixture);
     let (_, finishes) = bounded_step_successors(&system, StepKind::Finish)
+        .expect("the bounded walk preserves a Stop")
         .expect("the bounded prefix reaches finish");
     use fsl_eval::simulation::TransitionSystem;
     assert!(
         finishes.iter().any(|(_, state)| system
-            .successors(state)
+            .successors(state, &mut route::root(&route::bounds()))
             .expect("finished state expands")
             .successors
             .is_empty()),
@@ -1055,7 +1131,9 @@ fn finish_is_stepped() {
 fn the_compensation_template_is_stepped() {
     let fixture = fixture_with_recovery_view(1, true);
     let system = system(&fixture);
-    let (_, cends) = recovery_cend_successors(&system).expect("the bounded prefix reaches cend");
+    let (_, cends) = recovery_cend_successors(&system)
+        .expect("the bounded walk preserves a Stop")
+        .expect("the bounded prefix reaches cend");
     assert!(!cends.is_empty(), "an activation creates a stepped thread");
     let mut threads = BTreeMap::<_, BTreeSet<_>>::new();
     for (transition, _) in cends {
@@ -1078,6 +1156,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
     let fixture = fixture_with_recovery_view(1, true);
     let protocol_system = system(&fixture);
     let (mut path, cends) = recovery_cend_successors(&protocol_system)
+        .expect("the bounded walk preserves a Stop")
         .expect("the fixed prefix reaches a recovery step");
     assert!(!cends.is_empty(), "the recovery predicate is evaluated");
     assert!(
@@ -1097,7 +1176,8 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
                 .expect("bal is a bounded integer");
         use fsl_eval::simulation::SubjectSystem;
         let (bytes, _) =
-            SubjectSystem::state_key(&protocol_system, next).expect("state key encodes");
+            SubjectSystem::state_key(&protocol_system, next, &route::root(&route::bounds()))
+                .expect("state key encodes");
         let state_key: serde_json::Value =
             serde_json::from_slice(&bytes).expect("state key is canonical JSON");
         let transition_json = fsl_eval::simulation::protocol::transition_json(transition)
@@ -1131,18 +1211,8 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         "each cend has one successor per recovery record"
     );
 
-    let (unrecovered, _) = cends
-        .iter()
-        .find(|(transition, _)| {
-            protocol_system
-                .binder_record_json(transition)
-                .ok()
-                .flatten()
-                .and_then(|record| named_member(&record, "bal").cloned())
-                .and_then(|balance| scalar_text(&balance).map(str::to_owned))
-                .as_deref()
-                == Some("1")
-        })
+    let (unrecovered, _) = unrecovered_successor(&protocol_system, &cends)
+        .expect("the successor selector preserves an expansion Stop")
         .expect("bal 1 gives an unrecovered successor");
     path.push(
         fsl_eval::simulation::protocol::transition_json(unrecovered)
@@ -1158,8 +1228,9 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
 
     let replay_fixture = fixture_with_recovery_view(1, true);
     let replay_system = system(&replay_fixture);
-    let replayed_state =
-        replay_transition_path(&replay_system, &path).expect("the recorded cend path replays");
+    let replayed_state = replay_transition_path(&replay_system, &path)
+        .expect("replay preserves a Stop")
+        .expect("the recorded cend path replays");
     let registration = named_member(cend, "registration")
         .cloned()
         .expect("cend names its registration");
@@ -1177,6 +1248,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         "0"
     ));
     let changed_state = replay_transition_path(&replay_system, &changed)
+        .expect("replay preserves a Stop")
         .expect("the cend transition with bal 0 replays");
     assert_eq!(
         registration_status(&changed_state, &registration),
@@ -1191,6 +1263,7 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
     let baseline_fixture = fixture(1);
     let baseline_system = system(&baseline_fixture);
     let (_, baseline_cends) = recovery_cend_successors(&baseline_system)
+        .expect("the bounded walk preserves a Stop")
         .expect("the baseline prefix reaches a recovery step");
     let baseline_statuses: Vec<_> = baseline_cends
         .iter()
@@ -1201,7 +1274,8 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
                 named_member(&identity, "registration").expect("cend names its registration");
             use fsl_eval::simulation::SubjectSystem;
             let (bytes, _) =
-                SubjectSystem::state_key(&baseline_system, state).expect("state key encodes");
+                SubjectSystem::state_key(&baseline_system, state, &route::root(&route::bounds()))
+                    .expect("state key encodes");
             let state: serde_json::Value =
                 serde_json::from_slice(&bytes).expect("state key is canonical JSON");
             registration_status(&state, registration)
@@ -1213,7 +1287,9 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
     let fixture = fixture_with_recovery_predicate(1, Some("true"));
     let system = system(&fixture);
     let (_, cends) =
-        recovery_cend_successors(&system).expect("the no-read prefix reaches a recovery step");
+        recovery_cend_successors(&system)
+            .expect("the bounded walk preserves a Stop")
+            .expect("the no-read prefix reaches a recovery step");
     assert!(!cends.is_empty(), "the fixture reaches cend");
     assert!(
         cends
@@ -1229,7 +1305,9 @@ fn a_recovery_predicate_that_does_not_read_its_binder_binds_no_record() {
             let registration =
                 named_member(&identity, "registration").expect("cend names its registration");
             use fsl_eval::simulation::SubjectSystem;
-            let (bytes, _) = SubjectSystem::state_key(&system, state).expect("state key encodes");
+            let (bytes, _) =
+                SubjectSystem::state_key(&system, state, &route::root(&route::bounds()))
+                    .expect("state key encodes");
             let state: serde_json::Value =
                 serde_json::from_slice(&bytes).expect("state key is canonical JSON");
             registration_status(&state, registration)

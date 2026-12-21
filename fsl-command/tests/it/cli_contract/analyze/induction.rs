@@ -64,7 +64,7 @@ fn paths_for_source(source: &str, items: Value) -> (Case, [Value; 2]) {
     let compile = json!({"format":"native-compile/1","request":{
         "program":source_input["request"]["program"], "models":source_input["request"]["models"],
         "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
-        "package_name":"inductive-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+        "package_name":"inductive-values", "native_join":{"storage":16777216_u64}}
     }});
     command::compile(&command::CompileRequest::new(
         &case.json("compile.json", &compile),
@@ -103,7 +103,8 @@ impl ExternalProvider for Witness {
         _output: &mut OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, OutputAdmissionFailure> {
         let package = serde_json::from_slice(request.package().bytes()).unwrap();
-        let graph = fsl_replay::WireGraph::of_package_value(&package).unwrap();
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
         let mut answers = Vec::new();
         for item in request.items() {
             let selection = request
@@ -130,8 +131,8 @@ impl ExternalProvider for Witness {
                 answers.push(selection.proof_answer().unwrap());
                 continue;
             }
-            let zero = Scalar::Integer(0_i64.into());
-            let one = Scalar::Integer(1_i64.into());
+            let zero = Scalar::Integer(fsl_replay_base::test_support::fixture_integer_value(0));
+            let one = Scalar::Integer(fsl_replay_base::test_support::fixture_integer_value(1));
             let assignments = if selected && self.part == Part::Base {
                 vec![(base, zero)]
             } else if selected {

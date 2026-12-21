@@ -5,7 +5,7 @@
 //! gives a false verdict.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, AnalyzeRecord, Engines};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
@@ -16,6 +16,7 @@ use fsl_replay::{
     ExactProbabilityCertificate, ExactProbabilityGraphError, IncompleteCause,
     ProbabilityDocumentError, ProbabilityDocumentLimits, TerminalValue, TimedProbabilityRoute,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::check::capability_wire;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -111,7 +112,7 @@ fn unbounded(name: &str, scheduler: &str, form: &str) -> String {
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
@@ -128,13 +129,15 @@ fn settle(world: &World, claim: &str) -> (AnalyzeRecord, fsl_foundation::budget:
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -152,7 +155,10 @@ fn checker(world: &World, claim: &str) -> Result<TimedProbabilityRoute, Probabil
             states: 4096,
             edges: 65_536,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: fsl_replay::ProbabilityDocumentLimits::for_exact(
+                &ExactProbLimits::default(),
+            )
+            .state_edge_visits,
         },
         &Cancel::new(),
     )
@@ -174,7 +180,11 @@ fn assert_region_not_built(world: &World, claim: &str, cause: RegionCause) {
     assert_eq!(record.region_cause, Some(cause), "{claim}");
     assert!(record.exact_probabilistic.is_none(), "{claim}");
     let outcome = record
-        .outcome_item(&world.package, &mut _record_output_owner)
+        .outcome_item(
+            &world.package,
+            &crate::route::TestRoot::new().exec(),
+            &mut _record_output_owner,
+        )
         .expect("the analysis has a terminal outcome")
         .expect("the route-unavailable result spells without evidence");
     let wire = serde_json::to_value(outcome).expect("the incomplete outcome serializes");
@@ -282,8 +292,10 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             cancel,
+            &crate::route::TestRoot::with_cancel(cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -325,9 +337,8 @@ fn unbounded_mixed_stop_keeps_original_instancing_and_cancel_precedence() {
         "{diagnostic:?}"
     );
     assert_eq!(record.region_cause, None);
-    let cancel = Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
-    let record = run(&world, world.request(), &cancel);
+    let fixture = FixtureContext::new().with_deadline();
+    let record = run(&world, world.request(), fixture.bounds().cancel());
     assert!(matches!(
         record.terminal().expect("cancellation record").value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -401,13 +412,15 @@ fn an_unbuilt_route_over_no_initial_state_settles_no_initial_state() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item =
+        exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines are admitted"),
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -545,8 +558,10 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -562,20 +577,32 @@ fn a_missing_universe_of_either_claim_type_precedes_the_other_types_outcome() {
         let checker = fsl_replay::ProbabilityCheckSubject::from_checked(
             &world.package,
             input,
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let item = claim_identity(claim).expect("the claim's identity");
-        assert_eq!(
-            checker.check_exact_reachability(
-                world.package.checked().probabilistic_model().claims(),
-                &item,
-                &ExactProbabilityCertificate { values: Vec::new() },
-                64,
-                64,
-                &Cancel::new(),
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_certificate_check::probability_certificate::ProbabilityBounds::new(
+            &ProbabilityDocumentLimits::for_exact(&ExactProbLimits::default()),
+            &cancel,
+        );
+        let work =
+            fsl_replay_certificate_check::probability_certificate::ProbabilityCheck::start(&bounds);
+        assert!(
+            matches!(
+                checker.check_exact_reachability(
+                    world.package.checked().probabilistic_model().claims(),
+                    &item,
+                    &ExactProbabilityCertificate { values: Vec::new() },
+                    fsl_replay_certificate_check::probability_certificate::ExactGraphLimits {
+                        max_states: 64,
+                        max_edges: 64
+                    },
+                    &cancel,
+                    &work,
+                ),
+                Err(ExactProbabilityGraphError::RequiresBound)
             ),
-            Err(ExactProbabilityGraphError::RequiresBound),
             "{name}"
         );
     }
@@ -621,8 +648,10 @@ fn an_unbuilt_on_each_route_settles_its_instancing_outcome_first() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

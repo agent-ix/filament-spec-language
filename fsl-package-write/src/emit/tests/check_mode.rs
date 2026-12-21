@@ -13,7 +13,7 @@ const UNGUARDED: &str = "function r using v(x: Int[0, 9]): Integer pure { 10 mod
 
 fn emitted(declarations: &str, mode: CheckMode) -> Value {
     let unit = format!("{HEADER}{declarations}");
-    let packages = fsl_model_intake::package_input([]).unwrap();
+    let packages = crate::emit::tests::model_input([]).unwrap();
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(

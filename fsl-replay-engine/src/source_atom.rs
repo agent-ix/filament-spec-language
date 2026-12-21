@@ -12,6 +12,13 @@ use fsl_replay_spine::spine::call::RunRefusal;
 
 use fsl_replay_spine::spine::call::temporal_run as fault;
 
+/// FR-283, FR-501: the source rendering of the `holds` or aggregate atom
+/// `atom` of `node`'s clause, read from its original formula span.
+///
+/// # Errors
+///
+/// A fault refusal when `atom` is not a `holds` or aggregate node, or the
+/// package records no span or region for it.
 #[ix_trace_rs::string_edge]
 #[implements("FR-283-AC-18", "FR-283-AC-19", "FR-501-AC-31", "FR-501-AC-32")]
 pub fn atom_name(

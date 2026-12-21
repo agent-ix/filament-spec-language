@@ -65,11 +65,7 @@ mod qsl4250_transport_probe {
         DiagnosticGrant {
             retained_bytes: 4096,
             max_candidates: 3,
-            scalar_limits: filament_exact::ScalarLimits {
-                work_units: 256,
-                projection_bytes: 4096,
-                ..crate::test_support::scalar_limits()
-            },
+            scalar_limits: crate::test_support::value_limits(),
         }
     }
 
@@ -96,25 +92,25 @@ mod qsl4250_transport_probe {
             },
             steps: vec![ValuePathStep::Member("items".into())],
         };
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 256,
-                output_bytes: 4096,
-            },
-        );
+        let (bounds, storage) = crate::test_support::context();
+        let mut leases = std::vec::Vec::new();
+        let mut retain = |bytes: usize| {
+            leases.push(storage.reserve(bytes as u64)?);
+            Ok::<(), filament_exact::Stop>(())
+        };
         let original = UnavailableObservation::new(index)
-            .attach_value_path(path, index, &mut |request| {
-                owner.admit_value_funding(request)
-            })
-            .expect("the real SDK attaches the terminal source occurrence under its finite owner");
+            .attach_value_path(path, index, &bounds, &storage)
+            .expect("the real SDK attaches the terminal source occurrence under its bounds");
         assert!(
             matches!(original.value_path().unwrap().steps.last(), Some(ValuePathStep::Index(actual)) if *actual == u64::try_from(index).unwrap())
         );
-        let fields = filament_semantic_value::catalog::projection::incomplete_fields_with_funding(
+        let fields = filament_semantic_value::catalog::projection::incomplete_fields(
             &original,
-            &mut |request| owner.admit_value_funding(request),
+            &bounds,
+            &storage,
+            &mut retain,
         )
-        .expect("the original field projection is funded")
+        .expect("the original field projection is admitted")
         .expect("the concrete family supports projection");
         let semantic_location = filament_semantic_value::location::ExpressionLocation::root(
             filament_semantic_value::location::ExpressionOwner::Expression,
@@ -122,14 +118,15 @@ mod qsl4250_transport_probe {
         .child(index);
         let value_path = fsl_foundation::runtime_value_path_wire::RuntimeValuePathWire::project(
             original.value_path().unwrap(),
-            &mut |request| owner.admit_value_funding(request),
+            &fsl_foundation::identity_text::WireLimits::new(&bounds, &storage),
+            &mut retain,
         )
-        .expect("the original path projection is funded");
+        .expect("the original path projection is admitted");
         let location = fsl_foundation::expression_location_wire::ExpressionLocationWire::project(
             &semantic_location,
-            &mut |request| owner.admit_value_funding(request),
+            &mut retain,
         )
-        .expect("the actual semantic location is funded");
+        .expect("the actual semantic location is admitted");
         DiagnosticCause::from_native(
             DiagnosticStop::ProjectedFamilyIncomplete {
                 value_path: Box::new(value_path),

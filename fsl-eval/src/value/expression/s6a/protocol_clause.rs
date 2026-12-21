@@ -8,16 +8,19 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
+use crate::context::EvalContext;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::CheckedGraph;
 use filament_eval::{EvalOutcome, FamilyOutcome, FamilyResult};
-use filament_exact::{Meter, NodeKey, Outcome, Value};
+use filament_exact::{NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::ProtocolClauseFamily;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{AdmittedInvocation, FrameVerdict, FrameWitness};
+use fsl_semantics::model::observation::{
+    AdmissionFailure, AdmittedInvocation, FrameVerdict, FrameWitness,
+};
 
 use super::super::causes::ProtocolClauseFrameRefusal;
 use super::super::population::CheckedBounds;
@@ -63,6 +66,9 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     /// `family::EvaluationEnv` records it).
     pub(crate) location: Option<Location>,
     pub(crate) losses: Vec<filament_semantic_value::loss::LocatedLoss>,
+    /// The last hook call's stop record, recorded alongside its location;
+    /// `None` when the call completed.
+    pub(crate) stop: Option<Box<filament_eval::StopRecord>>,
     /// FR-115: the evaluated frame witness of the last frame call that
     /// found a change outside the frame. Set exactly when that call's
     /// outcome is `Completed(false)`.
@@ -71,7 +77,6 @@ pub(crate) struct ProtocolClauseEnv<'a> {
     /// what the call recorded after it; `None` for a frame.
     pub(crate) trail: Option<Trail>,
     reference_origins: Vec<super::super::evaluate::ReferenceOrigins>,
-    native_allocation: Option<&'a mut dyn filament_exact::Reservation>,
     checked_population_bounds: Option<CheckedBounds<'a>>,
 }
 
@@ -117,10 +122,10 @@ impl<'a> ProtocolClauseEnv<'a> {
             input,
             location: None,
             losses: Vec::new(),
+            stop: None,
             witness: None,
             trail: None,
             reference_origins: Vec::new(),
-            native_allocation: None,
             checked_population_bounds: None,
         }
     }
@@ -132,15 +137,6 @@ impl<'a> ProtocolClauseEnv<'a> {
         bounds: CheckedBounds<'a>,
     ) -> Self {
         self.checked_population_bounds = Some(bounds);
-        self
-    }
-
-    #[implements("FR-1040-AC-13", "FR-262-AC-14")]
-    pub(crate) fn with_ordinary_allocation(
-        mut self,
-        allocation: &'a mut dyn filament_exact::Reservation,
-    ) -> Self {
-        self.native_allocation = Some(allocation);
         self
     }
 
@@ -185,8 +181,8 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
     /// frame witness in `env.witness`: never a refusal, which would settle
     /// the run without its counterexample. An invocation the frame cannot
     /// be evaluated over (a declared delta that disagrees) is the family's
-    /// own refusal. Check 11 charges nothing (`admit_invocation`'s docs), so
-    /// `meter` is untouched.
+    /// own refusal. Check 11 takes no dispatch (`admit_invocation`'s docs), so
+    /// `ctx` is untouched.
     ///
     /// FR-063 seam (mirroring `family.rs`'s own
     /// `ValueFunctionFamily::evaluate` seam exactly, the S6a family kind's
@@ -201,11 +197,12 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
     fn evaluate<'a>(
         checked: &NodeKey,
         env: &mut ProtocolClauseEnv<'a>,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EvalOutcome<Value>, InternalFault> {
         env.location = None;
         env.losses.clear();
         env.witness = None;
+        env.stop = None;
         let (declaration, current, pre, bindings) = match &mut env.input {
             ProtocolClauseInput::Clause {
                 declaration,
@@ -221,8 +218,12 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
                     .ok_or_else(|| {
                         InternalFault::new("S6a", "checked-identity-not-resolved-by-package")
                     })?;
-                let (outcome, witness) =
-                    frame_outcome(invocation, frame.operation().declaration().effect())?;
+                let (outcome, witness) = frame_outcome(
+                    invocation,
+                    frame.operation().declaration().effect(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?;
                 env.witness = witness;
                 return Ok(outcome);
             }
@@ -252,22 +253,19 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
             current,
             pre,
             Some(&reads),
-            meter,
+            ctx,
             env.graph.dispatch_tables(),
         )
         .with_clock_declarations(env.clocks.clone())
         .with_checked_population_bounds(env.checked_population_bounds.take())
         .with_reference_origins(std::mem::take(&mut env.reference_origins))
         .with_trail(trail);
-        let machine = match env.native_allocation.take() {
-            Some(allocation) => machine.with_ordinary_allocation(allocation),
-            None => machine,
-        };
         let (evaluation, trail) =
             machine.run_traced(clause.body().root(), clause.slots(), bindings)?;
         env.trail = Some(trail);
         env.location = evaluation.location;
         env.losses = evaluation.losses;
+        env.stop = evaluation.stop;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(outcome) => Ok(EvalOutcome::Kernel(outcome)),
             FamilyOutcome::FamilyEvaluated(result) => Ok(EvalOutcome::Family(result)),
@@ -287,12 +285,24 @@ impl super::ReferenceEvaluation for ProtocolClauseFamily {
 /// be evaluated over the family's own refusal. Both routes' frame forms read
 /// their verdict here (FR-940): the source route with the effect of its
 /// checked frame, the package route with the effect of the operation its
-/// frame node binds. Charges nothing.
+/// frame node binds. Takes no dispatch.
 pub(crate) fn frame_outcome(
     invocation: &AdmittedInvocation<'_>,
     effect: &filament_checked::model::domain_package::OperationEffect,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(EvalOutcome<Value>, Option<Box<FrameWitness>>), InternalFault> {
-    Ok(match invocation.check_frame(effect)? {
+    let verdict = match invocation.check_frame(effect, bounds, storage) {
+        Ok(verdict) => verdict,
+        Err(AdmissionFailure::Stopped(stop)) => {
+            return Ok((EvalOutcome::Kernel(Outcome::Stopped(stop)), None));
+        }
+        Err(AdmissionFailure::Fault(fault)) => return Err(fault),
+        Err(AdmissionFailure::Refused(_) | AdmissionFailure::Incomplete(_)) => {
+            return Err(InternalFault::new("S6a", "admitted-invocation-unreadable"));
+        }
+    };
+    Ok(match verdict {
         FrameVerdict::Holds => (
             EvalOutcome::Kernel(Outcome::Completed(Value::Boolean(true))),
             None,

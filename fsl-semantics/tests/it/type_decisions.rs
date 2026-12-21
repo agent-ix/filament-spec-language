@@ -54,7 +54,7 @@ fn assemble(declarations: &str) -> Result<PackageDeclarations, AssemblyRefusal> 
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -90,7 +90,7 @@ fn check_selected(
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -621,6 +621,8 @@ fn a_selected_model_tuple_position_read_names_its_tuple_node_key() {
         Span { start: 0, end: 1 },
         package,
         ModelNormalizationLimits::UNLIMITED,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("the selected tuple model admits");
     let graph = check_selected(

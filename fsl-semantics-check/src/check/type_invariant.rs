@@ -30,7 +30,7 @@ use filament_checked::model::type_invariant::{CheckedTypeInvariant, TypeSlot};
 use filament_checked::CheckedBody;
 
 /// A [`ParsedTypeInvariant`] with its owner resolved by the assembler.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct TypeInvariantDeclaration {
     /// The clause as the driver parsed it.
     pub invariant: ParsedTypeInvariant,
@@ -53,15 +53,20 @@ pub struct TypeInvariantDeclaration {
 }
 
 impl TypeInvariantDeclaration {
-    /// What the family check reads: an invariant with no profile selected.
-    pub(crate) fn view(&self) -> ClauseView<'_> {
-        ClauseView {
+    /// What the family check reads: an invariant with no profile selected,
+    /// its `self` type copied under `bounds` and `storage`.
+    pub(crate) fn view(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<ClauseView<'_>, filament_exact::Stop> {
+        Ok(ClauseView {
             source_owner: None,
             domain_owner: Some(&self.invariant.owner),
             kind: StateClauseKind::Invariant,
             complete_value: false,
             context: Some(self.context.clone()),
-            receiver: Some(("self", self.self_type.clone())),
+            receiver: Some(("self", self.self_type.checked_copy(bounds, storage)?)),
             operation: None,
             authored_operation: None,
             context_population: None,
@@ -69,7 +74,7 @@ impl TypeInvariantDeclaration {
             binders: &[],
             presence_places: &[],
             body: &self.invariant.expression,
-        }
+        })
     }
 
     /// A refusal of this clause's checking, located at

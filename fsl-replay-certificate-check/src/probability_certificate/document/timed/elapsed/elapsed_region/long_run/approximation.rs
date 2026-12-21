@@ -31,11 +31,11 @@ pub(super) fn construct(
     core: &LongRunProbabilityComponent,
     minimum: bool,
     delta: &Rational,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Option<FiniteApproximation>, Error> {
-    let zero = Rational::from_integer(Integer::from(0_u64));
-    let one = Rational::from_integer(Integer::from(1_u64));
-    if delta <= &zero || delta >= &one {
+    let zero = budget.meter.integer(0)?;
+    let one = budget.meter.integer(1)?;
+    if budget.meter.le(delta, &zero)? || budget.meter.ge(delta, &one)? {
         return Err(unavailable());
     }
     if graph
@@ -91,9 +91,9 @@ pub(super) fn construct(
                 .len()
                 .saturating_mul(std::mem::size_of::<(ProductAction, Rational)>()),
         )?;
-        let divisor = Rational::from_integer(Integer::from(
+        let divisor = budget.meter.from_integer(&Integer::from(
             u64::try_from(internal.len()).map_err(|_| Error::KeySizeOverflow)?,
-        ));
+        ))?;
         let share = crate::probability_certificate::document::arithmetic(
             filament_exact::RationalArithmetic::Divide(delta, &divisor),
             budget.meter,
@@ -101,10 +101,10 @@ pub(super) fn construct(
         )?;
         let mut choices = Vec::with_capacity(internal.len());
         let mut successors = BTreeMap::<usize, Rational>::new();
-        let mut time = zero.clone();
+        let mut time = budget.meter.copy(&zero)?;
         for action in internal {
             budget.work(1)?;
-            let mut weight = share.clone();
+            let mut weight = budget.meter.copy(&share)?;
             if &action.choice == selected {
                 weight = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Add(&weight, &core_mass),
@@ -113,7 +113,7 @@ pub(super) fn construct(
                 )?;
             }
             crate::probability_certificate::document::check_scalar(&weight, budget.limits)?;
-            if weight <= zero {
+            if budget.meter.le(&weight, &zero)? {
                 return Err(unavailable());
             }
             let bytes = match &action.choice {
@@ -126,7 +126,7 @@ pub(super) fn construct(
                 _ => return Err(unavailable()),
             };
             budget.retain(bytes)?;
-            choices.push((action.choice.clone(), weight.clone()));
+            choices.push((action.choice.clone(), budget.meter.copy(&weight)?));
             let weighted_time = crate::probability_certificate::document::arithmetic(
                 filament_exact::RationalArithmetic::Multiply(&weight, &action.elapsed),
                 budget.meter,

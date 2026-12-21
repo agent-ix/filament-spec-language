@@ -3,7 +3,56 @@
 
 use super::{package_read_limit_details, recording_read_code, RunCause, RunError};
 use fsl_foundation::Code;
+use fsl_replay::OutcomeLocus;
 use ix_trace_rs::implements;
+
+pub(super) fn i2_read_stop_record(
+    refusal: &fsl_replay::spine::RunRefusal,
+) -> Option<&fsl_foundation::stop_record::StopRecord> {
+    match refusal {
+        fsl_replay::spine::RunRefusal::Stopped(record)
+            if record.setting == Some("i2.read_storage_bytes") =>
+        {
+            Some(record)
+        }
+        _ => None,
+    }
+}
+
+pub(super) fn i2_read_stop_details(
+    refusal: &fsl_replay::spine::RunRefusal,
+) -> Option<serde_json::Map<String, serde_json::Value>> {
+    use filament_exact::Needed;
+    use fsl_foundation::stop_record::StopUnit;
+
+    let record = i2_read_stop_record(refusal)?;
+    let mut fields = serde_json::Map::from_iter([(
+        "kind".to_owned(),
+        serde_json::Value::String("input-bytes-exceeded".to_owned()),
+    )]);
+    if let Some(setting) = record.setting {
+        fields.insert(
+            "setting".to_owned(),
+            serde_json::Value::String(setting.to_owned()),
+        );
+    }
+    if let Some(bound) = record.bound {
+        fields.insert(
+            "bound".to_owned(),
+            serde_json::Value::String(bound.to_string()),
+        );
+    }
+    if let Some(needed) = record.needed {
+        if needed.unit == StopUnit::Bytes {
+            let actual = match needed.amount {
+                Needed::Exact(amount) | Needed::AtLeast(amount) => amount.to_string(),
+                Needed::Unrepresentable => "unrepresentable".to_owned(),
+            };
+            fields.insert("actual".to_owned(), serde_json::Value::String(actual));
+        }
+    }
+    Some(fields)
+}
 
 #[implements("FR-1012-AC-19")]
 pub(super) fn plan_predicate_catalog(
@@ -17,6 +66,10 @@ pub(super) fn plan_predicate_catalog(
             |(code, cause)| CatalogCode::new(code, cause),
         ),
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
+        ClauseOutcome::KernelStopped(stop) => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
+        }
         _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
     }
 }
@@ -40,10 +93,23 @@ impl RunCause {
         let Self::PlanTimedPredicate(original) = self else {
             return None;
         };
-        let ClauseOutcome::KernelRefused(refusal) = &**original else {
-            return None;
+        let refusal = match &**original {
+            ClauseOutcome::KernelRefused(refusal) => refusal,
+            ClauseOutcome::KernelStopped(stop) => {
+                return Some(super::kernel_stop_details(stop));
+            }
+            _ => return None,
         };
-        let record = fsl_foundation::diagnostic::kernel_refusal_record(refusal, None)?;
+        // The details are spelled under the fixed writer context; a refusal
+        // whose operands that context cannot spell is written without them.
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        let record = fsl_foundation::diagnostic::kernel_refusal_record(
+            refusal,
+            None,
+            &fsl_foundation::diagnostic::Spelling::new(bounds, storage),
+        )
+        .ok()
+        .flatten()?;
         Some(
             record
                 .fields()
@@ -134,6 +200,14 @@ impl RunCause {
     #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::NativeStop(stop) => {
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+            }
+            Self::ModelBasedPlan(error) => {
+                use filament_semantic_value::catalog::CatalogCoded;
+                Code::from_code(CatalogCoded::catalog_code(error.as_ref()).code())
+                    .unwrap_or(Code::RuntimeInvariant)
+            }
             Self::PlanTimedPredicate(_) => self
                 .plan_timed_predicate_catalog()
                 .and_then(|code| Code::from_code(code.code()))
@@ -170,6 +244,7 @@ impl RunCause {
                 original.catalog().0
             }
             Self::Io { .. } => Code::IoError,
+            Self::InputCancelled { .. } => Code::Cancelled,
             Self::Json(_) => Code::InvalidRequest,
             Self::ClauseRequest { .. }
             | Self::MonitorTargetRequest { .. }
@@ -215,25 +290,29 @@ impl RunCause {
             Self::CallSite(refusal) => refusal.code(),
             Self::ExtensionCatalog(_) => Code::InvalidPackage,
             Self::UnknownExtensionCapability(_) => Code::UnknownRequiredFeature,
+            Self::SpineRun(refusal) if i2_read_stop_record(refusal).is_some() => {
+                Code::StageLimitExceeded
+            }
             Self::SpineRun(refusal) => refusal.code(),
+            Self::CancelledCallRequirements(retained) => retained.refusal.code(),
             Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
             Self::TemporalCorrection(_) => Code::InvalidRuntimeInput,
             Self::AnalyzeRequest { .. } | Self::ProveRequest { .. } => Code::InvalidRequest,
             Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
             Self::AnalyzePackage { code, .. } => *code,
             Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    ..
-                } => Code::StageLimitExceeded,
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
                     Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
                 }
                 fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetPoisoned => {
                     Code::RuntimeInvariant
                 }
+                _ if refusal.cancelled().is_some() => Code::Cancelled,
                 _ => Code::InvalidRuntimeInput,
             },
-            Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
+            Self::PackageReadLimit { .. } | Self::PackageReadStopped { .. } => {
+                Code::StageLimitExceeded
+            }
             Self::NativeJoinLimit { .. } => Code::StageLimitExceeded,
             Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
             Self::AnalyzeAmbiguousTimedPrecondition { .. }
@@ -264,6 +343,7 @@ impl RunCause {
                 .first()
                 .and_then(|diagnostic| Code::from_code(diagnostic.code()))
                 .unwrap_or(Code::RuntimeInvariant),
+            Self::MonitorPreparation(_) => Code::StageLimitExceeded,
             Self::AnalyzeEmission(cause) => cause.code(),
             Self::AnalyzeAccounting(original) => match original {
                 fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
@@ -304,6 +384,9 @@ impl RunCause {
     #[implements("FR-255-AC-68")]
     pub fn category(&self) -> filament_semantic_value::catalog::Category {
         match self {
+            Self::NativeStop(stop) => fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
+                .0
+                .category(),
             Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
                 original.catalog().0.category()
             }
@@ -317,7 +400,11 @@ impl RunCause {
                 }
                 _ => self.code().category(),
             },
+            Self::SpineRun(refusal) if i2_read_stop_record(refusal).is_some() => {
+                Code::StageLimitExceeded.category()
+            }
             Self::SpineRun(refusal) => refusal.category(),
+            Self::CancelledCallRequirements(retained) => retained.category,
             // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
             Self::PackageReadLimit {
                 plan_request: true, ..
@@ -337,18 +424,17 @@ impl RunCause {
 impl RunError {
     #[implements("FR-286-AC-43", "FR-1012-AC-19")]
     pub(super) fn native_refusal_document(&self) -> fsl_replay::OutcomeDocument {
-        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
+        use fsl_replay::{OutcomeDiagnostic, OutcomeDocument};
 
         let operation = self.operation;
         match &self.cause {
             RunCause::PlanTimedPredicate(_) => {
-                let code = self
-                    .cause
-                    .plan_timed_predicate_catalog()
-                    .unwrap_or(filament_semantic_value::catalog::CatalogCode::new(
+                let code = self.cause.plan_timed_predicate_catalog().unwrap_or(
+                    filament_semantic_value::catalog::CatalogCode::new(
                         "runtime_invariant",
                         "established-invariant-broken",
-                    ));
+                    ),
+                );
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),
@@ -393,11 +479,22 @@ impl RunError {
                 ])
             }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
+                let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+                let locus = match limit.locus() {
+                    Some(locus) => match fsl_replay::OutcomeLocus::of(locus, bounds, storage) {
+                        Ok(locus) => Some(locus),
+                        Err(stop) => {
+                            return RunError::unlocated(operation, RunCause::NativeStop(stop))
+                                .outcome_document();
+                        }
+                    },
+                    None => None,
+                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(limit.kind().catalog_cause()),
                         Code::StageLimitExceeded.as_str(),
-                        limit.locus().map(OutcomeLocus::from),
+                        locus,
                         self.outcome_message(),
                     )
                     .with_details(Some(package_read_limit_details(limit, None))),

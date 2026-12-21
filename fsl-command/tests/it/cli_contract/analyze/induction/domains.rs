@@ -5,7 +5,7 @@ use filament_exact::{
     CollectionKind, CollectionType, FieldValue, IntegerInterval, OptionValue, Presence, ValueType,
 };
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment, TypeEnvironmentLimits,
 };
 use fsl_analyze::provider::ProviderVerdict;
 
@@ -28,7 +28,9 @@ impl ExternalProvider for Domain {
         let selection = request.induction_selection(item.index()).unwrap();
         let obligation = selection.obligation();
         let package: Value = serde_json::from_slice(request.package().bytes()).unwrap();
-        let graph = fsl_replay::WireGraph::of_package_value(&package).unwrap();
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        let (bounds, storage) = (context.bounds(), context.storage());
+        let graph = fsl_replay::WireGraph::of_package_value(&package, bounds, storage).unwrap();
         let declaration = |name: &str| {
             let node = package["semantic_graph"]["nodes"]
                 .as_array()
@@ -36,18 +38,20 @@ impl ExternalProvider for Domain {
                 .iter()
                 .find(|n| n["declaration"]["qualified_name"] == json!([name]))
                 .unwrap_or_else(|| panic!("missing declaration {name}"));
-            graph.key_of_value(&node["node_id"]).unwrap()
+            graph
+                .key_of_value(&node["node_id"], bounds, storage)
+                .expect("the declaration has a structural key")
         };
         assert_eq!(obligation.property(), &declaration("P"));
         assert_eq!(obligation.base(), &declaration("B"));
         assert_eq!(obligation.step(), &declaration("S"));
         assert_eq!(obligation.order(), &declaration("O"));
         let expected = match self {
-            Self::Sequence => ValueType::collection(CollectionType::new(
-                CollectionKind::Sequence,
-                ValueType::Integer,
-                None,
-            )),
+            Self::Sequence => ValueType::collection(
+                CollectionType::new(CollectionKind::Sequence, ValueType::Integer, None),
+                bounds,
+                storage,
+            ).expect("the fixture sequence type constructs"),
             Self::Recursive => ValueType::Composite(declaration("Link")),
         };
         assert_eq!(obligation.domain(), &expected);
@@ -127,14 +131,16 @@ impl ExternalProvider for BaseWitness {
         };
         let witness = match (self.0, obligation.domain()) {
             (Domain::Sequence, ValueType::Collection(ty)) => {
-                let mut meter =
-                    filament_exact::Meter::new(fsl_replay::spine::default_accounting(1000));
-                let filament_exact::Outcome::Completed(empty) =
-                    filament_exact::construct_collection(ty, vec![], &mut meter)
-                else {
-                    panic!("the unbounded sequence admits an empty value");
-                };
-                empty
+                let context = fsl_replay_base::test_support::FixtureContext::new();
+                match filament_exact::construct_collection(
+                    ty,
+                    vec![],
+                    context.bounds(),
+                    context.storage(),
+                ) {
+                    filament_exact::Outcome::Completed(empty) => empty,
+                    filament_exact::Outcome::Stopped(stop) => std::panic::panic_any(stop),
+                }
             }
             (Domain::Recursive, ValueType::Composite(link)) => link_witness(link),
             _ => panic!("expected the authored domain for {:?}", self.0),
@@ -146,20 +152,48 @@ impl ExternalProvider for BaseWitness {
 }
 
 fn link_witness(link: &filament_exact::NodeKey) -> Scalar {
-    let ty = ValueType::Composite(link.clone());
-    let head = ValueType::Int(IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap());
+    use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
+
+    let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let head = ValueType::Int(
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            bounds,
+            storage,
+        )
+        .expect("the authored integer domain is non-empty"),
+    );
+    let tail_type = ValueType::option(ValueType::Composite(link.clone()), bounds, storage)
+        .expect("the recursive option type constructs");
+    let filament_exact::Outcome::Completed(tail) = OptionValue::construct_admitted(
+        ValueType::Composite(link.clone()), None, bounds, storage,
+    ) else {
+        panic!("the fixture's absent option must construct");
+    };
     let shape = CompositeShape::Record(vec![
         FieldDeclaration::new("head", head, Presence::Required),
-        FieldDeclaration::new("tail", ValueType::option(ty.clone()), Presence::Required),
+        FieldDeclaration::new("tail", tail_type, Presence::Required),
     ]);
-    TypeEnvironment::new([CompositeDeclaration::new(link.clone(), "Link", shape)], [])
+    TypeEnvironment::bounded(
+        [CompositeDeclaration::new(link.clone(), "Link", shape)],
+        [], TypeEnvironmentLimits::default(), bounds, storage,
+    )
         .unwrap()
         .record(
             link.clone(),
             vec![
-                ("head", FieldValue::Present(Scalar::Integer(0_i64.into()))),
-                ("tail", FieldValue::Present(OptionValue::none(ty))),
+                (
+                    "head",
+                    FieldValue::Present(Scalar::Integer(
+                        fsl_replay_base::test_support::fixture_integer_value(0),
+                    )),
+                ),
+                ("tail", FieldValue::Present(tail)),
             ],
+            bounds,
+            storage,
         )
         .unwrap()
 }

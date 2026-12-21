@@ -15,10 +15,9 @@ use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
-use filament_exact::{
-    Cancel, Integer, NodeKey, ObjectReference, Origin, Rational, Role, ValueType,
-};
+use filament_exact::{Cancel, NodeKey, ObjectReference, Rational, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     sample_timed_from, PlaceConstraint, PredicateReading, TimedReading, TimedSample, TimedState,
     TimedSystem, WindowStart,
@@ -30,6 +29,7 @@ use fsl_package::{AnalysisView, BarePackage, CheckedPackageV2, EmitLimits, V2Rea
 use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, prelude::*};
 use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::check::{CheckCause, TemporalCause, TimedConstruct};
 use ix_trace_rs::trace;
@@ -218,7 +218,8 @@ fn clock_predicates(world: &crate::timed_world::World) -> Vec<NodeKey> {
             .iter()
             .filter(|node| node.semantic_form.as_ref() == "clock_predicate")
             .map(|node| {
-                bare.node_key(&node.node_id)
+                bare.node_key(&node.node_id, fixture_bounds(), fixture_storage())
+                    .expect("fixture key fits")
                     .expect("the node has a structural key")
             })
             .collect();
@@ -240,7 +241,8 @@ fn a_clock_reading_claim_is_written_as_one_clock_predicate_per_predicate() {
 fn claim_key(world: &crate::timed_world::World, name: &str) -> NodeKey {
     with_bare_package(world, |_, bare| {
         let selected = AnalysisView::claim_name(bare, name).expect("the package names the claim");
-        bare.node_key(&selected.declaration)
+        bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+            .expect("fixture key fits")
             .expect("the claim has a structural key")
     })
 }
@@ -256,8 +258,12 @@ fn with_bare_package<T>(
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .expect("the package emits");
-    let domain = fsl_model_intake::package_input([document().as_slice()])
-        .expect("the domain package admits");
+    let domain = fsl_model_intake::package_input(
+        [document().as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
@@ -646,7 +652,8 @@ fn claim_occurrences_in(document: &[u8], predicate: &str) -> (OccurrenceKey, Occ
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .expect("the package emits");
-    let domain = fsl_model_intake::package_input([document]).expect("the domain package admits");
+    let domain = fsl_model_intake::package_input([document], fixture_bounds(), fixture_storage())
+        .expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
@@ -657,9 +664,10 @@ fn claim_occurrences_in(document: &[u8], predicate: &str) -> (OccurrenceKey, Occ
     let selected =
         AnalysisView::claim_name(&bare, "E").expect("the package names its probabilistic claim");
     let packaged = OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
+        bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+            .expect("fixture key fits")
             .expect("the claim has a structural key"),
-        Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+        fixture_origin("claim", selected.occurrence.ordinal),
     );
     (source_claim_occurrence(&world, "E").clone(), packaged)
 }
@@ -763,8 +771,12 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .expect("the package emits");
-    let domain = fsl_model_intake::package_input([document().as_slice()])
-        .expect("the domain package admits");
+    let domain = fsl_model_intake::package_input(
+        [document().as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the domain package admits");
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
@@ -775,9 +787,10 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
     let selected =
         AnalysisView::claim_name(&bare, "E").expect("the package names its probabilistic claim");
     let occurrence = OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
+        bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+            .expect("fixture key fits")
             .expect("the claim has a structural key"),
-        Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+        fixture_origin("claim", selected.occurrence.ordinal),
     );
     assert_eq!(
         source_claim_occurrence(&world, "E"),
@@ -785,10 +798,9 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         "the source claim's occurrence is the package claim's"
     );
     match {
-        let caller_cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-            None,
-            &caller_cancel,
+            fixture_bounds(),
+            fixture_storage(),
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -808,7 +820,12 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
             let (construct, fact, node) = policy.test_parts();
             assert_eq!(fact, "probabilistic-clock-predicate");
             assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
-            assert_eq!(bare.node_key(node).unwrap(), *occurrence.node());
+            assert_eq!(
+                bare.node_key(node, fixture_bounds(), fixture_storage())
+                    .unwrap()
+                    .unwrap(),
+                *occurrence.node()
+            );
         }
         other => panic!("typed pending, got {other:?}"),
     }
@@ -865,7 +882,12 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
         &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
     )
     .unwrap();
-    let domain = fsl_model_intake::package_input([document().as_slice()]).unwrap();
+    let domain = fsl_model_intake::package_input(
+        [document().as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &domain,
@@ -873,10 +895,9 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
     )
     .unwrap();
     let bare = BarePackage::new(&admitted);
-    let cancel = Cancel::new();
     let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-        None,
-        &cancel,
+        fixture_bounds(),
+        fixture_storage(),
         filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "timed-model-input",
@@ -893,8 +914,10 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
     for name in ["ClockStat", "PlainStat"] {
         let selected = AnalysisView::claim_name(&bare, name).unwrap();
         let occurrence = OccurrenceKey::new(
-            bare.node_key(&selected.declaration).unwrap(),
-            Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+            bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+                .unwrap()
+                .unwrap(),
+            fixture_origin("claim", selected.occurrence.ordinal),
         );
         assert_eq!(source_claim_occurrence(&world, name), &occurrence);
         let policy = bare.probability_claim_policy(&occurrence, &timed, &keys, &mut preparation);
@@ -905,7 +928,10 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
             let (construct, fact, node) = policy.test_parts();
             assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
             assert_eq!(fact, "probabilistic-clock-predicate");
-            assert_eq!(keys.key(node).unwrap(), *occurrence.node());
+            assert_eq!(
+                keys.key(node, fixture_bounds(), fixture_storage()).unwrap(),
+                *occurrence.node(),
+            );
         } else {
             policy.unwrap();
             assert!(
@@ -1211,16 +1237,18 @@ struct ClockStart<'t, 's, 'a> {
 }
 
 impl ClockStart<'_, '_, '_> {
-    fn reading(&self, state: &TimedState) -> TimedReading {
+    fn reading(&self, state: &TimedState, ctx: &mut EvalContext<'_>) -> TimedReading {
         let holds = match self.data {
             None => true,
             Some(data) => {
                 let readings = self
                     .timed
-                    .claim_readings(state, &[(data, Some(&self.over))])
+                    .claim_readings(state, &[(data, Some(&self.over))], ctx)
                     .expect("the data predicate reads");
                 matches!(
-                    readings.first().map(|reading| reading.at(state.clocks())),
+                    readings.first().map(|reading| reading
+                        .at(state.clocks(), ctx)
+                        .expect("the predicate fits")),
                     Some(PredicateReading::True)
                 )
             }
@@ -1233,7 +1261,7 @@ impl ClockStart<'_, '_, '_> {
             vec![vec![PlaceConstraint::new(
                 place,
                 self.op,
-                self.bound.clone(),
+                self.bound.fixture_copy(),
             )]]
         } else {
             Vec::new()
@@ -1243,21 +1271,28 @@ impl ClockStart<'_, '_, '_> {
 
 impl WindowStart for ClockStart<'_, '_, '_> {
     fn starts(&mut self, state: &TimedState) -> bool {
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
         matches!(
-            self.reading(state).at(state.clocks()),
+            self.reading(state, &mut ctx)
+                .at(state.clocks(), &ctx)
+                .expect("fixture predicate fits"),
             PredicateReading::True
         )
     }
 
     fn can_start_on_idle_tail(&mut self, state: &TimedState) -> bool {
-        self.reading(state)
-            .holds_after(state.clocks())
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
+        self.reading(state, &mut ctx)
+            .holds_after(state.clocks(), &ctx)
+            .expect("fixture delay set fits")
             .is_some_and(|delays| !delays.is_empty())
     }
 }
 
 fn ms(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fixture_rational(value, 1)
 }
 
 /// `Wake` with a claim over the discrete `phase` only, whose `A` is the data
@@ -1304,27 +1339,27 @@ fn run_and_replay(
     recorded_end: Option<SampleEnd>,
 ) -> (TimedSample, TimedReplay) {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let workload = world
         .package
         .checked()
         .probabilistic_model()
         .workload("W")
         .expect("the workload checks");
-    let object = match crate::claims::claim_ref(world.package.checker_record(), "Clk")
-        .over()
-        .expect("an over binder")
-        .1
-    {
-        ValueType::Reference(object) => object.clone(),
+    let claim = crate::claims::claim_ref(world.package.checker_record(), "Clk");
+    let binding = claim.over().expect("an over binder");
+    let object = match binding.1 {
+        ValueType::Reference(object) => object,
         other => panic!("an object type: {other:?}"),
     };
+    let fixture = FixtureContext::new();
     let instances = system
-        .claim_instances(&ValueType::Reference(object.clone()))
+        .claim_instances(binding.1, fixture.bounds(), fixture.storage())
         .expect("one call");
-    let over = system
-        .written_reference(object, instances.first())
-        .expect("the call's reference");
+    let over =
+        crate::prob_world::fixture_written_reference(&system, object, instances.first(), &fixture);
     let predicate = phase_zero(world);
     let mut start = ClockStart {
         timed: &timed,
@@ -1334,7 +1369,7 @@ fn run_and_replay(
         bound,
     };
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let at = ChoicePoint {
@@ -1343,8 +1378,18 @@ fn run_and_replay(
         step: 0,
         choice: 0,
     };
-    let run = sample_timed_from(&timed, &initial, workload, at, 64, &ms(2), &mut start, 100)
-        .expect("the run samples");
+    let run = sample_timed_from(
+        &timed,
+        &initial,
+        workload,
+        at,
+        64,
+        &ms(2),
+        &mut start,
+        100,
+        &mut exec,
+    )
+    .expect("the run samples");
     let end = recorded_end.unwrap_or_else(|| run.end.clone());
     let replayed = replay_timed_record(
         &timed,
@@ -1358,7 +1403,7 @@ fn run_and_replay(
         },
         &ms(2),
         &mut start,
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the record replays");
     (run, replayed)
@@ -1435,8 +1480,8 @@ fn a_clock_start_at_its_bound_starts_on_the_sampled_position() {
     let world = wake(false);
     let (run, replayed) = run_and_replay(&world, false, ClockOp::GreaterOrEqual, ms(1), None);
     assert_eq!(
-        (&run.end, &run.window_end),
-        (&SampleEnd::DenseIdleTail, &Some(ms(3)))
+        (&run.end, run.window_end.as_deref()),
+        (&SampleEnd::DenseIdleTail, Some(&ms(3)))
     );
     assert!(reproduced(&replayed, &SampleEnd::DenseIdleTail));
     let (strict, replayed) = run_and_replay(&world, false, ClockOp::Greater, ms(1), None);
@@ -1488,8 +1533,12 @@ fn nothing_names_a_clock_reading_claim_outside_its_package() {
     );
     let world = timed_world::world(&document(), PROFILES, &body(&claims));
 
-    let refusal = fsl_package::emit_verification_plans(&world.package)
-        .expect_err("a plan naming a clock-reading claim is not written");
+    let refusal = fsl_package::emit_verification_plans(
+        &world.package,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect_err("a plan naming a clock-reading claim is not written");
     assert_eq!(
         (refusal.code(), refusal.cause()),
         (

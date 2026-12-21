@@ -101,7 +101,7 @@ pub enum StepVerdict {
     Fails(RefinementFailure),
     Undefined(UndefinedEvaluation),   // ADR-020 RE-5: a mapping row, argument or history update
     Undetermined(InconclusiveCause),  // MappingUndetermined, UndecidedSuccessor
-    Stopped(ReachedLimit),            // the abstract side's evaluation budget or candidate limit; not a verdict
+    Stopped { limit: Option<ReachedLimit>, evaluation_stop: Option<StopRecord> }, // a named stop; not a verdict
     Fault(InternalFault),             // FR-140's Fault or WrongSystem; not a verdict
 }
 
@@ -113,10 +113,11 @@ pub struct StepResult {
 pub enum Taken { Stutter, Abstract(Vec<ModelTransition>) }  // abstract identities matched
 ```
 
-`Stopped` carries FR-126's `ReachedLimit` with `limit` `EvaluationMeter` or
-`MaxCandidates` (members of the subject's FR-120 limits) and its value, as
-FR-120 and FR-126 state them for an expansion or evaluation of the abstract
-system.
+`Stopped` uses FR-126's stop shape: search and candidate limits use
+`limit: Some(ReachedLimit)` with `evaluation_stop: None`; a value or storage
+bound uses `evaluation_stop: Some(StopRecord)` with `limit: None`. The record
+names the reached bound, its setting and needed amount. These are stops, not
+mapping refusals or semantic verdicts.
 
 `ModelTransition` and `ProtocolTransition` are `filament-semantic-value` types
 (ADR-018 LA-5).
@@ -239,21 +240,19 @@ how it evaluates them and what it reports:
   `Undetermined(UndecidedSuccessor)` and SHALL NOT drop it from the set, even
   when another completion is accepted. Each abstract successor computed SHALL count toward
   FR-101's `max_transitions` of the run that called `check_step`.
-- If the abstract system's evaluation or expansion exhausts its per-evaluation
-  meter or `max_candidates` while `check_step` decides, then it SHALL return
-  `StepVerdict::Stopped` with that limit and its value; such a stop is a
-  budget stop, never `Fault`, `Fails` or `Undetermined`. Every clause
-  evaluation of either subject gets a fresh meter (FSpec FR-377, "Abstract
-  budget stop"), and the abstract subject exhausting its meter stops the run
-  (FSpec FR-377-AC-13). The step rules are decided only when every read
-  returned a value, so an undefined, undetermined or faulted read in the same
-  step settles by the read-order rule above, not by the stop: an engine that
-  exhausts the abstract meter before it finds the post-state row `P`
-  undefined reports `P`, since the abstract precondition needs only the
-  receiver and the arguments. The `max_candidates` stop follows FSpec FR-378.
+- If evaluation reaches one of FR-255's value-size or storage limits, or the
+  abstract candidate search reaches `max_candidates`, `check_step` SHALL
+  return `StepVerdict::Stopped` with FR-126's common stop shape. Such a
+  stop is never `Fault`, `Fails` or `Undetermined`. It SHALL check the ordered
+  mapping reads before beginning abstract-operation evaluation, so an
+  undefined, undetermined or faulted read settles by the read-order rule
+  above. A bound reached while reading a mapping value stops at that read;
+  it is not converted to a partial mapping or semantic verdict. The
+  `max_candidates` stop follows FSpec FR-378.
   `check_initial`
   takes the abstract initial states from snapshots and compares their keys,
-  evaluates nothing on the abstract side, and never returns `Stopped`. A mapping
+  evaluates nothing on the abstract side, and may stop only if a value or
+  storage bound is reached while computing the concrete mapping. A mapping
   row or step-row argument that is incomplete stays `Undetermined`
   (`MappingUndetermined`).
 - `StepResult.abstract_successors` SHALL be the number of abstract successors
@@ -288,10 +287,10 @@ how it evaluates them and what it reports:
 | FR-141-AC-4 | Fixture `Coin`: abstract `Spec::Coin` with `tossed: Boolean`, `side: Int[0, 1]`, `shown: Boolean`, `face: Int[0, 1]`, operation `toss()` (precondition `not self.tossed`, frame `modifies [tossed, side]`, postcondition `self.tossed`) and `show()` (precondition `self.tossed and not self.shown`, frame `modifies [shown, face]`, postcondition `self.shown and self.face = self.side`), initial all false and 0; concrete `Impl::Coin` with `tossed`, `shown`, `face`, operations `toss()` (precondition `not self.tossed`, frame `modifies [tossed]`, postcondition `self.tossed`) and `reveal()` (precondition `self.tossed and not self.shown`, frame `modifies [shown, face]`, postcondition `self.shown`); rows `tossed`, `shown` and `face` mapped by name, `side` hidden, `toss -> Spec::Coin::toss(self)`, `reveal -> Spec::Coin::show(self)`. After concrete `toss` the candidate set holds two states, `side` 0 and `side` 1; after `reveal` to `face = 1` it holds the one with `side` 1. With the row `side = self.face` added, `reveal` to `face = 1` fails `AbstractStepRejected{transition: show(c), cause: Frame{…}}`. | Test (TC-546) |
 | FR-141-AC-5 | Over FR-136-AC-4's protocol subject with branch `A`'s attempt node mapped `-> any` and `incA` mapped `-> Spec::Counter::inc(self)`, a step of that attempt node that leaves `value` unchanged passes RS-5 with `Taken::Stutter`, so the node row was selected; the `fork` step, mapped `-> stutter`, passes RS-3. | Test (TC-546) |
 | FR-141-AC-6 | Over `RegisterHistory` with FR-138's `inv` update, `check_step` on `write(r, 0)` from the initial state returns `Undefined` with `where` position 1, the `inv` update and object `r`, cause `division-by-zero`; with the `writes` update of FR-138-AC-4 instead, the second `write(r, 0)` returns `Undetermined(MappingUndetermined)`. | Test (TC-554) |
-| FR-141-AC-7 | Over `RingIsQueue` with `function g using v(i: Int[0, 1]): Int[0, 1] pure { if 1 mod i = 0 then 0 else 1 }` genuinely checked under `CheckMode::Kernel` and the Linked row `put -> enq(self.ring, g(self.index))` (`mod` is always Euclidean, so no division law is selected), `check_step` on `put(1)` with receiver `s0` (index 0) from the empty queue (`head = 0`, `size = 0`) returns `Undefined` naming the step-row argument, cause `division-by-zero`, with `RefinementFailure::Undefined{position: 1, row: put}` written by the engine; with receiver `s1` (index 1) the argument is `g(1)` = 0, since `1 mod 1 = 0`. Checking `g`'s unguarded body under default Linked instead refuses `undefined_expression`/`unproved-nonzero` at `mod` before evaluation (FR-495, FR-952); the mode does not relax the row's own Linked obligations. With the original row and a per-evaluation meter budget of zero for the argument `self.ring`, `check_step` returns `Undetermined(MappingUndetermined)`. | Test (TC-555) |
+| FR-141-AC-7 | Over `RingIsQueue` with `function g using v(i: Int[0, 1]): Int[0, 1] pure { if 1 mod i = 0 then 0 else 1 }` genuinely checked under `CheckMode::Kernel` and the Linked row `put -> enq(self.ring, g(self.index))` (`mod` is always Euclidean, so no division law is selected), `check_step` on `put(1)` with receiver `s0` (index 0) from the empty queue (`head = 0`, `size = 0`) returns `Undefined` naming the step-row argument, cause `division-by-zero`, with `RefinementFailure::Undefined{position: 1, row: put}` written by the engine; with receiver `s1` (index 1) the argument is `g(1)` = 0, since `1 mod 1 = 0`. Checking `g`'s unguarded body under default Linked instead refuses `undefined_expression`/`unproved-nonzero` at `mod` before evaluation (FR-495, FR-952); the mode does not relax the row's own Linked obligations. With the original row and `value.integer_bits=0`, a mapping read that forms a nonzero integer returns `StepVerdict::Stopped{limit: None, evaluation_stop: Some(StopRecord)}`, naming `value.integer_bits` and bound 0, with no partial state. | Test (TC-555) |
 | FR-141-AC-8 | A `MappingFailure::Fault` from FR-140 during `check_step`, and a `WrongSystem` from a swapped system passed to it, each return `StepVerdict::Fault`; FR-144 settles the item `failed`, not `refuted` or `inconclusive`, even when an earlier step of the run was undefined or an earlier read of the same step is undefined (FR-141-AC-10). | Test (TC-555) |
-| FR-141-AC-9 | Fixture `HeavyEnq`: `RingIsQueue` whose abstract `enq` postcondition is a conjunction over every ring slot costing more than the per-evaluation meter budget B, while every concrete contract evaluation, mapping row and step-row argument fits in B. With the meter at B, `check_step` on `put(1)` from the empty queue returns `StepVerdict::Stopped` with limit `EvaluationMeter` and value B, not `Fault`. FR-142 over `HeavyEnq` with that meter ends the run `Stopped{ResourceExhausted, {EvaluationMeter, B}}` after the initial state's concrete expansion, and FR-144 settles the item as FR-127's V-7 row spells it: execution `resource-incomplete`, `TerminalValue::Incomplete(LimitReached{EvaluationMeter, B, setting})`, category incomplete, never `TerminalValue::Failed`. With `HeavyEnq`'s meter at B and FR-141-AC-7's row `put -> enq(self.ring, g(self.index))` using its Kernel-checked `g`, `check_step` on `put(1)` returns instead `Undefined` naming the argument for receiver `s0` (`g(0)` undefined), `Undetermined(MappingUndetermined)` naming the argument when `g`'s body costs more than B; and, with a heavy abstract `enq` precondition (costing more than B) and a post-state row `P`, a `Queue` field mapped by `d(1 - self.size)`, where `function d using v(x: Integer): Integer pure { 1 div x }` is Kernel-checked and the row remains Linked (defined at the empty queue, `size` 0, and undefined after `put(1)`, `size` 1), `Undefined` at `P`, not `Stopped`, because the abstract precondition's meter is exhausted only after every read has returned (an engine that stops before it finds `P` undefined is wrong); with a mapping fault injected into `P` (TC-555 step 4) and the heavy precondition kept, `StepVerdict::Fault`, not `Stopped` (FSpec TC-315 step 9 (h), (i), (j)). | Test (TC-555) |
-| FR-141-AC-10 | Fixture `Reads`: a refinement whose row is `put -> enq(R, A1, A2)` over a model where each of the receiver `R`, the arguments `A1` and `A2`, the post-history update `H` and a post-state row `P` can be chosen as cheap, over-budget (costing more than the meter B, so incomplete), undefined (division by zero), out of type (`H` only) or of an unmapped type (`P` only). `check_step` returns: `Undefined` at `A1` for `R` over-budget and `A1` undefined; `Undefined` at `P` for `A1` over-budget and `P` undefined; `Undefined` at `A1` for `A1` and `A2` both undefined; `Undetermined(MappingUndetermined)` naming `H` for `H` out of type and `P` over-budget; `Undetermined` naming `P` for `P` of an unmapped type and nothing undefined; `Undefined` at `R` for `R` and `A1` both undefined; `Undefined` at `A1` for `A1` and `P` both undefined; `Undetermined(MappingUndetermined)` naming `A1` for `A1` over-budget and `H` out of type; `Undefined` at `H` for `H` and `P` both undefined; and `StepVerdict::Fault` for a swapped system with `A1` undefined (FSpec FR-377-AC-12, TC-315 step 9). | Test (TC-555) |
+| FR-141-AC-9 | Fixture `HeavyEnq`: `RingIsQueue` whose abstract `enq` postcondition forms an integer exceeding `value.integer_bits=8`, while its concrete contracts and mapping rows fit that value bound. `check_step` on `put(1)` from the empty queue returns `StepVerdict::Stopped{limit: None, evaluation_stop: Some(StopRecord)}` naming `value.integer_bits` and bound 8, not `Fault`, `Fails` or `Undetermined`. FR-142 ends at that step with the same stop and FR-144 settles V-7 as execution `resource-incomplete`, `Incomplete` carrying that StopRecord, category incomplete, never `TerminalValue::Failed`. For the row `put -> enq(self.ring, g(self.index))`, the undefined `g(0)` still returns `Undefined`; when evaluating `g` reaches a configured value bound it returns the common stop. An undefined post-state row `P` is reported before abstract-operation evaluation; a mapping fault in `P` returns `Fault`. | Test (TC-555) |
+| FR-141-AC-10 | Fixture `Reads`: a refinement whose row is `put -> enq(R, A1, A2)` over a model where each of the receiver `R`, arguments `A1` and `A2`, post-history update `H` and post-state row `P` can be chosen as cheap, value-bound-stopped, undefined (division by zero), out of type (`H` only) or of an unmapped type (`P` only). `check_step` observes reads in order `R`, `A1`, `A2`, `H`, `P`: a reached value or storage bound stops at the first such read with its common `StopRecord`; undefined reads retain the FR-377 precedence across the ordered reads; out-of-type and unmapped-type reads return `Undetermined(MappingUndetermined)`; and a swapped system returns `Fault`, even when an earlier read is undefined. | Test (TC-555) |
 | FR-141-AC-11 | Fixture `Coin3`: `Coin` (FR-141-AC-4) with three concrete initial states: index 0 with all fields false and 0, index 1 with `face` 1 and index 2 with `tossed` true. `check_initial` on index 0 passes and on index 1 and 2 fails `InitialNotAbstract{initial: 1}` and `InitialNotAbstract{initial: 2}`. `check_step` of the lost-update `commitB` step of AC-1 with `ConcreteStep.position` 3 fails `AbstractStepRejected{position: 3, …}` with `abstract_successors` 1; `Coin`'s `toss` with `side` hidden from the initial state at index 0 passes with `abstract_successors` 2. | Test (TC-546) |
 | FR-141-AC-13 | Over `RingIsQueue` whose concrete `Ring` and abstract `Queue` both have `chain: Sequence<Reference<_>>[0, 2]` and whose abstract `enq` also takes `rs: Sequence<Reference<Queue>>[0, 2]` with the postcondition `size(rs) = size(self.chain)`, the row `put -> enq(self.ring, x, self.ring.chain)` over ring `a` with `chain` `[b, a]` passes `put(1)` as the one abstract `enq(a, 1, [b, a])`, `rs` being the `Queue` references `b` and `a`, in that order; and with ring `c`, a `SubRing` no object row names, in the chain, the same step returns `Undetermined(MappingUndetermined)` naming the argument `rs` with `UnmappedType(SubRing)`. | Test (TC-546) |
 | FR-141-AC-14 | Over the `twin` variant of `RingIsQueue` (`Queue` and `Cell` both mapped from `Ring`, with the `Cell` row written first), the row `put -> enq(self.ring, x)` passes `put(1)` as the one abstract `enq` applied to the `Queue` `r`, not the `Cell`, the receiver lifting against the row's target type, which here is the type that declares `enq`. | Test (TC-546) |

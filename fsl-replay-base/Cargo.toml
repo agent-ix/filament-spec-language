@@ -9,7 +9,7 @@ description = "ADR-039 rank 0: replay envelopes, shared vocabulary and wire code
 
 [features]
 default = []
-test-support = []
+test-support = ["filament-exact/test-support"]
 
 [dependencies]
 ix-trace-rs = { git = "https://github.com/agent-ix/ix-trace-rs", tag = "v0.1.3" }
@@ -36,6 +36,7 @@ thiserror = "2.0.20"
 
 [dev-dependencies]
 allocation-counter = "0.8.1"
+filament-eval = { workspace = true }
 filament-specification = { workspace = true }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-package-base = { workspace = true, features = ["test-support"] }

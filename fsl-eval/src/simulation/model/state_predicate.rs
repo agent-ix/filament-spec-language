@@ -22,9 +22,10 @@ use ix_trace_rs::implements;
 
 use super::contracts::{verdict, ClauseEvaluationVerdict};
 use super::timed::TimedStop;
-use super::walk::{exhausted, stop, walk_of};
+use super::walk::{stop, stopped, walk_of};
 use super::{ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionStop;
 use crate::temporal::UndefinedCause;
 use crate::value::evaluate_state_predicate_with_reference_bindings;
 
@@ -51,13 +52,13 @@ pub enum PredicateReading {
 impl ModelSystem<'_> {
     /// Each of `predicates` at `state`, in order, each with its `over`
     /// parameter bound to its binding (`None` for a claim with no `over`)
-    /// and under a fresh meter of the subject's budget. The state is
-    /// observed once for all of them.
+    /// and under the route's context. The state is observed once for all of
+    /// them.
     ///
     /// # Errors
     ///
-    /// `resource_exhausted`/`insufficient-next-charge` naming the evaluation
-    /// meter when an evaluation exhausts it;
+    /// The kernel stop of an evaluation that reaches a value limit or is
+    /// cancelled, with its observed cause;
     /// `runtime_invariant`/`established-invariant-broken` when the state
     /// cannot be observed or the evaluator faults.
     #[implements("FR-226-AC-13")]
@@ -65,42 +66,33 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>)],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_predicates_impl(state, predicates, None)
+        let bound: Vec<_> = predicates
+            .iter()
+            .map(|(predicate, over)| (*predicate, *over, Vec::new()))
+            .collect();
+        self.state_predicates_bound(state, &bound, ctx)
     }
 
-    /// [`Self::state_predicates`] with the caller's cancellation shared by
-    /// every qualified predicate-expression meter.
+    /// [`Self::state_predicates`] for predicates whose slots after `over` are
+    /// bound to further values, in order: the `on each` instance of an
+    /// activated claim (FR-875).
     ///
     /// # Errors
     /// The same observation/evaluation stops as [`Self::state_predicates`].
-    pub fn state_predicates_with_cancel<P: StatePredicate>(
-        &self,
-        state: &ModelSimState,
-        predicates: &[(&P, Option<&ObjectReference>)],
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_predicates_impl(state, predicates, Some(cancel))
-    }
-
-    /// [`Self::state_predicates_with_cancel`] for predicates whose slots after
-    /// `over` are bound to further values, in order: the `on each` instance
-    /// of an activated claim (FR-875).
-    ///
-    /// # Errors
-    /// The same observation/evaluation stops as [`Self::state_predicates`].
-    pub fn state_predicates_bound_with_cancel<P: StatePredicate>(
+    pub fn state_predicates_bound<P: StatePredicate>(
         &self,
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
-        cancel: &filament_exact::Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
         self.state_predicates_with_impl(
             state,
             predicates,
             PlacePresences::default(),
-            Some(cancel),
             None,
+            ctx,
             |evaluation, _| reading_of(evaluation),
         )
     }
@@ -128,41 +120,9 @@ impl ModelSystem<'_> {
             PredicateRole,
             Option<&ObjectReference>,
         )],
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_graph_predicates_impl(state, predicates, None)
-    }
-
-    /// [`Self::state_graph_predicates`] with the caller's cancellation handle
-    /// installed on each predicate evaluation meter.
-    ///
-    /// # Errors
-    /// As [`Self::state_graph_predicates`], including cancellation.
-    #[implements("FR-940-AC-11")]
-    pub fn state_graph_predicates_with_cancel(
-        &self,
-        state: &ModelSimState,
-        predicates: &[(
-            &CheckedStateGraphClaim,
-            PredicateRole,
-            Option<&ObjectReference>,
-        )],
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_graph_predicates_impl(state, predicates, Some(cancel))
-    }
-
-    #[implements("FR-940-AC-11")]
-    fn state_graph_predicates_impl(
-        &self,
-        state: &ModelSimState,
-        predicates: &[(
-            &CheckedStateGraphClaim,
-            PredicateRole,
-            Option<&ObjectReference>,
-        )],
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        let mut walk = walk_of(self, state, None)?;
+        let mut walk = walk_of(self, state, None, ctx)?;
         walk.observation
             .to_mut()
             .environment
@@ -188,10 +148,6 @@ impl ModelSystem<'_> {
                     Some(row.reference.clone())
                 }
             };
-            let mut meter = self.evaluation_meter();
-            if let Some(cancel) = cancel {
-                meter = meter.with_cancel(cancel.clone());
-            }
             let evaluation = match (self.source_package(), claim.occurrence()) {
                 (Some(package), _) => {
                     let (from, target) = claim.form().node_predicates();
@@ -209,7 +165,7 @@ impl ModelSystem<'_> {
                         bound,
                         Vec::new(),
                         Some(&self.reference_bindings),
-                        &mut meter,
+                        &mut walk.ctx(),
                     )
                 }
                 (None, Some(occurrence)) => self.evaluator().evaluate_state_graph_predicate(
@@ -219,7 +175,7 @@ impl ModelSystem<'_> {
                     &walk.observation.environment,
                     bound,
                     Vec::new(),
-                    &mut meter,
+                    &mut walk.ctx(),
                 ),
                 (None, None) => return Err(stop(BROKEN)),
             }
@@ -229,31 +185,10 @@ impl ModelSystem<'_> {
         Ok(readings)
     }
 
-    fn state_predicates_impl<P: StatePredicate>(
-        &self,
-        state: &ModelSimState,
-        predicates: &[(&P, Option<&ObjectReference>)],
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        let bound: Vec<_> = predicates
-            .iter()
-            .map(|(predicate, over)| (*predicate, *over, Vec::new()))
-            .collect();
-        self.state_predicates_with_impl(
-            state,
-            &bound,
-            PlacePresences::default(),
-            cancel,
-            None,
-            |evaluation, _| reading_of(evaluation),
-        )
-    }
-
     /// [`Self::state_predicates`] with each predicate's slots after `over`
     /// bound to its further values, in order, and `presence` the presence of
     /// each guarded clock place a timed predicate reads.
     /// The caller's existing scope funds local buffers when supplied.
-    /// The worker's evaluation meter must share that scope.
     /// Observation and rows construction retain their separate owner boundary.
     #[implements("FR-204-AC-45", "FR-940-AC-39")]
     pub(super) fn state_predicates_with_in<P: StatePredicate>(
@@ -262,13 +197,14 @@ impl ModelSystem<'_> {
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         presence: PlacePresences,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PredicateReading>, TimedStop> {
         self.state_predicates_with_impl(
             state,
             predicates,
             presence,
-            None,
             policy,
+            ctx,
             |evaluation, _| Ok(reading_of(evaluation)?),
         )
     }
@@ -284,13 +220,14 @@ impl ModelSystem<'_> {
             PredicateReading,
             Option<&ObjectReference>,
         ) -> Result<PredicateReading, TimedStop>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<PredicateReading>, TimedStop> {
         self.state_predicates_with_impl(
             state,
             predicates,
             presence,
-            None,
             policy,
+            ctx,
             |evaluation, over| {
                 let reading = timed_reading_of(evaluation)?;
                 inspect(reading, over)
@@ -305,21 +242,21 @@ impl ModelSystem<'_> {
         state: &ModelSimState,
         predicates: &[(&P, Option<&ObjectReference>, Vec<filament_exact::Value>)],
         presence: PlacePresences,
-        cancel: Option<&filament_exact::Cancel>,
         policy: Option<&dyn super::key_budget::KeyPolicy>,
+        ctx: &mut EvalContext<'_>,
         read: impl Fn(
             filament_eval::Evaluation,
             Option<&ObjectReference>,
         ) -> Result<PredicateReading, E>,
     ) -> Result<Vec<PredicateReading>, E> {
         if let Some(policy) = policy {
-            policy.work(1)?;
+            policy.poll()?;
         }
         let mut readings = Vec::new();
         super::key_budget::reserve(policy, &mut readings, predicates.len())?;
         // Observation and row construction have their own admission owner;
         // local predicate-buffer admission does not account that interval.
-        let mut walk = walk_of(self, state, None)?;
+        let mut walk = walk_of(self, state, None, ctx)?;
         walk.observation
             .to_mut()
             .environment
@@ -327,7 +264,7 @@ impl ModelSystem<'_> {
         walk.key_policy = policy;
         for (predicate, over, further) in predicates {
             if let Some(policy) = policy {
-                policy.work(1)?;
+                policy.poll()?;
             }
             let bound = match over {
                 None => None,
@@ -335,7 +272,7 @@ impl ModelSystem<'_> {
                     let mut matched = None;
                     for row in &walk.rows {
                         if let Some(policy) = policy {
-                            policy.work(1)?;
+                            policy.poll()?;
                         }
                         if row.reference.universe() == binding.universe()
                             && row.reference.object() == binding.object()
@@ -354,14 +291,13 @@ impl ModelSystem<'_> {
                         });
                         continue;
                     };
-                    super::key_budget::admit_reference_clone(&row.reference, policy)?;
                     Some(row.reference.clone())
                 }
             };
-            let mut meter = self.evaluation_meter();
-            if let Some(cancel) = cancel {
-                meter = meter.with_cancel(cancel.clone());
-            }
+            let further = {
+                let ctx = walk.ctx();
+                clone_further(further, ctx.bounds(), ctx.builder())?
+            };
             let evaluation = if let Some(package) =
                 self.source_package().filter(|_| predicate.body().is_some())
             {
@@ -370,9 +306,9 @@ impl ModelSystem<'_> {
                     *predicate,
                     &walk.observation.environment,
                     bound,
-                    clone_further(further, policy)?,
+                    further,
                     Some(&self.reference_bindings),
-                    &mut meter,
+                    &mut walk.ctx(),
                 )
                 .map_err(|_| stop(BROKEN))?
             } else if let Some(claim) = predicate.package_claim() {
@@ -386,8 +322,8 @@ impl ModelSystem<'_> {
                         types: self.input().types,
                         objects: &walk.observation.environment,
                         over: bound,
-                        further: further.clone(),
-                        meter: &mut meter,
+                        further,
+                        ctx: &mut walk.ctx(),
                     })
                     .map_err(|_| stop(BROKEN))?
             } else {
@@ -397,12 +333,16 @@ impl ModelSystem<'_> {
                         self.input().types,
                         &walk.observation.environment,
                         bound,
-                        clone_further(further, policy)?,
-                        &mut meter,
+                        further,
+                        &mut walk.ctx(),
                     )
-                    .map_err(|_| stop(BROKEN))?
+                    .map_err(|failure| match failure {
+                        fsl_semantics::model::observation::AdmissionFailure::Stopped(original) => {
+                            stopped(original)
+                        }
+                        _ => stop(BROKEN),
+                    })?
             };
-            drop(meter);
             readings.push(read(evaluation, *over)?);
         }
         Ok(readings)
@@ -414,16 +354,14 @@ impl ModelSystem<'_> {
 ///
 /// # Errors
 ///
-/// `resource_exhausted` naming the evaluation meter when it was exhausted.
+/// The kernel stop, with its observed cause, when the evaluation was stopped.
 fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, ExpansionStop> {
     predicate_verdict(evaluation, |outcome| {
         if let Some(stop) = outcome.allocation_stop() {
             return Err(stop);
         }
         match outcome {
-            ClauseOutcome::Incomplete(incomplete) => Err(exhausted(
-                ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
-            )),
+            ClauseOutcome::KernelStopped(kernel) => Err(stopped(kernel)),
             original => Ok(PredicateReading::Refused(std::sync::Arc::new(original))),
         }
     })
@@ -433,7 +371,7 @@ fn reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading,
 fn timed_reading_of(evaluation: filament_eval::Evaluation) -> Result<PredicateReading, TimedStop> {
     predicate_verdict(evaluation, |original| {
         Err(match original {
-            ClauseOutcome::Incomplete(original) => TimedStop::PredicateAccounting(original),
+            ClauseOutcome::KernelStopped(kernel) => TimedStop::PredicateStopped(kernel),
             ClauseOutcome::Allocation {
                 requested,
                 location,
@@ -467,13 +405,25 @@ fn predicate_verdict<E>(
 #[implements("FR-204-AC-45")]
 fn clone_further(
     further: &[filament_exact::Value],
-    policy: Option<&dyn super::key_budget::KeyPolicy>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<filament_exact::Value>, ExpansionStop> {
     let mut result = Vec::new();
-    super::key_budget::reserve(policy, &mut result, further.len())?;
+    result.try_reserve_exact(further.len()).map_err(|_| {
+        ExpansionStop::from_stop(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: further
+                    .len()
+                    .saturating_mul(std::mem::size_of::<filament_exact::Value>()),
+            },
+        ))
+    })?;
     for value in further {
-        super::key_budget::admit_value_clone(value, policy)?;
-        result.push(value.clone());
+        result.push(
+            value
+                .checked_copy(bounds, storage)
+                .map_err(ExpansionStop::from_stop)?,
+        );
     }
     Ok(result)
 }

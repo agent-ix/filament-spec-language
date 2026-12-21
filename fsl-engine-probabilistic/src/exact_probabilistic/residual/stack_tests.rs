@@ -9,13 +9,17 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 #[cfg(test)]
 use std::cell::RefCell;
+#[cfg(feature = "test-support")]
+use super::read_key;
 
-use super::{encode, encode_bytes, jcs, monitor_key, pending_chain, read_key, Formula, Source, Window};
 #[cfg(test)]
 use super::{
     advance, chain_sum, decimal, has_clock_atom, has_operator, nnf, normalize, read as read_at,
     read_member, read_obligation, retag, shape, start, tail_truth, time_lock_value, EncodedBytes,
     KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual,
+};
+use super::{
+    encode, encode_bytes, jcs, monitor_key, pending_chain, Formula, Source, Window,
 };
 
 const DEPTH: usize = 100_000;
@@ -634,6 +638,18 @@ fn map_obligations_recursive<T: Clone>(
     }
 }
 
+/// [`retag`] with a change that cannot fail.
+#[cfg(test)]
+fn retag_infallible<T, U>(
+    residual: Residual<T>,
+    change: &mut dyn FnMut(&Obligation<T>) -> U,
+) -> Residual<U> {
+    let Ok(retagged) = retag(residual, &mut |obligation| {
+        Ok::<U, std::convert::Infallible>(change(obligation))
+    });
+    retagged
+}
+
 #[cfg(test)]
 fn retag_recursive<T, U>(
     residual: &Residual<T>,
@@ -964,7 +980,7 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
         }
 
         // The consumers of a residual that came from the source.
-        let mut residuals = vec![retag(started.clone(), &mut |_| ())];
+        let mut residuals = vec![retag_infallible(started.clone(), &mut |_| ())];
         residuals.push(generated_residual(&mut rng, 5, &formula));
         residuals.push(generated_residual(&mut rng, 6, &formula));
         for residual in residuals {
@@ -1011,7 +1027,7 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
             assert_eq!(format!("{new:?}"), format!("{old:?}"));
             assert_eq!(seen_new, seen_old);
             let (seen_new, seen_old) = (RefCell::new(Vec::new()), RefCell::new(Vec::new()));
-            let new = retag(residual.clone(), &mut |o| {
+            let new = retag_infallible(residual.clone(), &mut |o| {
                 seen_new.borrow_mut().push((o.occurrence, o.place));
                 o.occurrence + o.place.integer
             });
@@ -1095,7 +1111,8 @@ fn a_deep_residual_runs_on_a_small_stack() {
             let held = time_lock_value(&residual);
             let bytes = encode_bytes(&residual);
             let member = encode(&residual);
-            let retagged = retag(residual.clone(), &mut |obligation| obligation.occurrence);
+            let retagged =
+                retag_infallible(residual.clone(), &mut |obligation| obligation.occurrence);
             let mut tagged = Vec::new();
             retagged.obligations(&mut tagged);
             assert_eq!(tagged.len(), intervals);

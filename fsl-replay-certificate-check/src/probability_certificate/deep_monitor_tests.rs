@@ -4,12 +4,12 @@
 //! refusal drops it, and `MonitorMember` clones, compares and drops it from a
 //! heap stack.
 
-use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use super::region_key::NativeRegionKey;
 use super::{
     canonical_json, digital_probability_product_key, DigitalClockKey, DigitalDeadlineKey,
     DigitalProductKeyInput, DigitalTail, MonitorMember, RegionKey,
 };
+use fsl_replay_base::probability_certificate::vocabulary::DigitalTailExt as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -318,10 +318,9 @@ fn a_region_key_writes_the_bytes_of_the_value_path() {
     for _ in 0..200 {
         let monitor = json!(["window", stream.value(5)]);
         let key = region(Some(monitor.clone().into()));
-        if let Ok(bytes) = key.encode() {
-            assert_region_bytes(&monitor, bytes.as_bytes());
-            encoded_count += 1;
-        }
+        let bytes = key.encode().unwrap_or_else(|error| std::panic::panic_any(error));
+        assert_region_bytes(&monitor, bytes.as_bytes());
+        encoded_count += 1;
     }
     assert!(encoded_count > 0);
 }

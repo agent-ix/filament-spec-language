@@ -6,28 +6,31 @@
 use filament_semantic_value::checking::CheckMode;
 use std::time::{Duration, Instant};
 
-use filament_exact::Origin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::source::provenance::PackageSourceMap;
 
 use super::*;
 use crate::wire_id::WireGraph;
+use filament_checked::node::{CheckedBody, NodeKind};
 use filament_contract_model::CheckedNodePathSegment;
 
 /// The key of the sum `x + x + ...` of `depth` additions: each key nests the
 /// previous, every nested node one shared `Arc`.
 fn chain(depth: u64) -> Vec<NodeKey> {
-    let mut keys = vec![NodeKey::new("pkg", vec![PathSegment::Text("x".into())], 0).unwrap()];
+    let mut keys = vec![crate::emit::tests::node_key(
+        "pkg",
+        vec![PathSegment::Text("x".into())],
+        0,
+    )];
     for level in 0..depth {
-        let next = NodeKey::new(
+        let next = crate::emit::tests::node_key(
             "pkg",
             vec![
                 PathSegment::Text("add".into()),
                 PathSegment::Node(keys[keys.len() - 1].clone()),
             ],
             level,
-        )
-        .unwrap();
+        );
         keys.push(next);
     }
     keys
@@ -38,7 +41,20 @@ fn map_of(keys: impl IntoIterator<Item = NodeKey>) -> PackageSourceMap {
     PackageSourceMap::from_entries(keys.into_iter().enumerate().map(|(at, key)| {
         let region = SourceRegion::new(source.clone(), at as u64, at as u64 + 1).unwrap();
         (
-            OccurrenceKey::new(key, Origin::new(Role::new("expression"), 0)),
+            OccurrenceKey::new(key, {
+                let (b, s) = crate::emit::tests::execution();
+                filament_exact::Origin::construct(
+                    {
+                        let (b, s) = crate::emit::tests::execution();
+                        filament_exact::Role::construct(String::from("expression"), &b, &s)
+                            .expect("a role")
+                    },
+                    0,
+                    &b,
+                    &s,
+                )
+                .expect("an origin")
+            }),
             vec![region],
         )
     }))
@@ -62,9 +78,10 @@ fn debug_time(map: &impl std::fmt::Debug) -> (Duration, usize) {
 /// Provenance: QSL-1358, QSL-381; component scaling regression.
 #[test]
 fn a_read_source_map_formats_in_linear_time_though_the_wire_ids_share_nothing() {
+    let (bounds, storage) = crate::emit::tests::execution();
     std::thread::Builder::new()
         .stack_size(512 * 1024)
-        .spawn(|| {
+        .spawn(move || {
             for depth in [500, 1_000, 2_000] {
                 let shared = chain(depth);
                 let wire: Vec<CheckedNodeId> = shared
@@ -73,13 +90,13 @@ fn a_read_source_map_formats_in_linear_time_though_the_wire_ids_share_nothing() 
                     .map(|(at, key)| CheckedNodeId {
                         package: key.package().into(),
                         path: key
+                            .view()
                             .path()
-                            .into_iter()
                             .map(|segment| match segment {
-                                PathSegment::Text(text) => {
+                                filament_exact::PathSegmentView::Text(text) => {
                                     CheckedNodePathSegment::Name(text.into())
                                 }
-                                PathSegment::Node(_) => {
+                                filament_exact::PathSegmentView::Node(_) => {
                                     CheckedNodePathSegment::Index((at - 1) as u64)
                                 }
                             })
@@ -87,8 +104,8 @@ fn a_read_source_map_formats_in_linear_time_though_the_wire_ids_share_nothing() 
                         ordinal: key.ordinal(),
                     })
                     .collect();
-                let graph = WireGraph::new(&wire).unwrap();
-                let read: Vec<_> = wire.iter().map(|id| graph.key(id).unwrap()).collect();
+                let graph = WireGraph::new(&wire, &bounds, &storage).unwrap();
+                let read: Vec<_> = wire.iter().map(|id| graph.key(id, &bounds, &storage).unwrap()).collect();
                 assert_eq!(read, shared, "the read keys are the keys the ids name");
                 let (shared_time, shared_bytes) = debug_time(&map_of(shared));
                 let (read_time, read_bytes) = debug_time(&map_of(read));
@@ -158,6 +175,7 @@ fn the_checked_package_debug_output_grows_linearly_with_depth() {
 
 /// A real source-backed package, including spans for its later emission.
 fn source_package_for_debug(body: &str) -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -180,6 +198,8 @@ fn source_package_for_debug(body: &str) -> CheckedPackage {
         forms,
         Vec::new(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let graph = declarations
@@ -346,10 +366,8 @@ fn canonical_standalone_checked_body_debug_grows_linearly_with_depth() {
                         .unwrap()
                         .body()
                         .body();
-                    let clone = body.clone();
-                    assert_eq!(&clone, body, "{label}: the body equals its clone");
                     let started = Instant::now();
-                    let text = format!("{clone:?}");
+                    let text = format!("{body:?}");
                     eprintln!(
                         "standalone {label} depth {depth}: {} bytes, {:?}",
                         text.len(),
@@ -427,8 +445,31 @@ fn canonical_record_field_debug_keeps_complete_keys_as_the_body_grows() {
         );
         assert_eq!(text.matches("Node { kind: ").count(), body.len());
         assert_eq!(
-            text.matches("RecordField { declaration: NodeKey(fixture:[\"N\",]:0), name: \"v\" }")
-                .count(),
+            text.matches("RecordField { declaration: ").count(),
+            depth + 1,
+            "each field node prints its declared identity"
+        );
+        // Outside the kernel's own tests a key's `Debug` names only its
+        // shape, so the complete identity is read through the kernel's
+        // bounded debug spelling of each field node's declaration.
+        let (bounds, storage) = crate::emit::tests::execution();
+        let complete = (0..body.len())
+            .filter_map(|index| match body.node(CheckedBody::id_at(index)).kind() {
+                NodeKind::Field { field, .. } => Some(field),
+                _ => None,
+            })
+            .filter(|field| {
+                field.name() == "v"
+                    && field
+                        .declaration()
+                        .to_debug_text(&bounds, &storage)
+                        .expect("the roomy test limits stop nothing")
+                        .as_str()
+                        == "NodeKey(fixture:[\"N\",]:0)"
+            })
+            .count();
+        assert_eq!(
+            complete,
             depth + 1,
             "each field retains its complete declared identity"
         );

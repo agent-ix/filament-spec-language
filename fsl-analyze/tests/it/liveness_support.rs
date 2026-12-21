@@ -20,8 +20,8 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Cancel, ScalarLimits};
+use std::sync::Arc;
+use filament_exact::{Cancel, ValueLimits};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -36,12 +36,13 @@ use fsl_replay::{
 use fsl_semantics::model::observation::DocumentRef;
 
 use crate::counter::{clause_text, key, subject, unit_text, value, Letters, CONTRACT, UNLIMITED};
+use crate::route::TestRoot;
 
 /// A Counter world with one declared clause.
 pub(crate) struct Fixture {
-    pub(crate) package: CheckedPackage,
+    pub(crate) package: Arc<CheckedPackage>,
     pub(crate) temporal_clock_selections: Vec<fsl_package::TemporalClockSelection>,
-    pub(crate) clauses: Vec<CheckedTemporalClause>,
+    pub(crate) clauses: crate::counter::ClauseView,
     /// Each clause's claim occurrence, as the package's graph lists it: what a
     /// certificate request names it by (FR-1051 "No producer objects").
     pub(crate) claims: Vec<filament_semantic_value::provenance::OccurrenceKey>,
@@ -130,7 +131,7 @@ impl Fixture {
         atom: fn(i64) -> Option<bool>,
         max_depth: Option<usize>,
         limits: ModelCheckLimits,
-        meter: ScalarLimits,
+        value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let letters = self.letters(atom);
@@ -145,7 +146,6 @@ impl Fixture {
                     &self.documents,
                     self.initial.clone(),
                     &self.keys,
-                    meter,
                 ),
                 item: ModelCheckItem::Clause {
                     clause: &self.clauses[0],
@@ -157,7 +157,7 @@ impl Fixture {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            cancel,
+            &mut TestRoot::with_limits(value, cancel).exec(),
         )
     }
 
@@ -178,7 +178,7 @@ impl Fixture {
     pub(crate) fn certificate_request<'a>(
         &'a self,
         letters: &'a Letters,
-        meter: ScalarLimits,
+        value: ValueLimits,
     ) -> CertificateRequest<'a> {
         CertificateRequest {
             temporal_clock_selections: &self.temporal_clock_selections,
@@ -187,8 +187,8 @@ impl Fixture {
                 &self.documents,
                 self.initial.clone(),
                 &self.keys,
-                meter,
-            ))
+            ), &TestRoot::with_limits(value, &Cancel::new()).exec())
+            .expect("the fixture proof bounds fit")
             .expect("the subject names its package"),
             item: fsl_analyze::model_check::ModelCheckRequest::check_item(
                 &ModelCheckItem::Clause {
@@ -224,11 +224,12 @@ impl Fixture {
             panic!("expected a component certificate: {outcome:?}");
         };
         let letters = self.letters(atom);
+        let root = TestRoot::new();
         let checked = check_components(
             &self.certificate_request(&letters, UNLIMITED),
             &certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut root.exec(),
         )
         .expect("the request is checked");
         assert!(matches!(checked, TemporalCertificateCheck::Accepted));
@@ -236,15 +237,17 @@ impl Fixture {
     }
 
     pub(crate) fn system(&self) -> ModelSystem<'_> {
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         ModelSystem::new(
             subject(
                 &self.package,
                 &self.documents,
                 self.initial.clone(),
                 &self.keys,
-                UNLIMITED,
             )
             .simulation,
+            &mut exec,
         )
         .expect("the subject admits")
     }
@@ -254,13 +257,15 @@ impl Fixture {
     /// identity whose state key it records.
     fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
         let system = self.system();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let mut current = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
-            let expansion = system.successors(&current).expect("the state expands");
+            let expansion = system.successors(&current, &mut exec).expect("the state expands");
             current = expansion
                 .successors
                 .into_iter()
@@ -270,6 +275,7 @@ impl Fixture {
                             .state_key(
                                 state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &exec,
                             )
                             .expect("encodes")
                             .0
@@ -307,11 +313,13 @@ pub(crate) fn violated(outcome: &ModelCheckOutcome) -> &TemporalCounterexample {
 }
 
 pub(crate) fn lasso_of(counterexample: &TemporalCounterexample) -> Lasso {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
     counterexample
         .lasso
         .as_ref()
         .expect("a liveness refutation is a lasso")
-        .clone()
+        .copy_within(fixture.bounds(), fixture.storage())
+        .expect("the fixture lasso copies")
 }
 
 /// Whether the transition is an application of the `Counter` operation
@@ -338,11 +346,15 @@ pub(crate) fn assert_weakly_fair(
     assert!(!lasso.terminal_stutter);
     let states = fixture.positions(counterexample);
     let system = fixture.system();
+    let root = TestRoot::new();
+    let key_exec = root.exec();
+    let mut exec = root.exec();
     let state_key = |state: &ModelSimState| {
         system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &key_exec,
             )
             .expect("encodes")
             .1
@@ -359,7 +371,7 @@ pub(crate) fn assert_weakly_fair(
         .iter()
         .map(|state| {
             system
-                .successors(state)
+                .successors(state, &mut exec)
                 .expect("the state expands")
                 .successors
                 .into_iter()

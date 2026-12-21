@@ -4,21 +4,23 @@
 use super::prefix::{expand, Position};
 use super::{fault, refused};
 use crate::execute::ReplayRefusal;
-use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample};
-use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     check_loop, Constraint, EdgeLabel, Identity, LassoFairness, LoopStep, Strength,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExpansionStop, SubjectSystem};
+use fsl_replay_base::model_check::counterexample::{Lasso, TemporalCounterexample};
+use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use std::collections::BTreeMap;
 
 pub(super) fn close_loop<S: SubjectSystem>(
     system: &S,
     positions: &[Position<S::State>],
-    lasso: Lasso,
+    lasso: &Lasso,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<(), ReplayRefusal> {
     let steps = positions
         .len()
@@ -36,7 +38,8 @@ pub(super) fn close_loop<S: SubjectSystem>(
         }
         let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
         // An expansion that stops is not a terminal state.
-        let terminal = matches!(expand(system, &last.state)?, Ok(e) if e.successors.is_empty());
+        let terminal =
+            matches!(expand(system, &last.state, ctx)?, Ok(e) if e.successors.is_empty());
         return if terminal {
             Ok(())
         } else {
@@ -49,11 +52,11 @@ pub(super) fn close_loop<S: SubjectSystem>(
     let last = positions.last().ok_or_else(|| fault("a-position-exists"))?;
     if lasso.entry >= steps
         || system
-            .loop_state_key(&entry.state)
-            .map_err(|_| fault("a-loop-key-encodes"))?
+            .loop_state_key(&entry.state, ctx)
+            .map_err(|error| super::key_refusal(ctx, error, "a-loop-key-encodes"))?
             != system
-                .loop_state_key(&last.state)
-                .map_err(|_| fault("a-loop-key-encodes"))?
+                .loop_state_key(&last.state, ctx)
+                .map_err(|error| super::key_refusal(ctx, error, "a-loop-key-encodes"))?
     {
         return Err(open());
     }
@@ -77,14 +80,18 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     positions: &[Position<S::State>],
-    lasso: Lasso,
+    lasso: &Lasso,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<LoopStates<S::TransitionId>, ExpansionStop>, ReplayRefusal> {
     let mut states = Vec::new();
     if lasso.terminal_stutter {
         return Ok(Ok(states));
     }
     for (position, step) in positions.iter().zip(&payload.prefix).skip(lasso.entry) {
-        let expansion = match expand(system, &position.state)? {
+        super::checkpoint(ctx)?;
+        let expanded = expand(system, &position.state, ctx);
+        super::checkpoint(ctx)?;
+        let expansion = match expanded? {
             Ok(expansion) => expansion,
             Err(stop) => return Ok(Err(stop)),
         };
@@ -103,8 +110,9 @@ pub(super) fn loop_states_stopped<S: SubjectSystem>(
 pub(super) fn unfair_constraint(
     system: &ModelSystem<'_>,
     states: &[LoopState],
-    lasso: Lasso,
+    lasso: &Lasso,
     fairness: &[FairnessConstraint],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<FairnessConstraint>, ReplayRefusal> {
     let mut numbered: BTreeMap<ModelTransition, Identity> = BTreeMap::new();
     let mut number = |transition: &ModelTransition| {
@@ -118,9 +126,17 @@ pub(super) fn unfair_constraint(
         steps.push(LoopStep::new([], EdgeLabel::Stutter));
     }
     for state in states {
-        let enabled: Vec<Identity> = state.enabled.iter().map(&mut number).collect();
+        super::checkpoint(ctx)?;
+        let mut enabled = Vec::with_capacity(state.enabled.len());
+        for transition in &state.enabled {
+            super::checkpoint(ctx)?;
+            enabled.push(number(transition));
+        }
         let label = match &state.taken {
-            Some(taken) => EdgeLabel::Transition(number(taken)),
+            Some(taken) => {
+                super::checkpoint(ctx)?;
+                EdgeLabel::Transition(number(taken))
+            }
             None => EdgeLabel::Stutter,
         };
         steps.push(LoopStep::new(enabled, label));
@@ -129,16 +145,19 @@ pub(super) fn unfair_constraint(
     let mut constraints = Vec::new();
     let mut authored = Vec::new();
     for constraint in fairness {
+        super::checkpoint(ctx)?;
         let strength = Strength::from(constraint.kind());
         let operation = constraint.operation();
         let text = system
             .operation_text(operation.declaring_type(), operation.name())
             .ok_or_else(|| fault("a-recompiled-fairness-names-a-declared-operation"))?;
-        let covered: Vec<Identity> = numbered
-            .iter()
-            .filter(|(transition, _)| transition.operation() == text)
-            .map(|(_, identity)| *identity)
-            .collect();
+        let mut covered = Vec::new();
+        for (transition, identity) in &numbered {
+            super::checkpoint(ctx)?;
+            if transition.operation() == text {
+                covered.push(*identity);
+            }
+        }
         match constraint.granularity() {
             FairnessGranularity::Whole => {
                 constraints.push(Constraint::new(strength, covered));
@@ -146,13 +165,16 @@ pub(super) fn unfair_constraint(
             }
             FairnessGranularity::Each => {
                 for identity in covered {
+                    super::checkpoint(ctx)?;
                     constraints.push(Constraint::new(strength, [identity]));
                     authored.push(constraint);
                 }
             }
         }
     }
-    match check_loop(&steps, &constraints) {
+    let checked = check_loop(&steps, &constraints);
+    super::checkpoint(ctx)?;
+    match checked {
         Ok(LassoFairness::Fair) => Ok(None),
         Ok(LassoFairness::Unfair { constraint }) => authored
             .get(constraint)

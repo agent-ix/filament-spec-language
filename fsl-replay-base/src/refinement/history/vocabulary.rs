@@ -12,13 +12,30 @@ use crate::model_check::counterexample::ObjectKey;
 
 /// The value of each history field of each object of a concrete state
 /// (FR-138 `HistoryValues`), sorted by object key and field.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct HistoryValues {
     /// The native history values, by object and field.
     pub entries: BTreeMap<(ObjectKey, String), Value>,
 }
 
 impl HistoryValues {
+    /// A bounded copy of the history values.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of a value copy.
+    pub fn copy_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        let mut entries = BTreeMap::new();
+        for (key, value) in &self.entries {
+            entries.insert(key.clone(), value.checked_copy(bounds, storage)?);
+        }
+        Ok(Self { entries })
+    }
+
     /// The value of `field` of `object`, when it has one.
     pub fn get(&self, object: &ObjectKey, field: &str) -> Option<&Value> {
         self.entries.get(&(object.clone(), field.to_owned()))

@@ -33,8 +33,9 @@ fn event_clocks(
 #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67", "FR-531-AC-69")]
 #[test]
 fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{
-        CheckedUseLocationRoot, CheckedUseLocationSlot, NativeJoinBudget,
+        CheckedUseLocationRoot, CheckedUseLocationSlot,
     };
     use filament_semantic_value::provenance::OccurrenceKey;
     let (text, checked) = crate::emit::tests::package_from_text_prepared(
@@ -55,32 +56,40 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
-    let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
-            .unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, &bounds, &storage,
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
                 identities: &identities,
                 equality: None,
             },
-            &mut supply_budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let names = admitted.temporal_clause_names().unwrap();
     assert_eq!(names.len(), 2);
-    let graph = fsl_package_read::internal::read::wire_graph(&admitted).unwrap();
+    let graph = fsl_package_read::internal::read::wire_graph(&admitted, &bounds, &storage).unwrap();
     let mut regions = Vec::new();
     for name in names {
         let claim = OccurrenceKey::new(
-            graph.key(&name.declaration).unwrap(),
-            filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
+            graph.key(&name.declaration, &bounds, &storage).unwrap(),
+            filament_exact::Origin::construct(
+                filament_exact::Role::construct("claim".to_owned(), &bounds, &storage)
+                    .expect("a role"),
+                name.occurrence,
+                &bounds,
+                &storage,
+            )
+            .expect("an origin"),
         );
         let subject =
-            fsl_package_read::checked_views::temporal_subject(&admitted, &name.declaration).unwrap();
+            fsl_package_read::checked_views::temporal_subject(&admitted, &name.declaration, &bounds, &storage).unwrap();
         for (position, formula) in
-            subject
+            subject.expect("the generous fixture allowance admits")
                 .formula_graph()
                 .iter()
                 .enumerate()
@@ -104,14 +113,13 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
                 .iter()
                 .find(|row| row.root == root && row.visit == 0)
                 .unwrap();
-            let mut measured = NativeJoinBudget::new(10_000_000, 10_000_000);
             let term = package
-                .project_holds_for_use(&claim, position, &mut measured)
+                .project_holds_for_use(&claim, position, &bounds, &storage)
                 .unwrap();
             let projection = term.projection();
             let location = projection.location(projection.root()).unwrap();
             let region = projection
-                .source_at_location(&package, location)
+                .source_at_location(&package, location, &bounds, &storage)
                 .unwrap()
                 .unwrap();
             assert_eq!(
@@ -127,40 +135,21 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
                     .ordinal(),
                 expected.occurrence.ordinal
             );
-            let spend = measured.consumed();
-            package
-                .project_holds_for_use(
-                    &claim,
-                    position,
-                    &mut NativeJoinBudget::new(spend.work, spend.storage),
-                )
-                .unwrap();
-            assert!(matches!(
-                package.project_holds_for_use(
-                    &claim,
-                    position,
-                    &mut NativeJoinBudget::new(spend.work - 1, spend.storage)
-                ),
-                Err(fsl_package_read::bare_term::BareUseProjectionRefusal::Use(
-                    fsl_package_read::occurrence_source::UseSourceRefusal::Native(_)
-                ))
-            ));
-            assert!(matches!(
-                package.project_holds_for_use(
-                    &claim,
-                    position,
-                    &mut NativeJoinBudget::new(spend.work, spend.storage - 1)
-                ),
-                Err(fsl_package_read::bare_term::BareUseProjectionRefusal::Use(
-                    fsl_package_read::occurrence_source::UseSourceRefusal::Native(_)
-                ))
-            ));
+            let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+            let refusal = package
+                .project_holds_for_use(&claim, position, &bounds, &empty)
+                .err()
+                .expect("source projection needs live storage");
+            assert!(matches!(refusal.stop(), Some(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            ))));
             let mut whole = None;
             package
-                .visit_temporal_atom_sources_with_budget(
+                .visit_temporal_atom_sources_bounded(
                     &claim,
                     position,
-                    &mut measured,
+                    &bounds,
+                    &storage,
                     |source| {
                         whole = Some(source.region);
                         false
@@ -203,7 +192,7 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
 #[trace("FR-531-AC-71", "FR-265-AC-3")]
 #[test]
 fn rooted_control_positions_do_not_supply_missing_source_locations() {
-    use filament_contract_model::NativeJoinBudget;
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_semantic_value::provenance::OccurrenceKey;
     let (_, checked) = crate::emit::tests::package_from_text_prepared(
         r#"profile t = "filament.temporal.event-position.false-extension/v1";
@@ -223,36 +212,43 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
-    let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut supply_budget)
-            .unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, &bounds, &storage,
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
                 identities: &identities,
                 equality: None,
             },
-            &mut supply_budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let name = &admitted.temporal_clause_names().unwrap()[0];
-    let graph = fsl_package_read::internal::read::wire_graph(&admitted).unwrap();
+    let graph = fsl_package_read::internal::read::wire_graph(&admitted, &bounds, &storage).unwrap();
     let claim = OccurrenceKey::new(
-        graph.key(&name.declaration).unwrap(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), name.occurrence),
+        graph.key(&name.declaration, &bounds, &storage).unwrap(),
+        filament_exact::Origin::construct(
+                filament_exact::Role::construct("claim".to_owned(), &bounds, &storage)
+                    .expect("a role"),
+                name.occurrence,
+                &bounds,
+                &storage,
+            )
+            .expect("an origin"),
     );
-    let subject = fsl_package_read::checked_views::temporal_subject(&admitted, &name.declaration).unwrap();
-    let position = subject
+    let subject = fsl_package_read::checked_views::temporal_subject(&admitted, &name.declaration, &bounds, &storage).unwrap();
+    let position = subject.expect("the generous fixture allowance admits")
         .formula_graph()
         .iter()
         .position(|formula| {
             formula.kind() == Some(fsl_package_read::checked_views::FormulaOperation::Holds)
         })
         .unwrap();
-    let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
     let term = package
-        .project_holds_for_use(&claim, position, &mut budget)
+        .project_holds_for_use(&claim, position, &bounds, &storage)
         .unwrap();
     let projection = term.projection();
     let root = projection.root();
@@ -270,7 +266,7 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
     });
     let original = original.next().unwrap();
     let occurrence = projection.occurrence(root).unwrap();
-    assert_eq!(occurrence.node(), &graph.key(&control.node_id).unwrap());
+    assert_eq!(occurrence.node(), &graph.key(&control.node_id, &bounds, &storage).unwrap());
     assert_eq!(occurrence.origin().role().as_str(), "expression");
     assert_eq!(occurrence.origin().ordinal(), original.ordinal);
     assert_eq!(projection.nodes[root].selected_region, None);
@@ -284,23 +280,21 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
     for (expected, (position, _)) in positions.into_iter().enumerate() {
         assert_eq!(position, expected);
     }
-    let spent = budget.consumed();
-    assert!(matches!(
-        package.project_holds_for_use(
-            &claim,
-            position,
-            &mut NativeJoinBudget::new(spent.work, spent.storage - 1)
-        ),
-        Err(fsl_package_read::bare_term::BareUseProjectionRefusal::Use(
-            fsl_package_read::occurrence_source::UseSourceRefusal::Native(_)
-        ))
-    ));
+    let empty = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let refusal = package
+        .project_holds_for_use(&claim, position, &bounds, &empty)
+        .err()
+        .expect("source projection needs live storage");
+    assert!(matches!(refusal.stop(), Some(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+    ))));
 }
 
 /// Source-emitted population parameters retain their exact optional maximum.
 #[trace("FR-945-AC-1", "FR-650-AC-1", "FR-1039-AC-11")]
 #[test]
 fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     let mut model: serde_json::Value = serde_json::from_slice(include_bytes!(
@@ -321,7 +315,7 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         "origin": {"generated": {"generatorIdentity": "ix://acme/orders/widgets", "generatorVersion": "1.0.0", "inputIdentities": ["ix://acme/orders/widgets"]}},
     }]);
     let model = crate::emit::tests::wire_bytes(&model).unwrap();
-    let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([model.as_slice()]).unwrap();
     let text = "language \"ix:native\" edition \"1-draft\";\n\
                 profile v = \"filament.model.complete/v1\";\n\
                 profile t = \"filament.temporal.event-position.false-extension/v1\";\n\
@@ -349,7 +343,7 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-    )
+     &bounds, &storage)
     .unwrap();
     let declarations = fsl_semantics::check::PackageDeclarations::assemble(
         raw,
@@ -357,7 +351,7 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         unit,
         models,
         Vec::new(),
-    )
+     &bounds, &storage)
     .unwrap();
     let (graph, owner) = crate::emit::tests::check_prepared(
         declarations,
@@ -382,54 +376,56 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("source-emitted package must be admitted: {other:?}"),
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, &bounds, &storage,
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     let clause = &emission.temporal_rows().clauses()[0].declaration;
-    let subject = fsl_package_read::checked_views::temporal_subject(&admitted, clause).unwrap();
-    let position = subject
+    let subject = fsl_package_read::checked_views::temporal_subject(&admitted, clause, &bounds, &storage).unwrap();
+    let position = subject.expect("the generous fixture allowance admits")
         .formula_graph()
         .iter()
         .position(|entry| entry.kind() == Some(fsl_package_read::checked_views::FormulaOperation::Holds))
         .unwrap();
-    let key = fsl_package_read::internal::read::wire_graph(&admitted)
+    let key = fsl_package_read::internal::read::wire_graph(&admitted, &bounds, &storage)
         .unwrap()
-        .key(clause)
+        .key(clause, &bounds, &storage)
         .unwrap();
-    let condition = package.project_holds(&key, position).unwrap();
+    let condition = package.project_holds(&key, position, &bounds, &storage).unwrap();
     assert!(condition.projection().nodes.iter().any(|node| matches!(&node.kind, NodeKind::NamedPopulation { population, .. } if population.package == "acme/orders" && population.node == "ix://acme/orders/widgets")), "the condition reads the checked population declaration through its authoritative catalog");
     for (name, maximum) in [
         ("unbounded", None),
         ("zero", Some(0)),
         ("maximum", Some(u64::MAX)),
     ] {
-        let projection = package.project_function(name).unwrap().unwrap();
+        let projection = package.project_function(name, &bounds, &storage).unwrap().unwrap();
         assert_eq!(
             projection.selected_function().unwrap().parameters[0].value_type,
             ValueType::Population(maximum),
             "{name}"
         );
     }
-    let projection = package.project_function("population").unwrap().unwrap();
+    let projection = package.project_function("population", &bounds, &storage).unwrap().unwrap();
     assert_eq!(
         projection.selected_function().unwrap().result_type,
         &ValueType::Population(Some(0))
     );
-    let projection = package.project_function("tally").unwrap().unwrap();
+    let projection = package.project_function("tally", &bounds, &storage).unwrap().unwrap();
     assert_eq!(
         projection.selected_function().unwrap().result_type,
         &ValueType::Integer
     );
-    let projection = package.project_function("reference").unwrap().unwrap();
+    let projection = package.project_function("reference", &bounds, &storage).unwrap().unwrap();
     assert_eq!(
         &projection.selected_function().unwrap().parameters[0].value_type,
         &checked
@@ -456,11 +452,20 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
     let provision = BTreeMap::from([(selected.clone(), snapshot.clone())]);
     let limits = fsl_semantics::model::observation::ObservationLimits::default();
     let model_limits = fsl_semantics::model::accounting::ModelNormalizationLimits::default();
+    let documents = fsl_package_read::ModelDocuments {
+        packages: &packages,
+        limits: model_limits,
+    };
+    let snapshot_provision = || fsl_package_read::SnapshotProvision {
+        snapshots: &provision,
+        selected: &selected,
+        limits,
+    };
     let (objects, usage, views) = package
-        .admit_call_snapshot_with_views(&packages, model_limits, &provision, &selected, limits)
+        .admit_call_snapshot_with_views(documents, snapshot_provision(), &bounds, &storage)
         .unwrap();
     let (legacy_objects, legacy_usage) = package
-        .admit_call_snapshot(&packages, model_limits, &provision, &selected, limits)
+        .admit_call_snapshot(documents, snapshot_provision(), &bounds, &storage)
         .unwrap();
     assert_eq!(usage, legacy_usage);
     assert_eq!(usage.document_bytes, u64::try_from(snapshot.len()).unwrap());
@@ -505,12 +510,13 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
                 identities: &empty_rows,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
     assert!(
         matches!(
-            without_identities.project_function("zero"),
+            without_identities.project_function("zero", &bounds, &storage),
             Err(crate::BareSelectionFailure::FunctionParameterType { position: 0, .. })
         ),
         "population projection requires the selected object identity witness"
@@ -522,6 +528,7 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
 #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
 #[test]
 fn compact_body_projection_reconstructs_paths_and_refuses_exhaustion() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, checked) = crate::emit::tests::package_from_text(
         "function f using v(x: Integer): Integer pure { (x + 1) * (x - 2) }\n",
     );
@@ -537,9 +544,7 @@ fn compact_body_projection_reconstructs_paths_and_refuses_exhaustion() {
     };
     let rows = &package.checked_term_data().unwrap().body_locations;
     let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &rows[0].location.origin;
-    let allowance =
-        body_location_allowance(&package, function).expect("a finite DAG allowance");
-    let locations = reconstructed_body_locations(&package, function, allowance).unwrap();
+    let locations = reconstructed_body_locations(&package, function, &bounds, &storage).unwrap();
     let mut paths: Vec<_> = locations
         .values()
         .flatten()
@@ -547,24 +552,12 @@ fn compact_body_projection_reconstructs_paths_and_refuses_exhaustion() {
         .collect();
     paths.sort();
     assert_eq!(paths, vec![vec![], vec![0], vec![1]]);
+    let none = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
     assert!(
-        reconstructed_body_locations(&package, function, 0).is_err(),
-        "an unpaid cursor must fail the whole projection boundary"
+        reconstructed_body_locations(&package, function, &bounds, &none).is_err(),
+        "a refused cursor must fail the whole projection boundary"
     );
-    let mut cursor = package.body_locations(function, allowance).unwrap();
-    while cursor.next_location().unwrap().is_some() {}
-    let consumed = cursor.work_consumed();
-    assert!(consumed <= allowance);
-    assert!(
-        reconstructed_body_locations(&package, function, consumed - 1).is_err(),
-        "late exhaustion must discard every reconstructed partial row"
-    );
-    assert_eq!(
-        reconstructed_body_locations(&package, function, consumed)
-            .unwrap()
-            .len(),
-        locations.len()
-    );
+    assert_eq!(none.live(), 0);
 }
 
 /// Project `name` of `source` through the unpaid reader route and return
@@ -574,6 +567,7 @@ fn unpaid_and_admitted_body_paths(
     source: &str,
     name: &str,
 ) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, checked) = crate::emit::tests::package_from_text(source);
     let request = crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20));
     let emission = crate::emit(&checked, &request).unwrap();
@@ -585,19 +579,21 @@ fn unpaid_and_admitted_body_paths(
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the authentic emitted body must read: {other:?}"),
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let identities =
-        fsl_package_read::source_read::identity_rows::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let identities = fsl_package_read::source_read::identity_rows::identity_rows(
+        &emission, &admitted, &bounds, &storage,
+    )
+    .unwrap();
     let package = crate::BarePackage::new(&admitted)
         .with_supply(
             crate::BareSupply {
                 identities: &identities,
                 equality: None,
             },
-            &mut budget,
+            &bounds,
+            &storage,
         )
         .unwrap();
-    let projection = package.project_function(name).unwrap().unwrap();
+    let projection = package.project_function(name, &bounds, &storage).unwrap().unwrap();
     let mut located: Vec<Vec<usize>> = projection
         .located_applications()
         .map(|(location, _)| location.path())
@@ -606,7 +602,9 @@ fn unpaid_and_admitted_body_paths(
 
     let rows = &admitted.checked_term_data().unwrap().body_locations;
     let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &rows[0].location.origin;
-    let mut cursor = admitted.body_locations(function, u64::MAX).unwrap();
+    let mut cursor = admitted
+        .body_locations_with_native_budget(function, &bounds, &storage)
+        .unwrap();
     let mut read = Vec::new();
     while let Some(view) = cursor.next_location().unwrap() {
         read.push(
@@ -721,6 +719,7 @@ fn body_without_map_keeps_main_body_location_bytes() {
 #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
 #[test]
 fn compact_body_projection_refuses_a_captured_coordinate_that_cannot_fit() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, checked) = crate::emit::tests::package_from_text(
         "function f using v(x: Integer): Integer pure { x + 1 }\n",
     );
@@ -742,9 +741,8 @@ fn compact_body_projection_refuses_a_captured_coordinate_that_cannot_fit() {
     };
     let row = &package.checked_term_data().unwrap().body_locations[0];
     let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &row.location.origin;
-    let allowance = body_location_allowance(&package, function).unwrap();
     assert!(
-        reconstructed_body_locations(&package, function, allowance).is_err(),
+        reconstructed_body_locations(&package, function, &bounds, &storage).is_err(),
         "native usize projection must not drop or truncate a captured coordinate"
     );
 }

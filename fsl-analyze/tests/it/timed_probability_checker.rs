@@ -22,8 +22,8 @@ impl World {
         fsl_replay::ProbabilityCheckSubject::from_checked(
             &self.package,
             self.subject_input(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("the subject admits")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 }

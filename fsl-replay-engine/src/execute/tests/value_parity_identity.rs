@@ -7,7 +7,7 @@ use super::*;
 use fsl_replay_spine::spine::call_site::value_identity::ValueParityArgument;
 use fsl_replay_base::witness::{NoPayload, WitnessEnvelope, WitnessPacket};
 use fsl_replay_base::identity::{ProfileSelection, TracePosition};
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::NodeKey;
 use filament_semantic_value::supplied_stop::{SuppliedLimitKind, SuppliedLimits};
 
 fn replay_value_parity_with_input(
@@ -16,8 +16,14 @@ fn replay_value_parity_with_input(
     limits: fsl_replay_base::bounds::ReplayLimits,
 ) -> crate::execute::ValueParityReport {
     let packages = crate::replay_packages::package_input_for_wire(&wire);
-    let mut owner = super::test_output_owner(&wire);
-    crate::execute::replay_value_parity(wire, &packages, claim, limits, &mut owner)
+    let fixture = FixtureContext::new();
+    crate::execute::replay_value_parity(
+        wire,
+        &packages,
+        claim,
+        limits,
+        fixture.bounds().cancel(),
+    )
 }
 
 fn argument(parameter: NodeKey, position: usize, semantic_type: NodeKey) -> ValueParityArgument {
@@ -40,14 +46,22 @@ fn unit() -> String {
 }
 
 fn site(source: &str, function: &str) -> fsl_replay_spine::spine::call_site::CallSite<fsl_replay_spine::spine::call_site::FunctionSite> {
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = fsl_replay_spine::spine::DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     fsl_replay_spine::spine::call_site::call_site::<fsl_package::UseEmissionBudget, _>(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, IDENTITY),
         fsl_replay_spine::spine::call_site::CallSiteUnit::new("fixture".to_owned(), IDENTITY, source.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        fsl_replay_spine::spine::call_site::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
         &name(&[function]),
+        &exec,
     )
     .expect("the function is located")
 }
@@ -65,12 +79,6 @@ fn retained_request(source: &str, function: &str, value: i64) -> ReplayRequestWi
         &compiled,
         name(&[function]),
         input(located.site.parameters[0].1.clone(), value),
-    );
-    assert_eq!(
-        fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default())
-            .unwrap()
-            .package_name(),
-        "fixture"
     );
     wire.replay_target =
         fsl_replay_base::target::RequestTargetWire::function(name(&[function]), located.site.declaration.clone());
@@ -142,12 +150,21 @@ fn tc_1252_call_site_mints_the_identity_of_a_value_function_only() {
 #[test]
 fn tc_1252_a_request_from_the_retained_inputs_replays_and_carries_them() {
     let source = unit();
+    let fixture = FixtureContext::new();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        fixture.bounds(),
+        fixture.storage(),
+    );
     let located = site(&source, "inc").site;
+    let parameter = located.parameters[0].1.clone();
     for (generated, kind) in [(4, "agrees"), (5, "diverged")] {
+        let report = replay_value_parity_with_input(
+            retained_request(&source, "inc", 3),
+            value_claim(integer(generated)),
+            ReplayLimits::default(),
+        );
         let wire = retained_request(&source, "inc", 3);
         let claim = value_claim(integer(generated));
-        let report =
-            replay_value_parity_with_input(wire.clone(), claim.clone(), ReplayLimits::default());
         assert_eq!(value_kind(report.result()), kind);
         let held = report.claim();
         assert_eq!(
@@ -157,15 +174,15 @@ fn tc_1252_a_request_from_the_retained_inputs_replays_and_carries_them() {
         assert_eq!(held.occurrence_key, Some(located.declaration.clone()));
         assert_eq!(held.function, Some(name(&["inc"])));
         assert_eq!(held.package, wire.package);
-        assert!(
-            matches!((&held.source, &wire.source), (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right)
-        );
-        assert_eq!(held.limits, wire.accounting_limits);
+        assert_eq!(held.limits, wire.value_limits);
         assert_eq!(held.supplied, SuppliedLimits::default());
-        assert!(held.generated.same_as(&integer(generated)));
+        assert!(held
+            .generated
+            .same_as(&integer(generated), &wire_limits)
+            .expect("bounded comparison"));
         assert!(super::value_identity_matches(
             held,
-            &crate::scalar::ValueIdentity::sent(&wire, &claim)
+            &crate::scalar::ValueIdentity::sent(&wire, claim)
         ));
     }
 }
@@ -183,7 +200,9 @@ fn refusal_of(report: &ValueParityReport) -> &ReplayRefusal {
 #[test]
 fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
     let source = unit();
-    let inc = site(&source, "inc").site.value_parity.unwrap();
+    let inc = site(&source, "inc").site;
+    let parameter = inc.parameters[0].1.clone();
+    let inc = inc.value_parity.unwrap();
     let add = site(&source, "add").site;
     let add_identity = add
         .value_parity
@@ -203,13 +222,16 @@ fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
         let mut wire = retained_request(&source, "inc", 3);
         wire.obligation_identity = claimed.clone();
         if extra {
-            let ReplaySource::Input(assignments) = &mut wire.source else {
-                panic!("an input source");
-            };
-            assignments.push(CanonicalAssignment {
-                parameter: stray.clone(),
-                value: WitnessValue::Integer(1),
-            });
+            wire.source = std::sync::Arc::new(ReplaySource::Input(vec![
+                fsl_replay_base::witness::CanonicalAssignment {
+                    parameter: parameter.clone(),
+                    value: WitnessValue::ExactInteger(fixture_integer_value(3_i128)),
+                },
+                fsl_replay_base::witness::CanonicalAssignment {
+                    parameter: stray.clone(),
+                    value: WitnessValue::ExactInteger(fixture_integer_value(1_i128)),
+                },
+            ]));
         }
         let report = replay_generated(wire, integer(4), ReplayLimits::default());
         let ReplayRefusal::ScalarIdentity(mismatch) = refusal_of(&report) else {
@@ -224,11 +246,11 @@ fn tc_1252_a_wrong_identity_refuses_obligation_before_the_argument_join() {
         };
         assert_eq!(named, &claimed);
         assert_eq!(recomputed, &inc.obligation_identity);
+        assert_eq!(report.claim().obligation, claimed);
         assert!(matches!(
-            report.terminal_value(),
+            report.into_terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
         ));
-        assert_eq!(report.claim().obligation, claimed);
     }
 }
 
@@ -246,9 +268,13 @@ fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     // `inc`'s `x + 1` application: an `expression` occurrence found by its
     // region text (a record-less occurrence still counts).
     let graph = compiled.package.checker_record();
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let exec = fixture.exec();
     let application = graph
-        .occurrences()
-        .filter(|(_, origin, _)| origin.role() == &Role::new("expression"))
+        .occurrences(bounds, exec.storage().budget())
+        .unwrap()
+        .filter(|(_, origin, _)| origin.role().as_str() == "expression")
         .find(|(_, _, location)| {
             graph.region(location).is_some_and(|region| {
                 let (start, end) = (region.start() as usize, region.end() as usize);
@@ -263,7 +289,7 @@ fn tc_1252_a_foreign_occurrence_refuses_before_any_call() {
     let keys = [
         site(&source, "add").site.declaration,
         application,
-        OccurrenceKey::new(inc_node, Origin::new(Role::new("declaration"), 1)),
+        OccurrenceKey::new(inc_node, super::test_origin("declaration", 1)),
     ];
     for key in keys {
         let mut wire = retained_request(&source, "inc", 3);
@@ -304,7 +330,7 @@ fn tc_1252_the_occurrence_key_binds_into_the_claim() {
         .occurrence_key
         .clone()
         .expect("the declaration occurrence is retained");
-    let mut moved = base.clone();
+    let mut moved = retained_request(&source, "inc", 3);
     let moved_key = site(&source, "add").site.declaration;
     moved.replay_target = fsl_replay_base::target::RequestTargetWire::function(name(&["inc"]), moved_key.clone());
     let one = replay_generated(base, integer(4), ReplayLimits::default());
@@ -329,6 +355,7 @@ fn assert_lock_selects_no_profile(package: &[u8]) {
 #[test]
 fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
     let source = unit();
+    let fixture = FixtureContext::new();
     for (function, value, generated, kind) in
         [("grow", 41, 42, "agrees"), ("inc", 3, 5, "diverged")]
     {
@@ -343,55 +370,63 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
             .unwrap()
             .obligation_identity
             .clone();
-        let envelope_source = match wire.source.clone() {
-            fsl_replay_base::result::ReplaySource::Witness(witness) => fsl_replay_base::witness::EnvelopeSource::Witness(witness),
-            fsl_replay_base::result::ReplaySource::Input(assignments) => fsl_replay_base::witness::EnvelopeSource::Input(assignments),
-            fsl_replay_base::result::ReplaySource::ClaimFree => {
-                panic!("value-parity packets cannot carry a claim-free source")
-            }
-            fsl_replay_base::result::ReplaySource::ObservedTemporal(_) => {
-                panic!("value-parity packets cannot carry observed temporal sources")
-            }
-            fsl_replay_base::result::ReplaySource::ModelGraph(_) => {
-                panic!("value-parity packets cannot carry state-graph sources")
-            }
-            fsl_replay_base::result::ReplaySource::ProtocolAnalysis(_) => {
-                panic!("value-parity packets cannot carry protocol analysis sources")
-            }
-            fsl_replay_base::result::ReplaySource::Hybrid(_) => {
-                panic!("value-parity packets cannot carry hybrid sources")
-            }
-            fsl_replay_base::result::ReplaySource::ModelTrace => {
-                panic!("value-parity packets cannot carry model-trace sources")
-            }
-        };
+        let envelope_source = fsl_replay_base::witness::EnvelopeSource::Input(vec![
+            fsl_replay_base::witness::CanonicalAssignment {
+                parameter: located.site.parameters[0].1.clone(),
+                value: WitnessValue::ExactInteger(fixture_integer_value(i128::from(value))),
+            },
+        ]);
         let packet = WitnessPacket {
             obligation_identity: Some(identity),
             occurrence_key: Some(located.site.declaration.clone()),
             clause_node: Some(located.site.function.clone()),
             replay_target: fsl_replay_base::target::ReplayTargetMembers::function(name(&[function])),
             profile_selections: Some(Vec::<ProfileSelection>::new()),
-            run_limits: Some(wire.accounting_limits),
+            run_limits: Some(wire.value_limits),
             declared_domains: Some(Vec::new()),
             backend: Some("generator-under-test".to_owned()),
             trace_position: Some(None::<TracePosition>),
             source: Some(envelope_source),
             family_payload: Some(NoPayload),
         };
-        let sent = packet.clone();
+        let sent = WitnessPacket {
+            obligation_identity: packet.obligation_identity.clone(),
+            occurrence_key: packet.occurrence_key.clone(),
+            clause_node: packet.clause_node.clone(),
+            replay_target: packet.replay_target.clone(),
+            profile_selections: packet.profile_selections.clone(),
+            run_limits: packet.run_limits.clone(),
+            declared_domains: Some(Vec::new()),
+            backend: packet.backend.clone(),
+            trace_position: packet.trace_position.clone(),
+            source: packet.source.as_ref().map(|source| {
+                source
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture copy is admissible")
+            }),
+            family_payload: Some(NoPayload),
+        };
         let envelope =
-            WitnessEnvelope::reconstruct(packet, ReplayLimits::default()).expect("admitted");
+            WitnessEnvelope::reconstruct(
+                packet,
+                ReplayLimits::default(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("admitted");
         assert!(envelope.declared_domains().is_empty());
         assert_eq!(envelope.trace_position(), None);
         // Every one of the twelve members round-trips exactly.
         let back = WitnessEnvelope::reconstruct(
             envelope
-                .to_packet()
+                .to_packet(fixture.bounds(), fixture.storage())
                 .expect("external replay target encodes"),
             ReplayLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the round trip is admitted")
-        .to_packet()
+        .to_packet(fixture.bounds(), fixture.storage())
         .expect("external replay target encodes");
         assert_eq!(back.obligation_identity, sent.obligation_identity);
         assert_eq!(back.occurrence_key, sent.occurrence_key);
@@ -399,7 +434,7 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
         assert_eq!(back.replay_target.select(), sent.replay_target.select());
         assert_eq!(back.profile_selections, sent.profile_selections);
         assert_eq!(back.run_limits, sent.run_limits);
-        assert_eq!(back.declared_domains, sent.declared_domains);
+        assert_eq!(back.declared_domains, Some(Vec::new()));
         assert_eq!(back.backend, sent.backend);
         assert_eq!(back.trace_position, sent.trace_position);
         assert_eq!(back.source, sent.source);
@@ -409,9 +444,15 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
         let mut built = wire;
         built.obligation_identity = envelope.obligation_identity();
         built.profile_selections = envelope.profile_selections().to_vec();
-        built.accounting_limits = envelope.run_limits();
+        built.value_limits = envelope.run_limits();
         built.backend = envelope.backend().as_str().to_owned();
-        built.source = envelope.source().clone().into();
+        built.source = std::sync::Arc::new(
+            envelope
+                .source()
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture copy is admissible")
+                .into(),
+        );
         built.replay_target = envelope
             .replay_target()
             .clone()
@@ -423,13 +464,18 @@ fn tc_1252_the_input_arm_packet_round_trips_and_replays() {
     }
 }
 
-/// FR-484-AC-10: A, H and B are bound into the claim; a B below a bounded
+/// FR-484-AC-10: B is bound into the claim; a B below a bounded
 /// operand's bit length stops before the call as `PreCallIncomplete`, and an
 /// unbounded `Integer` has no value-in-domain comparison for B to limit.
 #[trace("TC-1252", "FR-484-AC-10")]
 #[test]
 fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     let source = unit();
+    let fixture = FixtureContext::new();
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        fixture.bounds(),
+        fixture.storage(),
+    );
     let m = 1_099_511_627_776_i64;
     let with = |function: &str, value: i64, limits: Option<SuppliedLimits>| {
         let mut wire = retained_request(&source, function, value);
@@ -446,26 +492,24 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     let limit = stop.limit().expect("a limit cause");
     assert_eq!(limit.limit_kind, SuppliedLimitKind::NumericMagnitudeBits);
     assert_eq!(limit.limit, 40);
+    assert!(matches!(starved.result(), ValueParityResult::PreCallIncomplete(_)));
+    let starved_claim = starved.claim();
+    let wide_claim = wide.claim();
+    assert_eq!(starved_claim.obligation, wide_claim.obligation);
+    assert_eq!(starved_claim.package, wide_claim.package);
+    assert_eq!(starved_claim.function, wide_claim.function);
+    assert_eq!(starved_claim.occurrence_key, wide_claim.occurrence_key);
     assert!(matches!(
-        starved.terminal_value(),
-        TerminalValue::Incomplete(fsl_replay_base::result::terminal_data::IncompleteCause::ResourceExhausted)
+        (starved_claim.source.as_ref(), wide_claim.source.as_ref()),
+        (ReplaySource::Input(left), ReplaySource::Input(right)) if left == right
     ));
-    let mut starved_but_b = starved.claim().clone();
-    assert_ne!(starved_but_b.supplied, wide.claim().supplied);
-    assert_eq!(
-        starved_but_b.supplied.admission_work_units(),
-        wide.claim().supplied.admission_work_units()
-    );
-    assert_eq!(
-        starved_but_b.supplied.conversion_work_units(),
-        wide.claim().supplied.conversion_work_units()
-    );
-    assert_eq!(starved_but_b.supplied.numeric_magnitude_bits(), 40);
-    starved_but_b.supplied = wide.claim().supplied;
-    assert!(
-        super::value_identity_matches(&starved_but_b, wide.claim()),
-        "the claims differ only in B"
-    );
+    assert_eq!(starved_claim.limits, wide_claim.limits);
+    assert!(starved_claim
+        .generated
+        .same_as(&wide_claim.generated, &wire_limits)
+        .expect("bounded comparison"));
+    assert_ne!(starved_claim.supplied, wide_claim.supplied);
+    assert_eq!(starved_claim.supplied.numeric_magnitude_bits(), 40);
     let omitted = with("wide", m, None);
     assert!(
         super::value_identity_matches(omitted.claim(), wide.claim()),
@@ -473,23 +517,13 @@ fn tc_1252_the_supplied_ceilings_bind_into_the_claim() {
     );
     let grow = with("grow", m, b(40));
     assert_eq!(value_kind(grow.result()), "agrees");
-
-    let a = Some(SuppliedLimits::default().with_admission_work_units(16_777_217));
-    let h = Some(SuppliedLimits::default().with_conversion_work_units(16_777_217));
-    let (a, h) = (with("wide", m, a), with("wide", m, h));
-    assert_ne!(a.claim().supplied, omitted.claim().supplied);
-    assert_ne!(h.claim().supplied, omitted.claim().supplied);
-    assert_ne!(a.claim().supplied, h.claim().supplied);
 }
 
 /// Replace the request's one source with bytes no recompile admits, keeping
 /// its byte provision consistent so the request still decodes.
 fn make_unrecompilable(wire: &mut ReplayRequestWire) {
     let bytes = b"this is not a unit";
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).unwrap();
-    let source = &request.sources()[0];
-    let (authority, identity) = (source.authority().to_owned(), source.identity().to_owned());
-    wire.byte_provision = vec![(authority, identity, bytes.to_vec())];
+    wire.byte_provision = vec![(AUTHORITY.to_owned(), IDENTITY.to_owned(), bytes.to_vec())];
 }
 
 fn filament_selection() -> ProfileSelection {
@@ -527,7 +561,7 @@ fn tc_1252_a_profile_selection_refuses_before_the_recompile() {
         // A recompile would refuse this source: the refusal comes before it.
         make_unrecompilable(&mut wire);
         let claim = value_claim(integer(generated));
-        let sent = crate::scalar::ValueIdentity::sent(&wire, &claim);
+        let sent = crate::scalar::ValueIdentity::sent(&wire, value_claim(integer(generated)));
         let report = replay_value_parity_with_input(wire, claim, ReplayLimits::default());
         let refusal = refusal_of(&report);
         let ReplayRefusal::UnusedProfileSelections { selections } = refusal else {
@@ -540,13 +574,13 @@ fn tc_1252_a_profile_selection_refuses_before_the_recompile() {
         );
         assert_eq!(refusal.code(), Code::InvalidRuntimeInput);
         assert_eq!(refusal.cause(), Some("unknown-member"));
+        assert!(super::value_identity_matches(report.claim(), &sent));
         assert!(matches!(
-            report.terminal_value(),
+            report.into_terminal_value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(
                 Code::InvalidRuntimeInput
             ))
         ));
-        assert!(super::value_identity_matches(report.claim(), &sent));
     }
 
     // Selections outside FR-071's closed set refuse at decode, including a

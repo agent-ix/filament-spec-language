@@ -3,17 +3,17 @@
 //! conversion occurrence through request construction and replay.
 
 use filament_checked::node::NodeKind;
-use filament_exact::{Cancel, Integer, IntegerInterval, NodeKey, ValueType};
+use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, DisagreementCause, EvaluatedValue, InconclusiveCause, InvocationDocumentRef,
-    ObjectEnvironment, ReplayLimits, ReplayResult, ReplayResultVerdict, TerminalRecord,
+    ObjectEnvironment, ReplayLimits, ReplayRefusal, ReplayResult, ReplayResultVerdict, TerminalRecord,
     TerminalValue, Value, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -53,7 +53,16 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function letargif using v(a: Int[0, 100], b: Int[1, 12]): Boolean pure { let r = if a > 0 then a mod b else 0 in accw(r) }\n";
 
 fn interval(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(lower.into(), upper.into()).expect("valid interval"))
+    let fixture = FixtureContext::new();
+    ValueType::Int(
+        IntegerInterval::construct(
+            fixture_integer_value(i128::from(lower)),
+            fixture_integer_value(i128::from(upper)),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture integer interval admits"),
+    )
 }
 
 fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
@@ -89,13 +98,19 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
                     else {
                         panic!("integer endpoint")
                     };
-                    (binding.name.as_str(), value.clone())
+                    (binding.name.as_str(), value.fixture_copy())
                 })
                 .collect::<BTreeMap<_, _>>();
             assert_eq!(endpoints.len(), 2);
+            let fixture = FixtureContext::new();
             ValueType::Int(
-                IntegerInterval::new(endpoints["min"].clone(), endpoints["max"].clone())
-                    .expect("nonempty integer range"),
+                IntegerInterval::construct(
+                    endpoints["min"].fixture_copy(),
+                    endpoints["max"].fixture_copy(),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("nonempty integer range"),
             )
         }
         _ => panic!("an integer bound names an integer type node"),
@@ -113,7 +128,7 @@ fn graph_type(graph: &SourceCheckedGraph, key: NodeKey) -> ValueType {
     "FR-404-AC-2"
 )]
 #[test]
-fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
+fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() -> Result<(), ReplayRefusal> {
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
@@ -129,17 +144,26 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
         &unit.selections().models,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let graph =
-        PackageDeclarations::assemble(source_ref, "fixture".to_owned(), unit, models, Vec::new())
-            .expect("the unit assembles")
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator,
-            )
-            .expect("the unit checks");
+    let graph = PackageDeclarations::assemble(
+        source_ref,
+        "fixture".to_owned(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks");
     let items = items_from_requirements(graph.requirements(), &Registry::new(), None);
     for (index, expected) in [(19, interval(0, 10)), (20, ValueType::Integer)] {
         let mut pending = vec![graph
@@ -388,14 +412,15 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             arguments: vec![
                 CallArgument {
                     parameter: "a".to_owned(),
-                    value: Value::Integer(Integer::from(a)),
+                    value: Value::Integer(fixture_integer_value(i128::from(a))),
                 },
                 CallArgument {
                     parameter: second_name.to_owned(),
-                    value: Value::Integer(Integer::from(b)),
+                    value: Value::Integer(fixture_integer_value(i128::from(b))),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: fsl_replay_base::limits::default_value_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: filament_semantic_value::supplied_stop::SuppliedLimits::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -410,6 +435,8 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             &source_invocation,
             &observation,
         );
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         let run = run_with_replay_context(fsl_replay::ReplayContextRun {
             unit: fsl_replay::CompileUnit {
                 source: SourceIdentity::new("agent-ix", "test:modulo-claim-bounds"),
@@ -426,7 +453,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             source_documents,
             call: &call,
             objects: &ObjectEnvironment::default(),
-            cancel: &Cancel::new(),
+            exec: &exec,
         })
         .expect("the selected function runs");
         let member = run
@@ -522,6 +549,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
                 item.proof_bounds(),
                 &plugin,
                 assignments,
+                &exec,
             )
             .expect("the occurrence-bound request builds");
         assert_eq!(
@@ -529,7 +557,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             Some(member.occurrence())
         );
         let replayed =
-            crate::support::replay_with_model_input(wire.clone(), ReplayLimits::default());
+            crate::support::replay_with_model_input(wire.fixture_copy(), ReplayLimits::default());
         let ReplayResult::Input(result) = replayed.as_ref().expect("request replays") else {
             panic!("input replay")
         };
@@ -553,7 +581,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             member.request_index(),
             plugin,
             ReplayLimits::default(),
-        );
+        )?;
         assert_eq!(
             terminal.backend(),
             Some(&BackendId::new("acme")),
@@ -567,6 +595,7 @@ fn modulo_claim_bound_context_and_replay_agree_for_each_consumer() {
             "{function} request replays against the same bounded result: {terminal:?}"
         );
     }
+    Ok(())
 }
 
 fn invocation_ref(identity: &str) -> InvocationDocumentRef {

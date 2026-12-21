@@ -10,24 +10,20 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("fixture node")
+    fsl_replay_base::test_support::fixture_node(fill)
 }
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::ScalarLimits;
+use filament_exact::ValueLimits;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
 use fsl_foundation::bound::ProofBound;
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::{
     admit_integer_division, check_clauses, check_hyper_clauses, CheckedHyper, PackageDeclarations,
 };
@@ -44,12 +40,11 @@ const OTHER_ALIAS: &str = "N";
 /// Explicit output allowance for one native SMT settlement in this fixture.
 pub(crate) fn settlement_output_owner() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 1_000_000_000,
-        output_bytes: 1_000_000,
+        projected_nodes: 1_000_000,
     })
 }
 
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
+pub const UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -58,10 +53,21 @@ pub const UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
+
+/// The value bounds of every call this fixture makes: [`UNLIMITED`] over a
+/// handle nothing cancels.
+pub fn bounds() -> &'static filament_exact::Bounds {
+    static BOUNDS: std::sync::LazyLock<filament_exact::Bounds> = std::sync::LazyLock::new(|| {
+        fsl_replay_spine::route::route_bounds(UNLIMITED, &filament_exact::Cancel::new())
+    });
+    &BOUNDS
+}
+
+/// A fresh evaluation context over [`bounds`], with default storage limits.
+pub fn ctx() -> fsl_eval::context::EvalContext<'static> {
+    fsl_replay_spine::route::route_ctx(bounds(), filament_eval::StorageLimits::default())
+}
 
 /// ADR-023 section 1's `NonInterference`, with `match` when asked.
 pub fn non_interference(matched: &str, fairness: &str) -> String {
@@ -335,7 +341,12 @@ fn other_document(document: &[u8]) -> Vec<u8> {
 
 fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().copied(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "hyper"),
@@ -350,6 +361,8 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -367,6 +380,8 @@ fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
         built,
         models,
         Vec::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the unit assembles");
     // `div` reads truncating integer division.
@@ -635,7 +650,12 @@ impl World {
             temporal_clause,
             temporal_occurrence,
             unassembled,
-            packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+            packages: fsl_model_intake::package_input(
+                documents.iter().copied(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap(),
             snapshots,
             no_snapshots: BTreeMap::new(),
             initial,
@@ -718,7 +738,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -798,8 +817,8 @@ fn closure_request<'a>(world: &'a World) -> fsl_replay::CertificateRequest<'a> {
 /// called function body contains a reference literal that I2 cannot encode.
 #[test]
 fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
-    use filament_exact::Cancel;
     use fsl_replay::{ClauseHyperIdentity, ClauseIdentity};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
     let function = "function reference using v(): Reference<V::Vault> pure { V::Vault#\"v\" }";
     let temporal = "temporal Literal using inf over (v: V::Vault) clock \"model-steps\" on origin { always holds(reference() = reference()) }";
@@ -821,7 +840,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         subject.simulation.packages,
         temporal_clause,
         &[],
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         fsl_package::EmitLimits::fixture(),
     )
     .expect("the temporal source identity bypasses unsupported I2 function literals");
@@ -832,7 +851,7 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
         &world.packages,
         world.clause(),
         &[],
-        &Cancel::new(),
+        (fixture_bounds(), fixture_storage()),
         fsl_package::EmitLimits::fixture(),
     )
     .expect("ClauseHyperIdentity::resolve preserves the checked source occurrence");
@@ -852,11 +871,23 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
     )
     .expect("the other unit reads back");
     assert_eq!(
-        ClauseIdentity::resolve_in(world.package(), &read, temporal_clause),
+        ClauseIdentity::resolve_in(
+            world.package(),
+            &read,
+            temporal_clause,
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Ok(temporal_identity)
     );
     assert_eq!(
-        ClauseHyperIdentity::resolve_in(world.package(), &read, world.clause()),
+        ClauseHyperIdentity::resolve_in(
+            world.package(),
+            &read,
+            world.clause(),
+            fixture_bounds(),
+            fixture_storage()
+        ),
         Ok(hyper_identity)
     );
 }
@@ -867,8 +898,8 @@ fn called_function_reference_literals_keep_temporal_and_hyper_identities() {
 /// refuses. Untagged: no acceptance criterion states when a read is lent.
 #[test]
 fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
-    use filament_exact::Cancel;
     use fsl_replay::{ClauseIdentity, ClauseRootRefusal};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
     let temporal = format!(
         "temporal Live using inf over (v: V::Vault) clock \"model-steps\" on origin {{ {} }}",
@@ -927,7 +958,8 @@ fn a_held_strict_read_is_lent_only_where_it_repeats_the_lookup() {
         world.package(),
         clause,
         &[],
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     );
     assert!(
         matches!(refusal, Err(ClauseRootRefusal::Package(_))),
@@ -948,8 +980,8 @@ mod tp4 {
 
     use filament_checked::model::temporal::CheckedTemporalClause;
     use filament_checked::model::temporal::TemporalProfile;
+    use filament_exact::Cancel;
     use filament_exact::ValueType;
-    use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_eval::automaton::{
         translate, BuchiState, BuchiStates, ContextBinding, Letter, StateContext, SubjectKind,
@@ -963,7 +995,7 @@ mod tp4 {
         BackendId, CertificateCheckLimits, CertificateLocus, CertificateRequest, CertificateRule,
         ClosureCertificate, ComponentCertificate, CrossCheck, CrossCheckRefusal, CrossCheckRun,
         CrossCheckVerdict, InconclusiveCause, ModelCheckLimits, OutcomeItem, ProofBasis,
-        ProofFormat, RecordedWarning, RefutedQuery, RequestIndex, SmtProofBasis,
+        ProofFormat, RecordedWarning, RefutedQuery, ReplayRefusal, RequestIndex, SmtProofBasis,
         SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
         TerminalValue,
     };
@@ -1154,6 +1186,7 @@ mod tp4 {
                 SmtItem::Clause(narrow_clause),
                 kind,
                 &fsl_replay::SmtEncodingLimits::default(),
+                &mut super::ctx(),
             )
             .expect("the vault without widen encodes")
         };
@@ -1177,8 +1210,13 @@ mod tp4 {
             ..fsl_replay::SmtEncodingLimits::default()
         };
         for limits in [fsl_replay::SmtEncodingLimits::default(), raised] {
-            let refused =
-                encode_smt_query(&world.subject(), SmtItem::Clause(clause), kind, &limits);
+            let refused = encode_smt_query(
+                &world.subject(),
+                SmtItem::Clause(clause),
+                kind,
+                &limits,
+                &mut super::ctx(),
+            );
             assert!(
                 matches!(
                     &refused,
@@ -1199,7 +1237,7 @@ mod tp4 {
                 &SmtProofBasis::Inductive { depth: 1 },
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             );
             assert!(
                 matches!(&checked, Err(rejection) if rejection.rule == CertificateRule::QueryMismatch),
@@ -1221,6 +1259,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::InductionBase { depth: 1 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("default encoding admits the induction base");
         let step_query = encode_smt_query(
@@ -1228,6 +1267,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::InductionStep { depth: 1 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("default encoding admits the induction step");
         let certificate = SmtProofCertificate::Inductive {
@@ -1247,7 +1287,7 @@ mod tp4 {
                 &SmtProofBasis::Inductive { depth: 1 },
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Ok(fsl_replay::SmtProofCheck::Verified)
         ));
@@ -1259,7 +1299,7 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &mut super::settlement_output_owner(),
-            &Cancel::new(),
+            &mut super::ctx(),
         )
         .expect("the fixture native construction succeeds");
         assert!(matches!(
@@ -1281,6 +1321,7 @@ mod tp4 {
             SmtItem::Clause(bounded_clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &bounded_request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("depth 3 reaches the TP-2 horizon");
         let bounded_certificate = SmtProofCertificate::BoundedComplete {
@@ -1296,7 +1337,7 @@ mod tp4 {
                 &SmtProofBasis::BoundedComplete { depth: 3 },
                 &bounded_certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Ok(fsl_replay::SmtProofCheck::Verified)
         ));
@@ -1308,7 +1349,7 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &mut super::settlement_output_owner(),
-            &Cancel::new(),
+            &mut super::ctx(),
         )
         .expect("the fixture native construction succeeds");
         assert!(matches!(
@@ -1326,7 +1367,7 @@ mod tp4 {
     /// beside none, serializes as the cross-check table states and reads back.
     #[trace("TC-774", "FR-290-AC-16", "FR-289-AC-3")]
     #[test]
-    fn an_smt_result_settles_beside_its_cross_check_by_the_table() {
+    fn an_smt_result_settles_beside_its_cross_check_by_the_table() -> Result<(), ReplayRefusal> {
         let world = tp2_world();
         let request = tp2_request(&world);
         let index = RequestIndex::new(0);
@@ -1340,7 +1381,7 @@ mod tp4 {
                 None,
                 &CertificateCheckLimits::default(),
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds");
             TerminalRecord::from_smt_settlement(index, BackendId::new("cvc5"), settlement)
@@ -1353,6 +1394,7 @@ mod tp4 {
                 SmtItem::Clause(clause),
                 SmtQueryKind::Unrolling { depth: 3 },
                 &request.smt_encoding,
+                &mut super::ctx(),
             )
             .expect("depth 3 reaches the TP-2 horizon");
             let certificate = SmtProofCertificate::BoundedComplete {
@@ -1472,14 +1514,14 @@ mod tp4 {
                 disagreement("proved", "inconclusive"),
             ),
             (uncertified(), absent(), unchecked_proof("uncertified")),
-            (refuted(), z3_proved(), disagreement("refuted", "proved")),
-            (refuted(), z3_refuted(), refutation),
+            (refuted()?, z3_proved(), disagreement("refuted", "proved")),
+            (refuted()?, z3_refuted(), refutation),
             (
-                refuted(),
+                refuted()?,
                 z3_inconclusive(),
                 disagreement("refuted", "inconclusive"),
             ),
-            (refuted(), absent(), unchecked_refutation),
+            (refuted()?, absent(), unchecked_refutation),
             (
                 undecided(),
                 z3_proved(),
@@ -1613,6 +1655,7 @@ mod tp4 {
                 (wire, native) => panic!("row {row}: cause {wire:?} != {native:?}"),
             }
         }
+        Ok(())
     }
 
     /// FR-290-AC-16, through the production route: the SMT handoff
@@ -1636,6 +1679,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("depth 3 reaches the TP-2 horizon");
         let certificate = SmtProofCertificate::BoundedComplete {
@@ -1661,7 +1705,7 @@ mod tp4 {
                 cross_check,
                 &CertificateCheckLimits::default(),
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds");
             let mut record = TerminalRecord::from_smt_settlement(
@@ -1750,7 +1794,7 @@ mod tp4 {
                     Some(run.clone()),
                     &CertificateCheckLimits::default(),
                     &mut super::settlement_output_owner(),
-                    &Cancel::new(),
+                    &mut super::ctx(),
                 )
                 .expect("the fixture native construction succeeds")
             };
@@ -1762,7 +1806,8 @@ mod tp4 {
             else {
                 panic!("the fixture proof must be certified before cross-check settlement");
             };
-            let expected_basis = basis.clone();
+            let expected_basis = fsl_replay::ProofBasis::BoundedComplete { depth: 3 };
+            assert_eq!(basis, &expected_basis);
             let expected_certification = *certification;
             let refused = TerminalRecord::from_smt_settlement(
                 RequestIndex::new(0),
@@ -1780,13 +1825,16 @@ mod tp4 {
             };
             assert_eq!(basis, &expected_basis);
             assert_eq!(*certification, expected_certification);
-            assert!(
-                <fsl_replay::TerminalRecord as TerminalRecordCrossCheck>::proved_by_smt_proof(
-                    RequestIndex::new(0),
-                    BackendId::new("cvc5"),
-                    settlement(),
-                )
-                .is_none()
+            let refused = TerminalRecord::proved_by_smt_proof(
+                RequestIndex::new(0),
+                BackendId::new("cvc5"),
+                settlement(),
+            )
+            .expect_err("the proof-only entry must return the same cross-check refusal");
+            assert_eq!(refused.refusal, CrossCheckRefusal::EmptyTool);
+            assert_eq!(
+                refused.record.value().proof_view(),
+                Some((&expected_basis, expected_certification)),
             );
         }
 
@@ -2031,7 +2079,7 @@ mod tp4 {
                 },
                 &limits,
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Proved {
@@ -2073,7 +2121,7 @@ mod tp4 {
                     },
                     &overlaid_limits,
                     &mut super::settlement_output_owner(),
-                    &Cancel::new(),
+                    &mut super::ctx(),
                 )
                 .expect("the fixture native construction succeeds"),
                 TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
@@ -2096,7 +2144,7 @@ mod tp4 {
                 },
                 &overlaid_limits,
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
@@ -2118,7 +2166,7 @@ mod tp4 {
                 },
                 &overlaid_limits,
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Proved {
@@ -2148,7 +2196,7 @@ mod tp4 {
                 &SmtProofBasis::BoundedComplete { depth: 2 },
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Err(fsl_replay::CertificateRejection {
                 rule: CertificateRule::ShapeMismatch,
@@ -2179,7 +2227,7 @@ mod tp4 {
                 &SmtProofBasis::BoundedComplete { depth: 3 },
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Err(fsl_replay::CertificateRejection {
                 rule: CertificateRule::QueryMismatch,
@@ -2214,7 +2262,7 @@ mod tp4 {
                 &SmtProofBasis::BoundedComplete { depth: 3 },
                 &certificate,
                 &limits,
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Ok(fsl_replay::SmtProofCheck::Stopped(
                 fsl_replay::IncompleteCause::LimitReached {
@@ -2224,19 +2272,44 @@ mod tp4 {
                 }
             ))
         ));
+        let outcome = SmtProofOutcome {
+            basis: SmtProofBasis::BoundedComplete { depth: 3 },
+            certificate: Some(certificate),
+        };
         assert!(matches!(
             settle_smt_proof(
                 &request,
-                &SmtProofOutcome {
-                    basis: SmtProofBasis::BoundedComplete { depth: 3 },
-                    certificate: Some(certificate),
-                },
+                &outcome,
                 &limits,
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
+                limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
+                value: 1,
+                ..
+            })
+        ));
+        let settlement = settle_smt_proof_with_evidence(
+            &request,
+            &outcome,
+            None,
+            &limits,
+            &mut super::settlement_output_owner(),
+            &mut super::ctx(),
+        )
+        .expect("the bounded check yields an incomplete settlement");
+        let refusal = TerminalRecord::proved_by_smt_proof(
+            RequestIndex::new(0),
+            BackendId::new("cvc5"),
+            settlement,
+        )
+        .expect_err("the proof-only entry must retain the stopped check");
+        assert_eq!(refusal.refusal, CrossCheckRefusal::NotAnSmtProof);
+        assert!(matches!(
+            refusal.record.value().incomplete_cause(),
+            Some(fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::CertificateMaxBytes,
                 value: 1,
                 ..
@@ -2257,6 +2330,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("default encoding admits the query");
         request.smt_encoding.max_constants = 0;
@@ -2273,7 +2347,7 @@ mod tp4 {
                 &SmtProofBasis::BoundedComplete { depth: 3 },
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Err(fsl_replay::CertificateRejection {
                 rule: CertificateRule::QueryMismatch,
@@ -2297,6 +2371,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("default encoding admits the query");
         let assertion = String::from_utf8(query.clone()).expect("query is UTF-8");
@@ -2325,7 +2400,7 @@ mod tp4 {
                 &SmtProofBasis::BoundedComplete { depth: 3 },
                 &certificate,
                 &CertificateCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Err(fsl_replay::CertificateRejection {
                 rule,
@@ -2348,6 +2423,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("default encoding admits the query");
         let proof = "(step t1 (cl (>= (abs 1) 2)) :rule la_generic :args (0))\n\
@@ -2369,7 +2445,7 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &mut super::settlement_output_owner(),
-            &Cancel::new(),
+            &mut super::ctx(),
         )
         .expect("the fixture native construction succeeds");
         assert!(matches!(
@@ -2405,7 +2481,7 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &mut super::settlement_output_owner(),
-            &Cancel::new(),
+            &mut super::ctx(),
         )
         .expect("the fixture native construction succeeds");
         assert!(matches!(
@@ -2432,6 +2508,7 @@ mod tp4 {
             SmtItem::Clause(clause),
             SmtQueryKind::Unrolling { depth: 3 },
             &request.smt_encoding,
+            &mut super::ctx(),
         )
         .expect("default encoding admits the query");
         let settled = settle_smt_proof(
@@ -2448,7 +2525,7 @@ mod tp4 {
             },
             &CertificateCheckLimits::default(),
             &mut super::settlement_output_owner(),
-            &Cancel::new(),
+            &mut super::ctx(),
         )
         .expect("the fixture native construction succeeds");
         assert!(matches!(
@@ -2479,6 +2556,7 @@ mod tp4 {
                 SmtItem::Clause(clause),
                 SmtQueryKind::Unrolling { depth },
                 &request.smt_encoding,
+                &mut super::ctx(),
             )
             .expect("the depth is admitted")
         };
@@ -2498,7 +2576,7 @@ mod tp4 {
                 None,
                 &CertificateCheckLimits::default(),
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds");
             TerminalRecord::from_smt_settlement(
@@ -2581,6 +2659,7 @@ mod tp4 {
             fsl_eval::smt::SmtItem::Clause(&altered),
             fsl_eval::smt::SmtQueryKind::InductionBase { depth: 1 },
             &Default::default(),
+            &mut super::ctx(),
         );
         assert!(
             matches!(
@@ -2608,7 +2687,7 @@ mod tp4 {
             &SmtProofBasis::Inductive { depth: 1 },
             &certificate,
             &CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut super::ctx(),
         );
         // The listed clause rebuilds: its base query is not the empty one the
         // certificate carries.
@@ -2630,7 +2709,7 @@ mod tp4 {
                 },
                 &CertificateCheckLimits::default(),
                 &mut super::settlement_output_owner(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the fixture native construction succeeds"),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected {
@@ -2689,7 +2768,7 @@ mod tp4 {
                     components: Vec::new(),
                 },
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
         }
 
@@ -2750,14 +2829,19 @@ mod tp4 {
                 subject.simulation.packages,
                 self.clause(),
                 &[],
-                &Cancel::new(),
+                (
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                ),
                 fsl_package::EmitLimits::fixture(),
             )
             .expect("the clause resolves in its package");
-            let system = ModelSystem::new(subject.simulation).expect("the model admits");
+            let system =
+                ModelSystem::new(subject.simulation, &mut super::ctx()).expect("the model admits");
             let over = &self.clause().over().1;
+            let storage = fsl_replay_base::test_support::fixture_storage();
             let instance = system
-                .instances(over)
+                .instances(over, super::bounds(), storage)
                 .expect("the population is bounded")
                 .into_iter()
                 .next()
@@ -2766,7 +2850,8 @@ mod tp4 {
                 panic!("the clause ranges over a reference");
             };
             let reference = system
-                .bound_reference(object_type.clone(), &instance)
+                .bound_reference(object_type.clone(), &instance, super::bounds(), storage)
+                .expect("the instance's reference is not stopped")
                 .expect("the instance has a reference");
             let evaluator_clause = self.clause();
             StateContext::clause(
@@ -2793,7 +2878,7 @@ mod tp4 {
             let mut automaton = translate(
                 evaluator_clause,
                 ModelCheckLimits::default().max_automaton_states,
-                filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                Cancel::new(),
             )
             .expect("the clause translates");
             let letter = Letter::from_bits((1u64 << automaton.atoms().len()) - 1);
@@ -2821,7 +2906,7 @@ mod tp4 {
         pub fn foreign_keys(&self) -> BuchiStates {
             let identity = OccurrenceKey::new(
                 super::fixture_node(0x53),
-                Origin::new(Role::new("temporal"), 1),
+                fsl_replay_base::test_support::fixture_origin("temporal", 1),
             );
             let evaluator_clause = self.clause();
             let context = StateContext::clause(evaluator_clause, identity, Vec::new());
@@ -2876,7 +2961,7 @@ mod tp4 {
                 &case.request(),
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Err(fsl_replay::ClosureRefusal::LivenessNeedsComponents)
         ));
@@ -2960,7 +3045,6 @@ mod tp4 {
 
 mod en1_closure_certificate {
 
-    use filament_exact::Cancel;
     use fsl_replay::{
         check_closure, CertificateLocus, CertificateRequest, CertificateRule, ClosureCertificate,
         ModelCheckLimits, ProductStateRef, TemporalCertificateCheck,
@@ -2988,7 +3072,7 @@ mod en1_closure_certificate {
                 &request,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             )
             .expect("the finite invariant subject admits")
             {
@@ -3029,7 +3113,7 @@ mod en1_closure_certificate {
                 &request,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new(),
+                &mut super::ctx(),
             ),
             Ok(TemporalCertificateCheck::Accepted)
         ));
@@ -3043,7 +3127,7 @@ mod en1_closure_certificate {
                     &request,
                     &altered,
                     &ModelCheckLimits::default(),
-                    &Cancel::new(),
+                    &mut super::ctx(),
                 )
                 .expect("the finite invariant subject admits")
                 {

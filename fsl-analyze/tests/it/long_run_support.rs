@@ -8,6 +8,7 @@ pub(crate) fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }

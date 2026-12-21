@@ -389,15 +389,16 @@ fn public_compile_retains_external_object_member_shapes() {
 #[test]
 #[trace("FR-287-AC-15")]
 fn public_run_error_text_names_an_unlocated_occurrence_and_node() {
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::PathSegment;
+    use fsl_foundation::identity_text::{node_text, WireLimits};
     use fsl_replay::spine::{CompileRefusal, EmitRefusal, RunRefusal};
+    use fsl_replay_base::test_support::{fixture_key, FixtureContext};
 
-    let node = NodeKey::new(
+    let node = fixture_key(
         "example/architecture",
         vec![PathSegment::Text("Service".to_owned())],
         0,
-    )
-    .expect("the test node key is valid");
+    );
     let error = fsl_command::command::RunError::new(
         fsl_replay::Operation::Execute,
         fsl_command::command::RunCause::SpineRun(Box::new(RunRefusal::Compile(Box::new(
@@ -422,5 +423,8 @@ fn public_run_error_text_names_an_unlocated_occurrence_and_node() {
         .as_str()
         .expect("the public refusal carries a message");
     assert!(message.contains("has no source region"), "{message}");
-    assert!(message.contains(&node.to_string()), "{message}");
+    let context = FixtureContext::new();
+    let spelling = node_text(&node, &WireLimits::new(context.bounds(), context.storage()))
+        .expect("the test node has a canonical spelling");
+    assert!(message.contains(&spelling), "{message}");
 }

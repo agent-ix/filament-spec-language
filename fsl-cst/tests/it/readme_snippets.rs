@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Keep the README's FSL examples parseable as the grammar changes.
 
-use fsl_cst::{SyntaxLimits, ParsedSource};
+use fsl_cst::{ParsedSource, SyntaxLimits};
 use fsl_foundation::SourceIdentity;
 
 const README: &str = include_str!("../../../README.md");

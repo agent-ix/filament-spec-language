@@ -359,6 +359,7 @@ fn tc134_read_retains_static_refund_provenance() {
 #[trace("FR-048-AC-6", "FR-048-AC-7", "TC-134")]
 #[test]
 fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for count in ["1", "18446744073709551615"] {
         let source = tc134_source()
@@ -477,7 +478,7 @@ fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
 
     let lowered = lower_with(document(), PROFILES_W, &tc134_source());
     let mut wire = lowered.wire.clone();
-    let graph = crate::wire_id::WireGraph::of_package_value(&wire)
+    let graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage)
         .expect("emitted graph has structural keys");
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let template_index = nodes
@@ -516,7 +517,7 @@ fn tc134_attempt_bounds_and_provenance_mutations_are_checked() {
     dependencies.push(attempt);
     dependencies.sort_by_key(|dependency| {
         graph
-            .key_of_value(dependency)
+            .key_of_value(dependency, &bounds, &storage)
             .expect("structural dependency key")
     });
 
@@ -597,7 +598,7 @@ fn library() -> fsl_semantics::library::LibraryName {
 
 fn check_tc134(unit: &str) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let domain = document();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = crate::emit::tests::model_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{PROFILES_W}\
@@ -973,6 +974,7 @@ fn origin_w_rebinds_the_capture_without_a_trigger() {
 #[trace("FR-383-AC-2", "FR-383-AC-13", "TC-1061", "TC-1062")]
 #[test]
 fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut domain: Value = serde_json::from_slice(&document()).unwrap();
     let mut second = domain["types"][0]["relationships"][0].clone();
     second["identity"] = json!("ix://acme/orders/relationship/OrderView-ReturnedShipment-Shipment");
@@ -1007,7 +1009,7 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
             .as_array()
             .unwrap()
             .iter()
-            .map(|member| fsl_foundation::node_wire::node_key_from_json(&member["target"]).unwrap())
+            .map(|member| fsl_foundation::node_wire::node_key_from_json(&member["target"], &bounds, &storage).unwrap())
             .collect();
         let mut expected: Vec<_> = lowered.wire["semantic_graph"]["nodes"]
             .as_array()
@@ -1016,7 +1018,7 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
             .filter(|node| {
                 node["node_tag"] == "relation" && node["semantic_form"] == "relationship"
             })
-            .map(|node| fsl_foundation::node_wire::node_key_from_json(&node["node_id"]).unwrap())
+            .map(|node| fsl_foundation::node_wire::node_key_from_json(&node["node_id"], &bounds, &storage).unwrap())
             .collect();
         expected.sort_unstable();
         assert_eq!(expected.len(), 2);
@@ -1045,7 +1047,7 @@ fn w_relationships_are_model_nodes_sorted_and_deduplicated() {
 #[test]
 fn w_missing_required_temporal_refuses_before_a_package_exists() {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{PROFILES_W}model M = \"acme/orders\";\n{}",
         W.replace(
@@ -1087,7 +1089,7 @@ fn w_missing_required_temporal_refuses_before_a_package_exists() {
 #[test]
 fn a_canonical_relationship_binds_through_real_model_intake() {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
                 profile P = \"filament.model.complete/v1\";\n\
                 profile p = \"filament.protocol.finite-global/v1\";\n\
@@ -1197,7 +1199,7 @@ fn tc134_timed_graph_with(
     crate::UseEmissionBudget,
 ) {
     let domain = document();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = crate::emit::tests::model_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\
@@ -1653,7 +1655,7 @@ fn tc134_explicit_temporal_declaration_refuses_each_unfit_clock_selection() {
 #[test]
 fn tc134_compensation_rejects_a_protocol_profile_alias() {
     let domain = document();
-    let packages = fsl_model_intake::package_input([domain.as_slice()]).expect("model intake");
+    let packages = crate::emit::tests::model_input([domain.as_slice()]).expect("model intake");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n{TIMED_PROFILES_W}\
@@ -1700,11 +1702,29 @@ fn tc134_template_without_a_written_node_writes_no_row() {
     let selections = tc134_selections(&graph);
     assert_eq!(selections.len(), 2, "one selection per refund window");
     let none = std::collections::HashMap::new();
-    let rows = crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &[], None)
+    let (bounds, storage) = crate::emit::tests::execution();
+    let rows_of = |selections: &[fsl_package_base::TemporalClockSelection]| {
+        crate::emit::temporal_binding_rows(
+            &graph,
+            crate::emit::NodeIdMaps {
+                emitted: &none,
+                producer: &none,
+            },
+            &[],
+            &[],
+            selections,
+            None,
+            crate::emit::Admission {
+                bounds: &bounds,
+                storage: &storage,
+            },
+        )
+    };
+    let rows = rows_of(&[])
         .expect("no written node needs no selection");
     assert!(rows.bindings.is_empty() && rows.names.is_empty());
     assert!(matches!(
-        crate::emit::temporal_binding_rows(&graph, &none, &none, &[], &[], &selections, None),
+        rows_of(&selections),
         Err(R::SurplusTemporalClockSelection { span, .. }) if selections.iter().any(|s| s.declaration_span == span)
     ));
 }
@@ -1784,7 +1804,8 @@ fn w_closure(
     raw: &Value,
     view: impl Fn(&WireGraph, &Value, &Value) -> Value,
 ) -> (BTreeSet<CheckedNodeId>, BTreeMap<CheckedNodeId, Value>) {
-    let graph = WireGraph::of_package_value(wire).expect("the emitted graph");
+    let (bounds, storage) = crate::emit::tests::execution();
+    let graph = WireGraph::of_package_value(wire, &bounds, &storage).expect("the emitted graph");
     let clause = nodes(wire)
         .iter()
         .find(|node| {
@@ -1796,7 +1817,7 @@ fn w_closure(
     let mut own = BTreeMap::new();
     let mut pending = vec![clause];
     while let Some(node) = pending.pop() {
-        let key = graph.key_of_value(&node["node_id"]).expect("an emitted id");
+        let key = graph.key_of_value(&node["node_id"], &bounds, &storage).expect("an emitted id");
         let id = crate::wire_id::structural_id(&key);
         if !reached.insert(id.clone()) {
             continue;
@@ -1842,6 +1863,7 @@ fn assert_same_w_nodes(
 /// `value` with every node id resolved against `graph` to its structural
 /// id, so the rendering names no graph position.
 fn resolved(graph: &WireGraph, value: &Value) -> Value {
+    let (bounds, storage) = crate::emit::tests::execution();
     match value {
         Value::Object(object)
             if object.len() == 3
@@ -1850,7 +1872,7 @@ fn resolved(graph: &WireGraph, value: &Value) -> Value {
                     .all(|name| object.contains_key(*name)) =>
         {
             let key = graph
-                .key_of_value(value)
+                .key_of_value(value, &bounds, &storage)
                 .expect("an id of the emitted graph");
             serde_json::to_value(crate::wire_id::structural_id(&key))
                 .expect("a structural id serializes")

@@ -4,7 +4,14 @@
 //! one model state, are distinct states.
 
 use fsl_replay::{ProductAction, ProductActionRefusal};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
+
+/// Parse `bytes`; a kernel stop is a test failure, never a refusal.
+fn parse(bytes: &[u8]) -> Result<ProductAction, ProductActionRefusal> {
+    ProductAction::parse(bytes, fixture_bounds(), fixture_storage())
+        .unwrap_or_else(|stop| panic!("parsing a fixture key stopped: {stop:?}"))
+}
 
 const TAG: &str = "filament.probability-product-key/v1";
 const INSTANCE_M: &str = r#"[{"t":"Link::Msg"},"m","0"]"#;
@@ -24,7 +31,7 @@ fn an_on_each_key_carries_its_instance_and_phase() {
     let origin = post_state("null", "null");
     let mut written = Vec::new();
     for text in [&waiting, &active, &other, &origin] {
-        let parsed = ProductAction::parse(text.as_bytes()).expect("an eight-member key parses");
+        let parsed = parse(text.as_bytes()).expect("an eight-member key parses");
         let bytes = parsed.to_bytes().expect("it writes");
         assert_eq!(bytes, text.as_bytes(), "the key round-trips byte for byte");
         written.push(bytes);
@@ -48,7 +55,7 @@ fn an_on_each_key_carries_its_instance_and_phase() {
 fn a_six_member_key_is_refused() {
     let six = format!(r#"["post-state",["{TAG}",null,["m"],null,null,null]]"#);
     assert!(matches!(
-        ProductAction::parse(six.as_bytes()),
+        parse(six.as_bytes()),
         Err(ProductActionRefusal::Shape)
     ));
 }
@@ -59,7 +66,7 @@ fn an_instance_without_its_phase_or_a_phase_without_its_instance_is_refused() {
     for (instance, phase) in [(INSTANCE_M, "null"), ("null", r#""active""#)] {
         let half = post_state(instance, phase);
         assert!(matches!(
-            ProductAction::parse(half.as_bytes()),
+            parse(half.as_bytes()),
             Err(ProductActionRefusal::Shape)
         ));
     }

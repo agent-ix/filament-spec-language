@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Funded exact comparisons for shared FR-207 runtime value paths.
+//! Bounded exact comparisons for shared FR-207 runtime value paths.
 
 use core::cmp::Ordering;
-use filament_exact::{compare_keys_with_funding, ValueFundingError, ValueFundingRequest};
+use filament_exact::{compare_keys, Bounds, Stop, StorageBudget};
 use filament_semantic_value::catalog::projection::{
-    incomplete_fields_with_funding, ProjectedFields,
+    incomplete_fields, ProjectedFields, ProjectionError,
 };
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::value_path::{RuntimeValuePath, ValuePathStep};
@@ -16,10 +16,10 @@ use crate::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
 /// Why an exact runtime path comparison could not complete.
 #[derive(Debug)]
 pub enum RuntimeValuePathCompareFailure {
-    /// The request's output owner refused comparison work.
+    /// The request's projected-node ceiling was reached.
     Admission(OutputAdmissionFailure),
-    /// Typed map-key comparison failed while requesting its work funding.
-    ValueFunding(ValueFundingError<OutputAdmissionFailure>),
+    /// Typed map-key comparison stopped under the shared bounds.
+    Stopped(Stop),
     /// A typed map key has no canonical comparison order.
     IncomparableMapKey,
     /// The private rank table assigned equal ranks to different step variants.
@@ -33,10 +33,10 @@ pub enum SemanticIncompleteCompareFailure {
     Pending,
     /// A semantic-incomplete cause has no owner projection capability.
     Unavailable,
-    /// The request's output owner refused work or retained projection bytes.
+    /// The request's projected-node ceiling was reached.
     Admission(OutputAdmissionFailure),
-    /// The owner hook refused while projecting catalog fields.
-    ValueFunding(ValueFundingError<OutputAdmissionFailure>),
+    /// The owner hook refused or the kernel stopped while projecting catalog fields.
+    Projection(ProjectionError<OutputAdmissionFailure>),
     /// Exact typed path comparison was refused.
     Path(RuntimeValuePathCompareFailure),
 }
@@ -47,15 +47,17 @@ pub enum SemanticIncompleteCompareFailure {
 /// `IncompleteCoded` hook. Native field storage and typed MapKey comparisons
 /// are charged to the same request owner. No diagnostic surrogate is built.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-pub fn semantic_incomplete_equal_with_funding(
+pub fn semantic_incomplete_equal(
     left: &SemanticIncomplete,
     right: &SemanticIncomplete,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<bool, SemanticIncompleteCompareFailure> {
     let left_path = left.source_value_path();
     let right_path = right.source_value_path();
     let paths_equal = match (left_path, right_path) {
-        (Some(left), Some(right)) => runtime_value_path_equal_with_funding(left, right, owner)
+        (Some(left), Some(right)) => runtime_value_path_equal(left, right, bounds, storage, owner)
             .map_err(SemanticIncompleteCompareFailure::Path)?,
         (None, None) => true,
         _ => false,
@@ -68,13 +70,13 @@ pub fn semantic_incomplete_equal_with_funding(
         return Ok(false);
     }
 
-    let left_fields = project_view(left, owner)?;
-    let right_fields = project_view(right, owner)?;
+    let left_fields = project_view(left, bounds, storage, owner)?;
+    let right_fields = project_view(right, bounds, storage, owner)?;
     match (left_fields, right_fields) {
         (ProjectionView::Unavailable, ProjectionView::Unavailable) => Ok(true),
         (ProjectionView::Unavailable, _) | (_, ProjectionView::Unavailable) => Ok(false),
         (ProjectionView::Fields(left), ProjectionView::Fields(right)) => {
-            projected_fields_equal(left, right, owner)
+            projected_fields_equal(left, right, bounds, owner)
         }
     }
 }
@@ -103,6 +105,7 @@ impl FieldsView<'_> {
 fn projected_fields_equal(
     left: Option<FieldsView<'_>>,
     right: Option<FieldsView<'_>>,
+    bounds: &Bounds,
     owner: &mut OutputAdmission,
 ) -> Result<bool, SemanticIncompleteCompareFailure> {
     let (left, right) = match (left, right) {
@@ -113,19 +116,13 @@ fn projected_fields_equal(
     let mut left = left.iter();
     let mut right = right.iter();
     loop {
-        // Charge traversal before advancing either projected field iterator.
-        owner
-            .admit_work(1)
-            .map_err(SemanticIncompleteCompareFailure::Admission)?;
+        bounds.poll().map_err(|stop| {
+            SemanticIncompleteCompareFailure::Projection(ProjectionError::Stopped(stop))
+        })?;
         match (left.next(), right.next()) {
             (Some(left), Some(right)) => {
-                let comparison_work = u64::try_from(left.0.len())
-                    .unwrap_or(u64::MAX)
-                    .saturating_add(u64::try_from(left.1.len()).unwrap_or(u64::MAX))
-                    .saturating_add(u64::try_from(right.0.len()).unwrap_or(u64::MAX))
-                    .saturating_add(u64::try_from(right.1.len()).unwrap_or(u64::MAX));
                 owner
-                    .admit_work(comparison_work)
+                    .admit_projected_nodes(2)
                     .map_err(SemanticIncompleteCompareFailure::Admission)?;
                 if left != right {
                     return Ok(false);
@@ -139,6 +136,8 @@ fn projected_fields_equal(
 
 fn project_view<'a>(
     incomplete: &'a SemanticIncomplete,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<ProjectionView<'a>, SemanticIncompleteCompareFailure> {
     match &incomplete.fields {
@@ -153,9 +152,13 @@ fn project_view<'a>(
         .source
         .as_deref()
         .ok_or(SemanticIncompleteCompareFailure::Pending)?;
-    let mut funding = |request| owner.admit_value_funding(request);
-    match incomplete_fields_with_funding(source as &dyn IncompleteCoded, &mut funding)
-        .map_err(SemanticIncompleteCompareFailure::ValueFunding)?
+    owner
+        .admit_projected_nodes(1)
+        .map_err(SemanticIncompleteCompareFailure::Admission)?;
+    match incomplete_fields(source as &dyn IncompleteCoded, bounds, storage, &mut |_| {
+        Ok(())
+    })
+    .map_err(SemanticIncompleteCompareFailure::Projection)?
     {
         Ok(Some(fields)) => Ok(ProjectionView::Fields(Some(FieldsView::Owned(fields)))),
         Ok(None) => Ok(ProjectionView::Fields(None)),
@@ -166,28 +169,18 @@ fn project_view<'a>(
 /// Compare two paths by every typed root and traversal component.
 ///
 /// Map keys use the exact `filament-exact` key equality relation that backs
-/// canonical path wire values. Structural traversal work and typed key work
-/// are charged to the caller's originating request owner. This comparison
-/// retains no wire bytes; callers that serialize a path must separately use
-/// the canonical path wire serializer and charge those retained bytes there.
+/// canonical path wire values. The output owner admits the path nodes
+/// inspected by the comparison. Key comparison uses the caller's bounds and
+/// storage.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-pub fn runtime_value_path_equal_with_funding(
+pub fn runtime_value_path_equal(
     left: &RuntimeValuePath,
     right: &RuntimeValuePath,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<bool, RuntimeValuePathCompareFailure> {
-    let structural_work = path_structural_work(left)
-        .checked_add(path_structural_work(right))
-        .ok_or(RuntimeValuePathCompareFailure::Admission(
-            OutputAdmissionFailure::Work {
-                limit: owner.work_limit(),
-                consumed: owner.work_units(),
-                requested: u64::MAX,
-            },
-        ))?;
-    owner
-        .admit_work(structural_work)
-        .map_err(RuntimeValuePathCompareFailure::Admission)?;
+    admit_path_pair(bounds, owner)?;
 
     if left.observation != right.observation
         || left.subject != right.subject
@@ -197,6 +190,7 @@ pub fn runtime_value_path_equal_with_funding(
     }
 
     for (left, right) in left.steps.iter().zip(&right.steps) {
+        admit_path_pair(bounds, owner)?;
         let equal = match (left, right) {
             (ValuePathStep::Field(left), ValuePathStep::Field(right))
             | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left == right,
@@ -204,10 +198,8 @@ pub fn runtime_value_path_equal_with_funding(
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left == right,
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left == right,
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                compare_keys_with_funding(left, right, &mut |request: ValueFundingRequest| {
-                    owner.admit_value_funding(request)
-                })
-                .map_err(RuntimeValuePathCompareFailure::ValueFunding)?
+                compare_keys(left, right, bounds, storage)
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?
                     == Some(Ordering::Equal)
             }
             _ => false,
@@ -219,82 +211,111 @@ pub fn runtime_value_path_equal_with_funding(
     Ok(true)
 }
 
-/// Compare two paths in their canonical typed order, charging traversal and
-/// map-key comparison work to the originating request owner.
+/// Compare two paths in their canonical typed order under the originating
+/// request's projected-node ceiling, value bounds and storage.
 ///
 /// Unlike equality, ordering cannot treat an incomparable map key as unequal:
 /// that would turn an unsupported comparison into a valid ordering decision.
 #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-pub fn runtime_value_path_cmp_with_funding(
+pub fn runtime_value_path_cmp(
     left: &RuntimeValuePath,
     right: &RuntimeValuePath,
+    bounds: &Bounds,
+    storage: &StorageBudget,
     owner: &mut OutputAdmission,
 ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
-    let structural_work = path_structural_work(left)
-        .checked_add(path_structural_work(right))
-        .ok_or(RuntimeValuePathCompareFailure::Admission(
-            OutputAdmissionFailure::Work {
-                limit: owner.work_limit(),
-                consumed: owner.work_units(),
-                requested: u64::MAX,
-            },
-        ))?;
-    owner
-        .admit_work(structural_work)
-        .map_err(RuntimeValuePathCompareFailure::Admission)?;
+    admit_path_pair(bounds, owner)?;
 
     use filament_semantic_value::value_path::{
         InvocationBinding, InvocationIdentity, ValuePathStep, ValuePathSubject,
     };
 
-    fn text_pair(left: &str, right: &str) -> Ordering {
-        left.cmp(right)
+    fn text_pair(
+        left: &str,
+        right: &str,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
+        for (index, (left_byte, right_byte)) in left.bytes().zip(right.bytes()).enumerate() {
+            if index % 64 == 0 {
+                bounds
+                    .poll()
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?;
+            }
+            let order = left_byte.cmp(&right_byte);
+            if order != Ordering::Equal {
+                return Ok(order);
+            }
+        }
+        Ok(left.len().cmp(&right.len()))
     }
     fn observation(
         left: &filament_semantic_value::value_path::ObservationIdentity,
         right: &filament_semantic_value::value_path::ObservationIdentity,
-    ) -> Ordering {
-        (&left.authority, &left.identity).cmp(&(&right.authority, &right.identity))
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
+        let order = text_pair(&left.authority, &right.authority, bounds)?;
+        if order != Ordering::Equal {
+            return Ok(order);
+        }
+        text_pair(&left.identity, &right.identity, bounds)
     }
-    fn invocation(left: &InvocationIdentity, right: &InvocationIdentity) -> Ordering {
+    fn invocation(
+        left: &InvocationIdentity,
+        right: &InvocationIdentity,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
         match (left, right) {
             (InvocationIdentity::Observation(left), InvocationIdentity::Observation(right)) => {
-                observation(left, right)
+                observation(left, right, bounds)
             }
-            (InvocationIdentity::Document(left), InvocationIdentity::Document(right)) => (
-                &left.authority,
-                &left.identity,
-                &left.revision_namespace,
-                &left.revision,
-            )
-                .cmp(&(
-                    &right.authority,
-                    &right.identity,
-                    &right.revision_namespace,
-                    &right.revision,
-                )),
-            (InvocationIdentity::Observation(_), InvocationIdentity::Document(_)) => Ordering::Less,
+            (InvocationIdentity::Document(left), InvocationIdentity::Document(right)) => {
+                for (left, right) in [
+                    (&left.authority, &right.authority),
+                    (&left.identity, &right.identity),
+                    (&left.revision_namespace, &right.revision_namespace),
+                    (&left.revision, &right.revision),
+                ] {
+                    let order = text_pair(left, right, bounds)?;
+                    if order != Ordering::Equal {
+                        return Ok(order);
+                    }
+                }
+                Ok(Ordering::Equal)
+            }
+            (InvocationIdentity::Observation(_), InvocationIdentity::Document(_)) => {
+                Ok(Ordering::Less)
+            }
             (InvocationIdentity::Document(_), InvocationIdentity::Observation(_)) => {
-                Ordering::Greater
+                Ok(Ordering::Greater)
             }
         }
     }
-    fn binding(left: &InvocationBinding, right: &InvocationBinding) -> Ordering {
+    fn binding(
+        left: &InvocationBinding,
+        right: &InvocationBinding,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
         match (left, right) {
             (InvocationBinding::Parameter(left), InvocationBinding::Parameter(right)) => {
-                text_pair(left, right)
+                text_pair(left, right, bounds)
             }
             (InvocationBinding::Result, InvocationBinding::Result)
-            | (InvocationBinding::Receiver, InvocationBinding::Receiver) => Ordering::Equal,
-            (InvocationBinding::Parameter(_), _) => Ordering::Less,
-            (_, InvocationBinding::Parameter(_)) => Ordering::Greater,
-            (InvocationBinding::Result, InvocationBinding::Receiver) => Ordering::Less,
-            (InvocationBinding::Receiver, InvocationBinding::Result) => Ordering::Greater,
+            | (InvocationBinding::Receiver, InvocationBinding::Receiver) => Ok(Ordering::Equal),
+            (InvocationBinding::Parameter(_), _) => Ok(Ordering::Less),
+            (_, InvocationBinding::Parameter(_)) => Ok(Ordering::Greater),
+            (InvocationBinding::Result, InvocationBinding::Receiver) => Ok(Ordering::Less),
+            (InvocationBinding::Receiver, InvocationBinding::Result) => Ok(Ordering::Greater),
         }
     }
-    fn subject(left: &ValuePathSubject, right: &ValuePathSubject) -> Ordering {
+    fn subject(
+        left: &ValuePathSubject,
+        right: &ValuePathSubject,
+        bounds: &Bounds,
+    ) -> Result<Ordering, RuntimeValuePathCompareFailure> {
         match (left, right) {
-            (ValuePathSubject::Object(left), ValuePathSubject::Object(right)) => left.cmp(right),
+            (ValuePathSubject::Object(left), ValuePathSubject::Object(right)) => {
+                Ok(left.cmp(right))
+            }
             (
                 ValuePathSubject::Invocation {
                     invocation: left_invocation,
@@ -304,18 +325,24 @@ pub fn runtime_value_path_cmp_with_funding(
                     invocation: right_invocation,
                     binding: right_binding,
                 },
-            ) => invocation(left_invocation, right_invocation)
-                .then_with(|| binding(left_binding, right_binding)),
-            (ValuePathSubject::Population(left), ValuePathSubject::Population(right)) => {
-                left.cmp(right)
+            ) => {
+                let order = invocation(left_invocation, right_invocation, bounds)?;
+                if order != Ordering::Equal {
+                    Ok(order)
+                } else {
+                    binding(left_binding, right_binding, bounds)
+                }
             }
-            (ValuePathSubject::Built(left), ValuePathSubject::Built(right)) => left.cmp(right),
-            (ValuePathSubject::Object(_), _) => Ordering::Less,
-            (_, ValuePathSubject::Object(_)) => Ordering::Greater,
-            (ValuePathSubject::Invocation { .. }, _) => Ordering::Less,
-            (_, ValuePathSubject::Invocation { .. }) => Ordering::Greater,
-            (ValuePathSubject::Population(_), _) => Ordering::Less,
-            (_, ValuePathSubject::Population(_)) => Ordering::Greater,
+            (ValuePathSubject::Population(left), ValuePathSubject::Population(right)) => {
+                Ok(left.cmp(right))
+            }
+            (ValuePathSubject::Built(left), ValuePathSubject::Built(right)) => Ok(left.cmp(right)),
+            (ValuePathSubject::Object(_), _) => Ok(Ordering::Less),
+            (_, ValuePathSubject::Object(_)) => Ok(Ordering::Greater),
+            (ValuePathSubject::Invocation { .. }, _) => Ok(Ordering::Less),
+            (_, ValuePathSubject::Invocation { .. }) => Ok(Ordering::Greater),
+            (ValuePathSubject::Population(_), _) => Ok(Ordering::Less),
+            (_, ValuePathSubject::Population(_)) => Ok(Ordering::Greater),
         }
     }
     fn step_rank(step: &ValuePathStep) -> u8 {
@@ -329,29 +356,33 @@ pub fn runtime_value_path_cmp_with_funding(
         }
     }
 
-    let root_order = (&left.observation.authority, &left.observation.identity)
-        .cmp(&(&right.observation.authority, &right.observation.identity))
-        .then_with(|| subject(&left.subject, &right.subject));
+    let root_order = observation(&left.observation, &right.observation, bounds)?;
+    let root_order = if root_order == Ordering::Equal {
+        subject(&left.subject, &right.subject, bounds)?
+    } else {
+        root_order
+    };
     if root_order != Ordering::Equal {
         return Ok(root_order);
     }
     for (left_step, right_step) in left.steps.iter().zip(&right.steps) {
+        admit_path_pair(bounds, owner)?;
         let order = step_rank(left_step).cmp(&step_rank(right_step));
         if order != Ordering::Equal {
             return Ok(order);
         }
         let order = match (left_step, right_step) {
             (ValuePathStep::Field(left), ValuePathStep::Field(right))
-            | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => left.cmp(right),
+            | (ValuePathStep::Member(left), ValuePathStep::Member(right)) => {
+                text_pair(left, right, bounds)?
+            }
             (ValuePathStep::OptionValue, ValuePathStep::OptionValue) => Ordering::Equal,
             (ValuePathStep::Index(left), ValuePathStep::Index(right)) => left.cmp(right),
             (ValuePathStep::Reference(left), ValuePathStep::Reference(right)) => left.cmp(right),
             (ValuePathStep::MapKey(left), ValuePathStep::MapKey(right)) => {
-                compare_keys_with_funding(left, right, &mut |request: ValueFundingRequest| {
-                    owner.admit_value_funding(request)
-                })
-                .map_err(RuntimeValuePathCompareFailure::ValueFunding)?
-                .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
+                compare_keys(left, right, bounds, storage)
+                    .map_err(RuntimeValuePathCompareFailure::Stopped)?
+                    .ok_or(RuntimeValuePathCompareFailure::IncomparableMapKey)?
             }
             _ => return Err(RuntimeValuePathCompareFailure::InvalidStepRank),
         };
@@ -362,62 +393,33 @@ pub fn runtime_value_path_cmp_with_funding(
     Ok(left.steps.len().cmp(&right.steps.len()))
 }
 
-fn path_structural_work(path: &RuntimeValuePath) -> u64 {
-    let labels = path
-        .observation
-        .authority
-        .len()
-        .saturating_add(path.observation.identity.len())
-        .saturating_add(match &path.subject {
-            filament_semantic_value::value_path::ValuePathSubject::Invocation {
-                invocation,
-                binding,
-            } => {
-                let invocation_bytes = match invocation {
-                    filament_semantic_value::value_path::InvocationIdentity::Observation(id) => {
-                        id.authority.len().saturating_add(id.identity.len())
-                    }
-                    filament_semantic_value::value_path::InvocationIdentity::Document(id) => id
-                        .authority
-                        .len()
-                        .saturating_add(id.identity.len())
-                        .saturating_add(id.revision_namespace.len())
-                        .saturating_add(id.revision.len()),
-                };
-                invocation_bytes.saturating_add(match binding {
-                    filament_semantic_value::value_path::InvocationBinding::Parameter(name) => {
-                        name.len()
-                    }
-                    filament_semantic_value::value_path::InvocationBinding::Result
-                    | filament_semantic_value::value_path::InvocationBinding::Receiver => 0,
-                })
-            }
-            _ => 0,
-        })
-        .saturating_add(path.steps.iter().fold(0_usize, |total, step| {
-            total.saturating_add(match step {
-                ValuePathStep::Field(name) | ValuePathStep::Member(name) => name.len(),
-                _ => 0,
-            })
-        }));
-    u64::try_from(labels)
-        .unwrap_or(u64::MAX)
-        .saturating_add(u64::try_from(path.steps.len()).unwrap_or(u64::MAX))
-        .saturating_add(1)
+fn admit_path_pair(
+    bounds: &Bounds,
+    owner: &mut OutputAdmission,
+) -> Result<(), RuntimeValuePathCompareFailure> {
+    bounds
+        .poll()
+        .map_err(RuntimeValuePathCompareFailure::Stopped)?;
+    owner
+        .admit_projected_nodes(2)
+        .map_err(RuntimeValuePathCompareFailure::Admission)
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        runtime_value_path_cmp_with_funding, semantic_incomplete_equal_with_funding,
-        RuntimeValuePathCompareFailure, SemanticIncompleteCompareFailure,
+        runtime_value_path_cmp, semantic_incomplete_equal, RuntimeValuePathCompareFailure,
+        SemanticIncompleteCompareFailure,
     };
     use crate::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use crate::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use alloc::boxed::Box;
     use alloc::vec;
+    use filament_exact::{
+        Bounds, Cancel, PhysicalStop, Stop, StorageBudget, StorageClass, ValueLimits,
+    };
     use filament_semantic_value::catalog::projection::{
-        incomplete_fields_with_funding, FieldFormatter, ProjectionFailure,
+        incomplete_fields, FieldFormatter, ProjectionError, ProjectionFailure,
     };
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::incomplete::IncompleteCoded;
@@ -443,6 +445,23 @@ mod tests {
             output.text("type", self.0)?;
             Ok(Some(()))
         }
+    }
+
+    fn context() -> (Bounds, StorageBudget) {
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 64,
+                decimal_digits: 64,
+                scale_expansion: 64,
+                text_input_bytes: 64,
+                text_scalars: 64,
+                normalized_scalars: 64,
+                unit_edges: 64,
+                value_occurrences: 64,
+            },
+            Cancel::new(),
+        );
+        (bounds, StorageBudget::new(StorageClass::Builder, 1 << 20))
     }
 
     fn incomplete(value: &'static str) -> SemanticIncomplete {
@@ -477,52 +496,43 @@ mod tests {
     fn semantic_incomplete_comparison_projects_both_sources_under_one_owner() {
         let left = incomplete("Vehicle");
         let right = incomplete("Vehicle");
+        let (bounds, storage) = context();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000,
-            output_bytes: 1_000,
+            projected_nodes: 1_000,
         });
         assert!(
-            semantic_incomplete_equal_with_funding(&left, &right, &mut owner)
+            semantic_incomplete_equal(&left, &right, &bounds, &storage, &mut owner)
                 .expect("both owner hooks complete")
         );
-        assert!(owner.output_bytes() > 0);
-
         let different = incomplete("Aircraft");
         assert!(
-            !semantic_incomplete_equal_with_funding(&left, &different, &mut owner)
+            !semantic_incomplete_equal(&left, &different, &bounds, &storage, &mut owner)
                 .expect("both owner hooks complete")
         );
 
-        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000,
-            output_bytes: 0,
-        });
+        let denied = StorageBudget::new(StorageClass::Builder, 0);
         assert!(matches!(
-            semantic_incomplete_equal_with_funding(&left, &right, &mut denied),
-            Err(SemanticIncompleteCompareFailure::ValueFunding(
-                filament_exact::IdentityCopyError::Policy(OutputAdmissionFailure::OutputBytes {
-                    limit: 0,
-                    ..
-                })
+            semantic_incomplete_equal(&left, &right, &bounds, &denied, &mut owner),
+            Err(SemanticIncompleteCompareFailure::Projection(
+                ProjectionError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit { .. }))
             ))
         ));
-        assert_eq!(denied.output_bytes(), 0);
     }
 
-    /// Projected field iteration and string comparison stop on the same owner when work is exhausted.
+    /// Comparing materialized fields stops when their nodes cannot be admitted.
     #[test]
     #[trace("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    fn semantic_incomplete_projected_field_comparison_requires_work() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 26,
-            output_bytes: 1_000,
-        });
-        let mut funding = |request| owner.admit_value_funding(request);
-        let fields = incomplete_fields_with_funding(&Cause("a long projected value"), &mut funding)
-            .expect("hook funding succeeds")
-            .expect("projection completes")
-            .expect("fields are available");
-        drop(funding);
+    fn semantic_incomplete_projected_field_comparison_admits_nodes() {
+        let (bounds, storage) = context();
+        let fields = incomplete_fields(
+            &Cause("a long projected value"),
+            &bounds,
+            &storage,
+            &mut |_| Ok::<(), core::convert::Infallible>(()),
+        )
+        .expect("hook admission succeeds")
+        .expect("projection completes")
+        .expect("fields are available");
         let projected = || SemanticIncomplete {
             code: "incomplete_population".into(),
             cause: "unclosed-subtypes".into(),
@@ -533,25 +543,13 @@ mod tests {
         };
         let left = projected();
         let right = projected();
-        // The hook's projection and prior caller work leave exactly one unit.
-        owner.admit_work(1).expect("prior hook work fits");
-
-        let comparison = semantic_incomplete_equal_with_funding(&left, &right, &mut owner);
-        assert!(
-            matches!(
-                &comparison,
-                Err(SemanticIncompleteCompareFailure::Admission(
-                    OutputAdmissionFailure::Work {
-                        limit: 26,
-                        consumed: 26,
-                        requested: 52,
-                    }
-                ))
-            ),
-            "comparison={comparison:?}, work={}",
-            owner.work_units()
-        );
-        assert_eq!(owner.work_units(), 26);
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 1 });
+        assert!(matches!(
+            semantic_incomplete_equal(&left, &right, &bounds, &storage, &mut owner),
+            Err(SemanticIncompleteCompareFailure::Admission(
+                OutputAdmissionFailure::ProjectedNodes { limit: 1, .. }
+            ))
+        ));
     }
 
     /// Canonical path ordering distinguishes typed step text and reports owner refusal.
@@ -560,25 +558,20 @@ mod tests {
     fn runtime_path_order_is_exact_and_funded() {
         let left = path("a");
         let right = path("b");
+        let (bounds, storage) = context();
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000,
-            output_bytes: 0,
+            projected_nodes: 1_000,
         });
         assert_eq!(
-            runtime_value_path_cmp_with_funding(&left, &right, &mut owner)
+            runtime_value_path_cmp(&left, &right, &bounds, &storage, &mut owner)
                 .expect("funded typed comparison completes"),
             Ordering::Less
         );
-        assert!(owner.work_units() > 0);
-
-        let mut refused = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let mut refused = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
         assert!(matches!(
-            runtime_value_path_cmp_with_funding(&left, &right, &mut refused),
+            runtime_value_path_cmp(&left, &right, &bounds, &storage, &mut refused),
             Err(RuntimeValuePathCompareFailure::Admission(
-                OutputAdmissionFailure::Work { limit: 0, .. }
+                OutputAdmissionFailure::ProjectedNodes { limit: 0, .. }
             ))
         ));
     }

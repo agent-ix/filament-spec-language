@@ -15,7 +15,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::ops::ControlFlow;
 
-use filament_exact::{CollectionKind, Integer};
+use filament_exact::{Bounds, CollectionKind, Integer, Stop, StorageBudget};
 pub(super) use filament_semantic_value::absence::AbsenceMode;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::protocol::ProtocolNodeKind;
@@ -27,6 +27,75 @@ use super::protocol_control::{
     AwaitForm, ChannelForm, ParallelForm, ProtocolMemberForm, RepeatForm,
 };
 use super::spans::{DeclarationSpans, ExpressionSpans, SpansMismatch};
+
+/// An integer literal exactly as the source value, held as the kernel's
+/// canonical decimal spelling: an optional `-`, no leading zeros, and `0` for
+/// zero. Two literals are equal exactly when they are the same number. The
+/// tree stays cloneable and the kernel integer is built only where a consumer
+/// supplies the bounds it is built under.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct IntegerLiteral(String);
+
+impl IntegerLiteral {
+    /// The literal written as `spelling`: an optional sign, then decimal
+    /// digits. `None` for any other spelling.
+    pub fn parse(spelling: &str) -> Option<Self> {
+        let (negative, digits) = match spelling.strip_prefix('-') {
+            Some(rest) => (true, rest),
+            None => (false, spelling.strip_prefix('+').unwrap_or(spelling)),
+        };
+        if digits.is_empty() || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+            return None;
+        }
+        let digits = digits.trim_start_matches('0');
+        Some(Self(match (digits.is_empty(), negative) {
+            (true, _) => "0".to_owned(),
+            (false, true) => format!("-{digits}"),
+            (false, false) => digits.to_owned(),
+        }))
+    }
+
+    /// The canonical decimal spelling.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+
+    /// The literal as a count that fits `u64`.
+    pub fn to_u64(&self) -> Option<u64> {
+        self.0.parse().ok()
+    }
+
+    /// The literal as a scale or count that fits `u32`.
+    pub fn to_u32(&self) -> Option<u32> {
+        self.0.parse().ok()
+    }
+
+    /// The kernel integer, built under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop when the literal exceeds a bound.
+    pub fn to_integer(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Integer, Stop> {
+        Integer::parse_canonical(&self.0, bounds, storage)
+    }
+}
+
+impl fmt::Display for IntegerLiteral {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+macro_rules! literal_from {
+    ($($integer:ty),*) => {$(
+        impl From<$integer> for IntegerLiteral {
+            fn from(value: $integer) -> Self {
+                Self(value.to_string())
+            }
+        }
+    )*};
+}
+
+literal_from!(i8, i16, i32, i64, i128, u8, u16, u32, u64, u128);
 
 /// A builtin type keyword a [`TypeForm`] can be headed by, other than a
 /// collection kind (see [`TypeFormHead::Collection`]). Closed: `check`'s
@@ -93,7 +162,7 @@ pub struct UnitTermForm {
     /// The unit's qualified source name and span.
     pub name: NameForm,
     /// The explicit signed exponent and its span, if written.
-    pub exponent: Option<(Integer, Span)>,
+    pub exponent: Option<(IntegerLiteral, Span)>,
 }
 
 /// A declared type as spelled in source (ADR-011 §1's stage table:
@@ -625,19 +694,19 @@ pub enum ExprNode {
     /// so S3 can refuse it as an ill-typed expression.
     Null,
     /// An integer literal.
-    Integer(Integer),
+    Integer(IntegerLiteral),
     /// The exact bits of `float32(bits: 0xHHHHHHHH)`.
     Float32(u32),
     /// The exact bits of `float64(bits: 0xHHHHHHHHHHHHHHHH)`.
     Float64(u64),
     /// `rational(n, d)`; it takes its unique expected `Rational[..]` type.
-    Rational(Integer, Integer),
+    Rational(IntegerLiteral, IntegerLiteral),
     /// `decimal(c, s)`: the coefficient and the scale exactly as written,
     /// unreduced; `spelling` distinguishes a constructor from a bare
     /// `decimal-literal`; it takes its unique expected `Decimal[..]` type.
     DecimalValue {
         /// The signed coefficient `c`.
-        coefficient: Integer,
+        coefficient: IntegerLiteral,
         /// The unsigned scale `s`.
         scale: u32,
         /// Whether the source used `decimal(c, s)` or a bare decimal literal.
@@ -699,7 +768,7 @@ pub enum ExprNode {
         /// The quantity operand.
         base: ExprId,
         /// The exponent literal.
-        exponent: Integer,
+        exponent: IntegerLiteral,
     },
     /// `not e`.
     Not(ExprId),
@@ -1550,7 +1619,7 @@ impl Expression {
     }
 
     /// An integer literal.
-    pub fn integer(value: impl Into<Integer>) -> Self {
+    pub fn integer(value: impl Into<IntegerLiteral>) -> Self {
         Self::single(ExprNode::Integer(value.into()))
     }
 
@@ -1571,12 +1640,12 @@ impl Expression {
     }
 
     /// `rational(numerator, denominator)`.
-    pub fn rational(numerator: Integer, denominator: Integer) -> Self {
+    pub fn rational(numerator: IntegerLiteral, denominator: IntegerLiteral) -> Self {
         Self::single(ExprNode::Rational(numerator, denominator))
     }
 
     /// `decimal(coefficient, scale)`.
-    pub fn decimal(coefficient: Integer, scale: u32) -> Self {
+    pub fn decimal(coefficient: IntegerLiteral, scale: u32) -> Self {
         Self::single(ExprNode::DecimalValue {
             coefficient,
             scale,
@@ -1658,7 +1727,7 @@ impl Expression {
     }
 
     /// `base ^ exponent`.
-    pub fn power(base: Self, exponent: Integer) -> Self {
+    pub fn power(base: Self, exponent: IntegerLiteral) -> Self {
         Self::compose([base], |[base]| ExprNode::Power { base, exponent })
     }
 
@@ -3051,7 +3120,7 @@ pub struct DimensionTermForm {
     pub name: NameForm,
     /// The exponent when `^` is written, with the span of the signed
     /// integer.
-    pub exponent: Option<(Integer, Span)>,
+    pub exponent: Option<(IntegerLiteral, Span)>,
 }
 
 /// `dimension Name;` (a base dimension, no terms) or `dimension Name = T
@@ -3106,9 +3175,9 @@ pub struct RatioNumberForm {
     /// The spelling kind.
     pub kind: RatioNumberKind,
     /// The numerator, or the coefficient.
-    pub first: Integer,
+    pub first: IntegerLiteral,
     /// The denominator, or the scale.
-    pub second: Integer,
+    pub second: IntegerLiteral,
     /// The span of the number.
     pub span: Span,
 }
@@ -3129,9 +3198,9 @@ pub struct ExactNumberForm {
     /// The spelling kind.
     pub kind: ExactNumberKind,
     /// The numerator, or the coefficient.
-    pub first: Integer,
+    pub first: IntegerLiteral,
     /// The denominator, or the scale.
-    pub second: Integer,
+    pub second: IntegerLiteral,
     /// The span of the whole exact number.
     pub span: Span,
 }
@@ -4284,9 +4353,9 @@ pub struct ExactValueForm {
     /// The spelling kind.
     pub kind: ExactValueKind,
     /// The numerator, the digits or the coefficient.
-    pub first: Integer,
+    pub first: IntegerLiteral,
     /// The denominator, the count of fraction digits or the scale.
-    pub second: Integer,
+    pub second: IntegerLiteral,
     /// The span of the whole value.
     pub span: Span,
 }
@@ -4847,7 +4916,7 @@ pub enum CriticalityForm {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PriorityForm {
     /// The natural number.
-    pub value: Integer,
+    pub value: IntegerLiteral,
     /// The span of the number.
     pub span: Span,
 }
@@ -5656,5 +5725,48 @@ mod tests {
             }
         });
         assert_eq!(rewired, Err(ShapeChanged(tree.root_id())));
+    }
+}
+
+#[cfg(test)]
+mod integer_literal_tests {
+    use super::IntegerLiteral;
+    use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+
+    #[test]
+    fn a_literal_is_held_as_the_canonical_spelling_of_its_number() {
+        for (written, canonical) in [
+            ("0", "0"),
+            ("-0", "0"),
+            ("007", "7"),
+            ("+12", "12"),
+            ("-0042", "-42"),
+        ] {
+            assert_eq!(IntegerLiteral::parse(written).unwrap().as_str(), canonical);
+        }
+        for refused in ["", "-", "1_0", "0x10", "1.5", " 1"] {
+            assert_eq!(IntegerLiteral::parse(refused), None, "{refused:?}");
+        }
+        assert_eq!(IntegerLiteral::from(i128::MIN).as_str().len(), 40);
+    }
+
+    #[test]
+    fn the_kernel_integer_is_built_only_under_the_callers_bounds() {
+        let limits = |integer_bits| ValueLimits {
+            integer_bits,
+            decimal_digits: 64,
+            scale_expansion: 64,
+            text_input_bytes: 64,
+            text_scalars: 64,
+            normalized_scalars: 64,
+            unit_edges: 8,
+            value_occurrences: 8,
+        };
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 16);
+        let literal = IntegerLiteral::parse("1000000000000000000000000000").unwrap();
+        let roomy = Bounds::new(limits(128), Cancel::new());
+        assert!(literal.to_integer(&roomy, &storage).is_ok());
+        let tight = Bounds::new(limits(16), Cancel::new());
+        assert!(literal.to_integer(&tight, &storage).is_err());
     }
 }

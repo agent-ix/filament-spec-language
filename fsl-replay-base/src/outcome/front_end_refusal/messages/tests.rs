@@ -13,6 +13,7 @@ use fsl_semantics::check::{
     CheckCause, HybridCause, ProtocolAnchorCause, RefinementCause, RefinementRefusal,
     RefusedProtocolDependency, RowClass, SemanticCheckRefusal,
 };
+use crate::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 #[trace("FR-135-AC-2", "FR-136-AC-2")]
@@ -86,11 +87,16 @@ fn hybrid_claim_refusal_message_does_not_mislabel_its_declaration() {
 /// define the types.
 #[test]
 fn map_bounded_and_carried_quantity_types_have_a_source_spelling() {
+    let (bounds, storage) = (fixture_bounds(), fixture_storage());
+    let spelling = fsl_foundation::diagnostic::Spelling::new(bounds, storage);
     let map = |bound| {
-        ValueType::Map(std::sync::Arc::new(
+        ValueType::map(
             filament_exact::MapType::new(ValueType::String, ValueType::Boolean, bound)
                 .expect("a leaf key"),
-        ))
+            bounds,
+            storage,
+        )
+        .expect("a map type")
     };
     assert_eq!(value_type_source(&map(None)), "Map<String, Boolean>");
     let bound = filament_exact::CardinalityBound::new(1, 4).expect("a bound");
@@ -98,71 +104,78 @@ fn map_bounded_and_carried_quantity_types_have_a_source_spelling() {
         value_type_source(&map(Some(bound))),
         "Map<String, Boolean>[1, 4]"
     );
-    let unit = filament_exact::UnitId::declared(
-        filament_exact::NodeKey::new(
+    let unit = || {
+        filament_exact::UnitId::Declared(crate::test_support::fixture_key(
             "fixture",
             vec![filament_exact::PathSegment::Text("unit".into())],
             5,
-        )
-        .expect("a key"),
-    );
-    let bounded = ValueType::BoundedQuantity(std::sync::Arc::new(
-        filament_exact::BoundedQuantityType::new(unit.clone(), None, None)
+        ))
+    };
+    let unit_text = unit_spelling(&unit(), &spelling).expect("a unit spelling");
+    let bounded = ValueType::bounded_quantity(
+        filament_exact::BoundedQuantityType::construct(unit(), None, None, bounds, storage)
             .expect("an unbounded bounded quantity type"),
-    ));
+        bounds,
+        storage,
+    )
+    .expect("a bounded quantity type");
     assert_eq!(
         value_type_source(&bounded),
-        format!("BoundedQuantity[{}]", unit_spelling(&unit))
+        format!("BoundedQuantity[{unit_text}]")
     );
     // FR-497: the rounding mode sits inside the carrier bracket.
     let carried = |carrier| {
-        ValueType::CarriedQuantity(std::sync::Arc::new(
-            filament_exact::CarriedQuantityType::new(unit.clone(), carrier),
-        ))
+        ValueType::carried_quantity(
+            filament_exact::CarriedQuantityType::new(unit(), carrier),
+            bounds,
+            storage,
+        )
+        .expect("a carried quantity type")
     };
-    let decimal = filament_exact::DecimalType::new(
+    let decimal = filament_exact::DecimalType::from_bounds(
         filament_exact::Integer::from(-100_i64),
         filament_exact::Integer::from(100_i64),
         2,
         2,
         filament_exact::RoundingMode::Exact,
+        bounds,
+        storage,
     )
+    .expect("within the fixture bounds")
     .expect("a decimal type");
     assert_eq!(
         value_type_source(&carried(filament_exact::QuantityCarrier::Decimal(decimal))),
-        format!(
-            "Quantity<{}, Decimal[-100, 100; 2, 2; exact]>",
-            unit_spelling(&unit)
-        )
+        format!("Quantity<{unit_text}, Decimal[-100, 100; 2, 2; exact]>")
     );
-    let domain = filament_exact::IntegerInterval::spanning(
-        filament_exact::Integer::from(-2_i64),
-        filament_exact::Integer::from(2_i64),
-    );
-    assert_eq!(
-        value_type_source(&carried(filament_exact::QuantityCarrier::Integer {
-            domain,
-            rounding: filament_exact::RoundingMode::NearestEven,
-        })),
-        format!(
-            "Quantity<{}, Int[-2, 2; nearest-even]>",
-            unit_spelling(&unit)
-        )
-    );
-    // A Rational[..] carrier names no mode (FR-497).
     let interval = |low: i64, high: i64| {
-        filament_exact::IntegerInterval::spanning(
+        filament_exact::IntegerInterval::construct(
             filament_exact::Integer::from(low),
             filament_exact::Integer::from(high),
+            bounds,
+            storage,
         )
+        .expect("an interval")
     };
-    let rational = filament_exact::RationalDomain::new(interval(-3, 7), interval(1, 12))
-        .expect("a positive denominator");
+    assert_eq!(
+        value_type_source(&carried(filament_exact::QuantityCarrier::Integer {
+            domain: interval(-2, 2),
+            rounding: filament_exact::RoundingMode::NearestEven,
+        })),
+        format!("Quantity<{unit_text}, Int[-2, 2; nearest-even]>")
+    );
+    // A Rational[..] carrier names no mode (FR-497).
+    let rational = filament_exact::RationalDomain::construct(
+        interval(-3, 7),
+        interval(1, 12),
+        bounds,
+        storage,
+    )
+    .expect("a positive denominator");
     assert_eq!(
         value_type_source(&carried(filament_exact::QuantityCarrier::Rational(
             rational
         ))),
-        format!("Quantity<{}, Rational[-3, 7; 1, 12]>", unit_spelling(&unit))
+        format!("Quantity<{unit_text}, Rational[-3, 7; 1, 12]>")
     );
 }
 
@@ -195,7 +208,13 @@ fn predicate_join_refusal_messages_name_each_function_failure() {
                 expected_parameters: vec![ValueType::Boolean, ValueType::Boolean]
                     .into_boxed_slice(),
                 actual_parameters: vec![ValueType::Int(
-                    IntegerInterval::new(Integer::from(0_i64), Integer::from(3_i64)).unwrap(),
+                    IntegerInterval::construct(
+                        Integer::from(0_i64),
+                        Integer::from(3_i64),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .unwrap(),
                 )]
                 .into_boxed_slice(),
                 expected_result: Box::new(ValueType::Boolean),
@@ -300,17 +319,27 @@ fn join_signature_types_are_spelled_in_source_syntax() {
         CardinalityBound, CollectionKind, CollectionType, FloatType, IeeeWidth, NodeKey,
         RoundingMode, TextProfile, TextType,
     };
-    let sequence = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        ValueType::Integer,
-        Some(CardinalityBound::new(1, 4).unwrap()),
-    ));
-    let composite = NodeKey::new(
+    let (bounds, storage) = (fixture_bounds(), fixture_storage());
+    let sequence = || {
+        ValueType::collection(
+            CollectionType::new(
+                CollectionKind::Sequence,
+                ValueType::Integer,
+                Some(CardinalityBound::new(1, 4).unwrap()),
+            ),
+            bounds,
+            storage,
+        )
+        .expect("a sequence type")
+    };
+    let composite: NodeKey = crate::test_support::fixture_key(
         "fixture",
         vec![filament_exact::PathSegment::Text("node".into())],
         0xab,
-    )
-    .expect("a fixture key");
+    );
+    let composite_text = fsl_foundation::diagnostic::Spelling::new(bounds, storage)
+        .key(&composite)
+        .expect("a key spelling");
     let cases = [
         (
             ValueType::Float(FloatType::exact(IeeeWidth::Binary64)),
@@ -327,14 +356,14 @@ fn join_signature_types_are_spelled_in_source_syntax() {
             ValueType::Text(TextType::new(0, 8, TextProfile::Nfc).unwrap()),
             "Text[0, 8; nfc]",
         ),
-        (sequence.clone(), "Sequence<Integer>[1, 4]"),
+        (sequence(), "Sequence<Integer>[1, 4]"),
         (
-            ValueType::Option(std::sync::Arc::new(sequence)),
+            ValueType::option(sequence(), bounds, storage).expect("an option type"),
             "Option<Sequence<Integer>[1, 4]>",
         ),
         (
-            ValueType::Composite(composite.clone()),
-            &format!("Composite[{composite}]"),
+            ValueType::Composite(composite),
+            &format!("Composite[{composite_text}]"),
         ),
     ];
     for (value_type, expected) in cases {
@@ -378,7 +407,12 @@ mod deep_type_tests {
             .spawn(|| {
                 let mut value_type = ValueType::Boolean;
                 for _ in 0..100_000 {
-                    value_type = ValueType::option(value_type);
+                    value_type = ValueType::option(
+                        value_type,
+                        crate::test_support::fixture_bounds(),
+                        crate::test_support::fixture_storage(),
+                    )
+                    .expect("an option type");
                 }
                 let spelled = value_type_source(&value_type);
                 assert_eq!(spelled.len(), 100_000 * "Option<>".len() + "Boolean".len());

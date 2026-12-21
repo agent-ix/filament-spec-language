@@ -7,13 +7,13 @@
 //! `S² = Σ (Y_k − Â·L_k)² / (n − 1)` follows from them after each cycle
 //! without revisiting the cycles.
 
-use filament_exact::{Integer, Rational};
-use filament_semantic_value::catalog::InternalFault;
+use filament_exact::{Rational, Stop};
 
-use super::bounds::{int, quotient, sqrt};
+use super::bounds::{quotient, sqrt, BoundsFailure};
+use super::numbers::Numbers;
 
 /// The closed cycles of one test, as exact sums.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Cycles {
     count: u64,
     y: Rational,
@@ -24,33 +24,48 @@ pub(crate) struct Cycles {
 }
 
 /// The estimate and the upper bound on its half-width after a cycle.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct RatioInterval {
     pub(crate) estimate: Rational,
     pub(crate) half_width: Rational,
 }
 
 impl Cycles {
-    pub(crate) fn new() -> Self {
-        Self {
+    pub(crate) fn new(n: &Numbers<'_>) -> Result<Self, Stop> {
+        Ok(Self {
             count: 0,
-            y: int(0),
-            l: int(0),
-            yy: int(0),
-            yl: int(0),
-            ll: int(0),
-        }
+            y: n.int(0)?,
+            l: n.int(0)?,
+            yy: n.int(0)?,
+            yl: n.int(0)?,
+            ll: n.int(0)?,
+        })
     }
 
     /// Close one cycle with weighted count `y` and total weight `l`. A
     /// cycle of weight 0 is kept.
-    pub(crate) fn close(&mut self, y: &Rational, l: &Rational) {
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the sums; the cycle is then not closed.
+    pub(crate) fn close(
+        &mut self,
+        y: &Rational,
+        l: &Rational,
+        n: &Numbers<'_>,
+    ) -> Result<(), Stop> {
+        let sum_y = n.add(&self.y, y)?;
+        let sum_l = n.add(&self.l, l)?;
+        let sum_yy = n.add(&self.yy, &n.mul(y, y)?)?;
+        let sum_yl = n.add(&self.yl, &n.mul(y, l)?)?;
+        let sum_ll = n.add(&self.ll, &n.mul(l, l)?)?;
         self.count += 1;
-        self.y = self.y.add(y);
-        self.l = self.l.add(l);
-        self.yy = self.yy.add(&y.mul(y));
-        self.yl = self.yl.add(&y.mul(l));
-        self.ll = self.ll.add(&l.mul(l));
+        self.y = sum_y;
+        self.l = sum_l;
+        self.yy = sum_yy;
+        self.yl = sum_yl;
+        self.ll = sum_ll;
+        Ok(())
     }
 
     /// The cycles closed.
@@ -59,8 +74,8 @@ impl Cycles {
     }
 
     /// `Â = Σ Y / Σ L`; `None` while every closed cycle has weight 0.
-    pub(crate) fn estimate(&self) -> Option<Rational> {
-        self.y.div(&self.l)
+    pub(crate) fn estimate(&self, n: &Numbers<'_>) -> Result<Option<Rational>, Stop> {
+        n.div(&self.y, &self.l)
     }
 
     /// The estimate and the half-width's upper bound, using `z_upper` for
@@ -71,8 +86,9 @@ impl Cycles {
     pub(crate) fn interval(
         &self,
         z_upper: &Rational,
-    ) -> Result<Option<RatioInterval>, InternalFault> {
-        self.interval_screened(z_upper, None)
+        n: &Numbers<'_>,
+    ) -> Result<Option<RatioInterval>, BoundsFailure> {
+        self.interval_screened(z_upper, None, n)
     }
 
     /// [`Cycles::interval`], or `None` when the half-width's bound exceeds
@@ -84,42 +100,56 @@ impl Cycles {
         &self,
         z_upper: &Rational,
         limit: &Rational,
-    ) -> Result<Option<RatioInterval>, InternalFault> {
-        Ok(self
-            .interval_screened(z_upper, Some(limit))?
-            .filter(|interval| interval.half_width <= *limit))
+        n: &Numbers<'_>,
+    ) -> Result<Option<RatioInterval>, BoundsFailure> {
+        match self.interval_screened(z_upper, Some(limit), n)? {
+            Some(interval) if n.le(&interval.half_width, limit)? => Ok(Some(interval)),
+            _ => Ok(None),
+        }
     }
 
     fn interval_screened(
         &self,
         z_upper: &Rational,
         limit: Option<&Rational>,
-    ) -> Result<Option<RatioInterval>, InternalFault> {
-        let Some(estimate) = self.estimate() else {
+        n: &Numbers<'_>,
+    ) -> Result<Option<RatioInterval>, BoundsFailure> {
+        let Some(estimate) = self.estimate(n)? else {
             return Ok(None);
         };
         if self.count < 2 {
             return Ok(None);
         }
-        let n = Rational::from_integer(Integer::from(self.count));
-        let squares = self
-            .yy
-            .sub(&int(2).mul(&estimate).mul(&self.yl))
-            .add(&estimate.mul(&estimate).mul(&self.ll));
-        let variance = quotient(&squares, &n.sub(&int(1)))?;
-        let spread = variance.add(&quotient(&int(1), &n)?);
-        let mean_weight = quotient(&self.l, &n)?;
+        let count = n.count(self.count)?;
+        let one = n.int(1)?;
+        let squares = n.add(
+            &n.sub(&self.yy, &n.mul(&n.mul(&n.int(2)?, &estimate)?, &self.yl)?)?,
+            &n.mul(&n.mul(&estimate, &estimate)?, &self.ll)?,
+        )?;
+        let variance = quotient(&squares, &n.sub(&count, &one)?, n)?;
+        let spread = n.add(&variance, &quotient(&one, &count, n)?)?;
+        let mean_weight = quotient(&self.l, &count, n)?;
         if let Some(limit) = limit {
             // z²·(S² + 1/n) > limit²·L̄²·n  ⇔  the exact half-width > limit.
-            let numerator = z_upper.mul(z_upper).mul(&spread);
-            let denominator = limit.mul(limit).mul(&mean_weight).mul(&mean_weight).mul(&n);
-            if numerator > denominator {
+            let numerator = n.mul(&n.mul(z_upper, z_upper)?, &spread)?;
+            let denominator = n.mul(
+                &n.mul(
+                    &n.mul(&n.mul(limit, limit)?, &mean_weight)?,
+                    &mean_weight,
+                )?,
+                &count,
+            )?;
+            if n.gt(&numerator, &denominator)? {
                 return Ok(None);
             }
         }
-        let root = sqrt(&spread)?.upper;
-        let root_n = sqrt(&n)?.lower;
-        let half_width = quotient(&z_upper.mul(&root), &mean_weight.mul(&root_n))?;
+        let root = sqrt(&spread, n)?.upper;
+        let root_n = sqrt(&count, n)?.lower;
+        let half_width = quotient(
+            &n.mul(z_upper, &root)?,
+            &n.mul(&mean_weight, &root_n)?,
+            n,
+        )?;
         Ok(Some(RatioInterval {
             estimate,
             half_width,
@@ -130,33 +160,59 @@ impl Cycles {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::statistical::numbers::fixture::Run;
 
-    fn ratio(numerator: i64, denominator: i64) -> Rational {
-        quotient(&int(numerator), &int(denominator)).expect("nonzero denominator")
+    fn ratio(numerator: i64, denominator: i64, n: &Numbers<'_>) -> Rational {
+        quotient(
+            &n.int(numerator).expect("numerator"),
+            &n.int(denominator).expect("denominator"),
+            n,
+        )
+        .expect("nonzero denominator")
     }
 
     #[test]
     fn the_incremental_variance_equals_the_two_pass_variance() {
+        let run = Run::new();
+        let n = run.numbers();
         let cycles = [(1, 1), (1, 3), (0, 2), (2, 2), (1, 1)];
-        let mut tally = Cycles::new();
+        let mut tally = Cycles::new(&n).expect("cycles");
         for (y, l) in cycles {
-            tally.close(&int(y), &int(l));
+            tally
+                .close(&n.int(y).expect("y"), &n.int(l).expect("l"), &n)
+                .expect("a closed cycle");
         }
-        let z = int(2);
-        let got = tally.interval(&z).expect("interval").expect("an estimate");
-        let estimate = ratio(5, 9);
+        let z = n.int(2).expect("2");
+        let got = tally
+            .interval(&z, &n)
+            .expect("interval")
+            .expect("an estimate");
+        let estimate = ratio(5, 9, &n);
         assert_eq!(got.estimate, estimate);
-        let squares = cycles.iter().fold(int(0), |sum, (y, l)| {
-            let residual = int(*y).sub(&estimate.mul(&int(*l)));
-            sum.add(&residual.mul(&residual))
-        });
-        let n = int(5);
-        let inner = quotient(&squares, &int(4))
-            .expect("variance")
-            .add(&ratio(1, 5));
+        let mut squares = n.int(0).expect("0");
+        for (y, l) in cycles {
+            let residual = n
+                .sub(
+                    &n.int(y).expect("y"),
+                    &n.mul(&estimate, &n.int(l).expect("l")).expect("product"),
+                )
+                .expect("residual");
+            squares = n
+                .add(&squares, &n.mul(&residual, &residual).expect("square"))
+                .expect("sum");
+        }
+        let inner = n
+            .add(
+                &quotient(&squares, &n.int(4).expect("4"), &n).expect("variance"),
+                &ratio(1, 5, &n),
+            )
+            .expect("spread");
+        let root = sqrt(&inner, &n).expect("root").upper;
+        let root_n = sqrt(&n.int(5).expect("5"), &n).expect("√n").lower;
         let expected = quotient(
-            &z.mul(&sqrt(&inner).expect("root").upper),
-            &ratio(9, 5).mul(&sqrt(&n).expect("√n").lower),
+            &n.mul(&z, &root).expect("numerator"),
+            &n.mul(&ratio(9, 5, &n), &root_n).expect("denominator"),
+            &n,
         )
         .expect("half-width");
         assert_eq!(got.half_width, expected);
@@ -164,15 +220,22 @@ mod tests {
 
     #[test]
     fn weightless_cycles_have_no_estimate_and_one_cycle_no_interval() {
-        let mut tally = Cycles::new();
-        tally.close(&int(0), &int(0));
-        tally.close(&int(0), &int(0));
+        let run = Run::new();
+        let n = run.numbers();
+        let (zero, one, two) = (
+            n.int(0).expect("0"),
+            n.int(1).expect("1"),
+            n.int(2).expect("2"),
+        );
+        let mut tally = Cycles::new(&n).expect("cycles");
+        tally.close(&zero, &zero, &n).expect("a closed cycle");
+        tally.close(&zero, &zero, &n).expect("a closed cycle");
         assert_eq!(tally.count(), 2);
-        assert_eq!(tally.estimate(), None);
-        assert_eq!(tally.interval(&int(2)).expect("interval"), None);
-        let mut single = Cycles::new();
-        single.close(&int(1), &int(1));
-        assert_eq!(single.estimate(), Some(int(1)));
-        assert_eq!(single.interval(&int(2)).expect("interval"), None);
+        assert_eq!(tally.estimate(&n).expect("estimate"), None);
+        assert_eq!(tally.interval(&two, &n).expect("interval"), None);
+        let mut single = Cycles::new(&n).expect("cycles");
+        single.close(&one, &one, &n).expect("a closed cycle");
+        assert_eq!(single.estimate(&n).expect("estimate"), Some(one));
+        assert_eq!(single.interval(&two, &n).expect("interval"), None);
     }
 }

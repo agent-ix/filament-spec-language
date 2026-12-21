@@ -20,8 +20,8 @@ use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers,
-    RequestTargetWire, TimedReplay, ZoneCertificateRequest,
+    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers, RequestTargetWire,
+    TimedReplay, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
@@ -30,9 +30,7 @@ use fsl_route::Mode;
 
 use ix_trace_rs::implements;
 
-use super::clause_item::{
-    clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT,
-};
+use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
     INVALID_VALUE,
@@ -64,7 +62,7 @@ pub(super) fn zone_clause_item<'a>(
     provision: &'a SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let node = package
@@ -73,7 +71,6 @@ pub(super) fn zone_clause_item<'a>(
         .iter()
         .find(|node| node.identity() == key.node() && node.claim() == key.origin())?;
     let model = timed_model(package)?;
-    clause_name(node).ok()?;
     let (binding, form, input, invocation) = (
         binding.clone(),
         form.clone(),
@@ -158,23 +155,28 @@ fn run(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
-    let system = match ModelSystem::new(simulation) {
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
+    let system = match ModelSystem::new(simulation, &mut exec) {
         Ok(system) => system,
         Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
     };
     let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-    let timed = match TimedSystem::with_max_clocks(&system, model, max_clocks) {
+    let timed = match TimedSystem::with_max_clocks(&system, model, max_clocks, &exec) {
         Ok(timed) => timed,
         Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
     };
-    let Ok(letters) = system.clause_letters(node) else {
-        return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+    let letters = match system.clause_letters(node, &exec) {
+        Ok(letters) => letters,
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+        }
+        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
     };
-    let Ok(name) = clause_name(node) else {
+    let Ok(name) = clause_name(node, exec.bounds(), exec.builder()) else {
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
     let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
@@ -206,6 +208,7 @@ fn run(
     };
     let bounds = zone_bounds(form, limits.engines);
     let item = TimedItem {
+        value: limits.value,
         exploration: replay_exploration,
         request: ZoneCheckRequest {
             subject: &timed,
@@ -271,7 +274,10 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
         TimedSubjectRefusal::Construction(stop) if stop.limit.is_some() => {
             Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
         }
-        TimedSubjectRefusal::Construction(stop) => Refusal::Failed(stop.cause),
+        TimedSubjectRefusal::Construction(stop) => super::items::native_construction(stop.clone()),
+        TimedSubjectRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
+            super::items::kernel_stop_refusal(stop.clone())
+        }
         TimedSubjectRefusal::Unbounded { .. } => Refusal::Failed(INVALID_VALUE),
         TimedSubjectRefusal::NotSimulated(NotSimulated::Extent(failure)) => {
             match classify_extent_failure(failure) {
@@ -279,6 +285,9 @@ pub(super) fn subject_refusal(refusal: &TimedSubjectRefusal) -> Refusal {
                     Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
                 }
                 ExtentFailureDisposition::Failed(code) => Refusal::Failed(code),
+                ExtentFailureDisposition::Stopped(stop) => {
+                    super::items::kernel_stop_refusal(stop)
+                }
             }
         }
         TimedSubjectRefusal::NoTimedModel { .. } | TimedSubjectRefusal::NotSimulated(_) => {
@@ -390,7 +399,6 @@ pub(super) fn certificate_simulation<'a>(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     }
@@ -412,7 +420,7 @@ pub(super) fn zone_derived_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let input = &analysis.model;
     let model = match form.item_kind {
@@ -457,7 +465,7 @@ pub(super) fn package_zone_time_lock_item<'a>(
     source: &'a filament_checked::model::timed::CheckedTimeSourceRef,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> AnalyzeItem<'a> {
     zone_derived(
         DerivedZoneInput {
@@ -503,7 +511,7 @@ fn zone_derived<'a>(
     read: DerivedZoneInput<'a>,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> AnalyzeItem<'a> {
     let claim = claim.clone();
     let claimed = claim.clone();
@@ -521,11 +529,12 @@ fn zone_derived<'a>(
                 || super::reference_output::identity_limits(&read.limits),
                 |(_, limits)| limits,
             );
-            let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+            let root = read.limits.route_root(cancel);
+            let mut exec = root.exec();
+            let system = match ModelSystem::new(simulation.clone(), &mut exec) {
                 Ok(system) => system.with_identity_limits(identity),
                 Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
             };
-            system.cancel_plan_with(cancel);
             let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
             let timed = match form.item_kind {
                 ItemKind::TimeLockFreedom => TimedSystem::in_package_with_max_clocks(
@@ -533,8 +542,9 @@ fn zone_derived<'a>(
                     &read.model,
                     claim.node().package(),
                     max_clocks,
+                    &exec,
                 ),
-                _ => TimedSystem::with_max_clocks(&system, &read.model, max_clocks),
+                _ => TimedSystem::with_max_clocks(&system, &read.model, max_clocks, &exec),
             };
             let timed = match timed {
                 Ok(timed) => timed,
@@ -604,6 +614,7 @@ fn zone_derived<'a>(
             };
             let bounds = zone_bounds(&form, read.limits.engines);
             let item = TimedItem {
+                value: read.limits.value,
                 exploration,
                 request: ZoneCheckRequest {
                     subject: &timed,
@@ -751,10 +762,14 @@ mod tests {
             Refusal::Failed(code) | Refusal::Unsupported(code) => Some(code),
             _ => None,
         };
-        let node = filament_exact::NodeKey::new(
-            "test",
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let node = filament_exact::NodeKey::construct(
+            "test".to_owned(),
             vec![filament_exact::PathSegment::Text("n".to_owned())],
             0,
+            exec.bounds(),
+            exec.builder(),
         )
         .expect("a valid node key");
         let domains = fsl_semantics::family::ClaimExtent::from_domains(

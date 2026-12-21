@@ -53,13 +53,13 @@ fn check(
         assert_eq!(&entry.cause, cause, "{order:?} {function}");
         assert!(
             matches!(
-                jitted_call(&prepared, function, arguments),
+                jitted_call(&prepared, package, function, arguments),
                 Err(CallFailure::Unsupported(actual)) if actual == *entry
             ),
             "{order:?} {function}"
         );
     }
-    let seven = jitted_call(&prepared, "seven", &[]).unwrap();
+    let seven = jitted_call(&prepared, package, "seven", &[]).unwrap();
     assert!(matches!(
         seven.outcome,
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(n))) if n == Integer::from(7_i64)
@@ -122,10 +122,12 @@ fn first_outside_includes_calls_in_clause_node_order() {
              function seven using v(): Integer pure {{ 7 }}",
         ));
         let condition = body(&package, "caller").children()[0];
-        let first = if call_first {
-            call(&package, condition)
-        } else {
-            timestamp(condition)
+        let first = || {
+            if call_first {
+                call(&package, condition)
+            } else {
+                timestamp(condition)
+            }
         };
         for order in [
             ["caller", "stamped", "seven"],
@@ -135,7 +137,7 @@ fn first_outside_includes_calls_in_clause_node_order() {
                 &package,
                 &order,
                 &[
-                    ("caller", first.clone(), &[]),
+                    ("caller", first(), &[]),
                     ("stamped", timestamp(body(&package, "stamped")), &[]),
                 ],
             );

@@ -2,7 +2,7 @@
 //! Original initial activation and proper conditioning at a physical lock.
 
 use super::*;
-use filament_exact::{Integer, WorkScope};
+use crate::test_context::TestRoot;
 use ix_trace_rs::trace;
 
 #[trace("FR-196-AC-15", "FR-196-AC-16", "FSpec-FR-421-AC-19")]
@@ -19,46 +19,44 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let original = crate::test_claims::claim_ref(world.package.checker_record(), name);
             let base = world.system();
             let cancel = Cancel::new();
-            let work = WorkScope::new(base.meter_limits());
+            let root = TestRoot::with_cancel(&cancel);
+            let mut exec = root.exec();
             let system = base
-                .scoped_probability_worker(work.clone(), &cancel)
-                .expect("one original model worker scope");
-            let timed = TimedSystem::for_subject(&system, &original.subject()).unwrap();
+                .probability_worker(&mut exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+            let timed = TimedSystem::for_subject(&system, &original.subject(), &exec).unwrap();
+            let item = crate::exact_probabilistic::ItemExec::new(root.exec(), u64::MAX);
             let limits = ExactProbLimits::default();
-            let document_limits =
-                ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-            let mut candidate = CandidateBudget::new(document_limits, &work, &cancel);
+            let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
+            let mut candidate = CandidateBudget::new(document_limits, &item);
             let mut accounting: accounting::Capture =
                 fsl_replay::outcome::accounting::AccountingRecord::new(
                     fsl_foundation::RequestIndex::new(0),
                     fsl_replay::outcome::accounting::AccountingSettlement::Result,
                 );
-            let grid = kernel::derive_grid(
-                &timed,
-                original,
-                &limits,
-                &cancel,
-                &mut candidate.admission(),
-            )
-            .unwrap();
+            let grid =
+                kernel::derive_grid(&timed, original, &limits, candidate.admission())
+                    .unwrap();
             let (parts, document) = prepare(
                 (&system, &timed),
                 original,
                 &grid,
-                SolveControl {
-                    limits: &limits,
-                    cancel: &cancel,
-                },
+                &limits,
+                &cancel,
                 document_limits,
                 &mut candidate,
+                &item,
                 &mut accounting,
             )
-            .expect("retain the typed original preparation cause before terminal conversion");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
             assert_eq!(parts.len(), 1);
             let part = &parts[0];
             assert_eq!(part.roots.len(), 1);
             let (root, value) = &part.roots[0];
-            assert_eq!(*value, Rational::from_integer(Integer::from(0_u64)));
+            assert_eq!(
+                *value,
+                fsl_replay_base::test_support::fixture_rational(0_u64, 1_u64)
+            );
             assert_eq!(part.source.active(*root), phase == 3);
             assert!(!document.certificate.values.is_empty());
             assert!(document
@@ -86,8 +84,8 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
 #[trace("FR-204-AC-44", "FR-204-AC-45")]
 #[test]
 fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() {
-    use filament_exact::{CancelCause, Charge, ChargePoint, LimitKind};
-    for case in 0..4 {
+    use filament_exact::CancelCause;
+    for case in 0..3 {
         let world = crate::timed_world::general_workload_waiting_lock_world(
             2,
             true,
@@ -97,19 +95,21 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
         let claim = crate::test_claims::claim_ref(world.package.checker_record(), "Lower");
         let base = world.system();
         let cancel = Cancel::new();
-        let work = WorkScope::new(base.meter_limits());
+        let root = TestRoot::with_cancel(&cancel);
+        let mut exec = root.exec();
         let system = base
-            .scoped_probability_worker(work.clone(), &cancel)
-            .unwrap();
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+            .probability_worker(&mut exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+        let timed = TimedSystem::for_subject(&system, &claim.subject(), &exec).unwrap();
+        let item = ItemExec::new(exec, u64::MAX);
         let limits = ExactProbLimits::default();
-        let document_limits = ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
-        let mut candidate = CandidateBudget::new(document_limits, &work, &cancel);
-        let grid = kernel::derive_grid(&timed, claim, &limits, &cancel, &mut candidate.admission())
-            .unwrap();
+        let document_limits = ProbabilityDocumentLimits::for_exact(&limits);
+        let mut candidate = CandidateBudget::new(document_limits, &item);
+        let grid = kernel::derive_grid(&timed, claim, &limits, candidate.admission())
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let instance = system
-            .claim_bindings(&claim.over().unwrap().1)
-            .unwrap()
+            .claim_bindings(&claim.over().unwrap().1, item.bounds(), item.storage())
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_instances()
             .pop()
             .unwrap();
@@ -125,31 +125,19 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             },
             document_limits,
             &cancel,
-            candidate.admission(),
+            candidate::NativeProbabilityAdmission::new(&item),
         )
-        .unwrap();
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let count = source.product.states.len();
         assert!(count > 0);
-        let available = u64::try_from(count).unwrap() - u64::from(case == 0);
-        let fill = document_limits
-            .storage_bytes
-            .checked_sub(candidate.retained)
-            .unwrap()
-            .checked_sub(available)
-            .unwrap();
-        candidate.reserve(usize::try_from(fill).unwrap()).unwrap();
-        let paid = candidate.retained;
+        let mask_bytes = u64::try_from(count).unwrap();
+        let available = mask_bytes - u64::from(case == 0);
+        let storage = item.storage();
+        let _fill = storage
+            .reserve(storage.bound() - storage.live() - available)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+        let before = storage.live();
         if case == 2 {
-            let remaining = system
-                .meter_limits()
-                .work_units
-                .checked_sub(work.consumed_work())
-                .unwrap();
-            work.meter()
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(remaining)))
-                .unwrap();
-        }
-        if case == 3 {
             cancel.cancel(CancelCause::Deadline);
         }
         let edges = source.product.edges.len();
@@ -161,41 +149,26 @@ fn general_source_lock_cover_mask_keeps_exact_prefix_and_document_first_stops() 
             claim,
             &grid,
             &limits,
-            document_limits.storage_bytes,
             &mut candidate,
-            &cancel,
+            &item,
         );
         match (case, result) {
-            (
-                0,
-                Err(Failure::Document(ProbabilityDocumentError::Limit {
-                    limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                    bound,
-                    actual,
-                })),
-            ) => {
-                assert_eq!(bound, document_limits.storage_bytes);
-                assert_eq!(actual, paid + u64::try_from(count).unwrap());
+            (0, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
+                let stopped = storage.reserve(mask_bytes).unwrap_err();
+                assert_eq!(record, item.stop_record(stopped).unwrap());
             }
-            (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => (),
-            (2, Err(Failure::Document(ProbabilityDocumentError::Accounting(record)))) => {
-                assert_eq!(record.limit_kind, LimitKind::WorkUnits);
+            (1, Err(Failure::Document(ProbabilityDocumentError::Malformed))) => {}
+            (2, Err(Failure::Document(ProbabilityDocumentError::Stopped(record)))) => {
+                assert_eq!(record.cause, fsl_foundation::stop_record::StopCause::Deadline);
+                assert_eq!(record, item.poll().unwrap_err());
             }
-            (
-                3,
-                Err(Failure::Document(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))),
-            ) => (),
             (_, result) => {
                 panic!("the cover mask preserves its original document cause: {result:?}")
             }
         }
         assert_eq!(
-            candidate.retained,
-            if case == 1 {
-                document_limits.storage_bytes
-            } else {
-                paid
-            }
+            storage.live(),
+            if case == 1 { storage.bound() } else { before }
         );
         assert_eq!(source.product.edges.len(), edges);
         assert_eq!(source.product.decided.len(), decisions);

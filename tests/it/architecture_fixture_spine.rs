@@ -23,6 +23,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::DependencyInput;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationMeter};
 use fsl_semantics::model::domain_package::{DomainPackageRecord, PortDirection};
 use fsl_semantics::model::index::ModelIndex;
@@ -148,8 +149,12 @@ fn key(artifact: &str) -> DeclarationKey {
 fn architecture_fixture_binds_references_through_spine_i2() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the lifted FCD package enters I2 intake");
+    let source = SourceIdentity::new("agent-ix", "test:tc-1308-fcd-i2");
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let packages =
+        fsl_model_intake::package_input([bytes.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the lifted FCD package enters I2 intake");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile S = \"filament.value.complete/v1\";\n\
@@ -165,8 +170,6 @@ fn architecture_fixture_binds_references_through_spine_i2() {
          }}\n\
          predicate Unrelated using S (flag: Boolean): Boolean {{ flag }}\n"
     );
-    let source = SourceIdentity::new("agent-ix", "test:tc-1308-fcd-i2");
-    let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -183,10 +186,16 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     .map_err(failure)
     .expect("the native unit parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("the fixture is selected by model M")
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("the fixture is selected by model M")
+    .into_value();
     let selected_model = models
         .models()
         .iter()
@@ -242,7 +251,8 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -291,9 +301,9 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .package()
             .checker_record()
             .field_domain(
-                &filament_exact::Identifier::new("M").unwrap(),
-                &filament_exact::Identifier::new("Pump").unwrap(),
-                &filament_exact::Identifier::new("id").unwrap(),
+                &fsl_replay_base::test_support::fixture_identifier("M"),
+                &fsl_replay_base::test_support::fixture_identifier("Pump"),
+                &fsl_replay_base::test_support::fixture_identifier("id"),
             )
             .expect("field binding has no internal fault")
             .is_some(),
@@ -314,9 +324,11 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     // key itself has no carrier on the current CheckedPackageV2 role layout.
     let read =
         crate::package_inputs_helpers::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
-    let in_process = fsl_package::protocol_occurrence_schemas(checked.package())
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let in_process = fsl_package::protocol_occurrence_schemas(checked.package(), &bounds, &storage)
         .expect("in-process occurrence schema");
-    let read_back = fsl_package::protocol_occurrence_schemas_from_read(&read)
+    let read_back = fsl_package::protocol_occurrence_schemas_from_read(&read, &bounds, &storage)
         .expect("read-back occurrence schema");
     assert_eq!(in_process, read_back, "in-process/read-back parity");
     let role_model = |name: &str| {
@@ -328,15 +340,14 @@ fn architecture_fixture_binds_references_through_spine_i2() {
             .model
             .clone()
     };
-    let sys = filament_exact::NodeKey::new(
+    let sys = fsl_replay_base::test_support::fixture_key(
         PACKAGE,
         ["model", "object_type", &format!("ix://{PACKAGE}/Sys")]
             .into_iter()
             .map(|segment| filament_exact::PathSegment::Text(segment.to_owned()))
             .collect(),
         0,
-    )
-    .expect("a structural key");
+    );
     assert_eq!(
         role_model("Outlet"),
         sys,
@@ -366,6 +377,7 @@ fn spine_check(
 ) -> Result<fsl_replay::spine::CheckedUnit, Box<fsl_replay::spine::CompileRefusal>> {
     let source = SourceIdentity::new("agent-ix", "test:fcd-refusals");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let fault = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -381,9 +393,15 @@ fn spine_check(
     )
     .map_err(fault)?
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, packages, limits.model, &cancel)
-        .map_err(fault)?
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(fault)?
+    .into_value();
     Ok(fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -391,7 +409,8 @@ fn spine_check(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(fault)?
@@ -414,8 +433,12 @@ fn unit(declarations: &str) -> String {
 fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the lifted FCD package enters I2 intake");
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the lifted FCD package enters I2 intake");
     // A part, a Port and an allocation (kinds the type site cannot take) and
     // a name the package does not declare.
     for record in ["sys_pump", "pump_out", "pump_alloc", "drain_out"] {
@@ -461,8 +484,12 @@ fn systems_records_and_missing_names_are_not_value_types_on_the_spine() {
 fn missing_members_and_substituted_packages_refuse() {
     let bundle = architecture_bundle(|_| {});
     let bytes = lift(bundle.path());
-    let packages = fsl_model_intake::package_input([bytes.as_slice()])
-        .expect("the lifted FCD package enters I2 intake");
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the lifted FCD package enters I2 intake");
     let read = |member: &str| {
         unit(&format!(
             "predicate Read using S (p: Reference<M::Pump>): Boolean \
@@ -487,8 +514,12 @@ fn missing_members_and_substituted_packages_refuse() {
         );
     });
     let other_bytes = lift(other.path());
-    let substitute = fsl_model_intake::package_input([other_bytes.as_slice()])
-        .expect("the same-shaped package under another identity enters intake");
+    let substitute = fsl_model_intake::package_input(
+        [other_bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the same-shaped package under another identity enters intake");
     let text = read("id");
     let refusal = spine_check(&text, &substitute).err().unwrap_or_else(|| {
         panic!("a same-shaped package under another identity is not the selection")

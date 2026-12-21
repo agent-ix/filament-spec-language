@@ -2,19 +2,38 @@
 //! Known's owned operations against its prior derived contract.
 
 use super::{Integer, Known};
+use crate::check::test_exact::exact;
 use ix_trace_rs::trace;
 use std::fmt::{self, Write};
 
-#[derive(Clone, Debug, PartialEq)]
+/// An exact copy of `value`.
+fn copied(value: &Integer) -> Integer {
+    exact().copy(value).expect("within the fixture limits")
+}
+
+#[derive(Debug, PartialEq)]
 enum Prior {
     Integer(Integer),
     Boolean(bool),
     Union { member: String, payload: Vec<Prior> },
 }
 
+impl Clone for Prior {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Integer(value) => Self::Integer(copied(value)),
+            Self::Boolean(value) => Self::Boolean(*value),
+            Self::Union { member, payload } => Self::Union {
+                member: member.clone(),
+                payload: payload.clone(),
+            },
+        }
+    }
+}
+
 fn prior(known: &Known) -> Prior {
     match known {
-        Known::Integer(value) => Prior::Integer(value.clone()),
+        Known::Integer(value) => Prior::Integer(copied(value)),
         Known::Boolean(value) => Prior::Boolean(*value),
         Known::Union { member, payload } => Prior::Union {
             member: member.clone(),
@@ -25,7 +44,7 @@ fn prior(known: &Known) -> Prior {
 
 fn actual(known: &Prior) -> Known {
     match known {
-        Prior::Integer(value) => Known::Integer(value.clone()),
+        Prior::Integer(value) => Known::Integer(copied(value)),
         Prior::Boolean(value) => Known::Boolean(*value),
         Prior::Union { member, payload } => Known::Union {
             member: member.clone(),
@@ -83,7 +102,10 @@ fn known_owned_operations_match_the_prior_derived_form() {
     }
     for left in &values {
         let value = actual(left);
-        assert_eq!(prior(&value.clone()), left.clone());
+        assert_eq!(
+            prior(&value.copy(exact()).expect("within the fixture limits")),
+            left.clone()
+        );
         assert_eq!(formats(&value), formats(left));
         for right in &values {
             assert_eq!(value == actual(right), left == right);
@@ -140,7 +162,7 @@ fn known_clone_equality_debug_and_normal_drop_run_on_a_small_stack() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let mut original = deep();
-            let mut copy = original.clone();
+            let mut copy = original.copy(exact()).expect("within the fixture limits");
             assert_eq!(original, copy);
             *deepest(&mut copy) = Known::Boolean(false);
             assert_ne!(original, copy);

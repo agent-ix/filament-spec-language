@@ -161,10 +161,10 @@ output and `C` its cause type. Two operations keep their existing shapes:
 (ADR-013 O-24) inside `Staged`. Every operation is a pure function of its
 request except for cancellation.
 
-**LC-3 Cancellation.** `Cancel` is a cloneable handle the caller owns. An
-operation polls it wherever it charges a work meter or a stage limit, so a
-cancelled run stops within one charge. A cancelled operation returns the
-typed failure `StageFailure::Cancelled(CancelCause)`, where `CancelCause` is
+**LC-3 Cancellation.** `Cancel` is a cloneable handle the caller owns. Each
+operation polls it at its defined cancellation checkpoints, independently of
+evaluation accounting or stage-limit increments. A cancelled operation
+returns the typed failure `StageFailure::Cancelled(CancelCause)`, where `CancelCause` is
 `Requested` or `Deadline`. `Deadline` is set by the frontend that owns the
 timer; the library reads no clock. A cancelled operation emits no partial
 artifact. Its O-16 category is incomplete, so it exits 22. A cancelled
@@ -348,7 +348,7 @@ below takes its request, its limits and `&Cancel`.
 | `check` | Check and link | FSL S3, S4 | `ParsedSource`, `AdmittedModels`, the dependency input (ADR-015 D-1) | `Staged<CheckedPackage>` |
 | `check_fences` | Check every `quire` fence of a spec artifact inventory as a state invariant of the object its artifact declares (FR-355) | FSL I1 `model::intake`, S1 to S3 | the artifact inventory, the module manifests that type it | `Staged<FenceReport>` |
 | `package` | Emit the checked package | FSL S4 `package` (E4) | `&CheckedPackage` | `Staged<EmittedPackage>` with its source provision |
-| `execute` | Call a checked function or evaluate a checked clause | FSL layer 5, through §7's seam | `&CheckedPackage`; a function's `QualifiedName`, argument values and `ObjectEnvironment`, or a state clause's `QualifiedName` and FR-106 `AdmittedObservations`; accounting, supplied-value and prepare limits; the chosen execution backend | `Result<Evaluation<Value>, CallFailure>` |
+| `execute` | Call a checked function or evaluate a checked clause | FSL layer 5, through §7's seam | `&CheckedPackage`; a function's `QualifiedName`, argument values and `ObjectEnvironment`, or a state clause's `QualifiedName` and FR-106 `AdmittedObservations`; caller value, storage, live-frame and deadline bounds, supplied-value limits, prepare limits, and the chosen execution backend | `Result<Evaluation<Value>, CallFailure>` |
 | `monitor` | Check a supplied trace offline | FSL layer A | `&CheckedPackage`, clause selections, a trace (§3 OP-3) | `Staged<MonitorOutcome>` |
 | `analyze` | Decide claims over every behaviour with an in-process engine | FSL layer A | `&CheckedPackage`, claim items, subject binding, engine limits | `Staged<AnalyzeOutcome>` |
 | `lower` | Read the emitted package into target-neutral IR | Driver, with the IR reader (E5) | `EmittedPackage` | IR nodes, or IR's typed refusal |
@@ -370,7 +370,8 @@ SMT engines are IR's backend and run through the driver's `prove` (RU-3).
   occurrence key and carrying the settlement CG's `negotiate_*` gave it,
   which `analyze` routes and never makes itself (FR-281); the subject binding (the `ModelSystem` and the initial
   population, FR-120); each engine's request settings and budgets (for
-  example ADR-018's model-check limits); the accounting limits; `&Cancel`.
+  example ADR-018's model-check limits); caller value, storage and deadline
+  bounds; `&Cancel`.
 - **Output.** `AnalyzeOutcome`: one terminal record per requested item, with
   its O-16 category, its typed cause, its basis, its counterexample or
   certificate where it has one, and its accounting.
@@ -822,7 +823,8 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        accounting: &ScalarLimits,
+        bounds: &Bounds,
+        storage: &mut LiveStorage,
         cancel: &Cancel,
     ) -> Result<ClauseEvaluation, CallFailure>;
     /// The Evaluation projection of evaluate_clause.
@@ -830,7 +832,8 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        accounting: &ScalarLimits,
+        bounds: &Bounds,
+        storage: &mut LiveStorage,
         cancel: &Cancel,
     ) -> Result<Evaluation<Value>, CallFailure>;
 }
@@ -865,9 +868,9 @@ ADR-024 ST-1: it interpreter-rechecks FR-1055's seeded sample subset and a
 difference is Fault, never a measured result. AOT and JIT are faster ways
 to get the same result.
 
-**EB-4 JIT semantics.** A JIT run returns the same `Evaluation` as the
-interpreter for the same package, entry, arguments, environment and
-accounting limits. In detail:
+**EB-4 JIT semantics.** A JIT run returns the same semantic `Evaluation` as
+the interpreter for the same package, entry, arguments, environment and
+caller bounds. In detail:
 
 1. **Determinism.** The result depends only on those inputs. Generated code
    reads no clock, random source, environment or thread state, and visits
@@ -880,9 +883,10 @@ accounting limits. In detail:
 3. **Outcomes.** `Completed`, `Undefined`, `Refused` and `Incomplete` match
    the interpreter's, with the same typed cause, the same `Location` and the
    same loss records.
-4. **Budgets.** For every accounting limit, the JIT run is `Incomplete` with
-   the same charge point and limit as the interpreter's run. The JIT may
-   group charges if this holds.
+4. **Bounds.** Caller value, storage, live-frame, search and deadline bounds
+   apply to JIT evaluation under the same request contract as the
+   interpreter. A stopped evaluation carries the common stop record; the
+   backend exposes no evaluator charge points or charge log.
 5. **Limits.** Caller resource limits bound a run, checked explicitly;
    frame memory follows NFR-130's work and logical live-occurrence policy,
    without a runtime physical-byte quota.
@@ -933,9 +937,9 @@ that FB-11 forbids (amendment 2026-11-14, QSL-1942; it replaces the 2026-11-08 a
 
 FR-1059 fixes the explicit toolchain inputs, repeatable artifact build,
 prepare accounting and cancellation, and the PL-3-framed child evaluation
-contract. Semantic call charges are checked in the child and returned with
-the result; they are not replaced by parent process or transport costs.
-The generator receives the prepare meter and cancellation handle so the
+contract. The child returns the semantic outcome and common stop record,
+when stopped, without evaluator charge accounting. The generator receives
+the prepare meter and cancellation handle so the
 FR-294 node charges apply inside translation, before a node is translated.
 This is a build-and-run contract, not evidence of a shipped fsl-aot crate.
 
@@ -949,9 +953,10 @@ FR-561 its kernel-call boundary and FR-562 its fast-path rule
 The checked-term translator is iterative and generic over
 cranelift_module::Module (FR-1058); this does not replace CG's AOT Rust
 artifact generator. Generated operations retain FR-561's per-operation
-fixed-symbol shims and immutable operand pools. An inlined successful
-charge is permitted only through the exact-kernel owner's stable meter cell
-and preserves charge points, capture, denial and cancellation (FR-1057).
+fixed-symbol shims and immutable operand pools. An inline path is permitted
+only when it preserves the operation's value, typed outcome, caller-bound
+stop record and cancellation behavior (FR-1057); it exposes no kernel meter
+cell or charge points.
 FR-560's phase-2 coverage includes model access, quantifiers, case and seq,
 and complete FR-265 clause records beside Evaluation. FR-295 extends the
 seeded parity generator with recursion, clause entries and larger bodies.

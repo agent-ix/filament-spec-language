@@ -36,8 +36,8 @@ to 1,000,000 (TC-472's 1,000 would stop the example at its first expansion); the
 4. The recovery-stability formula over `Health` and over `Restless`.
 5. The TP-4 claim with no granularity with `max_depth` 2, with `max_depth`
    3, with `max_states` 2, with `max_transitions` 3, and with a `Cancel`
-   handle already cancelled; `DeadlockFreedom` over `Counter` with an
-   evaluation meter budget of zero.
+   handle already cancelled; `DeadlockFreedom` over `Counter` with a caller
+   bound that stops evaluation in the `inc` precondition.
 6. The `eventually[0,100]` formula over `Restless` with
    `max_automaton_states` 50 and with the default; a subject whose
    contract conjunction is refused, with no clause false and none
@@ -73,12 +73,11 @@ to 1,000,000 (TC-472's 1,000 would stop the example at its first expansion); the
     order FR-126 computes from the retained product graph; the `Fork` unit's
     `always eventually holds(f.phase = 1)` with no fairness constraint, then
     its certificate checked by FR-339's checker; FR-130-AC-5's mutex proof.
-    Also run FR-126-AC-19's meter and candidate cases: `DeadlockFreedom` over
-    `Counter` under `work_units` 0, `always holds(c.value <= 3)` over the
-    no-precondition `Counter` variant under `work_units` 0, and
+    Also run FR-126-AC-19's bound and candidate cases: `DeadlockFreedom` over
+    `Counter` with a caller bound that stops its precondition, `always holds(c.value <= 3)` over the
+    no-precondition `Counter` variant with a search bound that stops at position 0, and
     `DeadlockFreedom` over the example subject with `max_candidates` 1; repeat
-    each with the settings operation's `accounting.work_units=1000000` and
-    `expansion.max_candidates=1000000` settings.
+    each with sufficient caller bounds or `expansion.max_candidates=1000000`.
 12. A thousand distinct initial states under `max_states` 1 through the shared
     initial-set admission, counting generated roots and keyed states; assert
     that the second root is not constructed. A 2^40-combination
@@ -118,7 +117,7 @@ Tag the tests `#[trace("TC-521", "FR-126-AC-n")]`.
   `Stopped{ResourceExhausted, {MaxStates, 2}}`;
   `Stopped{ResourceExhausted, {MaxTransitions, 3}}`;
   `Stopped{Cancelled, None}`; `Stopped{ResourceExhausted,
-  {EvaluationMeter{work_units}, 0}}`.
+  the bounded evaluator case returns `Stopped` with its common `evaluation_stop` record.
 - Step 6: `Stopped{ResourceExhausted, {MaxAutomatonStates, 50}}` with an
   automaton-state count of 50 and no counterexample, then `Violated` with
   at least 101 consecutive unhealthy positions;
@@ -154,10 +153,10 @@ Tag the tests `#[trace("TC-521", "FR-126-AC-n")]`.
   `(2,q0)`, `(1,q0)`, `(2,q1)`, `(1,q0)` carrying `MissingAcceptance` and the
   rest `Trivial`, accepted by the checker; the `UnfairStrong` entry lists
   `acq(1)` before `acq(2)`. `DeadlockFreedom` over `Counter` stops at the `inc`
-  precondition with `{EvaluationMeter{work_units}, 0}`; the no-precondition
+  precondition with the common `evaluation_stop` record; the no-precondition
   `Counter` clause stops at position 0 without a counterexample or certificate;
   the example subject stops with `{MaxCandidates, 1}`. Each stop names
-  `accounting.work_units` or `expansion.max_candidates`, and raised limits
+  the common StopRecord or `expansion.max_candidates`, and sufficient bounds
   allow the corresponding run to complete without that stop.
 - Step 12: the shared admission refuses with `MaxStates` naming 1 after
   constructing and keying only the first admitted root; it refuses before

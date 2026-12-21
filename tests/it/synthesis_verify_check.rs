@@ -22,7 +22,12 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// S1/S2 refusal that stopped it earlier, rendered by `Debug`.
 fn check(declarations: &str) -> Result<Vec<SemanticCheckRefusal>, String> {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
@@ -41,11 +46,20 @@ fn check(declarations: &str) -> Result<Vec<SemanticCheckRefusal>, String> {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let declarations =
-        PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-            .expect("the unit assembles");
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles");
     Ok(
         match declarations.check(
             CheckMode::Linked,

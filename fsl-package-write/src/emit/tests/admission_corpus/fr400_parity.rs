@@ -55,12 +55,15 @@ impl Recording {
     }
 
     fn graph(&mut self, name: &str, package: &CheckedPackage) {
+        let (bounds, storage) = crate::emit::tests::execution();
         let graph = package.checker_record();
         let occurrences = graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .expect("an uncancelled occurrence walk")
             .map(|(node, origin, location)| {
                 format!(
-                    "{node}|{}|{}|{location:?}|{:?}",
+                    "{}|{}|{}|{location:?}|{:?}",
+                    crate::emit::tests::key_text(&node),
                     origin.role().as_str(),
                     origin.ordinal(),
                     graph.region(location),
@@ -74,7 +77,7 @@ impl Recording {
             .map(|node| {
                 format!(
                     "{}|{:?}",
-                    node.key(),
+                    crate::emit::tests::key_text(&node.key()),
                     graph.checked().resolve_declaration(&node.key())
                 )
             })
@@ -93,7 +96,7 @@ impl Recording {
                     .iter()
                     .position(|other| other.clause() == node.clause());
                 format!(
-                    "{}|found={found:?}|claim={}|{}",
+                    "{:?}|found={found:?}|claim={}|{}",
                     node.identity(),
                     node.claim().role().as_str(),
                     node.claim().ordinal(),
@@ -131,7 +134,7 @@ impl Recording {
 /// `declarations`, checked.
 pub(super) fn probabilistic_refusals(declarations: &[&str]) -> Vec<SemanticCheckRefusal> {
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = config_version_unit::unit_text().replace(
         "profile v = \"filament.model.complete/v1\";\n",
         "profile v = \"filament.model.complete/v1\";\n\

@@ -25,6 +25,7 @@ use fsl_replay::{
     TerminalValue, UnavailabilityCause,
 };
 use fsl_semantics::family::UnsupportedItem;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};
@@ -41,8 +42,50 @@ use crate::zone_support::exact;
 #[path = "../support/zone_replay_fixtures.rs"]
 mod zone_replay_fixtures;
 pub(crate) use zone_replay_fixtures::{
-    payload, replay, replay_on, replay_with_hints, reproduced, settlement_request, walk, whole,
+    payload, reproduced, settlement_request, walk, walk_result, whole,
 };
+
+fn preserve_replay_stop<T>(result: Result<T, ReplayRefusal>) -> Result<T, ReplayRefusal> {
+    match result {
+        Err(ReplayRefusal::Stopped(stop)) => std::panic::panic_any(stop),
+        other => other,
+    }
+}
+
+pub(crate) fn replay_on(
+    world: &World,
+    payload: &TemporalCounterexample,
+    derived: bool,
+    exploration: &ExplorationLimits,
+) -> Result<ModelTraceObservation, ReplayRefusal> {
+    preserve_replay_stop(zone_replay_fixtures::replay_on(
+        world,
+        payload,
+        derived,
+        exploration,
+    ))
+}
+
+pub(crate) fn replay_with_hints(
+    world: &World,
+    payload: &TemporalCounterexample,
+    derived: bool,
+    exploration: &ExplorationLimits,
+) -> Result<(ModelTraceObservation, Vec<fsl_replay::StrongFairnessHint>), ReplayRefusal> {
+    preserve_replay_stop(zone_replay_fixtures::replay_with_hints(
+        world,
+        payload,
+        derived,
+        exploration,
+    ))
+}
+
+pub(crate) fn replay(
+    world: &World,
+    payload: &TemporalCounterexample,
+) -> Result<ModelTraceObservation, ReplayRefusal> {
+    preserve_replay_stop(zone_replay_fixtures::replay(world, payload))
+}
 
 #[path = "zone_replay/replay_boundary_cases.rs"]
 mod replay_boundary_cases;
@@ -71,8 +114,9 @@ fn parity(settlement: &ModelTraceObservation) -> bool {
 
 fn refusal(result: Result<ModelTraceObservation, ReplayRefusal>) -> (ModelTraceRefusal, Code) {
     match result {
+        Err(ReplayRefusal::Stopped(stop)) => std::panic::panic_any(stop),
         Err(ReplayRefusal::ModelTrace(refusal)) => {
-            let code = ReplayRefusal::ModelTrace(refusal.clone()).code();
+            let code = refusal.code();
             (*refusal, code)
         }
         other => panic!("expected a model-trace refusal, got {other:?}"),
@@ -113,7 +157,7 @@ fn a_late_reply_replays_with_its_delays() {
 fn a_counterexample_that_breaks_time_is_refused() {
     let three = rpc(3);
     let counterexample = violated(claim(&three, ZoneCheckLimits::default(), &Cancel::new()));
-    let mut early = counterexample.clone();
+    let mut early = counterexample.fixture_copy();
     early.prefix[1].delay = Some(exact(5, 2));
     let (cause, code) = refusal(replay(&three, &early));
     assert!(
@@ -124,7 +168,7 @@ fn a_counterexample_that_breaks_time_is_refused() {
         "{cause:?}"
     );
     assert_eq!(code, Code::InvalidRuntimeInput);
-    let mut late = counterexample.clone();
+    let mut late = counterexample.fixture_copy();
     late.prefix[1].delay = Some(exact(7, 2));
     let (cause, code) = refusal(replay(&three, &late));
     assert_eq!(
@@ -229,6 +273,45 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
     let node = &world.package.checked().temporal_clauses()[0];
     let request = world.request();
     for selected in [false, true] {
+        let bounds = fixture_bounds();
+        let storage = fixture_storage();
+        let envelope_node = fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|stop| {
+            eprintln!("envelope node identity fixture copy stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
+        let occurrence_node = fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|stop| {
+            eprintln!("occurrence node identity fixture copy stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
+        let role = filament_exact::Role::construct(
+            node.claim().role().as_str().to_owned(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|stop| {
+            eprintln!("fixture claim role construction stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
+        let origin = filament_exact::Origin::construct(
+            role,
+            node.claim().ordinal(),
+            &bounds,
+            &storage,
+        )
+        .unwrap_or_else(|stop| {
+            eprintln!("fixture claim origin construction stopped: {stop:?}");
+            std::panic::panic_any(stop)
+        });
         let refused = crate::model_intake_support::replay_model_trace(
             crate::model_settle_support::request(
                 &world.package,
@@ -250,9 +333,9 @@ fn a_timed_request_selecting_the_flag_still_refuses_a_closure_step() {
                 stutter_closure: selected,
             },
             &crate::model_settle_support::envelope_at(
-                counterexample.clone(),
-                node.identity().clone(),
-                fsl_replay::OccurrenceKey::new(node.identity().clone(), node.claim().clone()),
+                counterexample.fixture_copy(),
+                envelope_node,
+                fsl_replay::OccurrenceKey::new(occurrence_node, origin),
             ),
             None,
             fsl_replay::ReplayLimits::default(),
@@ -355,7 +438,7 @@ fn an_undefined_evaluation_replays_at_its_time() {
     assert_eq!(*trace_position, Some(2));
     assert_eq!(undefined.site.position, 2);
     assert_eq!(
-        undefined.site.time.as_ref().map(|time| time.stamp.clone()),
+        undefined.site.time.as_ref().map(|time| time.stamp.fixture_copy()),
         Some(whole(2))
     );
     assert_eq!(
@@ -427,7 +510,7 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
     assert!(parity(&settlement), "{settlement:?}");
     let record = settle_zone_check(
         ZoneItem::Outcome(&ZoneCheckOutcome::Violated {
-            counterexample: Box::new(half.clone()),
+            counterexample: Box::new(half.fixture_copy()),
             stats: ZoneStats::default(),
             non_zeno: None,
         }),
@@ -436,9 +519,9 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
             fsl_replay::CertifiedItem::TimeLockFreedom,
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the independent replay runs over the selected resetting subject");
     assert!(
@@ -486,9 +569,9 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
             fsl_replay::CertifiedItem::TimeLockFreedom,
             Default::default(),
             none,
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the independent replay retains its original exploration ceiling");
     assert!(record.value().incomplete_cause().is_some(), "{record:?}");
@@ -515,9 +598,9 @@ fn a_non_local_time_lock_reproduces_by_fresh_exploration() {
             fsl_replay::CertifiedItem::TimeLockFreedom,
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -630,11 +713,15 @@ fn settle(
         item,
         Default::default(),
         ExplorationLimits::default(),
-        &cancel,
     );
     request.replay = result;
-    settle_zone_check(ZoneItem::Outcome(outcome), request, output_owner)
-        .expect("the fixture native construction succeeds")
+    settle_zone_check(
+        ZoneItem::Outcome(outcome),
+        request,
+        output_owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the fixture native construction succeeds")
 }
 
 /// FR-235-AC-1 (TC-690): each row of FR-235's map, from its input to its
@@ -662,9 +749,9 @@ fn each_timed_verdict_row_settles_as_stated() {
                 },
                 limits,
                 ExplorationLimits::default(),
-                &Cancel::new(),
             ),
             &mut output_admission,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("zone proof settlement")
     };
@@ -687,11 +774,15 @@ fn each_timed_verdict_row_settles_as_stated() {
     );
     assert_eq!(record.method(), "zone-certified");
     // V-6, a rejected certificate.
-    let mut missing_initials = proof.clone();
-    let ZoneCheckOutcome::Holds { certificate, .. } = &mut missing_initials else {
+    let ZoneCheckOutcome::Holds { certificate, stats } = &proof else {
         panic!("expected a safety proof");
     };
+    let mut certificate = crate::timed_zone_checker::copy_certificate(certificate);
     certificate.initials.clear();
+    let missing_initials = ZoneCheckOutcome::Holds {
+        certificate: Box::new(certificate),
+        stats: *stats,
+    };
     let record = settle_proof(&missing_initials, Default::default());
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule: actual_rule,
@@ -743,9 +834,9 @@ fn each_timed_verdict_row_settles_as_stated() {
             },
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the independent checker reproduces the formula counterexample");
     assert!(matches!(
@@ -773,28 +864,22 @@ fn each_timed_verdict_row_settles_as_stated() {
     // A cancelled run.
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let cancelled = claim(&four, ZoneCheckLimits::default(), &cancel);
-    let record = settle_zone_check(
-        ZoneItem::Outcome(&cancelled),
-        settlement_request(
-            &four,
-            fsl_replay::CertifiedItem::Clause {
-                claim: crate::zone_search::claim_occurrence(&four),
-            },
-            Default::default(),
-            ExplorationLimits::default(),
-            &cancel,
-        ),
-        &mut output_admission,
-    )
-    .expect("the fixture native construction succeeds");
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let cancelled = crate::zone_search::claim_result(
+        &four,
+        ZoneCheckLimits::default(),
+        fixture.bounds().cancel(),
+    );
     assert!(
         matches!(
-            record.value().incomplete_cause(),
-            Some(IncompleteCause::Cancelled { .. })
+            &cancelled,
+            Err(crate::zone_search::ZoneFixtureFailure::Check(
+                fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
+                    fsl_analyze::zone_check::ZoneStop::Cancelled
+                )
+            ))
         ),
-        "{:?}",
-        record.value()
+        "the typed cancellation reaches the fixture caller: {cancelled:?}"
     );
 
     // The success bases.
@@ -805,7 +890,12 @@ fn each_timed_verdict_row_settles_as_stated() {
         },
         ProofBasis::BoundedSolver {
             method: fsl_replay::SolverMethod::DeltaComplete,
-            horizon: fsl_replay::SolverHorizon::new(whole(1)).expect("a horizon"),
+            horizon: fsl_replay::SolverHorizon::new(
+                whole(1),
+                &fixture_bounds(),
+                &fixture_storage(),
+            )
+            .expect("a horizon"),
             jumps: 1,
             exhaustive: std::collections::BTreeSet::new(),
         },
@@ -852,9 +942,9 @@ fn a_timed_refutation_settles_through_its_replay() {
                 },
                 Default::default(),
                 ExplorationLimits::default(),
-                &Cancel::new(),
             ),
             &mut output_admission,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the fixture native construction succeeds")
     };
@@ -872,7 +962,7 @@ fn a_timed_refutation_settles_through_its_replay() {
     else {
         panic!("a violation");
     };
-    let mut early = counterexample.as_ref().clone();
+    let mut early = counterexample.as_ref().fixture_copy();
     early.prefix[1].delay = Some(exact(5, 2));
     let tampered = ZoneCheckOutcome::Violated {
         counterexample: Box::new(early),
@@ -899,9 +989,9 @@ fn a_timed_refutation_settles_through_its_replay() {
             fsl_replay::CertifiedItem::TimeLockFreedom,
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -965,9 +1055,9 @@ fn vacuity_punctuality_and_budgets_settle_as_stated() {
             },
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the unsupported item settles without native construction failure");
     assert_eq!(record.label(), ResultLabel::Unsupported);
@@ -1031,9 +1121,9 @@ fn an_undefined_timed_evaluation_settles_refuted() {
             },
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -1202,14 +1292,15 @@ fn fairness_is_judged_on_the_recorded_successor() {
         "fair weak M::Call::retry;",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let start = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
+        .initial(&crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let successors: Vec<_> = timed
-        .steps(&start)
-        .expect("decided")
+        .steps(&start, &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .filter(|(step, _)| step.operation().contains("Call/go\""))
         .collect();
@@ -1217,15 +1308,17 @@ fn fairness_is_judged_on_the_recorded_successor() {
     let mut outcomes = Vec::new();
     for (step, next) in &successors {
         let retries = timed
-            .guarded_steps(next.discrete())
-            .expect("decided")
+            .guarded_steps(next.discrete(), &mut crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .iter()
             .any(|guarded| guarded.operation().contains("Call/retry\""));
         let counterexample = payload(
             &world,
             vec![ModelStep {
                 transition: step.transition().clone(),
-                post_state: timed.state_key(next).expect("a key"),
+                post_state: timed
+                    .state_key(next, &crate::route::TestRoot::new().exec())
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                 delay: Some(whole(0)),
             }],
             CounterexampleKind::Formula,
@@ -1311,9 +1404,10 @@ fn a_loop_closes_with_a_free_running_clock() {
         "",
     );
     let lasso = |pings: usize, entry: usize| {
+        let moves: Vec<_> = (0..pings).map(|_| ("ping", whole(1))).collect();
         payload(
             &world,
-            walk(&world, &vec![("ping", whole(1)); pings]),
+            walk(&world, &moves),
             CounterexampleKind::Formula,
             Some(Lasso {
                 entry,
@@ -1340,7 +1434,7 @@ fn malformed_timed_counterexamples_are_refused() {
     let stray = TemporalCounterexample {
         final_delay: Some(whole(1)),
         closure_stutters: Vec::new(),
-        ..counterexample.clone()
+        ..counterexample.fixture_copy()
     };
     let (cause, code) = refusal(replay(&three, &stray));
     assert_eq!(cause, ModelTraceRefusal::StrayFinalDelay);
@@ -1382,29 +1476,37 @@ fn malformed_timed_counterexamples_are_refused() {
     // `go` after 2 records the state it reaches, which `Locked` forbids.
     let world = lock();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let delayed = timed
         .delay(
             &timed
-                .initial()
-                .expect("the fixture native initial domain constructs")
+                .initial(&crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .remove(0),
             &whole(2),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("decided")
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .expect("A admits the delay");
     let go = timed
-        .guarded_steps(delayed.discrete())
-        .expect("decided")
+        .guarded_steps(delayed.discrete(), &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .find(|step| step.operation().contains("Call/go\""))
         .expect("`go` is enabled");
-    let reached = TimedState::new(go.post().clone(), go.reset(delayed.clocks()));
+    let reached = TimedState::new(
+        go.post().clone(),
+        go.reset(delayed.clocks(), fixture_bounds(), fixture_storage())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+    );
     let late = payload(
         &world,
         vec![ModelStep {
             transition: go.transition().clone(),
-            post_state: timed.state_key(&reached).expect("a key"),
+            post_state: timed
+                .state_key(&reached, &crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             delay: Some(whole(2)),
         }],
         CounterexampleKind::Formula,
@@ -1517,9 +1619,9 @@ fn the_remaining_timed_rows_settle_as_stated() {
             fsl_replay::CertifiedItem::DeadlockFreedom,
             Default::default(),
             ExplorationLimits::default(),
-            &Cancel::new(),
         ),
         &mut output_admission,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the independent checker reproduces the native deadlock");
     assert!(matches!(
@@ -1699,10 +1801,11 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
             &system,
             "M",
             std::num::NonZeroU64::new(max_clocks).expect("positive"),
+            &crate::route::TestRoot::new().exec(),
         )
-        .expect("a timed subject");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("letters");
         fsl_analyze::zone_check::check_timed_model(
             fsl_analyze::zone_check::ZoneCheckRequest {
                 subject: &timed,
@@ -1720,9 +1823,9 @@ fn live_clocks_beyond_max_clocks_settle_limit_reached() {
                 limits: ZoneCheckLimits::default(),
                 reductions: &fsl_route::reductions::Reductions::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("EN-6 takes the claim")
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
     };
     let stopped = decided(1);
     assert!(

@@ -4,15 +4,12 @@
 
 use filament_eval::CallFailure;
 use filament_exact::{Cancel, CancelCause, Integer, Value};
-use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
-use fsl_eval::execution::{
-    ExecutionBackend, PrepareFailure, PrepareLimits, PreparedCall, PreparedEntries,
-};
+use fsl_eval::execution::{ExecutionBackend, PrepareFailure, PrepareLimits, PreparedEntries};
 use fsl_jit::Jit;
 use ix_trace_rs::trace;
 
 use crate::common::{
-    int, interpreted, jitted, jitted_call, package_of, prepare, select, UNLIMITED,
+    int, interpreted, jitted, jitted_call, jitted_with_session, package_of, prepare, select, ROOMY,
 };
 
 const SOURCE: &str = "\
@@ -27,46 +24,43 @@ mod backend_conformance {
     fn call_session_limit_is_enforced() {
         let package = package_of("function seven using v(): Integer pure { 7 }");
         let prepared = prepare(&package, &["seven"]);
-        let cancel = Cancel::new();
-        let mut meter = filament_exact::Meter::new(UNLIMITED);
-        let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
-        let result = prepared
-            .call(PreparedCall {
-                entry: &crate::common::name("seven"),
-                arguments: &[],
-                environment: &fsl_semantics::model::object_environment::ObjectEnvironment::default(
-                ),
-                limits: &fsl_eval::execution::CallLimits {
-                    session: filament_eval::SessionLimits {
-                        live_occurrences: 0,
-                        held: 0,
-                    },
-                },
-                meter: &mut meter,
-                run: &mut run,
-                cancel: &cancel,
-            })
-            .expect("session limit stops with an evaluation");
-        assert!(matches!(result.outcome,
-            filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(ref stop))
-                if stop.limit_kind == filament_exact::LimitKind::LiveOccurrences));
+        let result = jitted_with_session(
+            &prepared,
+            &package,
+            "seven",
+            &[],
+            ROOMY,
+            filament_eval::SessionLimits {
+                live_occurrences: 0,
+                held: 0,
+                held_frames: 0,
+            },
+        );
+        assert!(
+            result.result.contains("LiveOccurrences"),
+            "the session limit stops with a live-occurrence value limit: {}",
+            result.result
+        );
+        assert!(!result.cancelled);
     }
 }
 
 #[trace("TC-1385")]
 #[test]
-fn a_declared_result_bound_gives_the_interpreters_outcome_and_charges() {
+fn a_declared_result_bound_gives_the_interpreters_outcome() {
     let package = package_of(SOURCE);
     let prepared = prepare(&package, &["narrow"]);
     for (a, b) in [(0, 0), (4, 5), (9, 9)] {
         let arguments = [int(a), int(b)];
-        let want = interpreted(&package, "narrow", &arguments, UNLIMITED);
-        let got = jitted(&prepared, "narrow", &arguments, UNLIMITED);
+        let want = interpreted(&package, "narrow", &arguments, ROOMY);
+        let got = jitted(&prepared, &package, "narrow", &arguments, ROOMY);
         assert_eq!(got.result, want.result, "{a} {b}");
-        assert_eq!(got.charges, want.charges, "{a} {b} charges");
     }
 }
 
+/// A call whose cancellation handle is already tripped stops before any
+/// dispatch with `Cancelled`, never a verdict, and the handle is the caller's
+/// own: the next call under a fresh handle completes.
 #[trace("TC-1382")]
 #[test]
 fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
@@ -74,31 +68,20 @@ fn a_call_with_a_cancelled_handle_returns_cancelled_requested() {
     let prepared = prepare(&package, &["id"]);
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
-    let entry = crate::common::name("id");
-    let arguments = [int(1)];
-    let environment = Default::default();
-    let limits = fsl_eval::execution::CallLimits {
-        session: Default::default(),
-    };
-    let mut meter = filament_exact::Meter::new(UNLIMITED).with_cancel(cancel.clone());
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).expect("a run");
-    let result = fsl_eval::execution::PreparedEntries::call(
+    let bounds = filament_exact::Bounds::new(crate::common::ROOMY, cancel);
+    let result = crate::common::jitted_over(
         &prepared,
-        PreparedCall {
-            entry: &entry,
-            arguments: &arguments,
-            environment: &environment,
-            limits: &limits,
-            meter: &mut meter,
-            run: &mut run,
-            cancel: &cancel,
-        },
+        "id",
+        &[int(1)],
+        &bounds,
+        filament_eval::SessionLimits::default(),
+        None,
     );
     assert!(matches!(
         result,
         Err(CallFailure::Cancelled(CancelCause::Requested))
     ));
-    assert!(jitted_call(&prepared, "id", &[int(1)]).is_ok());
+    assert!(jitted_call(&prepared, &package, "id", &[int(1)]).is_ok());
 }
 
 #[test]
@@ -183,7 +166,7 @@ fn an_entry_with_a_wrongly_recorded_signature_returns_fault_without_being_called
     let package = package_of(SIGNATURE_SOURCE);
     let mut prepared = prepare(&package, &["id"]);
     prepared.record_signature_for_test(&crate::common::name("id"), 2, true);
-    let result = jitted_call(&prepared, "id", &[int(1)]);
+    let result = jitted_call(&prepared, &package, "id", &[int(1)]);
     let Err(CallFailure::Fault(fault)) = result else {
         panic!("expected a Fault");
     };
@@ -198,7 +181,7 @@ fn a_status_outside_the_closed_status_type_returns_fault_and_no_value() {
     let package = package_of(SIGNATURE_SOURCE);
     let mut prepared = prepare(&package, &["id"]);
     prepared.return_out_of_range_status_for_test(&crate::common::name("id"));
-    let result = jitted_call(&prepared, "id", &[int(1)]);
+    let result = jitted_call(&prepared, &package, "id", &[int(1)]);
     let Err(CallFailure::Fault(fault)) = result else {
         panic!("expected a Fault");
     };
@@ -234,15 +217,13 @@ fn a_remainder_times_a_large_operand_is_not_judged_to_fit_from_the_interval_ends
     let prepared = prepare(&package, &["narrow_mod", "fitting_mod"]);
     assert!(crate::common::unsupported_names(&prepared).is_empty());
     let wide_arguments = [int(9), int(4_000_000_000_000_000_000)];
-    let want = interpreted(&package, "narrow_mod", &wide_arguments, UNLIMITED);
-    let got = jitted(&prepared, "narrow_mod", &wide_arguments, UNLIMITED);
+    let want = interpreted(&package, "narrow_mod", &wide_arguments, ROOMY);
+    let got = jitted(&prepared, &package, "narrow_mod", &wide_arguments, ROOMY);
     assert_eq!(got.result, want.result);
-    assert_eq!(got.charges, want.charges);
     let arguments = [int(9), int(1_000_000_000_000_000_000)];
-    let want = interpreted(&package, "fitting_mod", &arguments, UNLIMITED);
-    let got = jitted(&prepared, "fitting_mod", &arguments, UNLIMITED);
+    let want = interpreted(&package, "fitting_mod", &arguments, ROOMY);
+    let got = jitted(&prepared, &package, "fitting_mod", &arguments, ROOMY);
     assert_eq!(got.result, want.result);
-    assert_eq!(got.charges, want.charges);
 }
 
 /// A parameter the body does not read, of a type wider than 64 bits, is
@@ -253,10 +234,15 @@ fn an_unread_wide_parameter_is_not_a_fault() {
     let prepared = prepare(&package, &["unread"]);
     assert!(crate::common::unsupported_names(&prepared).is_empty());
     let big = Value::Integer(Integer::from(1_i128 << 65));
-    let want = interpreted(&package, "unread", std::slice::from_ref(&big), UNLIMITED);
-    let got = jitted(&prepared, "unread", std::slice::from_ref(&big), UNLIMITED);
+    let want = interpreted(&package, "unread", std::slice::from_ref(&big), ROOMY);
+    let got = jitted(
+        &prepared,
+        &package,
+        "unread",
+        std::slice::from_ref(&big),
+        ROOMY,
+    );
     assert_eq!(got.result, want.result);
-    assert_eq!(got.charges, want.charges);
 }
 
 /// A function the caller did not select at `prepare` is a caller condition,
@@ -265,7 +251,7 @@ fn an_unread_wide_parameter_is_not_a_fault() {
 fn a_function_not_selected_at_prepare_is_refused_not_faulted() {
     let package = package_of(EDGE_SOURCE);
     let prepared = prepare(&package, &["other"]);
-    let result = jitted_call(&prepared, "unread", &[int(1)]);
+    let result = jitted_call(&prepared, &package, "unread", &[int(1)]);
     assert!(matches!(result, Err(CallFailure::Input(_))), "{result:?}");
 }
 
@@ -292,10 +278,9 @@ fn a_read_wide_integer_is_translated_without_substitution() {
         ("calls_wide", vec![]),
         ("calls_wide_field", vec![]),
     ] {
-        let want = interpreted(&package, name, &arguments, UNLIMITED);
-        let got = jitted(&prepared, name, &arguments, UNLIMITED);
+        let want = interpreted(&package, name, &arguments, ROOMY);
+        let got = jitted(&prepared, &package, name, &arguments, ROOMY);
         assert_eq!(got.result, want.result);
-        assert_eq!(got.charges, want.charges);
     }
 }
 
@@ -315,22 +300,19 @@ fn a_quotient_by_a_divisor_spanning_zero_is_bounded_at_both_signs() {
     let prepared = prepare(&package, &["narrow_div", "fitting_div", "from_zero"]);
     assert!(crate::common::unsupported_names(&prepared).is_empty());
     let arguments = [int(1), int(4_000_000_000_000_000_000)];
-    let want = interpreted(&package, "narrow_div", &arguments, UNLIMITED);
-    let got = jitted(&prepared, "narrow_div", &arguments, UNLIMITED);
+    let want = interpreted(&package, "narrow_div", &arguments, ROOMY);
+    let got = jitted(&prepared, &package, "narrow_div", &arguments, ROOMY);
     assert_eq!(got.result, want.result);
-    assert_eq!(got.charges, want.charges);
     for b in -5..=5 {
         let arguments = [int(b), int(900_000_000_000_000_000)];
-        let want = interpreted(&package, "fitting_div", &arguments, UNLIMITED);
-        let got = jitted(&prepared, "fitting_div", &arguments, UNLIMITED);
+        let want = interpreted(&package, "fitting_div", &arguments, ROOMY);
+        let got = jitted(&prepared, &package, "fitting_div", &arguments, ROOMY);
         assert_eq!(got.result, want.result, "{b}");
-        assert_eq!(got.charges, want.charges, "{b} charges");
     }
     for b in 0..=5 {
-        let want = interpreted(&package, "from_zero", &[int(b)], UNLIMITED);
-        let got = jitted(&prepared, "from_zero", &[int(b)], UNLIMITED);
+        let want = interpreted(&package, "from_zero", &[int(b)], ROOMY);
+        let got = jitted(&prepared, &package, "from_zero", &[int(b)], ROOMY);
         assert_eq!(got.result, want.result, "{b}");
-        assert_eq!(got.charges, want.charges, "{b} charges");
     }
 }
 
@@ -349,10 +331,9 @@ fn a_modulus_has_a_nonnegative_result_interval() {
     for a in 0..=10 {
         for b in [i64::MIN, 0] {
             let arguments = [int(a), int(b)];
-            let want = interpreted(&package, "nonnegative_mod", &arguments, UNLIMITED);
-            let got = jitted(&prepared, "nonnegative_mod", &arguments, UNLIMITED);
+            let want = interpreted(&package, "nonnegative_mod", &arguments, ROOMY);
+            let got = jitted(&prepared, &package, "nonnegative_mod", &arguments, ROOMY);
             assert_eq!(got.result, want.result, "{a} {b}");
-            assert_eq!(got.charges, want.charges, "{a} {b} charges");
         }
     }
 }
@@ -366,7 +347,7 @@ const REMAINDER_FUNCTIONS: &str = "\
  function z using v(a: Int[-10, 0], d: Int[2, 5], b: Int[0, 9223372036854775807]): Integer pure { (a rem d) + b }\n\
  function m using v(a: Int[-10, 10], d: Int[2, 5], b: Int[-9223372036854775808, 0]): Integer pure { (a rem d) + b }\n";
 
-/// Each law preserves the exact remainder and charges at wide sum boundaries.
+/// Each law preserves the exact remainder and the outcome at wide sum boundaries.
 #[trace("FR-560-AC-2", "FR-295-AC-1")]
 #[test]
 fn a_remainder_has_the_interval_of_the_selected_law() {
@@ -389,10 +370,9 @@ fn a_remainder_has_the_interval_of_the_selected_law() {
                 for d in divisors {
                     for b in addends {
                         let arguments = [int(a), int(d), int(b)];
-                        let want = interpreted(&package, function, &arguments, UNLIMITED);
-                        let got = jitted(&prepared, function, &arguments, UNLIMITED);
+                        let want = interpreted(&package, function, &arguments, ROOMY);
+                        let got = jitted(&prepared, &package, function, &arguments, ROOMY);
                         assert_eq!(got.result, want.result, "{law} {function} {a} {d} {b}");
-                        assert_eq!(got.charges, want.charges, "{law} {function} {a} {d} {b}");
                     }
                 }
             }

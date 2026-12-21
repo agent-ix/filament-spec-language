@@ -36,7 +36,7 @@ pub enum EvidenceCounter {
     Support,
     /// The clause's greatest interval reach, in ticks.
     HistorySpan,
-    /// One charge at the `temporal.visit` charge point.
+    /// One dispatch of the execution context.
     EvaluationSteps,
     /// The length of the result's chain of predecessors.
     Lineage,
@@ -184,7 +184,9 @@ impl Default for TemporalEvidenceLimits {
             valuations: 1_000_000,
             captures: 100_000,
             support: 1_000_000,
-            history_span: u64::MAX,
+            history_span: Setting::TemporalEvidenceHistorySpan
+                .default_bound()
+                .expect("history span has a published default"),
             evaluation_steps: 1_000_000,
             lineage: 1_024,
             visited: 2_000_000,

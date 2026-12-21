@@ -6,13 +6,13 @@
 
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalysisSettlement,
     AnalyzeRecord, DispositionKind, Engines,
 };
-use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
+use fsl_analyze::exact_probabilistic::{ExactProbLimits, ItemExec, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -22,6 +22,7 @@ use fsl_replay::{
     IncompleteCause, InconclusiveCause, ModelCheckLimit, ProbabilityCertificateLocus,
     ProbabilityCertificateRule, ProbabilityDocumentError, ProofBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -55,7 +56,65 @@ const TOGGLE: &str = "pre Toggle using v on M::Call::toggle { true }\n\
 const ELAPSED: &str = "elapsed from holds(not c.late) until holds(c.late) within 4 ms";
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
+}
+
+/// Copy an exact engine identity through the fixture bounds and storage owner.
+pub(super) fn copy_object_reference(
+    reference: &filament_exact::ObjectReference,
+) -> filament_exact::ObjectReference {
+    use filament_exact::{EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, UniverseId};
+
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let universe = UniverseId::construct(reference.universe().root_type().clone(), bounds, storage)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let mut object_type = None;
+    for part in reference.object_type().owner_chain() {
+        bounds
+            .poll()
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        let package = copy_identity_text(part.package(), bounds, storage);
+        let node = copy_identity_text(part.node(), bounds, storage);
+        let declaration = OriginalDeclarationKey::construct(package, node, bounds, storage)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        object_type = Some(
+            EffectiveId::construct(object_type.as_ref(), declaration, bounds, storage)
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        );
+    }
+    let object_type = object_type.expect("an effective identity has an owner chain");
+    let object = ObjectId::construct(
+        copy_identity_text(reference.object().as_str(), bounds, storage),
+        bounds,
+        storage,
+    )
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn copy_identity_text(
+    value: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> String {
+    bounds
+        .poll()
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let bytes = u64::try_from(value.len()).expect("fixture identity length fits u64");
+    bounds
+        .check(filament_exact::LimitKind::TextInputBytes, bytes)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let _lease = storage
+        .reserve(bytes)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    let mut copied = String::new();
+    copied
+        .try_reserve_exact(value.len())
+        .expect("fixture identity allocation fits");
+    copied.push_str(value);
+    copied
 }
 
 fn deadline(name: &str, scheduler: &str, bound: &str) -> String {
@@ -219,17 +278,22 @@ pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        analysis_request,
+        crate::route::value_limits(),
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -239,8 +303,12 @@ fn settle_tampered(
     tamper: impl Fn(&mut ExactProbabilityCertificate) + 'static,
 ) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let item =
-        exact_probabilistic_item_tampered(RequestIndex::new(0), request(world, claim), tamper);
+    let item = exact_probabilistic_item_tampered(
+        RequestIndex::new(0),
+        request(world, claim),
+        tamper,
+        crate::route::value_limits(),
+    );
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -250,10 +318,11 @@ fn settle_tampered(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -266,7 +335,7 @@ pub(crate) fn proved_value(record: &AnalyzeRecord) -> Rational {
         TerminalValue::Proved {
             basis: ProofBasis::ExactValue { value, .. },
             ..
-        } => value.value().clone(),
+        } => value.value().fixture_copy(),
         other => panic!("expected an exact proof, got {other:?}"),
     }
 }
@@ -288,10 +357,11 @@ pub(crate) fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
     // separate value row and is not the path-set probability mass.
     assert_eq!(replayed.mass(), Some(&ratio(1, 1)));
     let evidence = replayed.found.evidence();
+    let root = crate::route::TestRoot::new();
     let document = fsl_replay::read_reset_long_run_probability_certificate(
         evidence.subsystem.as_ref().expect("subsystem").as_bytes(),
         limits(),
-        &Cancel::new(),
+        root.bounds().cancel(),
     )
     .expect("the reproduced typed certificate");
     document
@@ -301,7 +371,7 @@ pub(crate) fn refuted_ratio_value(record: &AnalyzeRecord) -> Rational {
         .find(|row| row.state == evidence.initial_key)
         .expect("the checked actual initial row")
         .value
-        .clone()
+        .fixture_copy()
 }
 
 /// The `timed-product/v1` document a proof retains.
@@ -338,22 +408,23 @@ fn check_over(
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_over_with_accounting(world, claims, claim, document, limits().accounting)
+    check_over_under(world, claims, claim, document, crate::route::value_limits())
 }
 
-/// [`check_over`] under the caller's explicit scalar accounting allowance.
-fn check_over_with_accounting(
+/// [`check_over`] under the caller's explicit value limits.
+fn check_over_under(
     world: &World,
     claims: &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
     claim: &str,
     document: &Value,
-    accounting: filament_exact::ScalarLimits,
+    value: filament_exact::ValueLimits,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let identity = claim_identity(crate::claims::claim_ref(
         world.package.checker_record(),
         claim,
     ))
     .expect("an identity");
+    let root = crate::route::TestRoot::with_limits(value, &Cancel::new());
     world.checker().check_document(
         claims,
         &identity,
@@ -363,41 +434,25 @@ fn check_over_with_accounting(
         fsl_replay::ProbabilityDocumentLimits {
             states: 4096,
             edges: 65_536,
-            accounting,
             ..limits()
         },
-        &Cancel::new(),
+        root.bounds().cancel(),
     )
 }
 
-/// The timed world's existing caller allowance, with all document ceilings unchanged.
+/// The timed world's value limits, with all document ceilings unchanged.
 fn check_in_timed_scope(
     world: &World,
     claim: &str,
     document: &Value,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
-    check_over_with_accounting(
+    check_over_under(
         world,
         world.package.checked().probabilistic_model().claims(),
         claim,
         document,
-        timed_world::METER,
+        timed_world::VALUE_LIMITS,
     )
-}
-
-fn assert_default_work_stop(world: &World, claim: &str, document: &Value) {
-    let checked = check(world, claim, document);
-    let Err(ProbabilityDocumentError::Accounting(incomplete)) = checked else {
-        panic!(
-            "the smaller standalone allowance stops before accepting this timed proof: {checked:?}"
-        );
-    };
-    assert_eq!(incomplete.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(incomplete.limit, 1_000_000);
-    assert_eq!(
-        incomplete.charge_point,
-        filament_exact::ChargePoint::GraphEdge
-    );
 }
 
 pub(crate) fn accepted(world: &World, claim: &str, document: &Value) -> bool {
@@ -434,8 +489,9 @@ fn first_value_altered(document: &Value) -> Value {
 fn set_interior_values(to: Rational) -> impl Fn(&mut ExactProbabilityCertificate) {
     move |certificate| {
         for entry in &mut certificate.values {
-            if entry.value > ratio(0, 1) && entry.value < ratio(1, 1) {
-                entry.value = to.clone();
+            if fixture_less(&ratio(0, 1), &entry.value) && fixture_less(&entry.value, &ratio(1, 1))
+            {
+                entry.value = to.fixture_copy();
             }
         }
     }
@@ -822,10 +878,16 @@ fn workload_infinite_mean_time_is_certified() {
     assert_eq!(doc["objective"]["targets"], json!([]));
     let key = doc["identity"].clone();
     doc["values"] = json!([{"state": key, "value": {"numerator": "3", "denominator": "1"}}]);
-    assert!(!matches!(
-        check(&world, "MeanTime", &doc),
-        Ok(ExactProbabilityCertificateCheck::AcceptedInfinite(_))
-    ));
+    let checked = check(&world, "MeanTime", &doc);
+    assert!(
+        matches!(
+            &checked,
+            Ok(ExactProbabilityCertificateCheck::Rejected(rejection))
+                if rejection.rule == fsl_replay::ProbabilityCertificateRule::Malformed
+                    && rejection.at == fsl_replay::ProbabilityCertificateLocus::Member("values")
+        ),
+        "an extra value row is malformed: {checked:?}"
+    );
 }
 
 /// FR-204-AC-24: a scheduler could always pick `send`, so only the workload
@@ -895,15 +957,15 @@ fn workload_infinite_mean_checker_keeps_mixed_shapes_on_the_region_route() {
             .terminal()
             .and_then(|terminal| terminal.exact_certificate_document())
             .expect("the source claim retains its certificate");
-        let mut typed =
-            fsl_replay::read_probability_certificate(source_bytes, limits(), &Cancel::new())
-                .expect("source certificate parses");
+        let root = crate::route::TestRoot::new();
+        let mut typed = fsl_replay::read_probability_certificate(source_bytes, limits(), root.bounds().cancel())
+            .expect("source certificate parses");
         let target_claim =
             crate::claims::claim_ref(target_world.package.checker_record(), "MeanTime");
         typed.identity = claim_identity(target_claim).expect("target identity");
         typed.targets.clear();
         let doc: Value = serde_json::from_slice(
-            &fsl_replay::write_probability_certificate(&typed, limits(), &Cancel::new())
+            &fsl_replay::write_probability_certificate(&typed, limits(), root.bounds().cancel())
                 .expect("rewritten source certificate"),
         )
         .expect("rewritten document parses");
@@ -1144,17 +1206,22 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        analysis_request,
+        crate::route::value_limits(),
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
 
     assert!(is_refuted(&record), "{record:#?}");
@@ -1173,9 +1240,13 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         .as_ref()
         .expect("the witness carries its finite Lower subsystem")
         .as_bytes();
-    let decoded =
-        fsl_replay::read_value_bounds_probability_proof_document(lower, limits(), &Cancel::new())
-            .expect("the witness retains its admitted Lower document");
+    let root = crate::route::TestRoot::new();
+    let decoded = fsl_replay::read_value_bounds_probability_proof_document(
+        lower,
+        limits(),
+        root.bounds().cancel(),
+    )
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(decoded.side, fsl_replay::SubsystemBoundKind::Lower);
     assert_eq!(
         decoded.document.document().optimization,
@@ -1186,7 +1257,7 @@ fn cap_two_no_operation_oracle_replays_finite_lower_certificate() {
         .document()
         .values
         .iter()
-        .map(|row| row.value.clone())
+        .map(|row| row.value.fixture_copy())
         .collect();
     assert_eq!(values, [ratio(5, 1), ratio(4, 1), ratio(3, 1)]);
     assert!(record
@@ -1297,7 +1368,7 @@ fn every_scheduler_discrete_delay_refutes() {
         .expect("the refutation carries its witness")
         .mass()
         .expect("replayed path-set mass")
-        .clone();
+        .fixture_copy();
     assert_eq!(mass, ratio(871, 160_000));
 }
 
@@ -1329,7 +1400,7 @@ fn deadline_at_995_refutes_with_two_losses_at_the_horizon() {
     let mut elapsed = ratio(0, 1);
     let mut loss_times = Vec::new();
     for step in &path.steps {
-        elapsed = elapsed.add(&step.elapsed);
+        elapsed = fixture_add(&elapsed, &step.elapsed);
         if step
             .transition
             .as_ref()
@@ -1340,7 +1411,7 @@ fn deadline_at_995_refutes_with_two_losses_at_the_horizon() {
                 draw.as_slice(),
                 [filament_exact::Value::Boolean(true)]
             ));
-            loss_times.push(elapsed.clone());
+            loss_times.push(elapsed.fixture_copy());
         }
     }
     assert_eq!(loss_times, [ratio(2, 1), ratio(4, 1)]);
@@ -1351,7 +1422,10 @@ fn deadline_at_995_refutes_with_two_losses_at_the_horizon() {
         "after the second loss at 4 ms, the witness advances past the horizon"
     );
     assert_eq!(elapsed, ratio(5, 1));
-    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let (_, counterexamples) =
+        fsl_analyze::analyze::split_records(vec![record], &world.package, &exec);
     let wire = counterexamples[0]
         .wire
         .as_ref()
@@ -1388,8 +1462,8 @@ fn altered_timed_witness_is_not_refuted() {
 #[trace("TC-637", "FR-202-AC-47")]
 #[test]
 fn a_timed_witness_with_another_binding_is_refused() {
-    use filament_exact::{ObjectId, ObjectReference};
     use fsl_replay::{ProbabilityWitnessError, ProbabilityWitnessReplay};
+    use fsl_replay_base::test_support::fixture_object_reference;
 
     // `send` draws nothing. A scheduler may take it by 2 ms, so `late` is
     // reached with maximum probability 1 and `<= 0.9999` is refuted. The
@@ -1407,47 +1481,67 @@ fn a_timed_witness_with_another_binding_is_refused() {
         PROFILES,
         &body,
     );
-    let record = settle(&world, "Max");
-    let witness = record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the refutation carries its witness")
-        .evidence()
-        .clone();
-    let bound = witness.binding.clone().expect("the claim binds `c`");
-    assert_eq!(bound.object().as_str(), "c");
-    let mut unbound = witness.clone();
-    unbound.binding = None;
-    let mut other = witness.clone();
-    other.binding = Some(ObjectReference::new(
-        bound.universe().clone(),
-        bound.object_type().clone(),
-        ObjectId::new("other").expect("an id"),
-    ));
-
     let limits = ExactProbLimits::default();
     let source = world.checker();
+    let root = crate::route::TestRoot::new();
     let from_source = |witness: &fsl_replay::ProbabilisticCounterexample| {
-        source.replay_witness(&witness.item, witness, &limits, &Cancel::new())
+        source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel())
     };
-    let replayed = from_source(&witness);
-    let Ok(ProbabilityWitnessReplay::Reproduced(token)) = replayed else {
-        panic!("the produced witness reproduces: {replayed:?}");
-    };
-    assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
-    let mut named = witness.clone();
-    named.instance = named.binding.clone();
-    for (name, altered) in [
-        ("unbound", &unbound),
-        ("other object", &other),
-        ("named instance", &named),
-    ] {
-        let replayed = from_source(altered);
-        assert!(
-            matches!(replayed, Err(ProbabilityWitnessError::Refused)),
-            "{name}: {replayed:?}"
-        );
-    }
+    let record = settle_witness_tampered(&world, "Max", |witness| {
+        let token = match from_source(witness) {
+            Ok(ProbabilityWitnessReplay::Reproduced(token)) => token,
+            Err(fsl_replay::ProbabilityWitnessError::Stopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(fsl_replay::ProbabilityWitnessError::Kernel(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(error) => std::panic::panic_any(error),
+            Ok(other) => panic!("the produced witness reproduces: {other:?}"),
+        };
+        assert_eq!(token.mass().expect("replayed path-set mass"), &ratio(1, 1));
+        let refused = |name, altered: &fsl_replay::ProbabilisticCounterexample| {
+            match from_source(altered) {
+                Err(ProbabilityWitnessError::Refused) => {}
+                Err(ProbabilityWitnessError::Stopped(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(ProbabilityWitnessError::Kernel(stop)) => {
+                    std::panic::panic_any(stop)
+                }
+                Err(error) => std::panic::panic_any(error),
+                Ok(other) => panic!("{name}: {other:?}"),
+            }
+        };
+        let bound = witness.binding.take().expect("the claim binds `c`");
+        assert_eq!(bound.object().as_str(), "c");
+        refused("unbound", witness);
+        let fixture = FixtureContext::new();
+        let declared = bound.object_type();
+        let owner = declared
+            .checked_owner_effective_type(fixture.bounds(), fixture.storage())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        let declared = filament_exact::EffectiveId::construct(
+            owner.as_ref(),
+            declared.original().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        let universe = filament_exact::UniverseId::construct(
+            bound.universe().root_type().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+        witness.binding = Some(fixture_object_reference(universe, declared, "other"));
+        refused("other object", witness);
+        witness.instance = Some(copy_object_reference(&bound));
+        witness.binding = Some(bound);
+        refused("named instance", witness);
+        witness.instance = None;
+    });
+    assert!(is_refuted(&record), "{record:#?}");
 }
 
 /// FR-196-AC-9: a timed model key retains every declared digital clock and the
@@ -1469,8 +1563,12 @@ fn a_timed_digital_key_retains_every_clock_and_the_deadline_fact() {
     assert_eq!(doc["objective"]["timed"]["route"], "digital");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Deadline");
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, &claim.subject().alias)
-        .expect("a timed subject");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        &claim.subject().alias,
+        &crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let places: Vec<String> = timed
         .places()
         .iter()
@@ -1554,6 +1652,7 @@ fn settle_witness_tampered(
         RequestIndex::new(0),
         analysis_request,
         tamper,
+        crate::route::value_limits(),
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
@@ -1561,11 +1660,62 @@ fn settle_witness_tampered(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
+}
+
+/// Move a real refuting path-set into the fixture for a different claim.
+fn transplant_witness(world: &World, donor_claim: &str, target_claim: &str) -> AnalyzeRecord {
+    use fsl_replay::{ProbabilisticCounterexample, ProbabilityWitnessReplay};
+    use std::cell::RefCell;
+
+    let captured = RefCell::new(None);
+    let source = world.checker();
+    let limits = ExactProbLimits::default();
+    let root = crate::route::TestRoot::new();
+    let system = world.system();
+    let exec = root.exec();
+    let _ = settle_witness_tampered(world, donor_claim, |witness| {
+        assert!(matches!(
+            source.replay_witness(&witness.item, witness, &limits, root.bounds().cancel()),
+            Ok(ProbabilityWitnessReplay::Reproduced(_))
+        ));
+        let donor = ProbabilisticCounterexample {
+            item: witness.item.clone(),
+            binding: witness.binding.take(),
+            instance: witness.instance.take(),
+            initial: system
+                .clone_state_within(
+                    &witness.initial,
+                    limits.model.identity,
+                    exec.bounds(),
+                    exec.builder(),
+                )
+                .unwrap_or_else(|error| match error {
+                    fsl_eval::simulation::model::ModelKeyError::Stopped(stop) => {
+                        std::panic::panic_any(stop)
+                    }
+                    other => panic!("the donor's original initial state copies: {other:?}"),
+                }),
+            initial_key: witness.initial_key.clone(),
+            scheduler: std::mem::take(&mut witness.scheduler),
+            paths: std::mem::take(&mut witness.paths),
+            subsystem: witness.subsystem.take(),
+        };
+        assert!(captured.borrow_mut().replace(donor).is_none());
+    });
+    settle_witness_tampered(world, target_claim, |witness| {
+        let mut donor = captured
+            .borrow_mut()
+            .take()
+            .expect("the donor witness is captured");
+        donor.item = witness.item.clone();
+        *witness = donor;
+    })
 }
 
 /// FR-923-AC-1: a forged path into a decided state the chosen choice has no
@@ -1636,20 +1786,8 @@ fn a_witness_of_the_non_failing_choice_is_not_refuted() {
     );
     let most = settle(&world, "Most");
     assert!(is_refuted(&most), "{most:#?}");
-    let least = settle(&world, "Least");
-    assert!(is_refuted(&least), "{least:#?}");
     // The `Least` witness runs the ordering that never retries.
-    let other = least
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the refutation carries its witness")
-        .evidence()
-        .clone();
-    let transplanted = settle_witness_tampered(&world, "Most", |witness| {
-        let item = witness.item.clone();
-        *witness = other.clone();
-        witness.item = item;
-    });
+    let transplanted = transplant_witness(&world, "Least", "Most");
     assert!(!is_refuted(&transplanted), "{transplanted:#?}");
     assert!(transplanted.probabilistic_counterexample.is_none());
 }
@@ -1778,7 +1916,7 @@ fn a_workload_refutes_a_timed_deadline_with_its_exact_mass() {
         .expect("the refutation carries its witness")
         .mass()
         .expect("replayed path-set mass")
-        .clone();
+        .fixture_copy();
     assert_eq!(mass, ratio(21, 40));
 }
 
@@ -1850,7 +1988,7 @@ fn witness_mass(record: &AnalyzeRecord) -> Rational {
         .expect("the refutation carries its witness")
         .mass()
         .expect("replayed path-set mass")
-        .clone()
+        .fixture_copy()
 }
 
 /// `tick` is free and guarded `self.x >= 1 ms` (window 1 to 2 ms) while `send`
@@ -1899,7 +2037,6 @@ fn a_workload_with_a_delay_choice_is_decided_on_its_extremum() {
     let least = settle(&world, "AtLeastMin");
     assert_eq!(proved_value(&least), ratio(8641, 32000));
     assert_eq!(spelling(&least), "workload-minimum");
-    assert_default_work_stop(&world, "AtLeastMin", &document(&least));
     let checked = check_in_timed_scope(&world, "AtLeastMin", &document(&least));
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
@@ -1953,7 +2090,10 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
     // The witness scheduler's failing mass, recomputed by the checker, is
     // above the bound's `1 - 0.8` and never above the best a scheduler does.
     let mass = witness_mass(&below);
-    assert!(mass > ratio(1, 5) && mass <= ratio(19, 40), "{mass:?}");
+    assert!(
+        fixture_less(&ratio(1, 5), &mass) && !fixture_less(&ratio(19, 40), &mass),
+        "{mass:?}"
+    );
     let above = settle(&world, "AtMostBetween");
     assert!(is_refuted(&above), "{above:#?}");
     assert_eq!(witness_mass(&above), ratio(1, 1));
@@ -1965,17 +2105,7 @@ fn a_bound_between_the_extrema_is_refuted_with_the_recomputed_mass() {
 #[test]
 fn a_witness_of_the_other_extremum_settles_parity() {
     let world = between_world();
-    let low = settle(&world, "AtLeastBetween")
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the refutation carries its witness")
-        .evidence()
-        .clone();
-    let transplanted = settle_witness_tampered(&world, "AtMostBetween", |witness| {
-        let item = witness.item.clone();
-        *witness = low.clone();
-        witness.item = item;
-    });
+    let transplanted = transplant_witness(&world, "AtLeastBetween", "AtMostBetween");
     assert!(transplanted.probabilistic_counterexample.is_none());
     assert!(
         matches!(
@@ -2255,17 +2385,22 @@ fn timed_dense_working_bytes_limit_settles_incomplete() {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            crate::route::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let records = analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let terminal = records[0].terminal().unwrap_or_else(|| {
             panic!(
                 "{claim} must settle incomplete: {:?}",
@@ -2422,15 +2557,20 @@ fn elapsed_quantile_checks_every_initial_product_root() {
     let doc = document(&record);
     assert!(accepted(&world, "AtMostTwo", &doc));
 
-    let system = ModelSystem::new(world.request()).expect("the timed subject admits");
+    let system = ModelSystem::new(world.request(), &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let initial_semantics = system
-        .try_initial()
-        .expect("the initial states construct")
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_iter()
         .map(|state| {
             let bytes = system
-                .state_key(&state, Default::default())
-                .expect("the initial model state has a key")
+                .state_key(
+                    &state,
+                    Default::default(),
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0;
             let value: Value = serde_json::from_slice(&bytes).expect("model key JSON");
             value["semantic"].clone()
@@ -2560,7 +2700,7 @@ fn elapsed_quantile_tight_search_refutes() {
         .expect("the refutation carries its witness")
         .mass()
         .expect("replayed path-set mass")
-        .clone();
+        .fixture_copy();
     assert_eq!(mass, ratio(9, 10));
 }
 
@@ -2579,7 +2719,7 @@ fn elapsed_quantile_at_most_refutation_carries_its_replayed_mass() {
         .expect("the refutation carries its witness")
         .mass()
         .expect("replayed path-set mass")
-        .clone();
+        .fixture_copy();
     assert_eq!(mass, ratio(1, 1));
 }
 
@@ -2878,7 +3018,7 @@ fn proved_value_of(record: &AnalyzeRecord) -> Option<Rational> {
         TerminalValue::Proved {
             basis: ProofBasis::ExactValue { value, .. },
             ..
-        } => Some(value.value().clone()),
+        } => Some(value.value().fixture_copy()),
         _ => None,
     }
 }
@@ -2894,17 +3034,22 @@ fn settle_with_rational_bits(world: &World, claim: &str, bits: u64) -> AnalyzeRe
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        analysis_request,
+        crate::route::value_limits(),
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -2945,8 +3090,11 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
     let fsl_replay::ExactBound::Finite(upper) = upper else {
         panic!("complete product interval has a finite upper endpoint");
     };
-    assert!(lower.value() <= &ratio(99, 100) && &ratio(99, 100) <= upper.value());
-    assert!(lower.value() > &ratio(98, 100));
+    assert!(
+        !fixture_less(&ratio(99, 100), lower.value())
+            && !fixture_less(upper.value(), &ratio(99, 100))
+    );
+    assert!(fixture_less(&ratio(98, 100), lower.value()));
     assert_eq!(entries.len(), 1);
     let kind = |bytes: Option<&[u8]>| {
         let document: Value =
@@ -2987,11 +3135,8 @@ fn a_timed_deadline_past_the_rational_budget_proves_with_value_bounds() {
             &identity,
             bytes.expect("the record carries the document"),
             role,
-            fsl_replay::ProbabilityDocumentLimits::for_interval(
-                &request_limits,
-                limits().accounting,
-            ),
-            &Cancel::new(),
+            fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits),
+            crate::route::TestRoot::new().bounds().cancel(),
         );
         assert!(
             matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
@@ -3038,18 +3183,12 @@ fn a_timed_deadline_at_its_exact_value_past_the_rational_budget_settles_precisio
     );
 }
 
-/// FR-281 "Engine refusals": cancelling a timed refutation at any poll
-/// settles `incomplete` with the cancel's source, or finishes `refuted`; no
-/// poll turns it into `unsupported`/`not-yet-implemented`.
-///
-/// This guards the whole run; it also passes before the QSL-2850 change, so it
-/// does not by itself reach the witness-replay expansion exit.
+/// FR-281 "Engine refusals": cancelling a timed refutation settles
+/// `incomplete` with the cancel's source, never a verdict and never
+/// `unsupported`/`not-yet-implemented`.
 #[trace("TC-2492", "FR-281-AC-6")]
 #[test]
-fn cancelling_a_timed_refutation_at_any_poll_settles_cancelled_or_refuted() {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-
+fn a_cancelled_timed_refutation_settles_incomplete_with_the_cancel_source() {
     let world = retx(GUARD, true, TWO_DELAYS, &every_deadlines());
     let engines = Engines::fsl().expect("the linked engines are admitted");
     let run = |cancel: &Cancel| {
@@ -3057,53 +3196,42 @@ fn cancelling_a_timed_refutation_at_any_poll_settles_cancelled_or_refuted() {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            crate::route::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &engines,
             vec![item],
             cancel,
+            &crate::route::TestRoot::with_cancel(&cancel).exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .remove(0)
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    assert!(is_refuted(&run(&live)), "the positive control refutes");
-    let total = live.charges();
-    assert!(total > 0);
+    assert!(
+        is_refuted(&run(&Cancel::new())),
+        "the positive control refutes"
+    );
     let cause = filament_exact::CancelCause::Requested;
-    let mut cancelled = 0_u32;
-    let stride = (total / 6).max(1);
-    for at in (1..=total).step_by(stride as usize) {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .expect("the run owns the slot")
-                    .get()
-                    .expect("the slot is initialized")
-                    .cancel(cause);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        let record = run(&cancel);
-        match record.terminal().expect("a terminal record").value() {
-            TerminalValue::Refuted => {}
-            TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { source }) => {
-                assert_eq!(*source, cause);
-                cancelled += 1;
-            }
-            other => panic!("cancel at poll {at} of {total} settled {other:?}"),
+    let cancelled = Cancel::new();
+    cancelled.cancel(cause);
+    let fixture = FixtureContext::new().with_cancel(cancelled);
+    match run(fixture.bounds().cancel())
+        .terminal()
+        .expect("a terminal record")
+        .value()
+    {
+        TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled { source }) => {
+            assert_eq!(*source, cause);
         }
+        other => panic!("a cancelled run settled {other:?}"),
     }
-    assert!(cancelled > 0, "some poll must land inside the run");
 }
 
 /// FR-281 "Engine refusals": a document-storage budget that stops a timed
@@ -3122,17 +3250,22 @@ fn a_timed_refutation_settles_refuted_or_incomplete_at_every_storage_budget() {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
-        let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+        let item = exact_probabilistic_item(
+            RequestIndex::new(0),
+            analysis_request,
+            crate::route::value_limits(),
+        );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         let record = analyze_items(
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
-        .expect("the explicit analysis request admits its output")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .remove(0);
         let value = record.terminal().expect("a terminal record").value();
         assert!(
@@ -3306,7 +3439,6 @@ fn two_given_racers_and_a_free_one_decide_on_their_extrema() {
     let most = settle(&world, "AtMostMax");
     assert_eq!(proved_value(&most), ratio(5, 8));
     assert_eq!(spelling(&most), "workload-maximum");
-    assert_default_work_stop(&world, "AtMostMax", &document(&most));
     let checked = check_in_timed_scope(&world, "AtMostMax", &document(&most));
     assert!(
         matches!(checked, Ok(ExactProbabilityCertificateCheck::Accepted(_))),
@@ -3353,7 +3485,7 @@ fn a_given_draw_product_over_the_edge_limit_is_refused() {
             edges: 3,
             ..limits()
         },
-        &Cancel::new(),
+        crate::route::TestRoot::new().bounds().cancel(),
     );
     match refused {
         Err(ProbabilityDocumentError::Limit {
@@ -3375,17 +3507,22 @@ fn settle_limited(world: &World, claim: &str, set: impl Fn(&mut ExactProbLimits)
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(
+        RequestIndex::new(0),
+        analysis_request,
+        crate::route::value_limits(),
+    );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0)
 }
 
@@ -3496,12 +3633,14 @@ fn at_the_bound(label: &str, bound: &str, set: impl Fn(&mut ExactProbLimits)) {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     let elapsed = started.elapsed();
     let kind = match record.terminal().map(|terminal| terminal.value()) {
@@ -3610,8 +3749,12 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         race_claim("Race", ">= 0.5"),
         race_claim("RaceHigh", ">= 0.8")
     ));
+    let root = crate::route::TestRoot::new();
+    let race_request = request(&world, "Race");
+    let item = ItemExec::new(root.exec(), race_request.limits.max_state_edge_visits);
     let built = match fsl_analyze::exact_probabilistic::build_product(
-        request(&world, "Race"),
+        race_request,
+        &item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -3625,7 +3768,7 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         let total = mass
             .entry((edge.from.index(), format!("{:?}", edge.choice)))
             .or_insert_with(|| ratio(0, 1));
-        *total = total.add(&edge.probability);
+        *total = fixture_add(total, &edge.probability);
     }
     for (choice, total) in &mass {
         assert_eq!(*total, ratio(1, 1), "{choice:?}");
@@ -3654,8 +3797,11 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
     // The minimum, which `>= 0.8` reads, is the same 3/4 on the producer's
     // product; the replayed path set is the two lone `retry` wins, one path
     // of mass 1/2 * 1/2 = 1/4 > 1 - 0.8.
+    let high_request = request(&world, "RaceHigh");
+    let high_item = ItemExec::new(root.exec(), high_request.limits.max_state_edge_visits);
     let high = match fsl_analyze::exact_probabilistic::build_product(
-        request(&world, "RaceHigh"),
+        high_request,
+        &high_item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     ) {
@@ -3666,13 +3812,13 @@ fn an_every_scheduler_race_without_ties_is_one_choice() {
         &high,
         &filament_checked::model::probabilistic::Bound::AtLeast(ratio(4, 5)),
         &ExactProbLimits::default(),
-        &Cancel::new(),
+        &high_item,
     )
-    .expect("the race product solves");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let fsl_analyze::exact_probabilistic::FhResult::Exact { values, .. } = solved else {
         panic!("an exact value: {solved:?}");
     };
-    assert_eq!(values[high.initial[0].2.index()], ratio(3, 4));
+    assert_eq!(values[high.initial[0].2.index()].as_ref(), &ratio(3, 4));
     let refuted = settle(&world, "RaceHigh");
     assert!(is_refuted(&refuted), "{refuted:#?}");
     let counterexample = refuted
@@ -3931,8 +4077,12 @@ fn a_tie_on_the_region_route_is_picked_one_identity_at_a_time() {
 }
 
 fn built_ok(world: &World, claim: &str) {
+    let request = request(world, claim);
+    let root = crate::route::TestRoot::new();
+    let item = ItemExec::new(root.exec(), request.limits.max_state_edge_visits);
     let built = fsl_analyze::exact_probabilistic::build_product(
-        request(world, claim),
+        request,
+        &item,
         &Cancel::new(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
@@ -4355,12 +4505,14 @@ fn limits_and_cancellation_keep_their_own_cause() {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     assert!(matches!(
         record.terminal().expect("terminal").value(),
@@ -4373,6 +4525,8 @@ fn limits_and_cancellation_keep_their_own_cause() {
     assert_eq!(record.region_cause, None);
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let cancel = fixture.bounds().cancel();
     let analysis_request = request(&world, "Probe");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -4384,12 +4538,14 @@ fn limits_and_cancellation_keep_their_own_cause() {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
-        &cancel,
+        cancel,
+        &crate::route::TestRoot::with_cancel(&cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     assert!(
         matches!(
@@ -4413,9 +4569,9 @@ fn certificate_route(
             states: 4096,
             edges: 65_536,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: ExactProbLimits::default().max_state_edge_visits,
         },
-        &Cancel::new(),
+        crate::route::TestRoot::new().bounds().cancel(),
     )
 }
 

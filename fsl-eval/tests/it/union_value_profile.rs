@@ -7,9 +7,10 @@
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::{emit, CheckedPackage};
-use fsl_semantics::check::PackageDeclarations;
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
+
+use crate::support::kernel;
 
 /// A complete-value unit holding `declarations`, checked and linked.
 fn package(declarations: &str) -> CheckedPackage {
@@ -28,7 +29,7 @@ fn package(declarations: &str) -> CheckedPackage {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,

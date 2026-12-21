@@ -41,7 +41,7 @@ use fsl_cst::ParserContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_semantics::model::domain_package::DomainPackageRecord;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::population::AdmissionOutcome;
+use fsl_semantics_model::model::population::BoundedAdmissionOutcome;
 use ix_trace_rs::{implements, string_edge};
 
 /// The parser volume sizes the probe reports (functions per source).
@@ -464,23 +464,34 @@ fn replay_probe_worker(count: usize, path: &std::path::Path) -> ExitCode {
     let started = Instant::now();
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     #[cfg(feature = "counters")]
     let (result, parse_calls) =
         fsl_bench::counters::replay_with_parse_calls(request, &packages, limits, &mut output_owner);
     #[cfg(not(feature = "counters"))]
-    let (result, parse_calls) = (
-        fsl_replay::replay(fsl_replay::ReplayJob::new(
-            fsl_replay::decode_replay_request(request, limits),
-            &packages,
-            limits,
-            &mut output_owner,
-        )),
-        0_u64,
-    );
+    let (result, parse_calls) = {
+        let decoded = fsl_replay::decode_replay_request(request, limits);
+        let value_limits = decoded
+            .as_ref()
+            .map(|request| request.value_limits())
+            .unwrap_or(fsl_bench::world::AMPLE);
+        let bounds = fsl_bench::route::bounds(value_limits);
+        let mut context = fsl_bench::route::root(&bounds);
+        let storage = fsl_bench::route::builder();
+        (
+            fsl_replay::replay(fsl_replay::ReplayJob::new(
+                decoded,
+                &packages,
+                limits,
+                &mut context,
+                &mut output_owner,
+                &storage,
+            )),
+            0_u64,
+        )
+    };
     let row = package::ReplayProbeRow {
         count,
         wall_ms: started.elapsed().as_secs_f64() * 1e3,
@@ -557,10 +568,11 @@ fn probe_model(shape: ModelShape, members: usize) -> ExitCode {
     println!("model.universe ok={}", universe.is_some());
     let population = model::population_document(shape, members);
     match model::admit_population(&view, &population) {
-        AdmissionOutcome::Admitted(binding) => {
+        Ok(BoundedAdmissionOutcome::Admitted(binding)) => {
             println!("model.admit members={}", binding.members().len());
         }
-        other => println!("model.admit not admitted: {other:?}"),
+        Ok(other) => println!("model.admit not admitted: {other:?}"),
+        Err(stop) => println!("model.admit stopped: {stop:?}"),
     }
     ExitCode::SUCCESS
 }
@@ -706,9 +718,11 @@ fn run_axis(axis: &str, sizes: &[usize], parser: &ParserContext) -> Result<(Work
         }
         "encode" => {
             let world = mc::keys(at(0)?, at(1)?, parser)?;
-            let system =
-                ModelSystem::new(world.simulation()).map_err(|e| AxisError(format!("{e:?}")))?;
-            timed(&mut || mc::run_encode(&system))
+            let bounds = fsl_bench::route::bounds(fsl_bench::world::AMPLE);
+            let mut context = fsl_bench::route::root(&bounds);
+            let system = ModelSystem::new(world.simulation(), &mut context)
+                .map_err(|e| AxisError(format!("{e:?}")))?;
+            timed(&mut || mc::run_encode(&system, &mut context))
         }
         "sample" => {
             let epsilon = u32::try_from(at(0)?).map_err(|e| AxisError(e.to_string()))?;

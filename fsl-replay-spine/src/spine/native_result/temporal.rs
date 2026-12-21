@@ -28,11 +28,9 @@ pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 #[cfg(test)]
 use crate::result::wire::temporal::replay_outcome_wire;
 use super::{NativeRunReadError, NativeRunResultError};
-use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
 };
-use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
 use crate::result::wire::fairness::nullable;
 pub(crate) use crate::result::wire::fairness::{fairness_wire, DeclarationKeyWire};
@@ -262,7 +260,8 @@ fn trace_variant(refusal: &TemporalTraceRefusal) -> Option<TemporalWire> {
         TemporalTraceRefusal::NativeConstruction(_)
         | TemporalTraceRefusal::PopulationRefused { .. }
         | TemporalTraceRefusal::Encoding(_)
-        | TemporalTraceRefusal::Fault(_) => return None,
+        | TemporalTraceRefusal::Fault(_)
+        | TemporalTraceRefusal::Stopped(_) => return None,
     })
 }
 
@@ -313,8 +312,12 @@ fn model_wire(
     reason: Option<&'static str>,
 ) -> Result<serde_json::Value, NativeRunResultError> {
     let encode = |counterexample| {
-        crate::outcome::counterexample::model_clause_wire(counterexample)
-            .map_err(|_| NativeRunResultError::Counterexample)
+        crate::outcome::counterexample::model_clause_wire(counterexample).map_err(|error| match error {
+            crate::outcome::counterexample::CounterexampleWireError::Stopped(stop) => {
+                NativeRunResultError::Stopped(stop)
+            }
+            _ => NativeRunResultError::Counterexample,
+        })
     };
     let evaluation = match (&counterexample.behaviour.kind, reason) {
         (CounterexampleKind::Formula, None) => return encode(counterexample),
@@ -331,9 +334,15 @@ fn model_wire(
         UndefinedLocus::Capture(name) => UndefinedLocusRead::Capture(name.clone()),
         _ => return Err(NativeRunResultError::Counterexample),
     };
-    let mut behaviour = counterexample.clone();
-    behaviour.behaviour.kind = CounterexampleKind::Formula;
-    let mut wire = encode(&behaviour)?;
+    // The behaviour is spelled with the `formula` kind and its `kind` member
+    // replaced below: no copy of the counterexample is made.
+    let mut wire = crate::outcome::counterexample::model_clause_formula_wire(counterexample)
+        .map_err(|error| match error {
+            crate::outcome::counterexample::CounterexampleWireError::Stopped(stop) => {
+                NativeRunResultError::Stopped(stop)
+            }
+            _ => NativeRunResultError::Counterexample,
+        })?;
     wire["kind"] = serde_json::to_value(CounterexampleKindRead::Undefined(UndefinedEnvelope {
         envelope: EnvelopeTag::UndefinedEvaluation,
         point: UndefinedPoint::Model {
@@ -438,6 +447,7 @@ pub fn verdict_wire(
     verdict: &TemporalVerdict,
     counterexample: Option<&crate::ClauseRunCounterexample>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<(TemporalWire, Option<Outcome>), NativeRunResultError> {
     let checked = |at: u64, reason| checked_counterexample(counterexample, at, reason);
     Ok(match verdict {
@@ -503,23 +513,23 @@ pub fn verdict_wire(
             )),
         ),
         TemporalVerdict::Incomplete(incomplete) => {
-            (TemporalWire::Incomplete, Some(Outcome::metered(incomplete)))
+            (TemporalWire::Incomplete, Some(Outcome::stopped(incomplete)))
         }
         TemporalVerdict::FamilyIncomplete(cause) => (
             TemporalWire::FamilyIncomplete {
                 code: cause.code.clone(),
                 cause: cause.cause.clone(),
-                fields: semantic_incomplete_fields(cause, output_owner.as_deref_mut())?,
+                fields: semantic_incomplete_fields(cause, output_owner.as_deref_mut(), w)?,
                 occurrence_index: cause.occurrence_index,
                 value_path: cause
                     .source_value_path()
-                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut()))
+                    .map(|path| crate::runtime_value_path_json(path, output_owner.as_deref_mut(), &w))
                     .transpose()?,
             },
             None,
         ),
         TemporalVerdict::SharedFamilyIncomplete(cause) => (
-            retained_family_wire(cause, output_owner.as_deref_mut())?,
+            retained_family_wire(cause, output_owner.as_deref_mut(), w)?,
             None,
         ),
         TemporalVerdict::SharedWindowFamilyIncomplete(evaluation) => {
@@ -529,7 +539,7 @@ pub fn verdict_wire(
                 return Err(NativeRunResultError::Counterexample);
             };
             (
-                retained_family_wire(cause, output_owner)?,
+                retained_family_wire(cause, output_owner, w)?,
                 None,
             )
         }
@@ -583,12 +593,7 @@ pub fn verdict_wire(
         // bound `max_candidates`, or the `accounting.*` counter), its value
         // and its setting.
         TemporalVerdict::ExpansionLimitReached(reached) => {
-            let limit = match reached.limit {
-                ModelCheckLimit::EvaluationMeter { counter } => {
-                    AccountingLimits::limit_field(counter)
-                }
-                other => other.as_str(),
-            };
+            let limit = reached.limit.as_str();
             (
                 TemporalWire::Incomplete,
                 Some(Outcome::reached(
@@ -963,9 +968,30 @@ impl TemporalRecord {
     /// incomplete rows, which preserve their details in the typed row and
     /// outcome members rather than a `TemporalVerdict`. A family undefined
     /// cause restores with empty `fields`: the outcome carries its reason only.
+    ///
+    /// # Errors
+    /// The kernel stop restoring a typed identity under the caller's bounds.
     #[implements("FR-090-AC-27")]
     #[ix_trace_rs::string_edge]
-    pub fn verdict(&self) -> Option<TemporalVerdict> {
+    pub fn verdict(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<TemporalVerdict>, filament_exact::Stop> {
+        let mut stopped = None;
+        let verdict = self.verdict_within(bounds, storage, &mut stopped);
+        match stopped {
+            Some(stop) => Err(stop),
+            None => Ok(verdict),
+        }
+    }
+
+    fn verdict_within(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        stopped: &mut Option<filament_exact::Stop>,
+    ) -> Option<TemporalVerdict> {
         Some(match self {
             Self::Inactive {} => TemporalVerdict::Inactive,
             Self::Holds {} => TemporalVerdict::Holds,
@@ -1001,11 +1027,13 @@ impl TemporalRecord {
                 at: *position,
                 reason: reason.typed(),
             },
-            Self::MissingFairnessPremise { constraint } => {
-                TemporalVerdict::MissingFairnessPremise {
-                    constraint: constraint.typed(),
+            Self::MissingFairnessPremise { constraint } => match constraint.typed(bounds, storage) {
+                Ok(constraint) => TemporalVerdict::MissingFairnessPremise { constraint },
+                Err(stop) => {
+                    *stopped = Some(stop);
+                    return None;
                 }
-            }
+            },
             Self::FamilyIncomplete {
                 code,
                 cause,
@@ -1922,6 +1950,12 @@ mod family_incomplete_reader_tests {
     #[test]
     #[trace("FR-090-AC-27")]
     fn temporal_reader_preserves_family_incomplete_snapshot() {
+        let bounds = crate::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            crate::route::DEFAULT_BUILDER_BYTES,
+        );
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         let cause = fsl_foundation::semantic_incomplete::SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -1931,7 +1965,7 @@ mod family_incomplete_reader_tests {
             source: None,
         };
         let verdict = crate::spine::TemporalVerdict::FamilyIncomplete(Box::new(cause));
-        let (wire, outcome) = super::verdict_wire(&verdict, None, None)
+        let (wire, outcome) = super::verdict_wire(&verdict, None, None, wire_limits)
             .expect("the temporal writer emits the family-incomplete row");
         assert!(outcome.is_none(), "family incomplete has no meter outcome");
         let decoded = decode(&serde_json::to_value(wire).expect("serializes the wire row"))
@@ -1950,7 +1984,7 @@ mod family_incomplete_reader_tests {
         ));
         assert_eq!(decoded.kind(), "family-incomplete");
         assert!(matches!(
-            decoded.verdict(),
+            decoded.verdict(&bounds, &storage).unwrap(),
             Some(crate::spine::TemporalVerdict::FamilyIncomplete(actual))
             if actual.code == "unavailable_observation"
                     && actual.cause == "missing-required-valuation"
@@ -2029,10 +2063,10 @@ mod shared_family_projection_tests {
                     authority: "test".into(),
                     identity: "original".into(),
                 },
-                subject: ValuePathSubject::Object(filament_exact::ObjectReference::new(
+                subject: ValuePathSubject::Object(crate::spine::fixture_ids::object_reference(
                     crate::fixture_universe(1),
                     crate::fixture_effective(2),
-                    filament_exact::ObjectId::new("vehicle").unwrap(),
+                    "vehicle",
                 )),
                 steps: vec![
                     ValuePathStep::Member("values".into()),
@@ -2045,35 +2079,56 @@ mod shared_family_projection_tests {
             capable,
         }))
     }
-    fn owner(work_units: u64) -> OutputAdmission {
-        OutputAdmission::new(OutputAdmissionLimits {
-            work_units,
-            output_bytes: 1_000_000,
-        })
+    fn owner(projected_nodes: u64) -> OutputAdmission {
+        OutputAdmission::new(OutputAdmissionLimits { projected_nodes })
+    }
+
+    fn resources() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        (
+            crate::route::test_bounds(),
+            filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                crate::route::DEFAULT_BUILDER_BYTES,
+            ),
+        )
     }
 
     #[test]
     #[trace("FR-090-AC-27", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     fn shared_family_projection_preserves_original_wire_and_owner_denial() {
+        let (bounds, storage) = resources();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         let owned_visits = Arc::new(AtomicUsize::new(0));
         let mut owned = source(&owned_visits, true);
         let mut owned_owner = owner(1_000_000);
-        owned
-            .project_fields(&mut |request| owned_owner.admit_value_funding(request))
-            .unwrap();
+        fsl_replay_base::result::keep_incomplete_fields_json(
+            &mut owned,
+            &mut owned_owner,
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         let (owned_wire, _) = verdict_wire(
             &TemporalVerdict::FamilyIncomplete(Box::new(owned)),
             None,
             Some(&mut owned_owner),
+            wire_limits,
         )
         .unwrap();
         let shared_visits = Arc::new(AtomicUsize::new(0));
-        let original = Arc::new(source(&shared_visits, true));
+        let original =
+            fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                Box::new(source(&shared_visits, true)),
+                &bounds,
+                &storage,
+            )
+            .expect("retain the fixture family cause");
         let original_pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
         let original_path = original.source_value_path().unwrap() as *const RuntimeValuePath;
         let mut shared_owner = owner(1_000_000);
         let verdict = TemporalVerdict::SharedFamilyIncomplete(Arc::clone(&original));
-        let (shared_wire, outcome) = verdict_wire(&verdict, None, Some(&mut shared_owner)).unwrap();
+        let (shared_wire, outcome) =
+            verdict_wire(&verdict, None, Some(&mut shared_owner), wire_limits).unwrap();
         assert!(outcome.is_none());
         let shared_wire = serde_json::to_value(shared_wire).unwrap();
         assert_eq!(shared_wire, serde_json::to_value(owned_wire).unwrap());
@@ -2093,24 +2148,24 @@ mod shared_family_projection_tests {
             original.source_value_path().unwrap() as *const _
         );
         assert_eq!(Arc::strong_count(&original), 2);
-        let mut denied = owner(2);
+        let mut denied = owner(1);
         assert!(matches!(
-            retained_family_wire(&original, Some(&mut denied)),
-            Err(CauseCodecError::IncompleteProjectionAdmission(
-                OutputAdmissionFailure::Work {
-                    limit: 2,
-                    consumed: 2,
-                    ..
+            retained_family_wire(&original, Some(&mut denied), wire_limits),
+            Err(CauseCodecError::OutputAdmission(
+                OutputAdmissionFailure::ProjectedNodes {
+                    limit: 1,
+                    consumed: 1,
+                    requested: 2,
                 }
             ))
         ));
-        assert_eq!(denied.work_units(), 2);
+        assert_eq!(denied.projected_nodes(), 1);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         let cached_visits = Arc::new(AtomicUsize::new(0));
         let mut cached = source(&cached_visits, true);
         cached.fields = IncompleteFields::Unavailable;
         assert!(matches!(
-            retained_family_wire(&cached, Some(&mut owner(1_000_000))),
+            retained_family_wire(&cached, Some(&mut owner(1_000_000)), wire_limits),
             Err(CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Unavailable
             ))
@@ -2119,7 +2174,7 @@ mod shared_family_projection_tests {
         let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
         pending.source = None;
         assert!(matches!(
-            retained_family_wire(&pending, Some(&mut owner(1_000_000))),
+            retained_family_wire(&pending, Some(&mut owner(1_000_000)), wire_limits),
             Err(CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Pending
             ))
@@ -2127,7 +2182,7 @@ mod shared_family_projection_tests {
         let unavailable_visits = Arc::new(AtomicUsize::new(0));
         let unavailable = source(&unavailable_visits, false);
         assert!(matches!(
-            retained_family_wire(&unavailable, Some(&mut owner(1_000_000))),
+            retained_family_wire(&unavailable, Some(&mut owner(1_000_000)), wire_limits),
             Err(CauseCodecError::IncompleteProjection(
                 IncompleteProjectionState::Unavailable
             ))
@@ -2142,15 +2197,24 @@ mod shared_family_projection_tests {
         "FSpec-FR-145-AC-15"
     )]
     fn owned_temporal_disposition_moves_the_shared_source_and_preserves_denial() {
+        let (bounds, storage) = resources();
+        let wire_limits = fsl_foundation::identity_text::WireLimits::new(&bounds, &storage);
         let owned = source(&Arc::new(AtomicUsize::new(0)), true);
         let owned = crate::spine::temporal_disposition_json(
             Ok(TemporalOutcome::FamilyIncomplete(Box::new(owned))),
             None,
             &mut owner(1_000_000),
+            wire_limits,
         )
         .expect("the existing owned entry emits the original family row");
         let visits = Arc::new(AtomicUsize::new(0));
-        let original = Arc::new(source(&visits, true));
+        let retain = |value| {
+            fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+                Box::new(value), &bounds, &storage,
+            )
+            .expect("retain the fixture family cause")
+        };
+        let original = retain(source(&visits, true));
         let pointer = original.source.as_deref().unwrap() as *const dyn IncompleteCoded;
         let actual = crate::spine::temporal_disposition_json(
             Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
@@ -2158,6 +2222,7 @@ mod shared_family_projection_tests {
             ))),
             None,
             &mut owner(1_000_000),
+            wire_limits,
         )
         .expect("the same owned entry accepts a retained original cause");
         assert_eq!(actual, owned);
@@ -2168,10 +2233,11 @@ mod shared_family_projection_tests {
         let replay = replay_outcome_wire(
             &TemporalOutcome::FamilyIncompleteShared(Arc::clone(&original)),
             Some(&mut owner(1_000_000)),
+            wire_limits,
         )
         .unwrap();
         assert_eq!(replay, actual["temporal"]);
-        let mut denied = owner(2);
+        let mut denied = owner(1);
         assert!(matches!(
             crate::spine::temporal_disposition_json(
                 Ok(TemporalOutcome::FamilyIncompleteShared(Arc::clone(
@@ -2179,25 +2245,27 @@ mod shared_family_projection_tests {
                 ))),
                 None,
                 &mut denied,
+                wire_limits,
             ),
             Err(NativeRunResultError::Witness(
-                CauseCodecError::IncompleteProjectionAdmission(OutputAdmissionFailure::Work {
-                    limit: 2,
-                    consumed: 2,
-                    ..
+                CauseCodecError::OutputAdmission(OutputAdmissionFailure::ProjectedNodes {
+                    limit: 1,
+                    consumed: 1,
+                    requested: 2,
                 })
             ))
         ));
-        assert_eq!(denied.work_units(), 2);
+        assert_eq!(denied.projected_nodes(), 1);
         assert!(matches!(original.fields, IncompleteFields::Unprojected));
         assert_eq!(Arc::strong_count(&original), 1);
         let mut pending = source(&Arc::new(AtomicUsize::new(0)), true);
         pending.source = None;
         assert!(matches!(
             crate::spine::temporal_disposition_json(
-                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(pending))),
+                Ok(TemporalOutcome::FamilyIncompleteShared(retain(pending))),
                 None,
                 &mut owner(1_000_000),
+                wire_limits,
             ),
             Err(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Pending)
@@ -2206,11 +2274,10 @@ mod shared_family_projection_tests {
         let unavailable = source(&Arc::new(AtomicUsize::new(0)), false);
         assert!(matches!(
             crate::spine::temporal_disposition_json(
-                Ok(TemporalOutcome::FamilyIncompleteShared(Arc::new(
-                    unavailable
-                ))),
+                Ok(TemporalOutcome::FamilyIncompleteShared(retain(unavailable))),
                 None,
                 &mut owner(1_000_000),
+                wire_limits,
             ),
             Err(NativeRunResultError::Witness(
                 CauseCodecError::IncompleteProjection(IncompleteProjectionState::Unavailable)

@@ -27,15 +27,18 @@ fn place_text() -> String {
 
 /// A clock-place reference value.
 pub(crate) fn clock_reference() -> Value {
-    let universe = UniverseId::new(
-        NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 1).expect("a key"),
-    );
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let key = NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text("universe".into())],
+        1,
+        bounds,
+        storage,
+    )
+    .expect("a key");
+    let universe = UniverseId::construct(key, bounds, storage).expect("a universe");
     Value::ClockReference(
-        ClockPlaceReference::new(
-            universe,
-            &place_text(),
-            &mut fsl_foundation::native_allocation::NoQuotaReservation,
-        )
-        .expect("a canonical place id"),
+        ClockPlaceReference::new(universe, &place_text(), bounds, storage)
+            .expect("a canonical place id"),
     )
 }

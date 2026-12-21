@@ -7,15 +7,16 @@
 #[test]
 fn a_second_phase_fault_is_a_refusal_carrying_the_fault_and_no_outcome() {
     let world = World::new(&cas_refines_counter());
-    let cancel = Cancel::new();
-    let outcome = check_with(request(&world), &cancel, abstract_classes, None)
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+    let outcome = check_with(request(&world), abstract_classes, None, ctx)
         .expect("the refinement is checked");
     assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
     assert!(outcome.liveness.is_some());
 
-    let Err(ModelCheckRefusal::Fault(fault)) = check_with(request(&world), &cancel, failing, None)
+    let Err(ModelCheckRefusal::Fault(fault)) = check_with(request(&world), failing, None, ctx)
     else {
         panic!("the second phase's fault is a refusal");
     };
     assert_eq!(fault, InternalFault::new("refinement-liveness", "injected"));
+    });
 }

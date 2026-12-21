@@ -18,9 +18,11 @@ use crate::liveness_support::{
     applies, assert_weakly_fair, counter, fixture, fixture_in_mode, instance, is_three, is_zero,
     lasso_of, violated, Fixture,
 };
+use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, Meter};
+use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::model_check::{Product, ProductTransition, PropertyComponent};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
 use fsl_eval::temporal::{
     evaluate, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
@@ -31,10 +33,11 @@ use fsl_replay::{
     Lasso, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ReachedLimit,
     TemporalCertificateCheck, UndefinedLocus,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::model::observation::AnchorKind;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, document_with_ranged_parameter, value, CONTRACT, UNLIMITED, ZERO};
+use crate::counter::{document, document_with_ranged_parameter, value, CONTRACT, UNLIMITED};
 
 /// FR-125-AC-7: an empty universe has no instance and must settle
 /// inconclusive, without asking the closure checker to validate a proof.
@@ -149,11 +152,12 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
     let (certificate, _) = fixture.certified(is_three);
     let letters = fixture.letters(is_three);
     let request = fixture.certificate_request(&letters, UNLIMITED);
+    let root = TestRoot::new();
     let over_closure = check_components_over_stutter_closure(
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the request is checked");
     let initial = certificate.components[0].states[0].clone();
@@ -172,7 +176,6 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -183,6 +186,7 @@ fn a_certificate_valid_only_over_the_plain_graph_is_rejected_over_the_stutter_cl
             )),
         },
         &mut output_owner,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -492,17 +496,16 @@ fn an_undefined_letter_refutes_a_liveness_claim_before_any_lasso() {
 /// settles `BoundReached{3}` and a horizon of 4 finds it, found by the
 /// second phase over the retained graph although the frontier is not empty;
 /// `max_states` 2 and `max_transitions` 3 stop the run naming the limit; an
-/// already-cancelled handle stops it with no limit; a zero evaluation meter
-/// stops it at `inc`'s precondition; `max_automaton_states` 1 stops it at
-/// the negation's second state.
+/// already-cancelled handle stops it with no limit; `max_automaton_states` 1
+/// stops it at the negation's second state.
 #[trace("TC-521")]
 #[test]
 fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
     let fixture = counter(document(false), "", "always eventually holds(c.value = 0)");
     let defaults = ModelCheckLimits::default();
-    let with = |max_depth, limits, meter, cancel: &Cancel| {
+    let with = |max_depth, limits, value, cancel: &Cancel| {
         fixture
-            .run(is_zero, max_depth, limits, meter, cancel)
+            .run(is_zero, max_depth, limits, value, cancel)
             .expect("checked")
     };
     let live = Cancel::new();
@@ -546,19 +549,11 @@ fn limits_and_cancellation_stop_a_liveness_run_naming_what_stopped_it() {
         stopped(with(None, automaton, UNLIMITED, &live)),
         reached(ModelCheckLimit::MaxAutomatonStates, 1),
     );
-    crate::liveness_support::assert_stop(
-        stopped(with(None, defaults, ZERO, &live)),
-        reached(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            0,
-        ),
-    );
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let cancelled = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        stopped(with(None, defaults, UNLIMITED, &cancelled)),
+        stopped(with(None, defaults, UNLIMITED, cancelled.bounds().cancel())),
         (
             IncompleteCause::Cancelled {
                 source: CancelCause::Requested
@@ -662,13 +657,16 @@ fn is_at_most_three(value: i64) -> Option<bool> {
 fn behaviour_values(fixture: &Fixture) -> Vec<i64> {
     let system = fixture.system();
     let mut initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut current = initial.remove(0);
     let mut values = vec![value(&current, "c")];
     loop {
-        let mut successors = system.successors(&current).expect("expands").successors;
+        let mut successors = system
+            .successors(&current, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors;
         match successors.len() {
             0 => return values,
             1 => current = successors.remove(0).1,
@@ -699,7 +697,7 @@ fn evaluated(
             &mut self,
             _atom: FormulaNodeId,
             position: TemporalPosition,
-            _meter: &mut Meter,
+            _exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             let index = usize::try_from(position.index()).expect("a small position");
             Ok(match (self.atom)(self.values[index]) {
@@ -711,20 +709,16 @@ fn evaluated(
         fn activation(
             &mut self,
             _position: TemporalPosition,
-            _meter: &mut Meter,
+            _exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, LetterStop> {
             panic!("an `on origin` clause has no activation condition")
         }
     }
     let mut letters = Positions { values, atom };
     let evaluator_clause = &fixture.clauses[0];
-    evaluate(
-        &evaluator_clause,
-        trace,
-        &mut letters,
-        &mut Meter::new(UNLIMITED),
-    )
-    .expect("the trace is readable")
+    let root = TestRoot::new();
+    evaluate(&evaluator_clause, trace, &mut letters, &mut root.exec())
+        .expect("the trace is readable")
 }
 
 /// FR-125-AC-2, over the `Counter` subject whose one behaviour is `0, 1, 2,
@@ -834,7 +828,7 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     let product = Product::infinite(&model, &property);
 
     let mut initial = product
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     assert_eq!(initial.len(), 1, "one initial state");
     let mut state = initial.remove(0);
@@ -846,7 +840,10 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
         .clone()];
     let mut incs = Vec::new();
     for _ in 0..3 {
-        let mut steps = product.successors(&state).expect("expands").successors;
+        let mut steps = product
+            .successors(&state, &mut crate::route::TestRoot::new().exec())
+            .expect("expands")
+            .successors;
         assert_eq!(steps.len(), 1, "one behaviour: {steps:?}");
         let (transition, next) = steps.remove(0);
         let ProductTransition::Model(identity) = transition else {
@@ -872,11 +869,14 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
     assert_eq!(anchors[1..].iter().collect::<Vec<_>>(), [&anchors[1]; 3]);
 
     assert!(model
-        .successors(&state.model)
+        .successors(&state.model, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .successors
         .is_empty());
-    let mut steps = product.successors(&state).expect("expands").successors;
+    let mut steps = product
+        .successors(&state, &mut crate::route::TestRoot::new().exec())
+        .expect("expands")
+        .successors;
     assert_eq!(steps.len(), 1, "the stutter is the only step: {steps:?}");
     let (stutter, again) = steps.remove(0);
     assert_eq!(stutter, ProductTransition::TerminalStutter);
@@ -885,14 +885,16 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
         model
             .state_key(
                 &again.model,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("encodes")
             .1,
         model
             .state_key(
                 &state.model,
-                filament_semantic_value::identity_limits::IdentityLimits::default()
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
             )
             .expect("encodes")
             .1,
@@ -916,7 +918,7 @@ fn the_counter_behaviour_is_positions_anchored_by_initialization_then_each_inc_a
 fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
     use fsl_analyze::analyze::{analyze_items, model_item, split_records, Engines, ModelItem};
     use fsl_foundation::{RequestIndex, Setting};
-    use fsl_replay::TerminalValue;
+    use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
 
     let fixture = counter(document(false), "", "always eventually holds(c.value = 3)");
     let letters = fixture.letters(is_three);
@@ -931,7 +933,6 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
-                UNLIMITED,
             ),
             item: fsl_replay::ModelCheckItem::Clause {
                 clause: &fixture.clauses[0],
@@ -951,6 +952,7 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             ),
             certificate: fixture.certificate_request(&letters, UNLIMITED),
             engines: Default::default(),
+            value: crate::route::value_limits(),
             replay: Err(fsl_replay::ReplayRefusal::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "test",
@@ -967,27 +969,92 @@ fn a_liveness_run_charges_each_product_state_to_retained_bytes() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = TestRoot::new();
             analyze_items(
                 &Engines::fsl().expect("the engines register"),
                 vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
             .expect("the declared analysis output allowance admits this request")
         };
-        let (mut records, _) = split_records(records, &fixture.package);
+        let (mut records, _) = split_records(records, &fixture.package, &TestRoot::new().exec());
         records.remove(0)
     };
+    let is_retained_denial = |value: &TerminalValue, bound| {
+        matches!(
+            value,
+            TerminalValue::Incomplete(IncompleteCause::LimitReached {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value,
+                ..
+            }) if *value == bound
+        )
+    };
     for bound in [1, 1_024] {
-        let printed = format!("{:?}", run(Some(bound)));
+        let result = run(Some(bound));
         assert!(
-            printed.contains("AnalysisRetainedBytes")
-                && printed.contains(&format!("value: {bound}")),
-            "{printed}"
+            is_retained_denial(result.value(), bound),
+            "expected AnalysisRetainedBytes denial at {bound}, got {:?}",
+            result.value()
         );
     }
-    assert!(!matches!(run(None).value(), TerminalValue::Incomplete(_)));
+    let published_default = Setting::AnalysisRetainedBytes
+        .default_bound()
+        .expect("the published retained-storage default");
+    let no_setting = run(None);
+    let explicit_default = run(Some(published_default));
+    assert!(
+        matches!(no_setting.value(), TerminalValue::Proved { .. }),
+        "the omitted setting should prove this fixture, got {:?}",
+        no_setting.value()
+    );
+    fn proof(value: &TerminalValue) -> (&fsl_replay::ProofBasis, fsl_replay::Certification) {
+        match value {
+            TerminalValue::Proved {
+                basis,
+                certification,
+            } => (basis, *certification),
+            other => panic!("the published default should prove this fixture, got {other:?}"),
+        }
+    }
+    assert_eq!(proof(no_setting.value()), proof(explicit_default.value()));
+    // QSL-4938 measurement: find the minimum finite retained-byte grant that
+    // completes this four-state search. This reports the existing owner
+    // accounting directly, rather than substituting process RSS or allocation
+    // totals for the model-check storage reservation.
+    let mut denied = 1_024_u64;
+    let mut admitted = 1 << 30;
+    let admitted_result = run(Some(admitted));
+    assert!(
+        matches!(admitted_result.value(), TerminalValue::Proved { .. }),
+        "the high finite grant should prove this fixture, got {:?}",
+        admitted_result.value()
+    );
+    let denied_result = run(Some(denied));
+    assert!(is_retained_denial(denied_result.value(), denied));
+    while admitted - denied > 1 {
+        let middle = denied + (admitted - denied) / 2;
+        let result = run(Some(middle));
+        if is_retained_denial(result.value(), middle) {
+            denied = middle;
+        } else {
+            assert!(
+                matches!(result.value(), TerminalValue::Proved { .. }),
+                "expected proof above the exact retained boundary, got {:?}",
+                result.value()
+            );
+            admitted = middle;
+        }
+    }
+    eprintln!(
+        "QSL4938 storage-measure route=fsl-analyze owner=AnalysisRetainedBytes four_product_states={} minimum_admitted_bytes={} previous_denial_bytes={} location=fsl-analyze/tests/it/liveness.rs::a_liveness_run_charges_each_product_state_to_retained_bytes",
+        4,
+        admitted,
+        denied,
+    );
 }
 
 /// FR-126-AC-3: monitor states and bindings that share a canonical model key
@@ -1016,7 +1083,6 @@ fn liveness_expands_each_model_key_once() {
             &fixture.documents,
             fixture.initial.clone(),
             &fixture.keys,
-            UNLIMITED,
         ),
         item: fsl_replay::ModelCheckItem::Clause {
             clause: &fixture.clauses[0],
@@ -1031,8 +1097,8 @@ fn liveness_expands_each_model_key_once() {
     let probe = fsl_engine_explicit::model_check::ModelCheckProbe::default();
     let outcome = fsl_engine_explicit::model_check::check_model_with_probe_counters(
         request,
-        &Cancel::new(),
         &probe,
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     assert!(

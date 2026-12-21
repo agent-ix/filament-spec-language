@@ -8,8 +8,10 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::RequestIndex;
 use filament_contract_model::CheckedNodeId;
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
+use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::RequestIndex;
 use serde::{Deserialize, Serialize};
 
 use crate::proof_result::settling::retained_warning_count;
@@ -264,6 +266,8 @@ pub struct AccountingRecord<W> {
         deserialize_with = "present"
     )]
     warnings: Option<Vec<W>>,
+    #[serde(skip)]
+    warning_storage: WarningStorage,
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
@@ -271,6 +275,23 @@ pub struct AccountingRecord<W> {
     )]
     tool: Option<BackendTool>,
 }
+
+#[derive(Debug, Default)]
+struct WarningStorage(Option<std::sync::Arc<StorageLease>>);
+
+impl Clone for WarningStorage {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+
+impl PartialEq for WarningStorage {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for WarningStorage {}
 
 /// The single diagnostic extension member, holding its actual projected stream.
 #[derive(Debug, Serialize)]
@@ -412,7 +433,7 @@ pub enum AccountingCompositionReadError<E: std::error::Error + 'static> {
 }
 
 /// A violation of accounting's identity, applicability or scalar contract.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum AccountingError {
     /// A retained native warning needs its actual request output owner.
     #[error("retained warning accounting requires its originating output owner")]
@@ -423,6 +444,9 @@ pub enum AccountingError {
     /// The originating request cannot fund retained warning comparison/storage.
     #[error("warning accounting admission refused: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// The kernel stopped warning retention or comparison.
+    #[error("warning accounting stopped: {0:?}")]
+    Stopped(Stop),
     /// A native node reference contains an unheld operand or invalid index segment.
     #[error("native accounting requires document-held node operands")]
     NativeReference,
@@ -477,6 +501,7 @@ impl<W> AccountingRecord<W> {
             reached: None,
             constraint: None,
             warnings: None,
+            warning_storage: WarningStorage::default(),
             tool: None,
         })
     }
@@ -853,26 +878,34 @@ impl ItemAccounting {
     pub fn push_warning_once(
         &mut self,
         warning: crate::proof_result::RecordedWarning,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(), AccountingError> {
         if let Some(warnings) = &self.warnings {
             for existing in warnings {
                 if existing
-                    .equal_using(&warning, owner)
-                    .map_err(AccountingError::OutputAdmission)?
+                    .equal_using(&warning, bounds)
+                    .map_err(AccountingError::Stopped)?
                 {
                     return Ok(());
                 }
             }
         }
-        if warning.is_load_buffering() {
-            owner
-                .admit_output_materialization(std::mem::size_of::<
-                    crate::proof_result::RecordedWarning,
-                >())
-                .map_err(AccountingError::OutputAdmission)?;
+        self.result_only()?;
+        bounds.poll().map_err(AccountingError::Stopped)?;
+        owner.admit_projected_nodes(1).map_err(AccountingError::OutputAdmission)?;
+        let warnings = self.warnings.get_or_insert_with(Vec::new);
+        if warnings.len() == warnings.capacity() || self.warning_storage.0.is_none() {
+            let count = warnings.len().checked_add(1)
+                .ok_or(AccountingError::WarningStorageOverflow)?;
+            let bytes = warning_storage_bytes(count.max(warnings.capacity()))?;
+            let lease = storage.reserve(filament_exact::length_amount(bytes))
+                .map_err(AccountingError::Stopped)?;
+            warnings.try_reserve_exact(1).map_err(|_| warning_allocation(bytes))?;
+            self.warning_storage.0 = Some(std::sync::Arc::new(lease));
         }
-        self.push_warning(warning)?;
+        warnings.push(warning);
         Ok(())
     }
     /// Capture the actual final identity and warnings of an existing terminal owner.
@@ -887,7 +920,7 @@ impl ItemAccounting {
         if retained_warning_count(record) != 0 {
             return Err(AccountingError::OutputOwnerRequired);
         }
-        Self::from_admitted_terminal(record)
+        Self::from_admitted_terminal(record, None)
     }
 
     /// Capture retained warning views only after the actual request admits them.
@@ -897,12 +930,24 @@ impl ItemAccounting {
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     pub fn from_terminal_using<A>(
         record: &crate::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, AccountingError> {
-        Self::admit_warning_views(record, owner)?;
-        Self::from_admitted_terminal(record)
+        let lease = Self::admit_warning_views(record, owner, bounds, storage)?;
+        Self::from_admitted_terminal(record, lease)
     }
+}
 
+fn warning_storage_bytes(count: usize) -> Result<usize, AccountingError> {
+    count.checked_mul(std::mem::size_of::<crate::proof_result::RecordedWarning>())
+        .ok_or(AccountingError::WarningStorageOverflow)
+}
+
+fn warning_allocation(requested_bytes: usize) -> AccountingError {
+    AccountingError::Stopped(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes,
+    }))
 }
 
 /// Internal operations on [`ItemAccounting`] used by higher replay layers.
@@ -910,10 +955,13 @@ impl ItemAccounting {
 pub trait ItemAccountingExt: Sized {
     fn admit_warning_views<A>(
         record: &crate::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(), AccountingError>;
+        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<StorageLease>, AccountingError>;
     fn from_admitted_terminal<A>(
         record: &crate::proof_result::TerminalStorage<A>,
+        warning_storage: Option<StorageLease>,
     ) -> Result<Self, AccountingError>;
 }
 
@@ -921,27 +969,27 @@ impl ItemAccountingExt for ItemAccounting {
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn admit_warning_views<A>(
         record: &crate::proof_result::TerminalStorage<A>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<(), AccountingError> {
-        let count = retained_warning_count(record);
-        if count != 0 {
-            let bytes = count
-                .checked_mul(std::mem::size_of::<crate::proof_result::RecordedWarning>())
-                .ok_or(AccountingError::WarningStorageOverflow)?;
-            owner
-                .admit_work(
-                    u64::try_from(count).map_err(|_| AccountingError::WarningStorageOverflow)?,
-                )
-                .map_err(AccountingError::OutputAdmission)?;
-            owner
-                .admit_output_materialization(bytes)
-                .map_err(AccountingError::OutputAdmission)?;
+        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<StorageLease>, AccountingError> {
+        let count = record.warning_count();
+        if count == 0 {
+            return Ok(None);
         }
-        Ok(())
+        bounds.poll().map_err(AccountingError::Stopped)?;
+        let bytes = usize::try_from(record.warning_copy_bytes())
+            .map_err(|_| AccountingError::WarningStorageOverflow)?;
+        let lease = storage.reserve(filament_exact::length_amount(bytes))
+            .map_err(AccountingError::Stopped)?;
+        owner.admit_projected_nodes(filament_exact::length_amount(count))
+            .map_err(AccountingError::OutputAdmission)?;
+        Ok(Some(lease))
     }
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn from_admitted_terminal<A>(
         record: &crate::proof_result::TerminalStorage<A>,
+        warning_storage: Option<StorageLease>,
     ) -> Result<Self, AccountingError> {
         let settlement = if record.settled_by_disposition() {
             AccountingSettlement::Disposition
@@ -950,8 +998,17 @@ impl ItemAccountingExt for ItemAccounting {
         };
         let mut accounting = Self::new(record.request_index(), settlement)?;
         if settlement == AccountingSettlement::Result {
-            for warning in record.warnings() {
-                accounting.push_warning(warning)?;
+            let count = record.warning_count();
+            if count != 0 {
+                let mut warnings = Vec::new();
+                let bytes = warning_storage_bytes(count)?;
+                if warning_storage.is_none() && retained_warning_count(record) != 0 {
+                    return Err(AccountingError::OutputOwnerRequired);
+                }
+                warnings.try_reserve_exact(count).map_err(|_| warning_allocation(bytes))?;
+                warnings.extend(record.warnings());
+                accounting.warnings = Some(warnings);
+                accounting.warning_storage.0 = warning_storage.map(std::sync::Arc::new);
             }
         }
         Ok(accounting)
@@ -1039,12 +1096,19 @@ impl<W: Serialize> AccountingRecord<W> {
     pub fn validate_references_in(
         &self,
         graph: &fsl_package_base::wire_id::WireGraph,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), AccountingReadError> {
         let value = serde_json::to_value(self)?;
         validate_native_node_shapes(&value)?;
-        graph.structural_value(&value).map_err(|message| {
-            AccountingReadError::Reference(message.to_string().into_boxed_str())
-        })?;
+        use fsl_package_base::wire_id::BoundedWireGraphError;
+        let structural = graph
+            .structural_value_bounded(&value, bounds, storage)
+            .map_err(|error| match error {
+                BoundedWireGraphError::Stop(stop) => AccountingReadError::Stopped(stop),
+                BoundedWireGraphError::Graph(error) => AccountingReadError::Graph(Box::new(error)),
+            })?;
+        fsl_foundation::node_wire::discard_node_json(structural);
         Ok(())
     }
 }
@@ -1054,7 +1118,10 @@ impl<W: Serialize> AccountingRecord<W> {
 pub enum AccountingReadError {
     /// The selected native graph could not resolve a held reference.
     #[error("invalid accounting reference: {0}")]
-    Reference(Box<str>),
+    Graph(Box<fsl_package_base::wire_id::WireGraphError>),
+    /// The route stopped during reference validation.
+    #[error("accounting reference validation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// A member is missing, unknown or has the wrong wire type.
     #[error(transparent)]
     Member(#[from] serde_json::Error),

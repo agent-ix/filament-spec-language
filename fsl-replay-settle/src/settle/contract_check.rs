@@ -3,9 +3,12 @@
 
 use crate::settling::refuted_record;
 use crate::TerminalRecord;
+use filament_exact::Stop;
 use fsl_engine_arms::contract_check::ContractReport;
-use fsl_eval::simulation::ExpansionLimit;
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
 use fsl_replay_base::outcome::engine::ContractOutcome;
 use fsl_replay_base::proof_result::InconclusiveCause;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -18,9 +21,19 @@ use ix_trace_rs::implements;
 
 /// The original checked report when its owner refuses context retention.
 pub struct ContractRecordRefusal<'r, 'p> {
+    /// The original checked report, returned unchanged.
     pub original: ContractReport<'r, 'p>,
-    pub failure: fsl_foundation::budget::OutputAdmissionFailure,
+    /// The output owner's refusal to retain the transfer context.
+    pub failure: filament_exact::Stop,
 }
+
+/// A settled contract report: its terminal record, the reproduced
+/// counterexample and its wire, and the refusal the report carried.
+pub type ContractSettled = (
+    TerminalRecord,
+    Option<(ContractCounterexample, ContractWire)>,
+    Option<fsl_replay_base::contract_check::vocabulary::ContractRefusal>,
+);
 
 impl std::fmt::Debug for ContractRecordRefusal<'_, '_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -38,15 +51,8 @@ pub fn settle_contract_report<'r, 'p>(
     index: RequestIndex,
     backend: BackendId,
     report: ContractReport<'r, 'p>,
-    output: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<
-    (
-        TerminalRecord,
-        Option<(ContractCounterexample, ContractWire)>,
-        Option<fsl_replay_base::contract_check::vocabulary::ContractRefusal>,
-    ),
-    ContractRecordRefusal<'r, 'p>,
-> {
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<ContractSettled, Box<ContractRecordRefusal<'r, 'p>>> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
     let request = report.request();
@@ -54,48 +60,34 @@ pub fn settle_contract_report<'r, 'p>(
         SubjectPackage::Source { package, .. } => package.checked().package_name(),
         SubjectPackage::Package(owner) => owner.package().package().name(),
     };
-    if let Err(failure) = crate::settling::admit_transfer_context(
+    let storage = match crate::settling::reserve_transfer_context(
         package,
         &request.claim,
         &request.subject.binding,
         Some(&request.abstract_initial),
-        output,
+        exec.bounds(),
+        exec.storage().budget(),
     ) {
-        return Err(ContractRecordRefusal {
-            original: report,
-            failure,
-        });
-    }
+        Ok(storage) => storage,
+        Err(failure) => return Err(Box::new(ContractRecordRefusal { original: report, failure })),
+    };
     let (outcome, request, selected, part) = report.into_parts();
-    let (mut terminal, witness, original_refusal) = match outcome {
-        Ok(outcome) => {
-            let (record, witness) = settle_contract_outcome(index, backend, outcome);
-            (record, witness, None)
+    let outcome = match outcome {
+        Err(ContractRefusal::Unsupported(form, reason)) => {
+            Ok(ContractOutcome::Unsupported { form, reason })
         }
-        Err(fsl_replay_base::contract_check::vocabulary::ContractRefusal::Unsupported(
-            form,
-            reason,
-        )) => {
-            let (record, witness) = settle_contract_outcome(
-                index,
-                backend,
-                ContractOutcome::Unsupported { form, reason },
-            );
-            (record, witness, None)
+        Err(ContractRefusal::CrossModelState(form, models)) => {
+            Ok(ContractOutcome::CrossModelState { form, models })
         }
-        Err(fsl_replay_base::contract_check::vocabulary::ContractRefusal::CrossModelState(
-            form,
-            models,
-        )) => {
-            let (record, witness) = settle_contract_outcome(
-                index,
-                backend,
-                ContractOutcome::CrossModelState { form, models },
-            );
-            (record, witness, None)
-        }
+        other => other,
+    };
+    let settled = outcome.and_then(|outcome| {
+        settle_contract_outcome(index, backend.clone(), outcome, exec)
+            .map_err(ContractRefusal::Expansion)
+    });
+    let (mut terminal, witness, original_refusal) = match settled {
+        Ok((record, witness)) => (record, witness, None),
         Err(original) => {
-            use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
             let record = match &original {
                 ContractRefusal::OutputAdmission(failure) => {
                     let (code, cause) =
@@ -106,11 +98,14 @@ pub fn settle_contract_report<'r, 'p>(
                         filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause),
                     )
                 }
-                ContractRefusal::Expansion(stop) => match stop.allocation_requested {
-                    Some(requested) => TerminalRecord::allocation_failed_with_location(
-                        index, backend, requested, None,
-                    ),
-                    None => TerminalRecord::failed_with(index, backend, stop.cause),
+                ContractRefusal::Expansion(stop) => match contract_stop_cause(stop, exec) {
+                    Some(cause) => TerminalRecord::incomplete(index, backend, cause),
+                    None => match stop.allocation_requested {
+                        Some(requested) => TerminalRecord::allocation_failed_with_location(
+                            index, backend, requested, None,
+                        ),
+                        None => TerminalRecord::failed_with(index, backend, stop.cause),
+                    },
                 },
                 ContractRefusal::Admission => TerminalRecord::failed_with(
                     index,
@@ -139,14 +134,17 @@ pub fn settle_contract_report<'r, 'p>(
     };
     let context = crate::settling::transfer_context(
         owner,
-        &request.claim,
-        &request.subject.binding,
-        Some(&request.abstract_initial),
-        false,
+        crate::settling::TransferSubject {
+            claim: &request.claim,
+            binding: &request.subject.binding,
+            abstract_initial: Some(&request.abstract_initial),
+            stutter_closure: false,
+        },
         terminal.value(),
         filament_checked::model::capability::Capability::OperationContract,
         Some(selected),
         part,
+        storage,
     );
     terminal = crate::settling::retain_transfer_context(terminal, Some(context));
     Ok((terminal, witness, original_refusal))
@@ -154,14 +152,18 @@ pub fn settle_contract_report<'r, 'p>(
 
 type ContractWire =
     Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
+type ContractRow = (
+    TerminalRecord,
+    Option<(ContractCounterexample, ContractWire)>,
+);
 type ContractOutcomeInput = ContractOutcome<
     Box<ReproducedContractViolation>,
     Box<ContractWire>,
     ContractForm,
     ContractCheckUnsupported,
     filament_exact::CancelCause,
-    fsl_eval::simulation::ExpansionStop,
-    filament_exact::ScalarLimits,
+    ExpansionStop,
+    filament_exact::ValueLimits,
 >;
 
 /// FSpec FR-483: a `refuted` record whose `contract-counterexample` the
@@ -174,23 +176,31 @@ fn refuted_by_contract(
     refuted_record(request_index, backend, None)
 }
 
+fn contract_stop_cause(stop: &ExpansionStop, exec: &Exec<'_>) -> Option<IncompleteCause> {
+    match stop.kernel_stop()? {
+        Stop::Cancelled { cause } => Some(IncompleteCause::Cancelled { source: *cause }),
+        other => exec
+            .stop_record(other.clone())
+            .ok()
+            .map(|stop| IncompleteCause::Stopped { stop }),
+    }
+}
+
 /// Settle one operation-contract outcome as its FR-331 terminal record.
 #[implements("FR-1051-AC-37", "FSpec-FR-483-AC-2")]
 pub(super) fn settle_contract_outcome(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     outcome: ContractOutcomeInput,
-) -> (
-    TerminalRecord,
-    Option<(ContractCounterexample, ContractWire)>,
-) {
+    exec: &Exec<'_>,
+) -> Result<ContractRow, ExpansionStop> {
     let incomplete = |cause| {
         (
             TerminalRecord::incomplete(index, backend.clone(), cause),
             None,
         )
     };
-    match outcome {
+    Ok(match outcome {
         ContractOutcome::ReplayRefused => (
             TerminalRecord::inconclusive(
                 index,
@@ -202,7 +212,7 @@ pub(super) fn settle_contract_outcome(
         ContractOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
         ContractOutcome::Refuted(reproduced, wire) => (
             refuted_by_contract(index, backend, &reproduced),
-            Some((reproduced.counterexample().clone(), *wire)),
+            Some((reproduced.into_counterexample(), *wire)),
         ),
         ContractOutcome::ReplayParity => (
             TerminalRecord::inconclusive(
@@ -237,21 +247,25 @@ pub(super) fn settle_contract_outcome(
         ContractOutcome::Cancelled(source) => incomplete(IncompleteCause::Cancelled { source }),
         ContractOutcome::Stopped {
             stop,
-            meter,
             max_candidates,
-        } => incomplete(match stop.limit {
-            Some(ExpansionLimit::EvaluationMeter(counter)) => IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter { counter },
-                value: fsl_replay_base::model_check::limits::meter_bound(&meter, counter),
-                required: None,
-            },
-            Some(ExpansionLimit::MaxCandidates) => IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::MaxCandidates,
-                value: max_candidates,
-                required: None,
-            },
-            None => IncompleteCause::ResourceExhausted,
-        }),
+            ..
+        } => {
+            if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() {
+                return contract_stop_cause(&stop, exec).map(incomplete).ok_or(stop);
+            }
+            match stop.limit {
+                Some(ExpansionLimit::MaxCandidates) => incomplete(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::MaxCandidates,
+                    value: max_candidates,
+                    required: None,
+                }),
+                // A value or storage limit with no kernel stop beside it names
+                // no budget of this check.
+                Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) | None => {
+                    incomplete(IncompleteCause::ResourceExhausted)
+                }
+            }
+        }
         ContractOutcome::Unsupported { form, reason } => (
             TerminalRecord::unsupported(
                 index,
@@ -271,7 +285,7 @@ pub(super) fn settle_contract_outcome(
             ),
             None,
         ),
-    }
+    })
 }
 
 #[cfg(test)]
@@ -282,11 +296,15 @@ mod tests {
     #[trace("FR-1051-AC-37", "FSpec-FR-483-AC-2")]
     #[test]
     fn a_vacuous_contract_is_native_inconclusive_without_certification() {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let exec = fixture.exec();
         let (record, counterexample) = settle_contract_outcome(
             RequestIndex::new(0),
             BackendId::new("operation-contract"),
             ContractOutcome::Vacuous,
-        );
+            &exec,
+        )
+        .expect("vacuity settles a contract row");
         assert!(
             matches!(
                 record.value(),

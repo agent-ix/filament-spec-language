@@ -14,7 +14,7 @@
 use crate::hyper_projected_support::{aligned, AGREE, IDLE, MID_OPERATION};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::{Cancel, Charge, ChargePoint, Identifier, Meter, Undefined};
+use filament_exact::{Cancel, Undefined};
 use fsl_analyze::model_check::{
     FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
 };
@@ -22,15 +22,13 @@ use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, S
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_eval::temporal::AtomReading;
+use fsl_eval::context::EvalContext;
 use fsl_replay::{
     BoundCovers, Code, HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome,
-    HyperStep, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelTraceRefusal,
-    ReplayRefusal, StepMark, UndecidedCause,
+    HyperStep, ModelCheckLimits, ModelTraceRefusal, ReplayRefusal, StepMark, UndecidedCause,
 };
 use ix_trace_rs::trace;
 use std::cell::RefCell;
-
-use crate::counter::ZERO;
 
 use crate::hyper_support::{
     input, inputs, positions, refuted, Exhausted, Refusing, KERNEL_MOD_FUNCTION,
@@ -455,27 +453,42 @@ fn a_match_no_joint_step_satisfies_holds_and_is_never_vacuous() {
 /// refused at a joint visible step leaves the item `Undecided` with
 /// `MatchUndetermined`, never `Holds`. S3 does not lower hyper `match` blocks
 /// to checked nodes the clause evaluator can run yet, so the `StepMatch` seam
-/// is replaced by a stub that charges a meter admitting no work (`Exhausted`)
-/// or refuses (`Refusing`); no conjunct calls a function, and the evaluator's
-/// own meter path is not run here.
+/// is replaced by a stub that is stopped (`Exhausted`) or refuses
+/// (`Refusing`); no conjunct calls a function.
 #[trace("TC-603", "FR-178-AC-6")]
 #[test]
 fn an_incomplete_or_refused_match_is_undetermined_and_never_holds() {
     let world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    for matcher in [&Exhausted as &dyn fsl_eval::hyper::StepMatch, &Refusing] {
-        let outcome = world
-            .run_through(
-                &world.seams(),
-                matcher,
-                ModelCheckLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the run is not refused");
-        let HyperOutcome::Undecided { cause, .. } = outcome else {
-            panic!("expected no decision, got {outcome:?}");
-        };
-        assert_eq!(cause, UndecidedCause::MatchUndetermined);
-    }
+    let refused = world
+        .run_through(
+            &world.seams(),
+            &Refusing,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the refusal is not a Stop");
+    let HyperOutcome::Undecided { cause, .. } = refused else {
+        panic!("a refused match leaves no decision: {refused:?}");
+    };
+    assert_eq!(cause, UndecidedCause::MatchUndetermined);
+
+    let stopped = world
+        .run_through(
+            &world.seams(),
+            &Exhausted,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the kernel Stop is an outcome");
+    assert!(matches!(
+        stopped,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            },
+            ..
+        }
+    ), "the match Stop remains explicit: {stopped:?}");
 }
 
 /// FR-183-AC-7: FR-178-AC-9's `Undefined` counterexample, whose paths each
@@ -522,7 +535,7 @@ fn marks_on_the_wrong_kind_or_of_the_wrong_length_are_refused_as_malformed() {
     let world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let projected = refuted(run(&world));
     assert!(projected.marks_match_kind());
-    let mut short = projected.clone();
+    let mut short = refuted(run(&world));
     short.traces[0].marks.clear();
     let mut marked_lockstep = projected;
     marked_lockstep.kind = HyperCounterexampleKind::Lockstep { loop_entry: 0 };
@@ -536,11 +549,9 @@ fn marks_on_the_wrong_kind_or_of_the_wrong_length_are_refused_as_malformed() {
 }
 
 /// The reads the body's atoms get, kept in order, each as the states'
-/// `(h, l, busy)` of every component. A read of a tuple the run already read
-/// answers `again` when that is `Incomplete`.
+/// `(h, l, busy)` of every component.
 struct Probe<'w> {
     inner: crate::hyper_world::Seams<'w>,
-    incomplete_again: bool,
     log: RefCell<Vec<Vec<i64>>>,
 }
 
@@ -560,32 +571,20 @@ impl HyperLetters for Probe<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let tuple: Vec<i64> = states
             .iter()
             .flat_map(|state| [high(state), low(state), busy_of(state)])
             .collect();
-        let again = self.log.borrow().contains(&tuple);
         self.log.borrow_mut().push(tuple);
-        if again && self.incomplete_again {
-            return Err(fsl_eval::model_subject::AtomStop::Incomplete(
-                Meter::new(ZERO)
-                    .charge(Charge::new(ChargePoint::GraphExpand))
-                    .expect_err("a meter that admits no work refuses a charge"),
-            ));
-        }
-        self.inner.atom(atom, instance, states, meter)
+        self.inner.atom(atom, instance, states, exec)
     }
 }
 
-fn probed(
-    world: &World,
-    incomplete_again: bool,
-) -> (Result<HyperOutcome, ModelCheckRefusal>, Probe<'_>) {
+fn probed(world: &World) -> (Result<HyperOutcome, ModelCheckRefusal>, Probe<'_>) {
     let probe = Probe {
         inner: world.seams(),
-        incomplete_again,
         log: RefCell::new(Vec::new()),
     };
     let outcome = world.run_through(
@@ -608,7 +607,7 @@ fn probed(
 #[test]
 fn a_rejecting_state_is_confirmed_over_the_projected_positions_only() {
     let world = World::busy(Vault::BusyLeaky, &MID_OPERATION, &aligned(&[]));
-    let (outcome, probe) = probed(&world, false);
+    let (outcome, probe) = probed(&world);
     let counterexample = refuted(outcome.expect("the run is not refused"));
     assert_eq!(counterexample.kind, HyperCounterexampleKind::Projected);
     // a: (h 0, l 0, busy 0), b: (h 1, l 1, busy 1) after its `mix` and `step(0)`.
@@ -617,26 +616,6 @@ fn a_rejecting_state_is_confirmed_over_the_projected_positions_only() {
     assert_eq!(probe.reads(&[0, 0, 0, 1, 0, 0]), 0);
     // The initial tuple is read by the product and again by the evaluator.
     assert_eq!(probe.reads(&[0, 0, 0, 1, 0, 1]), 2);
-}
-
-/// An evaluator that runs out of its meter while it confirms a rejecting state
-/// has no verdict: the item stops with `EvaluationMeter`, never `Violated`.
-#[trace("TC-603")]
-#[test]
-fn an_evaluator_that_runs_out_while_confirming_stops_the_item() {
-    let world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
-    let (outcome, _) = probed(&world, true);
-    let outcome = outcome.expect("the run is not refused");
-    let HyperOutcome::Stopped { cause, limit, .. } = outcome else {
-        panic!("expected the item to stop, got {outcome:?}");
-    };
-    assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-    assert_eq!(
-        limit.map(|reached| reached.limit),
-        Some(ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        })
-    );
 }
 
 /// The first product state in breadth-first order wins between an undefined
@@ -665,9 +644,9 @@ impl StepMatch for UndefinedOnOne<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        Ok(match self.0.universal(instance, steps, meter)? {
+        Ok(match self.0.universal(instance, steps, exec)? {
             MatchReading::Holds if input_of(&steps[0]) == Some(1) => MatchReading::Undefined {
                 conjunct: 1,
                 cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
@@ -680,7 +659,7 @@ impl StepMatch for UndefinedOnOne<'_> {
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-6 clause has no existential conjunct")
     }
@@ -791,10 +770,10 @@ fn the_first_refuted_instance_ends_the_search_whatever_its_depth() {
 #[test]
 fn an_align_skip_key_selects_the_operation_of_its_own_declaring_type() {
     let world = World::busy(Vault::Busy, &IDLE, &aligned(&[]));
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let key = |declaring: DeclarationKey, operation: &str| OperationKey {
         declaring,
-        operation: Identifier::new(operation).expect("an identifier"),
+        operation: fsl_replay_base::test_support::fixture_identifier(operation),
     };
     let mix = system
         .operation_text_of(&key(hyper_key("Vault"), "mix"))

@@ -6,7 +6,7 @@
 //! (FR-287-AC-3 to AC-9).
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::Category;
-use fsl_cst::{cst::TokenClass, SyntaxLimits};
+use fsl_cst::SyntaxLimits;
 use fsl_foundation::diagnostic::Staged;
 use fsl_foundation::source::SourceReadCause;
 use fsl_foundation::{Source, SourceIdentity};
@@ -40,7 +40,6 @@ fn parse_with(
     let document = OutcomeDocument::from_parse(&result);
     (result, document)
 }
-
 fn document_value(document: &OutcomeDocument) -> Value {
     serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(document)
@@ -89,8 +88,6 @@ fn the_fixture_parses_to_an_admissible_source_and_a_success_document() {
                         "used": syntax.cst().tokens().len().to_string()},
                     {"setting": "s1.nodes", "bound": limits.nodes.to_string(),
                         "used": syntax.cst().nodes().len().to_string()},
-                    {"setting": "s1.work_units", "bound": syntax.parser_work().budget.to_string(),
-                        "used": syntax.parser_work().steps.to_string()},
                 ],
             }
         })
@@ -263,9 +260,9 @@ fn parse_and_format_take_the_two_source_labels() {
 }
 
 /// FR-256-AC-5 (TC-750): `parse` takes its S1 limits as given. The defaults
-/// refuse a 100,000-deep source `stage_limit_exceeded` (exit 22); the limits
-/// raised to fit parse it (exit 0). `s1.work_units` lowered below the
-/// source's need refuses and raised admits it.
+/// refuse a 100,000-deep source `stage_limit_exceeded` (exit 22); limits
+/// raised to fit parse it (exit 0). A low token bound also stops S1 with its
+/// typed token-count limit, while the fixture fits the default bound.
 #[test]
 #[trace("TC-750", "FR-256-AC-5")]
 fn parse_takes_caller_limits_as_given() {
@@ -287,27 +284,24 @@ fn parse_takes_caller_limits_as_given() {
         source_bytes: 10_000_000,
         tokens: 1_000_000,
         nodes: 10_000_000,
-        work_units: 256,
         ..defaults
     };
     let (_, parsed) = parse_with(&identity, "deep.native", text.as_bytes(), raised);
     assert_eq!(parsed.category().exit_code(), 0);
     assert_eq!(document_value(&parsed)["category"], "success");
 
-    for (units, exit) in [(16, 22), (24, 0), (256, 0)] {
+    for (tokens, exit) in [(0, 22), (defaults.tokens, 0)] {
         let limits = SyntaxLimits {
-            work_units: units,
+            tokens,
             ..defaults
         };
         let (_, document) = parse_with(&identity, "unit.native", FIXTURE, limits);
-        assert_eq!(document.category().exit_code(), exit, "{units}");
+        assert_eq!(document.category().exit_code(), exit, "{tokens}");
         if exit == 22 {
             let value = document_value(&document);
-            assert_eq!(value["diagnostics"][0]["cause"], "work-budget-exceeded");
-            assert!(value["diagnostics"][0]["message"]
-                .as_str()
-                .unwrap()
-                .contains("S1 work limit"));
+            assert_eq!(value["category"], "incomplete");
+            assert_eq!(value["last_stage"], "S1");
+            assert_eq!(value["diagnostics"][0]["cause"], "token-count-exceeded");
         }
     }
 }
@@ -333,46 +327,4 @@ fn a_recovered_unit_refuses_at_s1_with_both_diagnostics() {
     let value = document_value(&document);
     assert_eq!(value["last_stage"], "S1");
     assert_eq!(value["diagnostics"].as_array().map(Vec::len), Some(2));
-}
-
-/// FR-663-AC-7 (QSL-4594): the `s1.work_units` usage row a successful `parse`
-/// reports is the parser steps taken against the step budgets applied, summed
-/// over the engine runs, and never shows more used than the bound.
-///
-/// A clean parse makes two engine runs (selection prelude, main parse), each held
-/// to (significant tokens + 1) * 288 steps at the default limit, so the bound is
-/// 2 * (tokens + 1) * 288 (43200 for this fixture's 74 tokens). The steps are not read from the report's
-/// own ledger: the parse's total charges (`work().s1`, counted by the
-/// cancellation handle) are the lexer's one charge per CST leaf plus the
-/// parser steps, so steps = charges - leaves.
-#[test]
-#[trace("FR-663-AC-7")]
-fn parse_work_units_never_exceed_reported_bound() {
-    let identity = SourceIdentity::new("agent-ix", "test:work-bound");
-    let (result, document) = parse_with(
-        &identity,
-        "tests/fixtures/spine-compile.native",
-        FIXTURE,
-        SyntaxLimits::default(),
-    );
-    let parsed = result.as_ref().expect("the fixture parses");
-    let value = document_value(&document);
-    let row = value["result"]["usage"]
-        .as_array()
-        .expect("usage rows")
-        .iter()
-        .find(|row| row["setting"] == "s1.work_units")
-        .expect("the work row");
-    let number = |field: &str| -> u128 { row[field].as_str().unwrap().parse().unwrap() };
-    let (bound, used) = (number("bound"), number("used"));
-    let cst = parsed.value().syntax().cst();
-    let significant = cst
-        .tokens()
-        .iter()
-        .filter(|token| token.class() == TokenClass::Token)
-        .count() as u128;
-    assert_eq!(bound, 2 * (significant + 1) * 288, "two engine runs");
-    let leaves = cst.tokens().len() as u128;
-    assert_eq!(used, u128::from(parsed.work().s1) - leaves);
-    assert!(used < bound, "used {used} against a bound of {bound}");
 }

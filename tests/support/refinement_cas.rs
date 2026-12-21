@@ -20,15 +20,16 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ScalarLimits, Value};
+use filament_exact::Value;
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_foundation::SourceIdentity;
-use fsl_package_base::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::check::SourceCheckedGraph;
+use fsl_package::{link_prepared, CheckedPackage, EmitLimits, EmitRefusal, UseEmissionBudget};
+use fsl_replay_base::test_support::prelude::fixture_integer_value;
+use fsl_semantics::check::{ContextSourcePreparedCheckRefusal, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};
@@ -41,38 +42,19 @@ pub const CAS: &str = "example/counter-cas";
 /// `Third` and no refinement names.
 pub const THIRD: &str = "example/counter-third";
 
+/// A fixture check or prepared-owner linking failure, retaining any bounded
+/// stop from the source check or package writer.
+#[derive(Debug)]
+pub enum RefinementCheckError {
+    /// The source check refused or stopped under its caller context.
+    Source(ContextSourcePreparedCheckRefusal<fsl_package::EmitRefusal>),
+    /// The prepared graph could not be linked with its original owner.
+    /// `EmitRefusal::Stopped` preserves a bounded stop as a distinct outcome.
+    Link(EmitRefusal),
+}
+
 const INTEGER: &str = "ix://filament/native/Integer";
 const BOOLEAN: &str = "ix://filament/native/Boolean";
-
-/// A budget no fixture evaluation exhausts.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
-/// A budget that admits no charge.
-pub const ZERO: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
 
 fn ident(package: &str, suffix: &str) -> String {
     format!("ix://{package}/{suffix}")
@@ -698,30 +680,36 @@ pub fn documents(variant: Variant) -> Vec<Vec<u8>> {
 /// The selected model documents admitted as one package input.
 pub fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
     let documents = documents(variant);
-    fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap()
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
 }
 
-/// The checked graph of the unit with `refinement`, or its refusals.
-pub fn check(variant: Variant, refinement: &str) -> Result<SourceCheckedGraph, String> {
+/// The linked package of the unit with `refinement`, or its typed refusal.
+pub fn check(variant: Variant, refinement: &str) -> Result<CheckedPackage, RefinementCheckError> {
     check_with_internals(variant, refinement, None)
 }
 
-/// The checked graph with the compilation's protocol refinement internals.
+/// The linked package with the compilation's protocol refinement internals.
 pub fn check_with_internals(
     variant: Variant,
     refinement: &str,
     internals: Option<serde_json::Value>,
-) -> Result<SourceCheckedGraph, String> {
+) -> Result<CheckedPackage, RefinementCheckError> {
     check_with_internals_mode(variant, refinement, internals, CheckMode::Linked)
 }
 
-/// The checked graph of the unit with `refinement` under `mode`.
+/// The linked package of the unit with `refinement` under `mode`.
 pub fn check_with_internals_mode(
     variant: Variant,
     refinement: &str,
     internals: Option<serde_json::Value>,
     mode: CheckMode,
-) -> Result<SourceCheckedGraph, String> {
+) -> Result<CheckedPackage, RefinementCheckError> {
     let documents = packages(variant);
     let text = unit_text(&documents, refinement, variant);
     let parsed = fsl_cst::parse(
@@ -734,10 +722,13 @@ pub fn check_with_internals_mode(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let models = admit_unit(
         &built.selections().models,
         &documents,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the model selections admit")
     .with_parsed_operation_clauses(|text| {
@@ -745,7 +736,7 @@ pub fn check_with_internals_mode(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
-            &filament_exact::Cancel::new(),
+            fixture.bounds().cancel(),
         )
     })
     .expect("the operation clauses parse");
@@ -755,14 +746,19 @@ pub fn check_with_internals_mode(
         built,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles");
     let declarations = match internals {
         Some(internals) => declarations.with_refinement_internals(internals),
         None => declarations.with_unwritten_refinements(),
     };
-    declarations
-        .check(
+    let mut source_owner =
+        UseEmissionBudget::new(EmitLimits::new(u64::MAX), fixture.bounds().cancel());
+    let graph = source_owner
+        .check_source_with_execution(
+            declarations,
             if variant.kernel {
                 CheckMode::Kernel
             } else {
@@ -770,8 +766,12 @@ pub fn check_with_internals_mode(
             },
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
+            fixture.bounds(),
+            fixture.storage(),
+            false,
         )
-        .map_err(|refusals| format!("{refusals:?}"))
+        .map_err(RefinementCheckError::Source)?;
+    link_prepared(graph, source_owner).map_err(RefinementCheckError::Link)
 }
 
 /// An initialization snapshot of the counters `keys` of `package`, whose
@@ -880,11 +880,10 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let keys: Vec<String> = keys.iter().map(|key| (*key).to_owned()).collect();
-        let graph = check_with_internals_mode(variant, refinement, internals, mode).unwrap_or_else(
-            |refusals| {
-                panic!("{refinement}: the unit checks: {refusals}");
-            },
-        );
+        let package = check_with_internals_mode(variant, refinement, internals, mode)
+            .unwrap_or_else(|refusals| {
+                panic!("{refinement}: the unit checks: {refusals:?}");
+            });
         let mut snapshots = BTreeMap::new();
         let spec_initial_value = if variant.tick {
             json!({"value": {"integer": "0"}, "id": {"integer": "0"}})
@@ -934,7 +933,7 @@ impl World {
         );
         Self {
             keys,
-            package: CheckedPackage::link(graph),
+            package,
             packages: packages(variant),
             snapshots,
             spec_initial,
@@ -997,13 +996,8 @@ impl World {
     }
 
     /// The request that builds the system over `model` with `initial`
-    /// states, evaluating each clause under `meter`.
-    pub fn request(
-        &self,
-        model: &str,
-        initial: Vec<DocumentRef>,
-        meter: ScalarLimits,
-    ) -> ModelSimulationRequest<'_> {
+    /// states.
+    pub fn request(&self, model: &str, initial: Vec<DocumentRef>) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
@@ -1019,15 +1013,14 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
-                emit: fsl_package_base::EmitLimits::fixture(),
+                emit: EmitLimits::fixture(),
             },
         }
     }
 
     /// The concrete subject's request.
-    pub fn concrete_request(&self, meter: ScalarLimits) -> ModelSimulationRequest<'_> {
-        self.request(CAS, vec![self.cas_initial.clone()], meter)
+    pub fn concrete_request(&self) -> ModelSimulationRequest<'_> {
+        self.request(CAS, vec![self.cas_initial.clone()])
     }
 
     /// The unit's one refinement.
@@ -1041,18 +1034,23 @@ impl World {
         )
     }
 
-    /// The abstract subject's system, evaluating each clause under `meter`.
-    pub fn abstract_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        self.system(SPEC, &self.spec_initial, meter)
+    /// The abstract subject's system, admitted under `ctx`.
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        self.system(SPEC, &self.spec_initial, ctx)
     }
 
-    /// The concrete subject's system, evaluating each clause under `meter`.
-    pub fn concrete_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        self.system(CAS, &self.cas_initial, meter)
+    /// The concrete subject's system, admitted under `ctx`.
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        self.system(CAS, &self.cas_initial, ctx)
     }
 
-    fn system(&self, model: &str, initial: &DocumentRef, meter: ScalarLimits) -> ModelSystem<'_> {
-        self.try_system(model, initial, meter)
+    fn system(
+        &self,
+        model: &str,
+        initial: &DocumentRef,
+        ctx: &mut EvalContext<'_>,
+    ) -> ModelSystem<'_> {
+        self.try_system(model, initial, ctx)
             .expect("the model system admits")
     }
 
@@ -1061,24 +1059,34 @@ impl World {
         &self,
         model: &str,
         initial: &DocumentRef,
-        meter: ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelSystem<'_>, AdmissionFailure> {
-        ModelSystem::over_model(self.request(model, vec![initial.clone()], meter), model)
+        ModelSystem::over_model(self.request(model, vec![initial.clone()]), model, ctx)
     }
 
     /// The system over the unit's third model.
-    pub fn third_system(&self) -> ModelSystem<'_> {
-        self.system(THIRD, &self.third_initial, UNLIMITED)
+    pub fn third_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        self.system(THIRD, &self.third_initial, ctx)
     }
 
     /// A system over `model`, a model the unit does not select.
-    pub fn unselected_system(&self, model: &str) -> Result<ModelSystem<'_>, AdmissionFailure> {
-        self.try_system(model, &self.cas_initial, UNLIMITED)
+    pub fn unselected_system(
+        &self,
+        model: &str,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<ModelSystem<'_>, AdmissionFailure> {
+        self.try_system(model, &self.cas_initial, ctx)
     }
 }
 
 fn integer(value: i64) -> Value {
-    Value::Integer(Integer::from(value))
+    Value::Integer(fixture_integer_value(i128::from(value)))
+}
+
+fn stored(value: Value) -> filament_exact::StorageBox<Value> {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    filament_exact::StorageBox::admitted(value, fixture.bounds(), fixture.storage())
+        .expect("the fixture field fits")
 }
 
 /// The abstract state with the one counter `c` at `value`.
@@ -1090,7 +1098,7 @@ pub fn spec_state(value: i64) -> ModelState {
                 Arc::<str>::from("c"),
                 Arc::new(StateObject {
                     type_identity: key(SPEC, "Counter"),
-                    fields: BTreeMap::from([(key(SPEC, "Counter/value"), integer(value))]),
+                    fields: BTreeMap::from([(key(SPEC, "Counter/value"), stored(integer(value)))]),
                 }),
             )])),
         )]),
@@ -1101,7 +1109,9 @@ pub fn spec_state(value: i64) -> ModelState {
 /// The concrete state `(value, tmpA, busyA, tmpB, busyB)` of the one counter
 /// `c`.
 pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool) -> ModelState {
-    let field = |name: &str, value: Value| (key(CAS, &format!("Counter/{name}")), value);
+    let field = |name: &str, value: filament_exact::StorageBox<Value>| {
+        (key(CAS, &format!("Counter/{name}")), value)
+    };
     ModelState {
         populations: BTreeMap::from([(
             key(CAS, "counters"),
@@ -1110,11 +1120,11 @@ pub fn cas_state(value: i64, tmp_a: i64, busy_a: bool, tmp_b: i64, busy_b: bool)
                 Arc::new(StateObject {
                     type_identity: key(CAS, "Counter"),
                     fields: BTreeMap::from([
-                        field("value", integer(value)),
-                        field("tmpA", integer(tmp_a)),
-                        field("busyA", Value::Boolean(busy_a)),
-                        field("tmpB", integer(tmp_b)),
-                        field("busyB", Value::Boolean(busy_b)),
+                        field("value", stored(integer(value))),
+                        field("tmpA", stored(integer(tmp_a))),
+                        field("busyA", stored(Value::Boolean(busy_a))),
+                        field("tmpB", stored(integer(tmp_b))),
+                        field("busyB", stored(Value::Boolean(busy_b))),
                     ]),
                 }),
             )])),

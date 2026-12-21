@@ -17,7 +17,8 @@ use filament_canonical::{Encode, Error, Limits, Sink, Writer};
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::node::StepIdentityField;
-use filament_exact::{Cancel, Meter};
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{
     check_protocol, every_protocol_step_is_visible_for_test, ModelCheckRefusal,
     ProtocolCheckRequest,
@@ -101,7 +102,7 @@ fn run_with_depth(case: &Case, letters: &dyn ModelLetters, max_depth: Option<usi
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -111,7 +112,11 @@ struct Plain;
 impl ModelLetters for Plain {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -120,7 +125,7 @@ impl ModelLetters for Plain {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(AtomReading::True)
     }
@@ -132,7 +137,11 @@ struct Reading(ClauseStepReads);
 impl ModelLetters for Reading {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -145,7 +154,7 @@ impl ModelLetters for Reading {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(AtomReading::True)
     }
@@ -165,8 +174,10 @@ fn a_step_reading_claim_sees_every_protocol_step() {
         clause: case.clause(),
         letters,
     };
-    assert!(every_protocol_step_is_visible_for_test(item(&reading)).expect("prepares"));
-    assert!(!every_protocol_step_is_visible_for_test(item(&Plain)).expect("prepares"));
+    let root = TestRoot::new();
+    let exec = root.exec();
+    assert!(every_protocol_step_is_visible_for_test(item(&reading), &exec).expect("prepares"));
+    assert!(!every_protocol_step_is_visible_for_test(item(&Plain), &exec).expect("prepares"));
 }
 
 /// How a read turns a position into the identity bytes of one read. The
@@ -217,7 +228,11 @@ impl Recorder {
 impl ModelLetters for Recorder {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -243,7 +258,7 @@ impl ModelLetters for Recorder {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let position = self.position.lock().unwrap().clone();
         let bytes = |field, node| {
@@ -542,10 +557,10 @@ fn the_ordinal_of_a_read_message_advances_with_each_occurrence() {
 fn run_real(case: &Case, max_depth: Option<usize>) -> Checked {
     use fsl_eval::simulation::model::ModelSystem;
     let model =
-        ModelSystem::new(case.subject("Chat").model.simulation).expect("the subject admits");
+        ModelSystem::new(case.subject("Chat").model.simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &case.checked.checked().temporal_clauses()[0];
     let letters = model
-        .clause_letters(node)
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
         .expect("the production letters build");
     assert!(
         matches!(letters.step_reads(), StepReads::Source(reads) if !reads.message.is_empty() || !reads.delivery.is_empty()),

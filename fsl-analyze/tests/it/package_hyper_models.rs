@@ -89,8 +89,7 @@ fn two_model_parity(equal: bool) {
 }
 
 fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bool) {
-    use crate::counter::UNLIMITED;
-    use filament_exact::{Cancel, Meter, ValueType};
+    use filament_exact::{EffectiveId, ValueType};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch, HyperLetters, ParameterBinding};
@@ -105,9 +104,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
         ProductClosure, ProductClosureCheck,
     };
+    use fsl_replay_base::test_support::{fixture_origin, FixtureCheckedCopy};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::ObservationLimits;
 
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source oracle before deletion");
     let source = compiled.checked();
@@ -117,8 +119,12 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         std::fs::read(ws.path("model.json")).expect("model"),
         std::fs::read(ws.path("other.json")).expect("other model"),
     ];
-    let packages =
-        fsl_model_intake::package_input(models.iter().map(Vec::as_slice)).expect("models admit");
+    let packages = fsl_model_intake::package_input(
+        models.iter().map(Vec::as_slice),
+        root.bounds(),
+        exec.builder(),
+    )
+    .expect("models admit");
     let snapshot = std::fs::read(ws.path("snapshot-0.json")).expect("initial snapshot");
     let snapshots = [(
         fsl_semantics::model::observation::document_reference(&snapshot)
@@ -129,36 +135,50 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     .collect();
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, &packages, limits).expect("package");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality join"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, root.bounds(), exec.builder())
+                .expect("equality join")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("supply joins");
     let row = bare.claim_name("Same").expect("claim name");
     let occurrence = OccurrenceKey::new(
-        bare.node_key(&row.declaration).expect("claim key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        bare.node_key(&row.declaration, root.bounds(), exec.builder())
+            .expect("bounded claim key")
+            .expect("claim key"),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
     let selection = fsl_analyze::analyze::document::SubjectSelection::default_over(&snapshots);
     let binding = selection.binding(&packages, &snapshots);
-    let input = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default())
-        .expect("package input");
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        root.bounds(),
+        exec.builder(),
+    )
+    .expect("package input");
     let (package_source_clause, package_metadata) = input
-        .hyper_clause_with_source(&occurrence, 10_000)
+        .hyper_clause_with_source(&occurrence, 10_000, root.bounds(), exec.builder())
         .expect("checked package form");
     let clause = &package_source_clause;
     let simulation = ModelSimulationRequest {
@@ -173,7 +193,6 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: UNLIMITED,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -191,6 +210,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 package_metadata
                     .subject_models()
                     .expect("package hyper clause has authenticated subject models"),
+                &mut exec,
             )
             .expect("package scoped model")
         })
@@ -204,6 +224,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 source_simulation.clone(),
                 source_evaluator_clause,
                 alias.as_str(),
+                &mut exec,
             )
             .expect("source scoped model")
         })
@@ -222,16 +243,22 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
     // reads: the package input, the package system over it, and the source
     // system over the checked graph's own types or over a copy of them. A
     // model built without them would read none.
-    let copied_types = source.checked().scope().types().clone();
+    let copied_types = source
+        .checked()
+        .scope()
+        .types()
+        .checked_copy(root.bounds(), exec.builder())
+        .expect("bounded type environment copy");
     let mut copied_simulation = source_simulation.clone();
     copied_simulation.input.types = &copied_types;
-    let copied_system =
-        ModelSystem::new(copied_simulation).expect("source system over copied types");
+    let copied_system = ModelSystem::new(copied_simulation, &mut exec)
+        .expect("source system over copied types");
     for parameter in package_source_clause.parameters() {
-        let object = parameter.object().clone();
+        let object = parameter.object();
         let stored = input
             .refinement_model()
-            .overlapping_populations(object.clone());
+            .overlapping_populations(object, root.bounds(), exec.builder())
+            .expect("bounded population overlap");
         assert_eq!(stored.len(), 1, "{}", parameter.name());
         let covering = Ok(Some(stored[0].clone()));
         for (route, models) in [
@@ -255,13 +282,17 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             for model in models {
                 // A system over one of the two models holds no domain of the
                 // other model's types.
-                let domains = model.overlapping_populations(object.clone());
+                let domains = model
+                    .overlapping_populations(object, root.bounds(), exec.builder())
+                    .expect("bounded population overlap");
                 if domains.is_empty() {
                     continue;
                 }
                 assert_eq!(domains, stored, "{route} {}", parameter.name());
                 assert_eq!(
-                    model.covering_population(object.clone()),
+                    model
+                        .covering_population(object, root.bounds(), exec.builder())
+                        .expect("bounded population coverage"),
                     covering,
                     "{route} {}",
                     parameter.name()
@@ -279,8 +310,19 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             .iter()
             .position(|alias| alias == parameter.alias())
             .expect("parameter alias");
+        let object = parameter.object();
+        let owner = object
+            .checked_owner_effective_type(root.bounds(), exec.builder())
+            .expect("bounded parameter owner");
+        let object = EffectiveId::construct(
+            owner.as_ref(),
+            object.original().clone(),
+            root.bounds(),
+            exec.builder(),
+        )
+        .expect("bounded parameter identity");
         let binding = package_systems[slot]
-            .instances(&ValueType::Reference(parameter.object().clone()))
+            .instances(&ValueType::Reference(object), root.bounds(), exec.builder())
             .expect("parameter universe")
             .into_iter()
             .next()
@@ -291,34 +333,40 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         });
     }
     let letters =
-        CheckedHyperLetters::for_evaluator(&bare, clause, package_systems.iter().collect())
-            .expect("package letters");
+        CheckedHyperLetters::for_evaluator(
+            &bare,
+            clause,
+            package_systems.iter().collect(),
+            &exec,
+        )
+        .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
         source_evaluator_clause,
         source_systems.iter().collect(),
+        &exec,
     )
     .expect("source letters");
     let mut reachable: Vec<Vec<ModelSimState>> = Vec::new();
     for system in &package_systems {
         let initial = system
-            .try_initial()
-            .expect("the fixture native initial domain constructs")
+            .try_initial(&mut exec)
+                        .expect("the fixture native initial domain constructs")
             .into_iter()
             .next()
             .expect("initial Vault");
-        let initial_key = system.canonical_state_key(&initial).expect("initial key");
+        let initial_key = system.canonical_state_key(&initial, &exec).expect("initial key");
         let mut seen = StateKeySet::default();
         seen.insert(initial_key);
         let mut states = vec![initial];
         let mut cursor = 0;
         while let Some(state) = states.get(cursor).cloned() {
             for (_, next) in system
-                .relation_successors(&state, &Cancel::new())
+                .relation_successors(&state, &mut exec)
                 .expect("reachable successors")
                 .successors
             {
-                if seen.insert(system.canonical_state_key(&next).expect("state key")) {
+                if seen.insert(system.canonical_state_key(&next, &exec).expect("state key")) {
                     assert!(
                         states.len() < 2,
                         "the fixture has two reachable public values"
@@ -343,22 +391,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 }
                 let atom =
                     filament_checked::model::temporal::FormulaNodeId::from_arena_index(index);
-                let mut source_meter = Meter::new(UNLIMITED);
-                let mut package_meter = Meter::new(UNLIMITED);
                 assert_eq!(
                     letters
-                        .atom(atom, &instance, &[left, right], &mut package_meter)
+                        .atom(atom, &instance, &[left, right], &mut exec)
                         .expect("package atom"),
                     source_letters
-                        .atom(atom, &instance, &[left, right], &mut source_meter)
+                        .atom(atom, &instance, &[left, right], &mut exec)
                         .expect("source atom")
-                );
-                assert!(!source_meter.admitted_charges().is_empty());
-                assert!(!source_meter.charge_log_truncated());
-                assert!(!package_meter.charge_log_truncated());
-                assert_eq!(
-                    package_meter.admitted_charges(),
-                    source_meter.admitted_charges()
                 );
                 readings += 1;
             }
@@ -382,17 +421,19 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+                    )
                         .expect("native package subject")
                 })
                 .collect(),
             claim: occurrence.clone(),
             position_limit: 10_000,
         },
-        meter: UNLIMITED,
     };
     let (independently_read, _) = input
-        .hyper_clause_with_source(&occurrence, 10_000)
+        .hyper_clause_with_source(&occurrence, 10_000, root.bounds(), exec.builder())
         .expect("independently rebuilt model roots");
     // The independent rebuild holds the same parameters, and the model it
     // binds from stores the one population of each parameter's own model that
@@ -405,7 +446,8 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         assert_eq!(
             input
                 .refinement_model()
-                .overlapping_populations(parameter.object().clone())
+                .overlapping_populations(parameter.object(), root.bounds(), exec.builder())
+                .expect("bounded population overlap")
                 .len(),
             1,
             "{}",
@@ -423,18 +465,17 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 .iter()
                 .map(|subject| ModelSubject {
                     simulation: subject.simulation.clone(),
-                    proof_bounds: subject.proof_bounds.clone(),
+                    proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
                 })
                 .collect(),
             letters: &letters,
             matcher: &matcher,
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
             reductions: fsl_route::reductions::Reductions::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("two-model product");
     let certificates = match outcome {
@@ -449,7 +490,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 &originals,
                 &certificate,
                 &ModelCheckLimits::default(),
-                &Cancel::new()
+                &mut exec
             )
             .expect("independent certificate check"),
             ProductClosureCheck::Accepted
@@ -465,7 +506,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
                 &originals,
                 &tampered,
                 &ModelCheckLimits::default(),
-                &Cancel::new()
+                &mut exec
             ),
             Ok(ProductClosureCheck::Rejected(_))
         ));

@@ -15,20 +15,18 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 
 use crate::prob_world::{self, World};
+use fsl_replay_base::test_support::{fixture_less, fixture_rational, fixture_sub};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(
-        filament_exact::Integer::from(numerator),
-        filament_exact::Integer::from(denominator),
-    )
-    .expect("a nonzero denominator")
+    fixture_rational(numerator, denominator)
 }
 
 /// Settle `claim` with `max_precision_bits` 16 and a `max_rational_bits`
 /// budget below 8 × 16 bits, the working budget of the fair solve.
 fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> AnalyzeRecord {
     let mut request = world.request(claim, ModelCheckLimits::default());
-    request.limits.max_rational_bits = max_rational_bits;
+    let mut value_limits = crate::route::value_limits();
+    value_limits.integer_bits = max_rational_bits;
     request.limits.max_precision_bits = 16;
     {
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -36,13 +34,16 @@ fn settle_with_budget(world: &World, claim: &str, max_rational_bits: u64) -> Ana
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request,
+                value_limits,
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -102,11 +103,13 @@ fn fair_reachability_refutes_with_fair_evidence_under_a_small_fitting_budget() {
         .as_ref()
         .expect("strict replay accepted the fair counterexample")
         .evidence();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
         .expect("checked W model");
-    let initial = &system.try_initial().expect("the initial states construct")[0];
+    let initial = &system.try_initial(&mut exec).expect("the initial states construct")[0];
     let actions = system
-        .actions(initial)
+        .actions(initial, &mut exec)
         .expect("initial actions")
         .expect("resolved initial actions");
     let drift = actions
@@ -156,11 +159,13 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
         .as_ref()
         .expect("strict replay accepted the fair counterexample")
         .evidence();
-    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation, &mut exec)
         .expect("checked R model");
-    let initial = &system.try_initial().expect("the initial states construct")[0];
+    let initial = &system.try_initial(&mut exec).expect("the initial states construct")[0];
     let actions = system
-        .actions(initial)
+        .actions(initial, &mut exec)
         .expect("initial actions")
         .expect("resolved initial actions");
     let go = actions
@@ -179,7 +184,7 @@ fn fair_reachability_refutes_past_the_rational_budget_with_fair_evidence() {
                     }
                     fsl_replay::ProbabilisticSchedulerChoice::Randomized(rows) => rows
                         .iter()
-                        .any(|(action, weight)| action == &go && weight > &ratio(0, 1)),
+                        .any(|(action, weight)| action == &go && fixture_less(&ratio(0, 1), weight)),
                 }
         }),
         "FR-202 fair evidence: the replayed scheduler takes go at s: {witness:#?}"
@@ -215,12 +220,12 @@ fn fair_bounds_containing_the_threshold_settle_the_precision_budget() {
         };
         let (lower, upper) = (lower.value(), upper.value());
         assert!(
-            lower < &ratio(1, 3) && &ratio(1, 3) < upper,
+            fixture_less(lower, &ratio(1, 3)) && fixture_less(&ratio(1, 3), upper),
             "{claim}: {lower:?} {upper:?}"
         );
         let ulp = ratio(1, 1 << 16);
         assert!(
-            upper.sub(lower) <= ulp,
+            !fixture_less(&ulp, &fixture_sub(upper, lower)),
             "{claim}: the bounds are one 16-bit step apart: {lower:?} {upper:?}"
         );
         assert!(terminal.exact_certificate_document().is_none());
@@ -259,13 +264,16 @@ fn a_partial_fair_product_settles_no_precision_budget() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &Engines::fsl().expect("the linked engines are admitted"),
                 vec![exact_probabilistic_item(
                     fsl_foundation::RequestIndex::new(0),
                     request,
+                    output_limits.value,
                 )],
-                &Cancel::new(),
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -354,13 +362,16 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                 );
                 let mut output_admission =
                     crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+                let analysis_root = crate::route::TestRoot::new();
                 analyze_items(
                     &Engines::fsl().expect("the linked engines are admitted"),
                     vec![exact_probabilistic_item(
                         fsl_foundation::RequestIndex::new(0),
                         request,
+                        output_limits.value,
                     )],
-                    &Cancel::new(),
+                    analysis_root.bounds().cancel(),
+                    &analysis_root.exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -380,10 +391,10 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
             };
             let (lower, upper) = (lower.value(), upper.value());
             assert!(
-                lower <= &ratio(3, 8) && &ratio(3, 8) <= upper,
+                !fixture_less(&ratio(3, 8), lower) && !fixture_less(upper, &ratio(3, 8)),
                 "{claim}: {lower:?} {upper:?}"
             );
-            assert!(lower >= &threshold, "{claim}: {lower:?}");
+            assert!(!fixture_less(lower, &threshold), "{claim}: {lower:?}");
 
             // Forged `upper`s, one state at a time. `s` lowered to value and
             // rank 0 still meets `Q_wait(y) <= y`, but `s` lies outside `U`
@@ -425,6 +436,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         row["rank"] = serde_json::json!(0);
                     }
                 }
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let checked = world
                     .checker()
                     .check_document_as(
@@ -432,11 +445,8 @@ fn a_cyclic_fair_product_proves_value_bounds_past_the_rational_budget() {
                         &claim_identity(world.claim(claim)).expect("claim identity"),
                         &serde_json::to_vec(&forged).expect("JSON"),
                         fsl_replay::CertificateRole::Counterpart,
-                        fsl_replay::ProbabilityDocumentLimits::for_interval(
-                            &request_limits,
-                            prob_world::UNLIMITED,
-                        ),
-                        &Cancel::new(),
+                        fsl_replay::ProbabilityDocumentLimits::for_interval(&request_limits),
+                        exec.bounds().cancel(),
                     )
                     .expect("the forged upper is checked");
                 let ExactProbabilityCertificateCheck::Rejected(rejection) = &checked else {

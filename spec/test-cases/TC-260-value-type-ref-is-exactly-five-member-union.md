@@ -12,7 +12,7 @@ relationships:
 
 Verify that `ValueTypeRef` is defined exactly as the five-member union
 `{Clock, Native(NativeValueType), Package(DeclarationKey), Unit(String),
-Resolved(Box<ValueType>)}`, with no sixth variant, that no production code outside the source-object assembler builds
+Resolved(StorageBox<ValueType>)}`, with no sixth variant, that no production code outside the source-object assembler builds
 `Resolved` and that no wire writer encodes it, and that no model field type anywhere in the crate is represented
 by a bare `NodeKey` or a raw string type name instead of going through
 this union. Scope: FR-088-AC-8.
@@ -21,7 +21,7 @@ this union. Scope: FR-088-AC-8.
 
 1. Read `ValueTypeRef`'s definition and confirm it has exactly five
    variants, `Clock`, `Native(NativeValueType)`, `Package(DeclarationKey)`,
-   `Unit(String)` and `Resolved(Box<ValueType>)`, in that shape. `Clock` carries no fields and is a place in
+   `Unit(String)` and `Resolved(StorageBox<ValueType>)`, in that shape. `Clock` carries no fields and is a place in
    a timed model (FR-230); the `String` of `Unit` is a unit name the assembler
    resolves (FR-056-AC-42), not a type name.
 2. Search the whole compiled crate for any other definition of a type

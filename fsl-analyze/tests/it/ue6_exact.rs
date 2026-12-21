@@ -31,13 +31,15 @@ fn record(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request);
+    let item = exact_probabilistic_item(RequestIndex::new(0), analysis_request, output_limits.value);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     analyze_items(
         &engines,
         vec![item],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -270,6 +272,7 @@ fn the_sweep_past_decided_control_keeps_its_undefined_path() {
         let world = world(claim);
         let build = build_product(
             world.request("P", ModelCheckLimits::default()),
+            &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )

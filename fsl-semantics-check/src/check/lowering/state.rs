@@ -270,7 +270,7 @@ impl Lowering<'_> {
             binding.anchor.clone(),
             OccurrenceRole::Anchor,
             anchor.location.clone(),
-        );
+        )?;
         Ok(binding.anchor)
     }
 
@@ -344,7 +344,7 @@ impl Lowering<'_> {
                 _ => self.binder_type(value_type, None, location)?,
             };
             let key = self.parameter(name, level, type_key.clone(), location)?;
-            self.record(type_key.clone(), OccurrenceRole::Type, location.clone());
+            self.record(type_key.clone(), OccurrenceRole::Type, location.clone())?;
             self.record_binder(
                 BinderSite {
                     binder: location.clone(),
@@ -386,7 +386,7 @@ impl Lowering<'_> {
                     binding.anchor.clone(),
                     OccurrenceRole::Anchor,
                     location.clone(),
-                );
+                )?;
                 (binding.anchor.clone(), Some(binding))
             }
         };
@@ -449,7 +449,7 @@ impl Lowering<'_> {
             let object = self.object_node(object.clone(), location)?;
             // The requirement names this type even when the clause's nodes
             // do not, as for a population covering a proper subtype.
-            self.record(object.clone(), OccurrenceRole::Type, location.clone());
+            self.record(object.clone(), OccurrenceRole::Type, location.clone())?;
             population_objects.push(object);
         }
         Ok(LoweredClause {
@@ -478,7 +478,7 @@ impl Lowering<'_> {
             binding.anchor.clone(),
             OccurrenceRole::Anchor,
             input.location.clone(),
-        );
+        )?;
         // SR-770 FND-002: the attempt's own record names these two nodes
         // (its population domain's object type and its result type), but no
         // node of the attempt does -- unlike a clause, whose `state_clause`
@@ -492,14 +492,14 @@ impl Lowering<'_> {
             .map(|domain| self.object_node(domain.object().clone(), input.location))
             .transpose()?;
         if let Some(ref object) = population_object {
-            self.record(object.clone(), OccurrenceRole::Type, input.location.clone());
+            self.record(object.clone(), OccurrenceRole::Type, input.location.clone())?;
         }
         let boolean = self.type_node(&ValueType::Boolean, input.location)?;
         self.record(
             boolean.clone(),
             OccurrenceRole::Type,
             input.location.clone(),
-        );
+        )?;
         Ok(LoweredAttempt {
             binding,
             population_object,
@@ -539,10 +539,15 @@ impl Lowering<'_> {
                 BindingValue::ExecutionPoint(point.clone()),
             ));
         }
-        let selected_operation = filament_checked::construct::clause_operation(
-            anchor.declaring.clone(),
-            anchor.operation.clone(),
-        );
+        let exact = self.exact();
+        let operation_copy = crate::check::declaration_copy::operation(
+            anchor.operation,
+            exact.bounds(),
+            exact.storage(),
+        )
+        .map_err(super::stopped(location))?;
+        let selected_operation =
+            filament_checked::construct::clause_operation(anchor.declaring.clone(), operation_copy);
         let anchor = self.insert(
             location,
             NodeTag::State,
@@ -578,7 +583,7 @@ impl Lowering<'_> {
             binding.anchor.clone(),
             OccurrenceRole::Anchor,
             location.clone(),
-        );
+        )?;
         Ok(binding)
     }
 

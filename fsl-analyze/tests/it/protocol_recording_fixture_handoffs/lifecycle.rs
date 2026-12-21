@@ -39,7 +39,7 @@ fn check_checkpoint(checkpoint: FinalCheckpoint, expected: ConformanceRecoveryOu
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             NativeJoinLocus {
                 // with_fixture_routes authors exactly one original selected item.
                 source: NativeJoinLocusSource::PreparationOutput(0),
@@ -145,7 +145,7 @@ fn check_evidence_refusal(mutate: impl Fn(&mut Value), pointer: &str) {
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             NativeJoinLocus {
                 source: NativeJoinLocusSource::PreparationOutput(0),
                 form: "recording-lifecycle-fixture",
@@ -269,7 +269,7 @@ fn genuine_source_and_package_retry_joins_the_actual_first_attempt() {
                 workflow_bindings: None,
             },
             budget,
-            cancel,
+            &mut crate::route::TestRoot::with_cancel(cancel).exec(),
             NativeJoinLocus {
                 source: NativeJoinLocusSource::PreparationOutput(0),
                 form: "recording-retry-fixture",
@@ -338,7 +338,7 @@ fn genuine_source_and_package_incremental_retains_original_full_horizon() {
                     workflow_bindings: None,
                 },
                 budget,
-                cancel,
+                &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::PreparationOutput(0),
                     form: "recording-incremental-fixture",
@@ -426,7 +426,7 @@ fn assess_declared_checkpoint(
             workflow_bindings: None,
         },
         budget,
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
         NativeJoinLocus {
             source: NativeJoinLocusSource::PreparationOutput(0),
             form: "recording-definition-fixture",
@@ -773,9 +773,14 @@ fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_ef
                 legacy.obligations(), explicit.obligations(),
                 "admitted omission and actual explicit definition have identical raw results"
             );
-            let foreign_effect =
-                fsl_foundation::node_wire::node_key_to_json(definitions.get(&1).unwrap())
-                    .expect("the original checked key writer");
+            let root = crate::route::TestRoot::with_cancel(cancel);
+            let exec = root.exec();
+            let foreign_effect = fsl_foundation::node_wire::node_key_to_json(
+                definitions.get(&1).unwrap(),
+                exec.bounds(),
+                exec.builder(),
+            )
+            .expect("the original checked key writer");
             for observation in [3, 4, 5] {
                 let mut wrong = original.clone();
                 if observation == 4 {
@@ -836,7 +841,7 @@ fn genuine_source_and_package_incremental_preserves_permuted_original_indices() 
                     workflow_bindings: None,
                 },
                 budget,
-                cancel,
+                &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::PreparationOutput(0),
                     form: "recording-permuted-incremental-fixture",
@@ -1065,7 +1070,7 @@ finish Done as (d: Boolean) { d };
                         workflow_bindings: None,
                     },
                     finish,
-                    cancel,
+                    &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 )
                 .unwrap_or_else(|error| panic!("{route}, count={count}: {error}"));
                 assert!(

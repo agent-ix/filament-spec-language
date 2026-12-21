@@ -8,7 +8,7 @@ pub(crate) use fact::OperationContractFact;
 use simulation::{simulation_facts, SimulationFacts};
 
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole};
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::model_check::refinement_kernel::read::step_mappings;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -17,6 +17,23 @@ use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 use fsl_replay_base::refinement::package::vocabulary::{OpenArgumentRows, PackageRefinement};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
+
+/// A missing admitted fact or a bounded stop while reading package input.
+#[derive(Debug, thiserror::Error)]
+pub(crate) enum PackageInputError {
+    /// The package did not provide a required fact.
+    #[error(transparent)]
+    Fact(#[from] OperationContractFact),
+    /// A bounded read stopped under the route context.
+    #[error("package input read stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for PackageInputError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
 
 /// A package's original generated simulation family. Only the native reader
 /// below constructs it; neither the owner nor the prepared rows are mutable.
@@ -40,15 +57,17 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         occurrence: &OccurrenceKey,
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
-    ) -> Result<Self, OperationContractFact> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, PackageInputError> {
         if occurrence.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         let family = package
-            .node_key(declaration)
+            .node_key(declaration, bounds, storage)?
             .ok_or(OperationContractFact::GeneratedRefinementOccurrenceIdentity)?;
         if &family != occurrence.node() {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         if !package.package().requirement_items().iter().any(|row| {
             row.kind == CapabilityKind::OperationContract
@@ -56,10 +75,10 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
                 && row.occurrence.role == CheckedOccurrenceRole::Generated
                 && row.occurrence.ordinal == occurrence.origin().ordinal()
         }) {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
         if !std::ptr::eq(input.package(), package) {
-            return Err(OperationContractFact::RefinementModelInputOwner);
+            return Err(OperationContractFact::RefinementModelInputOwner.into());
         }
         let view = package
             .operation_contract_refinement_view(declaration)
@@ -69,6 +88,8 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
             package,
             input,
             OpenArgumentRows::Admit,
+            bounds,
+            storage,
         )
         .map_err(|_| OperationContractFact::AdmittedPackageRefinement)?;
         if refinement
@@ -82,16 +103,16 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
                 )
             })
         {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
+            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity.into());
         }
-        let facts = simulation_facts(view, input, &refinement, position_limit)?;
+        let facts = simulation_facts(view, input, &refinement, position_limit, bounds, storage)?;
         let ordinal = usize::try_from(occurrence.origin().ordinal())
             .map_err(|_| OperationContractFact::GeneratedRefinementOrdinal)?;
         if ordinal > step_mappings(&refinement).count() {
-            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily);
+            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily.into());
         }
         if facts.extents.get(ordinal).is_none() {
-            return Err(OperationContractFact::GeneratedRefinementExtent);
+            return Err(OperationContractFact::GeneratedRefinementExtent.into());
         }
         Ok(Self {
             family,
@@ -138,6 +159,9 @@ pub(crate) fn simulation_extents(
     input: &PackageModelInput<'_>,
     refinement: &PackageRefinement<'_>,
     position_limit: u64,
-) -> Result<Vec<fsl_semantics::family::ClaimExtent>, OperationContractFact> {
-    simulation_facts(view, input, refinement, position_limit).map(|facts| facts.extents)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<fsl_semantics::family::ClaimExtent>, PackageInputError> {
+    simulation_facts(view, input, refinement, position_limit, bounds, storage)
+        .map(|facts| facts.extents)
 }

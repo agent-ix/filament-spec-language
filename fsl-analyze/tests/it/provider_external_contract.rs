@@ -13,7 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use filament_checked::model::capability::Capability;
 use filament_checked::node::{IntegerDivisionOperator, NodeKind};
-use filament_exact::{Cancel, CancelCause, Integer, Value};
+use filament_exact::{Cancel, CancelCause, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -28,7 +28,7 @@ use fsl_analyze::provider::{
 };
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::CheckedPackage;
-use fsl_replay::outcome::accounting::{AccountingRecord, AccountingSettlement};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_integer_value, fixture_storage, FixtureContext};
 use fsl_replay::value_check::ValueTarget;
 use fsl_replay::{
     Certification, CertificationPolicy, DeclineCode, IncompleteCause, InconclusiveCause,
@@ -38,6 +38,7 @@ use fsl_route::request::ExtentClassification;
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, Mode, ProviderOrigin};
 use ix_trace_rs::trace;
+use crate::provider_test_support::copy_verdict;
 
 fn assert_same_terminal_records(
     left: &[fsl_replay::TerminalRecord],
@@ -132,7 +133,7 @@ impl Fixture {
         let [claim] = claims.as_slice() else {
             panic!("one producer-recorded division claim: {claims:?}")
         };
-        ValueTarget::select(&package, "q", claim)
+        ValueTarget::select(&package, "q", claim, fixture_bounds(), fixture_storage())
             .expect("the producer's division occurrence selects a real target");
         Self {
             package,
@@ -184,6 +185,8 @@ impl Fixture {
             self.claim.clone(),
             Capability::ValueValidity,
             extent,
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the checked constructor admits the producer's claim");
         item.backend = Some(backend);
@@ -225,6 +228,7 @@ impl PluginFactory {
         let cause = results.get(index)?.get("cause")?;
         let received = cause.get("type")?.as_str()?.to_owned();
         let refusal = fsl_replay::read_plugin_inconclusive_cause(cause)
+            .expect("the fixture cause fits bounded decoding")
             .expect_err("fixture spelling is an FSL-only or unknown cause");
         let result_index = ProviderResultArrayOffset::new(results, index)?;
         Some(Self::ResultRefusal {
@@ -300,7 +304,7 @@ impl ExternalProvider for SequenceProvider {
                 .iter()
                 .zip(request.items())
                 .map(|((verdict, plugin), item)| {
-                    let answer = ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
+                    let answer = ProviderAnswer::new(item.index(), item.kind(), copy_verdict(verdict))
                         .expect("a test request index is an FR-331-safe count");
                     match plugin {
                         Some(plugin) => answer.with_plugin_input(plugin.build()),
@@ -319,36 +323,6 @@ struct RecordingProvider {
     cancel_during_check: bool,
 }
 
-#[derive(Debug)]
-struct AccountingProvider;
-
-impl ExternalProvider for AccountingProvider {
-    fn settle(
-        &self,
-        request: &ProviderRequest<'_>,
-        _cancel: &Cancel,
-        _output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
-        Ok({
-            request
-                .items()
-                .iter()
-                .map(|item| {
-                    let mut accounting =
-                        AccountingRecord::new(item.index(), AccountingSettlement::Result)
-                            .expect("a test request index is an FR-331-safe count");
-                    accounting
-                        .set_limit("max_states", 37)
-                        .expect("a native model-checking accounting limit");
-                    ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Proved)
-                        .expect("a test request index is an FR-331-safe count")
-                        .with_accounting(accounting)
-                })
-                .collect()
-        })
-    }
-}
-
 impl ExternalProvider for RecordingProvider {
     fn settle(
         &self,
@@ -357,18 +331,15 @@ impl ExternalProvider for RecordingProvider {
         _output_admission: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
         Ok({
-            let verdict = {
-                self.calls.fetch_add(1, Ordering::SeqCst);
-                if self.cancel_during_check {
-                    cancel.cancel(CancelCause::Deadline);
-                }
-                self.verdict.clone()
-            };
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            if self.cancel_during_check {
+                cancel.cancel(CancelCause::Deadline);
+            }
             request
                 .items()
                 .iter()
                 .map(|item| {
-                    ProviderAnswer::new(item.index(), item.kind(), verdict.clone())
+                    ProviderAnswer::new(item.index(), item.kind(), copy_verdict(&self.verdict))
                         .expect("a test request index is an FR-331-safe count")
                 })
                 .collect()
@@ -377,7 +348,7 @@ impl ExternalProvider for RecordingProvider {
 }
 
 #[derive(Debug)]
-struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, u64, OccurrenceKey)>>>);
+struct ScalarQueryProvider(Arc<Mutex<Option<(Vec<u8>, OccurrenceKey)>>>);
 
 #[derive(Debug)]
 struct ScalarQueryRefusalProvider(Arc<Mutex<Option<provider::ScalarQueryEncodingRefusal>>>);
@@ -397,7 +368,7 @@ impl ExternalProvider for ScalarQueryRefusalProvider {
             &selection,
             &fsl_replay::SmtEncodingLimits::default(),
             output_admission,
-            cancel,
+            &crate::route::TestRoot::with_cancel(cancel).exec(),
         ) {
             *self.0.lock().expect("the refusal record lock") = Some(refusal);
         }
@@ -425,16 +396,24 @@ impl ExternalProvider for ScalarQueryProvider {
         let selection = request
             .scalar_query_selection(item.index())
             .expect("the request pairs this exact value target");
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let exec = root.exec();
+        let before = exec.builder().live();
         let query = provider::encode_scalar_smt_query(
             &selection,
             &fsl_replay::SmtEncodingLimits::default(),
             output_admission,
-            cancel,
+            &exec,
         )
         .expect("the source-checked div target encodes");
+        let reserved_bytes = exec.builder().live().saturating_sub(before);
+        assert!(
+            reserved_bytes
+                >= u64::try_from(query.bytes().len()).expect("query bytes fit u64"),
+            "the bounded builder holds the emitted query bytes"
+        );
         *self.0.lock().expect("the query record lock") = Some((
             query.bytes().to_vec(),
-            output_admission.output_bytes(),
             selection.item().occurrence().clone(),
         ));
         Ok(vec![ProviderAnswer::new(
@@ -447,7 +426,7 @@ impl ExternalProvider for ScalarQueryProvider {
 }
 
 /// FR-1065 derives canonical zero-divisor bytes from the exact provider item
-/// and charges those retained bytes to the original analyze output owner.
+/// and reserves those retained bytes on the route's storage owner.
 #[trace("FR-1065-AC-1", "FR-1065-AC-4", "FR-1065-AC-9")]
 #[test]
 fn scalar_query_selection_is_request_bound_and_canonical() {
@@ -475,11 +454,10 @@ fn scalar_query_selection_is_request_bound_and_canonical() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, charged_bytes, claim)) = recorded else {
+    let Some((bytes, claim)) = recorded else {
         panic!("the provider encoded its paired scalar query")
     };
     assert_eq!(claim, fixture.claim);
-    assert!(charged_bytes >= u64::try_from(bytes.len()).expect("query bytes fit u64"));
     assert_eq!(
         bytes,
         b"(set-logic QF_LIA)\n(declare-const p0 Int)\n(declare-const p1 Int)\n(assert (= p1 0))\n(check-sat)\n"
@@ -553,7 +531,7 @@ fn div14_holding_query_retains_guard_and_emits_checked_package() {
     );
     assert_eq!(served.records.len(), 1);
     let recorded = observed.lock().expect("the query record lock").clone();
-    let Some((bytes, _, claim)) = recorded else {
+    let Some((bytes, claim)) = recorded else {
         panic!("the provider encoded its paired DIV-14 target")
     };
     assert_eq!(claim, fixture.claim);
@@ -675,7 +653,12 @@ fn both_entries_under(
     certification: CertificationPolicy,
     items: Vec<NegotiatedItem>,
 ) -> (AnalyzeOutcome, ProviderResults) {
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let context = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        context.bounds(),
+        context.storage(),
+    )
         .expect("no domain packages are required");
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let request = AnalyzeRequest {
@@ -701,12 +684,14 @@ fn both_entries_under(
         analyze_cancel.cancel(CancelCause::Requested);
         provider_cancel.cancel(CancelCause::Requested);
     }
+    let analyze_fixture = FixtureContext::new().with_cancel(analyze_cancel);
+    let provider_fixture = FixtureContext::new().with_cancel(provider_cancel);
     let analyzed = analyze(
         &fixture.package,
         &request,
         engines,
         &limits,
-        &analyze_cancel,
+        analyze_fixture.bounds().cancel(),
     )
     .expect("the canonical request admits")
     .into_value();
@@ -717,7 +702,7 @@ fn both_entries_under(
         &request.items,
         engines,
         &limits,
-        &provider_cancel,
+        provider_fixture.bounds().cancel(),
         certification,
     );
     assert_eq!(analyzed.records.len(), request.items.len());
@@ -732,8 +717,8 @@ fn both_entries_under(
 
 fn large_division_assignment() -> Vec<Value> {
     vec![
-        Value::Integer(Integer::from(1_i128 << 100)),
-        Value::Integer(Integer::from(0_i64)),
+        Value::Integer(fixture_integer_value(1_i128 << 100)),
+        Value::Integer(fixture_integer_value(i128::from(0_i64))),
     ]
 }
 
@@ -741,8 +726,8 @@ fn assert_division_assignment(assignment: &[Value]) {
     let [Value::Integer(dividend), Value::Integer(divisor)] = assignment else {
         panic!("the two reported mathematical integers: {assignment:?}")
     };
-    assert_eq!(dividend, &Integer::from(1_i128 << 100));
-    assert_eq!(divisor, &Integer::from(0_i64));
+    assert_eq!(dividend, &fixture_integer_value(1_i128 << 100));
+    assert_eq!(divisor, &fixture_integer_value(i128::from(0_i64)));
 }
 
 fn assignment_counterexample(
@@ -793,7 +778,7 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
         analyzed.records[0].backend().map(BackendId::as_str),
         Some(EXTERNAL)
     );
-    let target = ValueTarget::select(&fixture.package, "q", &fixture.claim)
+    let target = ValueTarget::select(&fixture.package, "q", &fixture.claim, fixture_bounds(), fixture_storage())
         .expect("the replay target is the producer's division claim");
     for result in [&analyzed.counterexamples, &served.counterexamples] {
         let kept = assignment_counterexample(result);
@@ -803,9 +788,10 @@ fn external_unbounded_counterexamples_are_called_and_replayed_by_both_entries() 
             .replay(
                 kept.reproduced.assignment(),
                 kept.reproduced.violation(),
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             )
             .expect("the native evaluator admits the assignment")
+            .expect("the assignment fits the fixture bounds")
             .expect("the violation reproduces independently");
         assert_division_assignment(replayed.assignment());
         assert_eq!(replayed.violation(), kept.reproduced.violation());
@@ -852,8 +838,8 @@ fn process_counterexamples_require_replay_agreement_before_terminal_settlement()
     let (engines, _) = engines(
         ProviderVerdict::Refuted {
             counterexample: vec![
-                Value::Integer(Integer::from(7_i64)),
-                Value::Integer(Integer::from(2_i64)),
+                Value::Integer(fixture_integer_value(i128::from(7_i64))),
+                Value::Integer(fixture_integer_value(i128::from(2_i64))),
             ],
         },
         false,
@@ -885,14 +871,14 @@ fn a_bounded_external_candidate_keeps_its_unknown_verdict_instead_of_a_native_re
     let native = fsl_analyze::value_check::check_value(
         &fsl_analyze::value_check::ValueRequest {
             target: fsl_analyze::value_check::NativeValueTarget::new(
-                ValueTarget::select(&fixture.package, "q", &fixture.claim)
+                ValueTarget::select(&fixture.package, "q", &fixture.claim, fixture_bounds(), fixture_storage())
                     .expect("the finite native target exists"),
             ),
             max_cases: None,
             reported: None,
         },
         fsl_analyze::value_check::manifest::DEFAULT_MAX_CASES,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the native control evaluates");
     assert!(matches!(
@@ -928,8 +914,8 @@ fn a_nonviolating_external_assignment_is_never_promoted_to_refuted() {
     let (engines, calls) = engines(
         ProviderVerdict::Refuted {
             counterexample: vec![
-                Value::Integer(Integer::from(7_i64)),
-                Value::Integer(Integer::from(2_i64)),
+                Value::Integer(fixture_integer_value(i128::from(7_i64))),
+                Value::Integer(fixture_integer_value(i128::from(2_i64))),
             ],
         },
         false,
@@ -1094,36 +1080,6 @@ fn an_external_provider_cause_only_failure_settles_without_diagnostic() {
     )
     .expect("document serializes");
     assert_eq!(document["diagnostics"], serde_json::json!([]));
-}
-
-/// FR-281-AC-27: provider accounting joins the existing per-item accounting
-/// core and keeps the native request identity after provider-local rebinding.
-#[trace("FR-281-AC-27")]
-#[test]
-fn external_provider_accounting_is_captured_by_item_detail() {
-    let fixture = Fixture::new(UNBOUNDED);
-    let engines = engines_for(
-        Box::new(AccountingProvider),
-        false,
-        ProviderOrigin::Process,
-        fsl_route::ProviderParty::ThirdParty,
-    );
-    let (mut outcome, _) = both_entries(
-        &fixture,
-        &engines,
-        ExtentClassification::Unbounded {
-            finite_bound_available: false,
-        },
-        false,
-    );
-    let detail = outcome
-        .details
-        .iter()
-        .find(|detail| detail.request_index == RequestIndex::new(7))
-        .expect("the provider item's detail");
-    let accounting = detail.accounting.as_ref().expect("provider accounting");
-    assert_eq!(accounting.request_index(), 7);
-    assert_eq!(accounting.configured_limit("max_states"), Some(37));
 }
 
 /// FR-281-AC-27: a request-body refusal carries a distinct diagnostic for
@@ -1579,22 +1535,64 @@ fn pre_cancelled_external_requests_do_not_invoke_the_provider() {
         fsl_route::ProviderParty::FirstParty,
         false,
     );
-    let (mut analyzed, mut served) = both_entries(
-        &fixture,
-        &engines,
-        ExtentClassification::Unbounded {
-            finite_bound_available: false,
+    let context = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("no domain packages are required");
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
+    let request = AnalyzeRequest {
+        binding: SubjectBinding {
+            universe_selectors: Vec::new(),
+            packages: &packages,
+            snapshots: &snapshots,
+            initial: Vec::new(),
+            universes: Vec::new(),
         },
-        true,
+        provision: SourceProvision::single(
+            fixture.package.checker_record().source(),
+            &fixture.source,
+        ),
+        items: vec![fixture.item(
+            &engines,
+            ExtentClassification::Unbounded {
+                finite_bound_available: false,
+            },
+        )],
+        certification: CertificationPolicy::AdmitAny,
+        invocation: None,
+    };
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let analyzed = analyze(&fixture.package, &request, &engines, &limits, &cancel);
+    assert!(matches!(
+        analyzed,
+        Err(fsl_foundation::diagnostic::StageFailure::Stopped(
+            filament_exact::Stop::Cancelled {
+                cause: CancelCause::Requested
+            }
+        ))
+    ));
+    let served = provider::run(
+        &fixture.package,
+        &request.binding,
+        &request.provision,
+        &request.items,
+        &engines,
+        &limits,
+        &cancel,
+        CertificationPolicy::AdmitAny,
     );
     assert_eq!(calls.load(Ordering::SeqCst), 0);
-    assert!(matches!(
-        analyzed.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::Cancelled {
-            source: CancelCause::Requested
+    assert_eq!(
+        served.stopped,
+        Some(filament_exact::Stop::Cancelled {
+            cause: CancelCause::Requested,
         })
-    ));
-    assert!(analyzed.counterexamples.is_empty());
+    );
     assert!(served.counterexamples.is_empty());
 }
 
@@ -1989,7 +1987,7 @@ fn a_failed_providers_verdict_leaves_an_item_routed_elsewhere_unchanged() {
         let calls = Arc::new(AtomicUsize::new(0));
         let mut engines = engines_for(
             Box::new(RecordingProvider {
-                verdict: failing.clone(),
+                verdict: copy_verdict(&failing),
                 calls: calls.clone(),
                 cancel_during_check: false,
             }),

@@ -4,7 +4,6 @@
 //! not the latest or changes the obligation is refused.
 
 use filament_eval::CallFailure;
-use filament_exact::LimitKind;
 use fsl_eval::temporal::evidence::{
     evaluate_temporal_evidence, EmptyIdentity, EvaluatedEvidence, EvidenceRequest, Relation,
     SemanticTriggerIdentity, Truth,
@@ -206,7 +205,6 @@ fn a_relation_that_changes_nothing_or_has_no_ledger_is_refused_uncharged() {
             &mut meter,
         );
         expect_refusal(refused, "unchanged-input");
-        assert!(meter.admitted_charges().is_empty());
     }
     let mut bare = correct(&env, p, Valuation::False, &r1, Relation::Superseding);
     bare.ledger = None;
@@ -327,7 +325,6 @@ fn equal_requests_give_equal_results_ledgers_and_charge_logs() {
     .expect("a result");
     assert_eq!(one.result().result_identity, two.result().result_identity);
     assert_eq!(one.result().ledger, two.result().ledger);
-    assert_eq!(first.admitted_charges(), second.admitted_charges());
 }
 
 #[trace("FR-526-AC-18", "FR-516-AC-4", "TC-1321", "TC-1311")]
@@ -535,78 +532,36 @@ fn the_lineage_ceiling_stops_a_correction_before_any_instance_or_position() {
     assert_eq!(Some(&stopped.result().ledger), asked.ledger.as_ref());
 }
 
-/// FR-526-AC-28 (TC-1321 row 28): a `Meter` charged `U` work units by one
-/// call and passed to the stopped call reports `U` plus the units of the
-/// stopped call's own charge log, never less than `U`; a third call on the
-/// same meter continues from that total.
+/// FR-526-AC-28 (TC-1321 row 28): a call stopped by the `lineage` limit
+/// leaves the request's ledger unchanged, and the same correction under a
+/// sufficient limit completes without changing the earlier result.
 #[trace("FR-526-AC-28", "TC-1321")]
 #[test]
-fn a_lineage_stop_keeps_every_charge_an_earlier_call_made_on_the_meter() {
+fn a_lineage_stop_leaves_the_ledger_and_a_sufficient_limit_completes_the_correction() {
     let (env, p) = setup();
-    let work = |meter: &filament_exact::Meter| meter.consumed(LimitKind::WorkUnits);
-    let stopped_request = |previous: &EvaluatedEvidence| {
-        let mut asked = correct(&env, p, Valuation::False, previous, Relation::Superseding);
-        asked.limits = fsl_eval::temporal::evidence::TemporalEvidenceLimits::default()
-            .with_ceiling(fsl_eval::temporal::evidence::EvidenceCounter::Lineage, 0);
-        asked
-    };
-    let mut meter = unlimited();
-    let r1 = evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &env.subject(&[]),
-        &asking(&env, p, Valuation::True),
-        &mut meter,
-    )
-    .expect("a result");
-    let charged = work(&meter);
-    assert!(charged > 0);
-
-    // The stopped call's own units, on a fresh meter.
-    let mut alone = unlimited();
-    let stopped = evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &env.subject(&[]),
-        &stopped_request(&r1),
-        &mut alone,
-    )
-    .expect("an Ok result");
+    let first = asking(&env, p, Valuation::True);
+    let r1 = run(&env, &first).expect("a result");
+    let mut stopped_request = correct(&env, p, Valuation::False, &r1, Relation::Superseding);
+    stopped_request.limits = fsl_eval::temporal::evidence::TemporalEvidenceLimits::default()
+        .with_ceiling(fsl_eval::temporal::evidence::EvidenceCounter::Lineage, 0);
+    let stopped = run(&env, &stopped_request).expect("an Ok result");
     assert!(stopped.result().incomplete.is_some());
-    let own = work(&alone);
-
-    let before = meter.admitted_charges().len();
-    evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &env.subject(&[]),
-        &stopped_request(&r1),
-        &mut meter,
-    )
-    .expect("an Ok result");
-    assert!(work(&meter) >= charged);
-    assert_eq!(work(&meter), charged + own);
+    assert_eq!(stopped.result().truth, None);
     assert_eq!(
-        meter.admitted_charges().len() - before,
-        alone.admitted_charges().len()
+        Some(&stopped.result().ledger),
+        stopped_request.ledger.as_ref()
     );
 
-    // A third call continues from that total.
-    let total = work(&meter);
-    let mut third_alone = unlimited();
-    let ask = correct(&env, p, Valuation::False, &r1, Relation::Superseding);
-    evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &env.subject(&[]),
-        &ask,
-        &mut third_alone,
+    let completed = run(
+        &env,
+        &correct(&env, p, Valuation::False, &r1, Relation::Superseding),
     )
     .expect("a result");
-    evaluate_temporal_evidence(
-        &crate::temporal_activation::producer(),
-        &env.subject(&[]),
-        &ask,
-        &mut meter,
-    )
-    .expect("a result");
-    assert_eq!(work(&meter), total + work(&third_alone));
+    assert!(completed.result().incomplete.is_none());
+    assert_eq!(completed.result().lineage, 1);
+    let again = run(&env, &first).expect("a result");
+    assert_eq!(again.result().result_identity, r1.result().result_identity);
+    assert_eq!(again.result().truth, r1.result().truth);
 }
 
 /// FR-043-AC-17 on the evidence call: over one occurrence of
@@ -695,7 +650,6 @@ fn a_valuation_keyed_by_an_atom_the_formula_lacks_is_refused_before_any_charge()
             &mut meter,
         )
         .expect_err("a refusal");
-        assert!(meter.admitted_charges().is_empty());
         let CallFailure::Admission(failure) = failure else {
             panic!("an admission refusal, not {failure:?}");
         };

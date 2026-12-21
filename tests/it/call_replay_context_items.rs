@@ -6,16 +6,15 @@
 
 use filament_semantic_value::checking::CheckMode;
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{BackendId, SourceIdentity};
-use fsl_replay::spine::default_accounting;
 use fsl_replay::{
     run_with_replay_context, Call, CallArgument, CallerLimits, CanonicalAssignment,
     DependencyInput, InconclusiveCause, Integer, InvocationDocumentRef, ObjectEnvironment,
-    ReplayLimits, TerminalValue, Value, WitnessValue,
+    ReplayLimits, ReplayRefusal, TerminalValue, Value, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::PackageDeclarations;
@@ -31,7 +30,9 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// `inconclusive` with `replay-parity` (`x + 1` completes at `x = 9`).
 #[trace("TC-1173", "FR-404-AC-2", "FR-071-AC-33")]
 #[test]
-fn a_members_item_bounds_build_a_request_that_replays() {
+fn a_members_item_bounds_build_a_request_that_replays() -> Result<(), ReplayRefusal> {
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
     let invocation = invocation_ref("q-call");
     let observation = filament_semantic_value::value_path::ObservationIdentity {
         authority: "test".to_owned(),
@@ -49,9 +50,10 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         function: "q".to_owned(),
         arguments: vec![CallArgument {
             parameter: "x".to_owned(),
-            value: Value::Integer(Integer::from(3_i64)),
+            value: Value::Integer(fixture_integer_value(3)),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_replay_base::limits::default_value_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -72,7 +74,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         source_documents,
         call: &call,
         objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
+        exec: &exec,
     })
     .expect("the call runs");
 
@@ -90,9 +92,19 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         &unit.selections().models,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let graph = PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
+    let graph = PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -125,6 +137,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
             item.proof_bounds(),
             &plugin,
             assignments,
+            &exec,
         )
         .expect("an application item builds a request");
     assert_eq!(
@@ -138,7 +151,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         member.request_index(),
         plugin.clone(),
         ReplayLimits::default(),
-    );
+    )?;
     assert!(
         matches!(
             record.value(),
@@ -147,6 +160,7 @@ fn a_members_item_bounds_build_a_request_that_replays() {
         "member replay settles its actual outcome: {record:?}"
     );
     assert_eq!(record.backend(), Some(&plugin));
+    Ok(())
 }
 
 fn invocation_ref(identity: &str) -> InvocationDocumentRef {

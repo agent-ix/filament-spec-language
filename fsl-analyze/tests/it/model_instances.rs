@@ -12,13 +12,12 @@
 //! FR-125-AC-9 is covered only for the written binding: its reads and the
 //! key-alone instance identity are not asserted here.
 
-use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
+use crate::route::TestRoot;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use filament_semantic_value::checking::CheckingLimits;
@@ -26,6 +25,7 @@ use fsl_analyze::model_check::{
     check_model, check_single_existential, check_state_graph, ModelCheckRefusal, ModelCheckRequest,
     SingleExistentialRequest, StateGraphItem, StateGraphRequest,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{CheckedHyperLetters, HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -41,6 +41,7 @@ use fsl_replay::{check_closure, ClosureCertificate, ClosureRefusal};
 use fsl_replay::{settle_existential, ProductClosureRequest, ResultLabel, StateGraphMethod};
 use fsl_replay::{CounterexampleKind, ModelCheckItem, ModelCheckLimits};
 use fsl_replay::{ModelCheckOutcome, UndecidedCause};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureCheckedCopy};
 
 use fsl_semantics::family::ClaimExtent;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -50,7 +51,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::analyze_cli_support::{analyze, label, request_over, Workspace};
-use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in, UNLIMITED};
+use crate::counter::{declarations_in, declarations_with_model_profile, unit_text_in};
 use crate::shared_world::ModelDocuments;
 
 #[allow(
@@ -213,7 +214,7 @@ pub(crate) fn world(populations: &[(&str, &[&str])], held: &[Held<'_>]) -> World
     let mut documents = ModelDocuments::new(document);
     let initial = vec![documents.write("s0", PACKAGE, populations)];
     World {
-        package,
+        package: std::sync::Arc::new(package),
         documents,
         initial,
         extra: InstanceExtra,
@@ -250,7 +251,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -259,8 +259,8 @@ impl World {
     }
 
     /// The package declaring the TP-1 clause `C`, `always holds(true)` over
-    /// `x: M::<over>`, and that clause.
-    fn clause(&self, over: &str) -> (CheckedPackage, CheckedTemporalClause) {
+    /// `x: M::<over>`.
+    fn clause(&self, over: &str) -> CheckedPackage {
         let body = format!(
             "temporal C using t0 over (x: M::{over}) clock \"model-steps\" on origin {{ always holds(true) }}\n"
         );
@@ -271,11 +271,10 @@ impl World {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
-        let [node] = graph.checked().temporal_clauses() else {
+        let [_] = graph.checked().temporal_clauses() else {
             panic!("one declared clause");
         };
-        let clause = node.clause().clone();
-        (CheckedPackage::link(graph), clause)
+        CheckedPackage::link(graph)
     }
 
     /// The instances `ModelSystem` derives for `over` under `universes`.
@@ -284,10 +283,14 @@ impl World {
         over: &str,
         universes: Vec<PopulationUniverse>,
     ) -> Result<Vec<ModelInstance>, NotSimulated> {
-        let (_, clause) = self.clause(over);
-        ModelSystem::new(self.subject(&self.package, universes).simulation)
-            .expect("the subject admits")
-            .instances(&clause.over().1)
+        let package = self.clause(over);
+        let clause = package.checked().temporal_clauses()[0].clause();
+        ModelSystem::new(
+            self.subject(&self.package, universes).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits")
+        .instances(&clause.over().1, fixture_bounds(), fixture_storage())
     }
 
     /// EN-1's run of `over`'s clause under `universes`, its atom read as
@@ -309,7 +312,8 @@ impl World {
         holds: bool,
         limits: ModelCheckLimits,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        let (package, clause) = self.clause(over);
+        let package = self.clause(over);
+        let clause = package.checked().temporal_clauses()[0].clause();
         let letters = Constant(holds);
         check_model(
             ModelCheckRequest {
@@ -319,7 +323,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject: self.subject(&package, universes),
                 item: ModelCheckItem::Clause {
-                    clause: &clause,
+                    clause,
                     letters: &letters,
                 },
                 max_depth: None,
@@ -328,7 +332,7 @@ impl World {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -374,12 +378,6 @@ impl World {
         universes: Vec<PopulationUniverse>,
         limits: ModelCheckLimits,
     ) -> Result<fsl_analyze::model_check::StateGraphRun, ModelCheckRefusal> {
-        let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut graph_output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&graph_output_limits);
-
         let body = format!("possible Reach using v over (x: M::{over}) {{ true }}\n");
         let graph = declarations_in(PACKAGE, &self.documents.document, &body)
             .check(
@@ -392,6 +390,7 @@ impl World {
         let [claim] = package.checked().state_graph_claims() else {
             panic!("one declared claim");
         };
+        let root = TestRoot::new();
         let run = check_state_graph(
             StateGraphRequest {
                 fingerprint: None,
@@ -407,8 +406,7 @@ impl World {
                 seed: None,
                 retained: None,
             },
-            &mut graph_output_owner,
-            &Cancel::new(),
+            &mut root.exec(),
         )?;
         Ok(run)
     }
@@ -420,16 +418,23 @@ impl World {
         over: &str,
         universes: Vec<PopulationUniverse>,
     ) -> Result<fsl_replay::TemporalCertificateCheck, ClosureRefusal> {
-        let (package, clause) = self.clause(over);
+        let package = self.clause(over);
+        let clause = package.checked().temporal_clauses()[0].clause();
         let letters = Constant(true);
         check_closure(
             &crate::model_intake_support::with_model_certificate_provision(
                 fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                    fsl_analyze::analyze::checked_model_subject,
+                    |subject| {
+                        fsl_analyze::analyze::checked_model_subject(
+                            subject,
+                            &TestRoot::new().exec(),
+                        )
+                        .expect("the fixture proof bounds fit")
+                    },
                     &self.subject(&package, universes),
                     &[],
                     &ModelCheckItem::Clause {
-                        clause: &clause,
+                        clause,
                         letters: &letters,
                     },
                     Some(&fsl_replay::node_occurrence(
@@ -443,7 +448,7 @@ impl World {
             ),
             &ClosureCertificate { states: Vec::new() },
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 }
@@ -454,7 +459,7 @@ struct Constant(bool);
 impl ModelLetters for Constant {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -463,7 +468,7 @@ impl ModelLetters for Constant {
         _atom: FormulaNodeId,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if self.0 {
             AtomReading::True
@@ -484,7 +489,7 @@ fn instance(population: &str, key: &str) -> ModelInstance {
 /// names a population root.
 fn population_root(population: &str) -> DomainKey {
     DomainKey::Node {
-        node: filament_exact::NodeKey::new(
+        node: fsl_replay_base::test_support::fixture_key(
             PACKAGE,
             vec![
                 filament_exact::PathSegment::Text("relation".to_owned()),
@@ -492,8 +497,7 @@ fn population_root(population: &str) -> DomainKey {
                 filament_exact::PathSegment::Text(ident(population)),
             ],
             0,
-        )
-        .expect("a population node is admissible"),
+        ),
         path: Vec::new(),
     }
 }
@@ -600,61 +604,61 @@ fn excluded_keys_are_initially_unadmitted_and_deduplicated_in_instance_order() {
         ("P1", &["d", "u", "w"]),
     ]);
     let package = world.formula("Thing", "always holds(true)");
-    let system = ModelSystem::new(world.subject(&package, universes).simulation)
-        .expect("the bounded subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(
+        world.subject(&package, universes).simulation,
+        &mut exec,
+    )
+    .expect("the bounded subject admits");
     let [clause] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
+    let bounds_root = crate::route::TestRoot::new();
+    let bounds_exec = bounds_root.exec();
     assert_eq!(
         system
-            .instances(&clause.clause().over().1)
+            .instances_with_context(
+                &clause.clause().over().1,
+                &crate::route::TestRoot::new().exec()
+            )
             .expect("instances"),
         [instance("P1", "d"), instance("P2", "a")],
     );
     assert_eq!(
         system
-            .excluded_keys(&clause.clause().over().1)
+            .excluded_keys(
+                &clause.clause().over().1,
+                bounds_exec.bounds(),
+                bounds_exec.builder(),
+            )
             .expect("excluded keys"),
         ["u", "w", "v"],
     );
 }
 
-/// FR-125-AC-10: the metered policy listing takes the same instances as
-/// `ModelSystem::instances`: population then universe order across `P1` and
-/// `P2`, a key listed by both once at its first occurrence, and no key an
-/// initial record does not admit.
+/// FR-125-AC-10: `ModelSystem::instances` lists population then universe
+/// order across `P1` and `P2`, a key listed by both once at its first
+/// occurrence, and no key an initial record does not admit.
 #[trace("TC-520", "FR-125-AC-10")]
 #[test]
-fn metered_instances_cross_populations_in_order_and_take_a_repeated_key_once() {
-    use filament_exact::{Meter, ScalarLimits};
-
-    let unlimited = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
+fn instances_cross_populations_in_order_and_take_a_repeated_key_once() {
     let check = |held: &[Held<'_>], listed: &[(&str, &[&str])], expected: &[ModelInstance]| {
         let world = world(&[P1, P2], held);
         let package = world.formula("Thing", "always holds(true)");
-        let system = ModelSystem::new(world.subject(&package, universes(listed)).simulation)
-            .expect("the bounded subject admits");
+        let system = ModelSystem::new(
+            world.subject(&package, universes(listed)).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the bounded subject admits");
         let [clause] = package.checked().temporal_clauses() else {
             panic!("one temporal clause");
         };
         let over = &clause.clause().over().1;
-        assert_eq!(system.instances(over).expect("instances"), expected);
         assert_eq!(
             system
-                .instances_with_meter(over, &mut Meter::new(unlimited))
-                .expect("the metered listing succeeds"),
+                .instances_with_context(over, &crate::route::TestRoot::new().exec())
+                .expect("instances"),
             expected
         );
     };
@@ -710,16 +714,30 @@ fn state_graph_claims_share_temporal_instance_and_excluded_key_order() {
         ("P1", &["d", "u", "w"]),
     ]);
     let package = world.formula("Thing", "always holds(true)");
-    let system = ModelSystem::new(world.subject(&package, bounded.clone()).simulation)
-        .expect("the bounded subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(
+        world.subject(&package, bounded.clone()).simulation,
+        &mut exec,
+    )
+    .expect("the bounded subject admits");
     let [temporal] = package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
+    let bounds_root = crate::route::TestRoot::new();
+    let bounds_exec = bounds_root.exec();
     let temporal_instances = system
-        .instances(&temporal.clause().over().1)
+        .instances_with_context(
+            &temporal.clause().over().1,
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("instances");
     let excluded = system
-        .excluded_keys(&temporal.clause().over().1)
+        .excluded_keys(
+            &temporal.clause().over().1,
+            bounds_exec.bounds(),
+            bounds_exec.builder(),
+        )
         .expect("excluded keys");
     let graph_instances = world.reach("Thing", bounded).expect("state graph claim");
     assert_eq!(
@@ -750,13 +768,18 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .unwrap_or_else(|refusals| panic!("hyper clauses check: {refusals:?}"));
     let package = CheckedPackage::link(graph);
     let universe = universes(&[("P1", &["l", "s"])]);
-    let system =
-        ModelSystem::new(world.subject(&package, universe).simulation).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system = ModelSystem::new(
+        world.subject(&package, universe).simulation,
+        &mut exec,
+    )
+    .expect("the subject admits");
     let state = &system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let held_references = system
-        .invocation_receivers(state)
+        .invocation_receivers(state, &crate::route::TestRoot::new().exec())
         .expect("the initial state exposes its objects");
     assert!(
         held_references.iter().any(|(_, reference)| {
@@ -782,11 +805,16 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         parameter: "v".to_owned(),
         instance: instance("P1", "s"),
     }];
-    let thing_letters = CheckedHyperLetters::new(&package, &thing_clause, vec![&system])
-        .expect("Thing hyper letters");
+    let thing_letters = CheckedHyperLetters::new(
+        &package,
+        thing_clause,
+        vec![&system],
+        &TestRoot::new().exec(),
+    )
+    .expect("Thing hyper letters");
     assert_eq!(
         thing_letters
-            .atom(thing_atom, &binding, &[state], &mut Meter::new(UNLIMITED),)
+            .atom(thing_atom, &binding, &[state], &mut TestRoot::new().exec())
             .expect("the held Switch reference is read"),
         AtomReading::True,
     );
@@ -801,10 +829,15 @@ fn hyper_parameters_read_the_held_most_specific_type_or_absent_key() {
         .formula()
         .node_id(lamp_index)
         .expect("Lamp atom has an id");
-    let lamp_letters = CheckedHyperLetters::new(&package, &lamp_clause, vec![&system])
-        .expect("Lamp hyper letters");
+    let lamp_letters = CheckedHyperLetters::new(
+        &package,
+        lamp_clause,
+        vec![&system],
+        &TestRoot::new().exec(),
+    )
+    .expect("Lamp hyper letters");
     let absent = lamp_letters
-        .atom(lamp_atom, &binding, &[state], &mut Meter::new(UNLIMITED))
+        .atom(lamp_atom, &binding, &[state], &mut TestRoot::new().exec())
         .expect("an absent key is undefined, not a refusal");
     assert!(
         matches!(
@@ -997,7 +1030,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
             ("moreAnimals", &[("c", "Animal")]),
         ],
     );
-    let (agreeing_package, _) = agreeing.clause("Animal");
+    let agreeing_package = agreeing.clause("Animal");
     assert!(ModelSystem::new(
         agreeing
             .subject(
@@ -1005,6 +1038,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .is_ok());
     assert_eq!(
@@ -1014,6 +1048,8 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
         ),
         Ok(vec![instance("animals", "c")])
     );
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let system = ModelSystem::new(
         agreeing
             .subject(
@@ -1021,11 +1057,16 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
+        &mut exec,
     )
     .expect("agreeing shared reference admits");
-    let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system)
+    let initials = fsl_eval::simulation::TransitionSystem::try_initial(&system, &mut exec)
         .expect("the fixture native initial domain constructs");
-    let expansion = fsl_eval::simulation::TransitionSystem::successors(&system, &initials[0]);
+    let expansion = fsl_eval::simulation::TransitionSystem::successors(
+        &system,
+        &initials[0],
+        &mut exec,
+    );
     assert!(expansion.is_ok(), "{expansion:?}");
     assert!(matches!(
         agreeing.run(
@@ -1057,7 +1098,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
         identity,
         serde_json::to_vec(&snapshot).expect("snapshot JSON"),
     );
-    let (differing_package, _) = differing.clause("Animal");
+    let differing_package = differing.clause("Animal");
     let refusal = ModelSystem::new(
         differing
             .subject(
@@ -1065,6 +1106,7 @@ fn model_instancing_checks_bounds_initials_and_cross_snapshot_identity_first() {
                 universes(&[("animals", &["c"]), ("moreAnimals", &["c"])]),
             )
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .err()
     .expect("same-key records with different values are not coalesced");
@@ -1119,8 +1161,12 @@ fn model_instancing_compares_shared_float_fields_by_wire_bits() {
     let bounded_universes = || universes(&[("left", &["c"]), ("right", &["c"])]);
 
     let agreeing = world(populations, held);
-    let (package, _) = agreeing.clause("Animal");
-    assert!(ModelSystem::new(agreeing.subject(&package, bounded_universes()).simulation).is_ok());
+    let package = agreeing.clause("Animal");
+    assert!(ModelSystem::new(
+        agreeing.subject(&package, bounded_universes()).simulation,
+        &mut crate::route::TestRoot::new().exec()
+    )
+    .is_ok());
 
     let mut differing = world(populations, held);
     let identity = differing.initial[0].clone();
@@ -1138,10 +1184,13 @@ fn model_instancing_compares_shared_float_fields_by_wire_bits() {
         identity,
         serde_json::to_vec(&snapshot).expect("snapshot JSON"),
     );
-    let (package, _) = differing.clause("Animal");
-    let refusal = ModelSystem::new(differing.subject(&package, bounded_universes()).simulation)
-        .err()
-        .expect("different Float64 bit patterns are not identical records");
+    let package = differing.clause("Animal");
+    let refusal = ModelSystem::new(
+        differing.subject(&package, bounded_universes()).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .err()
+    .expect("different Float64 bit patterns are not identical records");
     let AdmissionFailure::Refused(record) = refusal else {
         panic!("different Float64 records retain the typed refusal: {refusal:?}");
     };
@@ -1295,10 +1344,15 @@ impl World {
         universes: Vec<PopulationUniverse>,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let package = self.formula(over, formula);
-        let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(&package, universes.clone()).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("an unguarded clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -1316,7 +1370,7 @@ impl World {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -1330,10 +1384,15 @@ impl World {
         universes: Vec<PopulationUniverse>,
     ) -> ModelCheckOutcome {
         let package = self.clause_text(&format!("M::{over}"), activation, formula);
-        let system = ModelSystem::new(self.subject(&package, universes.clone()).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(&package, universes.clone()).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("a clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("a clause");
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -1351,7 +1410,7 @@ impl World {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked")
     }
@@ -1366,20 +1425,25 @@ impl World {
         instances: &[ModelInstance],
     ) -> Vec<AtomReading> {
         let package = self.clause_text(&format!("M::{over}"), activation, "always holds(true)");
-        let system = ModelSystem::new(self.subject(&package, universes).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(&package, universes).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("a clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("a clause");
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         instances
             .iter()
             .map(|instance| {
                 letters
-                    .activation(instance, &start, &mut Meter::new(UNLIMITED))
-                    .expect("the meter is not exhausted")
+                    .activation(instance, &start, &mut TestRoot::new().exec())
+                    .expect("the context is not exhausted")
             })
             .collect()
     }
@@ -1394,12 +1458,17 @@ impl World {
         instances: &[ModelInstance],
     ) -> Vec<Vec<AtomReading>> {
         let package = self.formula(over, formula);
-        let system = ModelSystem::new(self.subject(&package, universes).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            self.subject(&package, universes).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("an unguarded clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("an unguarded clause");
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let formula = node.clause().formula();
@@ -1411,8 +1480,8 @@ impl World {
                     .iter()
                     .map(|instance| {
                         letters
-                            .atom(atom, instance, &start, &mut Meter::new(UNLIMITED))
-                            .expect("the meter is not exhausted")
+                            .atom(atom, instance, &start, &mut TestRoot::new().exec())
+                            .expect("the context is not exhausted")
                     })
                     .collect()
             })
@@ -1643,13 +1712,15 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
         let identities = fsl_package::identity_rows(
             &emission,
             &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("authentic identity rows");
         let equality = fsl_package::equality_witness(
             &emission,
             &admitted,
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("authentic equality rows");
         let bare = BarePackage::new(&admitted)
@@ -1658,32 +1729,51 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut V2ReadLimits::fixture().native_join_budget(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
             )
             .expect("the handoff admits");
-        let input = PackageModelInput::of(
+        let input = PackageModelInput::of_bounded(
             &bare,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the model input rebuilds");
         let source = world.subject(&package, bounded());
         let mut bytes = world.subject(&package, bounded());
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
-        let source_system = ModelSystem::new(source.simulation.clone()).expect("source admits");
-        let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package admits");
+        let source_system = ModelSystem::new(
+            source.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("source admits");
+        let bytes_system = ModelSystem::new(
+            bytes.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("package admits");
         let node = &package.checked().temporal_clauses()[0];
         let key = node.identity();
         let (package_source_clause, _) = input
             .temporal_clause_with_source(
                 &OccurrenceKey::new(key.clone(), node.claim().clone()),
                 CheckingLimits::default().nodes(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the package clause rebuilds");
-        let source_letters = source_system.clause_letters(node).expect("source letters");
+        let source_letters = source_system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("source letters");
         let bytes_letters = bytes_system
-            .package_clause_letters(&package_source_clause, &key)
+            .package_clause_letters(
+                &package_source_clause,
+                &key,
+                &crate::route::TestRoot::new().exec(),
+            )
             .expect("package letters");
         let read =
             |route: &str,
@@ -1702,21 +1792,18 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                 instances
                 .iter()
                 .map(|instance| {
-                    let mut meter = Meter::new(UNLIMITED);
-                    let start = &system.initial_states().expect("the fixture native initial domain constructs")[0];
-                    let reading = if guard {
-                        letters.activation(instance, start, &mut meter)
+                    let root = TestRoot::new();
+                    let mut exec = root.exec();
+                    let start = &system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0];
+                    if guard {
+                        letters.activation(instance, start, &mut exec)
                     } else {
-                        letters.atom(atom, instance, start, &mut meter)
+                        letters.atom(atom, instance, start, &mut exec)
                     }
                     .unwrap_or_else(|failure| {
                         let call_failure = bytes_letters.take_call_failure();
                         panic!("{route}: {activation} {formula}, {instance:?}: {failure:?}; call_failure={call_failure:?}")
-                    });
-                    // Literals and immediate absent-key stops can consume no work.
-                    // Every consumed counter must still equal the source's.
-                    let charges = filament_exact::LimitKind::ALL.map(|kind| meter.consumed(kind));
-                    (reading, charges)
+                    })
                 })
                 .collect::<Vec<_>>()
             };
@@ -1728,17 +1815,8 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
             &bytes_system,
             &package_source_clause,
         );
-        assert_eq!(
-            from_bytes, from_source,
-            "readings and charges: {activation} {formula}"
-        );
-        assert_eq!(
-            from_bytes
-                .iter()
-                .map(|(reading, _)| reading.clone())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(from_bytes, from_source, "readings: {activation} {formula}");
+        assert_eq!(from_bytes, expected);
         let run = |subject, clause, letters| {
             check_model(
                 ModelCheckRequest {
@@ -1754,7 +1832,7 @@ fn a_key_holding_no_object_of_the_type_reads_absent_key() {
                     smt_run: Default::default(),
                     reductions: Default::default(),
                 },
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .expect("the model check runs")
         };
@@ -2008,9 +2086,11 @@ fn the_populations_a_guard_names_join_the_clauses() {
             .flat_map(|key| {
                 package
                     .checker_record()
-                    .item_elements(key)
+                    .item_elements(key, fixture_bounds(), fixture_storage())
+                    .expect("bounded item elements")
                     .expect("a record")
                     .expect("resolves")
+                    .into_iter()
             })
             .filter(|element| matches!(element, fsl_semantics::check::AbstractionKey::Object(_)))
             .count()
@@ -2066,9 +2146,15 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
     let check = |formula: &str| {
         let package = package_for(formula);
         let subject = world.subject(&package, bounded.clone());
-        let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
+        let system = ModelSystem::new(
+            subject.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("an unguarded clause");
+        let letters = system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .expect("an unguarded clause");
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -2086,7 +2172,7 @@ fn absent_key_guard_provenance_flows_through_let_aliases_and_helpers() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the model check runs")
     };
@@ -2130,33 +2216,16 @@ fn letters_refuse_a_non_reference_over() {
         world
             .subject(&package, universes(&[("P1", &["l"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
     assert_eq!(
-        system.clause_letters(node).err(),
+        system
+            .clause_letters(node, &crate::route::TestRoot::new().exec())
+            .err(),
         Some(LettersRefusal::OverNotReference)
     );
-    let mut meter = system.evaluation_meter();
-    for _ in 0..2 {
-        assert!(matches!(
-            system.clause_letters_with_meter(node, &mut meter),
-            Err(
-                fsl_eval::simulation::model::LettersPreparationError::Admission(
-                    LettersRefusal::OverNotReference
-                )
-            )
-        ));
-        assert!(matches!(
-            system.prepare_clause_letters_with_meter(node, &mut meter),
-            Err(
-                fsl_eval::simulation::model::LettersPreparationError::Admission(
-                    LettersRefusal::OverNotReference
-                )
-            )
-        ));
-    }
-    assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), 4);
 }
 
 // ---------------------------------------------------------------------------
@@ -2209,23 +2278,26 @@ fn an_atom_that_is_no_holds_atom_of_the_clause_is_a_fault() {
         world
             .subject(&package, universes(&[("P1", &["l"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("an unguarded clause");
     let formula = node.clause().formula();
     let not_holds = (0..formula.nodes().len())
         .find(|index| !matches!(formula.nodes()[*index], FormulaNode::Holds { .. }))
         .expect("the `always` node");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let read = letters.atom(
         FormulaNodeId::from_arena_index(not_holds),
         &instance("P1", "l"),
         &start,
-        &mut Meter::new(UNLIMITED),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(read, Err(AtomStop::Fault(_))),
@@ -2246,19 +2318,24 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
         "contains(allInstances<M::Thing>(M::PM), x)",
     );
     let bounded = || universes(&[("PM", &["a", "b"])]);
-    let system = ModelSystem::new(world.subject(&package, bounded()).simulation)
-        .expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&package, bounded()).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("an unguarded clause");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let read = letters.atom(
         holds_atom(node),
         &instance("PM", "a"),
         &start,
-        &mut Meter::new(UNLIMITED),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2288,7 +2365,7 @@ fn a_refused_holds_evaluation_is_a_refusal_of_the_atom_and_of_the_check() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -2315,12 +2392,15 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
         world
             .subject(&package, universes(&[("P1", &["l", "s"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("an unguarded clause");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("an unguarded clause");
     let start = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     assert_eq!(letters.observations(), 0);
@@ -2330,9 +2410,9 @@ fn a_state_is_observed_once_for_all_the_reads_of_it() {
                 holds_atom(node),
                 &instance("P1", key),
                 &start,
-                &mut Meter::new(UNLIMITED),
+                &mut TestRoot::new().exec(),
             )
-            .expect("the meter is not exhausted");
+            .expect("the context is not exhausted");
     }
     assert_eq!(letters.observations(), 1);
 }
@@ -2373,26 +2453,36 @@ fn a_changed_state_is_observed_afresh() {
         world
             .subject(&package, universes(&[("P1", &["l", "s"])]))
             .simulation,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subject admits");
     let node = &package.checked().temporal_clauses()[0];
     let atom = holds_atom(node);
     let states = system
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs");
     assert_eq!(states.len(), 2, "two initial states");
     let instance = instance("P1", "s");
     let read = |letters: &dyn ModelLetters, state: &ModelSimState| {
         letters
-            .atom(atom, &instance, state, &mut Meter::new(UNLIMITED))
+            .atom(atom, &instance, state, &mut TestRoot::new().exec())
             .expect("a reading")
     };
     let oracle: Vec<_> = states
         .iter()
-        .map(|state| read(&system.clause_letters(node).expect("letters"), state))
+        .map(|state| {
+            read(
+                &system
+                    .clause_letters(node, &crate::route::TestRoot::new().exec())
+                    .expect("letters"),
+                state,
+            )
+        })
         .collect();
     assert_ne!(oracle[0], oracle[1], "the two states read differently");
-    let cached = system.clause_letters(node).expect("letters");
+    let cached = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     for index in [0, 1, 0, 1, 1] {
         assert_eq!(
             read(&cached, &states[index]),
@@ -2534,11 +2624,20 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     };
     let both = || universes(&[("P1", &["l", "spare"]), ("Q", &["a", "b"])]);
     let limits = ModelCheckLimits::default();
-    let system =
-        ModelSystem::new(world.subject(&package, both()).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&package, both()).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let evaluator_clause = clause;
-    let letters = CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system])
-        .expect("the letters build");
+    let letters = CheckedHyperLetters::new(
+        &package,
+        evaluator_clause,
+        vec![&system],
+        &TestRoot::new().exec(),
+    )
+    .expect("the letters build");
+    let root = TestRoot::new();
     let run = check_single_existential(
         SingleExistentialRequest {
             fingerprint: None,
@@ -2550,10 +2649,8 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             limits,
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
         },
-        &mut graph_output_owner,
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the HP-5 run is not refused");
     let bound = |key: &str| vec![("v".to_owned(), key.to_owned())];
@@ -2570,8 +2667,15 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (clause)
@@ -2580,7 +2684,6 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let method = StateGraphMethod {
         limits,
@@ -2608,7 +2711,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         original,
         &method,
         &mut graph_output_owner,
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("replay binds the key the engine listed");
     assert_eq!(held.record.label(), ResultLabel::Proved);
@@ -2633,7 +2736,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
             original,
             &method,
             &mut graph_output_owner,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .err()
         .unwrap_or_else(|| panic!("{key}: the binding must be refused"));
@@ -2797,12 +2900,16 @@ fn a_refuted_over_binding_names_the_admitted_member_type() {
 #[test]
 fn given_initial_states_write_the_admitted_member_type() {
     let world = world(&[("P1", &["Dog", "Lamp"])], &[("P1", &[("l", "Lamp")])]);
-    let (package, clause) = world.clause("Thing");
+    let package = world.clause("Thing");
+    let clause = package.checked().temporal_clauses()[0].clause();
     let held = || universes(&[("P1", &["l"])]);
-    let read =
-        ModelSystem::new(world.subject(&package, held()).simulation).expect("the subject admits");
+    let read = ModelSystem::new(
+        world.subject(&package, held()).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let states: Vec<_> = read
-        .initial_states()
+        .initial_states(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .iter()
         .map(|state| {
@@ -2812,20 +2919,37 @@ fn given_initial_states_write_the_admitted_member_type() {
         .collect();
     let mut request = world.subject(&package, held()).simulation;
     request.initial = Vec::new();
-    let given = ModelSystem::new(request)
+    let given = ModelSystem::new(request, &mut crate::route::TestRoot::new().exec())
         .expect("a subject with no initial snapshot admits")
-        .with_initial_states(states)
+        .with_initial_states(states, &TestRoot::new().exec())
         .expect("the given states admit");
-    let over = clause.over().1.clone();
-    let filament_exact::ValueType::Reference(thing) = &over else {
+    let over = &clause.over().1;
+    let filament_exact::ValueType::Reference(thing) = over else {
         panic!("a reference `over` type");
     };
-    let instances = given.instances(&over).expect("the instances");
+    let instances = given
+        .instances_with_context(over, &crate::route::TestRoot::new().exec())
+        .expect("the instances");
     let [instance] = instances.as_slice() else {
         panic!("one admitted key: {instances:?}");
     };
+    let owner = thing
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .expect("the fixture's declared type owner fits");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        thing
+            .owner_chain()
+            .last()
+            .expect("the effective declaration")
+            .clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture's declared type fits");
     let written = given
-        .written_reference(thing.clone(), instance)
+        .written_reference(declared, instance, fixture_bounds(), fixture_storage())
+        .expect("the fixture reference fits")
         .expect("the binding is written");
     assert_eq!(written.object().as_str(), "l");
     let admitted_type = format!("{:?}", written.object_type());

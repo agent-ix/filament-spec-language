@@ -4,7 +4,6 @@
 //! from the pool, the supplied constraints and the `discharges` records. No
 //! source is compiled.
 
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::ExtentClass;
 use ix_trace_rs::trace;
@@ -53,7 +52,7 @@ fn guarantee_key(package: &str, label: &str, fairness: &[FairnessConstraint]) ->
     ItemKey {
         component_package: Some(package.to_owned()),
         assumptions: Vec::new(),
-        claim: OccurrenceKey::new(node_in(package, label), Origin::new(Role::new("claim"), 0)),
+        claim: OccurrenceKey::new(node_in(package, label), super::test_values::origin("claim", 0)),
         kind: ClaimKind::TemporalSatisfaction,
         temporal: Some(TemporalKey {
             subject: subject(package),
@@ -107,7 +106,7 @@ fn pool_slot(
     derived.premise_subject = subject;
     derived.peer_occurrence = peer
         .as_ref()
-        .map(|node| OccurrenceKey::new(node.clone(), Origin::new(Role::new("claim"), 0)));
+        .map(|node| OccurrenceKey::new(node.clone(), super::test_values::origin("claim", 0)));
     derived.peer_clause = peer;
     derived
 }

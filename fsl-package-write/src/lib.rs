@@ -36,6 +36,11 @@ mod reader_tests;
 pub(crate) const TEST_PACKAGE_NAME: &str = "pkg";
 #[cfg(test)]
 mod heavy_test;
+/// The roomy-limit wrappers the shared semantics test support calls.
+#[cfg(all(test, feature = "std"))]
+#[path = "../../fsl-semantics/tests/support/kernel.rs"]
+#[allow(dead_code, reason = "shared with the semantics test binaries")]
+mod kernel;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub mod test_support;
@@ -83,8 +88,6 @@ pub(crate) mod package_admission {
     pub(crate) use fsl_package_read::internal::test_support::package_admission::*;
 }
 #[cfg(test)]
-pub(crate) use filament_contract_model::NativeJoinBudget;
-#[cfg(test)]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowErrorCode;
 #[cfg(test)]
 pub(crate) use fsl_package_read::internal::package_admission::PackageAdmissionRefusal;
@@ -105,8 +108,6 @@ pub(crate) use fsl_package_read::reader_protocol_projection::{ReaderSlot, Unsupp
 #[cfg(test)]
 pub(crate) use fsl_package_read::source_enum_catalog::EnumScope;
 
-#[cfg(feature = "std")]
-pub(crate) use fsl_package_base::internal::native_row;
 #[cfg(feature = "std")]
 pub(crate) use fsl_package_base::internal::native_row::NativeRowError;
 #[cfg(feature = "std")]

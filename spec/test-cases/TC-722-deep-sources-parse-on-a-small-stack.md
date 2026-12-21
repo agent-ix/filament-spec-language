@@ -20,7 +20,7 @@ Scope: FR-256-AC-1.
 Run every step on a thread spawned with a 512 KiB stack unless the step says otherwise.
 
 1. Through the complete-V1 parser, with `s1.input_bytes`, `s1.tokens`,
-   `s1.nodes` and `s1.work_units` raised to fit each input, parse a function
+   `s1.nodes` and the discrete parser-visit `s1.work_units` raised to fit each input, parse a function
    body of: 100,000 nested parentheses around `1`; `not` applied 100,000
    times to `a`; a `+` chain of 100,000 terms; an `else if` chain of 100,000
    branches; and 100,000 nested `let … in`.

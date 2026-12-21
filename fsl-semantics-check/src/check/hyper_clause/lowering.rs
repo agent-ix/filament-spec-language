@@ -20,15 +20,17 @@ use filament_checked::node::NodeKind;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::check::check::{bind_parameters, HyperTyping, NamedScope, Scope, StateContext, Typer};
+use crate::check::exact_ops::Exact;
 use crate::check::facts::Definedness;
 use crate::check::observations_of;
 use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
+use crate::check::stage_exec::stop_refusal;
 use crate::check::{AdmittedModel, Signatures};
 use crate::family::CheckContext;
 use filament_checked::model::dispatch::DispatchTable;
 use filament_checked::model::observation::Observation;
 use filament_checked::CheckedBody;
-use filament_exact::{Cancel, EffectiveId, ValueType};
+use filament_exact::{Cancel, EffectiveId, Stop, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -80,7 +82,7 @@ pub(crate) fn operation_text_for_match(
 }
 
 /// The checked condition of one `holds` atom and what it reads.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct AtomCondition {
     pub(crate) body: CheckedBody,
     pub(crate) slots: usize,
@@ -95,9 +97,8 @@ pub(crate) struct AtomCondition {
     pub(crate) components: BTreeMap<Location, usize>,
 }
 
-
 /// The checked condition of one `match` conjunct.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug)]
 pub(crate) struct ConjunctCondition {
     pub(crate) body: CheckedBody,
     pub(crate) slots: usize,
@@ -267,11 +268,17 @@ impl AtomSlots {
         &self.slots
     }
 
-    fn bound(&self) -> Vec<(String, ValueType)> {
+    /// Each slot's name with a copy of its type, under `exact`.
+    fn bound(&self, exact: Exact<'_>) -> Result<Vec<(String, ValueType)>, Stop> {
         self.names
             .iter()
-            .cloned()
-            .zip(self.types.iter().cloned())
+            .zip(&self.types)
+            .map(|(name, value_type)| {
+                Ok((
+                    name.clone(),
+                    value_type.checked_copy(exact.bounds(), exact.storage())?,
+                ))
+            })
             .collect()
     }
 
@@ -419,7 +426,13 @@ pub(crate) fn lower_atom<'a>(
             name.name = spelled;
         }
     });
-    let bound = slots.bound();
+    // The stage's bounds and storage, shared with `cx`'s own, so the
+    // condition reads them while it lends `cx` to its typer.
+    let (bounds, storage) = (cx.exec.bounds().clone(), cx.exec.storage().clone());
+    let exact = Exact::new(&bounds, &storage);
+    let bound = slots
+        .bound(exact)
+        .map_err(|stop| refused(stop_refusal(location, &stop)))?;
     let reserved_roots = traces
         .iter()
         .chain(parameters.iter())
@@ -502,6 +515,7 @@ pub(crate) fn lower_atom<'a>(
         bound.len(),
         typing.dispatch_tables,
         &typing.scope.dispatch_operations,
+        exact,
     )
     .with_observations(&observations)
     .with_components(&components)
@@ -537,16 +551,21 @@ pub(crate) fn lower_conjunct<'a>(
             cause: refusal.cause,
         }),
     };
-    let bound: Vec<(String, ValueType)> = slots
-        .iter()
-        .zip(written)
-        .filter_map(|(read, written)| {
-            Some((
-                read_slot_name(read, written.as_deref())?,
-                step_slot_type(read)?,
-            ))
-        })
-        .collect();
+    // The stage's bounds and storage, shared with `cx`'s own, so the
+    // condition reads them while it lends `cx` to its typer.
+    let (bounds, storage) = (cx.exec.bounds().clone(), cx.exec.storage().clone());
+    let exact = Exact::new(&bounds, &storage);
+    let mut bound: Vec<(String, ValueType)> = Vec::new();
+    for (read, written) in slots.iter().zip(written) {
+        let Some(name) = read_slot_name(read, written.as_deref()) else {
+            continue;
+        };
+        let slot_type =
+            step_slot_type(read, exact).map_err(|stop| refused(stop_refusal(location, &stop)))?;
+        if let Some(slot_type) = slot_type {
+            bound.push((name, slot_type));
+        }
+    }
     let mut typer = typer(
         typing,
         cx,
@@ -575,6 +594,7 @@ pub(crate) fn lower_conjunct<'a>(
         bound.len(),
         typing.dispatch_tables,
         &typing.scope.dispatch_operations,
+        exact,
     )
     .check(body.root())
     .map_err(refused)?;

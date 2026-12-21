@@ -70,7 +70,7 @@ impl std::fmt::Display for ClosureRule {
 }
 
 /// Why `replay_model_trace` settled no result (FR-128).
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ModelTraceRefusal {
     /// The original item's selected clock configuration does not bind its checked declaration.
     #[error("stale_dependency/content-mismatch: selected clock does not bind {0}")]
@@ -82,7 +82,7 @@ pub enum ModelTraceRefusal {
     NotDigitisable(crate::NotDigitisable),
     /// The counterexample names an authored clause, and the recompiled
     /// package holds no temporal clause node (FR-337).
-    #[error("stale_dependency/content-mismatch: the recompiled package holds no temporal clause node {clause_node}")]
+    #[error("stale_dependency/content-mismatch: the recompiled package holds no temporal clause node {clause_node:?}")]
     UnknownTemporalClause {
         /// The envelope's clause node.
         clause_node: NodeKey,
@@ -90,7 +90,7 @@ pub enum ModelTraceRefusal {
     /// The counterexample names an authored clause whose package form reads
     /// a fact the package route does not read yet (FR-940): the replay over
     /// the package bytes refuses it typed, naming the fact and its node.
-    #[error("unsupported_construct/not-yet-implemented: the package form of temporal clause {clause_node} does not read its {fact} at {node:?} yet")]
+    #[error("unsupported_construct/not-yet-implemented: the package form of temporal clause {clause_node:?} does not read its {fact} at {node:?} yet")]
     PendingClauseForm {
         /// The envelope's clause node.
         clause_node: NodeKey,
@@ -130,7 +130,7 @@ pub enum ModelTraceRefusal {
     /// A delay that is not admissible at the timed state it starts from: a
     /// time invariant fails during it, or the state is urgent, or the
     /// source counts ticks (FR-231 "Delay"; FR-237).
-    #[error("invalid_runtime_input/invalid-value: the delay {delay} before {step:?} is not admissible ({bar})")]
+    #[error("invalid_runtime_input/invalid-value: the delay {delay:?} before {step:?} is not admissible ({bar})")]
     DelayNotAdmissible {
         /// The step it precedes; `None` for the `final_delay`.
         step: Option<usize>,
@@ -206,7 +206,7 @@ pub enum ModelTraceRefusal {
     /// has: a deadlock-freedom or race-freedom payload under any identity
     /// but its derived item's, or an authored clause's payload under a
     /// derived item's.
-    #[error("stale_dependency/content-mismatch: the envelope names clause {clause_node} at {occurrence_key}; the payload's item is {expected_node} at {expected_key}")]
+    #[error("stale_dependency/content-mismatch: the envelope names clause {clause_node:?} at {occurrence_key:?}; the payload's item is {expected_node:?} at {expected_key:?}")]
     ItemIdentity {
         /// The envelope's clause node.
         clause_node: NodeKey,
@@ -497,9 +497,6 @@ impl ModelTraceRefusal {
                 Code::ResourceExhausted
             }
             Self::Automaton(fsl_eval::automaton::AutomatonError::Cancelled(_)) => Code::Cancelled,
-            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
-                Code::ResourceExhausted
-            }
             Self::Identity(EncodingRefusal::Limit(_)) => Code::StageLimitExceeded,
             Self::Identity(EncodingRefusal::Allocation { .. }) => Code::ResourceExhausted,
             Self::Identity(EncodingRefusal::NoEncoding(_)) => Code::InvalidRuntimeInput,
@@ -582,9 +579,6 @@ impl ModelTraceRefusal {
             },
             Self::Automaton(fsl_eval::automaton::AutomatonError::KeyEncodingLimit { .. })
             | Self::Automaton(fsl_eval::automaton::AutomatonError::StateLimit { .. }) => {
-                "insufficient-next-charge"
-            }
-            Self::Automaton(fsl_eval::automaton::AutomatonError::Work { .. }) => {
                 "insufficient-next-charge"
             }
             Self::Identity(EncodingRefusal::Limit(_)) => "input-bytes-exceeded",

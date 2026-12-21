@@ -106,13 +106,34 @@ pub(crate) fn derive_state_clause_witness(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<StateClauseCounterexample>,
     replay_limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Option<SeparatingWitnessRecord>, DerivationRefusal> {
-    let prepared = super::state_clause_replay::prepare_state_clause(
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut prepared = super::state_clause_replay::prepare_state_clause(
         request,
         packages,
         envelope,
         replay_limits,
+        &bounds,
+        &mut ctx,
     )?;
+    // A stop the check carried is the derivation's refusal, never a
+    // witness or its absence.
+    if let Some(stop) = prepared.check.report.disposition.take_stop(&ctx) {
+        return Err(match stop {
+            Ok(record) => DerivationRefusal::Replay(ReplayRefusal::Stopped(record)),
+            Err(refusal) => match *refusal {
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
+                    DerivationRefusal::Fault(fault)
+                }
+                refusal => DerivationRefusal::Replay(ReplayRefusal::PackageEvidence(Box::new(
+                    refusal,
+                ))),
+            },
+        });
+    }
     let range_violations = prepared
         .check
         .observations
@@ -239,27 +260,41 @@ mod tests {
     #[test]
     fn range_violation_precedes_an_in_crate_fault() {
         let fault = InternalFault::new("S6a", "checked-program-invariant");
-        let observed = filament_exact::Integer::from(-1_i64);
-        let object_type = filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("agent-ix/config-version", "ConfigVersion"),
+        let observed = filament_exact::StorageBox::admitted(
+            filament_exact::Integer::from(-1_i64),
+            &fsl_replay_spine::route::test_bounds(),
+            &filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24),
+        )
+        .expect("the fixture observation fits storage");
+        let object_type = fsl_replay_base::test_support::fixture_effective(31);
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let storage = filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            1 << 24,
         );
         let range_violation = OutOfRange {
-            object: filament_exact::ObjectReference::new(
-                filament_exact::UniverseId::new(fsl_replay_base::test_support::fixture_node(1)),
+            object: fsl_replay_base::test_support::fixture_object_reference(
+                fsl_replay_base::test_support::fixture_universe(1),
                 object_type.clone(),
-                filament_exact::ObjectId::new("child").unwrap(),
+                "child",
             ),
             field: filament_semantic_value::declaration::FieldRef::new(
                 object_type,
                 "versionNumber",
             ),
             index: None,
-            range: filament_exact::IntegerInterval::new(
+            range: filament_exact::StorageBox::admitted(
+                filament_exact::IntegerInterval::construct(
                 filament_exact::Integer::from(0_i64),
                 filament_exact::Integer::from(1000_i64),
+                &bounds,
+                &storage,
             )
-            .unwrap(),
+                .unwrap(),
+                &bounds,
+                &storage,
+            )
+            .expect("the fixture interval fits storage"),
             observed,
             steps: Vec::new(),
         };

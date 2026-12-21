@@ -13,6 +13,7 @@ use crate::analyze_cli_support::{
     analyze, counter_request, label, package_selection, request_over, Run, Workspace,
 };
 use crate::counter::{clause_text_on, CONTRACT};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 /// `request`'s members run from source and, after the compile writes its
 /// handoff and the source is removed, from the package it selects.
@@ -214,8 +215,10 @@ fn the_emitted_clause_node_carries_its_on_each_activation() {
     use fsl_package::{AnalysisView, BarePackage, EmitLimits, V2ReadLimits};
 
     let model = crate::counter::document(false);
-    let domain = fsl_model_intake::package_input([model.as_slice()])
-        .expect("the Counter domain package admits");
+    let fixture = FixtureContext::new();
+    let domain =
+        fsl_model_intake::package_input([model.as_slice()], fixture.bounds(), fixture.storage())
+            .expect("the Counter domain package admits");
     let formula = "holds(c.value = 1) implies once[1,1] holds(c.value = 0)";
     for (activation, guarded) in [
         ("on each (q: M::Counter)", Some(false)),
@@ -243,7 +246,12 @@ fn the_emitted_clause_node_carries_its_on_each_activation() {
             .find(|row| row.name.as_ref() == "Clause")
             .expect("the emitted package names the clause");
         let subject = bare
-            .temporal_subject(&row.declaration)
+            .temporal_subject(
+                &row.declaration,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the bounded reader completes")
             .expect("the clause node reads back");
         match (subject.activation(), guarded) {
             (ActivationArgument::Each { guard, .. }, Some(guarded)) => {

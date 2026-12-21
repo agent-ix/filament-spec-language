@@ -12,36 +12,38 @@
 //! over the invocation, admitted by FR-106 from the byte provision, and
 //! settles an FR-072 result on the envelope's arm.
 
-use fsl_replay_base::request::ByteProvisionExt as _;
-use fsl_replay_certificate_check::execute::refusal::causes::FrameIdentityMismatch;
 use filament_checked::model::operation::CheckedOperationFrame;
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::request::ByteProvisionExt as _;
+use fsl_replay_certificate_check::execute::refusal::causes::FrameIdentityMismatch;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentRef, FrameWitness, Provisions};
 use ix_trace_rs::implements;
 
+use super::ClauseDisposition;
 use super::{check_frame, CompiledRun, FrameCheck};
+use filament_semantic_value::catalog::Category;
 use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_engine::execute::{charges, check_envelope_target, wrong_target};
-use fsl_replay_engine::compile_entry::recompile;
-use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
-use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
 use fsl_replay_base::identity::DefinitionSourceRef;
-use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::result::{
     EvaluatedValue, InputArmResult, ReplayResult, ReplayResultVerdict, WitnessArmResult,
     WitnessCheck,
 };
-use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
-use super::ClauseDisposition;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};
-use fsl_replay_base::witness::{ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation};
 use fsl_replay_base::witness::WitnessEnvelope;
-use filament_semantic_value::catalog::Category;
+use fsl_replay_base::witness::{
+    ClaimedChange, EnvelopeSource, FrameCounterexample, FrameOperation,
+};
+use fsl_replay_certificate_check::execute::refusal::causes::MalformedOperationReason;
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use fsl_replay_certificate_check::request::ReplayRequest;
+use fsl_replay_engine::compile_entry::recompile;
+use fsl_replay_engine::execute::{check_envelope_target, wrong_target};
+use fsl_replay_spine::spine::{CallOutcome, CallValue, OperationName};
 
 /// FR-116 Outputs: an FR-072 result on the envelope's arm, with the
 /// identities the replay kept: the source unit's reference, the
@@ -145,7 +147,11 @@ pub(crate) fn replay_frame(
     packages: &ModelPackageInput,
     envelope: &WitnessEnvelope<FrameCounterexample>,
     replay_limits: ReplayLimits,
+    cancel: &filament_exact::Cancel,
 ) -> Result<FrameReplayResult, ReplayRefusal> {
+    let bounds = fsl_replay_spine::route::route_bounds(request.value_limits(), cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     // FR-116's three envelope checks, in order, after decode and before the
     // recompile.
     let Some(replay_target) = request.replay_target() else {
@@ -162,20 +168,23 @@ pub(crate) fn replay_frame(
     check_envelope(envelope).map_err(ReplayRefusal::FrameIdentity)?;
     let limits = fsl_replay_certificate_check::execute::recompile::request_limits(
         request.stage_limits(),
-        request.accounting_limits(),
+        request.value_limits(),
         replay_limits,
     )?;
-    let compiled = recompile(&request, packages, &limits)?;
+    let compiled = recompile(&request, packages, &limits, ctx.route())?;
     let package_name = compiled.package.clone();
     let payload = envelope.family_payload();
     let graph = compiled.checked.package().checker_record();
-    let (context, operation_frame) = resolve_target(graph, target, &package_name)?;
+    let (context, operation_frame) = resolve_target(graph, target, &package_name, &ctx)?;
     check_identities(payload, operation_frame).map_err(ReplayRefusal::FrameIdentity)?;
 
     // The source is the request reference whose unit declares the frame's
     // anchor, through the recompiled package's own occurrences.
     let source_reference = graph
-        .occurrences()
+        .occurrences(ctx.bounds(), ctx.builder())
+        .map_err(|stop| {
+            fsl_replay_certificate_check::model_check::replay::stop_refusal(&ctx, stop)
+        })?
         .find_map(|(node, _, location)| {
             (node == payload.anchor)
                 .then(|| graph.region(location))
@@ -208,6 +217,7 @@ pub(crate) fn replay_frame(
     sources.push(compiled.checked.source().clone());
     sources.extend(compiled.checked.libraries().iter().cloned());
     let run = CompiledRun {
+        bounds: &bounds,
         consequent_limits: None,
         packages,
         model_limits: limits.spine.model,
@@ -216,7 +226,6 @@ pub(crate) fn replay_frame(
             invocations: &documents,
         },
         observation_limits: limits.observation,
-        accounting: request.accounting_limits(),
         package: compiled.checked.package(),
         package_name: compiled.package.as_str(),
         sources: &sources,
@@ -227,7 +236,25 @@ pub(crate) fn replay_frame(
         mut report,
         documents,
         ..
-    } = check_frame(&run, context, operation_frame, &payload.invocation);
+    } = check_frame(
+        &run,
+        context,
+        operation_frame,
+        &payload.invocation,
+        &mut ctx,
+    );
+    // A stop the check carried is the replay's refusal, never a verdict.
+    if let Some(stop) = report.disposition.take_stop(&ctx) {
+        return Err(match stop {
+            Ok(record) => ReplayRefusal::Stopped(record),
+            Err(refusal) => match *refusal {
+                fsl_replay_spine::spine::RunRefusal::Fault(fault) => {
+                    ReplayRefusal::Fault(fault)
+                }
+                refusal => ReplayRefusal::PackageEvidence(Box::new(refusal)),
+            },
+        });
+    }
 
     let (replayed, value, found) = match &mut report.disposition {
         ClauseDisposition::FrameViolation(_) => (
@@ -318,7 +345,6 @@ pub(crate) fn replay_frame(
         ))
     })?;
     let proved = ReplayResultVerdict::from_category(Category::Violation);
-    let charges = charges(report.usage.evaluation_consumed.iter().copied());
     // The frame check reports no evaluation location, so the result cites
     // no region; its identities are the payload's and the documents'.
     let result = match envelope.source() {
@@ -331,7 +357,6 @@ pub(crate) fn replay_frame(
             // has no decisive occurrence, so it carries no record.
             WitnessCheck::Agrees(None),
             Vec::new(),
-            charges,
         )),
         EnvelopeSource::Input(_) => ReplayResult::Input(InputArmResult::settle(
             proved,
@@ -340,7 +365,6 @@ pub(crate) fn replay_frame(
             value,
             WitnessCheck::Agrees(None),
             Vec::new(),
-            charges,
         )),
         EnvelopeSource::ModelTrace => return Err(ReplayRefusal::WrongModelGraphEntry),
     };
@@ -385,7 +409,9 @@ pub(crate) fn resolve_target<'g>(
     graph: &'g SourceCheckedGraph,
     target: &FrameOperation,
     package: &LibraryName,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<(filament_exact::EffectiveId, &'g CheckedOperationFrame), ReplayRefusal> {
+    let stopped = |stop| fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop);
     let unknown = || ReplayRefusal::UnknownOperation {
         operation: target.clone(),
         package: package.clone(),
@@ -401,13 +427,19 @@ pub(crate) fn resolve_target<'g>(
     let selection = graph
         .resolve_operation(&name.model, &name.object, &name.operation)
         .ok_or_else(unknown)?;
-    if graph.operation_is_ambiguous(&selection) {
+    if graph
+        .operation_is_ambiguous(&selection, ctx.bounds(), ctx.builder())
+        .map_err(stopped)?
+    {
         return Err(ReplayRefusal::AmbiguousOperation {
             operation: target.clone(),
             package: package.clone(),
         });
     }
-    let (context, frame) = graph.operation_frame(&selection).ok_or_else(unknown)?;
+    let (context, frame) = graph
+        .operation_frame(&selection, ctx.bounds(), ctx.builder())
+        .map_err(stopped)?
+        .ok_or_else(unknown)?;
     if frame.operation().declaring() != &context {
         return Err(ReplayRefusal::MalformedOperationTarget {
             operation: target.clone(),

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real bounded EN-5 documents checked by a separate qualified-core process.
 
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use std::io::Write;
 use std::process::{Command, Stdio};
 
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::Cancel;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, exact_probabilistic_item_tampered, AnalysisSettlement,
     Engines,
@@ -21,6 +21,26 @@ use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+
+fn fixture_rational_order(
+    left: &filament_exact::Rational,
+    right: &filament_exact::Rational,
+) -> filament_exact::Outcome<std::cmp::Ordering> {
+    super::fixture_compare_rationals(left, right)
+}
+
+macro_rules! assert_fixture_rational_order {
+    ($left:expr, $right:expr, $predicate:ident) => {{
+        let outcome = fixture_rational_order($left, $right);
+        assert!(
+            matches!(
+                &outcome,
+                filament_exact::Outcome::Completed(order) if order.$predicate()
+            ),
+            "rational comparison outcome: {outcome:?}"
+        );
+    }};
+}
 
 /// The claim named `name` with the facts the graph keeps beside it.
 pub(crate) fn claim_named<'g>(
@@ -36,6 +56,54 @@ pub(crate) fn claim_named<'g>(
         .find(|(claim, _)| claim.name() == name)
         .map(|(claim, facts)| fsl_replay::ClaimRef::new(claim, facts))
         .expect("the named claim")
+}
+
+#[derive(Debug)]
+enum FixtureClaimBindingError {
+    Graph(fsl_replay::ExactProbabilityGraphError),
+    Instances(fsl_eval::simulation::model::NoClaimInstances),
+    Execution(fsl_analyze::exact_probabilistic::Fail),
+}
+
+fn fixture_claim_binding(
+    system: &fsl_eval::simulation::model::ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    execution: &fsl_analyze::exact_probabilistic::ItemExec<'_>,
+) -> Result<Option<fsl_replay::ClaimBinding>, FixtureClaimBindingError> {
+    let Some(over) = claim.over() else {
+        return Ok(None);
+    };
+    let filament_exact::ValueType::Reference(object) = over.1 else {
+        return Err(FixtureClaimBindingError::Graph(
+            fsl_replay::ExactProbabilityGraphError::UnsupportedBinding,
+        ));
+    };
+    let instances = system
+        .claim_instances(over.1, execution.bounds(), execution.storage())
+        .map_err(FixtureClaimBindingError::Instances)?;
+    if instances.as_slice().len() != 1 {
+        return Err(FixtureClaimBindingError::Graph(
+            fsl_replay::ExactProbabilityGraphError::UnsupportedBinding,
+        ));
+    }
+    let instance = instances.first();
+    let reference = system
+        .written_reference(
+            object.clone(),
+            instance,
+            execution.bounds(),
+            execution.storage(),
+        )
+        .map_err(|stop| FixtureClaimBindingError::Execution(execution.fail(stop)))?
+        .map_err(|_| {
+            FixtureClaimBindingError::Graph(
+                fsl_replay::ExactProbabilityGraphError::ExpansionRefused,
+            )
+        })?;
+    Ok(Some(fsl_replay::ClaimBinding {
+        instance: instance.clone(),
+        reference,
+    }))
 }
 
 pub(crate) mod mutation;
@@ -101,7 +169,26 @@ fn compile_with_mode(
     spine::CheckedUnit,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
-    try_compile_with_mode(source, domain, check_mode).unwrap()
+    expect_front_end(
+        try_compile_with_mode(source, domain, check_mode),
+        "the bounded fixture compiles",
+    )
+}
+
+fn expect_front_end<T>(
+    result: Result<T, spine::FrontEndFailure>,
+    context: &str,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_foundation::diagnostic::StageFailure::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(cause)) => {
+            std::panic::panic_any(cause)
+        }
+        Err(failure) => panic!("{context}: {failure:?}"),
+    }
 }
 
 pub(super) fn try_compile_source_with(
@@ -132,22 +219,33 @@ fn try_compile_with_mode(
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_model_intake::package_input([domain]).unwrap();
-    let parsed = spine::parse_with_context(
-        &ParseRequest {
-            source: &identity,
-            path: "bounded.native",
-            bytes: source.as_bytes(),
-        },
-        limits.source,
-        &cancel,
-        &qsl3309_parser_context,
+    with_route(&cancel, |ctx| {
+    let packages = match fsl_model_intake::package_input([domain], ctx.bounds(), ctx.builder()) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the bounded fixture package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
+    let parsed = expect_front_end(
+        spine::parse_with_context(
+            &ParseRequest {
+                source: &identity,
+                path: "bounded.native",
+                bytes: source.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+            &qsl3309_parser_context,
+        ),
+        "the bounded fixture parses",
     )
-    .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .unwrap()
-        .into_value();
+    let models = expect_front_end(
+        spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder()),
+        "the bounded fixture models are admitted",
+    )
+    .into_value();
     let checked = spine::check(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
@@ -160,12 +258,40 @@ fn try_compile_with_mode(
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                ctx.bounds(),
+                ctx.builder(),
             )
         },
     )?
     .into_value();
     Ok((checked, packages))
+    })
+}
+
+pub(super) fn node_id_json(key: &filament_exact::NodeKey) -> Result<Value, filament_exact::Stop> {
+    with_route(&Cancel::new(), |ctx| {
+        fsl_foundation::node_wire::node_key_to_json(key, ctx.bounds(), ctx.builder())
+    })
+}
+
+pub(super) fn with_item_exec<R>(
+    cancel: &Cancel,
+    max_state_edge_visits: u64,
+    body: impl FnOnce(&fsl_analyze::exact_probabilistic::ItemExec<'_>) -> R,
+) -> R {
+    with_route(cancel, |ctx| {
+        let execution = fsl_analyze::exact_probabilistic::ItemExec::new(
+            fsl_replay_spine::route::route_ctx(
+                ctx.bounds(),
+                filament_eval::StorageLimits {
+                    pending_bytes: 1 << 28,
+                    builder_bytes: 1 << 28,
+                },
+            ),
+            max_state_edge_visits,
+        );
+        body(&execution)
+    })
 }
 
 pub(super) fn request(
@@ -173,7 +299,16 @@ pub(super) fn request(
     snapshot: &[u8],
     exact: ExactProbLimits,
 ) -> (Option<Value>, AnalysisSettlement) {
-    request_with(source, snapshot, exact, DOMAIN)
+    try_request(source, snapshot, exact)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_request(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
+    try_request_with(source, snapshot, exact, DOMAIN)
 }
 
 pub(super) fn request_with(
@@ -182,57 +317,41 @@ pub(super) fn request_with(
     exact: ExactProbLimits,
     domain: &[u8],
 ) -> (Option<Value>, AnalysisSettlement) {
-    request_with_mode(source, snapshot, exact, domain, false)
+    try_request_with(source, snapshot, exact, domain)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
-pub(super) fn request_with_accounting(
+pub(super) fn try_request_with(
     source: &str,
     snapshot: &[u8],
     exact: ExactProbLimits,
     domain: &[u8],
-    accounting: filament_exact::ScalarLimits,
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
+    try_request_with_mode(source, snapshot, exact, domain, false)
+}
+
+pub(super) fn request_with_mode(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
     kernel: bool,
 ) -> (Option<Value>, AnalysisSettlement) {
+    try_request_with_mode(source, snapshot, exact, domain, kernel)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_request_with_mode(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    kernel: bool,
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
     let (mut requests, settlement) =
-        requests_with_accounting(source, snapshot, exact, domain, accounting, kernel);
+        try_requests_with_mode(source, snapshot, exact, domain, kernel)?;
     let first = (!requests.is_empty()).then(|| requests.remove(0));
-    (first, settlement)
-}
-
-pub(super) fn requests_with_accounting(
-    source: &str,
-    snapshot: &[u8],
-    exact: ExactProbLimits,
-    domain: &[u8],
-    accounting: filament_exact::ScalarLimits,
-    kernel: bool,
-) -> (Vec<Value>, AnalysisSettlement) {
-    requests_for(
-        source,
-        snapshot,
-        exact,
-        domain,
-        kernel,
-        Offering::Certificates(None),
-        accounting,
-    )
-}
-
-fn request_with_mode(
-    source: &str,
-    snapshot: &[u8],
-    exact: ExactProbLimits,
-    domain: &[u8],
-    kernel: bool,
-) -> (Option<Value>, AnalysisSettlement) {
-    request_with_accounting(
-        source,
-        snapshot,
-        exact,
-        domain,
-        fsl_replay::AccountingLimits::default().0,
-        kernel,
-    )
+    Ok((first, settlement))
 }
 
 /// One checker request for the settled record's certificate document and, for a
@@ -244,6 +363,17 @@ pub(super) fn requests_with_mode(
     domain: &[u8],
     kernel: bool,
 ) -> (Vec<Value>, AnalysisSettlement) {
+    try_requests_with_mode(source, snapshot, exact, domain, kernel)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_requests_with_mode(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    kernel: bool,
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
         snapshot,
@@ -251,7 +381,6 @@ pub(super) fn requests_with_mode(
         domain,
         kernel,
         Offering::Certificates(None),
-        fsl_replay::AccountingLimits::default().0,
     )
 }
 
@@ -263,6 +392,16 @@ pub(super) fn refutation_request(
     exact: ExactProbLimits,
     domain: &[u8],
 ) -> (Option<Value>, AnalysisSettlement) {
+    try_refutation_request(source, snapshot, exact, domain)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_refutation_request(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+) -> Result<(Option<Value>, AnalysisSettlement), filament_exact::Stop> {
     let (mut requests, settlement) = requests_for(
         source,
         snapshot,
@@ -270,9 +409,8 @@ pub(super) fn refutation_request(
         domain,
         false,
         Offering::Counterexample(None),
-        fsl_replay::AccountingLimits::default().0,
-    );
-    (requests.pop(), settlement)
+    )?;
+    Ok((requests.pop(), settlement))
 }
 
 /// The solver's certificate, altered before the core's checker sees it.
@@ -290,6 +428,17 @@ pub(super) fn refutation_offering(
     domain: &[u8],
     offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
 ) -> (Vec<Value>, AnalysisSettlement) {
+    try_refutation_offering(source, snapshot, exact, domain, offered)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_refutation_offering(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    offered: &dyn Fn(&mut fsl_replay::ProbabilisticCounterexample),
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
         snapshot,
@@ -297,7 +446,6 @@ pub(super) fn refutation_offering(
         domain,
         false,
         Offering::Counterexample(Some(offered)),
-        fsl_replay::AccountingLimits::default().0,
     )
 }
 
@@ -311,6 +459,17 @@ pub(super) fn requests_offering(
     domain: &[u8],
     offered: Tamper<'_>,
 ) -> (Vec<Value>, AnalysisSettlement) {
+    try_requests_offering(source, snapshot, exact, domain, offered)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_requests_offering(
+    source: &str,
+    snapshot: &[u8],
+    exact: ExactProbLimits,
+    domain: &[u8],
+    offered: Tamper<'_>,
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     requests_for(
         source,
         snapshot,
@@ -318,7 +477,6 @@ pub(super) fn requests_offering(
         domain,
         false,
         Offering::Certificates(Some(offered)),
-        fsl_replay::AccountingLimits::default().0,
     )
 }
 
@@ -329,8 +487,7 @@ fn requests_for(
     domain: &[u8],
     kernel: bool,
     offering: Offering<'_>,
-    accounting: filament_exact::ScalarLimits,
-) -> (Vec<Value>, AnalysisSettlement) {
+) -> Result<(Vec<Value>, AnalysisSettlement), filament_exact::Stop> {
     let identity = SourceIdentity::new("test", "bounded-certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
@@ -387,13 +544,19 @@ fn requests_for(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: accounting,
             emit: limits.package.emit(),
         },
     };
-    let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
+    let system = with_route(&cancel, |ctx| {
+        fsl_eval::simulation::model::ModelSystem::new(simulation.clone(), ctx)
+    })
+    .unwrap();
     let subject = checker(package, &simulation);
-    let binding = claim_binding(&system, claim).unwrap();
+    let binding = with_item_exec(&cancel, exact.max_state_edge_visits, |execution| {
+        fixture_claim_binding(&system, claim, execution)
+            .map(|binding| binding.map(|binding| (binding.reference, binding.instance.key)))
+    })
+    .unwrap_or_else(|error| panic!("the fixture claim binding resolves: {error:?}"));
     if let Some(over) = claim.over() {
         if matches!(
             claim.form(),
@@ -402,10 +565,10 @@ fn requests_for(
             let binding = binding
                 .as_ref()
                 .expect("a probability claim names its over instance");
-            let context = monitor_context(claim, Some(&binding.reference)).unwrap();
+            let context = monitor_context(claim, Some(&binding.0)).unwrap();
             assert_eq!(context.binding[0].parameter, *over.2.unwrap());
             assert!(
-                matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.instance.key)
+                matches!(&context.binding[0].value, fsl_eval::automaton::ContextBindingValue::Instance(key) if key == &binding.1)
             );
         }
     }
@@ -420,37 +583,49 @@ fn requests_for(
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: request.subject.simulation.limits.meter.work_units,
-            output_bytes: request.subject.simulation.limits.meter.projection_bytes,
+            projected_nodes: request.subject.simulation.limits.emit.projected_nodes,
         },
     );
     let counterexample = matches!(offering, Offering::Counterexample(_));
     let item = match offering {
         Offering::Certificates(Some(offered)) => {
-            exact_probabilistic_item_tampered(RequestIndex::new(0), request, offered)
+            exact_probabilistic_item_tampered(
+                RequestIndex::new(0),
+                request,
+                offered,
+                fsl_replay::CallerLimits::default().value,
+            )
         }
         Offering::Counterexample(Some(offered)) => {
             fsl_analyze::analyze::exact_probabilistic_item_witness_tampered(
                 RequestIndex::new(0),
                 request,
                 offered,
+                fsl_replay::CallerLimits::default().value,
             )
         }
         Offering::Certificates(None) | Offering::Counterexample(None) => {
-            exact_probabilistic_item(RequestIndex::new(0), request)
+            exact_probabilistic_item(
+                RequestIndex::new(0),
+                request,
+                fsl_replay::CallerLimits::default().value,
+            )
         }
     };
-    let mut records = analyze_items(
-        &engines,
-        vec![item],
-        &cancel,
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
-    )
+    let mut records = with_route(&cancel, |ctx| {
+        analyze_items(
+            &engines,
+            vec![item],
+            &cancel,
+            ctx,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
+        )
+    })
     .expect("the fixture output owner admits the bounded analysis");
     let record = records.remove(0);
     let Some(terminal) = record.terminal() else {
-        return (Vec::new(), record.settlement);
+        return Ok((Vec::new(), record.settlement));
     };
     if matches!(terminal.value(), fsl_replay::TerminalValue::Refuted) {
         let token = record
@@ -511,8 +686,15 @@ fn requests_for(
                     probe.has_reached(phase),
                     "the clock witness reaches the final replay poll"
                 );
+                let stop_cause = match cause {
+                    filament_exact::CancelCause::Requested => {
+                        fsl_foundation::stop_record::StopCause::Cancelled
+                    }
+                    _ => fsl_foundation::stop_record::StopCause::Deadline,
+                };
                 assert!(
-                    matches!(stopped, Err(fsl_replay::ProbabilityWitnessError::Graph(fsl_replay::ExactProbabilityGraphError::Cancelled(found))) if found == cause),
+                    matches!(&stopped, Err(fsl_replay::ProbabilityWitnessError::Stopped(record)) if record.cause == stop_cause)
+                        || matches!(&stopped, Err(fsl_replay::ProbabilityWitnessError::Graph(fsl_replay::ExactProbabilityGraphError::Cancelled(found))) if *found == cause),
                     "cancellation at the final replay poll yields no token: {stopped:?}"
                 );
             }
@@ -536,14 +718,15 @@ fn requests_for(
         .collect()
     };
     if documents.is_empty() {
-        return (Vec::new(), record.settlement);
+        return Ok((Vec::new(), record.settlement));
     }
     let item = claim_identity(claim).unwrap();
     let wire = |(position, bytes): (usize, &[u8])| {
-        json!({
+        let node_id = node_id_json(item.node())?;
+        Ok::<_, filament_exact::Stop>(json!({
             "source": {"authority":identity.authority, "identity":identity.identity, "content":source},
             "package_name":"bounded-fixture",
-            "item":{"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model|model.as_str()), "ordinal":item.ordinal()},
+            "item":{"node_id":node_id, "model":item.model().map(|model|model.as_str()), "ordinal":item.ordinal()},
             "byte_provision":[["test","bounded-certificate-source",source.as_bytes()]],
             "documents":[domain,snapshot],
             "initial":[{"authority":"test","identity":"s0"}],
@@ -551,17 +734,17 @@ fn requests_for(
             "certificate":String::from_utf8(bytes.to_vec()).unwrap(),
             "claim_side":position == 0 && !counterexample,
             "limits":{"bytes":1_000_000,"storage_bytes":8_000_000,"states":100,"edges":1000,"scalar_bits":128,"expansion":100_000,"stages":{}},
-        })
+        }))
     };
     // The claim-side document comes first; a value-bounds proof's counterpart follows.
-    let requests = documents.into_iter().enumerate().map(wire).collect();
-    (requests, record.settlement)
+    let requests = documents.into_iter().enumerate().map(wire).collect::<Result<Vec<_>, _>>()?;
+    Ok((requests, record.settlement))
 }
 
 /// FR-1042-AC-23: the separate checker replays a finite-horizon fraction mean.
 #[trace("TC-3212", "FR-1042-AC-23")]
 #[test]
-fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
+fn fraction_mean_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop> {
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 1, false: 3 }")
@@ -599,11 +782,11 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
             record.value()
         );
     };
-    let expected = Rational::new(Integer::from(5_i64), Integer::from(12_i64)).unwrap();
-    assert!(lower_end.value() <= &expected && &expected <= upper_end.value());
-    assert!(
-        lower_end.value() >= &Rational::new(Integer::from(2_i64), Integer::from(5_i64)).unwrap()
-    );
+    let expected = super::fixture_rational(5, 12)?;
+    let two_fifths = super::fixture_rational(2, 5)?;
+    assert_fixture_rational_order!(lower_end.value(), &expected, is_le);
+    assert_fixture_rational_order!(&expected, upper_end.value(), is_le);
+    assert_fixture_rational_order!(lower_end.value(), &two_fifths, is_ge);
     assert_eq!(document(lower)["kind"], "lower");
     assert_eq!(document(upper)["kind"], "upper");
     for request in [lower, upper] {
@@ -614,13 +797,14 @@ fn fraction_mean_documents_are_accepted_by_the_separate_checker() {
         });
         assert_ne!(run(&altered).0, 0, "mutated mean bound must fail");
     }
+    Ok(())
 }
 
 /// FR-1042-AC-24: the fast/slow retry model's shifted quantile interval is
 /// checked independently at both ends, including a changed-value refusal.
 #[trace("TC-3212", "FR-1042-AC-24")]
 #[test]
-fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
+fn shifted_quantile_documents_are_accepted_by_the_separate_checker() -> Result<(), filament_exact::Stop> {
     let mut source = model_source()
         .replace("{ true: 1, false: 9 }", "{ true: 1, false: 1 }")
         .replace("{ true: 1, false: 4 }", "{ true: 3, false: 1 }");
@@ -655,12 +839,12 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
             record.value()
         );
     };
-    let exact = Rational::new(Integer::from(3_i64), Integer::from(80_i64)).unwrap();
-    assert!(
-        lower_end.value() >= &Rational::new(Integer::from(0_i64), Integer::from(1_i64)).unwrap()
-    );
-    assert!(lower_end.value() <= &exact && &exact <= upper_end.value());
-    assert!(lower_end.value() <= upper_end.value());
+    let exact = super::fixture_rational(3, 80)?;
+    let zero = super::fixture_rational(0, 1)?;
+    assert_fixture_rational_order!(lower_end.value(), &zero, is_ge);
+    assert_fixture_rational_order!(lower_end.value(), &exact, is_le);
+    assert_fixture_rational_order!(&exact, upper_end.value(), is_le);
+    assert_fixture_rational_order!(lower_end.value(), upper_end.value(), is_le);
     let [lower, upper] = requests.as_slice() else {
         panic!("quantile interval emits exactly two lower and upper documents");
     };
@@ -718,6 +902,14 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
                 .unwrap()
         );
         assert_eq!(doc["kind"], side);
+        let numerator = match super::fixture_integer_text(endpoint.numerator()) {
+            Ok(text) => text,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        let denominator = match super::fixture_integer_text(endpoint.denominator()) {
+            Ok(text) => text,
+            Err(stop) => std::panic::panic_any(stop),
+        };
         assert_eq!(
             doc["values"]
                 .as_array()
@@ -725,8 +917,7 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
                 .iter()
                 .find(|row| row["state"] == k0)
                 .map(|row| &row["value"]),
-            Some(&json!({"numerator": endpoint.numerator().to_string(),
-                "denominator": endpoint.denominator().to_string()}))
+            Some(&json!({"numerator": numerator, "denominator": denominator}))
         );
         let (code, output) = run(request);
         assert_eq!(code, 0, "{output}");
@@ -744,6 +935,7 @@ fn shifted_quantile_documents_are_accepted_by_the_separate_checker() {
     assert_ne!(code, 0, "changing only K0 to 1/16 must fail: {output}");
     assert_eq!(output["rule"], "inequality-fails");
     assert_eq!(output["at"]["product_key"], k0);
+    Ok(())
 }
 
 pub(super) fn proof(source: &str, snapshot: &[u8]) -> Value {
@@ -763,8 +955,46 @@ pub(super) fn document_limits(request: &Value) -> fsl_replay::ProbabilityDocumen
         states: usize::try_from(request["limits"]["states"].as_u64().unwrap()).unwrap(),
         edges: usize::try_from(request["limits"]["edges"].as_u64().unwrap()).unwrap(),
         scalar_bits: request["limits"]["scalar_bits"].as_u64().unwrap(),
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
+}
+
+/// The cancellation cause a checker refusal carries: the retained cause, or
+/// the `cancelled` or `deadline` stop record the kernel route reports.
+pub(super) fn cancel_cause_of(
+    error: &fsl_replay::ProbabilityDocumentError,
+) -> Option<filament_exact::CancelCause> {
+    use filament_exact::CancelCause;
+    use fsl_foundation::stop_record::StopCause;
+    match error {
+        fsl_replay::ProbabilityDocumentError::Cancelled(cause) => Some(*cause),
+        fsl_replay::ProbabilityDocumentError::Stopped(record) => match record.cause {
+            StopCause::Cancelled => Some(CancelCause::Requested),
+            StopCause::Deadline => Some(CancelCause::Deadline),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// Run `body` over a route context under the default value limits and
+/// `cancel`, the context a checker subject or model system is admitted in.
+pub(super) fn with_route<R>(
+    cancel: &Cancel,
+    body: impl FnOnce(&mut fsl_eval::context::EvalContext<'_>) -> R,
+) -> R {
+    let bounds = filament_exact::Bounds::new(
+        fsl_replay::CallerLimits::default().value,
+        cancel.clone(),
+    );
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: 1 << 28,
+            builder_bytes: 1 << 28,
+        },
+    );
+    body(&mut ctx)
 }
 
 pub(super) fn check_kernel_document(
@@ -783,22 +1013,6 @@ pub(super) fn check_kernel_document(
 pub(super) fn check_request_document(
     request: &Value,
     mode: Option<filament_semantic_value::checking::CheckMode>,
-    cancel: &Cancel,
-) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
-    check_request_document_with_accounting(
-        request,
-        mode,
-        fsl_replay::AccountingLimits::default().0,
-        cancel,
-    )
-}
-
-/// Check a document with the same explicit scalar limits on its original
-/// simulation and independent document reconstruction.
-pub(super) fn check_request_document_with_accounting(
-    request: &Value,
-    mode: Option<filament_semantic_value::checking::CheckMode>,
-    accounting: filament_exact::ScalarLimits,
     cancel: &Cancel,
 ) -> Result<fsl_replay::ExactProbabilityCertificateCheck, fsl_replay::ProbabilityDocumentError> {
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
@@ -855,7 +1069,6 @@ pub(super) fn check_request_document_with_accounting(
             expansion: ExpansionLimits {
                 max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
             },
-            meter: accounting,
             emit: stages.package.emit(),
         },
     };
@@ -866,10 +1079,7 @@ pub(super) fn check_request_document_with_accounting(
         claims,
         &item,
         request["certificate"].as_str().unwrap().as_bytes(),
-        fsl_replay::ProbabilityDocumentLimits {
-            accounting,
-            ..document_limits(request)
-        },
+        document_limits(request),
         cancel,
     )
 }
@@ -879,17 +1089,19 @@ pub(super) fn checker<'p>(
     package: &'p fsl_package::CheckedPackage,
     simulation: &ModelSimulationRequest<'p>,
 ) -> fsl_replay::ProbabilityCheckSubject<'p> {
-    fsl_replay::ProbabilityCheckSubject::from_checked(
-        package,
-        fsl_replay::ProbabilitySubjectInput {
-            packages: simulation.packages,
-            snapshots: simulation.snapshots,
-            initial: simulation.initial.clone(),
-            universes: simulation.universes.clone(),
-            limits: simulation.limits,
-        },
-        &Cancel::new(),
-    )
+    with_route(&Cancel::new(), |ctx| {
+        fsl_replay::ProbabilityCheckSubject::from_checked(
+            package,
+            fsl_replay::ProbabilitySubjectInput {
+                packages: simulation.packages,
+                snapshots: simulation.snapshots,
+                initial: simulation.initial.clone(),
+                universes: simulation.universes.clone(),
+                limits: simulation.limits,
+            },
+            ctx,
+        )
+    })
     .expect("the checker subject admits")
 }
 
@@ -999,7 +1211,8 @@ pub(super) fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 
 #[trace("TC-636", "FR-201-AC-12", "FR-282-AC-13")]
 #[test]
-fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary() {
+fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary(
+) -> Result<(), filament_exact::Stop> {
     for (scheduler, operator, threshold, beyond, numerator, denominator, loss_n, loss_d) in [
         (
             "every scheduler",
@@ -1060,7 +1273,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         let (checked, _) = compile_source(&source);
         let claim = claim_named(checked.package().checker_record(), "Likely");
         let item = claim_identity(claim).unwrap();
-        let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
+        let identity = json!({"node_id":node_id_json(item.node())?, "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
         stronger["item"] = identity.clone();
         let context = fsl_eval::automaton::StateContext {
             root: fsl_eval::automaton::ContextRoot::Clause(
@@ -1101,7 +1314,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
             states: usize::try_from(stronger["limits"]["states"].as_u64().unwrap()).unwrap(),
             edges: usize::try_from(stronger["limits"]["edges"].as_u64().unwrap()).unwrap(),
             scalar_bits: stronger["limits"]["scalar_bits"].as_u64().unwrap(),
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
         };
         let cancel = Cancel::new();
         let mut doc = fsl_replay::read_probability_certificate(
@@ -1139,6 +1352,7 @@ fn bounded_deliver_exact_minimum_maximum_and_workload_cross_the_process_boundary
         assert_eq!(code, 1, "{result}");
         assert_eq!(result["rule"], "threshold-missed");
     }
+    Ok(())
 }
 
 fn cyclic_source(horizon: u64, threshold: &str) -> String {
@@ -1660,30 +1874,64 @@ fn bounded_wrong_source_and_precision_budget_rows_never_accept_while_a_decided_i
 
 /// Keep the offered evidence while naming the actual edited checked claim.
 /// The canonical writer preserves the profile and all numerical assertions.
-pub(super) fn replace_kernel_source_and_rebind(request: &mut Value, source: &str) {
+pub(super) fn replace_kernel_source_and_rebind(
+    request: &mut Value,
+    source: &str,
+) {
+    try_replace_kernel_source_and_rebind(request, source)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_replace_kernel_source_and_rebind(
+    request: &mut Value,
+    source: &str,
+) -> Result<(), filament_exact::Stop> {
     replace_source_and_rebind_with_mode(
         request,
         source,
         Some(filament_semantic_value::checking::CheckMode::Kernel),
-    );
+    )
 }
 
 /// Put `source` into the request and re-bind the certificate to the claim it
 /// now names: the one source swap that keeps the evidence valid.
-pub(super) fn replace_source(request: &mut Value, source: &str) {
-    replace_source_and_rebind_with_mode(request, source, None);
+pub(super) fn replace_source(
+    request: &mut Value,
+    source: &str,
+) {
+    try_replace_source(request, source).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_replace_source(
+    request: &mut Value,
+    source: &str,
+) -> Result<(), filament_exact::Stop> {
+    replace_source_and_rebind_with_mode(request, source, None)
 }
 
 /// [`replace_source`] over the request's current source with the one
 /// occurrence of `needle` replaced by `with`; panics unless `needle` occurs
 /// exactly once.
-pub(super) fn replace_source_once(request: &mut Value, needle: &str, with: &str) {
+pub(super) fn replace_source_once(
+    request: &mut Value,
+    needle: &str,
+    with: &str,
+) {
+    try_replace_source_once(request, needle, with)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+pub(super) fn try_replace_source_once(
+    request: &mut Value,
+    needle: &str,
+    with: &str,
+) -> Result<(), filament_exact::Stop> {
     let edited = fsl_certificate_mutation::replace_once(
         request["source"]["content"].as_str().unwrap(),
         needle,
         with,
     );
-    replace_source(request, &edited);
+    try_replace_source(request, &edited)
 }
 
 /// Put `source` into the request WITHOUT re-binding the certificate: the
@@ -1698,13 +1946,13 @@ fn replace_source_and_rebind_with_mode(
     request: &mut Value,
     source: &str,
     check_mode: Option<filament_semantic_value::checking::CheckMode>,
-) {
+) -> Result<(), filament_exact::Stop> {
     let previous_source = request["source"]["content"].as_str().unwrap().to_owned();
     let domain: Vec<u8> = serde_json::from_value(request["documents"][0].clone()).unwrap();
     let (checked, packages) = compile_with_mode(source, &domain, check_mode);
     let claim = claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
-    let identity = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
+    let identity = json!({"node_id": node_id_json(item.node())?, "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     let mut certified: Value =
         serde_json::from_str(request["certificate"].as_str().unwrap()).unwrap();
     if certified["objective"]["profile"] == "filament.probability-objective/on-each-reachability/v1"
@@ -1725,7 +1973,7 @@ fn replace_source_and_rebind_with_mode(
         request["byte_provision"][0][2] = json!(source.as_bytes());
         request["item"] = identity;
         request["certificate"] = json!(serde_json::to_string(&certified).unwrap());
-        return;
+        return Ok(());
     }
     let limits = fsl_replay::ProbabilityDocumentLimits {
         bytes: request["limits"]["bytes"].as_u64().unwrap(),
@@ -1733,7 +1981,7 @@ fn replace_source_and_rebind_with_mode(
         states: usize::try_from(request["limits"]["states"].as_u64().unwrap()).unwrap(),
         edges: usize::try_from(request["limits"]["edges"].as_u64().unwrap()).unwrap(),
         scalar_bits: request["limits"]["scalar_bits"].as_u64().unwrap(),
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     };
     let cancel = Cancel::new();
     let mut proof = fsl_replay::read_probability_proof_document(
@@ -1801,14 +2049,25 @@ fn replace_source_and_rebind_with_mode(
                 expansion: ExpansionLimits {
                     max_candidates: request["limits"]["expansion"].as_u64().unwrap(),
                 },
-                meter: limits.accounting,
                 emit: SpineLimits::default().package.emit(),
             },
         };
-        let system = fsl_eval::simulation::model::ModelSystem::new(simulation).unwrap();
-        let binding = claim_binding(&system, claim).unwrap().unwrap();
-        let previous_context = monitor_context(previous_claim, Some(&binding.reference)).unwrap();
-        let context = monitor_context(claim, Some(&binding.reference)).unwrap();
+        let system = with_route(&cancel, |ctx| {
+            fsl_eval::simulation::model::ModelSystem::new(simulation, ctx)
+        })
+        .unwrap();
+        let binding = with_item_exec(
+            &cancel,
+            fsl_replay::ExactProbLimits::default().max_state_edge_visits,
+            |execution| {
+                fixture_claim_binding(&system, claim, execution)
+                    .map(|binding| binding.map(|binding| binding.reference))
+            },
+        )
+        .unwrap_or_else(|error| panic!("the fixture claim binding resolves: {error:?}"))
+        .unwrap();
+        let previous_context = monitor_context(previous_claim, Some(&binding)).unwrap();
+        let context = monitor_context(claim, Some(&binding)).unwrap();
         let mut previous_monitor = fsl_eval::automaton::QualifiedBoundedMonitor::new(
             &previous_formula.formula(),
             &previous_context,
@@ -1858,7 +2117,7 @@ fn replace_source_and_rebind_with_mode(
                 .expect("the old key is reached by the actual checked monitor");
             let model = fsl_foundation::canonical_json::encode(&encoded[4][1]).unwrap();
             *key = fsl_replay::model_product_key(
-                Some(&binding.reference),
+                Some(&binding),
                 &model,
                 Some(monitor),
                 io,
@@ -1886,8 +2145,9 @@ fn replace_source_and_rebind_with_mode(
     let bytes = fsl_replay::write_probability_proof_document(&proof, limits, &cancel).unwrap();
     request["source"]["content"] = json!(source);
     request["byte_provision"][0][2] = json!(source.as_bytes());
-    request["item"] = json!({"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
+    request["item"] = json!({"node_id": node_id_json(item.node())?, "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()});
     request["certificate"] = json!(String::from_utf8(bytes).unwrap());
+    Ok(())
 }
 
 #[trace("TC-3195", "FR-201-AC-57")]
@@ -1972,11 +2232,7 @@ fn value_bounds_documents_are_accepted_by_the_separate_checker_under_the_request
         max_rational_bits: 4,
         ..ExactProbLimits::default()
     };
-    let scalar_bits = fsl_replay::ProbabilityDocumentLimits::for_interval(
-        &exact,
-        fsl_replay::AccountingLimits::default().0,
-    )
-    .scalar_bits;
+    let scalar_bits = fsl_replay::ProbabilityDocumentLimits::for_interval(&exact).scalar_bits;
     let (mut requests, settlement) = requests_with_mode(
         &always_source("Even", ">=", "0.75", 2),
         SNAPSHOT,

@@ -2,22 +2,33 @@
 //! Solver results observed through the outcome document and package facade.
 use crate::hybrid::*;
 use crate::hybrid_replay::*;
-use crate::proof_result::*;
-use fsl_replay_base::proof_result::TerminalRecord;
-use crate::proof_result::solver_basis::{ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome, SolverStop};
-use crate::proof_result::bound_dimension::BoundDimension;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::outcome::OutcomeItem;
-use filament_exact::{CancelCause, Integer, Rational};
+use crate::proof_result::bound_dimension::BoundDimension;
+use crate::proof_result::solver_basis::{
+    ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome,
+    SolverStop,
+};
+use crate::proof_result::*;
+use filament_exact::{Cancel, CancelCause, Rational, StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{RequestIndex, SourceIdentity};
-use fsl_semantics::check::{SourceCheckedGraph, CheckedHybridClaim, PackageDeclarations};
+use fsl_replay_base::proof_result::TerminalRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_rational, fixture_storage, FixtureContext,
+};
+use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations, SourceCheckedGraph};
 use ix_trace_rs::trace;
 use serde_json::json;
 use std::collections::BTreeSet;
 
 fn horizon(seconds: u64) -> SolverHorizon {
-    SolverHorizon::new(Rational::from_integer(Integer::from(seconds))).expect("non-negative")
+    SolverHorizon::new(
+        fixture_rational(seconds, 1),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("non-negative")
 }
 
 fn result(method: SolverMethod, outcome: SolverOutcome) -> SolverResult {
@@ -37,8 +48,12 @@ fn claim() -> ClaimHorizon {
 }
 
 fn item(result: &SolverResult) -> serde_json::Value {
-    let mut record =
-        TerminalRecord::from_value(RequestIndex::new(0), result.terminal_value(&claim()));
+    let mut record = TerminalRecord::from_value(
+        RequestIndex::new(0),
+        result
+            .terminal_value(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+            .expect("bounded solver settlement"),
+    );
     serde_json::to_value(OutcomeItem::from_terminal(&mut record)).expect("serializes")
 }
 
@@ -77,6 +92,11 @@ fn no_initial_state_fixture() -> (SourceCheckedGraph, CheckedHybridClaim) {
         unit,
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        &fsl_replay_spine::route::test_bounds(),
+        &StorageBudget::new(
+            StorageClass::Builder,
+            fsl_replay_spine::route::DEFAULT_BUILDER_BYTES,
+        ),
     )
     .expect("the unit assembles")
     .check(
@@ -86,15 +106,46 @@ fn no_initial_state_fixture() -> (SourceCheckedGraph, CheckedHybridClaim) {
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
     let claim = match graph.hybrid_claims() {
-        [claim] => claim.clone(),
+        [claim] => claim
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("fixture claim"),
         _ => panic!("one checked hybrid claim"),
     };
     (graph, claim)
 }
 
+/// Replay and check bounds no settlement in this module reaches.
+fn unreached_bounds() -> (HybridReplayBounds, HybridCheckBounds) {
+    let limits = HybridCheckLimits {
+        max_boxes: u64::MAX,
+        max_constraints: u64::MAX,
+        max_witnesses: u64::MAX,
+        max_coefficient_bits: u64::MAX,
+    };
+    (
+        HybridReplayBounds::new(u64::MAX, Cancel::new()),
+        HybridCheckBounds::new(limits, Cancel::new()),
+    )
+}
+
+fn resolved_package_value(
+    package: &[u8],
+) -> Result<serde_json::Value, fsl_package_base::wire_id::WireGraphError> {
+    let native = fsl_replay_base::result::identity_admission::IdentityAdmission::new(
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("fixture identity admission");
+    fsl_package_base::wire_id::resolved_package_value(
+        package,
+        &native,
+        Default::default(),
+        fixture_bounds().cancel(),
+    )
+}
+
 fn process_item(package: &[u8], budget: SolverBudget) -> HybridProcessItem {
-    let wire = fsl_package_base::wire_id::resolved_package_value(package)
-        .expect("the package's document-held identities");
+    let wire = resolved_package_value(package).expect("the package's document-held identities");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic graph nodes");
@@ -147,7 +198,7 @@ fn process_package_context() -> HybridProcessPackageContext {
 fn a_sound_unsat_settles_proved_uncertified_with_horizon_and_jumps() {
     let sound = result(SolverMethod::DeltaComplete, SolverOutcome::Unsat);
     assert!(matches!(
-        sound.terminal_value(&claim()),
+        sound.terminal_value(&claim(), &HybridCheck::replay(&unreached_bounds().0)).expect("bounded solver settlement"),
         TerminalValue::Proved {
             basis: ProofBasis::BoundedSolver {
                 method: SolverMethod::DeltaComplete,
@@ -177,13 +228,20 @@ fn a_sound_unsat_settles_proved_uncertified_with_horizon_and_jumps() {
             "category": "success",
         })
     );
-    assert_eq!(sound.basis(&claim()), SettlementBasis::ClosedScope);
+    assert_eq!(
+        sound
+            .basis(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+            .expect("bounded solver settlement"),
+        SettlementBasis::ClosedScope
+    );
     let enclosure = result(
         SolverMethod::FlowpipeOutwardRounded,
         SolverOutcome::EnclosureDisjoint,
     );
     assert!(matches!(
-        enclosure.terminal_value(&claim()),
+        enclosure
+            .terminal_value(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+            .expect("bounded solver settlement"),
         TerminalValue::Proved {
             certification: Certification::Uncertified,
             ..
@@ -209,10 +267,17 @@ fn an_unsound_or_undecided_result_settles_inconclusive() {
         result(SolverMethod::FlowpipeOutwardRounded, SolverOutcome::Unsat),
     ];
     for result in &unsound {
-        assert_eq!(result.basis(&claim()), SettlementBasis::Unsettled);
+        assert_eq!(
+            result
+                .basis(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+                .expect("bounded solver settlement"),
+            SettlementBasis::Unsettled
+        );
         assert!(
             matches!(
-                result.terminal_value(&claim()),
+                result
+                    .terminal_value(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+                    .expect("bounded solver settlement"),
                 TerminalValue::Inconclusive(InconclusiveCause::SolverInconclusive {
                     trace: None,
                     replay: None
@@ -244,7 +309,12 @@ fn a_stopped_solver_settles_incomplete_by_the_budget_that_stopped_it() {
         SolverMethod::DeltaComplete,
         SolverOutcome::Stopped(SolverStop::Time),
     );
-    assert_eq!(timed.basis(&claim()), SettlementBasis::Unavailable);
+    assert_eq!(
+        timed
+            .basis(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+            .expect("bounded solver settlement"),
+        SettlementBasis::Unavailable
+    );
     assert_eq!(
         item(&timed),
         json!({
@@ -272,7 +342,12 @@ fn a_stopped_solver_settles_incomplete_by_the_budget_that_stopped_it() {
         SolverMethod::DeltaComplete,
         SolverOutcome::Stopped(SolverStop::Steps(1000)),
     );
-    assert_eq!(stepped.basis(&claim()), SettlementBasis::Unavailable);
+    assert_eq!(
+        stepped
+            .basis(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+            .expect("bounded solver settlement"),
+        SettlementBasis::Unavailable
+    );
     assert_eq!(
         item(&stepped),
         json!({
@@ -299,9 +374,7 @@ fn a_stopped_solver_settles_incomplete_by_the_budget_that_stopped_it() {
 #[trace("TC-705", "FR-250-AC-2")]
 #[test]
 fn every_method_and_outcome_settles_as_the_table_states() {
-    use SolverMethod::{
-        DeltaComplete as D, FlowpipeOutwardRounded as O, FlowpipeUnrounded as U,
-    };
+    use SolverMethod::{DeltaComplete as D, FlowpipeOutwardRounded as O, FlowpipeUnrounded as U};
     use SolverOutcome::{EnclosureDisjoint, Unsat};
     let delta_sat = || SolverOutcome::DeltaSat(None);
     let meets_unsafe = || SolverOutcome::EnclosureMeetsUnsafe(None);
@@ -314,34 +387,42 @@ fn every_method_and_outcome_settles_as_the_table_states() {
         StepsReached,
     }
     use ExpectedSettlement::{Inconclusive, Proved, StepsReached, TimedOut};
-    let time = SolverOutcome::Stopped(SolverStop::Time);
-    let steps = SolverOutcome::Stopped(SolverStop::Steps(1));
+    let time = || SolverOutcome::Stopped(SolverStop::Time);
+    let steps = || SolverOutcome::Stopped(SolverStop::Steps(1));
     let table = [
         (D, Unsat, Proved),
         (D, delta_sat(), Inconclusive),
         (D, EnclosureDisjoint, Inconclusive),
         (D, meets_unsafe(), Inconclusive),
         (D, unknown(), Inconclusive),
-        (D, time.clone(), TimedOut),
-        (D, steps.clone(), StepsReached),
+        (D, time(), TimedOut),
+        (D, steps(), StepsReached),
         (O, Unsat, Inconclusive),
         (O, delta_sat(), Inconclusive),
         (O, EnclosureDisjoint, Proved),
         (O, meets_unsafe(), Inconclusive),
         (O, unknown(), Inconclusive),
-        (O, time.clone(), TimedOut),
-        (O, steps.clone(), StepsReached),
+        (O, time(), TimedOut),
+        (O, steps(), StepsReached),
         (U, Unsat, Inconclusive),
         (U, delta_sat(), Inconclusive),
         (U, EnclosureDisjoint, Inconclusive),
         (U, meets_unsafe(), Inconclusive),
         (U, unknown(), Inconclusive),
-        (U, time, TimedOut),
-        (U, steps, StepsReached),
+        (U, time(), TimedOut),
+        (U, steps(), StepsReached),
     ];
     for (method, outcome, expect) in table {
-        let settled = result(method, outcome.clone());
-        let (value, basis) = (settled.terminal_value(&claim()), settled.basis(&claim()));
+        let settled = result(method, outcome);
+        let outcome = &settled.outcome;
+        let (value, basis) = (
+            settled
+                .terminal_value(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+                .expect("bounded solver settlement"),
+            settled
+                .basis(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+                .expect("bounded solver settlement"),
+        );
         match expect {
             Proved => {
                 assert!(
@@ -402,18 +483,23 @@ fn every_method_and_outcome_settles_as_the_table_states() {
 
 #[test]
 fn a_horizon_is_exact_non_negative_and_wires_its_components_as_strings() {
-    let negative = Rational::from_integer(Integer::from(-1_i64));
-    assert_eq!(SolverHorizon::new(negative), Err(NegativeHorizon));
-    let large = Integer::from(u64::MAX);
-    let half = Rational::new(large, Integer::from(2_i64)).expect("non-zero");
+    let negative = fixture_rational(-1_i64, 1);
     assert_eq!(
-        serde_json::to_value(SolverHorizon::new(half).expect("non-negative")).expect("wire"),
+        SolverHorizon::new(negative, fixture_bounds(), fixture_storage()),
+        Err(NegativeHorizon::Negative)
+    );
+    let half = fixture_rational(u64::MAX, 2);
+    assert_eq!(
+        serde_json::to_value(
+            SolverHorizon::new(half, fixture_bounds(), fixture_storage()).expect("non-negative")
+        )
+        .expect("wire"),
         json!({"numerator": "18446744073709551615", "denominator": "2"})
     );
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("non-zero")
+    fixture_rational(numerator, denominator)
 }
 
 #[trace("TC-705", "FR-250-AC-3")]
@@ -467,26 +553,31 @@ fn process_requests_distinguish_genuine_clauses_with_identical_slot_ids() {
         "{}\ntemporal Two using p over (h: Braking) clock \"model-time\" on origin {{ always [0, 10] holds(h.v < 29) }}",
         NO_INITIAL_STATE_SOURCE.replace("temporal SlowEnough", "temporal One"),
     );
-    let package = crate::compile_package(crate::CompileRequest::new(
-        crate::CompileUnit {
-            source: SourceIdentity::new("test", "hybrid-claim-identity"),
-            package_name: "fixture".into(),
-            path: "hybrid.native",
-            bytes: source.as_bytes(),
-        },
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &crate::spine::DependencyInput::default(),
-        crate::StageLimits::default(),
-        crate::ReplayLimits::default(),
-    ))
+    let package = crate::compile_package(
+        crate::CompileRequest::new(
+            crate::CompileUnit {
+                source: SourceIdentity::new("test", "hybrid-claim-identity"),
+                package_name: "fixture".into(),
+                path: "hybrid.native",
+                bytes: source.as_bytes(),
+            },
+            &fsl_semantics::model::intake::ModelPackageInput::new(),
+            &crate::spine::DependencyInput::default(),
+            crate::StageLimits::default(),
+            crate::ReplayLimits::default(),
+        ),
+        &FixtureContext::new().exec(),
+    )
     .unwrap();
     let raw: serde_json::Value = serde_json::from_slice(package.package().bytes()).unwrap();
-    let resolved =
-        fsl_package_base::wire_id::resolved_package_value(package.package().bytes()).unwrap();
+    let resolved = resolved_package_value(package.package().bytes()).unwrap();
     let raw_nodes = raw["semantic_graph"]["nodes"].as_array().unwrap();
-    let graph =
-        fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
-            .unwrap();
+    let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
+        package.package().bytes(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let positions: Vec<_> = raw_nodes
         .iter()
         .enumerate()
@@ -540,8 +631,7 @@ fn process_requests_distinguish_genuine_clauses_with_identical_slot_ids() {
             Some(position as u64)
         );
         let mut ambiguous: serde_json::Value = serde_json::from_slice(request.bytes()).unwrap();
-        ambiguous["request"]["items"][0]["claim"]["node"] =
-            raw_nodes[position]["node_id"].clone();
+        ambiguous["request"]["items"][0]["claim"]["node"] = raw_nodes[position]["node_id"].clone();
         assert!(
             matches!(
                 HybridProcessRequest::read(&serde_json::to_vec(&ambiguous).unwrap(), &context),
@@ -566,18 +656,13 @@ fn process_request_composes_and_reads_v2_package_bytes_with_hybrid_limits() {
     )
     .expect("the package emits");
     let package_bytes = emission.package().bytes();
-    let budget = SolverBudget::from_request(Some(&ratio(3, 2)), Some(1000))
-        .expect("the budget is admitted");
+    let budget =
+        SolverBudget::from_request(Some(&ratio(3, 2)), Some(1000)).expect("the budget is admitted");
     let item = process_item(package_bytes, budget);
     let context = process_package_context();
-    let request = HybridProcessRequest::compose(
-        package_bytes,
-        &context,
-        20_000,
-        &[item],
-        &process_stage(),
-    )
-    .expect("the process request composes");
+    let request =
+        HybridProcessRequest::compose(package_bytes, &context, 20_000, &[item], &process_stage())
+            .expect("the process request composes");
     let wire: serde_json::Value =
         serde_json::from_slice(request.bytes()).expect("the request is JSON");
     use base64::Engine as _;
@@ -646,7 +731,7 @@ fn a_malformed_budget_is_refused_before_any_solver_consumes_it() {
         refused(json!({"limits": {}})),
         Err(BudgetRefusal::EmptyOrMalformed("hybrid.limits"))
     );
-    let zero = Rational::from_integer(Integer::from(0_i64));
+    let zero = fixture_rational(0_i64, 1);
     assert_eq!(
         SolverBudget::from_request(Some(&zero), None),
         Err(BudgetRefusal::NotPositive("max_solver_time"))
@@ -676,8 +761,12 @@ fn requests_differing_only_in_max_solver_time_have_equal_key_bytes() {
         SolverMethod::DeltaComplete,
         SolverOutcome::Stopped(SolverStop::Time),
     );
-    let mut record =
-        TerminalRecord::from_value(RequestIndex::new(0), timed.terminal_value(&claim()));
+    let mut record = TerminalRecord::from_value(
+        RequestIndex::new(0),
+        timed
+            .terminal_value(&claim(), &HybridCheck::replay(&unreached_bounds().0))
+            .expect("bounded solver settlement"),
+    );
     let wire = serde_json::to_value(OutcomeItem::from_terminal(&mut record))
         .expect("the timed-out record serializes");
     assert_eq!(wire["cause"]["kind"], "timed-out");
@@ -695,18 +784,15 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
         outcome: SolverOutcome::NoInitialState,
         coverage: SolverCoverage::Inductive,
     };
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
-        },
-    );
+    let (replay, check) = unreached_bounds();
     let settlement = fixture
         .settle(
             &graph,
             &claim,
-            &mut HybridReplayMeter::new(u64::MAX),
-            &mut output_owner,
+            HybridBounds {
+                replay: &replay,
+                check: &check,
+            },
         )
         .expect("the no-initial-state result requires no replay");
     assert!(matches!(
@@ -732,14 +818,9 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
     let unset = SolverBudget::from_request(None, None).expect("unset budget is valid");
     let item = process_item(package_bytes, unset);
     let context = process_package_context();
-    let request = HybridProcessRequest::compose(
-        package_bytes,
-        &context,
-        20_000,
-        &[item],
-        &process_stage(),
-    )
-    .expect("the process request composes");
+    let request =
+        HybridProcessRequest::compose(package_bytes, &context, 20_000, &[item], &process_stage())
+            .expect("the process request composes");
     let admitted = HybridProcessRequest::read(request.bytes(), &context)
         .expect("the process request admits its v2 package");
     let request_wire: serde_json::Value =
@@ -822,15 +903,14 @@ fn budget_members_are_positive_counts_up_to_two_to_the_53_minus_one() {
         SolverBudget::from_request(None, Some(max + 1)),
         Err(BudgetRefusal::OutOfDomain("max_solver_steps"))
     );
-    let seconds = |n: u64| Rational::from_integer(Integer::from(n));
+    let seconds = |n: u64| fixture_rational(n, 1);
     assert!(SolverBudget::from_request(Some(&seconds(max)), None).is_ok());
     assert_eq!(
         SolverBudget::from_request(Some(&seconds(max + 1)), None),
         Err(BudgetRefusal::OutOfDomain("max_solver_time"))
     );
     // 2^53 - 1 plus a fraction rounds up past the maximum.
-    let fraction =
-        Rational::new(Integer::from(2 * max + 1), Integer::from(2_i64)).expect("non-zero");
+    let fraction = fixture_rational(2 * max + 1, 2_i64);
     assert_eq!(
         SolverBudget::from_request(Some(&fraction), None),
         Err(BudgetRefusal::OutOfDomain("max_solver_time"))

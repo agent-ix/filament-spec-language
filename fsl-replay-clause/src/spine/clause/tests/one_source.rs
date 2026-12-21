@@ -7,11 +7,12 @@
 //! `test/config-version` domain package.
 
 use super::*;
-use fsl_replay_engine::spine::check;
-use fsl_replay_spine::spine::{parse, select, ParseRequest};
-use filament_exact::Cancel;
+use filament_exact::{Cancel, CancelCause, Stop};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::SettingLimits;
+use fsl_replay_engine::spine::check;
+use fsl_replay_spine::spine::{parse, select, ParseRequest};
+use fsl_replay_spine::spine::lifecycle as front_end;
 use fsl_semantics::check::{CheckCause, TemporalCause};
 
 const INFINITE: &str = "filament.temporal.infinite-trace/v1";
@@ -30,6 +31,16 @@ fn hyper(fairness: &str, body: &str) -> String {
          forall trace a of Config {fairness} forall trace b of Config \
          match {{ a.step.op = b.step.op }} {{ {body} }}"
     )
+}
+
+#[track_caller]
+fn expect_front_end<T>(result: Result<T, front_end::FrontEndFailure>, context: &str) -> T {
+    match result {
+        Ok(value) => value,
+        Err(StageFailure::Cancelled(cause)) => std::panic::panic_any(cause),
+        Err(StageFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(other) => panic!("{context}: {other:?}"),
+    }
 }
 
 /// `declarations` checked and linked through the spine under the temporal
@@ -60,7 +71,18 @@ fn produce_under(
     >,
 ) {
     let document = config_version_domain_document_with_operations(Vec::new());
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = match fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the one-source domain package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -70,20 +92,31 @@ fn produce_under(
     );
     let cancel = Cancel::new();
     let identity = fsl_foundation::SourceIdentity::new("test", "tc-1026");
-    let parsed = parse(
-        &ParseRequest {
-            source: &identity,
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        limits.source,
-        &cancel,
+    let parsed = expect_front_end(
+        parse(
+            &ParseRequest {
+                source: &identity,
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            limits.source,
+            &cancel,
+        ),
+        "S1 and S2 read the unit",
     )
-    .expect("S1 and S2 read the unit")
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
-        .expect("I1 admits the model")
-        .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = expect_front_end(
+        select(
+            &parsed,
+            &packages,
+            limits.model,
+            fixture.bounds(),
+            fixture.storage(),
+        ),
+        "I1 admits the model",
+    )
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay_spine::spine::UnitCheckOptions::new(
@@ -91,10 +124,36 @@ fn produce_under(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     );
     (text, checked)
+}
+
+/// FR-277-AC-4: front-end stage stops keep their exact cause when clause
+/// compilation routes them to the run refusal boundary.
+#[trace("FR-277-AC-4")]
+#[test]
+fn front_end_stop_conversion_preserves_kernel_stop_and_cancellation() {
+    let stop = Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: 41,
+    });
+    let Err(front_end::FrontEndStop::Kernel(actual)) =
+        front_end::refusal_or_fault(StageFailure::Stopped(stop))
+    else {
+        panic!("a raw kernel Stop stays a FrontEndStop::Kernel");
+    };
+    assert_eq!(actual, Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: 41,
+    }));
+
+    let Err(front_end::FrontEndStop::Cancelled(actual)) =
+        front_end::refusal_or_fault(StageFailure::Cancelled(CancelCause::Deadline))
+    else {
+        panic!("cancellation stays a FrontEndStop::Cancelled");
+    };
+    assert_eq!(actual, CancelCause::Deadline);
 }
 
 /// FR-255-AC-31: a hyper clause checked with `s3.nodes` 1 is a limit stop

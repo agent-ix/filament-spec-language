@@ -3,12 +3,13 @@
 //! concretisation of its lassos (TC-696, TC-691), each counterexample
 //! replayed by FR-237.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome, ZoneUndecided};
 use fsl_replay::{
     AcceptanceSet, CertificateLocus, CertificateRejection, CertificateRule, ComponentReason,
     CounterexampleKind, TemporalCounterexample,
 };
+use fsl_replay_base::test_support::{fixture_add, fixture_less, fixture_rational, FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::timed_world::{document, world, World, DENSE};
@@ -39,7 +40,7 @@ fn names(counterexample: &TemporalCounterexample, from: usize) -> Vec<String> {
 }
 
 fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+    fixture_rational(0, 1)
 }
 
 /// The total delay of the loop of `counterexample`, from its entry.
@@ -47,7 +48,7 @@ fn loop_delay(counterexample: &TemporalCounterexample) -> Rational {
     let entry = counterexample.lasso.as_ref().expect("a lasso").entry;
     delays(counterexample)[entry..]
         .iter()
-        .fold(zero(), |sum, delay| sum.add(delay))
+        .fold(zero(), |sum, delay| fixture_add(&sum, delay))
 }
 
 /// FR-240-AC-1's response claim over `Rpc` with deadline `t`, with
@@ -174,12 +175,12 @@ fn fairness_is_read_over_time_on_the_split_graph() {
     assert!(!lasso.terminal_stutter);
     assert_eq!(names(&counterexample, 0), ["idle", "idle"]);
     assert_eq!(lasso.entry, 1);
-    assert!(loop_delay(&counterexample) > zero());
+    assert!(fixture_less(&zero(), &loop_delay(&counterexample)));
     let to_entry = delays(&counterexample)[..lasso.entry]
         .iter()
-        .fold(zero(), |sum, delay| sum.add(delay));
+        .fold(zero(), |sum, delay| fixture_add(&sum, delay));
     assert!(
-        to_entry > Rational::from_integer(Integer::one()),
+        fixture_less(&fixture_rational(1, 1), &to_entry),
         "{counterexample:?}"
     );
 
@@ -226,7 +227,7 @@ fn a_liveness_refutation_is_a_timed_lasso() {
     let counterexample = reproduced_lasso(&world, decide(&world));
     let lasso = counterexample.lasso.as_ref().expect("a lasso");
     assert!(!lasso.terminal_stutter);
-    assert!(loop_delay(&counterexample) > zero());
+    assert!(fixture_less(&zero(), &loop_delay(&counterexample)));
 }
 
 /// FR-240 under strong fairness: in `Serve` with guard `x >= 1 ms`, every
@@ -294,8 +295,8 @@ fn an_undefined_position_refutes_a_liveness_claim() {
     assert_eq!(
         delays(&counterexample),
         [
-            Rational::from_integer(Integer::one()),
-            Rational::from_integer(Integer::one())
+            fixture_rational(1, 1),
+            fixture_rational(1, 1)
         ]
     );
     let CounterexampleKind::UndefinedEvaluation(undefined) = &counterexample.kind else {
@@ -483,6 +484,11 @@ fn settled_non_zeno(
 ) -> Option<fsl_replay::NonZeno> {
     let outcome = decide(world);
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let record = fsl_replay::settle::zone_check::settle_zone_check(
         fsl_replay::settle::zone_check::ZoneItem::Outcome(&outcome),
         crate::zone_replay::settlement_request(
@@ -492,9 +498,9 @@ fn settled_non_zeno(
             },
             fsl_replay::CertificateCheckLimits::default(),
             fsl_eval::simulation::ExplorationLimits::default(),
-            &cancel,
         ),
         output_admission,
+        &mut ctx,
     )
     .expect("the fixture native construction succeeds");
     record.non_zeno()
@@ -555,7 +561,7 @@ fn a_liveness_certificate_states_its_non_zeno() {
             fsl_replay::NonZeno::NotRequired,
         ),
     ] {
-        let ZoneCheckOutcome::Holds { certificate, .. } = decide(&world) else {
+        let ZoneCheckOutcome::Holds { mut certificate, .. } = decide(&world) else {
             panic!("a proof");
         };
         assert_eq!(certificate.non_zeno, Some(expected));
@@ -570,12 +576,11 @@ fn a_liveness_certificate_states_its_non_zeno() {
             &(fsl_replay::ZoneCertificateVerdict::Accepted),
         );
         for non_zeno in [None, Some(wrong)] {
-            let mut tampered = certificate.clone();
-            tampered.non_zeno = non_zeno;
+            certificate.non_zeno = non_zeno;
             crate::zone_certificate::assert_verdict(
                 &(crate::zone_search::check(
                     &world,
-                    &tampered,
+                    &certificate,
                     fsl_replay::CertificateCheckLimits::default(),
                 )
                 .expect("the check runs")),
@@ -586,9 +591,8 @@ fn a_liveness_certificate_states_its_non_zeno() {
             );
         }
         if expected == fsl_replay::NonZeno::NotRequired {
-            let mut forged = certificate.clone();
-            forged.non_zeno = Some(fsl_replay::NonZeno::Assumed);
-            forged
+            certificate.non_zeno = Some(fsl_replay::NonZeno::Assumed);
+            certificate
                 .components
                 .as_mut()
                 .expect("a liveness component list")
@@ -596,7 +600,7 @@ fn a_liveness_certificate_states_its_non_zeno() {
             crate::zone_certificate::assert_verdict(
                 &(crate::zone_search::check(
                     &world,
-                    &forged,
+                    &certificate,
                     fsl_replay::CertificateCheckLimits::default(),
                 )
                 .expect("the check runs")),
@@ -609,14 +613,14 @@ fn a_liveness_certificate_states_its_non_zeno() {
     }
 }
 
-/// QSL-4271 FND-007: a cancel that fires while the liveness claim's position
-/// automaton is translated stops the run as `Stopped(Cancelled)`, not as a
-/// refusal. No owning AC: FR-239 states the stop, this asserts only the route.
+/// QSL-4271 FND-007: the bounded liveness route reports an interrupted
+/// request as `Stopped(Cancelled)`.
 #[test]
-fn a_cancel_during_the_liveness_translation_stops_the_run() {
+fn a_cancelled_liveness_request_stops_the_run() {
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let outcome = claim(&response(4, ""), ZoneCheckLimits::default(), &cancel);
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let outcome = claim(&response(4, ""), ZoneCheckLimits::default(), fixture.bounds().cancel());
     assert!(
         matches!(
             outcome,

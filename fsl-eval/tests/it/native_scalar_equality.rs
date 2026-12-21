@@ -6,33 +6,19 @@
 //! fields; `native_literals` covers the literal forms.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{
-    ConstructionCause, FieldValue, Meter, Outcome, ScalarLimits, Timestamp, Uuid, Value, ValueType,
-};
+use filament_exact::{ConstructionCause, FieldValue, Outcome, Timestamp, Uuid, Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
 
 const FUNCTIONS: &str = "\
     record Event { id: UUID; moment: Timestamp; label: String; }\n\
@@ -75,7 +61,7 @@ fn fixture() -> Fixture {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -83,7 +69,7 @@ fn fixture() -> Fixture {
         Vec::new(),
     )
     .expect("the assembler builds the declarations");
-    let types = declarations.types.clone();
+    let types = built(declarations.types.checked_copy(&bounds(), &storage()));
     let package = CheckedPackage::link(
         declarations
             .check(
@@ -97,15 +83,13 @@ fn fixture() -> Fixture {
 }
 
 fn call(fixture: &Fixture, name: &str, arguments: Vec<Value>) -> Outcome<Value> {
-    let evaluation = fixture
-        .package
-        .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
-        )
-        .expect("the call runs");
+    let name = QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier");
+    let evaluation = route::with_ctx(|ctx| {
+        fixture
+            .package
+            .call(&name, arguments, &ObjectEnvironment::default(), ctx)
+    })
+    .expect("the call runs");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(outcome) => outcome,
         other => panic!("a kernel outcome, not {other:?}"),
@@ -120,7 +104,11 @@ fn truth(outcome: Outcome<Value>) -> bool {
 }
 
 fn string(text: &str) -> Value {
-    Value::String(text.to_owned())
+    built(Value::string(text, &bounds(), &storage()))
+}
+
+fn copy(value: &Value) -> Value {
+    built(value.checked_copy(&bounds(), &storage()))
 }
 
 fn uuid(text: &str) -> Value {
@@ -128,14 +116,16 @@ fn uuid(text: &str) -> Value {
 }
 
 fn timestamp(text: &str) -> Value {
-    Value::Timestamp(Timestamp::from_canonical_text(text).expect("canonical Timestamp"))
+    Value::Timestamp(
+        Timestamp::from_canonical_text(text, &bounds(), &storage()).expect("canonical Timestamp"),
+    )
 }
 
 /// Both operands of `=` and `!=` for one vector: `=` gives `expected` and
 /// `!=` its negation (E14).
 fn assert_pair(fixture: &Fixture, (eq, ne): (&str, &str), a: Value, b: Value, expected: bool) {
     assert_eq!(
-        truth(call(fixture, eq, vec![a.clone(), b.clone()])),
+        truth(call(fixture, eq, vec![copy(&a), copy(&b)])),
         expected,
         "{eq}"
     );
@@ -204,6 +194,8 @@ fn event(fixture: &Fixture, id: &str, at: &str, label: &str) -> Value {
                 ("moment", FieldValue::Present(timestamp(at))),
                 ("label", FieldValue::Present(string(label))),
             ],
+            &bounds(),
+            &storage(),
         )
         .expect("an Event")
 }
@@ -215,7 +207,11 @@ fn event_type(fixture: &Fixture) -> ValueType {
         .functions()
         .callable("ft")
         .expect("ft");
-    callable.parameters()[0].1.clone()
+    built(
+        callable.parameters()[0]
+            .1
+            .checked_copy(&bounds(), &storage()),
+    )
 }
 
 /// TC-1028 F1 to F6: field reads, call results and `let` bindings compare by
@@ -227,7 +223,7 @@ fn field_call_result_and_let_operands_evaluate() {
     let a = event(&fixture, UUID_A, "5", "a");
     let b = event(&fixture, UUID_B, "6", "b");
     let same =
-        |name: &str, x: &Value, y: &Value| truth(call(&fixture, name, vec![x.clone(), y.clone()]));
+        |name: &str, x: &Value, y: &Value| truth(call(&fixture, name, vec![copy(x), copy(y)]));
     // F1, F2
     assert!(same("ft", &a, &a));
     assert!(!same("ft", &a, &b));

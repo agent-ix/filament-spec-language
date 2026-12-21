@@ -104,20 +104,23 @@ fn model_compile(
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = {layer:?};\nmodel M = {PACKAGE_IDENTITY:?};\n\
          {declarations}"
     );
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "equality.native",
         text.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (text, compiled)
 }
 

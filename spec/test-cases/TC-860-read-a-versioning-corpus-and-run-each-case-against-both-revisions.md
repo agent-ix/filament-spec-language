@@ -40,7 +40,7 @@ violates it.
    is the tightened unit, with the healthy-parent case. Run the gate. Name
    the two units the other way round and run again.
 4. Step 1's pair with the healthy-parent case stating no limit sets; then
-   with `accounting` holding a work budget of one unit.
+   with `model_limits.max_states` set to 1 for its multi-state model run.
 5. Copy step 1's corpus to a second temporary directory and run the gate
    in each.
 
@@ -62,6 +62,6 @@ Tag the tests `#[trace("TC-860", "FR-340-AC-n")]`.
   superseding `refused`). Named the other way round, the case is `not
   applicable`.
 - Step 4: the first run's two classes are `admitted`; in the second both
-  are `incomplete`, naming `work_units`, and the case is `unresolved
-  (incomplete)`.
+  are `incomplete`, naming the `search-limit` cause, `model_check.max_states`,
+  its bound and needed count, and the case is `unresolved (incomplete)`.
 - Step 5: the two reports are byte-equal.

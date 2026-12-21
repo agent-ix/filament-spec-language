@@ -20,8 +20,9 @@
 //! reports are the quotient's; `World::explore` reads the unreduced product.
 
 use crate::hyper_support::{inputs, positions, refuted, Exhausted, Refusing};
-use filament_exact::{Cancel, CancelCause, Meter, Undefined};
+use filament_exact::{Cancel, CancelCause, Undefined};
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_replay::{
@@ -436,20 +437,36 @@ fn a_match_refused_or_incomplete_at_a_joint_step_is_undetermined() {
         &STARTS,
         &non_interference(EQUAL_INPUTS),
     );
-    for matcher in [&Refusing as &dyn StepMatch, &Exhausted] {
-        let outcome = world
-            .run_through(
-                &world.seams(),
-                matcher,
-                ModelCheckLimits::default(),
-                &Cancel::new(),
-            )
-            .expect("the run is not refused");
-        let HyperOutcome::Undecided { cause, .. } = outcome else {
-            panic!("expected no decision, got {outcome:?}");
-        };
-        assert_eq!(cause, UndecidedCause::MatchUndetermined);
-    }
+    let refused = world
+        .run_through(
+            &world.seams(),
+            &Refusing,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the refusal is not a Stop");
+    let HyperOutcome::Undecided { cause, .. } = refused else {
+        panic!("a refused match leaves no decision: {refused:?}");
+    };
+    assert_eq!(cause, UndecidedCause::MatchUndetermined);
+
+    let stopped = world
+        .run_through(
+            &world.seams(),
+            &Exhausted,
+            ModelCheckLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("the kernel Stop is an outcome");
+    assert!(matches!(
+        stopped,
+        HyperOutcome::Stopped {
+            cause: IncompleteCause::Cancelled {
+                source: CancelCause::Requested
+            },
+            ..
+        }
+    ), "the match Stop remains explicit: {stopped:?}");
 }
 
 /// A letter that has no value where `b`'s output is 1.
@@ -461,14 +478,14 @@ impl HyperLetters for UndefinedWhereBHigh<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         if low(states[1]) == 1 {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
             )));
         }
-        self.0.atom(atom, instance, states, meter)
+        self.0.atom(atom, instance, states, exec)
     }
 }
 
@@ -563,8 +580,9 @@ fn the_products_limits_and_cancellation_stop_the_run() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancel);
     let HyperOutcome::Stopped { cause, limit, .. } = world
-        .run(ModelCheckLimits::default(), &cancel)
+        .run(ModelCheckLimits::default(), fixture.bounds().cancel())
         .expect("the run is not refused")
     else {
         panic!("expected the run to be cancelled");
@@ -828,14 +846,14 @@ impl HyperLetters for UndefinedFor<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         if instance[0].instance.key == self.key && low_of(states[0], self.key) == 1 {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
             )));
         }
-        self.seams.atom(atom, instance, states, meter)
+        self.seams.atom(atom, instance, states, exec)
     }
 }
 
@@ -850,7 +868,7 @@ impl StepMatch for UndefinedMatchFor<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         if instance[0].instance.key == self.key {
             return Ok(MatchReading::Undefined {
@@ -858,14 +876,14 @@ impl StepMatch for UndefinedMatchFor<'_> {
                 cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
             });
         }
-        self.seams.universal(instance, steps, meter)
+        self.seams.universal(instance, steps, exec)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut Meter,
+        _exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         panic!("an HP-2 clause has no existential conjunct")
     }
@@ -926,10 +944,10 @@ impl HyperLetters for NoLaterInstance<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         assert_eq!(instance[0].instance.key, self.0.key, "a later instance");
-        self.0.atom(atom, instance, states, meter)
+        self.0.atom(atom, instance, states, exec)
     }
 }
 

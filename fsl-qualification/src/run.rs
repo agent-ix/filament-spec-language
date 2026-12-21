@@ -4,7 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Meter, Value};
+use filament_exact::{Bounds, Cancel, Integer, StorageBudget, StorageClass, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -180,6 +180,8 @@ pub struct CaseError {
     pub stage: CaseStage,
     /// Why a record was no item, when that is what failed.
     pub cause: Option<Box<OutcomeItemError>>,
+    /// A bounded kernel stop while constructing the case outcome.
+    pub stop: Option<filament_exact::Stop>,
 }
 
 impl core::fmt::Display for CaseError {
@@ -202,7 +204,11 @@ impl core::error::Error for CaseError {
 
 impl CaseError {
     const fn at(stage: CaseStage) -> Self {
-        Self { stage, cause: None }
+        Self {
+            stage,
+            cause: None,
+            stop: None,
+        }
     }
 
     /// A record that is no outcome item (FR-286).
@@ -210,6 +216,15 @@ impl CaseError {
         Self {
             stage: CaseStage::Document,
             cause: Some(Box::new(cause)),
+            stop: None,
+        }
+    }
+
+    fn stopped(stop: filament_exact::Stop) -> Self {
+        Self {
+            stage: CaseStage::Document,
+            cause: None,
+            stop: Some(stop),
         }
     }
 }
@@ -302,6 +317,11 @@ impl Prepared {
     ) -> Result<Self, CaseError> {
         let uncancelled = Cancel::new();
         let defaults = SpineLimits::default();
+        let bounds = Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            uncancelled.clone(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         let identity = SourceIdentity::new(parameters.source_authority, parameters.source_identity);
         let parsed = parse(
             &ParseRequest {
@@ -314,10 +334,13 @@ impl Prepared {
         )
         .map_err(prerequisite(CaseStage::Read))?
         .into_value();
-        let packages =
-            fsl_model_intake::package_input(packages.iter().map(|package| package.bytes))
-                .map_err(prerequisite(CaseStage::Read))?;
-        let models = select(&parsed, &packages, defaults.model, &uncancelled)
+        let packages = fsl_model_intake::package_input(
+            packages.iter().map(|package| package.bytes),
+            &bounds,
+            &storage,
+        )
+        .map_err(prerequisite(CaseStage::Read))?;
+        let models = select(&parsed, &packages, defaults.model, &bounds, &storage)
             .map_err(prerequisite(CaseStage::Check))?
             .into_value();
         Ok(Self {
@@ -333,6 +356,11 @@ impl Prepared {
         limits: SpineLimits,
         cancel: &Cancel,
     ) -> Result<Staged<CheckedUnit>, FrontEndFailure> {
+        let bounds = Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            cancel.clone(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         check(
             &self.parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -340,7 +368,8 @@ impl Prepared {
                 &self.models,
                 &DependencyInput::default(),
                 limits,
-                cancel,
+                &bounds,
+                &storage,
             ),
         )
     }
@@ -369,8 +398,7 @@ fn front_end(
         let limits = match input.limit {
             FrontEndLimit::S3Nodes(nodes) => SpineLimits {
                 checking: CheckingLimits::new(nodes)
-                    .with_input_bytes(defaults.checking.input_bytes())
-                    .with_work_budget(defaults.checking.work_budget()),
+                    .with_input_bytes(defaults.checking.input_bytes()),
                 ..defaults
             },
             FrontEndLimit::Default
@@ -459,38 +487,50 @@ fn run_execute(
     };
 
     let (checked, _) = Prepared::new(&input.unit, &[], parameters)?.checked()?;
-    let function =
-        QualifiedName::unqualified(input.function).map_err(prerequisite(CaseStage::Execute))?;
-    let request = ExecuteRequest {
-        selection: ExecuteSelection::Function {
-            name: function,
-            arguments: input.arguments.iter().map(value).collect(),
-            environment: ObjectEnvironment::default(),
-        },
-        backend: choice,
+    let bounds = fsl_replay_spine::route::route_bounds(accounting, cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let evaluated = match QualifiedName::unqualified(input.function, ctx.bounds(), ctx.builder()) {
+        Ok(function) => {
+            let request = ExecuteRequest {
+                selection: ExecuteSelection::Function {
+                    name: function,
+                    arguments: input.arguments.iter().map(value).collect(),
+                    environment: ObjectEnvironment::default(),
+                },
+                backend: choice,
+            };
+            let limits = ExecuteLimits {
+                prepare: PrepareLimits::default(),
+                session: Default::default(),
+            };
+            filament_semantic_value::supplied_stop::SuppliedRun::new(
+                Default::default(),
+                bounds.clone(),
+                ctx.builder().clone(),
+            )
+            .map_err(CallFailure::Supplied)
+            .and_then(|mut run| {
+                execute(
+                    checked.package(),
+                    &request,
+                    &backends,
+                    &limits,
+                    &mut ctx,
+                    &mut run,
+                    cancel,
+                )
+                .map(|executed| executed.evaluation)
+            })
+        }
+        Err(fsl_foundation::QualifiedNameError::Stopped(filament_exact::Stop::Cancelled {
+            cause,
+        })) => Err(CallFailure::Cancelled(cause)),
+        Err(fsl_foundation::QualifiedNameError::Stopped(stop)) => {
+            return Err(CaseError::stopped(stop));
+        }
+        Err(_) => return Err(CaseError::at(CaseStage::Execute)),
     };
-    let limits = ExecuteLimits {
-        prepare: PrepareLimits::default(),
-        session: Default::default(),
-    };
-    let mut meter = Meter::new(accounting).with_cancel(cancel.clone());
-    let evaluated = filament_semantic_value::supplied_stop::SuppliedRun::new(
-        Default::default(),
-        cancel.clone(),
-    )
-    .map_err(CallFailure::Supplied)
-    .and_then(|mut run| {
-        execute(
-            checked.package(),
-            &request,
-            &backends,
-            &limits,
-            &mut meter,
-            &mut run,
-            cancel,
-        )
-        .map(|executed| executed.evaluation)
-    });
     *typed = Some(ExecuteResult(std::sync::Arc::new(evaluated)));
 
     let call = Call {
@@ -508,6 +548,7 @@ fn run_execute(
             })
             .collect(),
         accounting,
+        storage: Default::default(),
         supplied: Default::default(),
         backend: choice,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -617,8 +658,10 @@ impl Subject {
 
     /// The item, negotiated by the case: an item for the engine that runs it,
     /// or (FR-281-AC-3) one whose disposition is `unsupported`.
-    fn work(&self, item: &EngineItem) -> Result<NegotiatedItem, CaseError> {
+    fn work(&self, item: &EngineItem, cancel: &Cancel) -> Result<NegotiatedItem, CaseError> {
         let graph = self.checked.package().checker_record();
+        let bounds = fsl_replay_spine::route::route_bounds(self.parameters.accounting, cancel);
+        let storage = StorageBudget::new(StorageClass::Builder, u64::MAX);
         let claim = |name: &str| {
             graph
                 .checked()
@@ -745,14 +788,17 @@ impl Subject {
                 )
             }
             EngineItem::Schedulability { claim: name } => {
-                let claim = graph
+                let selected = graph
                     .checked()
                     .task_sets()
                     .claims()
                     .iter()
                     .find(|claim| claim.name() == *name)
-                    .and_then(fsl_semantics::check::schedule_claim_occurrence)
                     .ok_or(CaseError::at(CaseStage::Check))?;
+                let claim =
+                    fsl_semantics::check::schedule_claim_occurrence(selected, &bounds, &storage)
+                        .map_err(CaseError::stopped)?
+                        .ok_or(CaseError::at(CaseStage::Check))?;
                 let candidate = Candidate::new(BackendId::new("en-7"));
                 NegotiatedItem {
                     item: ClaimItem {
@@ -803,13 +849,12 @@ fn run_analyze(
             let subject = Subject::new(subject, parameters)?;
             let request = AnalyzeRequest {
                 binding: subject.binding(),
-                items: vec![subject.work(item)?],
+                items: vec![subject.work(item, cancel)?],
                 provision: subject.provision(),
                 certification: Default::default(),
                 invocation: None,
             };
             let mut limits = AnalyzeLimits::published(*deadline);
-            limits.subject.meter = parameters.accounting;
             match analyze(
                 subject.checked.package(),
                 &request,
@@ -865,14 +910,16 @@ fn run_monitor(
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: Default::default(),
             model: defaults.model,
-            accounting: parameters.accounting,
             max_window_values: parameters.max_window_values,
             covered_positions: defaults.progress.covered_positions,
         },
         retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
         retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
     };
-    let document = match monitor(checked.package(), &request, &limits, cancel) {
+    let bounds = fsl_replay_spine::route::route_bounds(parameters.accounting, cancel);
+    let mut context =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let document = match monitor(checked.package(), &request, &limits, &mut context) {
         Ok(staged) => staged
             .value()
             .document()
@@ -895,12 +942,11 @@ fn run_prove(
         ProveInput::Provider { subject, item } => {
             let subject = Subject::new(subject, parameters)?;
             let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-            limits.subject.meter = parameters.accounting;
             let mut records = provider::run(
                 subject.checked.package(),
                 &subject.binding(),
                 &subject.provision(),
-                &[subject.work(item)?],
+                &[subject.work(item, cancel)?],
                 engines,
                 &limits,
                 cancel,
@@ -953,69 +999,50 @@ mod case_error_source_tests {
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
-    fn case_error_retains_original_output_denials_and_concrete_source() {
-        type Deny = fn(&mut OutputAdmission) -> Result<(), OutputAdmissionFailure>;
-        type Project = fn(OutputAdmissionFailure) -> CauseCodecError;
-        let cases: [(Deny, Project, OutputAdmissionFailure, &str); 2] = [
-            (
-                |owner| owner.admit_work(5),
-                CauseCodecError::OutputAdmission,
-                OutputAdmissionFailure::Work {
-                    limit: 11,
-                    consumed: 7,
-                    requested: 5,
-                },
-                "CaseError { stage: Document, cause: Some(CauseProjection(OutputAdmission(Work { limit: 11, consumed: 7, requested: 5 }))) }",
-            ),
-            (
-                |owner| owner.admit_output_bytes(6),
-                CauseCodecError::IncompleteProjectionAdmission,
-                OutputAdmissionFailure::OutputBytes {
-                    limit: 9,
-                    consumed: 4,
-                    requested: 6,
-                },
-                "CaseError { stage: Document, cause: Some(CauseProjection(IncompleteProjectionAdmission(OutputBytes { limit: 9, consumed: 4, requested: 6 }))) }",
-            ),
-        ];
-        for (deny, project, expected, debug) in cases {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 11,
-                output_bytes: 9,
-            });
-            owner.admit_work(7).expect("initial work is admitted");
-            owner
-                .admit_output_bytes(4)
-                .expect("initial output is admitted");
-            let failure = deny(&mut owner).expect_err("the next request exceeds its bound");
-            assert_eq!(failure, expected);
+    fn case_error_retains_original_output_denial_and_concrete_source() {
+        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+            projected_nodes: 0,
+        });
+        let failure = owner
+            .admit_projected_nodes(1)
+            .expect_err("the output owner denies the projected node");
+        assert_eq!(
+            failure,
+            OutputAdmissionFailure::ProjectedNodes {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            }
+        );
 
-            // Use the same production conversion as the document/prove routes.
-            // This completed-denial host wrapper may allocate; no zero-allocation
-            // assertion is made about it.
-            let error = CaseError::item(OutcomeItemError::CauseProjection(project(failure)));
-            assert_eq!(error.stage, CaseStage::Document);
-            let original = core::error::Error::source(&error)
-                .expect("the original item projection is the immediate source")
-                .downcast_ref::<OutcomeItemError>()
-                .expect("the source retains its concrete item-error identity");
-            let OutcomeItemError::CauseProjection(projection) = original else {
-                panic!("the original projection error is retained");
-            };
-            let actual = match projection {
-                CauseCodecError::OutputAdmission(failure)
-                | CauseCodecError::IncompleteProjectionAdmission(failure) => failure,
-                other => panic!("the original admission denial is retained: {other:?}"),
-            };
-            assert_eq!(*actual, expected);
-            assert_eq!((owner.work_units(), owner.output_bytes()), (7, 4));
-            assert_eq!((owner.work_limit(), owner.output_limit()), (11, 9));
-            assert_eq!(
-                error.to_string(),
-                "running the case failed at stage Document"
-            );
-            assert_eq!(format!("{error:?}"), debug);
-        }
+        let error = CaseError::item(OutcomeItemError::CauseProjection(
+            CauseCodecError::OutputAdmission(failure),
+        ));
+        assert_eq!(error.stage, CaseStage::Document);
+        let original = core::error::Error::source(&error)
+            .expect("the original item projection is the immediate source")
+            .downcast_ref::<OutcomeItemError>()
+            .expect("the source retains its concrete item-error identity");
+        let OutcomeItemError::CauseProjection(CauseCodecError::OutputAdmission(actual)) = original
+        else {
+            panic!("the original projected-node denial is retained");
+        };
+        assert_eq!(
+            *actual,
+            OutputAdmissionFailure::ProjectedNodes {
+                limit: 0,
+                consumed: 0,
+                requested: 1,
+            }
+        );
+        assert_eq!(
+            error.to_string(),
+            "running the case failed at stage Document"
+        );
+        assert_eq!(
+            format!("{error:?}"),
+            "CaseError { stage: Document, cause: Some(CauseProjection(OutputAdmission(ProjectedNodes { limit: 0, consumed: 0, requested: 1 }))) }"
+        );
     }
 
     #[test]

@@ -3,7 +3,7 @@
 
 use super::route::ProbabilityOperations;
 use super::ExactProbLimits;
-use filament_exact::{ObjectReference, ScalarLimits};
+use filament_exact::ObjectReference;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::product_action::ProbabilityProductKey;
@@ -16,7 +16,6 @@ pub(super) trait Scenario<'model> {
     type Operations: ProbabilityOperations;
 
     fn operations(&self) -> Self::Operations;
-    fn scalar_limits(&self) -> ScalarLimits;
     fn exact_limits(&self) -> ExactProbLimits;
     fn fixture(
         &mut self,
@@ -32,7 +31,6 @@ pub(super) trait Scenario<'model> {
 struct Context<N, F> {
     operations: N,
     fixture: F,
-    scalar_limits: ScalarLimits,
     exact_limits: ExactProbLimits,
     digital_encode: EncodeMonitor,
     region_encode: EncodeMonitor,
@@ -53,10 +51,6 @@ where
 
     fn operations(&self) -> N {
         self.operations
-    }
-
-    fn scalar_limits(&self) -> ScalarLimits {
-        self.scalar_limits
     }
 
     fn exact_limits(&self) -> ExactProbLimits {
@@ -83,12 +77,11 @@ where
 ///
 /// The named analyzer case supplies real native operations, original model
 /// requests and claim identities, and genuine native monitor-key encoders.
-/// Accounting owners and private assertions remain inside the producer.
+/// The item context and private assertions remain inside the producer.
 /// An unknown scenario returns an error and executes no assertions.
 pub fn assert_private_probability_scenario<'model, N, F>(
     name: &str,
     fixture: F,
-    scalar_limits: ScalarLimits,
     exact_limits: ExactProbLimits,
     operations: N,
     digital_encode: fn(
@@ -109,7 +102,6 @@ where
     let mut context = Context {
         operations,
         fixture,
-        scalar_limits,
         exact_limits,
         digital_encode,
         region_encode,

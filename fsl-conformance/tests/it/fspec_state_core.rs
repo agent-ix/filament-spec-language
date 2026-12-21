@@ -3,7 +3,7 @@
 //! state, boundary, reference and invocation case files, with their
 //! snapshots, frames, invocations and the two `.native` sources.
 //!
-//! Each case is compiled and run through the public spine (parse, select,
+//! Each executable case is compiled and run through the public spine (parse, select,
 //! check, admit, evaluate) against the model its fixture names, and the
 //! disposition and refusal code are compared with the fixture's. The
 //! fixtures are proposals written before FSL's `1-draft` edition, so three
@@ -27,14 +27,16 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{Cancel, CancelCause, Stop, ValueLimits};
 use fsl_foundation::SourceIdentity;
+use fsl_model_intake::ReadFailure;
 use fsl_replay::spine::{
-    self, default_accounting, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
+    self, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
     ClauseRunRequest, ClauseRunSource, DependencyInput, ParseRequest,
     RunRefusal, SpineLimits, SuppliedObservation,
 };
 use fsl_replay_spine::spine::ClauseRunSelection;
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,
@@ -47,6 +49,10 @@ use fsl_qualification::test_support::fspec_standard::{self, Settled};
 
 const RUNNER: &str = "state-core";
 const ROOT: &str = "proposals/state-core/fixtures/";
+const RETIRED_ACCOUNTING_CASES: [&str; 2] = [
+    "boundary/exhausted-evaluation",
+    "typing/graph-budget-is-not-depth-bound",
+];
 const FILES: [&str; 5] = [
     "typing-cases.json",
     "state-cases.json",
@@ -58,7 +64,6 @@ const PACKAGE: &str = "example/config";
 const CONFIG_VERSION: &str = "ix://example/config/ConfigVersion";
 const POPULATION: &str = "ix://example/config/config_history";
 const FIXTURE_TYPE: &str = "ix://example/config/type/ConfigVersion";
-const WORK: u64 = 1_000_000;
 
 /// One case file: its short name and its cases.
 struct File {
@@ -102,21 +107,22 @@ enum Observed {
     Completed(bool),
     Refused(String),
     Incomplete(String),
+    Stopped(Stop),
     Other(String),
 }
 
-fn code_of(failure: &AdmissionFailure) -> (bool, String) {
+fn observe_admission(failure: &AdmissionFailure) -> Observed {
     match failure {
-        AdmissionFailure::Refused(record) => (false, record.catalog.code().to_owned()),
-        AdmissionFailure::Incomplete(record) => (true, record.catalog.code().to_owned()),
-        AdmissionFailure::Fault(fault) => (
-            false,
-            format!(
-                "InternalFault stage={} invariant={}",
-                fault.stage(),
-                fault.invariant()
-            ),
-        ),
+        AdmissionFailure::Refused(record) => Observed::Refused(record.catalog.code().to_owned()),
+        AdmissionFailure::Incomplete(record) => {
+            Observed::Incomplete(record.catalog.code().to_owned())
+        }
+        AdmissionFailure::Fault(fault) => Observed::Refused(format!(
+            "InternalFault stage={} invariant={}",
+            fault.stage(),
+            fault.invariant()
+        )),
+        AdmissionFailure::Stopped(stop) => Observed::Stopped(stop.clone()),
     }
 }
 
@@ -126,22 +132,18 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
             Observed::Refused(refusal.code().as_str().to_owned())
         }
         ClauseDisposition::Admit(failure)
-        | ClauseDisposition::SnapshotAdmission { failure, .. } => match code_of(failure) {
-            (true, code) => Observed::Incomplete(code),
-            (false, code) => Observed::Refused(code),
-        },
+        | ClauseDisposition::SnapshotAdmission { failure, .. } => observe_admission(failure),
         // The compiler's own outcome document (`fsl-replay` outcome.rs, the
-        // `filament-outcome/1` classification) reports every incomplete
-        // evaluation, whichever accounting limit it hit, as the code
-        // `resource_exhausted`; this is its classification, not the runner's.
+        // `filament-outcome/1` classification) reports incomplete evaluation
+        // as `resource_exhausted`.
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => {
             Observed::Incomplete("resource_exhausted".to_owned())
         }
-        ClauseDisposition::ArgumentRefusal(ref refusal)
-            if matches!(refusal.as_ref(), RunRefusal::Cancelled(_)) =>
-        {
-            Observed::Incomplete("cancelled".to_owned())
-        }
+        ClauseDisposition::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::Cancelled(cause) => Observed::Stopped(Stop::Cancelled { cause: *cause }),
+            RunRefusal::KernelStop(stop) => Observed::Stopped(stop.clone()),
+            _ => Observed::Other(format!("{disposition:?}")),
+        },
         // A fault is pinned by its stable stage and invariant, not by Debug text.
         ClauseDisposition::EvaluateFault(fault) => Observed::Other(format!(
             "EvaluateFault/InternalFault stage={} invariant={}",
@@ -189,7 +191,15 @@ fn boundary_wanted(code: &str) -> Observed {
 }
 
 fn compare(wanted: &Observed, actual: &Observed) -> Settled {
-    if wanted == actual {
+    if wanted == actual
+        || matches!(
+            (wanted, actual),
+            (
+                Observed::Incomplete(code),
+                Observed::Stopped(Stop::Cancelled { cause: CancelCause::Requested }),
+            ) if code == "cancelled"
+        )
+    {
         Settled::Matched
     } else {
         Settled::Mismatch(format!("expected {wanted:?}, actual {actual:?}"))
@@ -471,18 +481,43 @@ fn snapshot_with_invocation(
 
 /// What to run.
 struct Run {
+    input: String,
     unit: String,
     model: Option<String>,
     snapshots: DocumentProvision,
     invocations: DocumentProvision,
     selection: ClauseRunSelection,
-    work: u64,
 }
 
 fn run(run: Run) -> Result<Observed, String> {
+    run_with_cancel(run, Cancel::new())
+}
+
+fn run_with_cancel(run: Run, cancel: Cancel) -> Result<Observed, String> {
+    let started = std::time::Instant::now();
+    let input = run.input;
+    let input_bytes = run.unit.len();
+    let value_limits = ValueLimits {
+        integer_bits: 1 << 30,
+        decimal_digits: 1 << 30,
+        scale_expansion: 1 << 30,
+        text_input_bytes: 1 << 30,
+        text_scalars: 1 << 30,
+        normalized_scalars: 1 << 30,
+        unit_edges: 1 << 30,
+        value_occurrences: 1 << 30,
+    };
+    let fixture = FixtureContext::new().with_limits(value_limits);
     let packages = match &run.model {
-        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
-            .map_err(|refusal| format!("the model package: {refusal:?}"))?,
+        Some(model) => match fsl_model_intake::package_input_from_documents(
+            [model.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        ) {
+            Ok(packages) => packages,
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(refusal) => return Err(format!("the model package: {refusal:?}")),
+        },
         None => ModelPackageInput::new(),
     };
     let request = ClauseRunRequest {
@@ -500,9 +535,16 @@ fn run(run: Run) -> Result<Observed, String> {
         selection: run.selection,
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(run.work),
+        accounting: value_limits,
+        cancel,
     };
     let report = spine::run_clause(request).map_err(|error| format!("{error:?}"))?;
+    let elapsed_ns = started.elapsed().as_nanos();
+    println!(
+        "QSL4938 route=state_core_conformance input={input:?} classification={:?} value_limit={} input_bytes={input_bytes} timing_scope=clause_route_root elapsed_ns={elapsed_ns}",
+        observe(&report.disposition),
+        1 << 30,
+    );
     Ok(observe(&report.disposition))
 }
 
@@ -546,7 +588,7 @@ fn state_unit(case: &Value) -> Result<(String, &'static str), String> {
     Ok((unit, clause))
 }
 
-fn run_state(case: &Value) -> Result<Settled, String> {
+fn run_state(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let (unit, clause) = state_unit(case)?;
     let identity = label("agent-ix", &format!("ix://example/config/snapshot/{id}"));
@@ -582,12 +624,12 @@ fn run_state(case: &Value) -> Result<Settled, String> {
         Some(other) => return Ok(Settled::Unsupported(format!("{id}: primitive {other}"))),
     };
     let actual = run(Run {
+        input: input.to_owned(),
         unit,
         model: Some(model(&["versionNumber"], false)?),
         snapshots: BTreeMap::from([(identity, bytes)]),
         invocations: BTreeMap::new(),
         selection,
-        work: WORK,
     })?;
     Ok(compare(&expected_observation(&case["expected"])?, &actual))
 }
@@ -599,14 +641,14 @@ fn artifact(reference: &Value) -> DocumentRef {
     )
 }
 
-fn run_invocation(case: &Value) -> Result<Settled, String> {
+fn run_invocation(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let path = case["input"]["path"]
         .as_str()
         .ok_or("an invocation case names its file")?;
-    let input = serde_json::from_str::<Value>(&text(path)?).map_err(|error| error.to_string())?;
+    let document = serde_json::from_str::<Value>(&text(path)?).map_err(|error| error.to_string())?;
     let frame = serde_json::from_str::<Value>(&text(
-        input["frameBinding"]["path"]
+        document["frameBinding"]["path"]
             .as_str()
             .ok_or("an invocation names its frame")?,
     )?)
@@ -626,15 +668,16 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
     let mut snapshots = BTreeMap::new();
     let mut foreign: Vec<String> = Vec::new();
     let mut side = |name: &str| -> Result<Option<DocumentRef>, String> {
-        let Some(file) = input[name]["path"].as_str() else {
+        let Some(file) = document[name]["path"].as_str() else {
             return Ok(None);
         };
-        let document = serde_json::from_str::<Value>(&text(file)?).map_err(|e| e.to_string())?;
-        if document["invocation"] != input["invocation"] {
+        let snapshot_document =
+            serde_json::from_str::<Value>(&text(file)?).map_err(|error| error.to_string())?;
+        if snapshot_document["invocation"] != document["invocation"] {
             foreign.push(name.to_owned());
         }
-        let identity = artifact(&input[name]["artifactRef"]);
-        snapshots.insert(identity.clone(), snapshot(&document, name, &identity));
+        let identity = artifact(&document[name]["artifactRef"]);
+        snapshots.insert(identity.clone(), snapshot(&snapshot_document, name, &identity));
         Ok(Some(identity))
     };
     let pre = side("pre")?;
@@ -645,41 +688,47 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
             foreign.join(" and ")
         )));
     }
-    let invocation = label("agent-ix", input["invocation"].as_str().unwrap_or_default());
+    let invocation = label(
+        "agent-ix",
+        document["invocation"].as_str().unwrap_or_default(),
+    );
     let reference = |identity: &Option<DocumentRef>| match identity {
         Some(identity) => json!({"identity": {
             "authority": identity.authority, "identity": identity.identity,
         }}),
         None => json!({"identity": {"authority": "agent-ix", "identity": "unavailable"}}),
     };
-    let key = |name: &str| input[name].as_array().cloned().unwrap_or_default();
-    let document = json!({
+    let key = |name: &str| document[name].as_array().cloned().unwrap_or_default();
+    let invocation_document = json!({
         "format": "filament.state.invocation/v1",
         "identity": {"authority": invocation.authority, "identity": invocation.identity},
         "model": {"identity": PACKAGE},
         "context": CONFIG_VERSION,
         "operation": "attemptUpdate",
-        "self": {"population": POPULATION, "key": input["self"]},
+        "self": {"population": POPULATION, "key": document["self"]},
         "pre": reference(&pre),
         "post": reference(&post),
         "parameters": {},
-        "result": {"boolean": input["result"]},
+        "result": {"boolean": document["result"]},
         "created": key("created").iter().map(|k| json!({"population": POPULATION, "key": k})).collect::<Vec<_>>(),
         "deleted": key("deleted").iter().map(|k| json!({"population": POPULATION, "key": k})).collect::<Vec<_>>(),
     });
-    let clause = input["subject"]["clause"]
+    let clause = document["subject"]["clause"]
         .as_str()
         .unwrap_or("VersionUnchanged");
     let actual = run(Run {
+        input: input.to_owned(),
         unit: modern(&text("version-update.native")?),
         model: Some(model(&changed, !deleted.is_empty())?),
         snapshots,
-        invocations: BTreeMap::from([(invocation.clone(), document.to_string().into_bytes())]),
+        invocations: BTreeMap::from([(
+            invocation.clone(),
+            invocation_document.to_string().into_bytes(),
+        )]),
         selection: ClauseRunSelection::Clause(ClauseSelection {
             name: clause.to_owned(),
             input: ClauseSelectionInput::Invocation { invocation },
         }),
-        work: WORK,
     })?;
     Ok(compare(&expected_observation(&case["expected"])?, &actual))
 }
@@ -687,12 +736,19 @@ fn run_invocation(case: &Value) -> Result<Settled, String> {
 /// Parses and checks a unit against the model; the observation is a
 /// refusal's code or `Completed(true)` for a unit that checks.
 fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
+    let fixture = FixtureContext::new();
     let packages = match &model {
-        Some(model) => fsl_model_intake::package_input([model.as_bytes()])
-            .map_err(|refusal| format!("the model package: {refusal:?}"))?,
+        Some(model) => match fsl_model_intake::package_input(
+            [model.as_bytes()],
+            fixture.bounds(),
+            fixture.storage(),
+        ) {
+            Ok(packages) => packages,
+            Err(ReadFailure::Stopped(stop)) => return Ok(Observed::Stopped(stop)),
+            Err(refusal) => return Err(format!("the model package: {refusal:?}")),
+        },
         None => ModelPackageInput::new(),
     };
-    let cancel = Cancel::new();
     let limits = SpineLimits::default();
     let identity = SourceIdentity::new("fspec", "ix://example/config/source/boundary");
     let parsed = match spine::parse(
@@ -702,12 +758,18 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
             bytes: unit.as_bytes(),
         },
         limits.source,
-        &cancel,
+        fixture.bounds().cancel(),
     ) {
         Ok(parsed) => parsed.into_value(),
         Err(error) => return Ok(refusal_of(error)),
     };
-    let models = match spine::select(&parsed, &packages, limits.model, &cancel) {
+    let models = match spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
         Ok(models) => models.into_value(),
         Err(error) => return Ok(refusal_of(error)),
     };
@@ -718,7 +780,8 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     ) {
         Ok(_) => Ok(Observed::Completed(true)),
@@ -730,7 +793,9 @@ fn check_unit(unit: &str, model: Option<String>) -> Result<Observed, String> {
 fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     match spine::refusal_or_fault(failure) {
         Ok(refusal) => Observed::Refused(refusal.code().as_str().to_owned()),
-        Err(fault) => Observed::Other(format!(
+        Err(spine::FrontEndStop::Cancelled(cause)) => Observed::Stopped(Stop::Cancelled { cause }),
+        Err(spine::FrontEndStop::Kernel(stop)) => Observed::Stopped(stop),
+        Err(spine::FrontEndStop::Fault(fault)) => Observed::Other(format!(
             "InternalFault stage={} invariant={}",
             fault.stage(),
             fault.invariant()
@@ -738,7 +803,7 @@ fn refusal_of(failure: spine::FrontEndFailure) -> Observed {
     }
 }
 
-fn run_boundary(case: &Value) -> Result<Settled, String> {
+fn run_boundary(case: &Value, _input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let wanted = boundary_wanted(
         case["expectedDiagnostic"]
@@ -795,7 +860,11 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
                 "{id}: the fixture dereferences a removed object in the post snapshot of a future operation; a dangling parent in a current snapshot is a different input"
             )))
         }
-        "wrong-invocation" | "exhausted-evaluation" => return run_future_input(id, &wanted),
+        "wrong-invocation" => {
+            return Ok(Settled::Unsupported(format!(
+                "{id}: the snapshot wire carries no invocation member, so pre and post cannot name different invocations"
+            )))
+        }
         "unavailable-observation" => {
             return Ok(Settled::Unsupported(format!(
                 "{id}: the snapshot wire has no unavailable field value; only a whole missing document is unavailable"
@@ -809,36 +878,6 @@ fn run_boundary(case: &Value) -> Result<Settled, String> {
         }
     };
     Ok(compare(&wanted, &actual))
-}
-
-/// The boundary cases over inputs the file calls future: each is the
-/// state or invocation case that carries the same defect.
-fn run_future_input(id: &str, wanted: &Observed) -> Result<Settled, String> {
-    let (unit, clause) = state_unit(&Value::Null)?;
-    let identity = label("agent-ix", &format!("ix://example/config/snapshot/{id}"));
-    let objects = |complete: bool, parent: Value| {
-        json!({"complete": complete, "objects": [{
-            "id": "a", "type": FIXTURE_TYPE,
-            "fields": {"versionNumber": 1, "parent": parent},
-        }]})
-    };
-    let (document, work) = match id {
-        "exhausted-evaluation" => (objects(true, Value::Null), 0),
-        _ => {
-            return Ok(Settled::Unsupported(format!(
-                "{id}: the snapshot wire carries no invocation member, so pre and post cannot name different invocations"
-            )))
-        }
-    };
-    let actual = run(Run {
-        unit,
-        model: Some(model(&["versionNumber"], false)?),
-        snapshots: BTreeMap::from([(identity.clone(), snapshot(&document, "current", &identity))]),
-        invocations: BTreeMap::new(),
-        selection: current_selection(clause, &identity, Some("a")),
-        work,
-    })?;
-    Ok(compare(wanted, &actual))
 }
 
 /// Build one invocation snapshot from the state-core typing hypotheses.
@@ -998,7 +1037,7 @@ fn g14_typing_snapshot(state: &Value, identity: &DocumentRef) -> Vec<u8> {
 /// The request the fixture's post-anchor cases describe, using FSL's
 /// invocation and snapshot documents rather than testing the JSON fixture as
 /// if it were itself an FSL input.
-fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, String> {
+fn run_typing_invocation(case: &Value, expression: &str, input: &str) -> Result<Observed, String> {
     let id = id_of(case)?;
     let hypotheses = case["hypotheses"]
         .as_object()
@@ -1104,6 +1143,7 @@ fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, Str
     let may_delete = deleted_self && hypotheses["framePermitsDeletion"] == true
         || id == "same-pre-value-guard" && !deleted.is_empty();
     run(Run {
+        input: input.to_owned(),
         unit,
         // The packet's invocation hypotheses permit `parent` to change
         // between these observations. The ConfigVersion example's default
@@ -1113,14 +1153,13 @@ fn run_typing_invocation(case: &Value, expression: &str) -> Result<Observed, Str
         snapshots,
         invocations: BTreeMap::from([(invocation, invocation_bytes)]),
         selection,
-        work: WORK,
     })
 }
 
 /// Exercise cancellation through the public clause-run adapter that carries
 /// the caller's cancellation handle. The proposed fixture explicitly cancels
 /// before its expression begins.
-fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, String> {
+fn run_cancelled_typing(_case: &Value, expression: &str, input: &str) -> Result<Observed, String> {
     let unit = format!(
         "{}\nfunction Case using v(): Boolean pure {{ {expression} }}\n",
         modern(&text("parent-order.native")?)
@@ -1149,16 +1188,18 @@ fn run_cancelled_typing(_case: &Value, expression: &str) -> Result<Observed, Str
             ),
         },
         supplied: Default::default(),
-        cancel,
     };
-    run(Run {
-        unit,
-        model: Some(model(&["versionNumber"], false)?),
-        snapshots: BTreeMap::new(),
-        invocations: BTreeMap::new(),
-        selection,
-        work: WORK,
-    })
+    run_with_cancel(
+        Run {
+            input: input.to_owned(),
+            unit,
+            model: Some(model(&["versionNumber"], false)?),
+            snapshots: BTreeMap::new(),
+            invocations: BTreeMap::new(),
+            selection,
+        },
+        cancel,
+    )
 }
 
 /// G14 rows that need fields beyond the ConfigVersion example's two-field
@@ -1194,7 +1235,7 @@ fn is_g14_typing_case(id: &str) -> bool {
 /// `versionNumber` and `parent`. The judgment is the compile result; an
 /// accepted case is then evaluated over a snapshot of its stated
 /// hypotheses.
-fn run_typing(case: &Value) -> Result<Settled, String> {
+fn run_typing(case: &Value, input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     let expression = case["expression"]
         .as_str()
@@ -1219,7 +1260,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
         _ => {}
     }
     if case["anchor"] == "post" {
-        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"))?;
+        let actual = run_typing_invocation(case, &expression.replace(".n", ".versionNumber"), input)?;
         if id == "deleted-post-self"
             && actual == Observed::Refused("invalid_runtime_input".to_owned())
         {
@@ -1235,7 +1276,7 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
     let g14 = is_g14_typing_case(id);
     let hypotheses = case["hypotheses"].as_object().ok_or("hypotheses")?;
     if hypotheses.get("cancelledBeforeExpression") == Some(&Value::Bool(true)) {
-        let actual = run_cancelled_typing(case, expression)?;
+        let actual = run_cancelled_typing(case, expression, input)?;
         return Ok(compare(&typing_expected(case)?, &actual));
     }
     if hypotheses
@@ -1310,21 +1351,13 @@ fn run_typing(case: &Value) -> Result<Settled, String> {
     } else {
         snapshot(&typing_state(&hypotheses, "", false), "current", &identity)
     };
-    let work = if g14 {
-        case["budget"]["graphExpansions"]
-            .as_u64()
-            .or_else(|| case["budget"]["expressionSteps"].as_u64())
-            .unwrap_or(WORK)
-    } else {
-        WORK
-    };
     let actual = run(Run {
+        input: input.to_owned(),
         unit,
         model: Some(package),
         snapshots: BTreeMap::from([(identity.clone(), bytes)]),
         invocations: BTreeMap::new(),
         selection: current_selection("Case", &identity, Some("self")),
-        work,
     })?;
     let evaluation = &expected["evaluation"];
     let wanted = match evaluation["state"].as_str() {
@@ -1380,14 +1413,14 @@ fn typing_expected(case: &Value) -> Result<Observed, String> {
     }
 }
 
-fn run_reference(case: &Value) -> Result<Settled, String> {
+fn run_reference(case: &Value, _input: &str) -> Result<Settled, String> {
     let id = id_of(case)?;
     Ok(Settled::Unsupported(format!(
         "{id}: FSL has no reader that computes a semantic reference from an artifact reference"
     )))
 }
 
-type Runner = fn(&Value) -> Result<Settled, String>;
+type Runner = fn(&Value, &str) -> Result<Settled, String>;
 
 fn runner_for(file: &str) -> Runner {
     match file {
@@ -1399,7 +1432,8 @@ fn runner_for(file: &str) -> Runner {
     }
 }
 
-/// Every case of every file, keyed `file/id`, and what running it gave.
+/// Each executable case, keyed `file/id`, and what running it gave.
+/// The two cases depend on retired accounting settings.
 /// The verbatim published sources are two more cases, keyed `source/<file>`.
 fn run_all(files: &[File]) -> Vec<(String, Settled)> {
     let mut results = Vec::new();
@@ -1407,8 +1441,12 @@ fn run_all(files: &[File]) -> Vec<(String, Settled)> {
         let run = runner_for(file.name);
         for case in &file.cases {
             let id = id_of(case).unwrap_or("?");
-            let settled = run(case).unwrap_or_else(Settled::Error);
-            results.push((format!("{}/{id}", file.name), settled));
+            let input = format!("{}/{id}", file.name);
+            if RETIRED_ACCOUNTING_CASES.contains(&input.as_str()) {
+                continue;
+            }
+            let settled = run(case, &input).unwrap_or_else(Settled::Error);
+            results.push((input, settled));
         }
     }
     results
@@ -1502,8 +1540,8 @@ fn full_qualification_gap(
     ))
 }
 
-/// Every state-core case runs through the compiler and is accounted for by
-/// the fixture runner and ticket-key registry.
+/// The fixture runner executes each supported state-core case and the
+/// ticket-key registry accounts for open gaps.
 #[trace("FR-350-AC-21", "FR-350-AC-22", "FR-350-AC-23")]
 #[test]
 fn conformance_fspec_state_core_source_cases() {
@@ -1562,14 +1600,15 @@ fn unreachable_unknown_name_is_still_refused_as_ill_typed() {
         .expect("the pinned fixture contains unreachable-unknown-name");
     assert_eq!(case["expected"]["diagnostic"], "ill_typed");
     assert_eq!(
-        run_typing(case).expect("the unreachable-name case runs"),
+        run_typing(case, "typing/unreachable-unknown-name")
+            .expect("the unreachable-name case runs"),
         Settled::Matched,
         "FSL agrees with the pinned standard's expected refusal"
     );
 }
 
-/// The cases run equal the cases the fixtures list, once each, and equal the
-/// published package's shape.
+/// The suite covers each published fixture case with an executable adapter once.
+/// The published inventory still includes both retired accounting cases.
 #[trace("FR-350-AC-22")]
 #[test]
 fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
@@ -1585,8 +1624,6 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
         "the published fixtures changed shape; the count is the standard's"
     );
     assert_eq!(outcome.counts, derived);
-    // Every listed case has exactly one result, and nothing else ran but
-    // the two published sources.
     let mut ran: Vec<&str> = outcome
         .results
         .iter()
@@ -1594,9 +1631,16 @@ fn executed_and_reported_cases_equal_the_cases_in_the_fixtures() {
         .filter(|id| !id.starts_with("source/"))
         .collect();
     let mut listed: Vec<&str> = outcome.listed.iter().map(String::as_str).collect();
+    for retired in RETIRED_ACCOUNTING_CASES {
+        assert!(listed.contains(&retired));
+        listed.retain(|id| *id != retired);
+    }
     ran.sort_unstable();
     listed.sort_unstable();
-    assert_eq!(ran, listed, "the cases run are not the cases listed");
+    assert_eq!(
+        ran, listed,
+        "each executable fixture case must run exactly once"
+    );
     assert_eq!(outcome.results.len(), listed.len() + 2);
     for (id, settled) in &outcome.results {
         if let Settled::Unsupported(reason) = settled {
@@ -1622,7 +1666,8 @@ fn model_expectation_mutations_are_not_misreported_as_fsl_diagnostics() {
             .unwrap_or_else(|| panic!("the pinned fixture contains {id}"));
         assert_eq!(case["expectedDiagnostic"], diagnostic);
         assert_eq!(
-            run_boundary(case).expect("the model-mutation case is classified"),
+            run_boundary(case, &format!("boundary/{id}"))
+                .expect("the model-mutation case is classified"),
             Settled::Unsupported(format!(
                 "{id}: model-expectations.json is explicitly not a domain package; no source model input realizes this mutation"
             )),
@@ -1644,7 +1689,8 @@ fn unbounded_integer_model_expectation_is_not_a_state_core_input() {
         .expect("the pinned fixture contains unbounded-integer");
     assert_eq!(case["expectedDiagnostic"], "unbounded_domain");
     assert_eq!(
-        run_boundary(case).expect("the unbounded-integer case is classified"),
+        run_boundary(case, "boundary/unbounded-integer")
+            .expect("the unbounded-integer case is classified"),
         Settled::Unsupported(
             "unbounded-integer: model-expectations.json is explicitly not a domain package; this runner checks a predicate over a supplied snapshot, not a finite-state domain".to_owned()
         )
@@ -1664,7 +1710,7 @@ fn duplicate_object_uses_the_standard_refusal_code() {
         .expect("the pinned fixture contains duplicate-object");
     assert_eq!(case["expected"]["diagnostic"], "duplicate_object");
     assert_eq!(
-        run_state(case).expect("the duplicate-object case runs"),
+        run_state(case, "state/duplicate-object").expect("the duplicate-object case runs"),
         Settled::Matched,
         "FSL agrees with the pinned standard's duplicate-object refusal"
     );
@@ -1720,7 +1766,7 @@ fn an_altered_expectation_is_a_mismatch_for_every_matched_case_of_each_file() {
             }
             let changed = altered(case);
             assert_ne!(&changed, case, "{id}: the alteration changed nothing");
-            let result = run(&changed);
+            let result = run(&changed, &id);
             assert!(
                 matches!(result, Ok(Settled::Mismatch(_))),
                 "{id}: an altered expectation was not reported as a mismatch: {result:?}"

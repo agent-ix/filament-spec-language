@@ -3,91 +3,10 @@
 //! front-end scaling over large and deeply nested sources.
 
 use fsl_foundation::diagnostic::StageFailure;
-use fsl_foundation::selection::ModelSelection;
-use fsl_foundation::{Code, Span};
-use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
-use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
+use fsl_foundation::Code;
 use ix_trace_rs::trace;
-use serde_json::Value;
 use std::process::Command;
 use std::time::Instant;
-
-fn wire_field(identity: &str) -> Value {
-    serde_json::json!({
-        "identity": format!("{identity}/f"), "name": "f",
-        "typeRef": "ix://filament/native/Boolean", "presence": "optional",
-        "nullable": false, "defaultKind": "none",
-        "multiplicity": {"lower": 0, "ordered": false, "unique": true},
-        "origin": {"generated": {"generatorIdentity": identity,
-            "generatorVersion": "1.0.0", "inputIdentities": [identity]}}
-    })
-}
-
-fn scale_document(package: &str, count: usize) -> Vec<u8> {
-    let types: Vec<Value> = (0..count)
-        .map(|index| {
-            let identity = format!("ix://{package}/R{index:05}");
-            serde_json::json!({
-                "identity": identity, "displayName": identity,
-                "kind": {"module": package, "name": "record_value_type"},
-                "roles": [], "origin": {"generated": {
-                    "generatorIdentity": identity, "generatorVersion": "1.0.0",
-                    "inputIdentities": [identity]}},
-                "constraints": [], "extensions": [], "unknownPolicy": "reject",
-                "supertypes": [], "fields": [wire_field(&identity)]
-            })
-        })
-        .collect();
-    let document = serde_json::json!({
-        "contractVersion": "2.0.0", "canonicalization": {"algorithm": "rfc8785-v1"},
-        "source": {"identity": format!("ix://{package}/spec"), "version": "1.0.0", "dialect": "spec-bundle"},
-        "package": {"identity": package, "version": "1.0.0", "mappingVersions": [], "profileVersions": []},
-        "occurrences": [], "extensions": [],
-        "constructs": [{"kind": {"module": package, "name": "record_value_type"},
-            "moduleVersion": "1.0.0", "construct": {"identity": "none", "shape": "record",
-            "members": {}, "meaning": meaning::RECORD_VALUE_TYPE}}],
-        "types": types
-    });
-    serde_json::to_vec(&document).expect("serialize scale input")
-}
-
-/// The input has N record-value declarations and N owned fields. Each
-/// fourfold increase must remain within the specified fivefold work ceiling.
-#[test]
-#[trace("NFR-012-M-11", "TC-434")]
-fn unit_intake_projection_work_scales_with_declarations_and_fields() {
-    let package = "test/unit-intake-scale";
-    let selection = ModelSelection {
-        alias: "M".to_owned(),
-        identity: package.to_owned(),
-        span: Span { start: 0, end: 0 },
-        identity_span: Span { start: 0, end: 0 },
-    };
-    let mut charged = Vec::new();
-    for count in [1_000, 4_000, 16_000] {
-        let bytes = scale_document(package, count);
-        let value = serde_json::from_slice(&bytes).expect("generated package is JSON");
-        let mut packages = ModelPackageInput::new();
-        packages
-            .insert(
-                package.to_owned(),
-                fsl_semantics::model::intake::ModelPackageDocument::from_value(value),
-                bytes.len() as u64,
-            )
-            .expect("one package document is supplied per identity");
-        let selected = admit_unit(
-            std::slice::from_ref(&selection),
-            &packages,
-            ModelNormalizationLimits::default(),
-        )
-        .unwrap_or_else(|error| panic!("{count} declaration intake failed: {error:?}"));
-        assert_eq!(selected.len(), 1);
-        assert_eq!(selected.exact_field_rows().len(), count);
-        charged.push(selected.consumed(NormalizationLimitKind::WorkUnits));
-    }
-    assert!(charged[1] <= 5 * charged[0], "work {charged:?}");
-    assert!(charged[2] <= 5 * charged[1], "work {charged:?}");
-}
 
 #[test]
 fn native_parser_formatter_probe() {

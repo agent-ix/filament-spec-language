@@ -2,7 +2,6 @@
 //! Slot order and availability from the actual native program and local frame.
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -36,13 +35,7 @@ impl Frame<'_> {
                 frame.push(Binding::Produced(self.over));
                 continue;
             }
-            let comparisons = program
-                .readers
-                .get(slot)
-                .map_or(0, |readers| readers.len())
-                .checked_add(1)
-                .ok_or_else(size_overflow)?;
-            charge_work(owner, comparisons)?;
+            charge_work(owner)?;
             if !program.reads(slot, reader) {
                 frame.push(Binding::Unvisited);
                 continue;
@@ -52,7 +45,7 @@ impl Frame<'_> {
                     self.trigger.unwrap_or(Binding::Unvisited)
                 }
                 None => {
-                    charge_work(owner, program.capture_slots.len())?;
+                    charge_work(owner)?;
                     program
                         .capture_of(slot)
                         .and_then(|index| self.captures.get(index).copied())
@@ -83,11 +76,11 @@ fn reserve_frame(slots: usize, owner: &DiagnosticBudget) -> Result<Vec<Binding>,
     Ok(frame)
 }
 
-fn charge_work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
+fn charge_work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(
-            u64::try_from(units).map_err(|_| size_overflow())?,
-        )))
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 

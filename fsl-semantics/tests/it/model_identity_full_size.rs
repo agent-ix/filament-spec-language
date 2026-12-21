@@ -13,7 +13,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use ix_trace_rs::trace;
 
 /// Set in the child process only.
@@ -73,8 +73,10 @@ fn child() {
             .stack_size(STACK_BYTES)
             .spawn_scoped(scope, || {
                 let started = Instant::now();
-                let (outcome, meter) =
-                    normalize_with_meter(&package, ModelNormalizationLimits::default());
+                let (outcome, meter) = crate::kernel::normalize_with_meter(
+                    &package,
+                    ModelNormalizationLimits::default(),
+                );
                 let elapsed = started.elapsed();
                 (
                     elapsed,

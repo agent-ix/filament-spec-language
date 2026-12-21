@@ -2,7 +2,7 @@
 //! Raw constructor inputs for the FR-1060 plan-authority corpus composition.
 
 use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
-use filament_exact::{Integer, Origin, Rational, Role};
+use filament_exact::{Bounds, Integer, Origin, Rational, Role, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
 use fsl_foundation::{node_wire::WireNodeId, SourceIdentity};
@@ -23,8 +23,8 @@ pub(super) enum PlanInputError {
     /// The document does not have the fixture's closed shape.
     #[error(transparent)]
     Shape(#[from] serde_json::Error),
-    /// The fixture or its locus is another one.
-    #[error("expected the plan-authority fixture and its original authority-selection locus")]
+    /// The fixture is another one.
+    #[error("expected the plan-authority fixture")]
     Fixture,
     /// `events` is neither a path nor null.
     #[error("events must be a path or explicit null")]
@@ -32,6 +32,9 @@ pub(super) enum PlanInputError {
     /// The checked claim's package name is empty.
     #[error(transparent)]
     Library(#[from] fsl_semantics::library::InvalidLibraryName),
+    /// The bounded identity construction stopped before a selection existed.
+    #[error("bounded checked-claim identity construction stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// A closed fixture transport. Nested semantic values use their existing owners'
@@ -43,8 +46,7 @@ pub(super) struct PlanInput {
     pub authority_limits: [usize; 13],
     pub read_limits: [u64; 6],
     pub order_bytes: u64,
-    pub budget: [u64; 3],
-    pub locus: (usize, String),
+    pub storage_bytes: u64,
     pub program: String,
     pub models: Vec<String>,
     pub progress: String,
@@ -53,7 +55,7 @@ pub(super) struct PlanInput {
     pub checked_source: (String, String),
     pub package: String,
     pub clause: String,
-    pub checked_claim: (String, WireNodeId, CheckedOccurrence, String),
+    pub checked_claim: CheckedClaimInput,
     pub target: (
         String,
         String,
@@ -66,13 +68,31 @@ pub(super) struct PlanInput {
     pub agreement_horizon: u64,
 }
 
+#[derive(Deserialize)]
+pub(super) struct CheckedClaimInput(
+    pub String,
+    #[serde(deserialize_with = "read_wire_node_id")] pub WireNodeId,
+    pub CheckedOccurrence,
+    pub String,
+);
+
+fn read_wire_node_id<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<WireNodeId, D::Error> {
+    let value = serde_json::Value::deserialize(decoder)?;
+    let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+    fsl_foundation::node_wire::node_key_from_json(&value, bounds, storage)
+        .map(WireNodeId)
+        .map_err(|stop| {
+            serde::de::Error::custom(format!("bounded node identity read stopped: {stop:?}"))
+        })
+}
+
 impl PlanInput {
     #[implements("FR-1062-AC-1")]
     pub(super) fn read(bytes: &[u8]) -> Result<Self, PlanInputError> {
         let _ = fsl_foundation::unique_json::read(bytes)?;
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         let input: Self = fsl_foundation::serde_object::from_object(&mut decoder)?;
-        if input.fixture != "plan-authority" || input.locus.1 != "fsl_authority_selection" {
+        if input.fixture != "plan-authority" {
             return Err(PlanInputError::Fixture);
         }
         Ok(input)
@@ -95,8 +115,10 @@ impl PlanInput {
     #[implements("FR-1062-AC-2")]
     pub(super) fn checked_selection(
         &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<(SourceIdentity, MonitorSubject), PlanInputError> {
-        let (package, node, occurrence, clause) = &self.checked_claim;
+        let CheckedClaimInput(package, node, occurrence, clause) = &self.checked_claim;
         let role = match occurrence.role {
             CheckedOccurrenceRole::Declaration => "declaration",
             CheckedOccurrenceRole::Type => "type",
@@ -106,7 +128,10 @@ impl PlanInput {
             CheckedOccurrenceRole::Generated => "generated",
         };
         let package = LibraryName::new(package.as_str())?;
-        let origin = Origin::new(Role::new(role), occurrence.ordinal);
+        let role =
+            Role::construct(role.to_owned(), bounds, storage).map_err(PlanInputError::Stopped)?;
+        let origin = Origin::construct(role, occurrence.ordinal, bounds, storage)
+            .map_err(PlanInputError::Stopped)?;
         Ok((
             SourceIdentity::new(&self.checked_source.0, &self.checked_source.1),
             MonitorSubject::new(
@@ -127,24 +152,28 @@ impl PlanInput {
         packages: &ModelPackageInput,
         package: &LibraryName,
         limits: SpineLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
         cancel: &Cancel,
     ) -> Result<PlanRoot, PlanRootRefusal> {
         let source = SourceIdentity::new(&self.source.0, &self.source.1);
         let (counter, unit, width_bits, uncertainty, rate, gap, activations) = &self.target;
-        let ratio = |value: ExactRational| {
+        let ratio = |value: ExactRational| -> Result<Rational, PlanRootRefusal> {
             // ExactRational has already admitted a positive, nonzero denominator.
-            Rational::new(
-                Integer::from(value.numerator()),
-                Integer::from(value.denominator()),
+            Rational::from_parts(
+                &Integer::from(value.numerator()),
+                &Integer::from(value.denominator()),
+                bounds,
+                storage,
             )
-            .expect("admitted exact rational denominator")
+            .map_err(PlanRootRefusal::Stopped)
         };
         let target = MonitorTarget {
             counter: counter.clone(),
             unit: unit.clone(),
             width_bits: *width_bits,
-            uncertainty: ratio(*uncertainty),
-            max_event_rate: rate.map(ratio),
+            uncertainty: ratio(*uncertainty)?,
+            max_event_rate: rate.map(ratio).transpose()?,
             max_reading_gap: *gap,
             max_activations: *activations,
         };
@@ -163,6 +192,8 @@ impl PlanInput {
                 clause: &self.clause,
                 target: &target,
                 settings: &settings,
+                bounds,
+                storage,
             },
             cancel,
         )
@@ -179,7 +210,7 @@ mod tests {
         json!({
             "fixture":"plan-authority", "authority_limits":[1048576,1048576,128,1048576,10000,10000,10000,10000,10000,10000,10000,10000,1000000],
             "read_limits":[67108864,1000000,10000000,10000000,10000,1000000000],
-            "order_bytes":1048576, "budget":[100000000,100000000,100000000], "locus":[37,"fsl_authority_selection"],
+            "order_bytes":1048576, "storage_bytes":100000000,
             "program":"monitor.native", "models":["model.json"],
             "progress":"progress.json", "events":null,
             "source":["original-authority","original-source"],
@@ -224,7 +255,18 @@ mod tests {
                 "records.jsonl"
             ]
         );
-        let (source, claim) = input.checked_selection().unwrap();
+        let cancel = fsl_replay::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+        );
+        let (source, claim) = input
+            .checked_selection(&bounds, exec.builder())
+            .unwrap_or_else(|error| panic!("bounded checked selection: {error:?}"));
         assert_eq!(source.authority, "independent-authority");
         assert_eq!(source.identity, "independent-source");
         assert_eq!(claim.package().as_str(), "independent");

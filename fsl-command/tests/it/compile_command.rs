@@ -285,6 +285,7 @@ fn compile_accepts_a_multi_unit_program_array() {
     let dependencies = fsl_replay::spine::DependencyInput::default();
     fsl_replay::spine::preflight_unit_list(&parse_requests, &dependencies).unwrap();
     let cancel = filament_exact::Cancel::new();
+    let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let parsed = parse_requests
         .iter()
@@ -295,11 +296,17 @@ fn compile_accepts_a_multi_unit_program_array() {
         })
         .collect();
     let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
-    let models =
-        fsl_replay::spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
-            .unwrap()
-            .into_value();
+    let packages = crate::fixture_package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let models = fsl_replay::spine::select_units(
+        &admitted,
+        &packages,
+        limits.model,
+        limits.source,
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
+    .into_value();
     let checked = fsl_replay::spine::check_units(
         &admitted,
         fsl_replay::spine::UnitCheckOptions {
@@ -309,7 +316,8 @@ fn compile_accepts_a_multi_unit_program_array() {
                 &models,
                 &dependencies,
                 limits,
-                &cancel,
+                context.bounds(),
+                context.storage(),
             )
         },
     )
@@ -734,7 +742,7 @@ fn a_complete_v1_request_with_a_domain_package_locks_its_model_selection() {
         fsl_foundation::SourceIdentity::new("agent-ix", "test:spine"),
         "program.native",
         &program,
-        &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+        &crate::fixture_package_input([document.as_slice()]).unwrap(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .unwrap();
@@ -1020,6 +1028,8 @@ fn published_refusal_member(cause: &fsl_model_intake::ModelRefusalCause) -> Opti
 /// refuses; published FSpec outcomes are checked at semantic intake, with the
 /// code, cause and optional member at its summary/list head.
 fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
+    use fsl_semantics::model::intake::ReadFailure;
+
     let published = |path: &str| -> Value {
         serde_json::from_slice(
             filament_specification::published_file(path)
@@ -1038,20 +1048,35 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
             apply_published_patch(&mut document, operation);
         }
         let bytes = document.to_string();
-        let parsed = fsl_model_intake::package_input([bytes.as_bytes()]);
+        let context = fsl_replay_base::test_support::FixtureContext::new();
+        let (bounds, storage) = (context.bounds(), context.storage());
+        let parsed = fsl_model_intake::package_input([bytes.as_bytes()], bounds, storage);
         let causes = fsl_model_intake::parse_document_with_causes(
             bytes.as_bytes(),
             fsl_model_intake::IntakeLimits::default(),
+            bounds,
+            storage,
         );
+        let (parsed, causes) = match (parsed, causes) {
+            (Err(ReadFailure::Stopped(parsed_stop)), Err(ReadFailure::Stopped(causes_stop))) => {
+                std::panic::panic_any((parsed_stop, causes_stop));
+            }
+            (Err(ReadFailure::Stopped(stop)), _) | (_, Err(ReadFailure::Stopped(stop))) => {
+                std::panic::panic_any(stop);
+            }
+            (parsed, causes) => (parsed, causes),
+        };
         match (&parsed, &causes) {
             (Ok(_), Ok(_)) => {}
-            (Err(summary), Err(causes)) => match causes.iter().next() {
-                Some(first) if summary.code == first.code && summary.cause == first.cause => {}
-                Some(first) => mismatches.push(format!(
-                    "{id}: parser summary {summary:?} differs from refusal-list head {first:?}"
-                )),
-                None => mismatches.push(format!("{id}: parser returned an empty refusal list")),
-            },
+            (Err(ReadFailure::Refused(summary)), Err(ReadFailure::Refused(causes))) => {
+                match causes.iter().next() {
+                    Some(first) if summary.code == first.code && summary.cause == first.cause => {}
+                    Some(first) => mismatches.push(format!(
+                        "{id}: parser summary {summary:?} differs from refusal-list head {first:?}"
+                    )),
+                    None => mismatches.push(format!("{id}: parser returned an empty refusal list")),
+                }
+            }
             (summary, causes) => mismatches.push(format!(
                 "{id}: parser summary/list disagree: summary is {}, refusal list is {}",
                 if summary.is_ok() {
@@ -1066,25 +1091,33 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                 }
             )),
         }
-        let semantic = match &parsed {
-            Err(refusal) => Err(vec![refusal.clone()]),
+        let semantic = match parsed {
+            Err(ReadFailure::Refused(refusal)) => Err(vec![refusal]),
+            Err(ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
             Ok(input) => {
                 let read = fsl_semantics::model::intake::admit(
                     "acme/orders",
-                    input,
+                    &input,
                     fsl_model_intake::IntakeLimits::default(),
                 )
                 .map_err(|refusal| vec![refusal])
                 .and_then(|(selection, document)| {
-                    fsl_semantics::model::intake::read_domain_package(selection, &document)
+                    fsl_semantics::model::intake::read_domain_package(
+                        selection,
+                        &document,
+                        bounds,
+                        storage,
+                    )
+                    .expect("the published domain package read completes")
                 });
                 read.and_then(|package| {
                     use fsl_semantics::model::normalize::NormalizeOutcome;
-                    match fsl_semantics::model::normalize::normalize_with_meter(
+                    match fsl_semantics::model::normalize::normalize(
                         &package,
                         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+                        bounds,
+                        storage,
                     )
-                    .0
                     {
                         NormalizeOutcome::Completed(_) => Ok(()),
                         NormalizeOutcome::Refused(refusals) => {
@@ -1092,6 +1125,9 @@ fn published_case_mismatches(group: &str) -> (Vec<String>, usize) {
                         }
                         NormalizeOutcome::Incomplete(incomplete) => {
                             panic!("published intake vector must complete: {incomplete:?}")
+                        }
+                        NormalizeOutcome::Stopped(stop) => {
+                            std::panic::panic_any(stop)
                         }
                     }
                 })
@@ -1346,6 +1382,7 @@ fn refinement_internals_compile_matches_the_spine_composition() {
         };
         let source = fsl_foundation::SourceIdentity::new("agent-ix", "test:spine");
         let cancel = filament_exact::Cancel::new();
+        let context = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
         let limits = fsl_replay::spine::SpineLimits::default();
         let parse_requests = [fsl_replay::spine::ParseRequest {
             source: &source,
@@ -1363,13 +1400,14 @@ fn refinement_internals_compile_matches_the_spine_composition() {
             .collect();
         let admitted = fsl_replay::spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
         let packages =
-            fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
+            crate::fixture_package_input(documents.iter().map(Vec::as_slice)).unwrap();
         let models = fsl_replay::spine::select_units(
             &admitted,
             &packages,
             limits.model,
             limits.source,
-            &cancel,
+            context.bounds(),
+            context.storage(),
         )
         .unwrap()
         .into_value();
@@ -1382,7 +1420,8 @@ fn refinement_internals_compile_matches_the_spine_composition() {
                     &models,
                     &dependencies,
                     limits,
-                    &cancel,
+                    context.bounds(),
+                    context.storage(),
                 )
             },
         )
@@ -1710,9 +1749,8 @@ fn a_library_source_over_the_default_dependent_byte_ceiling_can_be_raised() {
 #[test]
 #[trace("TC-620", "NFR-011-M-5")]
 fn rational_literal_over_the_default_bit_ceiling_refuses_at_its_literal() {
-    let numerator = filament_exact::Integer::one()
-        .shifted_left(65_536)
-        .to_string();
+    use fsl_replay_base::test_support::prelude::*;
+    let numerator = fixture_integer_power_of_two(65_536).fixture_to_string();
     let program = format!(
         "{SPINE_HEADER}function F using v(): Rational[0, 1; 1, 1] pure {{ rational({numerator}, {numerator}) }}\n"
     );

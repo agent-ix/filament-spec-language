@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use filament_contract_model::{CheckedKeyOrdinal, NativeJoinChargeKind};
+use filament_contract_model::CheckedKeyOrdinal;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_semantics::check::{SourceUseBudget, SourceUseLocus, SourceUseRefusal};
 use ix_trace_rs::implements;
@@ -18,9 +18,9 @@ struct Payment<'b> {
 }
 
 impl Payment<'_> {
-    fn charge(&mut self, kind: NativeJoinChargeKind, amount: u128) -> Result<(), EmitRefusal> {
+    fn visit(&mut self, amount: u128) -> Result<(), EmitRefusal> {
         if let Some(budget) = &mut self.budget {
-            budget.charge(kind, amount, self.locus)?;
+            budget.visit(amount, self.locus)?;
         }
         Ok(())
     }
@@ -30,10 +30,6 @@ impl Payment<'_> {
     }
 
     fn reserve<T>(&mut self, values: &mut Vec<T>) -> Result<(), EmitRefusal> {
-        if values.capacity() == 0 {
-            self.charge(NativeJoinChargeKind::Storage, 1)?;
-        }
-        self.charge(NativeJoinChargeKind::Storage, 1)?;
         if self.budget.is_some() && values.len() == values.capacity() {
             let required = values.len().checked_add(1).ok_or_else(|| self.overflow())?;
             let capacity = values
@@ -61,10 +57,6 @@ impl Payment<'_> {
         &mut self,
         values: &mut HashMap<K, V>,
     ) -> Result<(), EmitRefusal> {
-        if values.capacity() == 0 {
-            self.charge(NativeJoinChargeKind::Storage, 1)?;
-        }
-        self.charge(NativeJoinChargeKind::Storage, 1)?;
         if self.budget.is_some() {
             values.try_reserve(1).map_err(|source| {
                 super::source_use_refusal(SourceUseRefusal::EntryAllocation {
@@ -150,7 +142,7 @@ impl<'g> Paths<'g> {
         let mut up = 0_u64;
         let mut down = Vec::new();
         while previous != current {
-            payment.charge(NativeJoinChargeKind::Work, 1)?;
+            payment.visit(1)?;
             let (Some(left), Some(right)) = (self.step(previous), self.step(current)) else {
                 return Ok(None);
             };
@@ -164,14 +156,13 @@ impl<'g> Paths<'g> {
                     CheckedKeyOrdinal::Safe(index)
                 } else {
                     let bytes = u128::from(index.ilog10()) + 1;
-                    payment.charge(NativeJoinChargeKind::Work, bytes)?;
-                    payment.charge(NativeJoinChargeKind::Storage, bytes)?;
+                    payment.visit(bytes)?;
                     CheckedKeyOrdinal::BeyondSafe(index.to_string().into())
                 });
                 current = right.parent;
             }
         }
-        payment.charge(NativeJoinChargeKind::Work, down.len() as u128)?;
+        payment.visit(down.len() as u128)?;
         down.reverse();
         Ok(Some((up, down)))
     }
@@ -206,7 +197,7 @@ impl<'g> Paths<'g> {
         retain: impl FnOnce() -> RetainedLocation<'g>,
         mut payment: Payment<'_>,
     ) -> Result<usize, EmitRefusal> {
-        payment.charge(NativeJoinChargeKind::Work, 1)?;
+        payment.visit(1)?;
         if self.steps.is_empty() {
             payment.reserve(&mut self.steps)?;
             self.steps.push(Step {
@@ -225,7 +216,7 @@ impl<'g> Paths<'g> {
         let mut pending = Vec::new();
         let mut parent = 0;
         for (address, index) in location.ancestry() {
-            payment.charge(NativeJoinChargeKind::Work, 1)?;
+            payment.visit(1)?;
             if let Some(known) = self.addresses.get(&address) {
                 parent = *known;
                 break;
@@ -234,7 +225,7 @@ impl<'g> Paths<'g> {
             pending.push((address, index));
         }
         for (address, index) in pending.into_iter().rev() {
-            payment.charge(NativeJoinChargeKind::Work, 1)?;
+            payment.visit(1)?;
             let child = if let Some(child) = self.children.get(&(parent, index)) {
                 *child
             } else {

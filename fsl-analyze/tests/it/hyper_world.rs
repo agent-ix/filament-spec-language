@@ -20,10 +20,13 @@ use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_exact::{Cancel, Value, ValueLimits};
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -50,6 +53,7 @@ use fsl_replay::{
     replay_hyper_trace_tuple, HyperCounterexample, HyperOutcome, HyperReplayRequest,
     ModelCheckLimits, ModelTraceSettlement, ReplayRefusal, DEFAULT_MAX_WITNESS_SET,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{
     admit_integer_division, check_hyper_clauses, CheckCause, PackageDeclarations,
@@ -61,6 +65,7 @@ use fsl_semantics::value::DefinitionRole;
 use serde_json::{json, Value as Json};
 
 use crate::counter::UNLIMITED;
+use crate::route::TestRoot;
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 
 pub(crate) const PACKAGE: &str = "test/vault";
@@ -348,7 +353,12 @@ pub(crate) fn other_document(document: &[u8]) -> Vec<u8> {
 }
 
 pub(crate) fn declarations(documents: &[&[u8]], text: &str) -> PackageDeclarations {
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let fixture = FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().copied(),
+        fixture.bounds(),
+        fixture.storage(),
+    ).unwrap();
     let mut declarations = shared_world::declarations(
         text,
         &UnitSource {
@@ -424,8 +434,9 @@ fn field_of(state: &ModelSimState, vault: &str, field: &str) -> i64 {
     match state.state().populations[&key("vaults")][vault]
         .fields
         .get(&key(&format!("Vault/{field}")))
+        .map(|value| &**value)
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+        Some(Value::Integer(value)) => value.fixture_to_string().parse().expect("a small value"),
         other => panic!("{field} is not an integer: {other:?}"),
     }
 }
@@ -433,8 +444,8 @@ fn field_of(state: &ModelSimState, vault: &str, field: &str) -> i64 {
 /// What this file holds next to the shared world.
 pub(crate) struct HyperExtra {
     pub(crate) text: String,
-    pub(crate) clause: CheckedHyperClause,
-    pub(crate) evaluator_clause: filament_checked::model::hyper::CheckedHyperClause,
+    pub(crate) clause: SharedCheckedHyperClause,
+    pub(crate) evaluator_clause: SharedCheckedHyperClause,
     pub(crate) max_candidates: u64,
     /// The search horizon of an HP-2, HP-3 or HP-6 run (`max_depth`).
     pub(crate) max_depth: Option<usize>,
@@ -451,6 +462,20 @@ pub(crate) struct HyperExtra {
         std::cell::OnceCell<Vec<Option<fsl_semantics::model::observation::DocumentProvision>>>,
 }
 
+/// A checked clause kept alive by its owning package, with cheap shared
+/// ownership for the two consumers that need to read it.
+pub(crate) struct SharedCheckedHyperClause {
+    package: Arc<CheckedPackage>,
+    index: usize,
+}
+
+impl Deref for SharedCheckedHyperClause {
+    type Target = CheckedHyperClause;
+
+    fn deref(&self) -> &Self::Target {
+        &self.package.checked().hyper_clauses()[self.index]
+    }
+}
 /// A checked vault world with one hyper clause.
 pub(crate) type World = crate::shared_world::World<HyperExtra>;
 
@@ -491,6 +516,10 @@ pub(crate) fn assert_hyper_division_refused_in(
 }
 
 impl World {
+    fn clause(&self) -> &CheckedHyperClause {
+        &self.extra.clause
+    }
+
     /// The vault under `vault`'s contract, with `reset` when asked, started
     /// from `starts` and the hyper clause `declaration`.
     pub(crate) fn new(vault: Vault, reset: bool, starts: &[(i64, i64)], declaration: &str) -> Self {
@@ -788,12 +817,19 @@ impl World {
                 &fsl_eval::value::S6aRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("{text}: the unit checks: {refusals:?}"));
-        let package = CheckedPackage::link(graph);
+        let package = Arc::new(CheckedPackage::link(graph));
         let [clause] = package.checked().hyper_clauses() else {
             panic!("{declaration}: one checked hyper clause");
         };
-        let clause = clause.clone();
-        let evaluator_clause = clause.clone();
+        let _ = clause;
+        let clause = SharedCheckedHyperClause {
+            package: Arc::clone(&package),
+            index: 0,
+        };
+        let evaluator_clause = SharedCheckedHyperClause {
+            package: Arc::clone(&package),
+            index: 0,
+        };
         let mut snapshots = BTreeMap::new();
         let initial = starts
             .iter()
@@ -815,7 +851,14 @@ impl World {
             package,
             documents: ModelDocuments {
                 document: documents[0].to_vec(),
-                packages: fsl_model_intake::package_input(documents.iter().copied()).unwrap(),
+                packages: {
+                    let fixture = FixtureContext::new();
+                    fsl_model_intake::package_input(
+                        documents.iter().copied(),
+                        fixture.bounds(),
+                        fixture.storage(),
+                    ).unwrap()
+                },
                 snapshots,
             },
             initial,
@@ -860,7 +903,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: self.extra.max_candidates,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -873,12 +915,11 @@ impl World {
         let provisions = self
             .extra
             .provisions
-            .get_or_init(|| alias_provisions(&self.subject().simulation, &self.extra.clause));
+            .get_or_init(|| alias_provisions(&self.subject().simulation, self.clause()));
         Seams {
             world: self,
             systems: self
-                .extra
-                .clause
+                .clause()
                 .identity()
                 .aliases()
                 .iter()
@@ -888,6 +929,7 @@ impl World {
                         &self.subject().simulation,
                         provisions.get(index).and_then(Option::as_ref),
                         alias.as_str(),
+                        &mut TestRoot::new().exec(),
                     )
                     .expect("the world's subject admits")
                 })
@@ -924,20 +966,19 @@ impl World {
             HyperCheckRequest {
                 fingerprint,
                 spill_memory_ceiling_bytes,
-                clause: &self.extra.clause,
-                evaluator_clause: &self.extra.evaluator_clause,
-                subjects: (0..self.extra.clause.identity().aliases().len())
+                clause: self.clause(),
+                evaluator_clause: self.clause(),
+                subjects: (0..self.clause().identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
-                meter: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
                 max_depth: self.extra.max_depth,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -952,20 +993,19 @@ impl World {
             HyperCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                clause: &self.extra.clause,
-                evaluator_clause: &self.extra.evaluator_clause,
-                subjects: (0..self.extra.clause.identity().aliases().len())
+                clause: self.clause(),
+                evaluator_clause: self.clause(),
+                subjects: (0..self.clause().identity().aliases().len())
                     .map(|_| self.subject())
                     .collect(),
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
-                meter: UNLIMITED,
                 reductions,
                 retained: None,
                 max_depth: self.extra.max_depth,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -976,39 +1016,32 @@ impl World {
         seed: Option<u64>,
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        self.run_single_metered(limits, seed, UNLIMITED, cancel)
+        self.run_single_bounded(limits, seed, UNLIMITED, cancel)
     }
 
-    /// [`Self::run_single`] with the evaluation meter `meter`.
-    pub(crate) fn run_single_metered(
+    /// [`Self::run_single`] with the evaluation value limits `value`.
+    pub(crate) fn run_single_bounded(
         &self,
         limits: ModelCheckLimits,
         seed: Option<u64>,
-        meter: ScalarLimits,
+        value: ValueLimits,
         cancel: &Cancel,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
-        let evaluator_clause = &self.extra.clause;
+        let evaluator_clause = self.clause();
         check_single_existential(
             SingleExistentialRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                clause: &self.extra.clause,
+                clause: self.clause(),
                 evaluator_clause: evaluator_clause,
                 subject: self.subject(),
                 letters: &seams,
                 limits,
                 max_depth: self.extra.max_depth,
                 seed,
-                meter,
             },
-            &mut output_owner,
-            cancel,
+            &mut TestRoot::with_limits(value, cancel).exec(),
         )
     }
 
@@ -1030,28 +1063,21 @@ impl World {
         spill_memory_ceiling_bytes: Option<u64>,
         seed: Option<u64>,
     ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
-        let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        );
-        let mut output_owner =
-            crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
         let seams = self.seams();
-        let evaluator_clause = &self.extra.clause;
+        let evaluator_clause = self.clause();
         check_single_existential(
             SingleExistentialRequest {
                 fingerprint,
                 spill_memory_ceiling_bytes,
-                clause: &self.extra.clause,
+                clause: self.clause(),
                 evaluator_clause: evaluator_clause,
                 subject: self.subject(),
                 letters: &seams,
                 limits,
                 max_depth: self.extra.max_depth,
                 seed,
-                meter: UNLIMITED,
             },
-            &mut output_owner,
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -1065,18 +1091,17 @@ impl World {
             HyperCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                clause: &self.extra.clause,
-                evaluator_clause: &self.extra.evaluator_clause,
+                clause: self.clause(),
+                evaluator_clause: self.clause(),
                 subjects: vec![self.subject()],
                 letters: &seams,
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 max_depth: self.extra.max_depth,
-                meter: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: Some(retained),
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
     }
 
@@ -1093,18 +1118,17 @@ impl World {
             HyperCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                clause: &self.extra.clause,
-                evaluator_clause: &self.extra.evaluator_clause,
+                clause: self.clause(),
+                evaluator_clause: self.clause(),
                 subjects: vec![self.subject()],
                 letters,
                 matcher,
                 limits,
                 max_depth: self.extra.max_depth,
-                meter: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
             },
-            cancel,
+            &mut TestRoot::with_limits(UNLIMITED, cancel).exec(),
         )
     }
 
@@ -1112,7 +1136,7 @@ impl World {
     pub(crate) fn atom_text(&self, atom: FormulaNodeId) -> &str {
         assert!(
             matches!(
-                self.extra.clause.formula().nodes().get(atom.index()),
+                self.clause().formula().nodes().get(atom.index()),
                 Some(FormulaNode::Holds)
             ),
             "the letter reads only holds atoms"
@@ -1141,7 +1165,7 @@ pub(crate) struct Seams<'w> {
 impl<'w> Seams<'w> {
     /// The system of each trace variable, in quantifier order.
     pub(crate) fn per_trace(&self) -> Vec<&ModelSystem<'w>> {
-        per_trace(&self.world.extra.clause, &self.systems)
+        per_trace(self.world.clause(), &self.systems)
     }
 }
 
@@ -1172,15 +1196,21 @@ impl HyperLetters for Seams<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         CheckedHyperLetters::new(
             &self.world.package,
-            &self.world.extra.evaluator_clause,
+            self.world.clause(),
             self.per_trace(),
+            ctx,
         )
-        .map_err(|_| AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")))?
-        .atom(atom, instance, states, meter)
+        .map_err(|refusal| match refusal {
+            fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+                AtomStop::Stopped(stop)
+            }
+            _ => AtomStop::Fault(InternalFault::new("hyper-world", "letters-admit")),
+        })?
+        .atom(atom, instance, states, ctx)
     }
 }
 
@@ -1214,20 +1244,20 @@ impl StepMatch for Seams<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        CheckedStepMatch::new(&self.world.package, &self.world.extra.evaluator_clause)
-            .universal(instance, steps, meter)
+        CheckedStepMatch::new(&self.world.package, self.world.clause())
+            .universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        CheckedStepMatch::new(&self.world.package, &self.world.extra.evaluator_clause)
-            .existential(instance, steps, meter)
+        CheckedStepMatch::new(&self.world.package, self.world.clause())
+            .existential(instance, steps, ctx)
     }
 }
 
@@ -1326,7 +1356,7 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.max_witness_set = max_witness_set;
-        replay_hyper_trace_tuple(&request, counterexample)
+        replay_hyper_trace_tuple(&request, counterexample, &mut TestRoot::with_cancel(&cancel).exec())
     }
 
     /// Replay `counterexample` with replay's `identity.input_bytes` at `input_bytes`.
@@ -1338,7 +1368,7 @@ impl World {
         let cancel = Cancel::new();
         let mut request = self.replay_request(&cancel);
         request.identity.input_bytes = input_bytes;
-        replay_hyper_trace_tuple(&request, counterexample)
+        replay_hyper_trace_tuple(&request, counterexample, &mut TestRoot::with_cancel(&cancel).exec())
     }
 
     /// Original native inputs of this world's authored checked claim.
@@ -1348,8 +1378,7 @@ impl World {
     ) -> HyperReplayRequest<'w, 'r> {
         // One binding per object parameter, each to the vault of its alias.
         let instance = self
-            .extra
-            .clause
+            .clause()
             .parameters()
             .iter()
             .map(|parameter| (parameter.name().to_owned(), KEY.to_owned()))
@@ -1357,8 +1386,7 @@ impl World {
         HyperReplayRequest {
             subject: fsl_replay::CheckedProductSubject {
                 subjects: self
-                    .extra
-                    .clause
+                    .clause()
                     .identity()
                     .aliases()
                     .iter()
@@ -1369,8 +1397,7 @@ impl World {
                     })
                     .collect(),
                 claim: self
-                    .extra
-                    .clause
+                    .clause()
                     .occurrence()
                     .expect("authored claim occurrence")
                     .clone(),
@@ -1389,28 +1416,28 @@ impl World {
     /// Explore the self-composition product of the clause (FR-176) with the
     /// engine's own exploration, with no limit.
     pub(crate) fn explore(&self) -> Explored {
-        let system = ModelSystem::new(self.subject().simulation).expect("the subject admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
         let seams = self.seams();
-        let cancel = Cancel::new();
+
         let instance = instance();
         let mut product = HyperProduct::new(HyperInputs {
-            systems: vec![&system; self.extra.clause.quantifiers().len()],
+            systems: vec![&system; self.clause().quantifiers().len()],
             instance: &instance,
-            body: self.extra.evaluator_clause.formula(),
-            profile: self.extra.evaluator_clause.profile(),
+            body: self.clause().formula(),
+            profile: self.clause().profile(),
             sense: BodySense::Negated,
             letters: &seams,
-            matcher: (!self.extra.clause.mu_universal().is_empty())
+            matcher: (!self.clause().mu_universal().is_empty())
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
-            meter: UNLIMITED,
-            cancel: &cancel,
             copy_swap: None,
             key_generators: Vec::new(),
             constraint: None,
-        })
+        }, &exec)
         .expect("the negated body translates");
-        product.start().expect("the initial states read");
+        product.start(&mut exec).expect("the initial states read");
         let exploration = retain(
             &product,
             ExplorationLimits {
@@ -1420,6 +1447,7 @@ impl World {
             IdentityLimits::default(),
             None,
             || false,
+            &mut exec,
         )
         .expect("the keys encode");
         let states: Vec<_> = exploration
@@ -1430,7 +1458,7 @@ impl World {
             .map(|(index, _)| {
                 exploration
                     .graph
-                    .state_at(&product, ProductStateId::from_index(index))
+                    .state_at(&product, ProductStateId::from_index(index), &exec)
                     .expect("the retained product path replays")
             })
             .collect();
@@ -1471,28 +1499,28 @@ impl World {
     /// Explore the witness-set product of the clause (FR-177) with the
     /// engine's own exploration, with no limit.
     pub(crate) fn explore_witness(&self) -> WitnessExplored {
-        let system = ModelSystem::new(self.subject().simulation).expect("the subject admits");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let system = ModelSystem::new(self.subject().simulation, &mut exec).expect("the subject admits");
         let seams = self.seams();
-        let cancel = Cancel::new();
+
         let instance = instance();
         let mut product = WitnessProduct::new(WitnessInputs {
-            systems: vec![&system; self.extra.clause.quantifiers().len()],
-            universal: fsl_semantics::source::hyper_universals(&self.extra.clause),
+            systems: vec![&system; self.clause().quantifiers().len()],
+            universal: fsl_semantics::source::hyper_universals(self.clause()),
             instance: &instance,
-            body: self.extra.evaluator_clause.formula(),
-            profile: self.extra.evaluator_clause.profile(),
+            body: self.clause().formula(),
+            profile: self.clause().profile(),
             letters: &seams,
-            universal_match: (!self.extra.clause.mu_universal().is_empty())
+            universal_match: (!self.clause().mu_universal().is_empty())
                 .then_some(&seams as &dyn StepMatch),
-            existential_match: (!self.extra.clause.mu_existential().is_empty())
+            existential_match: (!self.clause().mu_existential().is_empty())
                 .then_some(&seams as &dyn StepMatch),
             max_automaton_states: u64::MAX,
             max_witness_set: u64::MAX,
-            meter: UNLIMITED,
-            cancel: &cancel,
-        })
+        }, &exec)
         .expect("the body translates to a safety automaton");
-        product.start().expect("the initial states read");
+        product.start(&mut exec).expect("the initial states read");
         let exploration = retain(
             &product,
             ExplorationLimits {
@@ -1502,6 +1530,7 @@ impl World {
             IdentityLimits::default(),
             None,
             || false,
+            &mut exec,
         )
         .expect("the keys encode");
         let states = exploration
@@ -1512,7 +1541,7 @@ impl World {
             .map(|(index, _)| {
                 exploration
                     .graph
-                    .state_at(&product, ProductStateId::from_index(index))
+                    .state_at(&product, ProductStateId::from_index(index), &exec)
                     .expect("the retained product path replays")
             })
             .collect();

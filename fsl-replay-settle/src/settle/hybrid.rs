@@ -2,13 +2,13 @@
 //! Hybrid terminal issuance from the original selected checked claim.
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_eval::context::EvalContext;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_certificate_check::hybrid::{CertificateRecord, HybridSettlement, HybridVerdict};
 use fsl_replay_certificate_check::hybrid_replay::{
-    HybridCertificate, HybridCounterexample, HybridReplayMeter, HybridReplayRefusal,
+    HybridBounds, HybridCertificate, HybridCounterexample, HybridReplayRefusal,
 };
 
 use crate::settling::{refuted_record, retain_transfer_context, settled_record, SettledEvidence};
@@ -28,17 +28,17 @@ pub enum HybridTerminalSubject<'a> {
 #[derive(Debug)]
 pub enum HybridTerminalRefusal {
     /// The requested occurrence is not a hybrid claim of this checked owner.
-    ForeignClaim(HybridVerdict),
+    ForeignClaim(Box<HybridVerdict>),
     /// Unsupported constructs retain the analyzer's existing located policy.
-    Unsupported(fsl_replay_certificate_check::hybrid::UnsupportedConstruct),
+    Unsupported(Box<fsl_replay_certificate_check::hybrid::UnsupportedConstruct>),
     /// The original native replay or certificate refusal.
-    Native(HybridReplayRefusal),
+    Native(Box<HybridReplayRefusal>),
     /// Provider trust was requested after a shared proof had already been frozen.
-    CertificationPhase(HybridSettlement),
+    CertificationPhase(Box<HybridSettlement>),
     /// A violated result without its native counterexample is never issued.
-    MissingCounterexample(HybridSettlement),
+    MissingCounterexample(Box<HybridSettlement>),
     /// The invocation owner refused the newly retained original context.
-    Retention(HybridSettlement, OutputAdmissionFailure),
+    Retention(Box<HybridSettlement>, filament_exact::Stop),
 }
 
 /// Execute the existing hybrid settlement once against the original checked
@@ -68,8 +68,8 @@ pub fn settle_hybrid_answer(
     verdict: HybridVerdict,
     certificate: Option<&HybridCertificate>,
     party: fsl_route::ProviderParty,
-    meter: &mut HybridReplayMeter,
-    output: &mut OutputAdmission,
+    bounds: HybridBounds<'_>,
+    ctx: &EvalContext<'_>,
 ) -> Result<
     (
         TerminalRecord,
@@ -84,67 +84,65 @@ pub fn settle_hybrid_answer(
             let Some(position) = graph.hybrid_claim_sites().iter().position(|site| {
                 &site.identity == occurrence.node() && &site.claim == occurrence.origin()
             }) else {
-                return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+                return Err(HybridTerminalRefusal::ForeignClaim(Box::new(verdict)));
             };
             let Some(claim) = graph.hybrid_claims().get(position) else {
-                return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+                return Err(HybridTerminalRefusal::ForeignClaim(Box::new(verdict)));
             };
             fsl_replay_certificate_check::hybrid_replay::HybridInput::source(graph, claim)
-                .map_err(HybridTerminalRefusal::Native)?
+                .map_err(|refusal| HybridTerminalRefusal::Native(Box::new(refusal)))?
         }
         HybridTerminalSubject::Package(selected) => {
             if selected.occurrence() != occurrence {
-                return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+                return Err(HybridTerminalRefusal::ForeignClaim(Box::new(verdict)));
             }
             fsl_replay_certificate_check::hybrid_replay::HybridInput::package(selected)
         }
     };
     let settled = match verdict {
         HybridVerdict::Solved(result) => {
-            result.settle_certified_for(input, certificate, meter, output)
+            result.settle_certified_for(input, certificate, bounds)
         }
         HybridVerdict::Refuted(candidate) => HybridSettlement::from_provider_certified_for(
             input,
             *candidate,
             certificate,
-            meter,
-            output,
+            bounds,
         ),
         HybridVerdict::Unsupported(construct) => {
-            return Err(HybridTerminalRefusal::Unsupported(construct))
+            return Err(HybridTerminalRefusal::Unsupported(Box::new(construct)))
         }
     }
-    .map_err(HybridTerminalRefusal::Native)?;
+    .map_err(|refusal| HybridTerminalRefusal::Native(Box::new(refusal)))?;
     let settled = settled
         .for_provider_party(party)
         .map_err(HybridTerminalRefusal::CertificationPhase)?;
     if matches!(settled.value().native_value(), TerminalValue::Refuted)
         && settled.counterexample().is_none()
     {
-        return Err(HybridTerminalRefusal::MissingCounterexample(settled));
+        return Err(HybridTerminalRefusal::MissingCounterexample(Box::new(
+            settled,
+        )));
     }
     let decisive = matches!(
         settled.value().native_value(),
         TerminalValue::Proved { .. } | TerminalValue::Refuted
     );
-    let admitted = if decisive && matches!(subject, HybridTerminalSubject::Source(_)) {
-        output.admit_work(1).and_then(|()| {
-            output.admit_output_materialization(
-                std::mem::size_of::<TransferContextInput>()
-                    .saturating_add(2 * std::mem::size_of::<usize>())
-                    .saturating_add(occurrence.origin().role().as_str().len()),
-            )
-        })
+    let storage = if decisive && matches!(subject, HybridTerminalSubject::Source(_)) {
+        let bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContextInput>()
+            .saturating_add(occurrence.origin().role().as_str().len());
+        match ctx.bounds().poll().and_then(|()| ctx.builder().reserve(filament_exact::length_amount(bytes))) {
+            Ok(storage) => Some(storage),
+            Err(stop) => return Err(HybridTerminalRefusal::Retention(Box::new(settled), stop)),
+        }
     } else {
-        Ok(())
+        None
     };
-    if let Err(failure) = admitted {
-        return Err(HybridTerminalRefusal::Retention(settled, failure));
-    }
     let (value, counterexample, certificate) = settled.into_observations();
-    let context = match (decisive, subject) {
-        (true, HybridTerminalSubject::Source(package)) => Some({
+    let context = match (storage, subject) {
+        (Some(storage), HybridTerminalSubject::Source(package)) => Some({
             std::sync::Arc::new(TransferContextInput {
+                storage,
                 owner: TransferOwner::Source(package.shared_graph()),
                 claim: occurrence.clone(),
                 kind: filament_checked::model::capability::Capability::TemporalSatisfaction,

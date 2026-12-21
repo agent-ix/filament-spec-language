@@ -6,7 +6,7 @@ use std::vec::Vec;
 
 use filament_checked::model::probabilistic::CheckedReward;
 use filament_checked::CheckedGraph;
-use filament_exact::{Meter, Value};
+use filament_exact::{Bounds, Stop, StorageBudget, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
@@ -25,18 +25,18 @@ pub struct RewardEvaluationFailure {
     /// The evaluator's original structured fields, in stable order.
     pub fields: Vec<(&'static str, String)>,
     /// Shared semantic-incomplete details, when evaluation was incomplete for
-    /// a family reason rather than a kernel meter denial.
+    /// a family reason.
     pub semantic_incomplete: Option<Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>>,
-    /// Meter denial while funding the semantic-incomplete projection.
-    pub meter_incomplete: Option<Box<filament_exact::Incomplete>>,
 }
 
 /// The S6a evaluator S3 uses to check a reward over its finite arguments.
 ///
 /// This port keeps expression evaluation out of layer 3. Implementations
-/// evaluate the checked reward body against `graph` and charge `meter` for
-/// kernel work. Undefined and refused outcomes are returned as their original
-/// diagnostic record, never as a value.
+/// evaluate the checked reward body against `graph` under the caller's `bounds`
+/// and `storage`. Undefined and refused outcomes are returned as their
+/// original diagnostic record, never as a value; a kernel stop (a limit,
+/// storage or cancellation) is returned as the outer error and is never a
+/// verdict on the reward.
 #[implements("FR-400-AC-78")]
 pub trait RewardEvaluator {
     /// Evaluate `reward` for one argument vector against the checked graph.
@@ -45,6 +45,7 @@ pub trait RewardEvaluator {
         graph: &CheckedGraph,
         reward: &CheckedReward,
         arguments: Vec<Value>,
-        meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<Value, RewardEvaluationFailure>, Stop>;
 }

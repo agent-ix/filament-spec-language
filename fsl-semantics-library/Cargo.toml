@@ -27,6 +27,7 @@ serde_json = { version = "1.0.151", features = ["unbounded_depth", "raw_value", 
 thiserror = "2.0.20"
 
 [dev-dependencies]
+fsl-semantics-value = { path = "../fsl-semantics-value", features = ["test-support"] }
 # `library::bundle_tests` compares refusal codes with the parser's `CompleteCause`.
 fsl-cst = { path = "../fsl-cst" }
 

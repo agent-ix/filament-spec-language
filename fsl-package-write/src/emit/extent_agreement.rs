@@ -59,24 +59,33 @@ use super::{emit, CheckedPackage, Emission, OmittedNode};
 const LIMIT: u64 = 1_000;
 
 fn int_0_9() -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).unwrap())
+    let (bounds, storage) = crate::emit::tests::execution();
+    ValueType::Int(
+        IntegerInterval::construct(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("ordered endpoints"),
+    )
 }
 
 fn sequence(element: ValueType, bound: Option<(u64, u64)>) -> ValueType {
+    let (bounds, storage) = crate::emit::tests::execution();
     ValueType::collection(CollectionType::new(
         CollectionKind::Sequence,
         element,
         bound.map(|(minimum, maximum)| CardinalityBound::new(minimum, maximum).unwrap()),
-    ))
+    ), &bounds, &storage).expect("the generous fixture allowance admits")
 }
 
 fn key(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "pkg".to_owned(),
+    crate::emit::tests::node_key(
+        "pkg",
         vec![PathSegment::Text(format!("R{fill}"))],
         0,
     )
-    .expect("a fixture key is a valid structural identity")
 }
 
 fn record(fill: u8, name: &str, fields: Vec<(&str, ValueType)>) -> CompositeDeclaration {
@@ -146,8 +155,11 @@ pub(super) fn records() -> Vec<CompositeDeclaration> {
 /// The checked, emitted package holding [`records`], read back by IR's own
 /// v2 reader.
 fn emitted() -> (TypeEnvironment, Value, Box<CheckedPackageV2>) {
-    let types = TypeEnvironment::new(records(), []).expect("FR-143 admits the fixtures");
-    let (wire, admitted, omitted) = emit_and_read(types.clone());
+    let types = crate::emit::tests::type_environment(records(), []);
+    let (wire, admitted, omitted) = emit_and_read({
+        let (bounds, storage) = crate::emit::tests::execution();
+        types.checked_copy(&bounds, &storage).expect("the types copy")
+    });
     assert_eq!(omitted, []);
     (types, wire, admitted)
 }
@@ -218,9 +230,10 @@ fn wire_id(id: &Value) -> CheckedNodeId {
 
 /// The structural key of `id`, a wire id `wire` holds.
 fn wire_key(wire: &Value, id: &Value) -> NodeKey {
-    crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .unwrap()
-        .key_of_value(id)
+        .key_of_value(id, &bounds, &storage)
         .expect("a structural node id")
 }
 
@@ -235,7 +248,8 @@ fn node_by_id<'w>(wire: &'w Value, id: &CheckedNodeId) -> &'w Value {
 
 /// The structural wire form of `key`.
 fn node_ref(key: &NodeKey) -> Value {
-    fsl_foundation::node_wire::node_key_to_json(key).expect("a structural node id")
+    let (bounds, storage) = crate::emit::tests::execution();
+    fsl_foundation::node_wire::node_key_to_json(key, &bounds, &storage).expect("a structural node id")
 }
 
 /// IR's lowering of `id` with every family supported and bounds required.
@@ -336,18 +350,20 @@ fn tc_440_fsl_extent_agrees_with_ir_requires_bound() {
 
 /// The written node whose wire id is `node`.
 fn wire_node<'w>(wire: &'w Value, node: &NodeKey) -> &'w Value {
-    let wanted = crate::wire_id::WireGraph::of_package_value(wire)
+    let (bounds, storage) = crate::emit::tests::execution();
+    let wanted = crate::wire_id::WireGraph::of_package_value(wire, &bounds, &storage)
         .unwrap()
         .wire_value(node)
-        .unwrap_or_else(|_| panic!("{node} is written"));
+        .unwrap_or_else(|_| panic!("{node:?} is written"));
     nodes(wire)
         .iter()
         .find(|written| written["node_id"] == wanted)
-        .unwrap_or_else(|| panic!("{node} is written"))
+        .unwrap_or_else(|| panic!("{node:?} is written"))
 }
 
 /// FSL's extent of the record declared `name`, and IR's lowering of it.
 fn both_sides(name: &str) -> (ClaimExtent, CompleteLoweringRecordV2, Value) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (types, wire, package) = emitted();
     let (ir_id, wire_id) = declared(&wire, name);
     let declaration = records()
@@ -355,7 +371,7 @@ fn both_sides(name: &str) -> (ClaimExtent, CompleteLoweringRecordV2, Value) {
         .find(|declaration| declaration.name() == name)
         .unwrap();
     let checked_type = ValueType::Composite(declaration.key());
-    let extent = classify_extent(&[(wire_id, &checked_type)], &types, LIMIT).unwrap();
+    let extent = classify_extent(&[(wire_id, &checked_type)], &types, LIMIT, &bounds, &storage).unwrap();
     (extent, ir_lowering(&package, &ir_id), wire)
 }
 
@@ -375,10 +391,20 @@ fn emitted_measure() -> (
         "Measure",
         vec![("len", ValueType::Quantity(metre.clone()))],
     );
-    let types = TypeEnvironment::new([measure.clone()], [])
-        .expect("FR-143 admits Measure")
+    let types = crate::emit::tests::type_environment(
+        [{
+            let (bounds, storage) = crate::emit::tests::execution();
+            measure
+                .checked_copy(&bounds, &storage)
+                .expect("the declaration copies")
+        }],
+        [],
+    )
         .with_units(units);
-    let (wire, package, omitted) = emit_and_read(types.clone());
+    let (wire, package, omitted) = emit_and_read({
+        let (bounds, storage) = crate::emit::tests::execution();
+        types.checked_copy(&bounds, &storage).expect("the types copy")
+    });
     assert!(omitted.is_empty(), "{omitted:?}");
     (types, measure, wire, package, metre)
 }
@@ -427,6 +453,7 @@ fn velocity_units() -> (
     filament_semantic_value::quantity::UnitTable,
     std::collections::BTreeMap<&'static str, NodeKey>,
 ) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_semantics::value::{
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
@@ -438,9 +465,9 @@ fn velocity_units() -> (
             "owner": owner,
             "qualified_declaration": [name],
             "terms": terms,
-        }))
+        }), &bounds, &storage)
         .expect("a dimension");
-        let key = preimage.key().expect("a dimension declaration key");
+        let key = preimage.key(&bounds, &storage).expect("a dimension declaration key");
         (preimage, key)
     };
     let length = dimension("Length", json!([]));
@@ -467,9 +494,9 @@ fn velocity_units() -> (
             "target_unit_node_id": target.as_ref().map(node_ref),
             "scale": {"numerator": scale, "denominator": "1"},
             "offset": {"numerator": "0", "denominator": "1"},
-        }))
+        }), &bounds, &storage)
         .expect("a unit");
-        let key = preimage.key().expect("a unit declaration key");
+        let key = preimage.key(&bounds, &storage).expect("a unit declaration key");
         (preimage, key)
     };
     let metre = unit("metre", length.1.clone(), None, "1");
@@ -492,10 +519,10 @@ fn velocity_units() -> (
         [length, time, velocity],
         [metre, km, second, mps],
         &OwnerSelection::new([selection]),
-    )
+     &bounds, &storage)
     .expect("the unit graph admits");
     (
-        filament_semantic_value::quantity::UnitTable::declared(&graph),
+        filament_semantic_value::quantity::UnitTable::declared(&graph, &bounds, &storage).expect("the generous fixture allowance admits"),
         keys,
     )
 }
@@ -511,14 +538,13 @@ fn velocity_units() -> (
 fn a_non_root_unit_and_a_derived_dimension_are_emitted_and_read_by_ir() {
     let (units, keys) = velocity_units();
     let quantity =
-        |name: &str| ValueType::Quantity(filament_exact::UnitId::declared(keys[name].clone()));
+        |name: &str| ValueType::Quantity(filament_exact::UnitId::Declared(keys[name].clone()));
     let trip = record(
         12,
         "Trip",
         vec![("d", quantity("km")), ("v", quantity("mps"))],
     );
-    let types = TypeEnvironment::new([trip], [])
-        .expect("FR-143 admits Trip")
+    let types = crate::emit::tests::type_environment([trip], [])
         .with_units(units);
     let (wire, package, omitted) = emit_and_read(types);
     assert!(omitted.is_empty(), "{omitted:?}");
@@ -557,10 +583,11 @@ fn a_non_root_unit_and_a_derived_dimension_are_emitted_and_read_by_ir() {
 #[trace("TC-440", "FR-097-AC-6")]
 #[test]
 fn tc_440_quantity_extent_agrees_with_ir_requires_bound() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (types, measure, wire, package, metre) = emitted_measure();
     let (ir_id, wire_id) = declared(&wire, "Measure");
     let checked_type = ValueType::Composite(measure.key());
-    let extent = classify_extent(&[(wire_id, &checked_type)], &types, LIMIT).unwrap();
+    let extent = classify_extent(&[(wire_id, &checked_type)], &types, LIMIT, &bounds, &storage).unwrap();
     let lowering = ir_lowering(&package, &ir_id);
     if let Some(disagreement) =
         disagreement("Measure", Some(DomainKind::Quantity), &extent, &lowering)
@@ -585,6 +612,7 @@ fn tc_440_quantity_extent_agrees_with_ir_requires_bound() {
 #[trace("TC-440", "FR-097-AC-6")]
 #[test]
 fn tc_440_compound_quantity_requires_a_bound_at_its_structural_id() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_semantic_value::quantity::{QuantityUnit, UnitTable};
     use fsl_semantics::value::{
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
@@ -596,9 +624,9 @@ fn tc_440_compound_quantity_requires_a_bound_at_its_structural_id() {
         "owner": owner,
         "qualified_declaration": ["Example", "Length"],
         "terms": [],
-    }))
+    }), &bounds, &storage)
     .expect("a base dimension");
-    let dimension_key = dimension.key().expect("the dimension has a structural key");
+    let dimension_key = dimension.key(&bounds, &storage).expect("the dimension has a structural key");
     let metre = UnitPreimage::from_json(json!({
         "version": "filament.unit-node/v1",
         "owner": owner,
@@ -607,26 +635,27 @@ fn tc_440_compound_quantity_requires_a_bound_at_its_structural_id() {
         "target_unit_node_id": null,
         "scale": {"numerator": "1", "denominator": "1"},
         "offset": {"numerator": "0", "denominator": "1"},
-    }))
+    }), &bounds, &storage)
     .expect("a root unit");
-    let metre_key = metre.key().expect("the unit has a structural key");
+    let metre_key = metre.key(&bounds, &storage).expect("the unit has a structural key");
     let selection: NodeOwner = serde_json::from_value(owner).expect("an owner");
     let graph = admit_unit_graph(
         [(dimension, dimension_key)],
         [(metre, metre_key.clone())],
         &OwnerSelection::new([selection]),
-    )
+     &bounds, &storage)
     .expect("the unit graph admits");
     let formed = graph
-        .compound_unit(&[(metre_key, Integer::from(2_i64))])
+        .compound_unit(&[(metre_key, Integer::from(2_i64))], &bounds, &storage)
         .expect("a compound unit over the admitted root");
-    let mut units = UnitTable::declared(&graph);
+    let mut units =
+        UnitTable::declared(&graph, &bounds, &storage).expect("the generous fixture allowance admits");
     let compound = units
-        .insert(QuantityUnit::Compound(formed))
+        .insert(QuantityUnit::Compound(formed), &bounds, &storage)
+        .expect("the generous fixture allowance admits")
         .expect("the compound unit has a structural id");
     let area = record(11, "Area", vec![("value", ValueType::Quantity(compound))]);
-    let types = TypeEnvironment::new([area], [])
-        .expect("FR-143 admits Area")
+    let types = crate::emit::tests::type_environment([area], [])
         .with_units(units);
     let (wire, package, omitted) = emit_and_read(types);
     assert!(omitted.is_empty(), "{omitted:?}");
@@ -672,6 +701,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 /// `declarations` checked from source text through S1 to S4, emitted at
 /// its form spans and read back by IR's v2 reader.
 fn emit_text(declarations: &str) -> (CheckedPackage, Value, Box<CheckedPackageV2>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
@@ -691,7 +721,7 @@ fn emit_text(declarations: &str) -> (CheckedPackage, Value, Box<CheckedPackageV2
             unit,
             Vec::new(),
             Vec::new(),
-        )
+         &bounds, &storage)
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -832,15 +862,34 @@ fn tc_440_an_unbounded_application_record_requires_a_bound_in_ir() {
 fn bounded_quantity_emission_round_trips_with_exact_bounds_and_dependencies() {
     use filament_exact::{BoundedQuantityType, Quantity, Rational, UnitId};
     let (units, keys) = velocity_units();
-    let unit = UnitId::declared(keys["metre"].clone());
-    let endpoint =
-        |value| Quantity::new(Rational::from_integer(Integer::from(value)), unit.clone());
-    let bounded = ValueType::BoundedQuantity(std::sync::Arc::new(
-        BoundedQuantityType::new(unit.clone(), Some(endpoint(0_i64)), Some(endpoint(20_i64)))
+    let unit = UnitId::Declared(keys["metre"].clone());
+    let (bounds, storage) = crate::emit::tests::execution();
+    let endpoint = |value| {
+        let magnitude = Rational::from_parts(
+            &Integer::from(value),
+            &Integer::from(1_i64),
+            &bounds,
+            &storage,
+        )
+        .expect("an integral endpoint");
+        Quantity::new(magnitude, unit.clone())
+    };
+    let bounded = ValueType::BoundedQuantity(
+        filament_exact::StorageBox::admitted(
+            BoundedQuantityType::construct(
+                unit.clone(),
+                Some(endpoint(0_i64)),
+                Some(endpoint(20_i64)),
+                &bounds,
+                &storage,
+            )
             .expect("nominal bounds"),
-    ));
-    let types = TypeEnvironment::new([record(40, "Bounded", vec![("distance", bounded)])], [])
-        .expect("record types admit")
+            &bounds,
+            &storage,
+        )
+        .expect("the bounded type is retained"),
+    );
+    let types = crate::emit::tests::type_environment([record(40, "Bounded", vec![("distance", bounded)])], [])
         .with_units(units);
     let (wire, _, omitted) = emit_and_read(types);
     assert!(

@@ -29,14 +29,25 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
     let packages: ModelPackageInput = match package {
-        Some(bytes) => fsl_model_intake::package_input([bytes]).expect("the model package admits"),
-        None => fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-            .expect("empty models admit"),
+        Some(bytes) => fsl_model_intake::package_input(
+            [bytes],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the model package admits"),
+        None => fsl_model_intake::package_input(
+            std::iter::empty::<&[u8]>(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("empty models admit"),
     };
     let admitted = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("model selections admit");
     let declarations = PackageDeclarations::assemble(
@@ -45,6 +56,8 @@ fn checked(source: &str, package: Option<&[u8]>) -> CheckedPackage {
         unit,
         admitted,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the package assembles");
     let graph = declarations
@@ -66,7 +79,11 @@ fn wire(package: &CheckedPackage) -> Value {
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     let mut wire: Value =
         serde_json::from_slice(emission.package().bytes()).expect("the emitted JSON parses");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
         .expect("every operand slot names its emitted node");
     wire
 }
@@ -361,7 +378,9 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     let mut wrong_kind = emitted.clone();
     wrong_kind["semantic_graph"]["nodes"][clause_position]["owner_model"] = boolean;
     let wrong_owner = wrong_kind["semantic_graph"]["nodes"][clause_position]["owner_model"].clone();
-    let graph = fsl_package::wire_id::WireGraph::of_package_value(&wrong_kind)
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(&wrong_kind, &bounds, &storage)
         .expect("the mutated wire keeps its node identities");
     let mut dependencies = wrong_kind["semantic_graph"]["nodes"][clause_position]["dependencies"]
         .as_array_mut()
@@ -375,7 +394,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
             }
         })
         .collect::<Vec<_>>();
-    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency).unwrap());
+    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency, &bounds, &storage).unwrap());
     wrong_kind["semantic_graph"]["nodes"][clause_position]["dependencies"] =
         Value::Array(dependencies);
     let refusal = protocol_owner_refusal(&wrong_kind, &domain);
@@ -387,7 +406,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     );
 
     emitted["semantic_graph"]["nodes"][clause_position]["owner_model"] = other_model.clone();
-    let graph = fsl_package::wire_id::WireGraph::of_package_value(&emitted)
+    let graph = fsl_package::wire_id::WireGraph::of_package_value(&emitted, &bounds, &storage)
         .expect("the retargeted wire keeps its node identities");
     let mut dependencies = emitted["semantic_graph"]["nodes"][clause_position]["dependencies"]
         .as_array()
@@ -395,7 +414,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
         .clone();
     dependencies.retain(|dependency| dependency != &owner);
     dependencies.push(other_model);
-    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency).unwrap());
+    dependencies.sort_by_key(|dependency| graph.key_of_value(dependency, &bounds, &storage).unwrap());
     dependencies.dedup();
     emitted["semantic_graph"]["nodes"][clause_position]["dependencies"] =
         Value::Array(dependencies);
@@ -412,13 +431,18 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     );
     let locus = refusal
         .locus
+        .as_ref()
         .expect("the stale owner refusal has a node locus");
     assert_eq!(
         graph
-            .key_of_value(&serde_json::to_value(&locus).unwrap())
+            .key_of_value(&serde_json::to_value(&locus).unwrap(), &bounds, &storage)
             .expect("the locus names a graph node"),
         graph
-            .key_of_value(&emitted["semantic_graph"]["nodes"][clause_position]["node_id"])
+            .key_of_value(
+                &emitted["semantic_graph"]["nodes"][clause_position]["node_id"],
+                &bounds,
+                &storage,
+            )
             .unwrap(),
     );
     assert_owner_operand_names(&emitted, "Node");
@@ -578,7 +602,11 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
         .expect("the fixture emits");
         assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
         let mut wire: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-        fsl_package::wire_id::resolve_operand_slots(&mut wire)
+        fsl_package::wire_id::resolve_operand_slots_bounded(
+            &mut wire,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("every operand slot names its emitted node");
         (package, wire, emission.source_map().clone())
     };
@@ -591,7 +619,7 @@ fn repeating_the_second_related_clause_preserves_public_rows() {
             .as_array()
             .expect("nodes are present")
             .iter()
-            .map(|node| (node["node_id"].to_string(), node.clone()))
+        .map(|node| (node["node_id"].as_str().unwrap().to_owned(), node.clone()))
             .collect::<BTreeMap<_, _>>()
     };
     assert_eq!(node_index(&base), node_index(&repeated));
@@ -639,14 +667,16 @@ fn related_ends_keep_only_final_record_positions_in_checked_and_wire_locations()
             &format!("{first} {second} {{ true }}"),
         );
         let package = checked(&source, Some(&domain));
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         let provisional =
             package
                 .checker_record()
-                .occurrences()
+                .occurrences(fixture.bounds(), fixture.storage())
+                .expect("checked protocol occurrences fit fixture bounds")
                 .filter_map(|(_, _, location)| match &location.origin {
                     filament_semantic_value::location::ExpressionOwner::TypeDeclaration {
                         name,
-                    } if provisional_related_origin(name) => Some(name.clone()),
+                    } if provisional_related_origin(name) => Some(name.to_owned()),
                     _ => None,
                 })
                 .collect::<Vec<_>>();

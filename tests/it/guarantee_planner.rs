@@ -13,6 +13,7 @@ use fsl_replay::planner::{
     SlotRole, SlotValue,
 };
 use fsl_replay::{Certification, InconclusiveCause, ItemLabel, PremiseOutcome};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_route::declaration::DeclaredItem;
 use fsl_route::request::{items_from_requirements, RequestWriter};
 use fsl_route::{
@@ -106,10 +107,16 @@ fn guarantee<'p>(
         .unwrap_or_else(|| panic!("a guarantee {name}"))
 }
 
+fn copy_node(node: &filament_exact::NodeKey) -> filament_exact::NodeKey {
+    let fixture = FixtureContext::new();
+    fsl_foundation::node_wire::node_key_from_view(node.view(), fixture.bounds(), fixture.storage())
+        .expect("the fixture node copies within bounds")
+}
+
 /// The chain of guarantee `name` in the package compiled from `source`.
 fn chain(source: &str, name: &str) -> Chain {
     let package = checked(source);
-    let node = guarantee(&package, name).node().clone();
+    let node = copy_node(guarantee(&package, name).node());
     Chain::of(package, &node).expect("the declaration derives")
 }
 
@@ -121,12 +128,17 @@ fn record(chain: &Chain) -> impl Fn(&str) -> Value {
         .iter()
         .find_map(|member| match &member.supplies {
             fsl_replay::planner::EnvSupplies::Fairness(premise) => {
-                Some(premise.operation.context.clone())
+                Some(copy_node(&premise.operation.context))
             }
             fsl_replay::planner::EnvSupplies::Assumption(_) => None,
         })
         .expect("a scheduling member");
-    let context = fsl_foundation::node_wire::node_key_to_json(&context).expect("a node");
+    let context = fsl_foundation::node_wire::node_key_to_json(
+        &context,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a node");
     let members: Vec<(String, String)> = chain
         .declaration
         .environment()
@@ -412,7 +424,7 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
         .expect("the guarantee item is refused");
     assert_eq!(refusal.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(refusal.cause(), "missing-name");
-    let node = guarantee(&package, "G").node().clone();
+    let node = copy_node(guarantee(&package, "G").node());
     assert_eq!(
         PlannerDeclaration::from_package(&package, &node).err(),
         Some(fsl_replay::planner::DeclarationRefusal::ItemRefused {
@@ -421,7 +433,13 @@ fn an_unbound_frame_refuses_the_guarantee_item_alone() {
         })
     );
     // route writes no item for the refused guarantee.
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("refused guarantee declaration writing succeeds");
     assert!(written.is_empty());
     // The other items of the package are the bound unit's.
     let bound = checked(&unit(&clauses, RELATION, ""));
@@ -640,7 +658,12 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
     assert_eq!(route_of(&with), route_of(&without));
     // route writes no declaration item for the relation alone.
     assert!(RequestWriter::new()
-        .declaration_items(with.checker_record())
+        .declaration_items(
+            with.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("relation declaration writing succeeds")
         .is_empty());
 }
 
@@ -651,6 +674,7 @@ fn a_relation_with_no_guarantee_has_the_records_and_route_results_it_has_without
 #[test]
 fn a_plugin_entry_carrying_a_planner_only_cause_is_refused_unknown_cause() {
     use fsl_replay::planner::{read_result_entry, EntryCause, ProviderParty};
+    let fixture = FixtureContext::new();
     for cause in [
         json!({"type": "premise-unproved", "premise": 3, "result": "absent"}),
         json!({"type": "transfer-not-preserving", "reason": "fragment", "operator": "previous"}),
@@ -662,7 +686,9 @@ fn a_plugin_entry_carrying_a_planner_only_cause_is_refused_unknown_cause() {
             "result": "inconclusive",
             "cause": cause,
         });
-        let refusal = read_result_entry(&entry, 4, ProviderParty::ThirdParty).expect_err("refused");
+        let refusal = read_result_entry(&entry, 4, ProviderParty::ThirdParty, &fixture.exec())
+            .expect("the bounded entry read completes")
+            .expect_err("refused");
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause, EntryCause::UnknownCause);
     }
@@ -740,7 +766,7 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     );
     let package = checked(&source);
     for name in ["G", "H"] {
-        let node = guarantee(&package, name).node().clone();
+        let node = copy_node(guarantee(&package, name).node());
         let chain = Chain::of(checked(&source), &node).expect("derives");
         let mut seen = 0;
         for (index, slot) in chain.declaration.slots().iter().enumerate() {
@@ -759,15 +785,20 @@ fn every_derived_item_route_writes_reads_back_with_an_equal_slot_key() {
     }
     // route wrote an item for every item-backed slot, with the FR-331
     // members the slot's role gives it.
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let fixture = FixtureContext::new();
+    let written = RequestWriter::new()
+        .declaration_items(package.checker_record(), fixture.bounds(), fixture.storage())
+        .expect("guarantee declaration writing succeeds");
     let g = guarantee(&package, "G");
     let expected = g
-        .slots(PACKAGE)
+        .slots(PACKAGE, fixture.bounds(), fixture.storage())
+        .expect("the slots for G form within bounds")
         .iter()
         .filter(|slot| slot.backing == SemBacking::Item)
         .count()
         + guarantee(&package, "H")
-            .slots(PACKAGE)
+            .slots(PACKAGE, fixture.bounds(), fixture.storage())
+            .expect("the slots for H form within bounds")
             .iter()
             .filter(|slot| slot.backing == SemBacking::Item)
             .count();
@@ -826,12 +857,18 @@ fn the_model_request_writes_and_negotiates_the_declaration_premise_items() {
         &format!("{CASE_ONE}{SIBLING}"),
     ));
     let registry = registry_for(package.checker_record());
-    let request = ModelRequest::<()>::new().derived_with_declarations(
-        &registry,
-        None,
-        &DerivedLimits::default(),
-        package.checker_record(),
-    );
+    let fixture = FixtureContext::new();
+    let limits = DerivedLimits::default();
+    let bounds_and_storage = (fixture.bounds(), fixture.storage());
+    let request = ModelRequest::<()>::new()
+        .derived_with_declarations(
+            &registry,
+            None,
+            &limits,
+            package.checker_record(),
+            bounds_and_storage,
+        )
+        .expect("the request with declarations forms within bounds");
     assert!(!request.declared().is_empty());
     for declared in request.declared() {
         let at = declared.item.index();
@@ -843,7 +880,9 @@ fn the_model_request_writes_and_negotiates_the_declaration_premise_items() {
         ));
     }
     // Without the graph the writer adds none.
-    let plain = ModelRequest::<()>::new().derived(&registry, None, &DerivedLimits::default());
+    let plain = ModelRequest::<()>::new()
+        .derived(&registry, None, &limits, bounds_and_storage)
+        .expect("the request without declarations forms within bounds");
     assert!(plain.declared().is_empty());
 }
 

@@ -16,45 +16,36 @@ use fsl_analyze::zone_check::{
     SymbolicGraph, SymbolicStop, ZoneCheckLimits,
 };
 use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
-use fsl_foundation::budget::{Budget, BudgetStop};
-use fsl_foundation::{Setting, SettingLimits};
+use fsl_foundation::stop_record::StopCause;
+use fsl_foundation::Setting;
 use fsl_replay::ZoneCertificateWire as _;
 use fsl_replay::{
     CertificateCheckLimits, CertificateRule, DivergentTarget, QuotientIdentity, Zone,
     ZoneCertificate, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+use crate::route::TestRoot;
 use crate::task_product_certificate::{
-    accounted_verdict, checked, claim_of, no_release, over_utilised, preempting, rejected,
-    releasable, solo, tied, verdict, world_for, Certificate, Stored,
+    accounted_verdict, checked, claim_of, fixture_zone_result, no_release, over_utilised,
+    preempting, rejected, releasable, solo, tied, verdict, world_for, Certificate, Stored,
 };
-use crate::timed_world::{document, world, World, DENSE, METER};
+use crate::timed_world::{document, world, World, DENSE};
 use crate::zone_search::TIMED;
 
-/// These EN-6 correctness fixtures exercise quotient/certificate correctness
-/// with an explicit work allowance above the default. FR-239 permits that
-/// positive bound; the published 100000 default remains unchanged and is
-/// tested separately.
-pub(crate) const TASK_PRODUCT_CORRECTNESS_WORK_BOUND: u64 = 1_000_000;
-
-/// Fixed bounds a test states; every other row keeps its default.
-struct Stated(Vec<(Setting, u64)>);
-
-impl SettingLimits for Stated {
-    fn bounds(&self) -> Vec<(Setting, u64)> {
-        self.0.clone()
-    }
-
-    fn set_bound(&mut self, setting: Setting, bound: u64) -> bool {
-        self.0.push((setting, bound));
-        true
-    }
-}
-
-pub(crate) fn budget(bounds: &[(Setting, u64)], cancel: &Cancel) -> Budget {
-    Budget::from_settings(&Stated(bounds.to_vec()), METER, cancel)
+fn assert_search_stop(stop: &SymbolicStop, setting: Setting, bound: u64) {
+    assert!(
+        matches!(stop,
+            SymbolicStop::Stopped(record)
+                if record.cause == StopCause::SearchLimit
+                    && record.setting == Some(setting.name())
+                    && record.bound == Some(bound)
+                    && record.needed.is_some_and(|needed| needed.amount == filament_exact::Needed::Exact(bound + 1))
+        ),
+        "{stop:?}"
+    );
 }
 
 /// FR-239 "Task-product symbolic pass": the pass charges each symbolic state
@@ -72,31 +63,24 @@ fn the_symbolic_pass_charges_each_state_before_storing_it() {
          schedulable HFp on H under fixed_priority;\n",
     );
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "HFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let budget = budget(&[(Setting::ZoneCheckMaxSymbolicStates, 1)], &Cancel::new());
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "HFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
 
     let stop = explore_task_symbolic(
         &automaton,
-        &budget,
+        ZoneCheckLimits { max_symbolic_states: 1, ..ZoneCheckLimits::default() },
+        &mut exec,
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .err();
 
-    assert!(
-        matches!(
-            &stop,
-            Some(SymbolicStop::Budget(BudgetStop::Limit(limit)))
-                if limit.setting() == Setting::ZoneCheckMaxSymbolicStates
-                    && limit.configured_bound() == 1
-                    && limit.actual() == 2
-        ),
-        "{stop:?}"
-    );
-    assert_eq!(
-        budget.consumed(Setting::ZoneCheckMaxSymbolicStates),
-        Some(1)
+    assert_search_stop(
+        &stop.expect("the state ceiling stops"),
+        Setting::ZoneCheckMaxSymbolicStates,
+        1,
     );
 }
 
@@ -114,27 +98,24 @@ fn the_symbolic_pass_charges_each_automaton_state() {
          schedulable HFp on H under fixed_priority;\n",
     );
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "HFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    let budget = budget(&[(Setting::ZoneCheckMaxAutomatonStates, 1)], &Cancel::new());
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "HFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
 
     let stop = explore_task_symbolic(
         &automaton,
-        &budget,
+        ZoneCheckLimits { max_automaton_states: 1, ..ZoneCheckLimits::default() },
+        &mut exec,
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .err();
 
-    assert!(
-        matches!(
-            &stop,
-            Some(SymbolicStop::Budget(BudgetStop::Limit(limit)))
-                if limit.setting() == Setting::ZoneCheckMaxAutomatonStates
-                    && limit.configured_bound() == 1
-                    && limit.actual() == 2
-        ),
-        "{stop:?}"
+    assert_search_stop(
+        &stop.expect("the automaton ceiling stops"),
+        Setting::ZoneCheckMaxAutomatonStates,
+        1,
     );
 }
 
@@ -144,14 +125,22 @@ fn no_release_emitted(
     cancel: &Cancel,
 ) -> Result<Option<Stored>, fsl_analyze::zone_check::ZoneCheckRefusal> {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("a timed source");
-    let product = TaskProductSystem::new(timed, "NFp").expect("a task product");
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("a timed source");
+    let product = TaskProductSystem::new(timed, "NFp", &exec).expect("a task product");
+    let search_root = TestRoot::with_cancel(cancel);
     no_release_task_product_certificate(
         &product,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(world, "NFp"))
-            .expect("occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(
+            claim_of(world, "NFp"),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("bounded occurrence")
+        .expect("occurrence"),
         limits,
-        cancel,
+        &mut search_root.exec(),
     )
 }
 
@@ -195,14 +184,21 @@ fn clockful_unreachable_release() -> World {
 fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     let world = clockful_unreachable_release();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("timed source");
-    let product = TaskProductSystem::new(timed, "NFp").expect("task product");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("timed source");
+    let product = TaskProductSystem::new(timed, "NFp", &exec).expect("task product");
     let built = no_release_task_product_certificate(
         &product,
-        fsl_semantics::source::schedule_claim_occurrence(claim_of(&world, "NFp"))
-            .expect("occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(
+            claim_of(&world, "NFp"),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("bounded occurrence")
+        .expect("occurrence"),
         ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("source closes")
     .expect("no reachable release");
@@ -212,28 +208,26 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         built.edges.iter().any(|edge| edge.part == Some(1)),
         "both convex source guard parts are retained"
     );
-    let wire = checked(built.clone())
-        .to_wire_with_source(json!({}), product.source())
+    let wire = checked(&built)
+        .to_wire_with_source(json!({}), product.source(), &exec)
         .expect("genuine source metadata writes");
-    let (read, identity) =
-        ZoneCertificate::from_wire_with_source(&wire, built.obligation.clone(), product.source())
-            .expect("genuine source metadata reads");
+    let (read, identity) = ZoneCertificate::from_wire_with_source(
+        &wire,
+        built.obligation.clone(),
+        product.source(),
+        &exec,
+    )
+    .expect("genuine source metadata reads");
     assert_eq!(identity, json!({}));
     assert_eq!(read.admitted, built.admitted);
     assert_eq!(read.edges.len(), built.edges.len());
     assert_eq!(
-        read.edges
-            .iter()
-            .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-            .collect::<Vec<_>>(),
-        built
-            .edges
-            .iter()
-            .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-            .collect::<Vec<_>>()
+        read.to_wire_with_source(json!({}), product.source(), &exec)
+            .expect("the read certificate writes unchanged"),
+        wire
     );
     assert_eq!(
-        read.to_wire_with_source(identity, product.source())
+        read.to_wire_with_source(identity, product.source(), &exec)
             .expect("read source metadata writes"),
         wire
     );
@@ -251,9 +245,14 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         &ZoneCertificateVerdict::Accepted,
     );
     let decode = |wire: &Value| {
-        ZoneCertificate::from_wire_with_source(wire, built.obligation.clone(), product.source())
-            .expect("mutant retains wire shape")
-            .0
+        ZoneCertificate::from_wire_with_source(
+            wire,
+            built.obligation.clone(),
+            product.source(),
+            &exec,
+        )
+        .expect("mutant retains wire shape")
+        .0
     };
     let mut lu = wire.clone();
     for row in lu["bounds"].as_array_mut().expect("bounds") {
@@ -272,12 +271,15 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
     );
     let mut wrong_clock = wire.clone();
     wrong_clock["bounds"][0]["clock"] = json!("not-the-source-clock");
-    assert!(ZoneCertificate::from_wire_with_source(
-        &wrong_clock,
-        built.obligation.clone(),
-        product.source()
-    )
-    .is_err());
+    assert!(matches!(
+        ZoneCertificate::from_wire_with_source(
+            &wrong_clock,
+            built.obligation.clone(),
+            product.source(),
+            &exec,
+        ),
+        Err(fsl_replay::ZoneCertificateWireError::Shape(_))
+    ));
     let mut fragment = wire.clone();
     fragment["edges"][0]["part"] = json!(999);
     assert!(matches!(
@@ -323,9 +325,15 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         .push(json!({"node":0,"target":0,"transition":null,"horizon":[]}));
     let read = decode(&delay);
     assert!(read.edges.last().expect("delay").transition.is_none());
-    assert_eq!(read.edges.last().expect("delay").horizon, Some(Vec::new()));
+    assert!(read
+        .edges
+        .last()
+        .expect("delay")
+        .horizon
+        .as_ref()
+        .is_some_and(Vec::is_empty));
     assert_eq!(
-        read.to_wire_with_source(json!({}), product.source())
+        read.to_wire_with_source(json!({}), product.source(), &exec)
             .expect("delay and horizon write unchanged"),
         delay
     );
@@ -335,12 +343,15 @@ fn clockful_no_release_transport_preserves_context_and_rejects_tampering() {
         .expect("edges")
         .last_mut()
         .expect("delay")["part"] = json!(0);
-    assert!(ZoneCertificate::from_wire_with_source(
-        &delay_part,
-        built.obligation.clone(),
-        product.source()
-    )
-    .is_err());
+    assert!(matches!(
+        ZoneCertificate::from_wire_with_source(
+            &delay_part,
+            built.obligation.clone(),
+            product.source(),
+            &exec,
+        ),
+        Err(fsl_replay::ZoneCertificateWireError::Shape(_))
+    ));
     assert!(matches!(
         verdict(&world, "NFp", &read, CertificateCheckLimits::default()),
         Ok(ZoneCertificateVerdict::Rejected(_))
@@ -365,7 +376,7 @@ fn the_no_reachable_release_producer_certificate_is_accepted_from_its_json() {
                 .method,
             fsl_replay::TaskClosureMethod::ClosedNoReleaseProduct
         );
-        let wire = checked(built.clone())
+        let wire = checked(&built)
             .to_wire(json!({}))
             .expect("certificate writes");
         let (read, identity) =
@@ -374,17 +385,6 @@ fn the_no_reachable_release_producer_certificate_is_accepted_from_its_json() {
         assert_eq!(read.admitted, built.admitted);
         assert_eq!(read.lu_bounds, built.lu_bounds);
         assert_eq!(read.edges.len(), built.edges.len());
-        assert_eq!(
-            read.edges
-                .iter()
-                .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-                .collect::<Vec<_>>(),
-            built
-                .edges
-                .iter()
-                .map(|edge| (edge.from, edge.to, edge.part, &edge.horizon, &edge.silent))
-                .collect::<Vec<_>>()
-        );
         assert_eq!(
             read.to_wire(identity).expect("read certificate writes"),
             wire
@@ -430,7 +430,7 @@ fn a_tampered_no_reachable_release_producer_certificate_is_rejected() {
     let built = no_release_emitted(&world, ZoneCheckLimits::default(), &Cancel::new())
         .expect("search")
         .expect("certificate");
-    let mut wire = checked(built.clone()).to_wire(json!({})).expect("wire");
+    let mut wire = checked(&built).to_wire(json!({})).expect("wire");
     wire["task_product"]["queue_bounds"][0]["work_upper"]["numerator"] = json!("3");
     let (read, _) =
         ZoneCertificate::from_wire(&wire, built.obligation.clone()).expect("shape reads");
@@ -468,8 +468,9 @@ fn the_no_release_producer_preserves_source_limits_and_cancellation() {
     ));
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     assert!(matches!(
-        no_release_emitted(&world, ZoneCheckLimits::default(), &cancel),
+        no_release_emitted(&world, ZoneCheckLimits::default(), fixture.bounds().cancel()),
         Err(fsl_analyze::zone_check::ZoneCheckRefusal::Stopped(
             fsl_analyze::zone_check::ZoneStop::Cancelled
         ))
@@ -479,13 +480,14 @@ fn the_no_release_producer_preserves_source_limits_and_cancellation() {
 type Cells = Vec<Option<(String, bool)>>;
 
 fn zone_cells(zone: &Zone) -> Cells {
+    let root = TestRoot::new();
+    let exec = root.exec();
     let mut cells = Vec::new();
     for i in 0..zone.dim() {
         for j in 0..zone.dim() {
             cells.push(
-                zone.bound(i, j)
-                    .expect("a bound")
-                    .map(|(value, strict)| (value.to_string(), strict)),
+                fixture_zone_result(zone.bound(i, j, &exec), "a bound")
+                    .map(|(value, strict)| (value.fixture_to_string(), strict)),
             );
         }
     }
@@ -507,37 +509,30 @@ fn dbm_cells(zone: &fsl_analyze::zone_check::Dbm) -> Cells {
     cells
 }
 
-fn engine_graph_with_work_bound(
-    world: &World,
-    claim: &str,
-    max_check_work: u64,
-) -> (SymbolicGraph, Stored) {
+fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Stored) {
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, claim).expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim, &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     let graph = explore_task_symbolic(
         &automaton,
-        &budget(
-            &[(Setting::ZoneCheckMaxCheckWork, max_check_work)],
-            &Cancel::new(),
-        ),
+        ZoneCheckLimits::default(),
+        &mut exec,
         <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
     )
     .expect("the engine closes the product");
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim_of(world, claim))
-        .expect("an occurrence");
-    let certificate =
-        task_product_certificate(&automaton, &graph, occurrence).expect("a certificate");
-    (graph, certificate)
-}
-
-fn engine_graph(world: &World, claim: &str) -> (SymbolicGraph, Stored) {
-    engine_graph_with_work_bound(
-        world,
-        claim,
-        Setting::ZoneCheckMaxCheckWork.default_bound().unwrap(),
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(
+        claim_of(world, claim),
+        exec.bounds(),
+        exec.builder(),
     )
+    .expect("bounded occurrence")
+    .expect("an occurrence");
+    let certificate =
+        task_product_certificate(&automaton, &graph, occurrence, &exec).expect("a certificate");
+    (graph, certificate)
 }
 
 /// One vertex: key octets and its zone cells.
@@ -601,10 +596,7 @@ fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape
         world,
         claim,
         certificate,
-        CertificateCheckLimits {
-            max_check_work: 100_000_000,
-            ..CertificateCheckLimits::default()
-        },
+        CertificateCheckLimits::default(),
         &Cancel::new(),
     )
     .expect("the actual independent check completes");
@@ -640,7 +632,7 @@ fn checker_shape(world: &World, claim: &str, certificate: &Certificate) -> Shape
                 (
                     row.transition.to_wire().expect("a spelling").to_string(),
                     row.clock.clone(),
-                    row.constant.to_string(),
+                    row.constant.fixture_to_string(),
                 )
             })
             .collect(),
@@ -671,10 +663,9 @@ fn set(name: &str) -> World {
 fn the_wire_omits_the_admitted_witness_target() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) =
-            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let (_, certificate) = engine_graph(&world, claim);
         let occurrence = certificate.obligation.clone();
-        let original_wire = checked(certificate.clone())
+        let original_wire = checked(&certificate)
             .to_wire(json!({}))
             .expect("the emitted certificate writes");
         let (original_read, identity) =
@@ -688,13 +679,13 @@ fn the_wire_omits_the_admitted_witness_target() {
                 .expect("read certificate writes"),
             original_wire
         );
-        let mut changed = certificate.clone();
+        let mut changed = checked(&certificate);
         changed
             .admitted
             .as_mut()
             .expect("a divergence witness")
             .target = DivergentTarget::Quiescent(certificate.nodes.len());
-        let wire = checked(changed.clone())
+        let wire = changed
             .to_wire(json!({}))
             .expect("the target is not encoded");
         let (read, identity) =
@@ -715,11 +706,10 @@ fn the_wire_omits_the_admitted_witness_target() {
 fn the_engine_quotient_equals_the_checker_quotient() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (graph, certificate) =
-            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
+        let (graph, certificate) = engine_graph(&world, claim);
         assert_eq!(
             engine_shape(&graph),
-            checker_shape(&world, claim, &checked(certificate.clone())),
+            checker_shape(&world, claim, &checked(&certificate)),
             "{claim}"
         );
     }
@@ -733,20 +723,13 @@ fn the_engine_quotient_equals_the_checker_quotient() {
 fn the_engine_certificate_is_accepted_by_the_checker_from_its_json() {
     for (name, claim) in SETS {
         let world = set(name);
-        let (_, certificate) =
-            engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
-        let check_limits = CertificateCheckLimits {
-            max_check_work: TASK_PRODUCT_CORRECTNESS_WORK_BOUND,
-            ..CertificateCheckLimits::default()
-        };
+        let (_, certificate) = engine_graph(&world, claim);
+        let check_limits = CertificateCheckLimits::default();
         crate::zone_certificate::assert_verdict(
-            &verdict(&world, claim, &checked(certificate.clone()), check_limits)
-                .expect("the check runs"),
+            &verdict(&world, claim, &checked(&certificate), check_limits).expect("the check runs"),
             &ZoneCertificateVerdict::Accepted,
         );
-        let wire = checked(certificate.clone())
-            .to_wire(json!({}))
-            .expect("a wire");
+        let wire = checked(&certificate).to_wire(json!({})).expect("a wire");
         let (read, _) =
             ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation.clone())
                 .expect("the wire reads");
@@ -767,9 +750,8 @@ fn the_engine_certificate_wire_bytes_are_pinned() {
         .iter()
         .map(|(name, claim)| {
             let world = set(name);
-            let (_, certificate) =
-                engine_graph_with_work_bound(&world, claim, TASK_PRODUCT_CORRECTNESS_WORK_BOUND);
-            let wire = checked(certificate.clone())
+            let (_, certificate) = engine_graph(&world, claim);
+            let wire = checked(&certificate)
                 .to_wire(json!({}))
                 .expect("a wire")
                 .to_string();
@@ -807,9 +789,7 @@ fn tampered_with_limits(
     change: impl FnOnce(&mut Value),
 ) -> Result<ZoneCertificateVerdict, fsl_replay::ZoneCertificateRefusal<OccurrenceKey>> {
     let (_, certificate) = engine_graph(world, claim);
-    let mut wire = checked(certificate.clone())
-        .to_wire(json!({}))
-        .expect("a wire");
+    let mut wire = checked(&certificate).to_wire(json!({})).expect("a wire");
     change(&mut wire);
     let (read, _) = ZoneCertificate::<OccurrenceKey>::from_wire(&wire, certificate.obligation)
         .expect("the tampered wire still reads");
@@ -894,59 +874,59 @@ fn a_tampered_emitted_certificate_is_rejected() {
 fn no_certificate_is_built_for_a_reachable_miss() {
     let world = over_utilised();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "OFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     // The pass stops at the first reachable miss, so the whole quotient is
     // never explored and the concrete search refutes promptly.
     assert!(matches!(
         explore_task_symbolic(
             &automaton,
-            &budget(&[], &Cancel::new()),
+            ZoneCheckLimits::default(),
+            &mut exec,
             <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
         ),
         Err(SymbolicStop::Missed)
     ));
 }
 
-/// The engine's pass obeys its work limit and the cancel (the analyze-level
-/// FR-418-AC-20 test is `a_small_max_check_work_settles_limit_reached`).
-#[trace("FSpec-TC-371", "FR-239-AC-8", "FR-277-AC-1", "FR-281-AC-12")]
+/// The engine's pass preserves requested and deadline cancellation.
+#[trace("FSpec-TC-371", "FR-277-AC-1", "FR-281-AC-12")]
 #[test]
-fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
+fn the_symbolic_pass_stops_on_cancellation() {
     let world = preempting();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "QFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
-    for bound in [0, 1, 10] {
-        let budget = budget(&[(Setting::ZoneCheckMaxCheckWork, bound)], &Cancel::new());
-        assert!(matches!(
-            explore_task_symbolic(
-                &automaton,
-                &budget,
-                <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
-            ),
-            Err(SymbolicStop::Budget(BudgetStop::Limit(limit)))
-                if limit.setting() == Setting::ZoneCheckMaxCheckWork
-                    && limit.configured_bound() == bound
-                    && limit.actual() == u128::from(bound) + 1
-        ));
-        assert_eq!(budget.consumed(Setting::ZoneCheckMaxCheckWork), Some(bound));
-    }
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "QFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     for cause in [
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
     ] {
-        let cancel = Cancel::new();
-        cancel.cancel(cause);
+        let (fixture, expected) = match cause {
+            CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(cause);
+                (
+                    FixtureContext::new().with_cancel(cancel),
+                    StopCause::Cancelled,
+                )
+            }
+            CancelCause::Deadline => (FixtureContext::new().with_deadline(), StopCause::Deadline),
+        };
+        let root = TestRoot::with_cancel(fixture.bounds().cancel());
         assert!(matches!(
             explore_task_symbolic(
                 &automaton,
-                &budget(&[], &cancel),
+                ZoneCheckLimits::default(),
+                &mut root.exec(),
                 <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
             ),
-            Err(SymbolicStop::Budget(BudgetStop::Cancelled(source))) if source == cause
+            Err(SymbolicStop::Stopped(record)) if record.cause == expected
         ));
     }
 }
@@ -959,9 +939,7 @@ fn the_symbolic_pass_stops_at_its_work_limit_and_on_cancel() {
 fn a_null_receiver_object_type_is_not_read() {
     let world = preempting();
     let (_, certificate) = engine_graph(&world, "QFp");
-    let mut wire = checked(certificate.clone())
-        .to_wire(json!({}))
-        .expect("a wire");
+    let mut wire = checked(&certificate).to_wire(json!({})).expect("a wire");
     let edge = wire["edges"]
         .as_array_mut()
         .expect("edges")

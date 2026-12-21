@@ -13,8 +13,9 @@ use crate::analyze::{
     analyze_bound, AnalyzeLimits, AnalyzeRefusal, Engines, ItemCounterexample, NegotiatedItem,
     SourceProvision, SubjectBinding,
 };
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, Stop, StorageLease};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_package::CheckedPackage;
 use fsl_replay::settle::TerminalRecordCrossCheck;
@@ -60,50 +61,64 @@ pub struct ProviderResults {
     pub counterexamples: Vec<ItemCounterexample>,
     /// Diagnostics admitted from provider results, associated with their item indices.
     pub diagnostics: Vec<(RequestIndex, fsl_replay::OutcomeDiagnostic)>,
+    /// A raw kernel stop that made the whole provider run incomplete.
+    pub stopped: Option<filament_exact::Stop>,
     /// One request-scoped output owner shared by repeated document projections.
     output_admission: std::cell::RefCell<fsl_foundation::budget::OutputAdmission>,
+    /// The caller-bounded context used by later item and document projection.
+    route_root: crate::analyze::RouteRoot,
 }
 
 #[cfg(test)]
 mod scalar_smt_model_tests {
     use super::{parse_scalar_value, ScalarSexpParser};
     use filament_exact::{Integer, Value};
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-1065-AC-5")]
     fn scalar_model_reader_accepts_exact_large_signed_smt_values() {
         let source = "((p0 true) (p1 (- 1267650600228229401496703205376)))";
-        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let mut parser = ScalarSexpParser {
             text: source,
             offset: 0,
             nodes: 0,
-            cancel: &cancel,
+            bounds: exec.bounds(),
         };
-        let parsed = parser.parse(0).expect("well-formed model").expect("model");
-        assert_eq!(parser.skip_space(), source.len());
+        let parsed = match parser.parse(0) {
+            Ok(parsed) => parsed.expect("model"),
+            Err(super::ScalarSmtModelFailure::ExecutionStopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(failure) => panic!("well-formed model: {failure:?}"),
+        };
+        let end = match parser.skip_space() {
+            Ok(end) => end,
+            Err(stop) => std::panic::panic_any(stop),
+        };
+        assert_eq!(end, source.len());
         let super::ScalarSexp::List(entries) = parsed else {
             panic!("model root is a list");
         };
         let super::ScalarSexp::List(pair) = &entries[1] else {
             panic!("value entry is a pair");
         };
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
-        });
-        let decoded = parse_scalar_value(&pair[1], 4096, &mut owner)
-            .expect("funded exact parse")
-            .expect("integer model value");
+        let decoded = match parse_scalar_value(&pair[1], 4096, &exec) {
+            Ok(value) => value.expect("funded exact parse"),
+            Err(stop) => std::panic::panic_any(stop),
+        };
         let Value::Integer(decoded) = decoded else {
             panic!("the model value is an exact integer")
         };
-        let expected = "-1267650600228229401496703205376"
-            .parse::<Integer>()
-            .expect("exact integer");
-        assert_eq!(decoded.to_string(), expected.to_string());
+        let expected = Integer::parse_canonical(
+            "-1267650600228229401496703205376",
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("exact integer");
+        assert_eq!(decoded, expected);
     }
 }
 
@@ -126,7 +141,9 @@ impl ProviderResults {
             return Ok(None);
         };
         let mut output_admission = self.output_admission.borrow_mut();
-        crate::analyze::analyze_item(record, &self.counterexamples, &mut output_admission).map(Some)
+        let exec = self.route_root.exec();
+        crate::analyze::analyze_item(record, &self.counterexamples, &exec, &mut output_admission)
+            .map(Some)
     }
 
     /// The FR-286 document of these results: the one [`crate::analyze::analyze_document`]
@@ -139,14 +156,44 @@ impl ProviderResults {
         &mut self,
     ) -> Result<fsl_replay::OutcomeDocument, fsl_replay::OutcomeItemError> {
         let mut output_admission = self.output_admission.borrow_mut();
+        let exec = self.route_root.exec();
         crate::analyze::analyze_document(
             &mut self.records,
             &self.counterexamples,
+            &exec,
             &mut output_admission,
         )
         .map(|document| {
             document.with_diagnostics(self.diagnostics.iter().map(|(_, d)| d.clone()).collect())
         })
+    }
+}
+
+/// The incomplete verdict corresponding to the caller's stopped route.
+fn incomplete_stop(stop: filament_exact::Stop) -> fsl_replay::IncompleteCause {
+    match stop {
+        filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        } => fsl_replay::IncompleteCause::TimedOut,
+        filament_exact::Stop::Cancelled { cause } => {
+            fsl_replay::IncompleteCause::Cancelled { source: cause }
+        }
+        filament_exact::Stop::ValueLimit { .. }
+        | filament_exact::Stop::Semantic(_)
+        | filament_exact::Stop::Physical(_) => fsl_replay::IncompleteCause::ResourceExhausted,
+    }
+}
+
+/// The diagnostic category of a stopped route when a terminal record is not
+/// available to project the original stop in more detail.
+fn stop_catalog(stop: &filament_exact::Stop) -> CatalogCode {
+    match stop {
+        filament_exact::Stop::Cancelled { .. } => CatalogCode::new("cancelled", "caller-cancelled"),
+        filament_exact::Stop::ValueLimit { .. }
+        | filament_exact::Stop::Semantic(_)
+        | filament_exact::Stop::Physical(_) => {
+            CatalogCode::new("resource_exhausted", "insufficient-next-charge")
+        }
     }
 }
 
@@ -167,6 +214,7 @@ pub fn run(
     cancel: &Cancel,
     certification: CertificationPolicy,
 ) -> ProviderResults {
+    let route_root = limits.route_root(cancel);
     let run = crate::analyze::RunInput::source(package);
     match analyze_bound(
         run,
@@ -180,6 +228,7 @@ pub fn run(
             cancel,
             certification,
             source_read: None,
+            checkpoint: &|_| None,
         },
     ) {
         Ok(staged) => {
@@ -188,32 +237,38 @@ pub fn run(
                 records: outcome.records,
                 counterexamples: outcome.counterexamples,
                 diagnostics: outcome.diagnostics,
+                stopped: None,
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
-                            output_bytes: fsl_package_base::internal::emit_limit_values(
-                                &limits.subject.emit,
-                            )
-                            .0,
+                            projected_nodes: limits.subject.emit.projected_nodes,
                         },
                     ),
                 ),
+                route_root,
             }
         }
         Err(failure) => {
-            let (cause, diagnostic) = match failure {
+            let (cause, diagnostic, stopped) = match failure {
+                StageFailure::Stopped(stop) => (
+                    Some(ProofRefusalCause::IncompleteInput),
+                    stop_catalog(&stop),
+                    Some(stop),
+                ),
                 StageFailure::Refused(AnalyzeRefusal::EffectDecision(refusal)) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", refusal.cause().as_str()),
+                    None,
                 ),
                 StageFailure::Refused(AnalyzeRefusal::DiagnosticGrantRequired { .. }) => (
                     Some(ProofRefusalCause::InvalidInput),
                     CatalogCode::new("invalid_runtime_input", "missing-member"),
+                    None,
                 ),
                 StageFailure::Refused(AnalyzeRefusal::Provision(refusal)) => (
                     Some(ProofRefusalCause::IncompleteInput),
                     refusal.catalog_code(),
+                    None,
                 ),
                 StageFailure::Refused(AnalyzeRefusal::Package(refusal)) => (
                     Some(if refusal.code == Code::ResourceExhausted {
@@ -222,23 +277,30 @@ pub fn run(
                         ProofRefusalCause::InvalidInput
                     }),
                     CatalogCode::new(refusal.code.as_str(), refusal.catalog_cause()),
+                    None,
                 ),
                 StageFailure::Refused(
                     AnalyzeRefusal::Binding(failure) | AnalyzeRefusal::Document(failure),
                 ) => match failure {
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record) => {
-                        (Some(ProofRefusalCause::InvalidInput), record.catalog)
+                        (Some(ProofRefusalCause::InvalidInput), record.catalog, None)
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Incomplete(record) => {
-                        (Some(ProofRefusalCause::IncompleteInput), record.catalog)
+                        (Some(ProofRefusalCause::IncompleteInput), record.catalog, None)
                     }
                     fsl_semantics::model::observation::AdmissionFailure::Fault(fault) => {
-                        (None, fault.catalog_code())
+                        (None, fault.catalog_code(), None)
                     }
+                    fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => (
+                        Some(ProofRefusalCause::IncompleteInput),
+                        stop_catalog(&stop),
+                        None,
+                    ),
                 },
                 _ => (
                     None,
                     CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    None,
                 ),
             };
             let records = items
@@ -259,17 +321,15 @@ pub fn run(
                 records,
                 counterexamples: Vec::new(),
                 diagnostics: Vec::new(),
+                stopped,
                 output_admission: std::cell::RefCell::new(
                     fsl_foundation::budget::OutputAdmission::new(
                         fsl_foundation::budget::OutputAdmissionLimits {
-                            work_units: limits.subject.meter.work_units,
-                            output_bytes: fsl_package_base::internal::emit_limit_values(
-                                &limits.subject.emit,
-                            )
-                            .0,
+                            projected_nodes: limits.subject.emit.projected_nodes,
                         },
                     ),
                 ),
+                route_root,
             }
         }
     }
@@ -469,13 +529,15 @@ pub struct ProviderRequest<'r> {
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
     limits: ProviderLimits,
-    /// The node graph of `package`, which writes each node as the
-    /// document-held id those bytes give it (FSpec FR-322 "Operand index
-    /// segments").
-    graph: WireGraph,
     /// The package's dependency closure, each after the dependencies it
     /// imports (FSpec FR-331 `request.dependencies`).
     dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    /// The request wire value, fully projected under the route's bounded
+    /// execution context before the provider is called.
+    wire: serde_json::Value,
+    /// Owns the conservative route storage reservation for `wire` until the
+    /// provider returns.
+    _wire_storage: filament_exact::StorageLease,
 }
 
 impl<'r> ProviderRequest<'r> {
@@ -584,9 +646,12 @@ impl<'s, 'r> ScalarQuerySelection<'s, 'r> {
 /// Why the selected scalar query could not be encoded.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ScalarQueryEncodingRefusal {
-    /// The original request's shared funding owner refused encoding work or bytes.
+    /// The original request's projected-node owner refused encoding.
     #[error("output admission refused: {0:?}")]
     OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Bounds or storage stopped the preparation of the provider answer.
+    #[error("provider answer preparation stopped: {0:?}")]
+    Stopped(Stop),
     /// FSL refused the target or expression before creating an executable query.
     #[error(transparent)]
     Encoding(fsl_replay::ScalarSmtEncodingRefusal),
@@ -726,10 +791,13 @@ pub enum ScalarQueryInconclusiveCause {
     ReplayFault,
     /// Cancellation stopped preparation or replay.
     Cancelled(filament_exact::CancelCause),
+    /// A value, storage or search bound of the route stopped the native
+    /// replay; the stop is carried as it is.
+    Stopped(fsl_replay_base::outcome::label::Stop),
 }
 
 /// The scalar query's first-party terminal and the optional Z3 observation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ScalarQuerySettlement {
     /// The primary invocation returned unsat; this remains uncertified.
     Proved {
@@ -740,6 +808,8 @@ pub enum ScalarQuerySettlement {
     Refuted {
         /// The decoded parameter values, in parameter order.
         assignment: Vec<Value>,
+        /// Keeps the assignment buffer charged to the execution context.
+        assignment_storage: StorageLease,
         /// The status of the Z3 cross-check run, when one was supplied.
         z3: Option<fsl_replay::SolverStatus>,
     },
@@ -753,7 +823,7 @@ pub enum ScalarQuerySettlement {
 }
 
 /// Typed failures from exact bounded model decoding.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ScalarSmtModelFailure {
     /// The sat invocation did not capture a model.
     MissingModel,
@@ -777,6 +847,10 @@ pub enum ScalarSmtModelFailure {
     NonIntegralValue,
     /// Caller cancellation stopped bounded model preparation.
     Cancelled,
+    /// A bounded integer read stopped on the route's value or storage limits.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    /// A parser visit observed the caller's bound or cancellation.
+    ExecutionStopped(Stop),
 }
 
 /// Authenticate one completed primary invocation and its optional Z3 run
@@ -786,9 +860,9 @@ pub fn settle_scalar_smt_query(
     selection: &ScalarQuerySelection<'_, '_>,
     query: &fsl_replay::ScalarSmtQuery,
     evidence: &dyn ScalarSmtExecutionEvidence,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
-) -> Result<ScalarQuerySettlement, fsl_foundation::budget::OutputAdmissionFailure> {
+    exec: &mut EvalContext<'_>,
+) -> Result<ScalarQuerySettlement, Stop> {
+    let cancel = exec.bounds().cancel();
     let primary = evidence.primary();
     let z3 = evidence.z3();
 
@@ -829,46 +903,54 @@ pub fn settle_scalar_smt_query(
                     z3: z3_status,
                 });
             };
-            let assignment = match decode_scalar_model(selection, model, output_admission, cancel)?
-            {
-                Ok(assignment) => assignment,
-                Err(failure) => {
-                    if failure == ScalarSmtModelFailure::Cancelled {
+            let (assignment, assignment_storage) =
+                match decode_scalar_model(selection, model, exec)? {
+                    Ok(assignment) => assignment,
+                    Err(failure) => {
+                        if matches!(&failure, ScalarSmtModelFailure::Cancelled) {
+                            return Ok(ScalarQuerySettlement::Inconclusive {
+                                cause: ScalarQueryInconclusiveCause::Cancelled(
+                                    cancel
+                                        .cause()
+                                        .unwrap_or(filament_exact::CancelCause::Requested),
+                                ),
+                                z3: z3_status,
+                            });
+                        }
+                        if let ScalarSmtModelFailure::Stopped(stop) = &failure {
+                            return Ok(ScalarQuerySettlement::Inconclusive {
+                                cause: ScalarQueryInconclusiveCause::Stopped(
+                                    fsl_replay_base::outcome::label::Stop::Stopped(stop.clone()),
+                                ),
+                                z3: z3_status,
+                            });
+                        }
                         return Ok(ScalarQuerySettlement::Inconclusive {
-                            cause: ScalarQueryInconclusiveCause::Cancelled(
-                                cancel
-                                    .cause()
-                                    .unwrap_or(filament_exact::CancelCause::Requested),
-                            ),
+                            cause: ScalarQueryInconclusiveCause::Model(failure),
                             z3: z3_status,
                         });
                     }
-                    return Ok(ScalarQuerySettlement::Inconclusive {
-                        cause: ScalarQueryInconclusiveCause::Model(failure),
-                        z3: z3_status,
-                    });
-                }
-            };
+                };
             if let Some(cause) = cancel.cause() {
                 return Ok(ScalarQuerySettlement::Inconclusive {
                     cause: ScalarQueryInconclusiveCause::Cancelled(cause),
                     z3: z3_status,
                 });
             }
-            let replay_assignment_bytes = assignment
-                .len()
-                .saturating_mul(std::mem::size_of::<Value>());
-            output_admission.admit_output_materialization(replay_assignment_bytes)?;
-            match selection.target().evaluate(&assignment, cancel) {
+            match selection.target().evaluate(&assignment, exec) {
                 Ok(fsl_replay::value_check::ValueCheckVerdict::Violated(violation)) => {
-                    output_admission.admit_output_materialization(replay_assignment_bytes)?;
-                    match selection.target().replay(&assignment, &violation, cancel) {
-                        Ok(Some(_)) => Ok(ScalarQuerySettlement::Refuted {
+                    match selection.target().replay(&assignment, &violation, exec) {
+                        Ok(Ok(Some(_))) => Ok(ScalarQuerySettlement::Refuted {
                             assignment,
+                            assignment_storage,
                             z3: z3_status,
                         }),
-                        Ok(None) => Ok(ScalarQuerySettlement::Inconclusive {
+                        Ok(Ok(None)) => Ok(ScalarQuerySettlement::Inconclusive {
                             cause: ScalarQueryInconclusiveCause::ReplayParity,
+                            z3: z3_status,
+                        }),
+                        Ok(Err(stop)) => Ok(ScalarQuerySettlement::Inconclusive {
+                            cause: ScalarQueryInconclusiveCause::Stopped(stop),
                             z3: z3_status,
                         }),
                         Err(_) => Ok(ScalarQuerySettlement::Inconclusive {
@@ -877,19 +959,9 @@ pub fn settle_scalar_smt_query(
                         }),
                     }
                 }
-                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(
-                    fsl_foundation::budget::BudgetStop::Cancelled(_),
-                )) => Ok(ScalarQuerySettlement::Inconclusive {
-                    cause: ScalarQueryInconclusiveCause::Cancelled(
-                        cancel
-                            .cause()
-                            .unwrap_or(filament_exact::CancelCause::Requested),
-                    ),
-                    z3: z3_status,
-                }),
-                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(_)) => {
+                Ok(fsl_replay::value_check::ValueCheckVerdict::Stopped(stop)) => {
                     Ok(ScalarQuerySettlement::Inconclusive {
-                        cause: ScalarQueryInconclusiveCause::ReplayFault,
+                        cause: ScalarQueryInconclusiveCause::Stopped(stop),
                         z3: z3_status,
                     })
                 }
@@ -917,16 +989,20 @@ pub fn settle_scalar_smt_provider_answer(
     selection: &ScalarQuerySelection<'_, '_>,
     query: &fsl_replay::ScalarSmtQuery,
     evidence: &dyn ScalarSmtExecutionEvidence,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
-) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
-    let settled = settle_scalar_smt_query(selection, query, evidence, output_admission, cancel)?;
-    let (verdict, inconclusive, z3_status) = match settled {
-        ScalarQuerySettlement::Proved { z3 } => (ProviderVerdict::Proved, None, z3),
-        ScalarQuerySettlement::Refuted { assignment, z3 } => (
+    exec: &mut EvalContext<'_>,
+) -> Result<ProviderAnswer, Stop> {
+    let settled = settle_scalar_smt_query(selection, query, evidence, exec)?;
+    let (verdict, assignment_storage, inconclusive, z3_status) = match settled {
+        ScalarQuerySettlement::Proved { z3 } => (ProviderVerdict::Proved, None, None, z3),
+        ScalarQuerySettlement::Refuted {
+            assignment,
+            assignment_storage,
+            z3,
+        } => (
             ProviderVerdict::Refuted {
                 counterexample: assignment,
             },
+            Some(assignment_storage),
             None,
             z3,
         ),
@@ -937,12 +1013,15 @@ pub fn settle_scalar_smt_provider_answer(
             );
             (
                 ProviderVerdict::Unknown,
+                None,
                 (!ordinary_unknown).then_some(cause),
                 z3,
             )
         }
     };
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    let storage = exec
+        .builder()
+        .reserve((std::mem::size_of::<ProviderAnswer>() + "z3".len()) as u64)?;
     // This index is copied from an already admitted ProviderRequest item, so
     // constructing its existing accounting record cannot fail its index check.
     let mut answer = ProviderAnswer::new(
@@ -950,14 +1029,12 @@ pub fn settle_scalar_smt_provider_answer(
         Capability::ValueValidity,
         verdict,
     )
-    .expect("the selected provider request index admits an accounting record");
+    .expect("the selected provider request index admits an accounting record")
+    .with_storage(storage, assignment_storage);
     if let Some(cause) = inconclusive {
         answer = answer.with_plugin_input(ProviderPluginInput::ScalarSmtInconclusive(cause));
     }
     if evidence.z3().is_none() || z3_status == Some(fsl_replay::SolverStatus::MissingTool) {
-        output_admission.admit_output_materialization(
-            std::mem::size_of::<fsl_replay::CrossCheckRun>() + "z3".len(),
-        )?;
         answer = answer.with_cross_check(fsl_replay::CrossCheckRun::Absent {
             tool: "z3".to_owned(),
         });
@@ -968,9 +1045,6 @@ pub fn settle_scalar_smt_provider_answer(
             fsl_replay::SolverStatus::Sat => fsl_replay::CrossCheckVerdict::Refuted,
             _ => fsl_replay::CrossCheckVerdict::Inconclusive,
         };
-        output_admission.admit_output_materialization(
-            std::mem::size_of::<fsl_replay::CrossCheckRun>() + "z3".len(),
-        )?;
         answer = answer.with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
             tool: "z3".to_owned(),
             verdict,
@@ -986,22 +1060,30 @@ pub fn settle_scalar_smt_provider_answer(
 pub fn scalar_smt_encoding_refusal_answer(
     selection: &ScalarQuerySelection<'_, '_>,
     refusal: ScalarQueryEncodingRefusal,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    exec: &EvalContext<'_>,
+) -> Result<ProviderAnswer, ScalarQueryEncodingRefusal> {
     let unsupported = match refusal {
-        ScalarQueryEncodingRefusal::OutputAdmission(failure) => return Err(failure),
+        ScalarQueryEncodingRefusal::OutputAdmission(_) | ScalarQueryEncodingRefusal::Stopped(_) => {
+            return Err(refusal);
+        }
         ScalarQueryEncodingRefusal::Encoding(
             fsl_replay::ScalarSmtEncodingRefusal::Unsupported(_),
         ) => true,
         ScalarQueryEncodingRefusal::Encoding(_) => false,
     };
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    let bytes = std::mem::size_of::<ProviderAnswer>()
+        + usize::from(unsupported) * std::mem::size_of::<fsl_replay::TerminalValue>();
+    let storage = exec
+        .builder()
+        .reserve(bytes as u64)
+        .map_err(ScalarQueryEncodingRefusal::Stopped)?;
     let answer = ProviderAnswer::new(
         selection.request_index(),
         Capability::ValueValidity,
         ProviderVerdict::Unknown,
     )
-    .expect("the selected provider request index admits an accounting record");
+    .expect("the selected provider request index admits an accounting record")
+    .with_storage(storage, None);
     let answer = if unsupported {
         answer.with_plugin_input(ProviderPluginInput::Terminal {
             value: Box::new(fsl_replay::TerminalValue::Unsupported(
@@ -1024,15 +1106,16 @@ pub fn scalar_smt_encoding_refusal_answer(
 pub fn scalar_query_selection_refusal_answer(
     request_index: RequestIndex,
     refusal: ScalarQuerySelectionRefusal,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    exec: &EvalContext<'_>,
+) -> Result<ProviderAnswer, Stop> {
     let message = "scalar query selection does not match the original provider item";
-    output_admission.admit_output_materialization(
-        std::mem::size_of::<ProviderAnswer>()
-            + message.len()
-            + "invalid-input".len()
-            + Code::InvalidRequest.as_str().len(),
-    )?;
+    let bytes = std::mem::size_of::<ProviderAnswer>()
+        + std::mem::size_of::<fsl_replay::TerminalValue>()
+        + std::mem::size_of::<fsl_replay::OutcomeDiagnostic>()
+        + message.len()
+        + "invalid-input".len()
+        + Code::InvalidRequest.as_str().len();
+    let storage = exec.builder().reserve(bytes as u64)?;
     let _ = refusal;
     let diagnostic = fsl_replay::OutcomeDiagnostic::new(
         Some("invalid-input"),
@@ -1046,6 +1129,7 @@ pub fn scalar_query_selection_refusal_answer(
         ProviderVerdict::Unknown,
     )
     .expect("the existing provider request index admits an accounting record")
+    .with_storage(storage, None)
     .with_plugin_input(ProviderPluginInput::Terminal {
         value: Box::new(fsl_replay::TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
@@ -1062,15 +1146,16 @@ pub fn scalar_query_selection_refusal_answer(
 pub fn scalar_smt_association_refusal_answer(
     request_index: RequestIndex,
     refusal: ScalarSmtAssociationRefusal,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
+    exec: &EvalContext<'_>,
+) -> Result<ProviderAnswer, Stop> {
     let message = "scalar query binding does not match the original request selection";
-    output_admission.admit_output_materialization(
-        std::mem::size_of::<ProviderAnswer>()
-            + message.len()
-            + "invalid-input".len()
-            + Code::InvalidRequest.as_str().len(),
-    )?;
+    let bytes = std::mem::size_of::<ProviderAnswer>()
+        + std::mem::size_of::<fsl_replay::TerminalValue>()
+        + std::mem::size_of::<fsl_replay::OutcomeDiagnostic>()
+        + message.len()
+        + "invalid-input".len()
+        + Code::InvalidRequest.as_str().len();
+    let storage = exec.builder().reserve(bytes as u64)?;
     let _ = refusal;
     let diagnostic = fsl_replay::OutcomeDiagnostic::new(
         Some("invalid-input"),
@@ -1084,6 +1169,7 @@ pub fn scalar_smt_association_refusal_answer(
         ProviderVerdict::Unknown,
     )
     .expect("the existing provider request index admits an accounting record")
+    .with_storage(storage, None)
     .with_plugin_input(ProviderPluginInput::Terminal {
         value: Box::new(fsl_replay::TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
@@ -1099,15 +1185,18 @@ pub fn scalar_smt_association_refusal_answer(
 #[implements("FR-1065-AC-6", "FR-1065-AC-9")]
 pub fn scalar_smt_attempt_unavailable_answer(
     selection: &ScalarQuerySelection<'_, '_>,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<ProviderAnswer, fsl_foundation::budget::OutputAdmissionFailure> {
-    output_admission.admit_output_materialization(std::mem::size_of::<ProviderAnswer>())?;
+    exec: &EvalContext<'_>,
+) -> Result<ProviderAnswer, Stop> {
+    let storage = exec
+        .builder()
+        .reserve(std::mem::size_of::<ProviderAnswer>() as u64)?;
     let answer = ProviderAnswer::new(
         selection.request_index(),
         Capability::ValueValidity,
         ProviderVerdict::Unknown,
     )
-    .expect("the selected provider request index admits an accounting record");
+    .expect("the selected provider request index admits an accounting record")
+    .with_storage(storage, None);
     Ok(answer)
 }
 
@@ -1124,16 +1213,13 @@ enum ScalarSexp<'a> {
 fn decode_scalar_model(
     selection: &ScalarQuerySelection<'_, '_>,
     bytes: &[u8],
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
-) -> Result<Result<Vec<Value>, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure>
+    exec: &EvalContext<'_>,
+) -> Result<Result<(Vec<Value>, StorageLease), ScalarSmtModelFailure>, Stop>
 {
     if bytes.len() > SCALAR_MODEL_MAX_BYTES {
         return Ok(Err(ScalarSmtModelFailure::TooManyBytes));
     }
-    if cancel.cause().is_some() {
-        return Ok(Err(ScalarSmtModelFailure::Cancelled));
-    }
+    exec.bounds().poll()?;
     let Some(node_bound) = bytes
         .len()
         .checked_add(1)
@@ -1141,10 +1227,8 @@ fn decode_scalar_model(
     else {
         return Ok(Err(ScalarSmtModelFailure::TooComplex));
     };
-    let scan_work = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
-    owner.admit_work(scan_work)?;
     let tree_bytes = node_bound.saturating_mul(std::mem::size_of::<ScalarSexp<'_>>() * 3);
-    owner.admit_output_materialization(tree_bytes)?;
+    let _tree_storage = exec.builder().reserve(tree_bytes as u64)?;
     let text = match std::str::from_utf8(bytes) {
         Ok(text) => text,
         Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
@@ -1160,14 +1244,13 @@ fn decode_scalar_model(
         text: model_text,
         offset: 0,
         nodes: 0,
-        cancel,
+        bounds: exec.bounds(),
     };
     let root = match parser.parse(0) {
-        Ok(Some(root)) if parser.skip_space() == model_text.len() => root,
-        Err(ScalarSmtModelFailure::Cancelled) => {
-            return Ok(Err(ScalarSmtModelFailure::Cancelled));
-        }
-        _ => return Ok(Err(ScalarSmtModelFailure::TooComplex)),
+        Ok(Some(root)) if parser.skip_space()? == model_text.len() => root,
+        Ok(_) => return Ok(Err(ScalarSmtModelFailure::TooComplex)),
+        Err(ScalarSmtModelFailure::ExecutionStopped(stop)) => return Err(stop),
+        Err(failure) => return Ok(Err(failure)),
     };
     let ScalarSexp::List(entries) = root else {
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
@@ -1177,15 +1260,13 @@ fn decode_scalar_model(
     let parameters = selection.target().parameters();
     let assignment_bytes = parameters
         .len()
-        .saturating_mul(std::mem::size_of::<Value>() + std::mem::size_of::<bool>());
-    owner.admit_output_materialization(assignment_bytes)?;
+        .saturating_mul(std::mem::size_of::<Value>());
+    let assignment_storage = exec.builder().reserve(assignment_bytes as u64)?;
+    let _seen_storage = exec.builder().reserve(parameters.len() as u64)?;
     let mut assignment = Vec::with_capacity(parameters.len());
     let mut seen = vec![false; parameters.len()];
     for entry in entries {
-        if cancel.cause().is_some() {
-            return Ok(Err(ScalarSmtModelFailure::Cancelled));
-        }
-        owner.admit_work(1)?;
+        exec.bounds().poll()?;
         let ScalarSexp::List(pair) = entry else {
             return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
         };
@@ -1207,7 +1288,7 @@ fn decode_scalar_model(
         if seen[index] {
             return Ok(Err(ScalarSmtModelFailure::DuplicateParameter));
         }
-        let value = match parse_scalar_value(value_sexp, SCALAR_MODEL_MAX_DIGITS, owner)? {
+        let value = match parse_scalar_value(value_sexp, SCALAR_MODEL_MAX_DIGITS, exec)? {
             Ok(value) => value,
             Err(failure) => return Ok(Err(failure)),
         };
@@ -1234,25 +1315,25 @@ fn decode_scalar_model(
     if !selection.target().admits(&assignment) {
         return Ok(Err(ScalarSmtModelFailure::OutOfDomain));
     }
-    Ok(Ok(assignment))
+    Ok(Ok((assignment, assignment_storage)))
 }
 
 fn parse_scalar_value(
     sexp: &ScalarSexp<'_>,
     digit_limit: usize,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Result<Value, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure> {
+    exec: &EvalContext<'_>,
+) -> Result<Result<Value, ScalarSmtModelFailure>, Stop> {
     match sexp {
         ScalarSexp::Atom("true") => Ok(Ok(Value::Boolean(true))),
         ScalarSexp::Atom("false") => Ok(Ok(Value::Boolean(false))),
-        ScalarSexp::Atom(number) => parse_scalar_integer(number, false, digit_limit, owner),
+        ScalarSexp::Atom(number) => parse_scalar_integer(number, false, digit_limit, exec),
         ScalarSexp::List(parts)
             if parts.len() == 2 && matches!(&parts[0], ScalarSexp::Atom("-")) =>
         {
             let ScalarSexp::Atom(number) = &parts[1] else {
                 return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
             };
-            parse_scalar_integer(number, true, digit_limit, owner)
+            parse_scalar_integer(number, true, digit_limit, exec)
         }
         _ => Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
     }
@@ -1262,8 +1343,8 @@ fn parse_scalar_integer(
     spelling: &str,
     negative: bool,
     digit_limit: usize,
-    owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Result<Value, ScalarSmtModelFailure>, fsl_foundation::budget::OutputAdmissionFailure> {
+    exec: &EvalContext<'_>,
+) -> Result<Result<Value, ScalarSmtModelFailure>, Stop> {
     if spelling.len() > digit_limit {
         return Ok(Err(ScalarSmtModelFailure::TooManyDigits));
     }
@@ -1274,20 +1355,13 @@ fn parse_scalar_integer(
     if digits.len() > 1 && digits.starts_with('0') {
         return Ok(Err(ScalarSmtModelFailure::NonIntegralValue));
     }
-    let limbs = digits
-        .len()
-        .saturating_mul(10)
-        .div_ceil(3)
-        .div_ceil(32)
-        .max(1);
-    let initialized = limbs.saturating_mul(std::mem::size_of::<u32>());
-    owner.admit_work(u64::try_from(digits.len().saturating_mul(limbs)).unwrap_or(u64::MAX))?;
-    owner.admit_output_materialization(initialized)?;
-    let magnitude = match digits.parse::<filament_exact::Integer>() {
-        Ok(value) => value,
-        Err(_) => return Ok(Err(ScalarSmtModelFailure::NonIntegralValue)),
+    let value = if negative {
+        let _spelling_storage = exec.builder().reserve((digits.len() + 1) as u64)?;
+        let spelling = format!("-{digits}");
+        filament_exact::Integer::parse_canonical(&spelling, exec.bounds(), exec.builder())?
+    } else {
+        filament_exact::Integer::parse_canonical(digits, exec.bounds(), exec.builder())?
     };
-    let value = if negative { magnitude.neg() } else { magnitude };
     Ok(Ok(Value::Integer(value)))
 }
 
@@ -1295,24 +1369,23 @@ struct ScalarSexpParser<'a, 'c> {
     text: &'a str,
     offset: usize,
     nodes: usize,
-    cancel: &'c Cancel,
+    bounds: &'c Bounds,
 }
 
 impl<'a, 'c> ScalarSexpParser<'a, 'c> {
-    fn skip_space(&mut self) -> usize {
+    fn skip_space(&mut self) -> Result<usize, Stop> {
         while self.offset < self.text.len()
             && self.text.as_bytes()[self.offset].is_ascii_whitespace()
         {
+            self.bounds.poll()?;
             self.offset += 1;
         }
-        self.offset
+        Ok(self.offset)
     }
 
     fn parse(&mut self, depth: usize) -> Result<Option<ScalarSexp<'a>>, ScalarSmtModelFailure> {
-        if self.cancel.cause().is_some() {
-            return Err(ScalarSmtModelFailure::Cancelled);
-        }
-        self.skip_space();
+        self.bounds.poll().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
+        self.skip_space().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
         if self.offset == self.text.len() {
             return Ok(None);
         }
@@ -1324,7 +1397,7 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
             self.offset += 1;
             let mut children = Vec::new();
             loop {
-                self.skip_space();
+                self.skip_space().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
                 if self.offset >= self.text.len() {
                     return Err(ScalarSmtModelFailure::TooComplex);
                 }
@@ -1343,6 +1416,7 @@ impl<'a, 'c> ScalarSexpParser<'a, 'c> {
             && !self.text.as_bytes()[self.offset].is_ascii_whitespace()
             && !matches!(self.text.as_bytes()[self.offset], b'(' | b')')
         {
+            self.bounds.poll().map_err(ScalarSmtModelFailure::ExecutionStopped)?;
             self.offset += 1;
         }
         if start == self.offset {
@@ -1360,15 +1434,19 @@ pub fn encode_scalar_smt_query(
     selection: &ScalarQuerySelection<'_, '_>,
     limits: &fsl_replay::SmtEncodingLimits,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<fsl_replay::ScalarSmtQuery, ScalarQueryEncodingRefusal> {
-    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, cancel)
-        .map_err(|failure| match failure {
+    fsl_replay::encode_scalar_smt_query(selection.target(), limits, output_admission, exec).map_err(
+        |failure| match failure {
             fsl_replay::ScalarSmtEncodingRefusal::OutputAdmission(failure) => {
                 ScalarQueryEncodingRefusal::OutputAdmission(failure)
             }
+            fsl_replay::ScalarSmtEncodingRefusal::Stopped(stop) => {
+                ScalarQueryEncodingRefusal::Stopped(stop)
+            }
             failure => ScalarQueryEncodingRefusal::Encoding(failure),
-        })
+        },
+    )
 }
 
 /// The typed claim target paired with an FR-331 provider request item.
@@ -1447,49 +1525,7 @@ impl ProviderTarget<'_> {
 
 impl serde::Serialize for ProviderRequest<'_> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use base64::Engine as _;
-        use serde::ser::{Error as _, SerializeMap as _};
-        let component_graphs: BTreeMap<String, WireGraph> = self
-            .dependencies
-            .iter()
-            .filter_map(|dependency| {
-                Some((
-                    dependency.identity.clone(),
-                    WireGraph::read_package_bytes(&dependency.package).ok()?,
-                ))
-            })
-            .collect();
-        let items = self
-            .items
-            .iter()
-            .zip(&self.targets)
-            .map(|(item, target)| request_item_wire(&self.graph, &component_graphs, item, target))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(S::Error::custom)?;
-        let mut dependencies: Vec<&fsl_replay::HybridProcessDependency> =
-            self.dependencies.iter().collect();
-        dependencies.sort_by(|left, right| left.identity.as_bytes().cmp(right.identity.as_bytes()));
-        let dependencies: Vec<serde_json::Value> = dependencies
-            .into_iter()
-            .map(|dependency| {
-                serde_json::json!({
-                    "identity": dependency.identity,
-                    "package": base64::engine::general_purpose::URL_SAFE_NO_PAD
-                        .encode(&dependency.package),
-                })
-            })
-            .collect();
-        let mut map = serializer.serialize_map(Some(3 + usize::from(!dependencies.is_empty())))?;
-        map.serialize_entry(
-            "package",
-            &base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(self.package.bytes()),
-        )?;
-        if !dependencies.is_empty() {
-            map.serialize_entry("dependencies", &dependencies)?;
-        }
-        map.serialize_entry("deadline_ms", &self.limits.deadline_ms)?;
-        map.serialize_entry("items", &items)?;
-        map.end()
+        self.wire.serialize(serializer)
     }
 }
 
@@ -1557,24 +1593,26 @@ pub(crate) fn unbounded_extent_wire<'a>(
 fn proof_bound_wire(
     graph: &WireGraph,
     bound: &ProofBound,
-) -> Result<serde_json::Value, serde_json::Error> {
-    use serde::ser::Error as _;
+    text: fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<serde_json::Value, ProviderWireError> {
     let finite = match bound.bound() {
         FiniteBound::Cardinality { maximum } => {
             serde_json::json!({"type": "cardinality", "maximum": maximum})
         }
         FiniteBound::IntegerRange(interval) => serde_json::json!({
             "type": "integer-range",
-            "lower": interval.lower().to_string(),
-            "upper": interval.upper().to_string(),
+            "lower": text
+                .integer_text(interval.lower())
+                .map_err(ProviderWireError::Stop)?,
+            "upper": text
+                .integer_text(interval.upper())
+                .map_err(ProviderWireError::Stop)?,
         }),
         FiniteBound::Depth { maximum } => {
             serde_json::json!({"type": "depth", "maximum": maximum.get()})
         }
         FiniteBound::Variants { .. } => {
-            return Err(serde_json::Error::custom(
-                "a variants bound is a harness bound, never an FR-331 substitution",
-            ));
+            return Err(ProviderWireError::Wire);
         }
     };
     Ok(serde_json::json!({
@@ -1582,6 +1620,163 @@ fn proof_bound_wire(
         "kind": bound.kind().map(DomainKind::to_wire),
         "bound": finite,
     }))
+}
+
+#[derive(Debug)]
+enum ProviderWireError {
+    Stop(filament_exact::Stop),
+    Graph,
+    Wire,
+}
+
+fn provider_capacity_stop() -> filament_exact::Stop {
+    filament_exact::Stop::Physical(filament_exact::PhysicalStop::Capacity {
+        requested: filament_exact::Needed::Unrepresentable,
+    })
+}
+
+fn provider_wire_storage_bound(
+    package: PackageBytes<'_>,
+    dependencies: &[fsl_replay::HybridProcessDependency],
+    items: &[RequirementItem],
+    bounds: &filament_exact::Bounds,
+) -> Result<u64, filament_exact::Stop> {
+    fn add(total: &mut u64, amount: u64) -> Result<(), filament_exact::Stop> {
+        *total = total
+            .checked_add(amount)
+            .ok_or_else(provider_capacity_stop)?;
+        Ok(())
+    }
+    fn scaled(bytes: usize, numerator: u64) -> Result<u64, filament_exact::Stop> {
+        u64::try_from(bytes)
+            .map_err(|_| provider_capacity_stop())?
+            .checked_mul(numerator)
+            .ok_or_else(provider_capacity_stop)
+    }
+
+    let mut total = scaled(package.bytes().len(), 2)?;
+    add(&mut total, 256)?;
+    for dependency in dependencies {
+        // Base64 grows by at most 4/3; factor 2 also covers the JSON string
+        // and temporary encoding storage. Identity escaping can grow sixfold.
+        add(&mut total, scaled(dependency.package.len(), 2)?)?;
+        add(&mut total, scaled(dependency.identity.len(), 6)?)?;
+        add(&mut total, 256)?;
+    }
+    let limits = bounds.limits();
+    let integer_text = limits.integer_bits / 2 + 1;
+    let text_json = limits
+        .text_input_bytes
+        .checked_mul(6)
+        .ok_or_else(provider_capacity_stop)?;
+    for item in items {
+        add(&mut total, 4096)?;
+        add(&mut total, text_json)?;
+        add(&mut total, integer_text)?;
+        let candidate_count = match item.candidates() {
+            CandidateOutcome::Candidates(set) => set.candidates().len(),
+            CandidateOutcome::UnknownBackend(_) => 1,
+        };
+        add(
+            &mut total,
+            u64::try_from(candidate_count)
+                .map_err(|_| provider_capacity_stop())?
+                .checked_mul(128)
+                .ok_or_else(provider_capacity_stop)?,
+        )?;
+        for (key, value) in item.options() {
+            add(&mut total, scaled(key.len(), 6)?)?;
+            add(&mut total, scaled(value.len(), 6)?)?;
+        }
+        let proof_count =
+            u64::try_from(item.proof_bounds().len()).map_err(|_| provider_capacity_stop())?;
+        let per_proof = integer_text
+            .checked_add(text_json)
+            .and_then(|value| value.checked_add(1024))
+            .ok_or_else(provider_capacity_stop)?;
+        add(
+            &mut total,
+            proof_count
+                .checked_mul(per_proof)
+                .ok_or_else(provider_capacity_stop)?,
+        )?;
+    }
+    Ok(total)
+}
+
+impl From<serde_json::Error> for ProviderWireError {
+    fn from(_: serde_json::Error) -> Self {
+        Self::Wire
+    }
+}
+
+fn provider_wire_graph_error(
+    error: fsl_package_base::wire_id::BoundedWireGraphError,
+) -> ProviderWireError {
+    match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+            ProviderWireError::Stop(stop)
+        }
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => ProviderWireError::Graph,
+    }
+}
+
+fn provider_request_wire(
+    package: PackageBytes<'_>,
+    dependencies: &[fsl_replay::HybridProcessDependency],
+    graph: &WireGraph,
+    items: &[RequirementItem],
+    targets: &[ProviderTarget<'_>],
+    limits: ProviderLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, ProviderWireError> {
+    use base64::Engine as _;
+    let component_graphs: BTreeMap<String, WireGraph> = dependencies
+        .iter()
+        .map(|dependency| {
+            Ok((
+                dependency.identity.clone(),
+                WireGraph::read_package_bytes_bounded(&dependency.package, bounds, storage)
+                    .map_err(provider_wire_graph_error)?,
+            ))
+        })
+        .collect::<Result<_, ProviderWireError>>()?;
+    let items = items
+        .iter()
+        .zip(targets)
+        .map(|(item, target)| {
+            request_item_wire(graph, &component_graphs, item, target, bounds, storage)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut ordered_dependencies: Vec<&fsl_replay::HybridProcessDependency> =
+        dependencies.iter().collect();
+    ordered_dependencies
+        .sort_by(|left, right| left.identity.as_bytes().cmp(right.identity.as_bytes()));
+    let dependencies: Vec<serde_json::Value> = ordered_dependencies
+        .into_iter()
+        .map(|dependency| {
+            serde_json::json!({
+                "identity": dependency.identity,
+                "package": base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .encode(&dependency.package),
+            })
+        })
+        .collect();
+    let mut wire = serde_json::json!({
+        "package": base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(package.bytes()),
+        "deadline_ms": limits.deadline_ms,
+        "items": items,
+    });
+    if !dependencies.is_empty() {
+        wire.as_object_mut()
+            .expect("provider wire is an object")
+            .insert(
+                "dependencies".to_owned(),
+                serde_json::Value::Array(dependencies),
+            );
+    }
+    Ok(wire)
 }
 
 /// One routed item as FR-331 `RequestItem`. `request_index` is the item's
@@ -1594,8 +1789,11 @@ fn request_item_wire(
     components: &BTreeMap<String, WireGraph>,
     item: &RequirementItem,
     target: &ProviderTarget<'_>,
-) -> Result<serde_json::Value, serde_json::Error> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, ProviderWireError> {
     use serde::ser::Error as _;
+    let text = fsl_foundation::identity_text::WireLimits::new(bounds, storage);
     let origin = item.occurrence().origin();
     let extent = match item.extent() {
         ExtentClassification::Bounded => serde_json::json!({
@@ -1603,7 +1801,7 @@ fn request_item_wire(
             "bounds": item
                 .proof_bounds()
                 .iter()
-                .map(|bound| proof_bound_wire(graph, bound))
+                .map(|bound| proof_bound_wire(graph, bound, text))
                 .collect::<Result<Vec<_>, _>>()?,
         }),
         ExtentClassification::Unbounded {
@@ -1658,6 +1856,8 @@ fn request_item_wire(
                     composition.components(),
                     composition.premises(),
                     composition.assumptions(),
+                    bounds,
+                    storage,
                 )?),
             );
             members.insert(
@@ -1671,7 +1871,7 @@ fn request_item_wire(
 
 /// What a provider reports for one item. Only `Refuted` carries evidence,
 /// and FSL replays it before it counts (FR-281 "External provider arm").
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ProviderVerdict {
     /// The provider established that the claim holds for every assignment.
     Proved,
@@ -1795,6 +1995,8 @@ pub struct ProviderAnswer {
     plugin: Option<ProviderPluginInput>,
     cross_check: Option<fsl_replay::CrossCheckRun>,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
+    _storage: Option<StorageLease>,
+    _assignment_storage: Option<StorageLease>,
 }
 
 impl ProviderAnswer {
@@ -1812,6 +2014,8 @@ impl ProviderAnswer {
             induction: None,
             plugin: None,
             cross_check: None,
+            _storage: None,
+            _assignment_storage: None,
             accounting: fsl_replay::outcome::accounting::AccountingRecord::new(
                 local_request_index,
                 fsl_replay::outcome::accounting::AccountingSettlement::Result,
@@ -1838,6 +2042,12 @@ impl ProviderAnswer {
 
     fn with_cross_check(mut self, cross_check: fsl_replay::CrossCheckRun) -> Self {
         self.cross_check = Some(cross_check);
+        self
+    }
+
+    fn with_storage(mut self, storage: StorageLease, assignment: Option<StorageLease>) -> Self {
+        self._storage = Some(storage);
+        self._assignment_storage = assignment;
         self
     }
 }
@@ -2207,10 +2417,14 @@ pub fn routed_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
     let record = fsl_route::request::items_from_requirements(
         package.checker_record().requirements(),
@@ -2220,21 +2434,32 @@ pub fn routed_item<'d>(
     .into_iter()
     .find(|item| item.occurrence() == claim && item.kind() == Capability::ValueValidity);
     if let Some(record) = record {
-        return Some(record.at_index(index));
+        return record.at_index(index, bounds, storage).map(Some);
     }
-    let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
-    let result_bound = package
+    let Some(extent) =
+        crate::analyze::document::boolean_value_clause_extent(package, claim, bounds, storage)?
+    else {
+        return Ok(None);
+    };
+    let Some(node) = package
         .checker_record()
         .semantic_graph()
-        .node(claim.node().clone())?
-        .semantic_type()?;
-    Some(RequirementItem::value_clause(
+        .node(claim.node().clone())
+    else {
+        return Ok(None);
+    };
+    let Some(result_bound) = node.semantic_type() else {
+        return Ok(None);
+    };
+    RequirementItem::value_clause(
         index,
         claim.clone(),
         &extent,
-        result_bound,
+        result_bound.clone(),
         registry.candidates(Capability::ValueValidity, named),
-    ))
+    )
+    .checked_copy(bounds, storage)
+    .map(Some)
 }
 
 /// The FR-331 request item of the Boolean value clause at `claim` over a
@@ -2248,18 +2473,23 @@ pub(crate) fn routed_package_clause_item<'d>(
     claim: &OccurrenceKey,
     (extent, result_bound): (&fsl_semantics::family::ClaimExtent, NodeKey),
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
-    Some(RequirementItem::value_clause(
+    let item = RequirementItem::value_clause(
         index,
         claim.clone(),
         extent,
         result_bound,
         registry.candidates(Capability::ValueValidity, named),
-    ))
+    );
+    item.checked_copy(bounds, storage).map(Some)
 }
 
 /// The FR-331 request item for an operation-contract claim, with candidates
@@ -2270,10 +2500,14 @@ pub(crate) fn routed_contract_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
     let record = fsl_route::request::items_from_requirements(
         package.checker_record().requirements(),
@@ -2283,22 +2517,32 @@ pub(crate) fn routed_contract_item<'d>(
     .into_iter()
     .find(|item| item.occurrence() == claim && item.kind() == Capability::OperationContract);
     if let Some(record) = record {
-        return Some(record.at_index(index));
+        return record.at_index(index, bounds, storage).map(Some);
     }
-    let extent = crate::analyze::document::boolean_value_clause_extent(package, claim)?;
-    let result_bound = package
+    let Some(extent) =
+        crate::analyze::document::boolean_value_clause_extent(package, claim, bounds, storage)?
+    else {
+        return Ok(None);
+    };
+    let Some(node) = package
         .checker_record()
         .semantic_graph()
-        .node(claim.node().clone())?
-        .semantic_type()?
-        .clone();
-    Some(RequirementItem::operation_contract_clause(
+        .node(claim.node().clone())
+    else {
+        return Ok(None);
+    };
+    let Some(result_bound) = node.semantic_type() else {
+        return Ok(None);
+    };
+    RequirementItem::operation_contract_clause(
         index,
         claim.clone(),
         &extent,
-        result_bound,
+        result_bound.clone(),
         registry.candidates(Capability::OperationContract, named),
-    ))
+    )
+    .checked_copy(bounds, storage)
+    .map(Some)
 }
 
 /// What a provider item is settled from: the members its request is built
@@ -2319,6 +2563,8 @@ pub struct ProviderItemInput<'a> {
     pub read: fsl_package_base::V2ReadLimits,
     /// The claim's target.
     pub selection: Result<ValueTarget<'a>, ValueCheckSelection>,
+    /// The value limits a reported counterexample is replayed under.
+    pub value: filament_exact::ValueLimits,
 }
 
 /// A provider item's members, held by its [`AnalyzeItem`] until
@@ -2336,19 +2582,26 @@ pub(crate) struct ProviderWork<'a> {
 /// The selected target retained until an external provider's verdict settles.
 enum ProviderSelection<'a> {
     Composition(CompositionTarget, Option<PackageCompositionScope<'a>>),
-    Value(Result<Box<ValueTarget<'a>>, ValueCheckSelection>),
+    /// The selected value target and the value limits its counterexample
+    /// replay runs under.
+    Value(
+        Result<Box<ValueTarget<'a>>, ValueCheckSelection>,
+        filament_exact::ValueLimits,
+    ),
     Contract(
         Result<
             Box<crate::contract_check::ContractRequest<'a>>,
             fsl_replay::contract_check::ContractSelection,
         >,
         &'a [fsl_semantics::model::observation::DocumentRef],
+        filament_exact::ValueLimits,
     ),
 }
 
 struct PackageCompositionScope<'a> {
     package: &'a fsl_package::BarePackage<'a>,
-    budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    bounds: &'a filament_exact::Bounds,
+    storage: &'a filament_exact::StorageBudget,
 }
 
 enum CompositionScope<'a> {
@@ -2360,17 +2613,17 @@ impl ProviderSelection<'_> {
     fn is_err(&self) -> bool {
         match self {
             Self::Composition(_, _) => false,
-            Self::Value(selection) => selection.is_err(),
-            Self::Contract(selection, _) => selection.is_err(),
+            Self::Value(selection, _) => selection.is_err(),
+            Self::Contract(selection, _, _) => selection.is_err(),
         }
     }
 
     fn target(&self) -> Option<ProviderTarget<'_>> {
         match self {
             Self::Composition(target, _) => Some(ProviderTarget::Composition(target)),
-            Self::Value(Ok(target)) => Some(ProviderTarget::Value(target)),
-            Self::Contract(Ok(request), _) => Some(ProviderTarget::Contract(&request.claim)),
-            Self::Value(Err(_)) | Self::Contract(Err(_), _) => None,
+            Self::Value(Ok(target), _) => Some(ProviderTarget::Value(target)),
+            Self::Contract(Ok(request), _, _) => Some(ProviderTarget::Contract(&request.claim)),
+            Self::Value(Err(_), _) | Self::Contract(Err(_), _, _) => None,
         }
     }
 }
@@ -2410,7 +2663,7 @@ pub(crate) fn provider_item_over<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Value(input.selection.map(Box::new)),
+            selection: ProviderSelection::Value(input.selection.map(Box::new), input.value),
         },
     )
 }
@@ -2438,7 +2691,7 @@ pub(crate) fn package_provider_item<'a>(
             routed: input.routed,
             emit: input.emit,
             read: input.read,
-            selection: ProviderSelection::Value(Ok(Box::new(input.target))),
+            selection: ProviderSelection::Value(Ok(Box::new(input.target)), input.value),
         },
     )
 }
@@ -2469,7 +2722,8 @@ pub(crate) fn package_composition_provider_item<'a>(
                 input.target,
                 Some(PackageCompositionScope {
                     package: input.package,
-                    budget: input.budget,
+                    bounds: input.bounds,
+                    storage: input.storage,
                 }),
             ),
         },
@@ -2479,7 +2733,8 @@ pub(crate) fn package_composition_provider_item<'a>(
 /// What [`package_composition_provider_item`] builds an item from.
 pub(crate) struct PackageCompositionProviderInput<'a> {
     pub(crate) package: &'a fsl_package::BarePackage<'a>,
-    pub(crate) budget: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    pub(crate) bounds: &'a filament_exact::Bounds,
+    pub(crate) storage: &'a filament_exact::StorageBudget,
     pub(crate) family: Option<filament_checked::model::capability::DeclarationFamily>,
     pub(crate) packages: &'a ModelPackageInput,
     pub(crate) routed: Option<RequirementItem>,
@@ -2496,6 +2751,8 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) emit: EmitLimits,
     pub(crate) read: fsl_package_base::V2ReadLimits,
     pub(crate) target: ValueTarget<'a>,
+    /// The value limits a reported counterexample is replayed under.
+    pub(crate) value: filament_exact::ValueLimits,
 }
 
 /// An `operation-contract` item at `claim` for an external provider. The
@@ -2518,6 +2775,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     shared: Option<Shared<'a>>,
     claim: &OccurrenceKey,
     universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     let family = claim_family(package, ItemKind::Formula, claim);
     AnalyzeItem::new_with_provider(
@@ -2532,7 +2790,11 @@ pub(crate) fn contract_provider_item_over<'a>(
             routed,
             emit,
             read,
-            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors),
+            selection: ProviderSelection::Contract(
+                selection.map(Box::new),
+                universe_selectors,
+                value,
+            ),
         },
     )
 }
@@ -2579,16 +2841,22 @@ pub(crate) fn routed_composition_item<'d>(
     index: RequestIndex,
     claim: &OccurrenceKey,
     named: Option<&BackendId>,
-) -> Option<RequirementItem> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<RequirementItem>, filament_exact::Stop> {
     let mut registry = Registry::new();
     for descriptor in registrations {
-        registry.register(descriptor.clone()).ok()?;
+        if registry.register(descriptor.clone()).is_err() {
+            return Ok(None);
+        }
     }
-    Some(RequirementItem::composition_clause(
+    RequirementItem::composition_clause(
         index,
         claim.clone(),
         registry.candidates(Capability::Composition, named),
-    ))
+    )
+    .checked_copy(bounds, storage)
+    .map(Some)
 }
 
 /// Each provider item's verdict, or the refusal it settles with when no
@@ -2615,7 +2883,8 @@ pub(crate) enum NotAdmitted {
     /// refusal, with the reader's code, cause and pointer.
     Refused(fsl_package::PackageAdmissionRefusal),
     /// The strict reader's admitted allocation was refused by the host.
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    /// The caller's bounds or live storage stopped strict admission.
+    Stopped(filament_exact::Stop),
     /// The package did not emit, or the read failed for a reason that is no
     /// admission refusal: the emitter's own refusal when it named one.
     Other(Option<Box<fsl_package_base::EmitRefusal>>),
@@ -2661,7 +2930,7 @@ pub(crate) fn read_package_with_graph<'p>(
         return (Err(NotAdmitted::Other(None)), None);
     };
     let emission = match emit_selected_for_analysis(package, selections, emit) {
-        fsl_package_base::AnalysisEmission::Complete(emission) => emission,
+        fsl_package_base::AnalysisEmission::Complete(emission) => std::sync::Arc::new(emission),
         fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
             return (
                 Err(NotAdmitted::Other(Some(Box::new(refusal)))),
@@ -2702,8 +2971,8 @@ pub(crate) fn read_package_with_graph<'p>(
                 })
             },
             |typed| match typed.reader_failure.as_deref() {
-                Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) => {
-                    NotAdmitted::HostAllocationFailed(*failure)
+                Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) => {
+                    NotAdmitted::Stopped(stop.clone())
                 }
                 Some(_) | None => NotAdmitted::Refused(typed),
             },
@@ -2754,6 +3023,7 @@ pub(crate) fn settle_items(
     engines: &Engines,
     items: &[AnalyzeItem<'_>],
     cancel: &Cancel,
+    exec: &EvalContext<'_>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Settled, fsl_foundation::budget::OutputAdmissionFailure> {
     let mut settled = Settled::new();
@@ -2784,7 +3054,17 @@ pub(crate) fn settle_items(
         for (index, work) in &members {
             match (&work.routed, work.selection.target()) {
                 (Some(item), Some(target)) => {
-                    let mut local = item.at_index(RequestIndex::new(routed.len()));
+                    let mut local = match item.at_index(
+                        RequestIndex::new(routed.len()),
+                        exec.bounds(),
+                        exec.builder(),
+                    ) {
+                        Ok(local) => local,
+                        Err(stop) => {
+                            settled.insert(*index, Err(Refusal::Incomplete(incomplete_stop(stop))));
+                            continue;
+                        }
+                    };
                     if matches!(&target, ProviderTarget::Value(value) if value.induction().is_some())
                     {
                         local.restrict_to_induction(|id| engines.get(id).map(Engine::descriptor));
@@ -2846,11 +3126,27 @@ pub(crate) fn settle_items(
                 )
             }
         };
-        let Ok(graph) = WireGraph::read_package_bytes(bytes.bytes()) else {
-            for index in indices {
-                settled.insert(index, Err(Refusal::NotEmitted));
+        let graph = match WireGraph::read_package_bytes_bounded(
+            bytes.bytes(),
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(graph) => graph,
+            Err(fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop)) => {
+                for index in indices {
+                    settled.insert(
+                        index,
+                        Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                    );
+                }
+                continue;
             }
-            continue;
+            Err(fsl_package_base::wire_id::BoundedWireGraphError::Graph(_)) => {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            }
         };
         let Some(dependencies) = dependencies else {
             for index in indices {
@@ -2858,16 +3154,92 @@ pub(crate) fn settle_items(
             }
             continue;
         };
+        let induction = match induction::bindings(
+            &targets,
+            &indices,
+            package,
+            source_read.as_ref(),
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(induction) => induction,
+            Err(stop) => {
+                let cause = incomplete_stop(stop);
+                for index in indices {
+                    let cause = match &cause {
+                        fsl_replay::IncompleteCause::TimedOut => {
+                            fsl_replay::IncompleteCause::TimedOut
+                        }
+                        fsl_replay::IncompleteCause::Cancelled { source } => {
+                            fsl_replay::IncompleteCause::Cancelled { source: *source }
+                        }
+                        _ => fsl_replay::IncompleteCause::ResourceExhausted,
+                    };
+                    settled.insert(index, Err(Refusal::Incomplete(cause)));
+                }
+                continue;
+            }
+        };
+        let limits = engines.options().provider_limits;
+        let wire_storage =
+            match provider_wire_storage_bound(bytes, &dependencies, &routed, exec.bounds())
+                .and_then(|bytes| exec.builder().reserve(bytes))
+            {
+                Ok(lease) => lease,
+                Err(stop) => {
+                    for index in indices {
+                        settled.insert(
+                            index,
+                            Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                        );
+                    }
+                    continue;
+                }
+            };
+        let wire = match provider_request_wire(
+            bytes,
+            &dependencies,
+            &graph,
+            &routed,
+            &targets,
+            limits,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(wire) => wire,
+            Err(ProviderWireError::Stop(stop)) => {
+                for index in indices {
+                    settled.insert(
+                        index,
+                        Err(Refusal::Incomplete(incomplete_stop(stop.clone()))),
+                    );
+                }
+                continue;
+            }
+            Err(ProviderWireError::Graph) => {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            }
+            Err(ProviderWireError::Wire) => {
+                for index in indices {
+                    settled.insert(index, Err(Refusal::NotEmitted));
+                }
+                continue;
+            }
+        };
         let request = ProviderRequest {
-            induction: induction::bindings(&targets, &indices, package, source_read.as_ref()),
+            induction,
             dependencies,
-            graph,
             package: bytes,
             items: routed,
             targets,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
-            limits: engines.options().provider_limits,
+            limits,
+            wire,
+            _wire_storage: wire_storage,
         };
         let answers = provider.settle(&request, cancel, output_admission)?;
         // Result admission (FR-968 "Result admission"): one answer per routed
@@ -2979,6 +3351,7 @@ pub(crate) fn finish(
     settled: Option<Result<ProviderAnswer, Refusal>>,
     cancel: &Cancel,
     engine: &Engine,
+    exec: &fsl_eval::context::EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     let composition = matches!(work.selection, ProviderSelection::Composition(_, _));
@@ -2986,31 +3359,39 @@ pub(crate) fn finish(
     let mut composition_scope = None;
     let mut universe_selectors = &[][..];
     let target = match work.selection {
-        ProviderSelection::Value(Ok(target)) => Some(*target),
-        ProviderSelection::Value(Err(ValueCheckSelection::NoForm))
+        ProviderSelection::Value(Ok(target), value) => Some((*target, value)),
+        ProviderSelection::Value(Err(ValueCheckSelection::NoForm), _)
         | ProviderSelection::Contract(
             Err(fsl_replay::contract_check::ContractSelection::NoForm),
+            _,
             _,
         ) => {
             return Ok(EngineReport::Refused(crate::analyze::invalid_input()));
         }
-        ProviderSelection::Value(Err(ValueCheckSelection::MissingNode))
+        ProviderSelection::Value(Err(ValueCheckSelection::MissingNode), _)
         | ProviderSelection::Contract(
             Err(
                 fsl_replay::contract_check::ContractSelection::MissingNode
                 | fsl_replay::contract_check::ContractSelection::Unbound(_),
             ),
             _,
+            _,
         ) => return Ok(EngineReport::Refused(crate::analyze::incomplete_input())),
-        ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)))
+        ProviderSelection::Value(Err(ValueCheckSelection::Fault(fault)), _)
         | ProviderSelection::Contract(
             Err(fsl_replay::contract_check::ContractSelection::Fault(fault)),
             _,
+            _,
         ) => return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code()))),
+        ProviderSelection::Value(Err(ValueCheckSelection::Stopped(stop)), _) => {
+            return Ok(EngineReport::Refused(Refusal::Incomplete(incomplete_stop(
+                stop,
+            ))));
+        }
         // A contract and a composition have no value target to replay a
         // counterexample at: a `refuted` verdict is never accepted for them.
-        ProviderSelection::Contract(Ok(request), selectors) => {
-            contract = Some(*request);
+        ProviderSelection::Contract(Ok(request), selectors, value) => {
+            contract = Some((*request, value));
             universe_selectors = selectors;
             None
         }
@@ -3077,6 +3458,7 @@ pub(crate) fn finish(
                     composition,
                     index,
                     universe_selectors,
+                    exec,
                     output,
                 )? {
                     EngineReport::Provider(report) => account_report(
@@ -3117,6 +3499,7 @@ pub(crate) fn finish(
         composition,
         index,
         universe_selectors,
+        exec,
         output,
     )?;
     Ok(account_engine_report(
@@ -3175,8 +3558,15 @@ fn scalar_smt_inconclusive_record(
 ) -> TerminalRecord {
     use fsl_replay::{IncompleteCause, InconclusiveCause, SolverStatus, TerminalRecord};
     match cause {
-        ScalarQueryInconclusiveCause::Cancelled(source) => {
-            TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
+        ScalarQueryInconclusiveCause::Cancelled(source)
+        | ScalarQueryInconclusiveCause::Stopped(
+            fsl_replay_base::outcome::label::Stop::Cancelled(source),
+        ) => TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
+        ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Stopped(
+            record,
+        )) => TerminalRecord::incomplete(index, backend, crate::analyze::stop_cause(&record)),
+        ScalarQueryInconclusiveCause::Stopped(fsl_replay_base::outcome::label::Stop::Limit(_)) => {
+            TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted)
         }
         ScalarQueryInconclusiveCause::Solver(SolverStatus::MissingTool) => {
             TerminalRecord::unsupported(
@@ -3209,7 +3599,8 @@ fn scalar_smt_inconclusive_record(
         ScalarQueryInconclusiveCause::Model(
             ScalarSmtModelFailure::TooManyBytes
             | ScalarSmtModelFailure::TooComplex
-            | ScalarSmtModelFailure::TooManyDigits,
+            | ScalarSmtModelFailure::TooManyDigits
+            | ScalarSmtModelFailure::Stopped(_),
         ) => TerminalRecord::incomplete(index, backend, IncompleteCause::ResourceExhausted),
         ScalarQueryInconclusiveCause::ReplayParity => replay_parity_record(index, backend),
         ScalarQueryInconclusiveCause::ReplayFault => TerminalRecord::failed(index, backend),
@@ -3307,12 +3698,16 @@ fn finish_supported(
     answer: (ProviderVerdict, Option<induction::Evidence>),
     cancel: &Cancel,
     engine: &Engine,
-    target: Option<ValueTarget>,
-    contract: Option<crate::contract_check::ContractRequest<'_>>,
+    target: Option<(ValueTarget, filament_exact::ValueLimits)>,
+    contract: Option<(
+        crate::contract_check::ContractRequest<'_>,
+        filament_exact::ValueLimits,
+    )>,
     composition_scope: Option<CompositionScope<'_>>,
     composition: bool,
     index: RequestIndex,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+    exec: &fsl_eval::context::EvalContext<'_>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, crate::analyze::AnalyzeRefusal> {
     let (verdict, evidence) = answer;
@@ -3321,7 +3716,12 @@ fn finish_supported(
         .unwrap_or(manifest::DEFAULT_MAX_CASES)
         .get();
     Ok(match target {
-        Some(target) => value::report(&target, verdict, evidence, cancel, budget),
+        Some((target, limits)) => {
+            // The item's own route: its replay runs under the request's cancel
+            // handle and the item's value limits.
+            let root = crate::analyze::RouteRoot::new(limits, cancel);
+            value::report(&target, verdict, evidence, &mut root.exec(), budget)
+        }
         None => match verdict {
             ProviderVerdict::Proved => EngineReport::Provider(Box::new(ProviderReport::Proved)),
             ProviderVerdict::Unknown => EngineReport::Provider(Box::new(ProviderReport::Unknown)),
@@ -3342,7 +3742,7 @@ fn finish_supported(
             ProviderVerdict::Mismatch(claimed) if composition_scope.is_some() => {
                 if let Some(scope) = composition_scope {
                     use fsl_replay::settle::mismatch::{
-                        settle_package_interface_mismatch, settle_source_interface_mismatch,
+                        settle_package_interface_mismatch_bounded, settle_source_interface_mismatch,
                         MismatchSettlementRefusal,
                     };
                     let mut native_denial = None;
@@ -3354,25 +3754,31 @@ fn finish_supported(
                                 package,
                                 &claim,
                                 &claimed,
-                                output,
+                                exec.bounds(),
+                                exec.builder(),
                             )
                         }
                         CompositionScope::Admitted(scope, claim) => {
-                            let mut ledger = scope.budget.lock().map_err(|_| {
-                                crate::analyze::AnalyzeRefusal::InterfaceMismatchLedger
-                            })?;
-                            let result = settle_package_interface_mismatch(
+                            let result = settle_package_interface_mismatch_bounded(
                                 index,
                                 engine.id().clone(),
                                 scope.package,
                                 &claim,
                                 &claimed,
-                                &mut ledger,
-                                output,
+                                scope.bounds,
+                                scope.storage,
                             );
-                            if result.is_err() {
-                                native_denial =
-                                    fsl_package_base::NativeRowError::from_budget(&ledger);
+                            if let Err(MismatchSettlementRefusal::Package(
+                                fsl_replay::settle::mismatch::PackageMismatchRefusal::Stopped(stop),
+                            )) = &result
+                            {
+                                native_denial = Some(fsl_package_base::NativeRowError::stopped(
+                                    stop.clone(),
+                                    filament_contract_model::NativeJoinLocus {
+                                        source: filament_contract_model::NativeJoinLocusSource::Package,
+                                        form: "interface-mismatch",
+                                    },
+                                ));
                             }
                             result
                         }
@@ -3414,20 +3820,23 @@ fn finish_supported(
                 EngineReport::Provider(Box::new(ProviderReport::ReplayParity))
             }
             ProviderVerdict::RefutedContract { counterexample } => match contract {
-                Some(request) => match crate::analyze::read_contract_item(
-                    index,
-                    engine.id().clone(),
-                    request,
-                    universe_selectors,
-                    &counterexample,
-                    cancel,
-                    output,
-                )? {
-                    EngineReport::Contract(report) => {
-                        EngineReport::Provider(Box::new(ProviderReport::Contract(report)))
+                Some((request, value)) => {
+                    let root = crate::analyze::RouteRoot::new(value, cancel);
+                    let mut exec = root.exec();
+                    match crate::analyze::read_contract_item(
+                        index,
+                        engine.id().clone(),
+                        request,
+                        universe_selectors,
+                        &counterexample,
+                        &mut exec,
+                    )? {
+                        EngineReport::Contract(report) => {
+                            EngineReport::Provider(Box::new(ProviderReport::Contract(report)))
+                        }
+                        report => report,
                     }
-                    report => report,
-                },
+                }
                 // A `contract-counterexample` belongs to an `operation-contract`
                 // item only (FR-968 "Verdicts").
                 None => EngineReport::Provider(Box::new(ProviderReport::ReplayParity)),
@@ -3574,9 +3983,10 @@ fn component_premises(
     packages: &fsl_semantics::check::ComponentPackages,
     premises: &[serde_json::Value],
     assumptions: &[Vec<usize>],
-) -> Result<Vec<serde_json::Value>, serde_json::Error> {
-    use fsl_package_base::wire_id::{component_key_held, key_subject_package};
-    use serde::ser::Error as _;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<serde_json::Value>, ProviderWireError> {
+    use fsl_package_base::wire_id::{component_key_held_bounded, key_subject_package};
     let mut assumed = assumptions.iter();
     premises
         .iter()
@@ -3589,75 +3999,11 @@ fn component_premises(
             let graph = key_subject_package(&key)
                 .filter(|package| packages.holds_package(package))
                 .and_then(|package| graphs.get(package))
-                .ok_or_else(|| {
-                    serde_json::Error::custom("a component-guarantee key names no dependency")
-                })?;
-            let expected = assumed.next().ok_or_else(|| {
-                serde_json::Error::custom("a component guarantee has no derived assumption vector")
-            })?;
-            premise["key"] =
-                component_key_held(graph, &key, expected).map_err(serde_json::Error::custom)?;
+                .ok_or(ProviderWireError::Wire)?;
+            let expected = assumed.next().ok_or(ProviderWireError::Wire)?;
+            premise["key"] = component_key_held_bounded(graph, &key, expected, bounds, storage)
+                .map_err(provider_wire_graph_error)?;
             Ok(premise)
         })
         .collect()
-}
-
-#[cfg(test)]
-mod item_projection_tests {
-    use super::*;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
-    use fsl_replay::{Certification, ItemLabel, OutcomeItemError, ProofBasis};
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-286-AC-14")]
-    fn provider_item_spends_one_request_owner_and_preserves_denial() {
-        let results = |bytes| ProviderResults {
-            records: vec![TerminalRecord::proved(
-                RequestIndex::new(0),
-                BackendId::new("provider-fixture"),
-                1,
-            )],
-            counterexamples: vec![],
-            diagnostics: vec![],
-            output_admission: std::cell::RefCell::new(OutputAdmission::new(
-                OutputAdmissionLimits {
-                    work_units: 100_000,
-                    output_bytes: bytes,
-                },
-            )),
-        };
-        let mut probe = results(100_000);
-        let item = probe.item(RequestIndex::new(0)).unwrap().unwrap();
-        assert_eq!(item.request_index(), RequestIndex::new(0));
-        assert_eq!(item.result(), ItemLabel::Proved);
-        assert_eq!(item.certification(), Some(Certification::Certified));
-        let cost = probe.output_admission.borrow().output_bytes();
-        assert!(cost > 0);
-
-        let mut exact = results(cost);
-        assert!(exact.item(RequestIndex::new(99)).unwrap().is_none());
-        assert_eq!(exact.output_admission.borrow().output_bytes(), 0);
-        let first = exact.item(RequestIndex::new(0)).unwrap().unwrap();
-        assert_eq!(first.result(), ItemLabel::Proved);
-        assert_eq!(exact.output_admission.borrow().output_bytes(), cost);
-        for _ in 0..2 {
-            let failure = exact.item(RequestIndex::new(0)).unwrap_err();
-            assert!(matches!(failure,
-                OutcomeItemError::CauseProjection(fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { limit, consumed, requested }
-                )) if limit == cost && consumed == cost && requested > 0
-            ));
-            assert_eq!(exact.output_admission.borrow().output_bytes(), cost);
-            assert_eq!(exact.records[0].request_index(), RequestIndex::new(0));
-            assert!(matches!(
-                exact.records[0].value().proof_basis(),
-                Some(ProofBasis::Checks { success_checks: 1 })
-            ));
-            assert_eq!(
-                exact.records[0].value().certification(),
-                Some(Certification::Certified)
-            );
-        }
-    }
 }

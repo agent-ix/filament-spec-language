@@ -450,7 +450,7 @@ implementation qualification or new shared-wire contract follows.
 
 | ID | Rule |
 | --- | --- |
-| LM-1 | **`ExactProbLimits`.** EN-5's budgets are ADR-014 B-5 budgets of FSL's own provider: an embedded `ModelCheckLimits` (ADR-018), with its members, setting names and defaults unchanged (`max_states`, `max_transitions`, `max_automaton_states`) for the product; `max_iterations`, the interval-iteration sweeps; `precision_bits`, the starting dyadic precision, and `max_precision_bits`, the most it doubles to; `max_rational_bits`, the longest exact rational FH-1 and UR-4 keep, a bound on the magnitude bit length of the reduced numerator and, separately, of the denominator; `max_policy_iterations`; and `max_witness_paths` (WS-3); plus time, the clause meter and cancellation. Each is set by the request, with a published default. No budget is a modelling limit, and the language fixes no cap on states, horizon, precision or iterations. |
+| LM-1 | **`ExactProbLimits`.** EN-5's budgets are ADR-014 B-5 budgets of FSL's own provider: an embedded `ModelCheckLimits` (ADR-018), with its members, setting names and defaults unchanged (`max_states`, `max_transitions`, `max_automaton_states`) for the product; `max_iterations`, the interval-iteration sweeps; `precision_bits`, the starting dyadic precision, and `max_precision_bits`, the most it doubles to; `max_rational_bits`, the longest exact rational FH-1 and UR-4 keep, a bound on the magnitude bit length of the reduced numerator and, separately, of the denominator; `max_policy_iterations`; and `max_witness_paths` (WS-3); plus the finite default deadline, caller value/storage bounds and cancellation. Each is set by the request, with a published default. No budget is a modelling limit, and the language fixes no cap on states, horizon, precision or iterations. An evaluator-bound stop carries the common `StopRecord`. |
 | LM-2 | **Reaching a budget.** A budget reached before the method completes settles V-7: `Incomplete(PrecisionBudget{lower, upper})` when the interval still straddles the threshold, `Incomplete(LimitReached{limit, value, setting})` otherwise (ADR-018 V-7), unless XV-5's partial evidence already settles the item. The caller raises the budget and reruns. |
 | LM-3 | **Identity.** Budgets and the method choices they drive are request settings recorded in the result; none enters the obligation identity. |
 
@@ -959,7 +959,7 @@ quantity rewards are admitted; steps/time enums and expected elapsed are
 not invented. Full key identity and actual semantic action/draw grouping
 remain authoritative. Exact stopped-height ranks also constrain zero-cost
 states. FR-282 extends its independent source S1 to S3 fresh-process facade
-to these documents, preserving caller metering/cancellation and no analyzer
+to these documents, preserving caller bounds/cancellation and no analyzer
 linkage. Existing profiles retain their bytes. Reward refutations, cyclic,
 fair, long-run, timed and multi-post extensions and FR-413 wire stay outside
 this proof-only slice.

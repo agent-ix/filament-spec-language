@@ -48,8 +48,8 @@ spelling.
 
 ## Expected Results
 
-- Steps 2 and 3 each return `Err(CallFailure::Input(_))`, and the meter
-  records no charge.
+- Steps 2 and 3 each return `Err(CallFailure::Input(_))` before evaluator
+  dispatch; neither produces an `Evaluation`.
 - Step 4 returns `Err(fault)` for both arguments, with
   `fault.category() == Category::InternalFailure`. It never returns an
   `Ok(e)` whose `e.outcome` is `FamilyOutcome::Evaluated(Outcome::Refused(_))`

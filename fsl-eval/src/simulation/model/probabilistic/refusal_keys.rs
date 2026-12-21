@@ -67,9 +67,9 @@ impl ModelSystem<'_> {
             .get(&object.type_identity)
             .ok_or_else(|| stop(BROKEN))?;
         for field in fields.iter() {
-            policy.work(1)?;
+            policy.poll()?;
             if !matches!(
-                field.value_type,
+                &*field.value_type,
                 ValueType::Boolean | ValueType::Integer | ValueType::Int(_) | ValueType::Enum(_)
             ) {
                 return Ok(None);
@@ -78,7 +78,7 @@ impl ModelSystem<'_> {
 
         let mut examples = [None, None];
         for (_, post) in &draw.successors {
-            policy.work(1)?;
+            policy.poll()?;
             let effect = post.reached_by().ok_or_else(|| stop(BROKEN))?;
             keep_first_two(
                 &mut examples,

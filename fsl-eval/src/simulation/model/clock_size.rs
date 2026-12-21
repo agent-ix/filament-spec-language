@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Clock collection shape reads from original timed states.
 
-use super::key_budget::{admit_reference_components_clone, admit_value_clone, reserve, KeyPolicy};
+use super::key_budget::{reserve, KeyPolicy};
 use super::walk::stop;
+use super::ModelKeyError;
 use super::{DeclarationKey, ModelCheckInput, ModelSystem, BROKEN};
+use crate::context::EvalContext;
 use crate::simulation::ExpansionStop;
 use filament_checked::model::timed::{CheckedClockField, ClockCollectionShape, ClockPlaceStep};
-use filament_exact::{CollectionKind, NodeKey, Value};
+use filament_exact::{CollectionKind, NodeKey, Outcome, Stop, Value};
 use fsl_semantics::model::object_environment::{
     ClockSizeObservation, ClockSizeShape, ClockSlotKey, ClockSlotObservation,
 };
@@ -101,27 +103,16 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelState,
         slot_rows: usize,
-        policy: Option<&dyn KeyPolicy>,
+        policy: &dyn KeyPolicy,
     ) -> Result<Option<Arc<Vec<ClockSizeObservation>>>, ExpansionStop> {
         if self.clock_size_places.is_empty() {
             return Ok(None);
         }
-        let Some(policy) = policy else {
-            let cancel = self
-                .evaluation_cancel(None)
-                .or_else(|| self.probability_cancel.clone())
-                .unwrap_or_default();
-            return super::timed::initial_nested::funded(
-                &mut self.evaluation_meter(),
-                &cancel,
-                |policy| self.clock_size_observations(state, slot_rows, Some(policy)),
-            );
-        };
         let mut rows = Vec::new();
         for selected in &self.clock_size_places {
             for objects in state.populations.values() {
                 for (name, stored) in objects.iter() {
-                    policy.work(1)?;
+                    policy.poll()?;
                     let Some(value) = stored.fields.get(&selected.cell) else {
                         continue;
                     };
@@ -131,7 +122,13 @@ impl ModelSystem<'_> {
                     };
                     if !self
                         .types
-                        .conforms(owner.clone(), selected.field.owner().clone())
+                        .conforms(
+                            owner,
+                            selected.field.owner(),
+                            policy.bounds(),
+                            policy.storage(),
+                        )
+                        .map_err(|stop| key_stop(policy, stop))?
                     {
                         continue;
                     }
@@ -141,11 +138,20 @@ impl ModelSystem<'_> {
                         selected.field.presence_bit(),
                         policy,
                     )?;
-                    admit_reference_components_clone(owner, name, Some(policy))?;
                     let owner = self
                         .model
-                        .object_reference(&stored.type_identity, name)
-                        .map_err(|_| stop(BROKEN))?;
+                        .object_reference(
+                            &stored.type_identity,
+                            name,
+                            policy.bounds(),
+                            policy.storage(),
+                        )
+                        .map_err(|failure| match failure {
+                            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                key_stop(policy, stop)
+                            }
+                            _ => stop(BROKEN),
+                        })?;
                     reserve(Some(policy), &mut rows, 1)?;
                     rows.push(ClockSizeObservation {
                         place: selected.key.clone(),
@@ -194,8 +200,10 @@ fn observed(
                 let mut entries = Vec::new();
                 reserve(Some(policy), &mut entries, values.entries().len())?;
                 for (key, value) in values.entries() {
-                    admit_value_clone(key, Some(policy))?;
-                    entries.push((key.clone(), observed(value, rest, presence, policy)?));
+                    entries.push((
+                        policy.copy_value(key)?,
+                        observed(value, rest, presence, policy)?,
+                    ));
                 }
                 Ok(ClockSizeShape::Entries(entries))
             }
@@ -204,7 +212,7 @@ fn observed(
     }
     match value {
         Value::Integer(count) if !slot.is_map() && !presence => {
-            policy.integer(count)?;
+            policy.poll()?;
             let count = count.to_u64().ok_or_else(|| stop(BROKEN))?;
             Ok(ClockSizeShape::Count(count))
         }
@@ -212,7 +220,7 @@ fn observed(
             let mut elements = Vec::new();
             reserve(Some(policy), &mut elements, values.elements().len())?;
             for element in values.elements() {
-                policy.work(1)?;
+                policy.poll()?;
                 let Value::Boolean(present) = element else {
                     return Err(stop(BROKEN));
                 };
@@ -224,8 +232,7 @@ fn observed(
             let mut keys = Vec::new();
             reserve(Some(policy), &mut keys, values.entries().len())?;
             for (key, _) in values.entries() {
-                admit_value_clone(key, Some(policy))?;
-                keys.push(key.clone());
+                keys.push(policy.copy_value(key)?);
             }
             Ok(ClockSizeShape::MapKeys(keys))
         }
@@ -238,7 +245,7 @@ fn first_slot<'a>(
     policy: &dyn KeyPolicy,
 ) -> Result<Option<(&'a ClockCollectionShape, &'a [ClockPlaceStep])>, ExpansionStop> {
     while let Some((step, rest)) = path.split_first() {
-        policy.work(1)?;
+        policy.poll()?;
         if let ClockPlaceStep::Slot(slot) = step {
             return Ok(Some((slot, rest)));
         }
@@ -262,27 +269,20 @@ impl ModelSystem<'_> {
         after: &mut StateObject,
         provenance: &[crate::value::Provenance],
         policy: Option<&dyn KeyPolicy>,
+        ctx: &EvalContext<'_>,
     ) -> Result<(), ExpansionStop> {
         let Some(policy) = policy else {
-            let cancel = self
-                .plan_cancel_handle()
-                .or_else(|| self.evaluation_cancel(None))
-                .or_else(|| self.probability_cancel.clone())
-                .unwrap_or_default();
-            return super::timed::initial_nested::funded(
-                &mut self.evaluation_meter(),
-                &cancel,
-                |policy| {
-                    self.carry_clock_size_shapes(field, before, after, provenance, Some(policy))
-                },
-            );
+            return super::timed::initial_nested::funded(ctx, |policy| {
+                self.carry_clock_size_shapes(field, before, after, provenance, Some(policy), ctx)
+            });
         };
         for selected in &self.clock_size_places {
-            policy.work(1)?;
+            policy.poll()?;
             if selected.field.field() != &field.key || !selected.needs_snapshot_shape() {
                 continue;
             }
-            let Some(Value::Collection(previous)) = before.fields.get(&selected.cell) else {
+            let Some(Value::Collection(previous)) = before.fields.get(&selected.cell).map(|v| &**v)
+            else {
                 continue;
             };
             let missing = || {
@@ -294,7 +294,7 @@ impl ModelSystem<'_> {
             let mut shapes = Vec::new();
             reserve(Some(policy), &mut shapes, provenance.len())?;
             for origin in provenance {
-                policy.work(1)?;
+                policy.poll()?;
                 let crate::value::Provenance::Carried {
                     field: original,
                     slot,
@@ -307,12 +307,14 @@ impl ModelSystem<'_> {
                 } else {
                     let mut original_shape = None;
                     for from in &self.clock_size_places {
-                        policy.work(1)?;
+                        policy.poll()?;
                         if matches!(from.field.path().first(), Some(ClockPlaceStep::Field(name)) if name == original)
                             && from.field.path().get(1..) == selected.field.path().get(1..)
                             && from.field.owner() == selected.field.owner()
                         {
-                            if let Some(Value::Collection(rows)) = before.fields.get(&from.cell) {
+                            if let Some(Value::Collection(rows)) =
+                                before.fields.get(&from.cell).map(|v| &**v)
+                            {
                                 original_shape = Some(rows);
                                 break;
                             }
@@ -321,52 +323,25 @@ impl ModelSystem<'_> {
                     original_shape.ok_or_else(missing)?
                 };
                 let shape = previous.elements().get(*slot).ok_or_else(missing)?;
-                admit_value_clone(shape, Some(policy))?;
-                shapes.push(shape.clone());
+                shapes.push(
+                    shape
+                        .checked_copy(ctx.bounds(), ctx.builder())
+                        .map_err(|stop| key_stop(policy, stop))?,
+                );
             }
             let target = after.fields.get_mut(&selected.cell).ok_or_else(missing)?;
-            let shape_type = previous.collection_type().clone();
-            *target =
-                filament_exact::from_admitted_with_funding(shape_type, shapes, &mut |request| {
-                    use filament_exact::ValueFundingRequest;
-                    match request {
-                        ValueFundingRequest::Work { units } => policy.work(units),
-                        ValueFundingRequest::Reserve { bytes } => policy.admit(bytes),
-                        ValueFundingRequest::InitializePayload {
-                            retention,
-                            initialized_bytes,
-                        } => match retention {
-                            filament_exact::ValueRetention::Temporary => policy
-                                .work(u64::try_from(initialized_bytes).map_err(|_| {
-                                    policy.fail(super::ModelKeyError::SizeOverflow)
-                                })?),
-                            filament_exact::ValueRetention::Kept => policy.admit(initialized_bytes),
-                        },
-                        ValueFundingRequest::InitializeInteger {
-                            previous_limbs32,
-                            initialized_limbs32,
-                        } => {
-                            let bytes = previous_limbs32
-                                .checked_add(initialized_limbs32)
-                                .and_then(|limbs| {
-                                    (limbs.div_ceil(2) - previous_limbs32.div_ceil(2))
-                                        .checked_mul(8)
-                                })
-                                .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
-                            policy.admit(bytes)
-                        }
-                    }
-                })
-                .map_err(|error| match error {
-                    filament_exact::ValueFundingError::Policy(stop) => stop,
-                    filament_exact::ValueFundingError::Allocation { requested } => policy.fail(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
-                            .into(),
-                    ),
-                    filament_exact::ValueFundingError::Capacity { .. } => {
-                        policy.fail(super::ModelKeyError::SizeOverflow)
-                    }
-                })?;
+            let formed = filament_exact::form_collection(
+                previous.collection_type(),
+                shapes,
+                ctx.bounds(),
+                ctx.builder(),
+            );
+            let shape = match formed {
+                Outcome::Completed(shape) => shape,
+                Outcome::Stopped(stop) => return Err(key_stop(policy, stop)),
+            };
+            *target = filament_exact::StorageBox::admitted(shape, ctx.bounds(), ctx.builder())
+                .map_err(|stop| key_stop(policy, stop))?;
         }
         Ok(())
     }
@@ -383,7 +358,7 @@ impl ModelSystem<'_> {
         for selected in &self.clock_size_places {
             work(policy)?;
             if std::ptr::eq(selected.field, field) && selected.needs_snapshot_map() {
-                return match object.fields.get(&selected.cell) {
+                return match object.fields.get(&selected.cell).map(|v| &**v) {
                     Some(Value::Map(map)) => Ok(Some(map)),
                     None => Ok(None),
                     _ => Err(stop(BROKEN)),
@@ -403,15 +378,20 @@ impl ModelSystem<'_> {
         for selected in &self.clock_size_places {
             work(policy)?;
             if std::ptr::eq(selected.field, field) && selected.needs_snapshot_shape() {
-                return Ok(object.fields.get(&selected.cell));
+                return Ok(object.fields.get(&selected.cell).map(|v| &**v));
             }
         }
         Ok(None)
     }
 }
 
+/// A kernel stop as the key policy's stop, carried as it arose.
+fn key_stop(policy: &dyn KeyPolicy, stop: Stop) -> ExpansionStop {
+    policy.fail(ModelKeyError::Stopped(stop))
+}
+
 fn work(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
-    policy.map_or(Ok(()), |policy| policy.work(1))
+    policy.map_or(Ok(()), |policy| policy.poll())
 }
 
 fn rows(shape: &Value) -> Option<&[Value]> {
@@ -430,7 +410,7 @@ fn inner_count(
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<u64, ExpansionStop> {
     if let Some(policy) = policy {
-        policy.integer(count)?;
+        policy.poll()?;
     }
     count.to_u64().ok_or_else(|| stop(BROKEN))
 }

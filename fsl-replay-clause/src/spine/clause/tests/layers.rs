@@ -30,8 +30,14 @@ fn unit(
     profiles: &[(&str, &str)],
     declarations: &str,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
+    let fixture = FixtureContext::new();
     let document = domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
     let headers: String = profiles
         .iter()
         .map(|(alias, identity)| format!("profile {alias} = \"{identity}\";\n"))
@@ -49,14 +55,14 @@ fn compile(
     declarations: &str,
 ) -> (String, Result<ComposedUnit, Box<CompileRefusal>>) {
     let (unit, packages) = unit(profiles, declarations);
-    let compiled = crate::composition_fixture::compose(
+    let compiled = compile_result(crate::composition_fixture::compose(
         source(),
         "layers.native",
         unit.as_bytes(),
         &packages,
         &DependencyInput::default(),
         SpineLimits::default(),
-    );
+    ));
     (unit, compiled)
 }
 

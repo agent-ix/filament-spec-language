@@ -12,3 +12,6 @@ pub mod extent_failure;
 pub mod instance_records;
 pub mod model_check;
 pub mod zone_check;
+
+#[cfg(test)]
+pub(crate) mod test_route;

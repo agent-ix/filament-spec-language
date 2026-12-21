@@ -48,7 +48,7 @@ pub enum StatisticalStop {
     /// A semantic family stopped independently of the meter.
     FamilyIncomplete(Box<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
     /// The original shared semantic-family stop, retained without copying its cause.
-    FamilyIncompleteShared(std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>),
+    FamilyIncompleteShared(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The caller's `Cancel` handle was cancelled (FR-276).
     Cancelled(CancelCause),
     /// The bounded event's automaton would exceed FR-126's
@@ -62,7 +62,7 @@ pub enum StatisticalStop {
 }
 
 /// Why a run is unsupported once sampling began (FR-189).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum StatisticalUnsupported {
     /// A drawn step broke the Markov condition (ADR-024 PM-3): the state,
     /// the scheduled identity, the drawn vector and its post-state count.

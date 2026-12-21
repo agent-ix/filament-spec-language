@@ -51,8 +51,8 @@ fn model_aliases_preserve_each_handoffs_root_declaration_order() {
     let compile = json!({"format":"native-compile/1", "request": {
         "models":models, "program":{"source":source("program.fsl")},
         "libraries":[{"identity":"test/dependency", "source":source("dependency.fsl")}],
-        "handoff":{"directory":"handoff", "package_name":"alias-root", "native_join": {
-            "work_units":1_u64 << 40, "storage":1_u64 << 24}}}});
+        "handoff":{"directory":"handoff", "package_name":"alias-root",
+            "native_join":{"storage":1_u64 << 24}}}});
     std::fs::write(&path, serde_json::to_vec(&compile).unwrap()).unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
         .expect("the root and the model-selecting dependency compile");

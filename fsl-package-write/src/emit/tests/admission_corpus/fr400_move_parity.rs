@@ -12,6 +12,28 @@ use super::*;
 
 const EXPECTED: &str = include_str!("fr400_move_parity.expected");
 
+/// A state clause's operation in the layout its derived `Debug` writes, with
+/// the declaring identity spelled completely: outside the kernel's own tests
+/// an `EffectiveId`'s `Debug` names only its owner depth, so the recording
+/// writes the kernel's bounded debug spelling in its place.
+fn operation_text(
+    operation: Option<&filament_checked::model::operation::ClauseOperation>,
+) -> String {
+    let Some(operation) = operation else {
+        return "None".to_owned();
+    };
+    let (bounds, storage) = crate::emit::tests::execution();
+    let declaring = operation
+        .declaring()
+        .to_debug_text(&bounds, &storage)
+        .expect("the roomy test limits stop nothing");
+    format!(
+        "Some(ClauseOperation {{ declaring: {}, declaration: {:?} }})",
+        declaring.as_str(),
+        operation.declaration()
+    )
+}
+
 fn record() -> Recording {
     let mut recording = Recording::default();
     for fixture in Fixture::ALL {
@@ -21,7 +43,7 @@ fn record() -> Recording {
                 .checked()
                 .state_clauses()
                 .iter()
-                .map(|clause| format!("{:?}", clause.operation()))
+                .map(|clause| operation_text(clause.operation()))
                 .collect::<Vec<_>>();
             recording.section(&format!("{fixture:?}[{index}]|operations"), &operations);
         }

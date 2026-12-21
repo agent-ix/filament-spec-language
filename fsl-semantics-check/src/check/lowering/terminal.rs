@@ -71,7 +71,7 @@ impl Lowering<'_> {
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let claim_at = terminal_location(input.index, TerminalSite::Claim);
         let boolean = self.type_node(&ValueType::Boolean, &claim_at)?;
-        self.record(boolean.clone(), OccurrenceRole::Type, claim_at.clone());
+        self.record(boolean.clone(), OccurrenceRole::Type, claim_at.clone())?;
         let object = self.terminal_object(input.model, input.package, &claim_at)?;
         let selection = self
             .models
@@ -86,12 +86,9 @@ impl Lowering<'_> {
                     crate::check::refusal::KeyFault::UnkeyableRequirements,
                 )
             })?;
-        let model = super::model_root_key(selection).map_err(|_| {
-            super::fault(
-                &claim_at,
-                crate::check::refusal::KeyFault::UnkeyableRequirements,
-            )
-        })?;
+        let exact = self.exact();
+        let model = super::model_root_key(selection, exact.bounds(), exact.storage())
+            .map_err(super::stopped(&claim_at))?;
 
         let (mode, parameters, condition) = match input.declaration {
             TerminalDeclaration::When(predicate) => {
@@ -125,7 +122,7 @@ impl Lowering<'_> {
                 MemberTerm::binding("condition", condition),
             ]),
         )?;
-        self.record(key.clone(), OccurrenceRole::Claim, claim_at);
+        self.record(key.clone(), OccurrenceRole::Claim, claim_at)?;
         Ok(key)
     }
 
@@ -173,7 +170,7 @@ impl Lowering<'_> {
         {
             let self_type = self.type_node(&ValueType::Reference(object), &claim_at)?;
             let parameter = self.parameter("self", 0, self_type.clone(), &claim_at)?;
-            self.record(self_type.clone(), OccurrenceRole::Type, claim_at.clone());
+            self.record(self_type.clone(), OccurrenceRole::Type, claim_at.clone())?;
             scope.push(Binder {
                 slot: 0,
                 parameter: parameter.into(),

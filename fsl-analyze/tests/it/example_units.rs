@@ -17,9 +17,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{
-    Cancel, CancelCause, Incomplete, Meter, ObjectId, ObjectReference, ScalarLimits,
-};
+use filament_exact::{Cancel, CancelCause, ObjectId, ObjectReference};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -30,12 +28,13 @@ use fsl_replay::{
     CounterexampleKind, IncompleteCause, ModelCheckItem, ModelCheckLimit, ModelCheckLimits,
     ModelCheckOutcome, ReachedLimit, TemporalCounterexample, UndefinedLocus,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::declared_type_universe_for;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, UNLIMITED, ZERO};
-use crate::liveness_support::{counter, is_zero};
+use fsl_eval::context::EvalContext;
+
 use crate::units::config_version::unit_text as shipped_unit_text;
 use crate::units::{clause, config_object, health, unit, Atoms, Domain, World};
 
@@ -116,13 +115,14 @@ fn run(
     limits: ModelCheckLimits,
     cancel: &Cancel,
 ) -> Outcome {
+    let root = crate::route::TestRoot::with_cancel(cancel);
     check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(UNLIMITED),
+            subject: world.subject(),
             item: ModelCheckItem::Clause {
                 clause: &world.extra.clauses[0],
                 letters,
@@ -133,7 +133,7 @@ fn run(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        cancel,
+        &mut root.exec(),
     )
 }
 
@@ -157,15 +157,18 @@ pub(crate) fn violated(outcome: &Outcome) -> &TemporalCounterexample {
 /// The model states a counterexample's steps reach (each step's post-state
 /// is the successor of its transition whose state key it records).
 fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
-    let system = ModelSystem::new(world.unlimited().simulation).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let system =
+        ModelSystem::new(world.unlimited().simulation, &mut exec).expect("the subject admits");
     let mut current = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")[counterexample.initial_state]
         .clone();
     let mut states = vec![current.clone()];
     for step in &counterexample.prefix {
         current = system
-            .successors(&current)
+            .successors(&current, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
@@ -175,6 +178,7 @@ fn positions(world: &World, counterexample: &TemporalCounterexample) -> Vec<Mode
                         .state_key(
                             state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("encodes")
                         .0
@@ -291,8 +295,7 @@ fn over_the_shipped_unit_each_needs_both_updates_in_the_loop() {
 /// the AC-1 loop, found by the second phase over the retained graph although
 /// depth 3 left a frontier; `max_states` 2 and `max_transitions` 3 stop the
 /// run naming the limit; an already-cancelled handle returns `Stopped{
-/// Cancelled, None}`; and over the `Counter` subject an evaluation meter
-/// budget of zero stops the run at the `inc` precondition.
+/// Cancelled, None}`.
 #[trace("TC-521", "FR-126-AC-5")]
 #[test]
 fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
@@ -340,8 +343,9 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
     );
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancelled);
     assert!(matches!(
-        stopped(with(None, defaults, &cancelled)),
+        stopped(with(None, defaults, fixture.bounds().cancel())),
         (
             IncompleteCause::Cancelled {
                 source: CancelCause::Requested
@@ -349,22 +353,6 @@ fn the_horizon_and_every_limit_stop_the_example_run_naming_what_stopped_it() {
             None
         )
     ));
-
-    // FR-127-AC-4: the translation's GraphExpand charge meets the zero work
-    // limit before any value is counted, so WorkUnits names the stop.
-    let meter: ScalarLimits = ZERO;
-    let metered = counter(document(false), "", "always eventually holds(c.value = 0)")
-        .run(is_zero, None, defaults, meter, &Cancel::new())
-        .expect("checked");
-    crate::liveness_support::assert_stop(
-        stopped(metered),
-        reached(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            0,
-        ),
-    );
 }
 
 /// FR-126-AC-7's determinism, over AC-1's two requests: run each request
@@ -418,14 +406,20 @@ fn the_example_requests_give_the_same_answer_twice() {
         &whole.documents.packages,
         ModelNormalizationLimits::default(),
         &config_version,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the model reference resolves")
     .expect("ConfigVersion is selected");
-    let bound_reference = ObjectReference::new(
+    let bound_reference = ObjectReference::construct(
         universe,
         effective_type,
-        ObjectId::new("a").expect("the expected bound key is valid"),
-    );
+        ObjectId::construct("a".to_owned(), fixture_bounds(), fixture_storage())
+            .expect("the expected bound key is valid"),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture bound reference fits");
     let first_bytes = fsl_foundation::canonical_json::encode(
         &fsl_replay::temporal_wire(first_counterexample, Some(&bound_reference), None)
             .expect("the canonical counterexample wire form"),
@@ -567,14 +561,10 @@ pub(crate) struct Versions<'w> {
 
 impl<'w> Versions<'w> {
     pub(crate) fn new(world: &'w World, reads: Vec<fn(i64) -> Option<bool>>) -> Self {
-        let atoms = fsl_eval::automaton::translate(
-            &world.extra.clauses[0],
-            1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = fsl_eval::automaton::translate(&world.extra.clauses[0], 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         assert_eq!(atoms.len(), reads.len(), "one read per atom");
         Self {
             world,
@@ -587,7 +577,7 @@ impl<'w> Versions<'w> {
 impl ModelLetters for Versions<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -596,7 +586,7 @@ impl ModelLetters for Versions<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms
@@ -981,13 +971,13 @@ fn an_incomplete_first_binding_blocks_later_findings() {
 /// `b`: used to ensure a later binding is not evaluated after `a` refutes.
 struct Interfering<'w> {
     inner: &'w Versions<'w>,
-    on_b: Box<dyn Fn() -> Option<Incomplete> + 'w>,
+    on_b: Box<dyn Fn() -> Option<filament_exact::Stop> + 'w>,
 }
 
 impl ModelLetters for Interfering<'_> {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -996,14 +986,14 @@ impl ModelLetters for Interfering<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if instance.key == "b" {
             if let Some(stop) = (self.on_b)() {
                 return Err(stop.into());
             }
         }
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, ctx)
     }
 }
 

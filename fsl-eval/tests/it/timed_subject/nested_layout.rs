@@ -2,7 +2,7 @@
 //! Nested record snapshots retain the full path of each clock across rank changes.
 
 use super::*;
-use filament_exact::{Cancel, Meter};
+
 use std::num::NonZeroU64;
 
 /// One clock per Timer and no other clocks. Open paths have two unbounded
@@ -82,8 +82,7 @@ fn names(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<Option<String>>
         .resolved_clock_place_identities_with_budget(
             state.discrete(),
             Default::default(),
-            &mut paid_initial::Budget::admitting(),
-            &Cancel::new(),
+            &crate::ctx(),
         )
         .expect("funded identities")
         .into_iter()
@@ -94,59 +93,37 @@ fn names(timed: &TimedSystem<'_, '_>, state: &TimedState) -> Vec<Option<String>>
 #[test]
 #[trace("FR-230-AC-78")]
 fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
-    use filament_exact::{CancelCause, LimitKind};
+    use filament_exact::CancelCause;
     use fsl_eval::simulation::model::TimedSubjectRefusal;
-    use fsl_eval::simulation::ExpansionLimit;
 
     let world = rows(&[], false);
-    for (count, limits, expected) in [
-        (
-            1_u64 << 40,
-            ScalarLimits {
-                work_units: 65_536,
-                ..METER
-            },
-            LimitKind::WorkUnits,
-        ),
-        (
-            65_536,
-            ScalarLimits {
-                result_units: 65_536,
-                ..METER
-            },
-            LimitKind::ResultUnits,
-        ),
-    ] {
-        let held = system_metered(&world, &["c"], 1_000_000, limits);
-        let result =
-            TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(count).expect("bank"));
-        assert!(
-            matches!(result, Err(TimedSubjectRefusal::Construction(stop))
-            if stop.limit == Some(ExpansionLimit::EvaluationMeter(expected))
-                && stop.allocation_requested.is_none())
-        );
-    }
     let held = system(&world);
-    // Trip after the bulk charge and vector reservation, during rank copies.
-    let token = std::sync::Arc::new(std::sync::OnceLock::<Cancel>::new());
-    let observer = std::sync::Arc::downgrade(&token);
-    let polls = std::sync::atomic::AtomicUsize::new(0);
-    let cancel = Cancel::observing(move || {
-        if polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 64 {
-            observer
-                .upgrade()
-                .expect("owner")
-                .get()
-                .expect("signal")
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    assert!(token.set(cancel.clone()).is_ok());
-    held.cancel_plan_with(&cancel);
-    assert!(matches!(
-        TimedSystem::new(&held, "M"),
-        Err(TimedSubjectRefusal::Cancelled(CancelCause::Deadline))
-    ));
+    let result = TimedSystem::with_max_clocks(
+        &held,
+        "M",
+        NonZeroU64::new(1_u64 << 40).expect("bank"),
+        &crate::ctx(),
+    );
+    assert!(
+        matches!(&result, Err(TimedSubjectRefusal::Construction(stop))
+            if stop.limit.is_some() && stop.allocation_requested.is_none()),
+        "a bank beyond the route's storage is refused before it is allocated: {:?}",
+        result.err()
+    );
+    let bounds = crate::support::route::cancelled(CancelCause::Deadline);
+    let cancelled = TimedSystem::new(&held, "M", &crate::support::route::root(&bounds));
+    let cause = match &cancelled {
+        Err(TimedSubjectRefusal::Cancelled(cause)) => Some(*cause),
+        Err(TimedSubjectRefusal::NotSimulated(fsl_eval::simulation::NotSimulated::Stopped(
+            filament_exact::Stop::Cancelled { cause },
+        ))) => Some(*cause),
+        Err(TimedSubjectRefusal::Construction(stop)) => match stop.kernel_stop() {
+            Some(filament_exact::Stop::Cancelled { cause }) => Some(*cause),
+            _ => None,
+        },
+        _ => None,
+    };
+    assert_eq!(cause, Some(CancelCause::Deadline), "{:?}", cancelled.err());
 }
 
 #[test]
@@ -154,83 +131,48 @@ fn even_an_empty_snapshot_funds_physical_banks_before_expansion() {
 fn sparse_snapshot_guards_and_arguments_use_original_paths() {
     let world = rows(&[0, 0, 1], false);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN).expect("subject");
-    let initial = timed.initial().expect("snapshot").remove(0);
-    assert_eq!(timed.live_clocks(initial.discrete()), 1);
+    let timed =
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()).expect("subject");
+    let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
+    assert_eq!(
+        timed
+            .live_clocks(initial.discrete(), &crate::ctx())
+            .expect("admitted"),
+        1
+    );
     assert_eq!(timed.places().len(), 1);
     assert!(timed.carries_clocks());
     assert!(timed.clock_place_identity(0).is_none());
     let name = names(&timed, &initial).remove(0).expect("live clock");
     assert_eq!(slots(&name), ["2", "0"]);
-    assert!(timed.steps(&initial).expect("initial guard").is_empty());
+    assert!(timed
+        .steps(&initial, &mut crate::ctx())
+        .expect("initial guard")
+        .is_empty());
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(5, 1)]),
+        ClockValuation::new(vec![exact(5, 1)], crate::shared_bounds(), &crate::builder())
+            .expect("admitted"),
     );
-    let steps = timed.steps(&aged).expect("aged guard");
+    let steps = timed.steps(&aged, &mut crate::ctx()).expect("aged guard");
     let [(step, next)] = steps.as_slice() else {
         panic!("one enabled clock argument")
     };
     assert_eq!(step.transition().arguments(), &[name]);
     assert_eq!(next.clocks(), aged.clocks());
     assert_ne!(
-        timed.state_key(&initial).expect("zero"),
-        timed.state_key(&aged).expect("aged")
+        timed.state_key(&initial, &crate::ctx()).expect("zero"),
+        timed.state_key(&aged, &crate::ctx()).expect("aged")
     );
 }
 
 #[test]
 #[trace("FR-230-AC-78")]
 fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
-    use filament_exact::{CancelCause, ReservationDenied};
-    use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
+    use filament_exact::{CancelCause, Stop};
+    use fsl_eval::simulation::model::ModelKeyError;
 
     const ROWS: usize = 37;
-    // The used bitmap is the only ROWS-wide charge immediately followed
-    // by ROWS bytes of storage. Observe its prefix in the public expansion.
-    #[derive(Default)]
-    struct Budget {
-        last_work: u64,
-        matching: bool,
-        match_work: u64,
-        max_work: Option<u64>,
-        bitmap_bound: Option<usize>,
-        interrupt: Option<Cancel>,
-    }
-    impl filament_exact::Reservation for Budget {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            if bytes == ROWS && self.last_work == ROWS as u64 {
-                self.matching = true;
-                if self.bitmap_bound.is_some_and(|bound| bytes > bound) {
-                    return Err(ReservationDenied);
-                }
-            }
-            Ok(())
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Budget {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.last_work = units;
-            if self.matching {
-                let next = self.match_work + units;
-                if self.max_work.is_some_and(|bound| next > bound) {
-                    return Err(ReservationDenied);
-                }
-                self.match_work = next;
-                if next > 2 {
-                    if let Some(signal) = self.interrupt.take() {
-                        signal.cancel(CancelCause::Deadline);
-                    }
-                }
-            }
-            Ok(())
-        }
-    }
-    impl ModelKeyBudget for Budget {
-        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
-            Ok(())
-        }
-    }
 
     let mut doc: Json = serde_json::from_slice(&document(false)).expect("document");
     let hs = doc["types"][1]["fields"]
@@ -258,58 +200,55 @@ fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
         json!({"hs":{"bag": fields(&counts)["hs"]["sequence"]}}),
     );
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN).expect("one clock");
-    let initial = timed.initial().expect("snapshot").remove(0);
+    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx())
+        .expect("one clock");
+    let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(7, 1)]),
+        ClockValuation::new(vec![exact(7, 1)], crate::shared_bounds(), &crate::builder())
+            .expect("admitted"),
     );
     assert_eq!(
         slots(&names(&timed, &aged).remove(0).expect("clock")),
         ["36", "0"]
     );
-    let expand = |budget: &mut Budget, cancel: &Cancel| {
-        timed.steps_with_budget_and_findings(&aged, Default::default(), budget, cancel)
-    };
-    let cancel = Cancel::new();
-    let mut full = Budget::default();
-    let (Ok(Some(steps)), None) = expand(&mut full, &cancel).expect("admission") else {
+    let mut ctx = crate::ctx();
+    let (Ok(Some(steps)), None) = timed
+        .steps_with_budget_and_findings(&aged, Default::default(), &mut ctx)
+        .expect("admission")
+    else {
         panic!("complete steps")
     };
-    assert!(full.match_work >= (ROWS * (ROWS + 1) / 2) as u64);
     let [(_, next)] = steps.as_slice() else {
         panic!("one step")
     };
     assert_eq!(next.clocks(), aged.clocks());
 
-    let mut short = Budget {
-        bitmap_bound: Some(ROWS - 1),
-        ..Budget::default()
-    };
-    assert!(matches!(
-        expand(&mut short, &cancel),
-        Err(ModelKeyError::Denied)
-    ));
-    assert!(short.matching && short.match_work == 0);
-    // After the first output row visit, the first candidate costs one more unit.
-    let mut probe = Budget {
-        max_work: Some(1),
-        ..Budget::default()
-    };
-    assert!(matches!(
-        expand(&mut probe, &cancel),
-        Err(ModelKeyError::Denied)
-    ));
-    assert_eq!(probe.match_work, 1);
-    let mut interrupted = Budget {
-        interrupt: Some(cancel.clone()),
-        ..Budget::default()
-    };
-    assert!(matches!(
-        expand(&mut interrupted, &cancel),
-        Err(ModelKeyError::Cancelled(CancelCause::Deadline))
-    ));
-    assert!(interrupted.match_work > 2 && interrupted.match_work < full.match_work);
+    let bounds = crate::support::route::bounds();
+    let refused = timed.steps_with_budget_and_findings(
+        &aged,
+        Default::default(),
+        &mut paid_initial::starved(&bounds),
+    );
+    assert!(
+        matches!(&refused, Err(error) if paid_initial::workspace_refused(error)),
+        "{refused:?}"
+    );
+    let bounds = crate::support::route::cancelled(CancelCause::Deadline);
+    let cancelled = timed.steps_with_budget_and_findings(
+        &aged,
+        Default::default(),
+        &mut crate::support::route::root(&bounds),
+    );
+    assert!(
+        matches!(
+            cancelled,
+            Err(ModelKeyError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }))
+        ),
+        "{cancelled:?}"
+    );
 }
 
 #[test]
@@ -317,14 +256,26 @@ fn a_late_bag_clock_keeps_its_age_only_after_funded_matching() {
 fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
     let world = rows(&[1, 1], false);
     let held = system(&world);
-    let timed = TimedSystem::with_max_clocks(&held, "M", NonZeroU64::new(2).expect("limit"))
-        .expect("subject");
-    let initial = timed.initial().expect("snapshot").remove(0);
+    let timed = TimedSystem::with_max_clocks(
+        &held,
+        "M",
+        NonZeroU64::new(2).expect("limit"),
+        &crate::ctx(),
+    )
+    .expect("subject");
+    let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(3, 1), exact(7, 1)]),
+        ClockValuation::new(
+            vec![exact(3, 1), exact(7, 1)],
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted"),
     );
-    let steps = timed.steps(&aged).expect("only second age passes");
+    let steps = timed
+        .steps(&aged, &mut crate::ctx())
+        .expect("only second age passes");
     let [(step, _)] = steps.as_slice() else {
         panic!("one enabled argument")
     };
@@ -346,12 +297,26 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
     ] {
         let target = rows(&counts, false);
         let target_system = system(&target);
-        let target_timed =
-            TimedSystem::with_max_clocks(&target_system, "M", NonZeroU64::new(2).expect("limit"))
-                .expect("target");
-        let post = target_timed.initial().expect("post snapshot").remove(0);
+        let target_timed = TimedSystem::with_max_clocks(
+            &target_system,
+            "M",
+            NonZeroU64::new(2).expect("limit"),
+            &crate::ctx(),
+        )
+        .expect("target");
+        let post = target_timed
+            .initial(&crate::ctx())
+            .expect("post snapshot")
+            .remove(0);
         let moved = timed
-            .steps_for_candidate(&aged, &invocation, step.receiver(), &[], post.discrete())
+            .steps_for_candidate(
+                &aged,
+                &invocation,
+                step.receiver(),
+                &[],
+                post.discrete(),
+                &mut crate::ctx(),
+            )
             .expect("candidate");
         let [(candidate, next)] = moved.as_slice() else {
             panic!("one enabled argument")
@@ -363,7 +328,7 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
         assert!(identities[1].is_none());
         assert_eq!(
             timed
-                .live_mask(next.discrete(), &mut Meter::new(METER), &Cancel::new())
+                .live_mask(next.discrete(), &crate::ctx())
                 .expect("mask"),
             [true, false]
         );
@@ -375,17 +340,29 @@ fn a_rank_shift_preserves_the_original_tuple_and_new_slots_start_at_zero() {
 fn bounded_nested_reset_changes_only_the_enabled_clock_argument() {
     let world = rows(&[1, 1], true);
     let held = system(&world);
-    let timed = TimedSystem::new(&held, "M").expect("subject");
+    let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("subject");
     assert!(!timed.has_nested_banks());
-    let initial = timed.initial().expect("snapshot").remove(0);
+    let initial = timed.initial(&crate::ctx()).expect("snapshot").remove(0);
     let aged = TimedState::new(
         initial.discrete().clone(),
-        ClockValuation::new(vec![exact(3, 1), exact(7, 1)]),
+        ClockValuation::new(
+            vec![exact(3, 1), exact(7, 1)],
+            crate::shared_bounds(),
+            &crate::builder(),
+        )
+        .expect("admitted"),
     );
-    let steps = timed.steps(&aged).expect("bounded expansion");
+    let steps = timed
+        .steps(&aged, &mut crate::ctx())
+        .expect("bounded expansion");
     let (step, next) = steps
         .iter()
-        .find(|(_, next)| timed.live_clocks(next.discrete()) == 2)
+        .find(|(_, next)| {
+            timed
+                .live_clocks(next.discrete(), &crate::ctx())
+                .expect("admitted")
+                == 2
+        })
         .expect("both clocks retained");
     assert_eq!(slots(&step.transition().arguments()[0]), ["1", "0"]);
     assert_eq!(next.clocks().values(), [exact(3, 1), exact(0, 1)]);
@@ -397,7 +374,7 @@ fn a_live_clock_limit_does_not_bound_a_granted_nested_data_field() {
     let world = snapshot(&[1], false, true);
     let held = system(&world);
     assert!(matches!(
-        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN),
+        TimedSystem::with_max_clocks(&held, "M", NonZeroU64::MIN, &crate::ctx()),
         Err(
             fsl_eval::simulation::model::TimedSubjectRefusal::NotSimulated(
                 NotSimulated::RequiresBound(_)

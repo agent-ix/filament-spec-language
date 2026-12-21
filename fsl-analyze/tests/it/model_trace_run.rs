@@ -5,7 +5,7 @@
 //! ones EN-1 finds over the `Counter` subject, so the steps and post-state
 //! keys are the model's own.
 
-use filament_exact::{LimitKind, ScalarLimits, Value};
+use filament_exact::Value;
 use filament_semantic_value::value_path::ValuePathSubject;
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::SourceIdentity;
@@ -14,17 +14,18 @@ use fsl_replay::spine::{
     DependencyInput, OverObject, SpineLimits, TemporalVerdict,
 };
 use fsl_replay::{CounterexampleKind, ModelCheckLimit, TemporalCounterexample};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 
-use crate::counter::{document, document_with_ranged_parameter, PACKAGE, UNLIMITED};
+use crate::counter::{document, document_with_ranged_parameter, PACKAGE};
 use crate::lasso_replay::found;
 use crate::liveness_support::{counter, Fixture};
 
-/// The work-unit bound a model run stops its first expansion at.
-const STOPS_AT: u64 = 1;
+/// The candidate bound a model run stops its first expansion at.
+const STOPS_AT: u64 = 0;
 
 fn is_three(value: i64) -> Option<bool> {
     Some(value == 3)
@@ -40,16 +41,24 @@ fn at_most_one(value: i64) -> Option<bool> {
 
 /// The model-arm behaviour `payload` as a run's `TraceInput::Model`.
 fn model_trace(fixture: &Fixture, payload: &TemporalCounterexample) -> TraceInput {
-    let (steps, terminal_stutter, entry) = match payload.lasso.as_ref() {
-        Some(lasso) => (payload.prefix.clone(), lasso.terminal_stutter, lasso.entry),
-        None => (payload.prefix.clone(), false, payload.prefix.len()),
+    let (terminal_stutter, entry) = match payload.lasso.as_ref() {
+        Some(lasso) => (lasso.terminal_stutter, lasso.entry),
+        None => (false, payload.prefix.len()),
     };
-    let (prefix, repeat) = steps.split_at(entry.min(steps.len()));
+    let mut prefix = payload
+        .prefix
+        .iter()
+        .map(|step| {
+            step.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the fixture step fits")
+        })
+        .collect::<Vec<_>>();
+    let repeat = prefix.split_off(entry.min(prefix.len()));
     TraceInput::Model {
         initial: fixture.initial[0].clone(),
         universes: fixture.initial.clone(),
-        prefix: prefix.to_vec(),
-        repeat: repeat.to_vec(),
+        prefix,
+        repeat,
         terminal_stutter,
         max_candidates: fsl_replay::spine::DEFAULT_MODEL_MAX_CANDIDATES,
     }
@@ -72,11 +81,6 @@ fn selection(trace: TraceInput) -> ClauseRunSelection {
 
 /// The run of the fixture's clause `C` over `trace`.
 fn run(fixture: &Fixture, trace: TraceInput) -> ClauseRunReport {
-    run_under(fixture, trace, UNLIMITED)
-}
-
-/// [`run`] under the accounting limits `accounting`.
-fn run_under(fixture: &Fixture, trace: TraceInput, accounting: ScalarLimits) -> ClauseRunReport {
     run_clause(ClauseRunRequest {
         clocks: Default::default(),
         source: ClauseRunSource::Program {
@@ -92,7 +96,8 @@ fn run_under(fixture: &Fixture, trace: TraceInput, accounting: ScalarLimits) -> 
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting,
+        accounting: scalar_limits(),
+        cancel: Cancel::new(),
     })
     .expect("a request that forms always reports")
 }
@@ -168,7 +173,6 @@ fn a_model_trace_reports_violated_with_a_decisive_position() {
         panic!("{:?}", decisive.value_path.subject);
     };
     assert_eq!(reference.object().as_str(), "c");
-    assert!(report.usage.evaluation_admissions > 0, "{:?}", report.usage);
 }
 
 /// FR-641-AC-4: the same lasso answers a clause that holds over every state it
@@ -238,25 +242,36 @@ fn a_model_trace_with_an_empty_loop_is_refused() {
 #[test]
 fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     let (fixture, payload) = stuttering();
-    // One work unit admits the initial state and stops the first expansion.
-    let accounting = ScalarLimits {
-        work_units: STOPS_AT,
-        ..UNLIMITED
+    // A zero candidate bound stops the first expansion.
+    let TraceInput::Model {
+        initial,
+        universes,
+        prefix,
+        repeat,
+        terminal_stutter,
+        ..
+    } = model_trace(&fixture, &payload)
+    else {
+        unreachable!("model_trace builds a model trace");
     };
-    let report = run_under(&fixture, model_trace(&fixture, &payload), accounting);
+    let trace = TraceInput::Model {
+        initial,
+        universes,
+        prefix,
+        repeat,
+        terminal_stutter,
+        max_candidates: STOPS_AT,
+    };
+    let report = run(&fixture, trace);
     let ClauseDisposition::Temporal(TemporalVerdict::ExpansionLimitReached(reached)) =
         &report.disposition
     else {
         panic!("{:?}", report.disposition);
     };
-    assert_eq!(
-        reached.limit,
-        ModelCheckLimit::EvaluationMeter {
-            counter: LimitKind::WorkUnits
-        }
-    );
+    assert_eq!(reached.limit, ModelCheckLimit::MaxCandidates);
     assert_eq!(reached.value, STOPS_AT);
-    assert_eq!(reached.limit.setting(), "accounting.work_units");
+    let setting = "expansion.max_candidates";
+    assert_eq!(reached.limit.setting(), setting);
     assert_eq!(
         report.disposition.category(),
         filament_semantic_value::catalog::Category::Incomplete
@@ -271,16 +286,10 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
         written["disposition"]["temporal"]["kind"], "incomplete",
         "{written}"
     );
-    assert_eq!(
-        written["disposition"]["outcome"],
-        serde_json::json!({
-            "kind": "incomplete",
-            "limit": "work_units",
-            "value": reached.value.to_string(),
-            "setting": "accounting.work_units",
-        }),
-        "{written}"
-    );
+    let outcome = &written["disposition"]["outcome"];
+    assert_eq!(outcome["kind"], "incomplete", "{written}");
+    assert_eq!(outcome["value"], reached.value.to_string(), "{written}");
+    assert_eq!(outcome["setting"], setting, "{written}");
     let fsl_replay::spine::NativeRunResult::Clause(read_back) =
         fsl_replay::spine::read_native_run_result(&bytes).expect("the written record reads back")
     else {
@@ -295,10 +304,10 @@ fn a_model_trace_whose_expansion_stops_is_incomplete_naming_the_limit() {
     assert!(matches!(
         read_back.outcome(),
         Some(fsl_replay::spine::NativeRunOutcome::Incomplete {
-            limit: "work_units",
-            setting: Some("accounting.work_units"),
+            limit: "max_candidates",
+            setting: Some(read_setting),
             ..
-        })
+        }) if read_setting == setting
     ));
 }
 
@@ -450,28 +459,17 @@ fn a_model_trace_at_exactly_its_candidate_bound_reports_the_violation() {
 fn a_model_trace_result_writes_its_limits() {
     let written = |bound: u64| {
         let (fixture, payload) = stuttering();
-        let TraceInput::Model {
-            initial,
-            universes,
-            prefix,
-            repeat,
-            terminal_stutter,
-            ..
-        } = model_trace(&fixture, &payload)
-        else {
-            unreachable!("model_trace builds a model trace");
+        let trace = || {
+            let mut trace = model_trace(&fixture, &payload);
+            let TraceInput::Model { max_candidates, .. } = &mut trace else {
+                unreachable!("model_trace builds a model trace");
+            };
+            *max_candidates = bound;
+            trace
         };
-        let trace = TraceInput::Model {
-            initial,
-            universes,
-            prefix,
-            repeat,
-            terminal_stutter,
-            max_candidates: bound,
-        };
-        let report = run(&fixture, trace.clone());
+        let report = run(&fixture, trace());
         let bytes =
-            fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection(trace)))
+            fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection(trace())))
                 .expect("the report writes");
         serde_json::from_slice::<serde_json::Value>(&bytes).expect("JSON")
     };

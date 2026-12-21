@@ -5,7 +5,7 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::{Admission, ProjectionStop};
-use crate::simulation::model::encode::{bounded, SingleOwnerRunBudget};
+use crate::simulation::model::encode::bounded;
 use crate::simulation::model::{Cell, ModelSimState, ModelSystem};
 
 /// Compare exactly the selected native shared cell, before result/identity
@@ -21,7 +21,6 @@ pub(super) fn cell_unchanged(
     identity: IdentityLimits,
 ) -> Result<bool, ProjectionStop> {
     let mut admission = Admission::new(owner);
-    let cancel = owner.cancellation_token();
     match (
         borrowed_cell(observed.state(), cell, &mut admission)?,
         borrowed_cell(actual_post, cell, &mut admission)?,
@@ -32,21 +31,9 @@ pub(super) fn cell_unchanged(
             admission.compare(&[], &[0])
         }
         (Some(before), Some(after)) => {
-            let left = bounded::value_bytes(
-                before,
-                model.typing(),
-                identity,
-                &mut SingleOwnerRunBudget::new(&mut admission),
-                &cancel,
-            );
+            let left = bounded::value_bytes(before, model.typing(), identity, &admission.context());
             let left = admission.finish(left)?;
-            let right = bounded::value_bytes(
-                after,
-                model.typing(),
-                identity,
-                &mut SingleOwnerRunBudget::new(&mut admission),
-                &cancel,
-            );
+            let right = bounded::value_bytes(after, model.typing(), identity, &admission.context());
             let right = admission.finish(right)?;
             admission.compare(&left, &right)
         }

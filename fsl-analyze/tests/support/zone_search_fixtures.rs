@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fixtures of the zone_search tests that other binaries use. A binary that does not hold those tests loads this file as `crate::zone_search`.
 
+use crate::route::TestRoot;
 use crate::timed_world::document;
 use crate::timed_world::world;
 use crate::timed_world::World;
@@ -15,7 +16,9 @@ use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_analyze::zone_check::ZoneCheckOutcome;
 use fsl_analyze::zone_check::ZoneCheckRefusal;
 use fsl_analyze::zone_check::ZoneCheckRequest;
+use fsl_eval::simulation::model::LettersRefusal;
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::model::TimedSubjectRefusal;
 use fsl_eval::simulation::model::TimedSystem;
 use fsl_replay::check_zone_certificate;
 use fsl_replay::CertificateCheckLimits;
@@ -32,6 +35,15 @@ use fsl_route::reductions::Reductions;
 pub(crate) const INFINITE: &str = "profile inf = \"filament.temporal.infinite-trace/v1\";\n";
 
 pub(crate) const TIMED: &str = "profile tt = \"filament.temporal.timed/v1\";\n";
+
+/// A fixture setup failure or the typed EN-6 refusal. Setup failures retain
+/// their original refusal so a bounded Stop is never flattened into a message.
+#[derive(Debug)]
+pub(crate) enum ZoneFixtureFailure {
+    Subject(TimedSubjectRefusal),
+    Letters(LettersRefusal),
+    Check(ZoneCheckRefusal),
+}
 
 pub(crate) fn rpc_document() -> Vec<u8> {
     rpc_document_with(&[])
@@ -165,7 +177,16 @@ pub(crate) fn claim_occurrence(world: &World) -> OccurrenceKey {
 
 /// The first clause of `world`, decided by EN-6 under `limits`.
 pub(crate) fn claim(world: &World, limits: ZoneCheckLimits, cancel: &Cancel) -> Outcome {
-    claim_with(world, limits, cancel, &Reductions::default())
+    claim_result(world, limits, cancel).unwrap_or_else(panic_zone_refusal)
+}
+
+/// [`claim`] with its typed setup or exploration refusal.
+pub(crate) fn claim_result(
+    world: &World,
+    limits: ZoneCheckLimits,
+    cancel: &Cancel,
+) -> Result<Outcome, ZoneFixtureFailure> {
+    claim_with_result(world, limits, cancel, &Reductions::default())
 }
 
 /// [`claim`] selecting `reductions`.
@@ -175,10 +196,24 @@ pub(crate) fn claim_with(
     cancel: &Cancel,
     reductions: &Reductions,
 ) -> Outcome {
+    claim_with_result(world, limits, cancel, reductions).unwrap_or_else(panic_zone_refusal)
+}
+
+/// [`claim_with`] retaining the typed refusal rather than requiring a verdict.
+pub(crate) fn claim_with_result(
+    world: &World,
+    limits: ZoneCheckLimits,
+    cancel: &Cancel,
+    reductions: &Reductions,
+) -> Result<Outcome, ZoneFixtureFailure> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let setup = TestRoot::new();
+    let timed = TimedSystem::new(&system, "M", &setup.exec())
+        .map_err(ZoneFixtureFailure::Subject)?;
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system
+        .clause_letters(node, &setup.exec())
+        .map_err(ZoneFixtureFailure::Letters)?;
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -194,27 +229,52 @@ pub(crate) fn claim_with(
             limits,
             reductions,
         },
-        cancel,
+        &mut TestRoot::with_cancel(cancel).exec(),
     )
-    .expect("EN-6 takes the claim")
+    .map_err(ZoneFixtureFailure::Check)
 }
 
 pub(crate) fn deadlock(world: &World) -> Outcome {
-    deadlock_with(world, &Reductions::default())
+    deadlock_result(world, &Reductions::default()).unwrap_or_else(panic_zone_refusal)
 }
 
 /// [`deadlock`] selecting `reductions`.
 pub(crate) fn deadlock_with(world: &World, reductions: &Reductions) -> Outcome {
-    deadlock_result(world, reductions).expect("EN-6 takes the item")
+    deadlock_result(world, reductions).unwrap_or_else(panic_zone_refusal)
+}
+
+fn panic_zone_refusal(refusal: ZoneFixtureFailure) -> Outcome {
+    match refusal {
+        ZoneFixtureFailure::Subject(TimedSubjectRefusal::Construction(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        ZoneFixtureFailure::Subject(TimedSubjectRefusal::Cancelled(cause)) => {
+            std::panic::panic_any(filament_exact::Stop::Cancelled { cause })
+        }
+        ZoneFixtureFailure::Subject(refusal) => panic!("timed fixture subject failed: {refusal:?}"),
+        ZoneFixtureFailure::Letters(LettersRefusal::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        ZoneFixtureFailure::Letters(refusal) => panic!("zone fixture letters failed: {refusal:?}"),
+        ZoneFixtureFailure::Check(ZoneCheckRefusal::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        ZoneFixtureFailure::Check(ZoneCheckRefusal::NativeConstruction(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        ZoneFixtureFailure::Check(refusal) => panic!("zone fixture check failed: {refusal:?}"),
+    }
 }
 
 /// [`deadlock_with`], or EN-6's refusal.
 pub(crate) fn deadlock_result(
     world: &World,
     reductions: &Reductions,
-) -> Result<Outcome, ZoneCheckRefusal> {
+) -> Result<Outcome, ZoneFixtureFailure> {
     let system: ModelSystem<'_> = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).map_err(ZoneFixtureFailure::Subject)?;
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -227,8 +287,9 @@ pub(crate) fn deadlock_result(
             limits: ZoneCheckLimits::default(),
             reductions,
         },
-        &Cancel::new(),
+        &mut exec,
     )
+    .map_err(ZoneFixtureFailure::Check)
 }
 
 pub(crate) fn violated(outcome: Outcome) -> TemporalCounterexample {
@@ -330,25 +391,47 @@ pub(crate) type Certificate = StoredZoneCertificate<ItemObligation<serde_json::V
 /// A certificate the core's check reads: the engine's stored form or the
 /// checker's own.
 pub(crate) trait Checkable {
+    type Checked<'a>: std::ops::Deref<
+        Target = fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>,
+    >
+    where
+        Self: 'a;
+
     /// The certificate as the checker reads it.
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
+    fn checked(&self) -> Self::Checked<'_>;
 }
 
 impl Checkable for Certificate {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
-        fsl_replay::read_stored_certificate(&self).expect("a matrix")
+    type Checked<'a> = Box<fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
+        Box::new(
+            fsl_replay::read_stored_certificate(self, &TestRoot::new().exec()).expect("a matrix"),
+        )
     }
 }
 
 impl Checkable for Box<Certificate> {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
+    type Checked<'a> = Box<fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
         (**self).checked()
     }
 }
 
 impl Checkable for fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
-    fn checked(&self) -> fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>> {
-        self.clone()
+    type Checked<'a> = &'a fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
+        self
+    }
+}
+
+impl Checkable for Box<fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>> {
+    type Checked<'a> = &'a fsl_replay::ZoneCertificate<ItemObligation<serde_json::Value>>;
+
+    fn checked(&self) -> Self::Checked<'_> {
+        self.as_ref()
     }
 }
 
@@ -378,12 +461,14 @@ pub(crate) fn check_over(
             claim: fsl_replay::node_occurrence(node),
         },
     };
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     check_zone_certificate(
         ZoneCertificateRequest {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&simulation, Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 simulation.limits.emit,
             ))),
@@ -394,7 +479,7 @@ pub(crate) fn check_over(
         &certificate.obligation,
         certificate,
         limits,
-        &Cancel::new(),
+        &mut exec,
     )
 }
 
@@ -408,11 +493,15 @@ pub(crate) fn assert_edges_cover(world: &World, certificate: &Certificate) {
 }
 
 /// The first clause of `world` put to EN-6, refused or decided.
-pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
+pub(crate) fn request(world: &World) -> Result<Outcome, ZoneFixtureFailure> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).map_err(ZoneFixtureFailure::Subject)?;
+    let letters = system
+        .clause_letters(node, &exec)
+        .map_err(ZoneFixtureFailure::Letters)?;
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -428,6 +517,7 @@ pub(crate) fn request(world: &World) -> Result<Outcome, ZoneCheckRefusal> {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
+    .map_err(ZoneFixtureFailure::Check)
 }

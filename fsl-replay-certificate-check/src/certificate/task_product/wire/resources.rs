@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Resource admission for the existing certificate grammar owners.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
+use crate::certificate::exact_ops::{Route as _, RouteParts};
+use filament_exact::{Integer, Rational, Stop};
 use fsl_replay_base::reference_codec::DbmBoundExt as _;
 use fsl_replay_base::reference_codec::RationalObjectExt as _;
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use fsl_replay_base::reference_codec::StateLocusExt as _;
-use filament_exact::{Integer, Rational};
 use serde_json::{Map, Value};
 
 use super::{child, shared_defect, TaskProductShapeReason, TaskProductShapeRefusal};
@@ -16,6 +17,9 @@ pub(crate) struct WireResources<'a, 's, 'c, 'm, 'r, E> {
     pub(crate) references: Option<&'a mut crate::ReferenceScope<'s, 'c, 'm, 'r>>,
     pub(crate) stop: fn(crate::ReferenceCodecError) -> E,
     shape: fn(TaskProductShapeRefusal) -> E,
+    /// The first kernel stop of a context-free reader or writer, held for
+    /// its caller: the error returned beside it is only a carrier.
+    held: Option<Stop>,
 }
 
 impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
@@ -28,6 +32,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             references: Some(references),
             stop,
             shape,
+            held: None,
         }
     }
 
@@ -36,12 +41,39 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             references: None,
             stop: |_| unreachable!("a legacy wire context has no reference resources"),
             shape,
+            held: None,
         }
     }
 
-    pub(crate) fn work(&mut self, pointer: &str, units: usize) -> Result<(), E> {
+    /// The fixed route of a context-free reader or writer: the serde limits
+    /// of the shared wire, the only bounds such a caller has.
+    fn legacy_route() -> RouteParts<'static> {
+        let (bounds, storage) = fsl_replay_base::shared_wire::serde_context();
+        RouteParts {
+            bounds,
+            storage: storage.clone(),
+        }
+    }
+
+    /// Hold `stop` for the caller and return the carrier error beside it.
+    fn halt(&mut self, stop: Stop, pointer: &str) -> E {
+        self.held.get_or_insert(stop);
+        (self.shape)(TaskProductShapeRefusal {
+            pointer: pointer.to_owned(),
+            reason: TaskProductShapeReason::NotCanonical,
+        })
+    }
+
+    /// The kernel stop a context-free read or write met, if any. A caller
+    /// checks it before the error it returned: that error is then only the
+    /// carrier of the stop.
+    pub(crate) fn held_stop(&mut self) -> Option<Stop> {
+        self.held.take()
+    }
+
+    pub(crate) fn poll(&mut self, pointer: &str) -> Result<(), E> {
         if let Some(r) = self.references.as_deref_mut() {
-            r.resource_suffix(pointer, |r| r.resource_work(units))
+            r.resource_suffix(pointer, |r| r.resource_work(0))
                 .map_err(self.stop)?;
         }
         Ok(())
@@ -72,22 +104,6 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             })
     }
 
-    pub(crate) fn size_add(
-        &mut self,
-        left: usize,
-        right: usize,
-        pointer: &str,
-    ) -> Result<usize, E> {
-        left.checked_add(right)
-            .ok_or_else(|| match self.references.as_deref_mut() {
-                Some(r) => (self.stop)(r.resource_overflow()),
-                None => (self.shape)(TaskProductShapeRefusal {
-                    pointer: pointer.to_owned(),
-                    reason: TaskProductShapeReason::NotCanonical,
-                }),
-            })
-    }
-
     pub(crate) fn integer_equal(
         &mut self,
         left: Option<&Integer>,
@@ -103,18 +119,18 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                 None => Ok(left == right),
             },
             (None, None) => {
-                self.work(pointer, 1)?;
+                self.poll(pointer)?;
                 Ok(true)
             }
             _ => {
-                self.work(pointer, 1)?;
+                self.poll(pointer)?;
                 Ok(false)
             }
         }
     }
 
     pub(crate) fn copy_slice<T: Copy>(&mut self, values: &[T], pointer: &str) -> Result<Vec<T>, E> {
-        self.work(pointer, values.len())?;
+        self.poll(pointer)?;
         let mut out = self.vec(values.len(), pointer)?;
         out.extend_from_slice(values);
         Ok(out)
@@ -160,12 +176,18 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                             })
                         })
                         .map_err(|error| scalar_error(error, self.stop))?,
-                    None => zone.bound(i, j).map_err(|_| {
-                        shape(TaskProductShapeRefusal {
-                            pointer: at.clone(),
-                            reason: TaskProductShapeReason::NotCanonical,
-                        })
-                    })?,
+                    None => match zone.bound(i, j, &Self::legacy_route()) {
+                        Ok(bound) => bound,
+                        Err(crate::certificate::zone::ZoneError::Stopped(stop)) => {
+                            return Err(self.halt(stop, &at));
+                        }
+                        Err(_) => {
+                            return Err(shape(TaskProductShapeRefusal {
+                                pointer: at.clone(),
+                                reason: TaskProductShapeReason::NotCanonical,
+                            }));
+                        }
+                    },
                 };
                 row.push(self.bound_value(
                     bound.as_ref().map(|(integer, strict)| (integer, *strict)),
@@ -212,12 +234,19 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                     })
                 })
                 .map_err(|error| scalar_error(error, self.stop)),
-            None => crate::certificate::zone::Zone::from_matrix(dim, cells).map_err(|_| {
-                shape(TaskProductShapeRefusal {
-                    pointer: pointer.to_owned(),
-                    reason: TaskProductShapeReason::NotCanonical,
-                })
-            }),
+            None => {
+                match crate::certificate::zone::Zone::from_matrix(dim, cells, &Self::legacy_route())
+                {
+                    Ok(zone) => Ok(zone),
+                    Err(crate::certificate::zone::ZoneError::Stopped(stop)) => {
+                        Err(self.halt(stop, pointer))
+                    }
+                    Err(_) => Err(shape(TaskProductShapeRefusal {
+                        pointer: pointer.to_owned(),
+                        reason: TaskProductShapeReason::NotCanonical,
+                    })),
+                }
+            }
         }
     }
 
@@ -228,20 +257,17 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         required: &[&str],
         optional: &[&str],
     ) -> Result<&'v Map<String, Value>, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         if let Some(map) = value.as_object() {
-            let fields = self.size_add(required.len(), optional.len(), pointer)?;
-            for name in map.keys() {
-                let work = self.size_mul(name.len(), fields, pointer)?;
-                self.work(pointer, work)?;
+            for _ in map.keys() {
+                self.poll(pointer)?;
             }
-            self.work(pointer, required.len())?;
         }
         super::object(value, pointer, required, optional).map_err(self.shape)
     }
 
     pub(crate) fn array<'v>(&mut self, value: &'v Value, pointer: &str) -> Result<&'v [Value], E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         super::array(value, pointer).map_err(self.shape)
     }
 
@@ -264,7 +290,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
     }
 
     pub(crate) fn read_text(&mut self, value: &Value, pointer: &str) -> Result<String, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         let text = value.as_str().ok_or_else(|| {
             (self.shape)(TaskProductShapeRefusal {
                 pointer: pointer.to_owned(),
@@ -281,18 +307,21 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
     }
 
     pub(crate) fn count(&mut self, value: &Value, pointer: &str) -> Result<u64, E> {
-        self.work(pointer, 1)?;
+        self.poll(pointer)?;
         super::count(value, pointer).map_err(self.shape)
     }
 
     pub(crate) fn integer(&mut self, value: &Value, pointer: &str) -> Result<Integer, E> {
         let Some(r) = self.references.as_deref_mut() else {
-            return super::integer(value, pointer).map_err(self.shape);
+            return match super::integer(value, pointer, &Self::legacy_route()) {
+                Ok(read) => read.map_err(self.shape),
+                Err(stop) => Err(self.halt(stop, pointer)),
+            };
         };
         let shape = self.shape;
         let result = r
             .resource_suffix(pointer, |r| {
-                r.resource_work(1)?;
+                r.resource_work(0)?;
                 let Some(text) = value.as_str() else {
                     return Ok(None);
                 };
@@ -316,7 +345,13 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             Some(r) => r
                 .resource_suffix(pointer, |r| r.resource_decimal(value))
                 .map_err(self.stop),
-            None => Ok(value.to_string()),
+            None => {
+                let route = Self::legacy_route();
+                value
+                    .to_decimal_text(route.bounds(), route.storage())
+                    .map(|text| text.as_str().to_owned())
+                    .map_err(|stop| self.halt(stop, pointer))
+            }
         }
     }
 
@@ -331,7 +366,10 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                 })
                 .map_err(|error| scalar_error(error, self.stop))
             }
-            None => super::rational(value, pointer).map_err(self.shape),
+            None => match super::rational(value, pointer, &Self::legacy_route()) {
+                Ok(read) => read.map_err(self.shape),
+                Err(stop) => Err(self.halt(stop, pointer)),
+            },
         }
     }
 
@@ -340,7 +378,11 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             Some(r) => r
                 .resource_suffix(pointer, |r| RationalObject::value_with(value, r))
                 .map_err(self.stop),
-            None => Ok(RationalObject::value(value)),
+            None => {
+                let route = Self::legacy_route();
+                RationalObject::value(value, route.bounds(), route.storage())
+                    .map_err(|stop| self.halt(stop, pointer))
+            }
         }
     }
 
@@ -363,9 +405,15 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
                 .map(|bound| bound.0)
                 .map_err(|error| scalar_error(error, self.stop))
             }
-            None => DbmBound::read(value)
-                .map(|bound| bound.0)
-                .map_err(|defect| (self.shape)(shared_defect(pointer, defect))),
+            None => {
+                let route = Self::legacy_route();
+                match DbmBound::read(value, route.bounds(), route.storage()) {
+                    Ok(read) => read
+                        .map(|bound| bound.0)
+                        .map_err(|defect| (self.shape)(shared_defect(pointer, defect))),
+                    Err(stop) => Err(self.halt(stop, pointer)),
+                }
+            }
         }
     }
 
@@ -378,7 +426,21 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             Some(r) => r
                 .resource_suffix(pointer, |r| DbmBound::value_with(value, r))
                 .map_err(self.stop),
-            None => Ok(DbmBound(value.map(|(integer, strict)| (integer.clone(), strict))).value()),
+            None => {
+                let route = Self::legacy_route();
+                let bound = match value {
+                    Some((integer, strict)) => Some((
+                        integer
+                            .checked_copy(route.bounds(), route.storage())
+                            .map_err(|stop| self.halt(stop, pointer))?,
+                        strict,
+                    )),
+                    None => None,
+                };
+                DbmBound(bound)
+                    .value(route.bounds(), route.storage())
+                    .map_err(|stop| self.halt(stop, pointer))
+            }
         }
     }
 
@@ -473,7 +535,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         pointer: &str,
     ) -> Result<(), E> {
         let at = self.child(pointer, name)?;
-        self.work(&at, 1)?;
+        self.poll(&at)?;
         self.put(map, name, Value::from(value), &at)
     }
 
@@ -483,10 +545,10 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
         pointer: &str,
         values: &[(&str, T)],
     ) -> Result<T, E> {
-        self.work(pointer, 1)?;
-        if let Some(text) = value.as_str() {
-            for (name, _) in values {
-                self.work(pointer, text.len().max(name.len()))?;
+        self.poll(pointer)?;
+        if value.is_string() {
+            for _ in values {
+                self.poll(pointer)?;
             }
         }
         super::enumerated(value, pointer, values).map_err(self.shape)
@@ -511,7 +573,7 @@ impl<'a, 's, 'c, 'm, 'r, E> WireResources<'a, 's, 'c, 'm, 'r, E> {
             });
         }
         if let Some(r) = self.references.as_deref_mut() {
-            r.resource_work(count.0).map_err(self.stop)?;
+            r.resource_work(0).map_err(self.stop)?;
             r.resource_reserve(count.0).map_err(self.stop)?;
             let mut text = String::new();
             text.try_reserve_exact(count.0)

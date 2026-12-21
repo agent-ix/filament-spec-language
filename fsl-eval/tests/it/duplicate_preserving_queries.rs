@@ -5,29 +5,39 @@
 //! checker, then the evaluator.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Integer, Outcome, UnitId, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::{kernel, route};
+
+fn copy(integer: &Integer) -> Integer {
+    kernel::built(integer.checked_copy(&kernel::bounds(), &kernel::storage()))
+}
+
+fn integers_of(items: &[i64]) -> Vec<Integer> {
+    items.iter().copied().map(Integer::from).collect()
+}
+
+/// A copy of `unit` under the roomy fixture bounds.
+fn unit_copy(unit: &UnitId) -> UnitId {
+    match unit {
+        UnitId::Declared(key) => UnitId::Declared(key.clone()),
+        UnitId::Compound(terms) => kernel::built(UnitId::from_compound_terms(
+            terms
+                .iter()
+                .map(|(key, exponent)| (key.clone(), copy(exponent)))
+                .collect(),
+            &kernel::bounds(),
+            &kernel::storage(),
+        )),
+    }
+}
 
 /// Independently authored domains: `Amount` items 1 to 20, a sequence of
 /// at most five of them, a `Total` of 0 to 100 and a `Count` of 0 to 5.
@@ -63,7 +73,7 @@ fn package_of(declarations: &str) -> CheckedPackage {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::support::kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -85,10 +95,15 @@ fn package_of(declarations: &str) -> CheckedPackage {
 fn call(package: &CheckedPackage, name: &str) -> Value {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(
+                name,
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap_or_else(|error| panic!("the {name} call runs: {error:?}"));
     match evaluation.outcome {
@@ -105,7 +120,7 @@ fn integers(value: &Value) -> Vec<Integer> {
         .elements()
         .iter()
         .map(|element| match element {
-            Value::Integer(integer) => integer.clone(),
+            Value::Integer(integer) => copy(integer),
             other => panic!("an integer, not {other:?}"),
         })
         .collect()
@@ -127,7 +142,7 @@ fn booleans(value: &Value) -> Vec<bool> {
 
 fn integer_of(value: &Value) -> Integer {
     match value {
-        Value::Integer(integer) => integer.clone(),
+        Value::Integer(integer) => copy(integer),
         other => panic!("an integer, not {other:?}"),
     }
 }
@@ -141,11 +156,11 @@ fn integer_of(value: &Value) -> Integer {
 #[test]
 fn duplicate_items_survive_the_queries_and_size_count_and_sum_read_them() {
     let package = package();
-    let amounts: Vec<Integer> = [2_i64, 2, 3].map(Integer::from).to_vec();
+    let amounts: Vec<Integer> = integers_of(&[2, 2, 3]);
     assert_eq!(integers(&call(&package, "amounts")), amounts);
     assert_eq!(
         integers(&call(&package, "twos")),
-        [2_i64, 2].map(Integer::from).to_vec(),
+        integers_of(&[2, 2]),
         "filter keeps both 2s"
     );
     assert_eq!(
@@ -197,11 +212,8 @@ fn quantities(value: &Value) -> Vec<((Integer, Integer), filament_exact::UnitId)
             Value::Quantity(quantity) => {
                 let magnitude = quantity.magnitude();
                 (
-                    (
-                        magnitude.numerator().clone(),
-                        magnitude.denominator().clone(),
-                    ),
-                    quantity.unit().clone(),
+                    (copy(magnitude.numerator()), copy(magnitude.denominator())),
+                    unit_copy(quantity.unit()),
                 )
             }
             other => panic!("a quantity, not {other:?}"),
@@ -230,24 +242,27 @@ fn duplicate_items_of_a_nominal_unit_survive_the_queries() {
     };
     assert_eq!(
         collection.collection_type().element(),
-        &filament_exact::ValueType::carried_quantity(filament_exact::CarriedQuantityType::new(
-            quantities(&amounts)[0].1.clone(),
-            filament_exact::QuantityCarrier::Integer {
-                domain: filament_exact::IntegerInterval::new(
-                    Integer::from(1_i64),
-                    Integer::from(20_i64)
-                )
-                .expect("ordered bounds"),
-                rounding: filament_exact::RoundingMode::Exact,
-            },
+        &kernel::built(filament_exact::ValueType::carried_quantity(
+            filament_exact::CarriedQuantityType::new(
+                unit_copy(&quantities(&amounts)[0].1),
+                filament_exact::QuantityCarrier::Integer {
+                    domain: kernel::built(kernel::interval(
+                        Integer::from(1_i64),
+                        Integer::from(20_i64)
+                    )),
+                    rounding: filament_exact::RoundingMode::Exact,
+                },
+            ),
+            &kernel::bounds(),
+            &kernel::storage(),
         )),
         "the items are Amount, 1 to 20 of U"
     );
-    let unit = quantities(&amounts)[0].1.clone();
+    let unit = unit_copy(&quantities(&amounts)[0].1);
     let of = |numbers: &[i64]| -> Vec<((Integer, Integer), filament_exact::UnitId)> {
         numbers
             .iter()
-            .map(|n| ((Integer::from(*n), Integer::one()), unit.clone()))
+            .map(|n| ((Integer::from(*n), Integer::one()), unit_copy(&unit)))
             .collect()
     };
     assert_eq!(quantities(&amounts), of(&[2, 2, 3]));
@@ -268,8 +283,8 @@ fn duplicate_items_of_a_nominal_unit_survive_the_queries() {
     };
     assert_eq!(
         (
-            total.magnitude().numerator().clone(),
-            total.magnitude().denominator().clone()
+            copy(total.magnitude().numerator()),
+            copy(total.magnitude().denominator())
         ),
         (Integer::from(7_i64), Integer::one())
     );
@@ -304,12 +319,12 @@ fn unit_source(items: &[i64; 3]) -> String {
 fn unsorted_items_keep_their_written_order_with_and_without_the_unit() {
     for items in [[3_i64, 2, 2], [2, 3, 2], [2, 2, 3]] {
         let expected_flags: Vec<bool> = items.iter().map(|item| *item == 2).collect();
-        let expected_twos = [2_i64, 2].map(Integer::from).to_vec();
+        let expected_twos = integers_of(&[2, 2]);
 
         let package = package_of(&plain_source(&items));
         assert_eq!(
             integers(&call(&package, "amounts")),
-            items.map(Integer::from).to_vec(),
+            integers_of(&items),
             "{items:?}"
         );
         assert_eq!(
@@ -331,11 +346,11 @@ fn unsorted_items_keep_their_written_order_with_and_without_the_unit() {
 
         let package = package_of(&unit_source(&items));
         let amounts = call(&package, "amounts");
-        let unit = quantities(&amounts)[0].1.clone();
+        let unit = unit_copy(&quantities(&amounts)[0].1);
         let of = |numbers: &[i64]| -> Vec<((Integer, Integer), filament_exact::UnitId)> {
             numbers
                 .iter()
-                .map(|n| ((Integer::from(*n), Integer::one()), unit.clone()))
+                .map(|n| ((Integer::from(*n), Integer::one()), unit_copy(&unit)))
                 .collect()
         };
         assert_eq!(quantities(&amounts), of(&items), "{items:?}");

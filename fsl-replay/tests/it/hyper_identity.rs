@@ -3,7 +3,6 @@
 //! four refusals that precede every other check of `encode_hyper_query`.
 
 use filament_exact::NodeKey;
-use filament_exact::{LimitKind, Meter};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
@@ -17,16 +16,11 @@ use fsl_semantics::check::{admitted_source, PackageDeclarations};
 use ix_trace_rs::trace;
 
 fn fixture_node(fill: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture",
-        vec![filament_exact::PathSegment::Text(fill.to_string())],
-        0,
-    )
-    .expect("fixture node")
+    fsl_replay_base::test_support::fixture_node(fill)
 }
 
 use crate::vault_world::{
-    non_interference, World, EQUAL_INPUTS, FORALL_EXISTS, LIVENESS, SAVES_POWER, UNLIMITED,
+    bounds, ctx, non_interference, World, EQUAL_INPUTS, FORALL_EXISTS, LIVENESS, SAVES_POWER,
 };
 
 fn instance(key: &str) -> Vec<(String, String)> {
@@ -43,14 +37,16 @@ fn identity(
     instance: &[(String, String)],
 ) -> Result<HyperProductIdentity, SmtEncodingRefusal> {
     let subjects = [world.subject()];
-    let mut meter = Meter::new(UNLIMITED);
-    HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance,
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    })
+    HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance,
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    )
 }
 
 fn named(refusal: &SmtEncodingRefusal) -> (&'static str, String) {
@@ -79,7 +75,7 @@ fn bound(maximum: u64) -> ProofBound {
 /// FR-315-AC-12: the identity's three members are the clause's `claim`
 /// occurrence, FR-336's projection of the subject and the instance; the
 /// instance `w` differs only in `instance()`, a proof bound only in
-/// `subjects()`, and meters of different budgets give equal identities.
+/// `subjects()`, and bounds of different value limits give equal identities.
 #[trace("TC-1190", "FR-315-AC-12")]
 #[test]
 fn the_identity_is_the_clause_the_subjects_and_the_instance() {
@@ -90,7 +86,15 @@ fn the_identity_is_the_clause_the_subjects_and_the_instance() {
         world.clause().occurrence(),
         "the clause member is the assembled occurrence"
     );
-    assert_eq!(base.subjects(), [SubjectIdentity::of(&world.subject())]);
+    assert_eq!(
+        base.subjects(),
+        [SubjectIdentity::of(
+            &world.subject(),
+            bounds(),
+            fsl_replay_base::test_support::fixture_storage()
+        )
+        .expect("the subject projects")]
+    );
     assert_eq!(base.instance(), instance("v"));
 
     let other = identity(&world, &instance("w")).expect("instance w");
@@ -100,32 +104,38 @@ fn the_identity_is_the_clause_the_subjects_and_the_instance() {
     assert_ne!(other, base);
 
     let bounded = [world.subject_over(world.package(), vec![bound(2)])];
-    let mut meter = Meter::new(UNLIMITED);
-    let bounded = HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &bounded,
-        instance: &instance("v"),
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    })
+    let bounded = HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &bounded,
+            instance: &instance("v"),
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    )
     .expect("a proof bound");
     assert_eq!(bounded.clause(), base.clause());
     assert_eq!(bounded.instance(), base.instance());
     assert_ne!(bounded.subjects(), base.subjects());
 
-    let mut small = UNLIMITED;
-    small.work_units = 1;
+    // Bounds of other value limits give the same identity.
     let subjects = [world.subject()];
-    let mut meter = Meter::new(small);
-    let small = HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &instance("v"),
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    })
-    .expect("a small budget");
-    assert_eq!(small, base);
+    let other_bounds = fsl_replay_spine::route::test_bounds();
+    let mut other_ctx =
+        fsl_replay_spine::route::route_ctx(&other_bounds, filament_eval::StorageLimits::default());
+    let other_limits = HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance: &instance("v"),
+            bounds: &other_bounds,
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut other_ctx,
+    )
+    .expect("other value limits");
+    assert_eq!(other_limits, base);
 }
 
 /// FR-315-AC-13: an `instance` that is not one pair for the parameter, with a
@@ -167,14 +177,16 @@ fn a_missing_or_foreign_subject_names_its_alias() {
         .map(|(parameter, key)| ((*parameter).to_owned(), (*key).to_owned()))
         .collect::<Vec<_>>();
     let run = |subjects: &[fsl_eval::model_subject::ModelSubject<'_>]| {
-        let mut meter = Meter::new(UNLIMITED);
-        HyperProductIdentity::of(&HyperQueryRequest {
-            clause: world.clause(),
-            subjects,
-            instance: &both,
-            meter: &mut meter,
-            encoding: SmtEncodingLimits::default(),
-        })
+        HyperProductIdentity::of(
+            &HyperQueryRequest {
+                clause: world.clause(),
+                subjects,
+                instance: &both,
+                bounds: bounds(),
+                encoding: SmtEncodingLimits::default(),
+            },
+            &mut ctx(),
+        )
     };
     let aliases: Vec<&str> = world
         .clause()
@@ -214,7 +226,7 @@ fn a_package_with_no_emission_names_product_identity() {
         "fixture",
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
+    declarations.types = filament_semantic_value::declaration::TypeEnvironment::bounded(
         [
             filament_semantic_value::declaration::CompositeDeclaration::new(
                 fixture_node(255),
@@ -223,6 +235,9 @@ fn a_package_with_no_emission_names_product_identity() {
             ),
         ],
         [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .unwrap();
     let graph = declarations
@@ -234,61 +249,41 @@ fn a_package_with_no_emission_names_product_identity() {
         .expect("an empty package checks");
     let empty = CheckedPackage::link(graph);
     let subjects = [world.subject_over(&empty, Vec::new())];
-    let mut meter = Meter::new(UNLIMITED);
-    let refusal = refused(HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &instance("v"),
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    }));
+    let refusal = refused(HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance: &instance("v"),
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    ));
     let (code, text) = named(&refusal);
     assert_eq!(code, "product-identity");
     assert!(text.contains("NonInterference"), "{text}");
 }
 
 /// FR-315-AC-49: the clause as S3 checked it, before any package assembled
-/// it, names `product-identity` and charges nothing; the assembled clause
-/// returns the identity.
+/// it, names `product-identity`; the assembled clause returns the identity.
 #[trace("TC-1190", "FR-315-AC-49")]
 #[test]
-fn an_unassembled_clause_names_product_identity_and_charges_nothing() {
+fn an_unassembled_clause_names_product_identity() {
     let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
     assert!(world.unassembled.occurrence().is_none());
     let subjects = [world.subject()];
-    let mut meter = Meter::new(UNLIMITED);
-    let refusal = refused(HyperProductIdentity::of(&HyperQueryRequest {
-        clause: &world.unassembled,
-        subjects: &subjects,
-        instance: &instance("v"),
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    }));
+    let refusal = refused(HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: &world.unassembled,
+            subjects: &subjects,
+            instance: &instance("v"),
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    ));
     assert_eq!(named(&refusal).0, "product-identity");
-    assert_eq!(meter.admission_count(), 0);
     identity(&world, &instance("v")).expect("the assembled clause is identified");
-}
-
-/// FR-315-AC-13: `of` charges nothing to the request's meter, even a meter
-/// whose budget is already exhausted.
-#[trace("TC-1190", "FR-315-AC-13")]
-#[test]
-fn identifying_a_request_charges_nothing() {
-    let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
-    let subjects = [world.subject()];
-    let mut empty = UNLIMITED;
-    empty.work_units = 0;
-    let mut meter = Meter::new(empty);
-    HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &instance("v"),
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    })
-    .expect("identified");
-    assert_eq!(meter.admission_count(), 0);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 }
 
 /// FR-315-AC-12: two clauses of one checked package over the same subject
@@ -306,14 +301,16 @@ fn two_clauses_of_one_package_differ_in_the_clause_member() {
     assert_eq!(clauses.len(), 2);
     let of = |clause: &filament_checked::model::hyper::CheckedHyperClause| {
         let subjects = [world.subject()];
-        let mut meter = Meter::new(UNLIMITED);
-        HyperProductIdentity::of(&HyperQueryRequest {
-            clause,
-            subjects: &subjects,
-            instance: &instance("v"),
-            meter: &mut meter,
-            encoding: SmtEncodingLimits::default(),
-        })
+        HyperProductIdentity::of(
+            &HyperQueryRequest {
+                clause,
+                subjects: &subjects,
+                instance: &instance("v"),
+                bounds: bounds(),
+                encoding: SmtEncodingLimits::default(),
+            },
+            &mut ctx(),
+        )
         .expect("identified")
     };
     let (first, second) = (of(&clauses[0]), of(&clauses[1]));
@@ -331,14 +328,16 @@ fn a_parameter_with_an_unknown_alias_is_a_fault() {
     let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
     let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
     let subjects = [world.subject()];
-    let mut meter = Meter::new(UNLIMITED);
-    let result = HyperProductIdentity::of(&HyperQueryRequest {
-        clause: &altered,
-        subjects: &subjects,
-        instance: &instance("v"),
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    });
+    let result = HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: &altered,
+            subjects: &subjects,
+            instance: &instance("v"),
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    );
     assert!(
         matches!(
             &result,

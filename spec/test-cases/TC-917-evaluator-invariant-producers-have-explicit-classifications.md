@@ -55,10 +55,12 @@ producer proof.
 2. Include direct S6a `not x`, `x: Boolean`, with an Integer argument bypassing
    admission. Pair it with a valid Boolean argument and with the same Integer
    supplied through each public package API's normal admission.
-3. Record each malformed run's meter events. Pair it with a valid run sharing
-   the executed prefix; include producers reached before any charge and after
-   positive spend. Deny or cancel each preceding charge, without forcing the
-   later producer, and observe the earlier stop.
+3. Give each malformed run caller bounds sufficient to reach the detecting
+   site and pair it with a valid run sharing the executed prefix. Include
+   producers reached both early and late in evaluation. Exercise finite-bound
+   stops and direct cancellation separately at their defined observation
+   points; neither mechanism changes producer classification or depends on a
+   charge cadence.
 4. Drive an actual FSL producer fault through each public call/evaluate fault
    propagation seam and replay fault mapping. Retain its original identifier.
 5. Exercise negative controls: absent Option payload remains NoneValue;
@@ -69,13 +71,14 @@ producer proof.
    Include independently named quantity-unit, population-resolution and
    occurrence-provenance faults, and ordinary kernel operation outcomes.
    Execute actual IEEE-to-rational finite in-domain, negative-zero loss,
-   NaN/infinity undefined, out-of-domain refusal and denied-charge controls;
-   retain their ordinary Outcome discriminants and precise charge prefixes.
+   NaN/infinity undefined and out-of-domain refusal controls; retain their
+   ordinary Outcome discriminants and loss provenance. Exercise bounded stop
+   behavior independently through the common stop record.
    Exercise request cancellation through FSL's own polling/stop boundary,
    not an invented kernel Outcome cancellation variant.
-6. Inspect that the production caller uses the Rational-only
-   `ieee_to_exact(&RationalDomain, Meter) -> Outcome<IeeeExact>` API directly,
-   with no outer-error arm or `ieee-conversion-rejected` producer row.
+6. Inspect that the production caller uses the Rational-domain IEEE
+   conversion API directly, with no shared evaluator meter parameter, outer-
+   error arm or `ieee-conversion-rejected` producer row.
    Reconcile the inventory with actual remaining producers; retain the Record
    proof and every other detecting-site fixture under FR-090-AC-20.
 
@@ -95,14 +98,15 @@ object identity.
 
 Step 2 returns `boolean-value-expected` directly, completes for Boolean, and
 returns `CallFailure::Input` at public admission for Integer. Step 3 retains
-the exact ordinary charge prefix with no added fault event, retry or later
-retention. Earlier budget/cancellation stops remain Incomplete. Step 4 retains
+each producer's exact fault classification, with no retry or later retention.
+Earlier finite-bound stops retain their common stop records; direct
+cancellation is observed at its defined polling point. Step 4 retains
 stage and invariant as `CallFailure::Fault` or a replay Failed terminal with
 internal-failure diagnostic and unavailable basis, not Input or Inconclusive.
 Step 5 keeps each existing outcome or independently named fault and does not
 route it through a default table classification. Ordinary IEEE outcomes and
-FSL-owned cancellation retain their actual channels, meter prefixes and loss
-provenance; this inspection exception does not weaken their execution tests.
+FSL-owned cancellation retain their actual channels and loss provenance; this
+inspection exception does not weaken their execution tests.
 For the removed-object attribute case, the exact fault is
 `attribute-slot-unresolved` at S6a and crosses the public seam as
 `CallFailure::Fault`, without a panic or a manufactured semantic outcome.

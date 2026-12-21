@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Fund the original closed trace reader and retain its first structural defect.
-use super::{PlanLedger, PolicyStateError, SuppliedStep, TraceDefect, Value};
+use super::{SuppliedStep, TraceDefect, Value};
 use filament_canonical::{Node, Reservation, ReservationDenied, ReservationRequest};
+use filament_exact::{Stop, StorageLease};
+use fsl_eval::context::EvalContext;
 use ix_trace_rs::implements;
 use std::mem::size_of;
 
@@ -10,30 +12,49 @@ use std::mem::size_of;
 pub enum TraceReadError {
     /// Original wire defect and pointer.
     Defect(TraceDefect),
-    /// Original item denial and consumed prefix.
-    Accounting(filament_exact::Incomplete),
+    /// A value-limit, storage or physical stop of the route, unchanged.
+    Stopped(Stop),
     /// The item's cancellation source.
     Cancelled(filament_exact::CancelCause),
     /// A reservation or representation invariant failed.
     Broken,
 }
 
-#[implements("FR-941-AC-15")]
-fn pay(ledger: &PlanLedger, work: usize, bytes: usize) -> Result<(), TraceReadError> {
-    fsl_eval::simulation::model::plan_ledger::PlanLedger::finite_replay_charge(ledger, work, bytes)
-        .map_err(|error| match error {
-            PolicyStateError::Accounting(stop) => TraceReadError::Accounting(stop),
-            PolicyStateError::Cancelled(cause) => TraceReadError::Cancelled(cause),
-            _ => TraceReadError::Broken,
-        })
+impl From<Stop> for TraceReadError {
+    #[implements("FR-941-AC-15")]
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Cancelled { cause } => Self::Cancelled(cause),
+            stop => Self::Stopped(stop),
+        }
+    }
 }
 
-struct Reader<'a> {
-    ledger: &'a PlanLedger,
+/// Grow `lease` by `bytes` before they are allocated, after a poll.
+#[implements("FR-941-AC-15")]
+fn reserve(
+    lease: &mut StorageLease,
+    bytes: usize,
+    ctx: &EvalContext<'_>,
+) -> Result<(), TraceReadError> {
+    ctx.bounds().poll()?;
+    let bytes = u64::try_from(bytes).map_err(|_| TraceReadError::Broken)?;
+    let total = lease
+        .bytes()
+        .checked_add(bytes)
+        .ok_or(TraceReadError::Broken)?;
+    Ok(lease.resize(total)?)
+}
+
+/// The canonical reader's reservations, held until the canonical tree is
+/// released.
+struct Reader<'a, 'b> {
+    ctx: &'a EvalContext<'b>,
+    lease: StorageLease,
     first: Option<TraceReadError>,
 }
 
-impl Reservation for Reader<'_> {
+impl Reservation for Reader<'_, '_> {
     #[implements("FR-941-AC-15")]
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         self.request(ReservationRequest::Capacity { bytes })
@@ -45,9 +66,13 @@ impl Reservation for Reader<'_> {
             return Err(ReservationDenied);
         }
         let result = match request {
-            ReservationRequest::Work { units, .. } => pay(self.ledger, units, 0),
+            ReservationRequest::Work { .. } => {
+                self.ctx.bounds().poll().map_err(TraceReadError::from)
+            }
             ReservationRequest::Capacity { bytes }
-            | ReservationRequest::Initialized { bytes, .. } => pay(self.ledger, 0, bytes),
+            | ReservationRequest::Initialized { bytes, .. } => {
+                reserve(&mut self.lease, bytes, self.ctx)
+            }
             _ => Err(TraceReadError::Broken),
         };
         result.map_err(|stop| {
@@ -57,63 +82,66 @@ impl Reservation for Reader<'_> {
     }
 }
 
-/// Admit the logical serde tree from the validated native representation.
-/// Use an explicit stack so adversarial nesting cannot recurse here. Leave
-/// number interpretation and the depth check with the original serde reader.
+/// Reserve the logical serde tree the validated native representation
+/// becomes, before it is built. Use an explicit stack so adversarial nesting
+/// cannot recurse here. Leave number interpretation and the depth check with
+/// the original serde reader.
 #[implements("FR-941-AC-15")]
 fn materialization(
     document: &filament_canonical::Document,
-    ledger: &PlanLedger,
+    lease: &mut StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), TraceReadError> {
     let root = document.root();
     let slot = std::mem::size_of_val(&root);
-    pay(ledger, 1, slot)?;
+    reserve(lease, slot, ctx)?;
     let mut pending = vec![root];
     while let Some(value) = pending.pop() {
-        pay(ledger, 1, size_of::<Value>())?;
+        reserve(lease, size_of::<Value>(), ctx)?;
         match value.node() {
             Node::Array(array) => {
                 for child in array {
-                    pay(ledger, 1, slot)?;
+                    reserve(lease, slot, ctx)?;
                     pending.push(child);
                 }
             }
             Node::Object(object) => {
-                let height = (usize::BITS - object.len().leading_zeros()) as usize;
                 for (name, child) in object {
-                    let comparisons = name
-                        .len()
-                        .saturating_add(1)
-                        .saturating_mul(height.saturating_mul(2).saturating_add(1));
-                    pay(
-                        ledger,
-                        comparisons,
+                    reserve(
+                        lease,
                         slot.saturating_add(size_of::<String>())
                             .saturating_add(name.len()),
+                        ctx,
                     )?;
                     pending.push(child);
                 }
             }
-            Node::Number(number) => pay(ledger, number.text().len(), number.text().len())?,
-            Node::String(text) => pay(ledger, text.len(), text.len())?,
+            Node::Number(number) => reserve(lease, number.text().len(), ctx)?,
+            Node::String(text) => reserve(lease, text.len(), ctx)?,
             Node::Null | Node::Bool(_) => {}
         }
     }
     Ok(())
 }
 
+/// The document `bytes` hold, with the lease that holds its value tree.
 #[implements("FR-941-AC-11", "FR-941-AC-15")]
-pub(super) fn document(bytes: &[u8], ledger: &PlanLedger) -> Result<Value, TraceReadError> {
+pub(super) fn document(
+    bytes: &[u8],
+    ctx: &EvalContext<'_>,
+) -> Result<(Value, StorageLease), TraceReadError> {
     #[cfg(feature = "test-support")]
     super::visit(super::Event::Read);
-    pay(ledger, bytes.len(), bytes.len())?;
+    ctx.bounds().poll()?;
     #[cfg(feature = "test-support")]
     super::visit(super::Event::Parsing);
     let size = u64::try_from(bytes.len()).map_err(|_| TraceReadError::Broken)?;
     let mut reader = Reader {
-        ledger,
+        ctx,
+        lease: ctx.builder().reserve(0)?,
         first: None,
     };
+    let mut retained = ctx.builder().reserve(0)?;
     {
         // Reject duplicates before serde collapses them, then release the
         // canonical tree before actually building the replay values.
@@ -122,46 +150,34 @@ pub(super) fn document(bytes: &[u8], ledger: &PlanLedger) -> Result<Value, Trace
             return Err(stop);
         }
         let parsed = parsed.map_err(|error| TraceReadError::Defect(TraceDefect::parse(error)))?;
-        materialization(&parsed, ledger)?;
+        materialization(&parsed, &mut retained, ctx)?;
     }
-    pay(ledger, bytes.len(), 0)?;
+    drop(reader.lease);
+    ctx.bounds().poll()?;
     let value: Value = serde_json::from_slice(bytes)
         .map_err(|_| TraceReadError::Defect(TraceDefect::unreadable()))?;
-    // The header reader copies the two identity labels.
-    for name in ["authority", "identity"] {
-        if let Some(label) = value
-            .get("identity")
-            .and_then(|identity| identity.get(name))
-            .and_then(Value::as_str)
-        {
-            pay(ledger, label.len(), label.len())?;
-        }
-    }
-    Ok(value)
+    Ok((value, retained))
 }
 
+/// The steps `prefix` spells. Their table is reserved in `lease`; each
+/// step moves its values out of the parsed prefix.
 #[implements("FR-941-AC-15")]
 pub(super) fn steps(
     prefix: Vec<Value>,
-    ledger: &PlanLedger,
+    lease: &mut StorageLease,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<SuppliedStep>, TraceReadError> {
-    pay(
-        ledger,
-        0,
+    reserve(
+        lease,
         prefix.len().saturating_mul(size_of::<SuppliedStep>()),
+        ctx,
     )?;
     let mut steps = Vec::with_capacity(prefix.len());
     for (position, step) in prefix.into_iter().enumerate() {
-        pay(ledger, 1, 0)?;
-        // Transition and send record move out of the parsed step. The
-        // decoded key fits in its base64 spelling and the summary is copied.
-        let key = step.get("post_state").and_then(|state| state.get("key"));
-        for text in [key, step.get("recovery_summary")]
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-        {
-            pay(ledger, text.len(), text.len())?;
+        ctx.bounds().poll()?;
+        // The summary is copied out of the parsed step.
+        if let Some(summary) = step.get("recovery_summary").and_then(Value::as_str) {
+            reserve(lease, summary.len(), ctx)?;
         }
         steps.push(SuppliedStep::read(position, step).map_err(TraceReadError::Defect)?);
     }

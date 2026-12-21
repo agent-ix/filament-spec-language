@@ -4,7 +4,9 @@ pub(crate) use fsl_replay_spine::spine::call_site::*;
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Identifier, ScalarLimits};
+    use crate::test_support::{fixture_bounds, fixture_identifier};
+    use super::CallSiteInputs;
+    use filament_exact::ValueLimits;
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
@@ -31,7 +33,7 @@ mod tests {
         function p using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
 
     fn name(segment: &str) -> QualifiedName {
-        QualifiedName::new(vec![Identifier::new(segment).unwrap()]).unwrap()
+        QualifiedName::new(vec![fixture_identifier(segment)]).unwrap()
     }
 
     /// `call_site` over `bytes`, a standalone unit with no domain package
@@ -44,10 +46,13 @@ mod tests {
             &fsl_cst::ParserContext::new(),
             SourceIdentity::new("a", "u"),
             crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            &crate::RequestClocks::default(),
+            CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &DependencyInput::default(),
+                clocks: &crate::RequestClocks::default(),
+            },
             &name(function),
+            &fsl_replay_spine::route::route_exec(fixture_bounds()),
         )
     }
 
@@ -61,20 +66,26 @@ mod tests {
             .call_site::<fsl_package::UseEmissionBudget, _>(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                &crate::RequestClocks::default(),
+                CallSiteInputs {
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    dependencies: &DependencyInput::default(),
+                    clocks: &crate::RequestClocks::default(),
+                },
                 &name("f"),
+                &fsl_replay_spine::route::route_exec(fixture_bounds()),
             )
             .expect("call-site context succeeds");
         let repeated = context
             .call_site::<fsl_package::UseEmissionBudget, _>(
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", bytes),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                &crate::RequestClocks::default(),
+                CallSiteInputs {
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    dependencies: &DependencyInput::default(),
+                    clocks: &crate::RequestClocks::default(),
+                },
                 &name("f"),
+                &fsl_replay_spine::route::route_exec(fixture_bounds()),
             )
             .expect("reused call-site context succeeds");
 
@@ -84,8 +95,8 @@ mod tests {
         assert_eq!(repeated.site, defaulted.site);
     }
 
-    fn scalar_limits(seed: u64) -> ScalarLimits {
-        ScalarLimits {
+    fn value_limits(seed: u64) -> ValueLimits {
+        ValueLimits {
             integer_bits: seed,
             decimal_digits: seed,
             scale_expansion: seed,
@@ -94,9 +105,6 @@ mod tests {
             normalized_scalars: seed,
             unit_edges: seed,
             value_occurrences: seed,
-            work_units: seed,
-            result_units: seed,
-            projection_bytes: seed,
         }
     }
 
@@ -127,7 +135,7 @@ mod tests {
             &DependencyInput::default(),
             crate::StageLimits::default(),
             crate::ReplayLimits::default(),
-        ))
+        ), &fsl_replay_spine::route::route_exec(fixture_bounds()))
         .expect("actual source package");
         ReplayRequestWire {
             certificate: None,
@@ -139,14 +147,14 @@ mod tests {
             profile_selections: vec![],
             dependencies: Vec::new(),
             replay_target: crate::RequestTargetWire::function(function, declaration),
-            source: ReplaySource::Input(assignments),
+            source: std::sync::Arc::new(ReplaySource::Input(assignments)),
             invocation: Some(invocation.clone()),
             observation: Some(observation),
             source_invocation: Some(invocation),
             obligation_identity: crate::ObligationIdentity::new(crate::fixture_node(0), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            accounting_limits: scalar_limits(u64::MAX),
+            value_limits: value_limits(u64::MAX),
             stage_limits: std::collections::BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -198,8 +206,8 @@ mod tests {
     fn call_site_refuses_an_unknown_function_name() {
         function_site(UNIT.as_bytes(), "f").expect("f names a real function of the compiled unit");
         let qualified = QualifiedName::new(vec![
-            Identifier::new("module").unwrap(),
-            Identifier::new("f").unwrap(),
+            fixture_identifier("module"),
+            fixture_identifier("f"),
         ])
         .unwrap();
         for selection in [name("nope"), name("F"), qualified] {
@@ -207,10 +215,13 @@ mod tests {
                 &fsl_cst::ParserContext::new(),
                 SourceIdentity::new("a", "u"),
                 crate::CallSiteUnit::new("fixture", "unit.native", UNIT.as_bytes()),
-                &fsl_semantics::model::intake::ModelPackageInput::new(),
-                &DependencyInput::default(),
-                &crate::RequestClocks::default(),
+                CallSiteInputs {
+                    packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                    dependencies: &DependencyInput::default(),
+                    clocks: &crate::RequestClocks::default(),
+                },
                 &selection,
+                &fsl_replay_spine::route::route_exec(fixture_bounds()),
             )
             .expect_err("the selection names no function of the compiled package");
             assert_eq!(

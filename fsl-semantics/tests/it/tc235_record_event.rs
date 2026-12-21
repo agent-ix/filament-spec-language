@@ -9,11 +9,11 @@ use super::*;
 
 use filament_checked::key::DeclarationKey;
 use fsl_foundation::SourceIdentity;
+use fsl_semantics::check::test_support::TestExec;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::domain_package::{
     ClauseRecord, DomainPackageRecord, FieldMemberRecord, RecordValueTypeRecord, ValueTypeRef,
 };
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -365,7 +365,7 @@ fn tc235_m20_process_subtype_inherits_identity_and_steps() {
     }
     let cyclic_package = DomainPackage::new(package.model_selection.clone(), records);
     let (outcome, meter) =
-        normalize_with_meter(&cyclic_package, ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_meter(&cyclic_package, ModelNormalizationLimits::default());
     assert_record_charge_count(&meter, 23);
     let NormalizeOutcome::Refused(refusals) = outcome else {
         panic!("cycle must be refused, got {outcome:?}");
@@ -685,7 +685,7 @@ fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
     assert_eq!(
         crate::relationship_navigation::navigations(&checked),
         [(
-            filament_exact::ValueType::option(filament_exact::ValueType::Reference(
+            crate::kernel::option_type(filament_exact::ValueType::Reference(
                 crate::relationship_navigation::object(&checked, "Order")
             )),
             key("relationship/Fulfilment-order-Order"),
@@ -878,13 +878,13 @@ fn tc235_m22_flags_parameter_is_assembled_as_a_record() {
     .expect("M22 assembly unit parses");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("M22 assembly unit builds");
-    let models = admit_unit(
+    let models = crate::kernel::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("M22 package admits for assembly");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         built,
@@ -1274,16 +1274,15 @@ fn assert_specialization_cycle_refusals<'a>(
 }
 
 /// QSL-732: the effective composite of a record or event type named `name`.
-fn assembled_composite(
-    declarations: &PackageDeclarations,
+fn assembled_composite<'a>(
+    declarations: &'a PackageDeclarations,
     name: &str,
-) -> filament_semantic_value::declaration::CompositeDeclaration {
+) -> &'a filament_semantic_value::declaration::CompositeDeclaration {
     declarations
         .types
         .composites()
         .find(|declaration| declaration.name() == name)
         .unwrap_or_else(|| panic!("{name} is assembled"))
-        .clone()
 }
 
 /// A `Money` or `TaxedMoney` value over the assembled environment.
@@ -1305,7 +1304,12 @@ fn money_value(
     }
     declarations
         .types
-        .record(assembled_composite(declarations, name).key(), fields)
+        .record(
+            assembled_composite(declarations, name).key(),
+            fields,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage(),
+        )
         .expect("the record constructs")
 }
 
@@ -1352,11 +1356,21 @@ fn qsl_732_composite_subtype_is_admitted_at_its_parent_slot_only() {
     let unrelated = money_value(&declarations, "M::Discount", false);
 
     assert_eq!(
-        types.admits(&ValueType::Composite(money.clone()), &child),
+        types.admits(
+            &ValueType::Composite(money.clone()),
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(true)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &child),
+        types.admits(
+            &ValueType::Composite(taxed.clone()),
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(true)
     );
     // The child keeps its own identity when admitted at the parent's slot.
@@ -1366,23 +1380,48 @@ fn qsl_732_composite_subtype_is_admitted_at_its_parent_slot_only() {
     assert_eq!(record.declaration(), &taxed);
 
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &parent),
+        types.admits(
+            &ValueType::Composite(taxed.clone()),
+            &parent,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(money.clone()), &unrelated),
+        types.admits(
+            &ValueType::Composite(money.clone()),
+            &unrelated,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(taxed.clone()), &unrelated),
+        types.admits(
+            &ValueType::Composite(taxed.clone()),
+            &unrelated,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(discount.clone()), &child),
+        types.admits(
+            &ValueType::Composite(discount.clone()),
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
     assert_eq!(
-        types.admits(&ValueType::Composite(discount.clone()), &parent),
+        types.admits(
+            &ValueType::Composite(discount.clone()),
+            &parent,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
         Ok(false)
     );
 }
@@ -1401,11 +1440,11 @@ fn qsl_732_event_subtype_conforms_to_its_parent_event() {
         assembled_composite(&declarations, "M::ExpressOrderPlaced").key(),
     );
     let types = &declarations.types;
-    assert!(types.composite_conforms(express.clone(), placed.clone()));
-    assert!(types.composite_conforms(express.clone(), express.clone()));
-    assert!(!types.composite_conforms(placed.clone(), express.clone()));
+    assert!(conforms(types, &express.clone(), &placed.clone()));
+    assert!(conforms(types, &express.clone(), &express.clone()));
+    assert!(!conforms(types, &placed.clone(), &express.clone()));
     let money = assembled_composite(&declarations, "M::Money").key();
-    assert!(!types.composite_conforms(express.clone(), money));
+    assert!(!conforms(types, &express.clone(), &money));
 }
 
 /// TC-235 M17 run 1, value half, on the row's input: K2 with `Money` given
@@ -1451,12 +1490,11 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
         .iter()
         .find(|field| field.name() == "total")
         .expect("Order/total is assembled")
-        .value_type()
-        .clone();
+        .value_type();
     let money_key = assembled_composite(&declarations, "M::Money").key();
     assert_eq!(
         total_type,
-        ValueType::Composite(money_key),
+        &ValueType::Composite(money_key),
         "total stays Money"
     );
 
@@ -1471,7 +1509,11 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
                 let value = match (field.name(), field.value_type()) {
                     ("amount_minor", _) => Value::Integer(Integer::from(100_i64)),
                     ("tax_minor", _) => Value::Integer(Integer::from(tax.expect("tax_minor"))),
-                    ("currency", ValueType::String) => Value::String("EUR".to_owned()),
+                    ("currency", ValueType::String) => crate::kernel::built(Value::string(
+                        "EUR",
+                        &crate::kernel::bounds(),
+                        &crate::kernel::storage(),
+                    )),
                     (other, ty) => panic!("unexpected field {other}: {ty:?}"),
                 };
                 (field.name(), FieldValue::Present(value))
@@ -1479,13 +1521,26 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
             .collect();
         declarations
             .types
-            .record(composite.key(), slots)
+            .record(
+                composite.key(),
+                slots,
+                &crate::kernel::bounds(),
+                &crate::kernel::storage(),
+            )
             .expect("the record constructs")
     };
     let child = build("M::TaxedMoney", Some(20));
     let parent = build("M::Money", None);
 
-    assert_eq!(declarations.types.admits(&total_type, &child), Ok(true));
+    assert_eq!(
+        declarations.types.admits(
+            total_type,
+            &child,
+            &crate::kernel::bounds(),
+            &crate::kernel::storage()
+        ),
+        Ok(true)
+    );
     let Value::Composite(record) = &child else {
         panic!("t is a composite value");
     };
@@ -1494,26 +1549,10 @@ fn tc235_m17_run1_taxed_money_is_admitted_at_order_total_and_not_equal_to_money(
         &assembled_composite(&declarations, "M::TaxedMoney").key(),
         "t keeps its TaxedMoney type"
     );
-    let unlimited = filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    let equal = filament_exact::planned_equality(
-        &child,
-        &parent,
-        &mut filament_exact::Meter::new(unlimited),
-    )
-    .completed()
-    .expect("equality of the two admitted records completes");
+    let exec = TestExec::roomy();
+    let equal = filament_exact::planned_equality(&child, &parent, exec.bounds(), exec.storage())
+        .completed()
+        .expect("equality of the two admitted records completes");
     assert!(!equal, "t is not equal to the Money value");
 }
 
@@ -1547,7 +1586,7 @@ fn tc235_m18_run1_express_event_conforms_to_the_event_receive_order_consumes() {
     );
     let consumed = assembled_composite(&declarations, "M::OrderPlaced").key();
     let express = assembled_composite(&declarations, "M::ExpressOrderPlaced").key();
-    assert!(declarations.types.composite_conforms(express, consumed));
+    assert!(conforms(&declarations.types, &express, &consumed));
 }
 
 fn money_record(name: &str, supertypes: &[&str]) -> serde_json::Value {
@@ -1625,4 +1664,17 @@ fn an_event_type_cycle_is_a_specialization_cycle() {
         &document,
         &[("ExpressOrderPlaced", &cycle), ("OrderPlaced", &cycle)],
     );
+}
+
+fn conforms(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    sub: &filament_exact::NodeKey,
+    sup: &filament_exact::NodeKey,
+) -> bool {
+    crate::kernel::built(types.composite_conforms(
+        sub,
+        sup,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
+    ))
 }

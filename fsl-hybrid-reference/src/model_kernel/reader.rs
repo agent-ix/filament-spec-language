@@ -3,9 +3,7 @@
 
 use filament_checked::model::function::CheckedFunctions;
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_replay::{
-    HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
-};
+use fsl_replay::{HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridTri};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use ix_trace_rs::implements;
@@ -26,8 +24,8 @@ pub(crate) struct Reader<'g, 'r> {
     admitted: Vec<bool>,
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+fn zero(resources: &Resources<'_>) -> Result<Rational, Stop> {
+    Ok(resources.numbers().from_integer(&Integer::zero())?)
 }
 fn reads(bx: &[HybridInterval]) -> Reads<'_> {
     Reads {
@@ -41,14 +39,12 @@ impl<'g, 'r> Reader<'g, 'r> {
     pub(crate) fn new(
         graph: &'g SourceCheckedGraph,
         model: &'g CheckedHybridModel,
-        meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
         Self::with_functions(
             Some(graph.checked().functions()),
             model,
-            meter,
             cancel,
             deadline,
         )
@@ -57,7 +53,6 @@ impl<'g, 'r> Reader<'g, 'r> {
     pub(crate) fn with_functions(
         functions: Option<&'g CheckedFunctions>,
         model: &'g CheckedHybridModel,
-        meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
@@ -65,11 +60,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             functions,
             source: Source::with_functions(functions),
             model,
-            resources: Resources {
-                meter,
-                cancel,
-                deadline,
-            },
+            resources: Resources::new(cancel, deadline),
             admitted: Vec::with_capacity(model.modes.len()),
         };
         let scratch = reader.source.scratch();
@@ -125,7 +116,7 @@ impl<'g, 'r> Reader<'g, 'r> {
     }
 
     /// Install the caller's already-computed original solver deadline after
-    /// preparation. This changes neither the meter nor the cancellation token.
+    /// preparation. This does not change the cancellation token.
     pub(crate) fn set_deadline(&mut self, deadline: Option<Instant>) {
         self.resources.deadline = deadline;
     }
@@ -149,6 +140,9 @@ impl<'g, 'r> Reader<'g, 'r> {
     pub(crate) fn variables(&self) -> usize {
         self.model.variables.len()
     }
+    pub(crate) fn resources(&self) -> &Resources<'r> {
+        &self.resources
+    }
     pub(crate) fn modes(&self) -> usize {
         self.model.modes.len()
     }
@@ -170,7 +164,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             &mut self.source,
             cursor,
             &reads(bx),
-            &zero(),
+            &zero(&self.resources)?,
             &mut self.resources,
         )?
         .number())
@@ -181,7 +175,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             &mut self.source,
             cursor,
             &reads(bx),
-            &zero(),
+            &zero(&self.resources)?,
             &mut self.resources,
         )
     }
@@ -195,7 +189,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             &mut self.source,
             cursor,
             &reads(bx),
-            &zero(),
+            &zero(&self.resources)?,
             &mut self.resources,
         )
     }
@@ -248,7 +242,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                 },
                 CompareOp::Ne => unreachable!("non-narrowing relation was skipped"),
             };
-            let Some(meet) = interval::intersect(&bx[variable], &limit) else {
+            let Some(meet) = interval::intersect(&bx[variable], &limit, &self.resources)? else {
                 return Ok(None);
             };
             bx[variable] = meet;
@@ -265,7 +259,7 @@ impl<'g, 'r> Reader<'g, 'r> {
             .root(&self.model.modes[initial.mode.get()].invariant);
         let Some(hull) = self.contract(
             &[condition, invariant],
-            vec![interval::whole(); self.variables()],
+            (0..self.variables()).map(|_| interval::whole()).collect(),
         )?
         else {
             return Ok(None);
@@ -281,11 +275,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         entry: usize,
         point: &[Rational],
     ) -> Result<bool, Stop> {
-        let bx = point
-            .iter()
-            .cloned()
-            .map(interval::point)
-            .collect::<Vec<_>>();
+        let bx = point.iter().map(|value| interval::point(self.resources.numbers().copy_rational(value)?, &self.resources)).collect::<Result<Vec<_>, Stop>>()?;
         let initial = &self.model.initial[entry];
         let condition = self.source.root(&initial.condition);
         let invariant = self
@@ -342,7 +332,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                         &mut self.source,
                         *left,
                         &reads(bx),
-                        &zero(),
+                        &zero(&self.resources)?,
                         &self.resources,
                     )?
                     .number();
@@ -350,7 +340,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                         &mut self.source,
                         *right,
                         &reads(bx),
-                        &zero(),
+                        &zero(&self.resources)?,
                         &self.resources,
                     )?
                     .number();
@@ -358,7 +348,8 @@ impl<'g, 'r> Reader<'g, 'r> {
                         fsl_semantics::check::ArithmeticOp::Sub,
                         &left,
                         &right,
-                    )) {
+                        &self.resources,
+                    )?, &self.resources)? {
                         return Ok(false);
                     }
                 }
@@ -390,7 +381,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         bx: &HybridBox,
         taken_only: bool,
     ) -> Result<bool, Stop> {
-        self.resources.unit()?;
+        self.resources.poll()?;
         let mut pending = vec![root];
         while let Some(cursor) = pending.pop() {
             let Head::Node(instruction) = self.source.head(cursor, &self.resources)? else {
@@ -407,7 +398,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                             &mut self.source,
                             condition,
                             &reads(bx),
-                            &zero(),
+                            &zero(&self.resources)?,
                             &self.resources,
                         )?
                         .truth()
@@ -452,16 +443,17 @@ impl<'g, 'r> Reader<'g, 'r> {
             return Ok(false);
         }
         let rates = self.rates(mode, ap)?;
-        let region = crate::box_arithmetic::box_tube(bx, h, &rates);
+        let region = crate::box_arithmetic::box_tube(bx, h, &rates, &self.resources)?;
         if self.admitted[mode] {
-            return Ok(self
-                .contract_invariant(mode, region)?
-                .is_none_or(|contracted| crate::box_arithmetic::box_within(&contracted, ap)));
+            return match self.contract_invariant(mode, region)? {
+                None => Ok(true),
+                Some(contracted) => crate::box_arithmetic::box_within(&contracted, ap, &self.resources),
+            };
         }
         if !self.rates_strictly_decided(mode, ap, false)? {
             return Ok(false);
         }
-        Ok(crate::box_arithmetic::box_within(&region, ap))
+        crate::box_arithmetic::box_within(&region, ap, &self.resources)
     }
 
     #[implements("FSpec-FR-652-AC-10")]
@@ -473,7 +465,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         h: &Rational,
     ) -> Result<Option<HybridBox>, Stop> {
         let rates = self.rates(mode, ap)?;
-        self.contract_invariant(mode, crate::box_arithmetic::box_advance(bx, h, &rates))
+        self.contract_invariant(mode, crate::box_arithmetic::box_advance(bx, h, &rates, &self.resources)?)
     }
 
     pub(crate) fn guard_defined(
@@ -529,14 +521,14 @@ impl<'g, 'r> Reader<'g, 'r> {
     ) -> Result<Option<HybridFired>, Stop> {
         let transition = &self.model.modes[mode].transitions[transition];
         let guard = self.source.root(&transition.guard);
-        let Some(guarded) = self.contract(&[guard], bx.clone())? else {
+        let Some(guarded) = self.contract(&[guard], self.resources.numbers().copy_box(bx)?)? else {
             return Ok(None);
         };
         if expression::read(
             &mut self.source,
             guard,
             &reads(&guarded),
-            &zero(),
+            &zero(&self.resources)?,
             &mut self.resources,
         )?
         .truth()
@@ -544,7 +536,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         {
             return Ok(None);
         }
-        let mut post = guarded.clone();
+        let mut post = self.resources.numbers().copy_box(&guarded)?;
         for (index, slot) in post.iter_mut().enumerate() {
             let mut image = None;
             for reset in &transition.resets {
@@ -567,7 +559,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                 image = Some(match image {
                     None => part,
                     Some(previous) => {
-                        let Some(meet) = interval::intersect(&previous, &part) else {
+                        let Some(meet) = interval::intersect(&previous, &part, &self.resources)? else {
                             return Ok(None);
                         };
                         meet
@@ -638,7 +630,7 @@ impl<'g, 'r> Reader<'g, 'r> {
                 continue;
             }
             let value = self.num(rate, first)?;
-            if interval::contains_zero(&value) {
+            if interval::contains_zero(&value, &self.resources)? {
                 continue;
             }
             let bound = self.num(bound, first)?;
@@ -646,23 +638,26 @@ impl<'g, 'r> Reader<'g, 'r> {
                 fsl_semantics::check::ArithmeticOp::Sub,
                 &bound,
                 &first[variable],
-            );
-            let quotient = interval::divide(&numerator, &value);
+                &self.resources,
+            )?;
+            let quotient = interval::divide(&numerator, &value, &self.resources)?;
             let shifted = interval::arithmetic(
                 fsl_semantics::check::ArithmeticOp::Add,
                 &quotient,
                 &HybridInterval {
-                    lower: Some(starts.0.clone()),
-                    upper: Some(starts.1.clone()),
+                    lower: Some(self.resources.numbers().copy_rational(&starts.0)?),
+                    upper: Some(self.resources.numbers().copy_rational(&starts.1)?),
                 },
-            );
+                &self.resources,
+            )?;
             return Ok(Some(interval::intersect(
                 &shifted,
                 &HybridInterval {
-                    lower: Some(zero()),
-                    upper: Some(horizon.clone()),
+                    lower: Some(self.resources.numbers().from_integer(&Integer::zero())?),
+                    upper: Some(self.resources.numbers().copy_rational(horizon)?),
                 },
-            )));
+                &self.resources,
+            )?));
         }
         Ok(None)
     }
@@ -674,8 +669,8 @@ impl<'g, 'r> Reader<'g, 'r> {
         transition: usize,
         pre: &[Rational],
     ) -> Result<Option<Vec<Rational>>, Stop> {
-        let bx = pre.iter().cloned().map(interval::point).collect::<Vec<_>>();
-        let mut post = pre.to_vec();
+        let bx = pre.iter().map(|value| interval::point(self.resources.numbers().copy_rational(value)?, &self.resources)).collect::<Result<Vec<_>, Stop>>()?;
+        let mut post = pre.iter().map(|value| self.resources.numbers().copy_rational(value)).collect::<Result<Vec<_>, _>>()?;
         for reset in &self.model.modes[mode].transitions[transition].resets {
             let cursor = self.source.root(&reset.value);
             if reset.relation != CompareOp::Eq || !self.defined(cursor, &bx)?.is_yes() {
@@ -697,7 +692,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         transition: usize,
         pre: &HybridBox,
     ) -> Result<Option<HybridBox>, Stop> {
-        let mut post = pre.clone();
+        let mut post = self.resources.numbers().copy_box(pre)?;
         for reset in &self.model.modes[mode].transitions[transition].resets {
             let cursor = self.source.root(&reset.value);
             if reset.relation != CompareOp::Eq || !self.defined(cursor, pre)?.is_yes() {

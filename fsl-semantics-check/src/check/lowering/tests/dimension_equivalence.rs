@@ -10,7 +10,7 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use crate::check::node_key::{BodyTerm, LeafTerm, MemberTerm, NodeTag, Owner};
-use crate::check::{SourceCheckedGraph, PackageDeclarations};
+use crate::check::{PackageDeclarations, SourceCheckedGraph};
 use crate::value::nominal_payload::NominalPayload;
 
 /// Two base dimensions with a root unit each, then `rest`.

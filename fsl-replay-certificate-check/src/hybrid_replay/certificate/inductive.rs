@@ -8,7 +8,7 @@ use ix_trace_rs::implements;
 use super::super::exact::Formula;
 use super::super::interval::{Interval, Tri};
 use super::claim::{CapStatus, ClaimEval};
-use super::machine::{within, Bx, Def, Machine, ModelX};
+use super::machine::{copy_box, within, Bx, Def, Machine, ModelX};
 use super::wire::{WireBox, ROOT};
 use super::{names, reject, shaped, At, Fail, Rule};
 
@@ -87,7 +87,8 @@ pub(super) fn check(
     // 1: box-shape
     let mut enclosures: Vec<Bx> = Vec::with_capacity(boxes.len());
     for (mode, wire) in boxes.iter().enumerate() {
-        match shaped(wire, &variable_names) {
+        machine.visit_box().at(&box_pointer(model, mode))?;
+        match shaped(wire, &variable_names, machine.meter())? {
             Some(bx) => enclosures.push(bx),
             None => return reject(Rule::BoxShape, box_pointer(model, mode)),
         }
@@ -101,7 +102,7 @@ pub(super) fn check(
         };
         let defined = machine.defined(condition, &hull).at(&pointer)?.is_yes()
             && machine.defined(invariant, &hull).at(&pointer)?.is_yes();
-        if !defined || !within(&hull, &enclosures[*mode]) {
+        if !defined || !within(&hull, &enclosures[*mode], machine.meter())? {
             return reject(Rule::A, pointer);
         }
     }
@@ -124,13 +125,13 @@ pub(super) fn check(
                 if machine.boundary_face(x, i, upper, e).at(&pointer)? {
                     continue;
                 }
-                let bound = if upper {
-                    e[i].upper.clone()
-                } else {
-                    e[i].lower.clone()
+                let meter = machine.meter();
+                let bound = if upper { &e[i].upper } else { &e[i].lower };
+                let mut face = copy_box(e, meter)?;
+                face[i] = match bound {
+                    Some(bound) => Interval::point(meter.copy(bound)?, meter)?,
+                    None => Interval::whole(),
                 };
-                let mut face = e.clone();
-                face[i] = bound.map_or_else(Interval::whole, Interval::point);
                 let rate = machine.num(&x.rates[i], &face).at(&pointer)?;
                 let inward = if upper {
                     rate.upper
@@ -170,7 +171,7 @@ pub(super) fn check(
                     return reject(Rule::C, source);
                 }
             }
-            if !within(&post, &enclosures[transition.target]) {
+            if !within(&post, &enclosures[transition.target], machine.meter())? {
                 return reject(Rule::C, box_pointer(model, transition.target));
             }
         }
@@ -192,7 +193,7 @@ pub(super) fn check(
         if !matches!(status, CapStatus::Ok) {
             return reject(Rule::D, pointer);
         }
-        let ext = ClaimEval::ext(e, &ctx);
+        let ext = ClaimEval::ext(e, &ctx.tail, machine.meter())?;
         if let Some(guard) = &eval.guard {
             if !machine.defined(guard, &ext).at(&pointer)?.is_yes() {
                 return reject(Rule::D, pointer);
@@ -231,7 +232,7 @@ mod deep_tests {
             assert_eq!(kleene(&formula, &[Tri::True]), Some(Tri::True));
             let always = |operand: Formula| Formula::Unary {
                 window: super::super::super::signal::Window {
-                    lower: filament_exact::Rational::from_integer(0_i64.into()),
+                    lower: crate::hybrid_replay::q(0),
                     lower_open: false,
                     upper: None,
                     upper_open: false,

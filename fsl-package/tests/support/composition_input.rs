@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use filament_contract_model::NativeJoinBudget;
+use filament_exact::{Bounds, StorageBudget};
 use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
@@ -13,6 +13,7 @@ use fsl_package::{
     DependencyJoinRefusal, Emission, EmitLimits, Import, ReadEqualityRows, ReadIdentityRows,
     SourceWitnessSupplier, V2ReadLimits,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::{self, ModelPackageInput};
@@ -97,7 +98,7 @@ pub(super) struct AdmittedCompositionFixture {
     /// Authored root text, only for independent source-region assertions.
     pub source_text: String,
     /// The original root emission, including its actual witness producers.
-    pub emission: Emission,
+    pub emission: Arc<Emission>,
     /// Strict read-back's actual root Arc, before independent byte admission.
     pub readback: Arc<CheckedPackageV2>,
     /// Strict admission of `bytes` with the actual direct dependency Arcs.
@@ -115,16 +116,20 @@ pub(super) struct AdmittedCompositionFixture {
     /// Flat authentic owner artifacts, each with its own bytes and witnesses.
     pub dependencies: Vec<DependencyArtifact>,
     /// Each dependency's original emission, in the same order as `dependencies`.
-    pub owner_emissions: Vec<Emission>,
+    pub owner_emissions: Vec<Arc<Emission>>,
     /// The genuine selected domain document supplied to strict admission.
     pub documents: ModelPackageInput,
 }
 
 struct Dependency {
     package: Arc<CheckedPackage>,
-    emission: Emission,
+    emission: Arc<Emission>,
     import: fsl_semantics::check::AdmittedImport,
     identity: LibraryName,
+}
+
+fn execution() -> FixtureContext {
+    FixtureContext::new().with_limits(fsl_replay_spine::route::test_limits())
 }
 
 fn compile(
@@ -133,6 +138,9 @@ fn compile(
     documents: &ModelPackageInput,
     dependencies: &[&Dependency],
 ) -> CheckedPackage {
+    let fixture = execution();
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &parser_context,
@@ -153,6 +161,8 @@ fn compile(
         &built.selections().models,
         documents,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the actual selected model is admitted");
     let declarations = PackageDeclarations::assemble(
@@ -164,6 +174,8 @@ fn compile(
             .iter()
             .map(|dependency| dependency.import.clone())
             .collect(),
+        &bounds,
+        &storage,
     )
     .expect("source declarations link against genuine import views");
     let graph = declarations
@@ -200,6 +212,7 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
     )
     .expect("the actual owner emits");
     let identity = LibraryName::new(identity).unwrap();
+    let fixture = execution();
     let view = read_import_view(
         &package,
         &emission,
@@ -208,6 +221,8 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the actual owner import view strictly admits");
     Dependency {
@@ -225,11 +240,12 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
 fn witnesses(
     emission: &Emission,
     admitted: &CheckedPackageV2,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> (ReadIdentityRows, ReadEqualityRows, Arc<[u8]>, Arc<[u8]>) {
-    let identities = fsl_package::identity_rows(emission, admitted, budget)
+    let identities = fsl_package::identity_rows(emission, admitted, bounds, storage)
         .expect("actual emitted identity rows");
-    let equality = fsl_package::equality_witness(emission, admitted, budget)
+    let equality = fsl_package::equality_witness(emission, admitted, bounds, storage)
         .expect("actual emitted equality rows");
     assert_eq!(
         identities.declarations().is_empty(),
@@ -251,11 +267,17 @@ fn witnesses(
         equality.source_units().is_empty(),
         emission.selected_source_unit_rows().is_empty()
     );
-    let identity_bytes: Arc<[u8]> = identities.to_bytes(admitted).unwrap().into();
-    let equality_bytes: Arc<[u8]> = equality.to_bytes(admitted).unwrap().into();
-    let identities = ReadIdentityRows::read(&identity_bytes, admitted, budget)
+    let identity_bytes: Arc<[u8]> = identities
+        .to_bytes(admitted, bounds, storage)
+        .unwrap()
+        .into();
+    let equality_bytes: Arc<[u8]> = equality
+        .to_bytes(admitted, bounds, storage)
+        .unwrap()
+        .into();
+    let identities = ReadIdentityRows::read(&identity_bytes, admitted, bounds, storage)
         .expect("the genuine serialized identity evidence reads against its owner");
-    let equality = ReadEqualityRows::read(&equality_bytes, admitted)
+    let equality = ReadEqualityRows::read(&equality_bytes, admitted, bounds, storage)
         .expect("the genuine serialized equality evidence reads against its owner");
     (identities, equality, identity_bytes, equality_bytes)
 }
@@ -264,7 +286,12 @@ impl AdmittedCompositionFixture {
     /// Compile genuine owners and a root, then independently admit the root bytes.
     pub fn new(case: CompositionCase) -> Self {
         let document = serde_json::to_vec(&model_fixture::document()).unwrap();
-        let documents = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let input_fixture = execution();
+        let input_bounds = input_fixture.bounds();
+        let input_storage = input_fixture.storage();
+        let documents =
+            fsl_model_intake::package_input([document.as_slice()], &input_bounds, &input_storage)
+                .unwrap();
         let producer_source = if matches!(case, CompositionCase::AcyclicPrefixSelected) {
             PREFIX_PRODUCER_CLAUSES.to_owned()
         } else if matches!(case, CompositionCase::CyclicMultiSelected) {
@@ -437,8 +464,9 @@ compose Sys rule {rule}{profile_alias} {{
             .admitted_packages()
             .shared_package(&identity)
             .expect("the actual root Arc");
-        let mut setup = NativeJoinBudget::new(10_000_000, 10_000_000);
-        setup.resume();
+        let setup = execution();
+        let setup_bounds = setup.bounds();
+        let setup_storage = setup.storage();
         let mut dependencies = Vec::new();
         let mut owner_emissions = Vec::new();
         for owner in [&producer, &consumer] {
@@ -453,7 +481,7 @@ compose Sys rule {rule}{profile_alias} {{
             );
             let bytes: Arc<[u8]> = owner.emission.package().bytes().into();
             let (identities, equality, identity_bytes, equality_bytes) =
-                witnesses(&owner.emission, &package, &mut setup);
+                witnesses(&owner.emission, &package, &setup_bounds, &setup_storage);
             dependencies.push(DependencyArtifact::from_transport(
                 owner.identity.to_string(),
                 package,
@@ -461,7 +489,7 @@ compose Sys rule {rule}{profile_alias} {{
                 (identity_bytes, identities),
                 (equality_bytes, equality),
             ));
-            owner_emissions.push(owner.emission.clone());
+            owner_emissions.push(Arc::clone(&owner.emission));
         }
         drop(read);
         let bytes: Arc<[u8]> = emission.package().bytes().into();
@@ -483,7 +511,7 @@ compose Sys rule {rule}{profile_alias} {{
             .expect("independent strict root admission uses only artifact inputs"),
         );
         let (identities, equality, identity_bytes, equality_bytes) =
-            witnesses(&emission, &admitted, &mut setup);
+            witnesses(&emission, &admitted, &setup_bounds, &setup_storage);
         Self {
             source,
             source_text,
@@ -504,17 +532,19 @@ compose Sys rule {rule}{profile_alias} {{
     /// Borrow only admitted artifacts and each owner's own witnesses on one ledger.
     pub fn bare(
         &self,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<BarePackage<'_>, DependencyJoinRefusal> {
         BarePackage::new(&self.admitted)
             .with_canonical_bytes(&self.bytes)
-            .with_dependency_artifacts(&self.dependencies, budget)?
+            .with_dependency_artifacts(&self.dependencies, bounds, storage)?
             .with_supply(
                 BareSupply {
                     identities: &self.identities,
                     equality: Some(&self.equality),
                 },
-                budget,
+                bounds,
+                storage,
             )
             .map_err(DependencyJoinRefusal::from)
     }
@@ -525,13 +555,10 @@ mod smoke_tests {
     use super::*;
     use fsl_package::{admit_checked_package, CheckedTerm};
 
-    fn ledger() -> NativeJoinBudget {
-        let mut budget = NativeJoinBudget::new(10_000_000, 10_000_000);
-        budget.resume();
-        budget
-    }
-
     fn assert_artifacts(fixture: &AdmittedCompositionFixture) {
+        let context = execution();
+        let bounds = context.bounds();
+        let storage = context.storage();
         assert_eq!(fixture.admitted.name(), ROOT);
         assert_eq!(fixture.readback.name(), ROOT);
         assert_eq!(fixture.bytes.as_ref(), fixture.emission.package().bytes());
@@ -548,11 +575,17 @@ mod smoke_tests {
         assert_eq!(fixture.equality.package_name(), ROOT);
         assert_eq!(
             fixture.identity_bytes.as_ref(),
-            fixture.identities.to_bytes(&fixture.admitted).unwrap()
+            fixture
+                .identities
+                .to_bytes(&fixture.admitted, &bounds, &storage)
+                .unwrap()
         );
         assert_eq!(
             fixture.equality_bytes.as_ref(),
-            fixture.equality.to_bytes(&fixture.admitted).unwrap()
+            fixture
+                .equality
+                .to_bytes(&fixture.admitted, &bounds, &storage)
+                .unwrap()
         );
         // The root has no selected model of its own. This is observed from
         // its actual producer, never replaced with a fabricated empty supply.
@@ -577,11 +610,17 @@ mod smoke_tests {
             assert!(owner.identities.fields().is_empty());
             assert_eq!(
                 owner.identity_bytes.as_ref(),
-                owner.identities.to_bytes(&owner.package).unwrap()
+                owner
+                    .identities
+                    .to_bytes(&owner.package, &bounds, &storage)
+                    .unwrap()
             );
             assert_eq!(
                 owner.equality_bytes.as_ref(),
-                owner.equality.to_bytes(&owner.package).unwrap()
+                owner
+                    .equality
+                    .to_bytes(&owner.package, &bounds, &storage)
+                    .unwrap()
             );
             assert!(std::ptr::eq(
                 fixture
@@ -638,9 +677,11 @@ mod smoke_tests {
             "root bytes need the actual selected libraries; source is not a fallback"
         );
 
-        let mut baseline = ledger();
+        let context = execution();
+        let bounds = context.bounds();
+        let storage = context.storage();
         let bare = fixture
-            .bare(&mut baseline)
+            .bare(&bounds, &storage)
             .expect("all real witnesses join on one ledger");
         assert_eq!(bare.package().name(), ROOT);
         assert_eq!(
@@ -650,32 +691,6 @@ mod smoke_tests {
                 .collect::<Vec<_>>(),
             [PRODUCER, CONSUMER]
         );
-        let paid = baseline.consumed();
-        assert!(paid.work > 0 && paid.storage > 0);
-        let mut prefixed = ledger();
-        let locus = filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "fixture_caller_prefix",
-        };
-        prefixed
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                7,
-                locus,
-            )
-            .unwrap();
-        prefixed
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Storage,
-                11,
-                locus,
-            )
-            .unwrap();
-        fixture
-            .bare(&mut prefixed)
-            .expect("the caller's admitted prefix is retained across every owner");
-        assert_eq!(prefixed.consumed().work, paid.work + 7);
-        assert_eq!(prefixed.consumed().storage, paid.storage + 11);
     }
 
     /// Trace: FR-530-AC-1, FR-940-AC-1

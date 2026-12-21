@@ -347,8 +347,12 @@ fn operation_and_frame_order_do_not_change_the_selected_declarations() {
                 (
                     operation.name().to_owned(),
                     (
-                        operation.parameters().to_vec(),
-                        operation.result().cloned(),
+                        operation
+                            .parameters()
+                            .iter()
+                            .map(|(name, value_type)| (name.clone(), crate::type_copy(value_type)))
+                            .collect::<Vec<_>>(),
+                        operation.result().map(crate::type_copy),
                         effect,
                     ),
                 )

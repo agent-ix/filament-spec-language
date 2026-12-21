@@ -8,13 +8,13 @@ use filament_contract_model::{
 use filament_exact::{ValueType, VariantId};
 use serde::{Deserialize, Serialize};
 
-use super::{malformed, IdentityFileRefusal, IdentityMember};
+use super::{malformed, original, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::{OriginalNodeKey, OriginalValueType};
 
 impl crate::SourceEnumCatalog {
     pub(crate) fn model_runtime_members(
         rows: &[SelectedModelEnumShapeRow],
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        budget: &mut crate::native_row::NativeLedger<'_>,
     ) -> Result<filament_semantic_value::enumeration::EnumMemberIndex, crate::NativeRowError> {
         build_runtime_members(
             rows,
@@ -29,7 +29,7 @@ impl crate::SourceEnumCatalog {
 
 fn build_runtime_members(
     rows: &[SelectedModelEnumShapeRow],
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    budget: &mut crate::native_row::NativeLedger<'_>,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<filament_semantic_value::enumeration::EnumMemberIndex, crate::NativeRowError> {
     use crate::native_row as charge;
@@ -44,6 +44,8 @@ fn build_runtime_members(
             charge::text(budget, locus, case.variant.case())?;
         }
     }
+    let (bounds, storage) = (budget.bounds(), budget.owner());
+    let stopped = |stop| crate::NativeRowError::stopped(stop, locus);
     let mut members = EnumMemberIndex::default();
     for row in rows {
         let declaration = EnumDeclaration::model_owned(
@@ -52,11 +54,11 @@ fn build_runtime_members(
         )
         .expect("native model enum join authenticated canonical cases");
         for case in &row.cases {
-            members.record(
-                declaration
-                    .member(&case.case, case.member_key.clone())
-                    .expect("native model enum join authenticated each member"),
-            );
+            let member = declaration
+                .member(&case.case, case.member_key.clone(), bounds, storage)
+                .map_err(stopped)?
+                .expect("native model enum join authenticated each member");
+            members.record(member, bounds, storage).map_err(stopped)?;
         }
     }
     Ok(members)
@@ -72,24 +74,32 @@ pub(super) struct DeclarationJson {
 }
 
 impl DeclarationJson {
-    pub(super) fn of(row: &SelectedModelEnumDeclarationRow) -> Result<Self, IdentityFileRefusal> {
+    pub(super) fn of(
+        row: &SelectedModelEnumDeclarationRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
         Ok(Self {
             structural_node: row.structural_node.clone(),
             selected_document: row.selected_document.to_string(),
             original_identity: row.original_identity.to_string(),
-            node_key: OriginalNodeKey::of(&row.node_key)
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+            node_key: OriginalNodeKey::of(&row.node_key, bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedModelEnumDeclarationRow, IdentityFileRefusal> {
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedModelEnumDeclarationRow, IdentityFileRefusal> {
         Ok(SelectedModelEnumDeclarationRow::new(
             self.structural_node,
             self.selected_document,
             self.original_identity,
             self.node_key
-                .key()
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                .key(bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
         ))
     }
 }
@@ -107,7 +117,11 @@ pub(super) struct MemberJson {
 }
 
 impl MemberJson {
-    pub(super) fn of(row: &SelectedModelEnumMemberRow) -> Result<Self, IdentityFileRefusal> {
+    pub(super) fn of(
+        row: &SelectedModelEnumMemberRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
         Ok(Self {
             structural_node: row.structural_node.clone(),
             declaration_node: row.declaration_node.clone(),
@@ -115,12 +129,16 @@ impl MemberJson {
             enum_original_identity: row.enum_original_identity.to_string(),
             member_original_identity: row.member_original_identity.to_string(),
             case: row.case.to_string(),
-            member_key: OriginalNodeKey::of(&row.member_key)
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+            member_key: OriginalNodeKey::of(&row.member_key, bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedModelEnumMemberRow, IdentityFileRefusal> {
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedModelEnumMemberRow, IdentityFileRefusal> {
         Ok(SelectedModelEnumMemberRow::new(
             self.structural_node,
             self.declaration_node,
@@ -129,8 +147,8 @@ impl MemberJson {
             self.member_original_identity,
             self.case,
             self.member_key
-                .key()
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                .key(bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
         ))
     }
 }
@@ -164,15 +182,19 @@ struct VariantJson {
 }
 
 impl ShapeJson {
-    pub(super) fn of(row: &SelectedModelEnumShapeRow) -> Result<Self, IdentityFileRefusal> {
+    pub(super) fn of(
+        row: &SelectedModelEnumShapeRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
         Ok(Self {
             structural_node: row.structural_node.clone(),
-            node_key: OriginalNodeKey::of(&row.node_key)
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+            node_key: OriginalNodeKey::of(&row.node_key, bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
             selected_document: row.selected_document.to_string(),
             original_identity: row.original_identity.to_string(),
-            shape: OriginalValueType::of_enum_shape(&row.shape)
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+            shape: OriginalValueType::of_enum_shape(&row.shape, bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
             cases: row
                 .cases
                 .iter()
@@ -180,12 +202,12 @@ impl ShapeJson {
                     Ok(CaseJson {
                         case: case.case.to_string(),
                         structural_node: case.structural_node.clone(),
-                        member_key: OriginalNodeKey::of(&case.member_key)
-                            .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                        member_key: OriginalNodeKey::of(&case.member_key, bounds, storage)
+                            .map_err(original(IdentityMember::ModelEnums))?,
                         member_original_identity: case.member_original_identity.to_string(),
                         variant: VariantJson {
-                            owner: OriginalNodeKey::of(case.variant.owner())
-                                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                            owner: OriginalNodeKey::of(case.variant.owner(), bounds, storage)
+                                .map_err(original(IdentityMember::ModelEnums))?,
                             case: case.variant.case().to_owned(),
                         },
                     })
@@ -194,21 +216,26 @@ impl ShapeJson {
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedModelEnumShapeRow, IdentityFileRefusal> {
-        let mut value_type = self
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedModelEnumShapeRow, IdentityFileRefusal> {
+        let value_type = self
             .shape
-            .value()
-            .map_err(|_| malformed(IdentityMember::ModelEnums))?;
-        let ValueType::Enum(shape) = &mut value_type else {
+            .value(bounds, storage)
+            .map_err(original(IdentityMember::ModelEnums))?;
+        let ValueType::Enum(shape) = &value_type else {
             return Err(malformed(IdentityMember::ModelEnums));
         };
-        let shape = std::mem::replace(shape, filament_exact::EnumShape::new(false, []));
+        // The shape shares its leased variant buffer; no unbounded copy is made.
+        let shape = shape.clone();
         Ok(SelectedModelEnumShapeRow {
             structural_node: self.structural_node,
             node_key: self
                 .node_key
-                .key()
-                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                .key(bounds, storage)
+                .map_err(original(IdentityMember::ModelEnums))?,
             selected_document: self.selected_document.into(),
             original_identity: self.original_identity.into(),
             shape,
@@ -221,17 +248,21 @@ impl ShapeJson {
                         structural_node: case.structural_node,
                         member_key: case
                             .member_key
-                            .key()
-                            .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                            .key(bounds, storage)
+                            .map_err(original(IdentityMember::ModelEnums))?,
                         member_original_identity: case.member_original_identity.into(),
-                        variant: VariantId::new(
-                            case.variant
-                                .owner
-                                .key()
-                                .map_err(|_| malformed(IdentityMember::ModelEnums))?,
-                            case.variant.case,
-                        )
-                        .map_err(|_| malformed(IdentityMember::ModelEnums))?,
+                        variant: super::admitted_name(
+                            VariantId::construct(
+                                case.variant
+                                    .owner
+                                    .key(bounds, storage)
+                                    .map_err(original(IdentityMember::ModelEnums))?,
+                                case.variant.case,
+                                bounds,
+                                storage,
+                            ),
+                            IdentityMember::ModelEnums,
+                        )?,
                     })
                 })
                 .collect::<Result<_, IdentityFileRefusal>>()?,

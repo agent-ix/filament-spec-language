@@ -28,9 +28,12 @@ pub const APPLICATION_NAME: &str = "filament-spec-language";
 pub mod backend;
 pub mod bound;
 pub mod budget;
+pub mod cache;
 pub mod canonical_json;
 pub mod consequent;
 pub mod diagnostic;
+pub mod eval_storage;
+pub mod exec;
 pub mod ident;
 pub mod identifier_mangling;
 pub mod identity_limits;
@@ -55,11 +58,15 @@ pub mod setting;
 pub mod significant_content;
 pub mod source;
 pub mod source_map;
+pub mod stop_record;
 /// Gated on 64-bit atomics: the total is a `u64` that a shared reference adds
 /// to, which targets without them (such as `thumbv7em-none-eabi`) cannot hold.
 #[cfg(target_has_atomic = "64")]
 pub mod tally;
 pub mod task_transition;
+#[cfg(test)]
+pub(crate) mod test_context;
+pub mod timeout;
 pub mod walk;
 pub mod wire_format;
 
@@ -72,7 +79,7 @@ pub use backend::{BackendId, EmptyBackendIdentity};
 pub use diagnostic::{Code, Diagnostic, Phase, SyntaxLimit};
 pub use ident::{PopulationName, PopulationRef};
 pub use nonempty::{EmptyCollection, NonEmptyVec, PairedItem};
-pub use qualified_name::{InvalidQualifiedName, QualifiedName};
+pub use qualified_name::{InvalidQualifiedName, QualifiedName, QualifiedNameError};
 pub use significant_content::SignificantContent;
 /// FR-286: catalog pairs produced by this crate's typed diagnostic causes.
 pub const CATALOG_PAIRS: &[diagnostic::CatalogCode] = &[
@@ -98,8 +105,9 @@ pub use reduction::ReductionKind;
 pub use request_index::RequestIndex;
 pub use runtime_subject::{WorkflowInstanceKey, WorkflowKeyCode, WorkflowKeyReadError};
 pub use setting::{
-    AccountingSetting, CountKind, Setting, SettingLimits, SettingName, UsageCause, UsageRefusal,
-    DEFAULT_I2_READ_STORAGE_BYTES, DEFAULT_TASK_PRODUCT_MAX_WORK,
+    default_value_limits, value_limit_field, value_limits, CountKind, Setting, SettingLimits,
+    UsageCause, UsageRefusal, DEFAULT_I2_READ_STORAGE_BYTES, DEFAULT_TASK_PRODUCT_MAX_WORK,
+    VALUE_SETTINGS,
 };
 pub use source::{
     LocatedSpan, Position, Source, SourceCoordinates, SourceIdentity, SourceLabel, SourcePoint,

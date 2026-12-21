@@ -13,7 +13,6 @@ use crate::{Emission, EmitRefusal};
 use crate::{EmissionIdentity, EmissionIdentityKind};
 
 /// The source emitter's outcome for an analysis request (FR-621).
-#[derive(Clone)]
 #[allow(
     clippy::large_enum_variant,
     reason = "keep successful emission on its existing allocation path"

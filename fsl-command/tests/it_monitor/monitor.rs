@@ -5,23 +5,22 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
-use filament_exact::{Cancel, CancelCause, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::monitor::{
-    monitor, monitor_with_evaluator, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal,
     MonitorRequest, MonitorTrace, MonitorVerdict, TRACE_FORMAT,
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource,
-    DependencyInput, OverObject, SpineLimits, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict,
+    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource, DependencyInput, OverObject,
+    SpineLimits, TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict,
 };
-use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
-use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
+use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use ix_trace_rs::trace;
@@ -30,6 +29,7 @@ use serde_json::{json, Value as Json};
 use crate::counter::{
     bounded_package_with_clauses, clause_text, document, package_with_clauses, unit_text, UNLIMITED,
 };
+use crate::{monitor, with_eval_context};
 
 /// Require the observed arm of a supplied-trace monitor counterexample.
 pub(super) fn observed_counterexample(
@@ -88,7 +88,7 @@ fn kernel_world(clauses: &[(&str, &str, &str)]) -> World {
 fn bounded_world(clauses: &[(&str, &str, &str)]) -> World {
     let document = document(false);
     World {
-        package: bounded_package_with_clauses(&document, clauses),
+        package: std::sync::Arc::new(bounded_package_with_clauses(&document, clauses)),
         documents: ModelDocuments::new(document),
         initial: Vec::new(),
         extra: MonitorExtra,
@@ -127,7 +127,7 @@ impl World {
         &self,
         names: &[&str],
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_over(names, "c1", trace, accounting, cancel)
@@ -138,7 +138,7 @@ impl World {
         names: &[&str],
         key: &str,
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         self.run_with(
@@ -157,7 +157,7 @@ impl World {
         names: &[&str],
         key: &str,
         trace: &[u8],
-        accounting: ScalarLimits,
+        accounting: ValueLimits,
         cancel: &Cancel,
     ) -> Result<MonitorOutcome, StageFailure<MonitorRefusal>> {
         let request = MonitorRequest {
@@ -183,14 +183,21 @@ impl World {
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: ObservationLimits::default(),
                 model: ModelNormalizationLimits::default(),
-                accounting,
                 max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
                 covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
             },
             retained_positions: fsl_analyze::monitor::DEFAULT_RETAINED_POSITIONS,
             retained_identities: fsl_analyze::monitor::DEFAULT_RETAINED_IDENTITIES,
         };
-        monitor_with_evaluator(evaluator, &self.package, &request, &limits, cancel)
+        with_eval_context(accounting, cancel, |context| {
+            fsl_analyze::monitor::monitor_with_evaluator(
+                evaluator,
+                &self.package,
+                &request,
+                &limits,
+                context,
+            )
+        })
             .map(|staged| staged.into_value())
     }
 
@@ -514,7 +521,6 @@ fn a_defective_trace_document_is_refused_at_its_first_defect() {
         clause: fsl_replay::spine::CarriedClauseLimits {
             observation: ObservationLimits::default(),
             model: ModelNormalizationLimits::default(),
-            accounting: UNLIMITED,
             max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
         },
@@ -670,7 +676,7 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
             bytes: unit_text(&clause_text(name, "", formula)).into_bytes(),
         },
         package_name: "package".to_owned(),
-        packages: fsl_model_intake::package_input([world.documents.document.as_slice()])
+        packages: crate::fixture_package_input([world.documents.document.as_slice()])
             .expect("packages"),
         dependencies: DependencyInput::default(),
         snapshots: world.documents.snapshots.clone(),
@@ -689,6 +695,7 @@ fn replayed(world: &World, name: &str, formula: &str, trace: TraceInput) -> Clau
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
         accounting: UNLIMITED,
+        cancel: Cancel::new(),
     })
     .expect("a report")
 }
@@ -751,31 +758,42 @@ fn monitor_agrees_with_layer_6_replay() {
     }
 }
 
-/// FR-283-AC-12: an exhausted work budget is incomplete.
+/// FR-283-AC-12: an exhausted integer-bit value bound propagates its stop.
 #[trace("TC-766", "FR-283-AC-12")]
 #[test]
-fn an_exhausted_work_budget_is_incomplete() {
+fn an_exhausted_integer_bit_bound_propagates_stop() {
     let mut world = world(&[("P", "", ALWAYS_SMALL)]);
-    let prefix = world.positions("w", &[0, 1, 2]);
+    let prefix = world.positions("w", &[0, 0, 0]);
     let trace = json!({"format": TRACE_FORMAT, "prefix": prefix}).to_string();
-    let accounting = ScalarLimits {
-        work_units: 0,
+    let value_limits = ValueLimits {
+        integer_bits: 0,
         ..UNLIMITED
     };
-    let outcome = world
-        .run(&["P"], trace.as_bytes(), accounting, &Cancel::new())
-        .expect("the request completes");
-    assert_eq!(outcome.records[0].verdict, MonitorVerdict::Incomplete);
-    assert_eq!(outcome.records[0].category, Category::Incomplete);
-    assert_eq!(outcome.records[0].report().disposition.exit_code(), 22);
-    let ClauseDisposition::Temporal(TemporalVerdict::Incomplete(incomplete)) =
-        &outcome.records[0].report().disposition
-    else {
-        panic!("an incomplete verdict");
+    let refusal = refused(world.run(&["P"], trace.as_bytes(), value_limits, &Cancel::new()));
+    let failure = match refusal {
+        MonitorRefusal::Admission { position: 0, failure } => failure,
+        MonitorRefusal::Admission {
+            failure,
+            ..
+        } => match *failure {
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            other => panic!("the first position carries the value-limit stop: {other:?}"),
+        },
+        other => panic!("the first position carries the value-limit stop: {other:?}"),
     };
-    assert_eq!(incomplete.limit_kind.as_str(), "work_units");
+    assert!(matches!(
+        *failure,
+        fsl_semantics::model::observation::AdmissionFailure::Stopped(
+            filament_exact::Stop::ValueLimit {
+                limit: filament_exact::LimitKind::IntegerBits,
+                bound: 0,
+                ..
+            }
+        )
+    ));
 }
-
 /// FR-275: a cancelled request stops with its cause and no record.
 #[test]
 fn a_cancelled_request_stops_with_its_cause() {
@@ -877,8 +895,11 @@ fn a_zero_width_label_is_not_blank() {
 
 /// A trace evaluator that is the real one except that it returns
 /// `TemporalRefusal::Fault` for the clause `Broken`.
-fn faulting_evaluator(request: &PackageTemporalRequest<'_>) -> ClauseRunReport {
-    let mut report = fsl_replay::spine::run_package_temporal(request);
+fn faulting_evaluator(
+    request: &PackageTemporalRequest<'_>,
+    context: &mut fsl_eval::context::EvalContext<'_>,
+) -> ClauseRunReport {
+    let mut report = fsl_replay::spine::run_package_temporal(request, context);
     if request.name == "Broken" {
         report.disposition = ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new("test", "a-broken-invariant"),

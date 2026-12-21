@@ -12,6 +12,7 @@ use crate::check::node_key::{
     BindingValue, GroupMember, LeafSegment, LeafTerm, LiteralValue, MemberTerm, NodeRef,
     OperationMode, TupleMember,
 };
+use crate::check::test_exact::exact;
 
 /// The node's content as JSON: `version`, `node_tag`, `semantic_form`,
 /// `semantic_type`, `declaration`, `owner`, `owner_model`, `recursion` and
@@ -54,7 +55,7 @@ pub(crate) fn preimage(node: &SemanticNode) -> Json {
 pub(crate) fn node_ref(reference: &NodeRef) -> Json {
     match reference {
         NodeRef::Admitted(key) => {
-            json!({"domain": "filament.checked-semantic-node/v1", "digest": key.to_string()})
+            json!({"domain": "filament.checked-semantic-node/v1", "digest": exact().key_text(key).expect("within the fixture limits")})
         }
         NodeRef::Pending(_) => json!({"pending": true}),
     }
@@ -122,16 +123,37 @@ fn leaf_json(leaf: &LeafTerm) -> Json {
 fn literal_json(value: &LiteralValue) -> (&'static str, Json) {
     match value {
         LiteralValue::Boolean(value) => ("boolean", json!(value)),
-        LiteralValue::Integer(value) => ("integer", json!(value.to_string())),
+        LiteralValue::Integer(value) => (
+            "integer",
+            json!(exact().text(value).expect("within the fixture limits")),
+        ),
         LiteralValue::Count(value) => ("integer", json!(value)),
-        LiteralValue::Rational(value) => ("rational", json!(value.to_string())),
+        LiteralValue::Rational(value) => (
+            "rational",
+            json!(exact()
+                .rational_text(value)
+                .expect("within the fixture limits")),
+        ),
         LiteralValue::Decimal(text) => ("decimal", json!(text)),
         LiteralValue::Float32Bits(bits) => ("float32_bits", json!(format!("{bits:08x}"))),
         LiteralValue::Float64Bits(bits) => ("float64_bits", json!(format!("{bits:016x}"))),
-        LiteralValue::Quantity(value) => ("quantity", json!(value.to_string())),
+        LiteralValue::Quantity(value) => (
+            "quantity",
+            json!(exact()
+                .rational_text(value)
+                .expect("within the fixture limits")),
+        ),
         LiteralValue::ClockBound(value) => (
             "quantity",
-            json!(format!("{}/{}", value.numerator(), value.denominator())),
+            json!(format!(
+                "{}/{}",
+                exact()
+                    .text(value.numerator())
+                    .expect("within the fixture limits"),
+                exact()
+                    .text(value.denominator())
+                    .expect("within the fixture limits")
+            )),
         ),
         LiteralValue::Text(text) => ("text", json!(text)),
         LiteralValue::String(text) => ("string", json!(text)),

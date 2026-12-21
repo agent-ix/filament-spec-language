@@ -101,11 +101,10 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
 
 impl BarePackage<'_> {
     /// Read the model/control partition of selected protocol refinements.
-    /// A derived Boolean transition is covered only by its original concrete
-    /// operation row and the same authored clauses the model evaluator reads.
-    /// Ordinary model intake remains strict about every transition node.
+    /// A derived transition must be covered by its original operation row and
+    /// authored clauses. All traversal and validation stops remain typed.
     #[implements("FR-630-AC-13")]
-    pub fn first_unread_protocol_refinement_form(
+    pub fn first_unread_protocol_refinement_form_bounded(
         &self,
         refinements: &[crate::RefinementView<'_>],
         model: Option<(
@@ -113,18 +112,14 @@ impl BarePackage<'_> {
             &crate::BareWorld,
             &crate::wire_id::WireGraph,
         )>,
-        budget: &mut crate::NativeJoinBudget,
-        cancel: &filament_exact::Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         item_scope: bool,
     ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, ImportedClauseFailure> {
         let locus = transition_locus();
-        crate::native_row::start(budget, locus.form).map_err(|original| {
-            crate::BareSelectionFailure::NativeJoin(
-                fsl_package_base::NativeJoinFailure::Rows(original).with_budget(budget),
-            )
-        })?;
-        let mut preparation = InputPreparation::new(Some(budget), cancel, locus);
+        let mut preparation = InputPreparation::new(bounds, storage, locus);
         let budget = &mut preparation;
+        crate::native_row::start(budget, locus.form)?;
         budget.work(0)?;
         let mut selected = Vec::new();
         for refinement in refinements {
@@ -420,7 +415,9 @@ fn transition_is_covered<'p>(
     let Some(anchor) = argument(node, "anchor").and_then(reference) else {
         return Ok(false);
     };
-    let Some((context, operation_name)) = package.operation_anchor(anchor) else {
+    let Some((context, operation_name)) =
+        package.operation_anchor_ref(anchor, budget.bounds(), budget.storage_owner())?
+    else {
         return Ok(false);
     };
     let mut covered = false;
@@ -488,7 +485,7 @@ fn transition_is_covered<'p>(
         let Some(owner) = package.object_declaration_key(context) else {
             return Ok(false);
         };
-        let Some(operation) = model.operation_declaration(&owner, &operation_name) else {
+        let Some(operation) = model.operation_declaration(&owner, operation_name) else {
             return Ok(false);
         };
         if operation.parameters.len() != inputs.len() {

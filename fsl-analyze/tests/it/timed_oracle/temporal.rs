@@ -5,11 +5,13 @@
 //! behaviour is none. Each `_routes` row names the one outcome each route
 //! must give; `_hand` tests read the concrete behaviours independently.
 
+use crate::route::TestRoot;
 use std::cell::Cell;
 
-use filament_exact::{Cancel, Meter, Undefined};
+use filament_exact::Undefined;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::model_check::digital::{check_digital, DigitalLimits, DigitalRequest};
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedState, TimedSystem};
 use fsl_eval::simulation::StateKey;
@@ -266,21 +268,31 @@ const AT_ONE: &str = "self.y >= 2 ms and self.x <= 1 ms";
 /// with no path to `c.phase >= 2`.
 fn half_millisecond_is_trapped(world: &World) -> bool {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ratio(1, 2))
+        .delay(&initial, &ratio(1, 2), &mut exec)
         .expect("a decided delay")
         .expect("half a millisecond is admissible");
-    let (_, reached): (_, TimedState) = timed.steps(&delayed).expect("decided steps").remove(0);
+    let (_, reached): (_, TimedState) = timed
+        .steps(&delayed, &mut exec)
+        .expect("decided steps")
+        .remove(0);
     (0..=16).all(|quarter| {
         timed
-            .delay(&reached, &ratio(quarter, 4))
+            .delay(&reached, &ratio(quarter, 4), &mut exec)
             .expect("a decided delay")
-            .is_none_or(|later| timed.steps(&later).expect("decided steps").is_empty())
+            .is_none_or(|later| {
+                timed
+                    .steps(&later, &mut exec)
+                    .expect("decided steps")
+                    .is_empty()
+            })
     })
 }
 
@@ -483,7 +495,7 @@ fn row_3485_locking_branch_hand_and_routes() {
 
 fn state_key(system: &ModelSystem<'_>, state: &ModelSimState) -> StateKey {
     system
-        .state_key(state, IdentityLimits::default())
+        .state_key(state, IdentityLimits::default(), &TestRoot::new().exec())
         .expect("the state encodes")
         .1
 }
@@ -503,7 +515,7 @@ impl ModelLetters for UndefinedAt<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         if state_key(self.system, state) == self.at {
             self.seen.set(true);
@@ -511,33 +523,37 @@ impl ModelLetters for UndefinedAt<'_> {
                 Undefined::DivisionByZero,
             )));
         }
-        self.inner.atom(atom, instance, state, meter)
+        self.inner.atom(atom, instance, state, ctx)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.inner.activation(instance, state, meter)
+        self.inner.activation(instance, state, ctx)
     }
 
     fn captures(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<CaptureReading, AtomStop> {
-        self.inner.captures(instance, state, meter)
+        self.inner.captures(instance, state, ctx)
     }
 
-    fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
+    fn reads(
+        &self,
+        atom: filament_checked::model::temporal::FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.inner.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
+    fn activation_reads(&self, ctx: &EvalContext<'_>) -> crate::units::Reads {
+        self.inner.activation_reads(ctx)
     }
 }
 
@@ -547,22 +563,26 @@ impl ModelLetters for UndefinedAt<'_> {
 fn row_3485_undefined_at_a_time_lock_routes() {
     let world = locking_branch();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system
+        .clause_letters(node, &TestRoot::new().exec())
+        .expect("clause letters");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let (_, blocked) = timed
-        .steps(&initial)
+        .steps(&initial, &mut exec)
         .expect("decided steps")
         .into_iter()
         .find(|(step, _)| falsifier::named(step.operation(), "block"))
         .expect("block runs from the initial state");
     assert!(
         timed
-            .time_lock(&blocked, 64)
+            .time_lock(&blocked, 64, &mut TestRoot::new().exec())
             .expect("a decided time lock")
             .is_some(),
         "the block state is time-locked"
@@ -589,7 +609,7 @@ fn row_3485_undefined_at_a_time_lock_routes() {
                 max_automaton_states: u64::MAX,
             },
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the digital route accepts");
     eprintln!("OBSERVED 3485-undefined en-1: {:?}", outcome.outcome);

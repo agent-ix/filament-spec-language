@@ -52,14 +52,7 @@ impl Shape {
         owner: &DiagnosticBudget,
     ) -> Result<usize, ProjectionStop> {
         for (index, held) in self.profiles.iter().enumerate() {
-            driver::work(
-                owner,
-                availability
-                    .len()
-                    .checked_add(descendants.len())
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or_else(driver::overflow)?,
-            )?;
+            driver::work(owner)?;
             if held.site == site
                 && held.availability == availability
                 && held.descendants == descendants
@@ -88,7 +81,7 @@ impl Shape {
         owner: &DiagnosticBudget,
     ) -> Result<(), ProjectionStop> {
         for edge in &self.edges {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if edge.child == child && edge.parent == parent && edge.slot == slot {
                 return Ok(());
             }
@@ -125,15 +118,7 @@ impl Shape {
         for profile in &self.profiles {
             let mut matched = None;
             for (index, candidate) in other.profiles.iter().enumerate() {
-                driver::work(
-                    owner,
-                    profile
-                        .availability
-                        .len()
-                        .checked_add(profile.descendants.len())
-                        .and_then(|n| n.checked_add(1))
-                        .ok_or_else(driver::overflow)?,
-                )?;
+                driver::work(owner)?;
                 if profile.site == candidate.site
                     && profile.availability == candidate.availability
                     && profile.descendants == candidate.descendants
@@ -148,7 +133,7 @@ impl Shape {
             driver::push_ready(&mut mapping, index, 8, owner)?;
         }
         for (left, right) in self.roots.iter().zip(&other.roots) {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if mapping[*left] != *right {
                 return Ok(false);
             }
@@ -156,7 +141,7 @@ impl Shape {
         for edge in &self.edges {
             let mut matched = false;
             for candidate in &other.edges {
-                driver::work(owner, 1)?;
+                driver::work(owner)?;
                 if candidate.child == mapping[edge.child]
                     && candidate.parent == mapping[edge.parent]
                     && candidate.slot == edge.slot
@@ -188,7 +173,7 @@ pub(super) fn root_bijection(
     for (left, right) in left.iter().zip(right) {
         let mut present = false;
         for (held_left, held_right) in &paired {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if held_left == left || held_right == right {
                 if held_left != left || held_right != right {
                     return Ok(None);

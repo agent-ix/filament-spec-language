@@ -33,6 +33,9 @@ fn settlement_error(error: fsl_export::evidence::settle::SettlementError) -> Run
     use fsl_export::evidence::settle::SettlementError;
 
     match error {
+        SettlementError::Cancelled(cause) => {
+            RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(cause)))
+        }
         SettlementError::ExportRequest {
             member,
             cause,
@@ -82,6 +85,7 @@ pub(super) fn run(
     member: &Value,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let host = fsl_export::tools::HostTools::from_env();
     run_with_host(
@@ -90,6 +94,7 @@ pub(super) fn run(
         member,
         limits,
         overrides,
+        cancel,
         &host,
         fsl_export::evidence::run_with_host,
     )
@@ -109,6 +114,7 @@ fn run_with_host(
     member: &Value,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
     host: &fsl_export::tools::HostTools,
     settle: impl FnOnce(
         &Path,
@@ -182,10 +188,12 @@ fn run_with_host(
         }
     }
     super::super::overrides::admit(super::super::overrides::RunRoute::ExportEvidence, overrides)?;
-    let assembled = match binding::bind(directory, bytes, body, limits, overrides)? {
+    super::super::poll_cancel(cancel)?;
+    let assembled = match binding::bind(directory, bytes, body, limits, overrides, cancel)? {
         binding::Binding::Unchanged(result) => return Ok(*result),
         binding::Binding::Bound(assembled) => *assembled,
     };
+    super::super::poll_cancel(cancel)?;
     let outcome = settle(
         directory,
         member,
@@ -196,6 +204,7 @@ fn run_with_host(
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(settlement_error)?;
+    super::super::poll_cancel(cancel)?;
     Ok(result::command_result(outcome))
 }
 
@@ -316,12 +325,19 @@ mod tests {
             bytes: &[u8],
             overrides: &RequestOverrides<'_>,
         ) -> Result<RunResult> {
+            let cancel = filament_exact::Cancel::new();
+            let deadline = super::super::RouteDeadline::start(
+                &cancel,
+                std::time::Duration::from_secs(30),
+            );
             super::super::run_selected_bytes(
                 self.directory.path(),
                 bytes,
                 selection,
                 RunLimits::default(),
                 overrides,
+                &cancel,
+                &deadline,
             )
         }
 
@@ -364,6 +380,7 @@ mod tests {
                 member,
                 RunLimits::default(),
                 &RequestOverrides::default(),
+                &filament_exact::Cancel::new(),
                 host,
                 fsl_export::evidence::run_with_host,
             )
@@ -448,6 +465,7 @@ mod tests {
                 &member,
                 RunLimits::default(),
                 &overrides,
+                &filament_exact::Cancel::new(),
                 &fsl_export::tools::HostTools::default(),
                 |directory, member, body, assembled, host, limits, version| {
                     delivered = Some(limits);
@@ -475,6 +493,7 @@ mod tests {
             body,
             RunLimits::default(),
             &RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
         )
         .unwrap()
         {
@@ -541,6 +560,7 @@ mod tests {
             member,
             RunLimits::default(),
             &RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
         )
     }
 
@@ -594,10 +614,12 @@ mod tests {
     #[test]
     #[trace("FR-262-AC-14", "FR-286-AC-43")]
     fn native_export_replay_allocation_precedes_inconclusive_evidence() {
-        let error = settlement_error(fsl_export::evidence::settle::SettlementError::NativeConstruction {
-            requested: 9191,
-            location: None,
-        });
+        let error = settlement_error(
+            fsl_export::evidence::settle::SettlementError::NativeConstruction {
+                requested: 9191,
+                location: None,
+            },
+        );
         assert!(matches!(
             &error,
             RunCause::NativeConstruction {
@@ -790,6 +812,7 @@ mod tests {
             &request,
             RunLimits::default(),
             &RequestOverrides::default(),
+            &filament_exact::Cancel::new(),
         )
         .unwrap()
         {
@@ -802,7 +825,18 @@ mod tests {
         }
         assert_eq!(derived.export(), &ordinary["export"]);
         assert_eq!(derived.records().len(), 1);
-        assert!(derived.replay().model_system().is_some());
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let mut ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        assert!(derived
+            .replay()
+            .model_system(&mut ctx)
+            .expect("the bounded route admits the model system")
+            .is_some());
     }
 
     /// The tool fixes the profile: Lean re-derives under `lean4`, TLC under
@@ -864,7 +898,7 @@ mod tests {
                 }),
             ),
         ];
-        for limit in ["export.output_bytes", "export.nodes", "export.work_units"] {
+        for limit in ["export.output_bytes", "export.nodes"] {
             changes.push((
                 limit,
                 Box::new(move |p| {

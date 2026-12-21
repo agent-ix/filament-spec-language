@@ -50,9 +50,14 @@ fn prior_decode_key(
                 if tag == "delay-long-run" && kind == "endpoint" =>
             {
                 let source = prior_decode_key(&source, limits)?;
-                let ProductAction::Identity(identity) =
-                    ProductAction::parse(&canonical(&identity, limits.bytes)?)
-                        .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?
+                let fixture = fsl_replay_base::test_support::FixtureContext::new();
+                let ProductAction::Identity(identity) = ProductAction::parse(
+                    &canonical(&identity, limits.bytes)?,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?
+                .map_err(|_| ProbabilityDocumentError::MalformedMember("values"))?
                 else {
                     return Err(ProbabilityDocumentError::MalformedMember("values"));
                 };
@@ -121,10 +126,14 @@ fn from_raw(value: &Value) -> ProbabilityProductKey {
 
 fn wrap(source: ProbabilityProductKey, endpoint: bool) -> ProbabilityProductKey {
     let control = if endpoint {
-        let ProductAction::Identity(identity) =
-            ProductAction::parse(br#"["identity",[{"op":"A"},{"o":"1"},[]]]"#)
-                .expect("the existing schedule body parses")
-        else {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let ProductAction::Identity(identity) = ProductAction::parse(
+            br#"["identity",[{"op":"A"},{"o":"1"},[]]]"#,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("bounded action parsing completes")
+        .expect("the existing schedule body parses") else {
             panic!("the fixture action is an identity");
         };
         ResetLongRunControl::Endpoint {
@@ -157,7 +166,14 @@ fn compare(
     selected_limits: ProbabilityDocumentLimits,
 ) -> Result<ProbabilityProductKey, ProbabilityDocumentError> {
     let expected = prior_decode_key(text, selected_limits);
-    match (decode_key(text, selected_limits), &expected) {
+    match (
+        decode_key(
+            text,
+            selected_limits,
+            crate::probability_certificate::document::timed::unbounded_probability_check(),
+        ),
+        &expected,
+    ) {
         (Ok(actual), Ok(expected)) => assert_eq!(&actual, expected),
         (Err(ProbabilityDocumentError::Malformed), Err(ProbabilityDocumentError::Malformed))
         | (
@@ -207,9 +223,22 @@ fn offered(key: &ProbabilityProductKey, mutate: impl FnOnce(&mut Value)) -> Stri
 fn key_transport_reset_controls_admit_the_complete_optional_root() {
     for endpoint in [false, true] {
         let key = wrap(state(0), endpoint);
-        assert_eq!(decode_key(&key_text(&key), limits()).unwrap(), key);
+        assert_eq!(
+            decode_key(
+                &key_text(&key),
+                limits(),
+                crate::probability_certificate::document::timed::unbounded_probability_check(),
+            )
+            .unwrap(),
+            key
+        );
         let rooted = offered(&key, |value| value.as_array_mut().unwrap().push(json!(7)));
-        let decoded = decode_key(&rooted, limits()).unwrap();
+        let decoded = decode_key(
+            &rooted,
+            limits(),
+            crate::probability_certificate::document::timed::unbounded_probability_check(),
+        )
+        .unwrap();
         assert_eq!(raw(&decoded).as_array().unwrap().len(), 9);
         assert_eq!(raw(&decoded)[8], json!(7));
         assert_eq!(key_text(&decoded), rooted);
@@ -221,7 +250,11 @@ fn key_transport_reset_controls_admit_the_complete_optional_root() {
         ] {
             let malformed = offered(&key, |value| value.as_array_mut().unwrap().push(invalid));
             assert!(matches!(
-                decode_key(&malformed, limits()),
+                decode_key(
+                    &malformed,
+                    limits(),
+                    crate::probability_certificate::document::timed::unbounded_probability_check(),
+                ),
                 Err(ProbabilityDocumentError::Malformed)
             ));
         }
@@ -416,7 +449,11 @@ fn reset_key_finite_encoded_source_chain_returns_its_complete_key_on_a_small_sta
             assert!(depth > 1);
             assert!(depth <= 48, "base64 amplification alone bounds depth");
             assert!(key.as_bytes().len() as u64 <= limits().bytes);
-            let found = decode_key(&key_text(&key), limits())
+            let found = decode_key(
+                &key_text(&key),
+                limits(),
+                crate::probability_certificate::document::timed::unbounded_probability_check(),
+            )
                 .expect("the finite complete source chain decodes, not a limit outcome");
             assert_eq!(found, key);
             eprintln!(

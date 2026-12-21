@@ -10,6 +10,7 @@ use filament_exact::Cancel;
 use fsl_replay::{
     ModelCheckLimits, PhaseProbe, ProbabilityDocumentError, ProbabilityWitnessReplay, TerminalValue,
 };
+use fsl_replay_base::test_support::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 
 #[trace("FR-1051-AC-24", "FR-203-AC-32", "FR-940-AC-58")]
@@ -41,10 +42,9 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
     let limits = world.request("False", ModelCheckLimits::default()).limits;
     world.on_both_routes(|route, subject, claims, _facts| {
         let foreign_item = crate::probability_subject_api::route_item(world.claim("False"));
-        let mut foreign_witness = witness.clone();
+        let mut foreign_witness = crate::state_probabilistic_replay::copy_witness(&world, witness);
         foreign_witness.item = foreign_item.clone();
-        let on_each_limits =
-            fsl_replay::ProbabilityDocumentLimits::for_exact(&limits, prob_world::UNLIMITED);
+        let on_each_limits = fsl_replay::ProbabilityDocumentLimits::for_exact(&limits);
         assert!(
             matches!(
                 subject
@@ -83,13 +83,13 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
             "{route}: the horizon-zero claim is projected"
         );
         let item = crate::probability_subject_api::route_item(world.claim("False"));
-        let mut routed = witness.clone();
+        let mut routed = crate::state_probabilistic_replay::copy_witness(&world, witness);
         routed.item = item.clone();
         let witness = &routed;
         let item = &item;
         let mass = |replay: Result<ProbabilityWitnessReplay, _>| match replay {
             Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
-                token.mass().expect("replayed path-set mass").clone()
+                token.mass().expect("replayed path-set mass").fixture_copy()
             }
             other => panic!("{route}: the horizon-zero refutation reproduces: {other:?}"),
         };
@@ -129,10 +129,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
                         claims,
                         item,
                         witness,
-                        fsl_replay::ProbabilityDocumentLimits::for_exact(
-                            &limits,
-                            prob_world::UNLIMITED
-                        ),
+                        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits,),
                         8,
                         &Cancel::new(),
                     )
@@ -148,10 +145,7 @@ fn a_refutation_witness_replays_through_the_subject_on_both_routes() {
                         claims,
                         item,
                         witness,
-                        fsl_replay::ProbabilityDocumentLimits::for_exact(
-                            &limits,
-                            prob_world::UNLIMITED
-                        ),
+                        fsl_replay::ProbabilityDocumentLimits::for_exact(&limits,),
                         8,
                         &Cancel::new(),
                         None,
@@ -179,7 +173,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
             claims.iter().any(|claim| claim.name() == "Open"),
             "{route}: the bounded claim is projected"
         );
-        let mut routed = witness.clone();
+        let mut routed = super::copy_undefined_witness(&world, &witness);
         routed.path.item = crate::probability_subject_api::route_item(world.claim("Open"));
         let witness = routed;
         for replay in [
@@ -197,7 +191,7 @@ fn an_undefined_path_replays_through_the_subject_on_both_routes() {
                 "{route}: the undefined path reproduces: {replay:?}"
             );
         }
-        let mut forged = witness.clone();
+        let mut forged = super::copy_undefined_witness(&world, &witness);
         forged.evaluation.site.position = 0;
         assert!(
             matches!(
@@ -258,7 +252,7 @@ fn an_exact_eventuality_refutation_replays_through_the_subject_on_both_routes() 
             found.mass().expect("replayed path-set mass"),
             "{route}"
         );
-        let mut other = witness.clone();
+        let mut other = crate::state_probabilistic_replay::copy_witness(&world, witness);
         other.item = fsl_package::ObligationIdentity::new(
             witness.item.node().clone(),
             None,

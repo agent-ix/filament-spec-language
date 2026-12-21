@@ -5,13 +5,13 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use fsl_package_base::internal::source::ProtocolProvision;
 use fsl_package_base::{
     CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection,
 };
 use fsl_semantics::check::{
-    SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal,
+    ContextSourcePreparedCheckRefusal, SourceCheckedGraph, SourcePreparation, SourceUseRefusal,
 };
 use fsl_semantics::library::LibraryName;
 
@@ -20,6 +20,46 @@ pub(super) mod private {
         fn checked_occurrence(
             origin: &filament_exact::Origin,
         ) -> Option<filament_contract_model::CheckedOccurrence>;
+
+        fn source_use_owner(&self) -> fsl_package_base::SourceUseOwnerIdentity;
+
+        fn begin_for_e4(
+            _limits: fsl_package_base::EmitLimits,
+            _cancel: &filament_exact::Cancel,
+        ) -> Option<Self>
+        where
+            Self: super::SourceWriter,
+        {
+            None
+        }
+
+        fn protocols_for_e4<'a>(
+            owner: Option<&'a mut Self>,
+            package: &'a fsl_package_base::CheckedPackage,
+            selections: &[fsl_package_base::TemporalClockSelection],
+            limits: fsl_package_base::EmitLimits,
+            cancel: &filament_exact::Cancel,
+            output: &std::sync::OnceLock<(
+                fsl_semantics::check::SourceUseIdentity,
+                fsl_package_base::EmittedPackage,
+            )>,
+        ) -> Result<
+            fsl_package_base::internal::source::ProtocolProvision<'a>,
+            fsl_package_base::EmitRefusal,
+        >
+        where
+            Self: super::SourceWriter,
+        {
+            let owner = owner.ok_or(fsl_package_base::EmitRefusal::SourceUseOwnerRequired)?;
+            <Self as super::SourceWriter>::protocols(
+                owner,
+                package,
+                selections,
+                limits,
+                cancel,
+                output,
+            )
+        }
     }
 }
 
@@ -29,8 +69,8 @@ pub(super) mod private {
 /// ```compile_fail,E0277
 /// # use ix_trace_rs::trace;
 /// # use std::collections::BTreeMap;
-/// # use filament_exact::Cancel;
-/// # use fsl_semantics::check::{SourceCheckedGraph, SourcePreparation, SourcePreparedCheckRefusal, SourceUseRefusal};
+/// # use filament_exact::{Bounds, Cancel, StorageBudget};
+/// # use fsl_semantics::check::{ContextSourcePreparedCheckRefusal, SourceCheckedGraph, SourcePreparation, SourceUseRefusal};
 /// # use fsl_semantics::library::LibraryName;
 /// # use fsl_package_base::{CheckedPackage, Emission, EmitLimits, EmitRefusal, Import, LinkRefusal, TemporalClockSelection};
 /// # use fsl_package_base::internal::source::ProtocolProvision;
@@ -38,12 +78,12 @@ pub(super) mod private {
 /// struct Foreign;
 /// impl SourceWriter for Foreign {
 ///
-///     fn begin(limits: EmitLimits, cancel: &Cancel) -> Self { unreachable!() }
+///     fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self { unreachable!() }
 ///
 ///     fn prepare(
 ///         &mut self,
 ///         request: SourcePreparation<'_>,
-///     ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> { unreachable!() }
+///     ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>> { unreachable!() }
 ///
 ///     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal { unreachable!() }
 ///
@@ -65,10 +105,9 @@ pub(super) mod private {
 ///         selections: &[TemporalClockSelection],
 ///         limits: EmitLimits,
 ///         cancel: &Cancel,
-///     ) -> Result<Emission, EmitRefusal> { unreachable!() }
+///     ) -> Result<std::sync::Arc<Emission>, EmitRefusal> { unreachable!() }
 ///
 ///     fn protocols<'a>(
-///         &'a mut self,
 ///         package: &'a CheckedPackage,
 ///         selections: &[TemporalClockSelection],
 ///         limits: EmitLimits,
@@ -83,7 +122,7 @@ pub(super) mod private {
 ///         package: &CheckedPackage,
 ///         limits: EmitLimits,
 ///         admitted: Option<&fsl_package_read::AdmittedPackages>,
-///     ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal> { unreachable!() }
+///     ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, fsl_package_read::ImportViewRefusal> { unreachable!() }
 /// }
 /// #[trace("FR-1051-AC-4")]
 /// fn caller() {
@@ -93,17 +132,18 @@ pub(super) mod private {
 /// ```
 ///
 /// Producer operations needed during source compilation. One value owns the
-/// original source-use allowance from preparation through linking. The caller
-/// supplies the model inputs, evaluator, checking mode, bounds and cancellation.
+/// original source-use allowance from preparation through linking. The E4
+/// lifecycle resumes that owner from the linked package. The caller supplies
+/// the model inputs, evaluator, checking mode, bounds and cancellation.
 pub trait SourceWriter: Sized + private::WriterBinding {
     /// Start one operation with the specified allowance.
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self;
+    fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self;
 
     /// Prepare the declarations under this operation's budget.
     fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
-    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>>;
+    ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>>;
 
     /// Preserve the original cause of a refused capture.
     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal;
@@ -129,7 +169,7 @@ pub trait SourceWriter: Sized + private::WriterBinding {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal>;
+    ) -> Result<std::sync::Arc<Emission>, EmitRefusal>;
 
     /// Emit protocol evidence under an independent caller allowance.
     fn protocols<'a>(
@@ -149,7 +189,7 @@ pub trait SourceWriter: Sized + private::WriterBinding {
         package: &CheckedPackage,
         limits: EmitLimits,
         admitted: Option<&fsl_package_read::AdmittedPackages>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal>;
+    ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, fsl_package_read::ImportViewRefusal>;
 }
 
 #[cfg(any(test, feature = "fsl-package"))]
@@ -160,19 +200,54 @@ impl private::WriterBinding for fsl_package::UseEmissionBudget {
     ) -> Option<filament_contract_model::CheckedOccurrence> {
         fsl_package::checked_occurrence(origin)
     }
+
+    fn source_use_owner(&self) -> fsl_package_base::SourceUseOwnerIdentity {
+        self.owner_identity()
+    }
+
+    fn protocols_for_e4<'a>(
+        owner: Option<&'a mut Self>,
+        package: &'a CheckedPackage,
+        selections: &[TemporalClockSelection],
+        limits: EmitLimits,
+        cancel: &Cancel,
+        output: &std::sync::OnceLock<(
+            fsl_semantics::check::SourceUseIdentity,
+            fsl_package_base::EmittedPackage,
+        )>,
+    ) -> Result<ProtocolProvision<'a>, EmitRefusal> {
+        if owner.is_some() {
+            return Err(EmitRefusal::SourceUseContextChanged);
+        }
+        let produced = fsl_package::original_source_operation(package)?.emit(
+            &fsl_package::EmitRequest::new(limits)
+                .selections(selections)
+                .cancel(cancel)
+                .protocol_results(),
+        )?;
+        if let Some(emission) = produced.emission() {
+            output
+                .set((
+                    package.checker_record().source_use_identity(),
+                    emission.package().clone(),
+                ))
+                .map_err(|_| EmitRefusal::SourceUseContextChanged)?;
+        }
+        Ok(produced.into())
+    }
 }
 
 #[cfg(any(test, feature = "fsl-package"))]
 impl SourceWriter for fsl_package::UseEmissionBudget {
-    fn begin(limits: EmitLimits, cancel: &Cancel) -> Self {
-        Self::new(limits, cancel)
+    fn begin(limits: EmitLimits, bounds: &Bounds, storage: &StorageBudget) -> Self {
+        Self::for_execution(limits, bounds, storage)
     }
 
     fn prepare(
         &mut self,
         request: SourcePreparation<'_>,
-    ) -> Result<(), SourcePreparedCheckRefusal<EmitRefusal>> {
-        self.prepare(request)
+    ) -> Result<(), ContextSourcePreparedCheckRefusal<EmitRefusal>> {
+        self.prepare_source_in_context(request)
     }
 
     fn source_refusal(refusal: SourceUseRefusal<EmitRefusal>) -> EmitRefusal {
@@ -201,7 +276,7 @@ impl SourceWriter for fsl_package::UseEmissionBudget {
         selections: &[TemporalClockSelection],
         limits: EmitLimits,
         cancel: &Cancel,
-    ) -> Result<Emission, EmitRefusal> {
+    ) -> Result<std::sync::Arc<Emission>, EmitRefusal> {
         Self::dependency(package, selections, limits, cancel)
     }
 
@@ -223,7 +298,8 @@ impl SourceWriter for fsl_package::UseEmissionBudget {
         package: &CheckedPackage,
         limits: EmitLimits,
         admitted: Option<&fsl_package_read::AdmittedPackages>,
-    ) -> Result<BTreeMap<LibraryName, Emission>, fsl_package_read::ImportViewRefusal> {
+    ) -> Result<BTreeMap<LibraryName, std::sync::Arc<Emission>>, fsl_package_read::ImportViewRefusal>
+    {
         Self::dependencies(package, limits, admitted)
     }
 }

@@ -27,18 +27,19 @@ carrier. Scope: FR-497-AC-1 to FR-497-AC-9.
 2. Lower the conversions of `CQ-W09`, `CQ-W10`, `CQ-W15` and `CQ-W18` and
    compare the `result_type` node and `mode`.
 3. Evaluate the rows `CQ-E01` to `CQ-E20` under `CheckMode::Kernel` with the
-   operands, work limits and `ScalarLimitsV1` tuples each states, and compare
-   outcome, cause, `expected`, charge point and, for non-`exact` modes, the
-   `DecimalLoss` record. Include TC-187 U07, U08, U16 to U18, U29 and U44.
+   operands and finite value/storage bounds each states, and compare semantic
+   outcome, cause, `expected`, and, for non-`exact` modes, the `DecimalLoss`
+   record. Include TC-187 U07, U08, U16 to U18, U29 and U44.
 4. Evaluate the rows `CQ-E21` to `CQ-E26` (the `Rational[-3, 7; 1, 12]`
    carrier over `m`) under `CheckMode::Kernel` and compare outcome, cause,
-   `expected` and charge point.
+   `expected` and typed value/storage bound outcome.
 5. Build the `RefusalRecord` of an `InexactConversion` evaluation and render it
    through the FR-100 kernel-record table.
 6. Check the compound-pivot conversions of FR-497-AC-9 with
    `check_quantity_conversion`, evaluate them with
    `evaluate_closed_with_frame` and the checked expression's `FormedUnits`,
-   and compare unit, magnitude and charge point; check the refusals for an
+   and compare unit and magnitude, including any typed bound setting, needed
+   amount and location; check the refusals for an
    unheld target and a target of another dimension.
 
 Tag the test `#[trace("FR-497-AC-1", "FR-497-AC-2", "FR-497-AC-3", "FR-497-AC-4", "FR-497-AC-5", "FR-497-AC-6", "FR-497-AC-7", "FR-497-AC-8", "FR-497-AC-9", "TC-1287")]`.
@@ -53,15 +54,16 @@ Vectors are referenced by FSpec row ID, never copied.
 - Step 2: each conversion's `mode` equals the result node's `rounding`; none is
   `null` or another mode.
 - Step 3: every row gives the outcome its FSpec row states; an inexact exact-mode
-  value refuses `inexact_conversion` before `unit.target-domain`, also under a
-  work limit that denies later charges.
+  value refuses `inexact_conversion` before target-domain validation, also under a
+  finite bound that would stop a later operation.
 - Step 4: `25 cm` gives `1/4 m` and `-3 m` gives `-3 m`; `1 in`, `8 m` and
-  `-4 m` refuse `rational_out_of_domain`/`outside-domain` after
-  `unit.target-domain` and before `unit.result-retain`, never
-  `inexact_conversion`; a denied `unit.target-domain` charge is `incomplete`
-  there; `1/4 m` converts back to `25 cm`.
+  `-4 m` refuse `rational_out_of_domain`/`outside-domain` after target-domain
+  validation and before result retention, never
+  `inexact_conversion`; a reached finite bound at target-domain validation is
+  reported there with its setting, needed amount and location; `1/4 m` converts
+  back to `25 cm`.
 - Step 5: code `inexact_conversion`, cause `inexact-conversion`, `expected` the
   carrier type, exit 20.
-- Step 6: each compound-pivot conversion gives its checked unit, magnitude and
-  charge point through the retained frame; an unheld or other-dimension target
+- Step 6: each compound-pivot conversion gives its checked unit and magnitude
+  through the retained frame; an unheld or other-dimension target
   refuses `ill_typed`.

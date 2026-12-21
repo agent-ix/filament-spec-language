@@ -37,31 +37,32 @@ fn slots(
 }
 
 /// A different value in each component exposes a swapped or default component
-/// assignment. Compare every admitted charge, including its ordering.
-/// Covers only AC-17's atom value/charge portion, not analysis or certificates.
+/// assignment.
+/// Covers only AC-17's atom value portion, not analysis or certificates.
 #[trace("TC-2958", "FR-940-AC-17", "FR-487-AC-3")]
 #[test]
-fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
-    let (ws, handoff, mut budget) = handoff_of("package-hyper-atom", ASYMMETRIC);
+fn package_hyper_atom_has_source_values() {
+    let (ws, handoff, witness_bounds, witness_storage) =
+        handoff_of("package-hyper-atom", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
     let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
         .expect("the package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("world").types(),
-        1_000_000,
-    )
+        bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+        1_000_000, fixture_bounds(), fixture_storage())
     .expect("the package clause");
     assert!(rebuilt.condition(atom(&rebuilt)).is_none());
     let source = source;
@@ -70,15 +71,15 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
     for (left, right, expected) in [(0, 3, false), (3, 0, true), (0, 2, true), (3, 3, false)] {
         let environments = [objects(&handoff, left), objects(&handoff, right)];
         let components = [&environments[0], &environments[1]];
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let source_result = source_package
             .evaluate_hyper_holds(
                 &source,
                 atom(&source),
                 slots(&source, &components),
                 &components,
-                &mut source_meter,
+                &mut exec,
             )
             .expect("source atom");
         let bare_result = bare
@@ -87,7 +88,7 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
                 atom(&rebuilt),
                 slots(&rebuilt, &components),
                 &components,
-                &mut bare_meter,
+                &mut exec,
             )
             .expect("package atom");
         assert_eq!(
@@ -96,85 +97,36 @@ fn package_hyper_atom_has_source_values_and_complete_charge_logs() {
             "source ({left}, {right})"
         );
         assert_eq!(boolean(&bare_result), expected, "package ({left}, {right})");
-        assert!(!source_meter.admitted_charges().is_empty());
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!bare_meter.charge_log_truncated());
-        assert_eq!(
-            bare_meter.admitted_charges(),
-            source_meter.admitted_charges(),
-            "complete ordered charge log at ({left}, {right})"
-        );
-        for bound in [
-            0,
-            source_meter
-                .consumed(LimitKind::WorkUnits)
-                .saturating_sub(1),
-        ] {
-            let limits = ScalarLimits {
-                work_units: bound,
-                ..UNLIMITED
-            };
-            let mut source_meter = Meter::new(limits);
-            let mut bare_meter = Meter::new(limits);
-            let source_result = source_package
-                .evaluate_hyper_holds(
-                    &source,
-                    atom(&source),
-                    slots(&source, &components),
-                    &components,
-                    &mut source_meter,
-                )
-                .expect("bounded source atom");
-            let bare_result = bare
-                .evaluate_hyper_holds(
-                    &rebuilt,
-                    atom(&rebuilt),
-                    slots(&rebuilt, &components),
-                    &components,
-                    &mut bare_meter,
-                )
-                .expect("bounded package atom");
-            assert!(matches!(
-                source_result.outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(_))
-            ));
-            assert_eq!(outcome(&bare_result), outcome(&source_result));
-            assert_eq!(
-                bare_meter.admitted_charges(),
-                source_meter.admitted_charges()
-            );
-            assert!(!bare_meter.charge_log_truncated());
-            assert!(!source_meter.charge_log_truncated());
-        }
     }
 }
 
-/// An absent slot retains the model evaluator's absent-object outcome and
-/// exact charge sequence independently in either component.
-/// Covers only AC-17's atom outcome/charge portion, not request parity.
+/// An absent slot retains the model evaluator's absent-object outcome
+/// independently in either component.
+/// Covers only AC-17's atom outcome portion, not request parity.
 #[trace("TC-2958", "FR-940-AC-17")]
 #[test]
-fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
-    let (_ws, handoff, mut budget) = handoff_of("package-hyper-absent", ASYMMETRIC);
+fn package_hyper_atom_preserves_absent_object_outcomes() {
+    let (_ws, handoff, witness_bounds, witness_storage) =
+        handoff_of("package-hyper-absent", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let source_package = handoff.compiled.checked();
     let source = &source_package.checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
         .expect("package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("world").types(),
-        1_000_000,
-    )
+        bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+        1_000_000, fixture_bounds(), fixture_storage())
     .expect("the package clause");
     let source = source;
     let present = objects(&handoff, 0);
@@ -193,26 +145,26 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
                 .map(|slot| {
                     if slot.trace() == missing {
                         HyperSlot::Absent {
-                            key: reference.clone(),
+                            key: super::copy_reference(&reference),
                             population: fsl_semantics::model::key::PopulationKey::decode(
                                 crate::counter::key("counters").node,
                             ),
                         }
                     } else {
-                        HyperSlot::Bound(Value::Reference(reference.clone()))
+                        HyperSlot::Bound(Value::Reference(super::copy_reference(&reference)))
                     }
                 })
                 .collect()
         };
-        let mut source_meter = Meter::new(UNLIMITED);
-        let mut bare_meter = Meter::new(UNLIMITED);
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let source_result = source_package
             .evaluate_hyper_holds(
                 &source,
                 atom(&source),
                 bindings(&source),
                 &components,
-                &mut source_meter,
+                &mut exec,
             )
             .expect("source absent atom");
         let bare_result = bare
@@ -221,7 +173,7 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
                 atom(&rebuilt),
                 bindings(&rebuilt),
                 &components,
-                &mut bare_meter,
+                &mut exec,
             )
             .expect("package absent atom");
         assert!(matches!(
@@ -231,39 +183,33 @@ fn package_hyper_atom_preserves_absent_object_outcomes_and_charges() {
             ))
         ));
         assert_eq!(outcome(&bare_result), outcome(&source_result));
-        assert_eq!(source_meter.admitted_charges().is_empty(), missing == 0);
-        assert_eq!(
-            bare_meter.admitted_charges(),
-            source_meter.admitted_charges()
-        );
-        assert!(!bare_meter.charge_log_truncated());
-        assert!(!source_meter.charge_log_truncated());
     }
 }
 
 /// Invalid slot and component vector lengths fail before evaluating any node.
 #[trace("TC-2958", "FR-487-AC-3")]
 #[test]
-fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
-    let (_ws, handoff, mut budget) = handoff_of("package-hyper-shape", ASYMMETRIC);
+fn package_hyper_atom_refuses_wrong_binding_shapes() {
+    let (_ws, handoff, witness_bounds, witness_storage) =
+        handoff_of("package-hyper-shape", ASYMMETRIC);
     let bare = BarePackage::new(&handoff.admitted)
         .with_supply(
             BareSupply {
                 identities: &handoff.identities,
                 equality: handoff.equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let source = &handoff.compiled.checked().checked().hyper_clauses()[0];
     let form = bare
-        .hyper_clause_form(source.occurrence().expect("claim occurrence"))
+        .hyper_clause_form(source.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
         .expect("package form");
     let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
         form,
-        bare.world().expect("world").types(),
-        1_000_000,
-    )
+        bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+        1_000_000, fixture_bounds(), fixture_storage())
     .expect("the package clause");
     let claim = rebuilt.occurrence().expect("claim occurrence");
     let environment = objects(&handoff, 0);
@@ -274,16 +220,20 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
             vec![&environment],
         ),
     ] {
-        let mut meter = Meter::new(UNLIMITED);
-        let result =
-            bare.evaluate_hyper_holds(&rebuilt, atom(&rebuilt), bindings, &components, &mut meter);
+        let root = TestRoot::new();
+        let result = bare.evaluate_hyper_holds(
+            &rebuilt,
+            atom(&rebuilt),
+            bindings,
+            &components,
+            &mut root.exec(),
+        );
         assert!(
             matches!(result, Err(filament_eval::CallFailure::Fault(_))),
             "{result:?}"
         );
-        assert!(meter.admitted_charges().is_empty());
     }
-    assert!(matches!(bare.project_hyper_holds(claim, usize::MAX),
+    assert!(matches!(bare.project_hyper_holds(claim, usize::MAX, fixture_bounds(), fixture_storage()),
         Err(fsl_package::BareClauseRefusal::Selection(fsl_package::BareSelectionFailure::Slot(
             fsl_package::SlotSelectionFailure::MalformedNode(node)))) if node == *claim.node()));
 }
@@ -293,9 +243,9 @@ fn package_hyper_atom_refuses_wrong_binding_shapes_without_charges() {
 /// This covers the atom portion of AC-17, not its analysis/certificate path.
 #[trace("FR-940-AC-17", "FR-488-AC-16", "FR-487-AC-9")]
 #[test]
-fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() {
+fn package_hyper_local_aliases_preserve_component_values() {
     let document = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let packages = fsl_model_intake::package_input([document.as_slice()], fixture_bounds(), fixture_storage())
         .expect("the ConfigVersion model admits");
     for alias in [
         "let r = v.parent in present(r) and deref(value(r)).versionNumber = 1",
@@ -322,29 +272,40 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
             let admitted =
                 fsl_package::admit_checked_package(emission.package().bytes(), &packages, limits)
                     .expect("the strict reader admits the Linked bytes");
-            let mut budget = limits.native_join_budget();
-            let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
-                .expect("identity rows");
-            let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
-                .expect("equality rows");
+            let identities = fsl_package::identity_rows(
+                &emission,
+                &admitted,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("identity rows");
+            let equality = fsl_package::equality_witness(
+                &emission,
+                &admitted,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("equality rows");
+            let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+            let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
             let bare = BarePackage::new(&admitted)
                 .with_supply(
                     BareSupply {
                         identities: &identities,
                         equality: Some(&equality),
                     },
-                    &mut budget,
+                    witness_bounds,
+                    &witness_storage,
                 )
                 .expect("the supply joins");
             let clause = &package.checked().hyper_clauses()[0];
             let form = bare
-                .hyper_clause_form(clause.occurrence().expect("claim occurrence"))
+                .hyper_clause_form(clause.occurrence().expect("claim occurrence"), fixture_bounds(), fixture_storage())
                 .expect("Linked package form");
             let (rebuilt, _) = fsl_semantics::source::package_hyper_clause(
                 form,
-                bare.world().expect("world").types(),
-                1_000_000,
-            )
+                bare.world(fixture_bounds(), fixture_storage()).expect("world").types(),
+                1_000_000, fixture_bounds(), fixture_storage())
             .expect("the package clause");
             assert!(rebuilt.condition(atom(&rebuilt)).is_none());
             let source_clause = clause;
@@ -383,6 +344,8 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                     &selected,
                     ObservationLimits::default(),
                     &[],
+                    fixture_bounds(),
+                    fixture_storage(),
                 )
                 .expect("the closed Linked snapshot admits")
                 .0
@@ -406,19 +369,19 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                                 .iter()
                                 .find(|reference| reference.object().as_str() == "head")
                                 .expect("head reference");
-                            HyperSlot::Bound(Value::Reference(head.clone()))
+                            HyperSlot::Bound(Value::Reference(super::copy_reference(head)))
                         })
                         .collect()
                 };
-                let mut source_meter = Meter::new(UNLIMITED);
-                let mut bare_meter = Meter::new(UNLIMITED);
+                let root = TestRoot::new();
+                let mut exec = root.exec();
                 let source_result = package
                     .evaluate_hyper_holds(
                         &source_clause,
                         atom(&source_clause),
                         bindings(&source_clause),
                         &components,
-                        &mut source_meter,
+                        &mut exec,
                     )
                     .expect("source Linked atom");
                 let bare_result = bare
@@ -427,7 +390,7 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                         atom(&rebuilt),
                         bindings(&rebuilt),
                         &components,
-                        &mut bare_meter,
+                        &mut exec,
                     )
                     .expect("package Linked atom");
                 assert_eq!(
@@ -436,14 +399,6 @@ fn package_hyper_local_aliases_preserve_component_values_and_complete_charges() 
                     "source @{trace}: {alias}"
                 );
                 assert_eq!(boolean(&bare_result), expected, "package @{trace}: {alias}");
-                assert!(!source_meter.admitted_charges().is_empty());
-                assert!(!source_meter.charge_log_truncated());
-                assert!(!bare_meter.charge_log_truncated());
-                assert_eq!(
-                    source_meter.admitted_charges(),
-                    bare_meter.admitted_charges(),
-                    "@{trace}: {alias}"
-                );
             }
         }
     }

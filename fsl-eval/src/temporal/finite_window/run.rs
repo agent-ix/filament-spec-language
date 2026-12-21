@@ -1,15 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The finite-window evaluator (FR-501): demand each activation's node
-//! visits, charging the meter and reading the letters, then lift the formula
+//! visits, beginning a dispatch of the step counter and reading the letters, then lift the formula
 //! over the possibility sets and classify the result.
 
+use crate::context::EvalContext;
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use crate::temporal::facts::ClauseFacts;
 use filament_checked::model::temporal::{Activation, CaptureSite, FormulaNodeId, TemporalProfile};
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::stop_record::StopRecord;
 
 use super::identity::{Block, IdentityStream};
 use super::lift::{Candidate, Cell, Lifter, Part, Poss, ScanFrame, Variant};
@@ -27,10 +28,8 @@ use crate::temporal::plan::{fault, slot, Direction, Node, Plan, Window};
 use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::WindowLimitReached;
 
-const VISIT: ChargePoint = ChargePoint::TemporalVisit;
-
-/// One unit of the work of a finite-window evaluation at the
-/// `temporal.visit` charge point, named for the FR-523 counters it spends.
+/// One unit of the work of a finite-window evaluation, one dispatch of the
+/// step counter, named for the FR-523 counters it spends.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum WindowUnit {
     /// A temporal operator node visited at its activation.
@@ -48,27 +47,29 @@ pub enum WindowUnit {
     SilentScan,
 }
 
-/// Where an evaluation charges its `temporal.visit` units instead of the
-/// bare meter (FR-523): the temporal evidence call's counters, which refuse
-/// a unit before the meter sees it.
+/// Where an evaluation charges its units of work in addition to the step
+/// counter (FR-523): the temporal evidence call's counters, which refuse a
+/// unit before the step counter begins its dispatch.
 pub trait WindowCharge {
     /// Charge one unit of work.
     ///
     /// # Errors
     ///
-    /// The `Incomplete` that stops the evaluation; a refused unit is not
+    /// The stop record that ends the evaluation; a refused unit is not
     /// performed.
-    fn charge(&mut self, unit: WindowUnit) -> Result<(), Incomplete>;
+    fn charge(&mut self, unit: WindowUnit) -> Result<(), Box<StopRecord>>;
 
-    /// Charge one aggregate window read against both the call's counters and
-    /// this evaluation's meter. Implementations must leave the counters
-    /// unchanged when the meter refuses the visit.
-    fn aggregate_window_visit(&mut self, meter: &mut Meter) -> Result<(), Incomplete>;
+    /// Charge one aggregate window read against the call's counters.
+    ///
+    /// # Errors
+    ///
+    /// The stop record of the counter that refused it.
+    fn aggregate_window_visit(&mut self) -> Result<(), Box<StopRecord>>;
 }
 
 /// Why a run stopped before it finished every activation.
 enum Stop {
-    Incomplete(Incomplete),
+    Incomplete(Box<StopRecord>),
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),
     /// An `on each` guard that is undefined at a position.
@@ -78,7 +79,11 @@ enum Stop {
     /// this position (FR-327 "Refused condition").
     /// The atom class for a refused `holds` condition, or `None` for an
     /// `on each` guard or a capture.
-    ConditionRefused(TemporalPosition, Option<usize>, Option<filament_exact::Refusal>),
+    ConditionRefused(
+        TemporalPosition,
+        Option<usize>,
+        Option<filament_exact::Refusal>,
+    ),
     Refused(TemporalRefusal),
 }
 
@@ -88,15 +93,17 @@ impl Stop {
     fn at(stop: LetterStop, at: TemporalPosition, atom_class: Option<usize>) -> Self {
         match stop {
             LetterStop::Refused => Self::ConditionRefused(at, atom_class, None),
-            LetterStop::PopulationRefused { refusal, .. } => Self::ConditionRefused(at, None, Some(refusal)),
+            LetterStop::PopulationRefused { refusal, .. } => {
+                Self::ConditionRefused(at, None, Some(refusal))
+            }
             other => other.into(),
         }
     }
 }
 
-impl From<Incomplete> for Stop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Incomplete(incomplete)
+impl From<Box<StopRecord>> for Stop {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Incomplete(record)
     }
 }
 
@@ -110,7 +117,9 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
-            LetterStop::PopulationRefused { at, refusal } => Self::Refused(TemporalRefusal::PopulationRefused { at, refusal }),
+            LetterStop::PopulationRefused { at, refusal } => {
+                Self::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+            }
             LetterStop::NativeConstruction(outcome) => {
                 Self::Refused(TemporalRefusal::NativeConstruction(outcome))
             }
@@ -176,7 +185,7 @@ impl Prior {
     /// Add the activation `finished`, which no later position changes.
     pub(super) fn summarize<L: TemporalLetters>(
         &mut self,
-        run: &Run<'_, L>,
+        run: &Run<'_, '_, L>,
         finished: &Finished,
     ) -> Result<(), InternalFault> {
         self.activated = true;
@@ -228,12 +237,12 @@ pub(super) enum Tail {
     Done,
     GuardUndefined(UndefinedEvaluation),
     Undefined(UndefinedEvaluation, Option<FormulaNodeId>),
-    Incomplete(Incomplete),
+    Incomplete(Box<StopRecord>),
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     WindowLimit(WindowLimitReached),
 }
 
-pub(super) struct Run<'a, L: TemporalLetters> {
+pub(super) struct Run<'a, 'c, L: TemporalLetters> {
     clause: &'a ClauseFacts,
     trace: &'a TimestampedTrace,
     /// The absolute index of the trace's first position.
@@ -252,7 +261,7 @@ pub(super) struct Run<'a, L: TemporalLetters> {
     margin: i128,
     watermark: i128,
     letters: &'a mut L,
-    meter: &'a mut Meter,
+    ctx: &'a mut EvalContext<'c>,
     /// The caller's own charging of the visits, when it has one.
     units: Option<&'a mut dyn WindowCharge>,
     visited: HashSet<(usize, usize)>,
@@ -291,15 +300,15 @@ pub fn evaluate_finite_window<L: TemporalLetters>(
     clause: &ClauseFacts,
     trace: &TimestampedTrace,
     letters: &mut L,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
-    run_window(clause, trace, letters, meter, None, None)
+    run_window(clause, trace, letters, ctx, None, None)
 }
 
 /// [`evaluate_finite_window`] for the one activation anchored at the
 /// admitted position `anchor` (an `on each` clause activates once per
-/// instance, FR-516), with every `temporal.visit` unit charged through
-/// `units` before it reaches the meter (FR-523). An `on origin` clause
+/// instance, FR-516), with every unit of work charged through
+/// `units` before it begins a dispatch (FR-523). An `on origin` clause
 /// activates at position 0 whatever `anchor` names.
 ///
 /// # Errors
@@ -311,30 +320,22 @@ pub fn evaluate_finite_window_at<L: TemporalLetters>(
     anchor: usize,
     letters: &mut L,
     units: &mut dyn WindowCharge,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
-    run_window(clause, trace, letters, meter, Some(units), Some(anchor))
+    run_window(clause, trace, letters, ctx, Some(units), Some(anchor))
 }
 
-fn run_window<'a, L: TemporalLetters>(
+fn run_window<'a, 'c, L: TemporalLetters>(
     clause: &'a ClauseFacts,
     trace: &'a TimestampedTrace,
     letters: &'a mut L,
-    meter: &'a mut Meter,
+    ctx: &'a mut EvalContext<'c>,
     units: Option<&'a mut dyn WindowCharge>,
     only: Option<usize>,
 ) -> Result<WindowEvaluation, TemporalRefusal> {
     let anchors = anchors(clause, trace, only);
     let identity = IdentityStream::default();
-    let mut run = Run::new(
-        clause,
-        trace,
-        letters,
-        meter,
-        units,
-        anchors,
-        Seed::default(),
-    )?;
+    let mut run = Run::new(clause, trace, letters, ctx, units, anchors, Seed::default())?;
     let prior = Prior::default();
     let (done, tail) = run.drive(&prior)?;
     run.settle(&prior, &done, tail, &identity)
@@ -383,7 +384,7 @@ pub(super) struct Seed {
     pub(super) undefined: BTreeMap<(usize, usize), UndefinedCause>,
 }
 
-impl<'a, L: TemporalLetters> Run<'a, L> {
+impl<'a, 'c, L: TemporalLetters> Run<'a, 'c, L> {
     /// A run of `clause` over `trace` evaluating the activations at
     /// `anchors`, from the readings `seed`.
     ///
@@ -394,7 +395,7 @@ impl<'a, L: TemporalLetters> Run<'a, L> {
         clause: &'a ClauseFacts,
         trace: &'a TimestampedTrace,
         letters: &'a mut L,
-        meter: &'a mut Meter,
+        ctx: &'a mut EvalContext<'c>,
         units: Option<&'a mut dyn WindowCharge>,
         anchors: Anchors,
         seed: Seed,
@@ -441,7 +442,7 @@ impl<'a, L: TemporalLetters> Run<'a, L> {
             margin: trace.margin(),
             watermark: trace.progress.watermark.inclusive(),
             letters,
-            meter,
+            ctx,
             units,
             visited: HashSet::new(),
             classes,
@@ -624,12 +625,12 @@ fn position_of(index: usize) -> Result<TemporalPosition, InternalFault> {
         .map_err(|_| fault("position-in-u64"))
 }
 
-impl<L: TemporalLetters> Run<'_, L> {
+impl<L: TemporalLetters> Run<'_, '_, L> {
     fn charge(&mut self, unit: WindowUnit) -> Result<(), Stop> {
-        match self.units.as_deref_mut() {
-            Some(units) => units.charge(unit)?,
-            None => self.meter.charge(Charge::new(VISIT))?,
+        if let Some(units) = self.units.as_deref_mut() {
+            units.charge(unit)?;
         }
+        crate::temporal::visit::visit(self.ctx)?;
         self.visits = self.visits.saturating_add(1);
         Ok(())
     }
@@ -711,12 +712,12 @@ impl<L: TemporalLetters> Run<'_, L> {
         for anchor in self.anchors.range.clone() {
             self.current = anchor;
             let at = position_of(anchor)?;
-            super::super::letters::enter_position(self.letters, at, self.meter)
+            super::super::letters::enter_position(self.letters, at, self.ctx)
                 .map_err(|stop| Stop::at(stop, at, None))?;
             if guarded {
                 match self
                     .letters
-                    .activation(at, &mut *self.meter)
+                    .activation(at, &mut *self.ctx)
                     .map_err(|stop| Stop::at(stop, at, None))?
                 {
                     AtomReading::True => {}
@@ -734,7 +735,7 @@ impl<L: TemporalLetters> Run<'_, L> {
             if captured {
                 if let CaptureReading::Undefined { cause, .. } = self
                     .letters
-                    .captures(at, &mut *self.meter)
+                    .captures(at, &mut *self.ctx)
                     .map_err(|stop| Stop::at(stop, at, None))?
                 {
                     return Err(Stop::Undefined(UndefinedEvaluation { at, cause }, None));
@@ -845,7 +846,7 @@ impl<L: TemporalLetters> Run<'_, L> {
             .ok_or_else(|| fault("atom-has-node-id"))?;
         let at = position_of(member)?;
         if member < self.trace.observed {
-            super::super::letters::enter_position(self.letters, at, self.meter)
+            super::super::letters::enter_position(self.letters, at, self.ctx)
                 .map_err(|stop| Stop::at(stop, at, Some(class)))?;
         }
         // FR-194-AC-16: a window the completeness does not reach the latest
@@ -857,24 +858,23 @@ impl<L: TemporalLetters> Run<'_, L> {
             };
         let Run {
             letters,
-            meter,
+            ctx,
             units,
             visits,
             ..
         } = self;
-        let mut aggregate_visit = |meter: &mut Meter| {
+        let mut aggregate_visit = |ctx: &mut EvalContext<'_>| {
             if let Some(units) = units.as_deref_mut() {
                 units
-                    .aggregate_window_visit(meter)
+                    .aggregate_window_visit()
                     .map_err(LetterStop::Incomplete)?;
-            } else {
-                meter.charge(Charge::new(VISIT))?;
             }
+            crate::temporal::visit::visit(ctx)?;
             *visits = visits.saturating_add(1);
             Ok(())
         };
         let valuation = letters
-            .valuation_with_window_visits(id, at, meter, &mut aggregate_visit)
+            .valuation_with_window_visits(id, at, ctx, &mut aggregate_visit)
             .map_err(|stop| Stop::at(stop, at, Some(class)))?;
         let valuation = match valuation {
             // Both possibilities with reason `IncompleteInput`; a window
@@ -1533,7 +1533,7 @@ impl<L: TemporalLetters> Run<'_, L> {
             &self.trace.clock,
             &blocks,
             (&progress, &self.trace.lateness),
-            self.meter.limits(),
+            self.ctx.bounds().limits(),
         )?;
         Ok(WindowEvaluation {
             undefined_atom: if matches!(verdict, WindowVerdict::Undefined(_)) {

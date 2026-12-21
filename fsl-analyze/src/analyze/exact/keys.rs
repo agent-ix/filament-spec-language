@@ -17,12 +17,13 @@ use filament_canonical::{Document, Encode, NodeRef, Reservation, ReservationDeni
 use filament_exact::{Cancel, CancelCause, ObjectReference};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::automaton::AutomatonStateKey;
-use fsl_eval::simulation::model::{ModelKeyBudget, ModelKeyError};
-use fsl_foundation::diagnostic::EncodingRefusal;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::ModelKeyError;
 use fsl_replay::{
     ProbabilityDocumentError, ProbabilityDocumentIoLimits, ProbabilityDocumentLimit,
     ProbabilityProductKey,
 };
+use fsl_replay_base::product_action::key_scope::ModelKeyScope;
 use ix_trace_rs::implements;
 
 const PRODUCT_KEY: &str = "filament.probability-product-key/v1";
@@ -61,25 +62,25 @@ pub(super) fn formula_state_key(
     limited_key(binding, model_bytes, Some(monitor), limits, cancel)
 }
 
-/// [`model_state_key`] under the identity byte policy and the caller's
-/// cumulative work and storage budget.
+/// [`model_state_key`] under the identity byte policy, the route's bounds and
+/// its builder storage.
 ///
 /// # Errors
-/// The caller's denial, cancellation, or the identity byte or allocator
-/// refusal, in the model owner's vocabulary.
+/// The kernel stop of the route (a storage bound, cancellation or deadline),
+/// or the identity byte or allocator refusal, in the model owner's
+/// vocabulary.
 #[implements("FR-196-AC-6", "FR-196-AC-9")]
 pub(super) fn model_state_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    budgeted_key(binding, model_bytes, None, identity, budget, cancel)
+    budgeted_key(binding, model_bytes, None, identity, exec)
 }
 
-/// [`formula_state_key`] under the identity byte policy and the caller's
-/// cumulative work and storage budget.
+/// [`formula_state_key`] under the identity byte policy, the route's bounds
+/// and its builder storage.
 ///
 /// # Errors
 /// As [`model_state_key_with_budget`], and for noncanonical monitor bytes.
@@ -89,17 +90,9 @@ pub(super) fn formula_state_key_with_budget(
     model_bytes: &[u8],
     monitor: &AutomatonStateKey,
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    budgeted_key(
-        binding,
-        model_bytes,
-        Some(monitor),
-        identity,
-        budget,
-        cancel,
-    )
+    budgeted_key(binding, model_bytes, Some(monitor), identity, exec)
 }
 
 /// The key of an untimed model state of an `on each` instance's phase
@@ -373,62 +366,19 @@ fn limited_key(
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
-// ---- identity byte policy and caller budget ----
+// ---- identity byte policy and the route's builder storage ----
 
-struct Charge<'a>(&'a mut dyn ModelKeyBudget);
-
-impl Reservation for Charge<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.reserve(bytes).map_err(|_| ReservationDenied)
-    }
-}
-
-fn identity_limit(identity: IdentityLimits, required: u64) -> ModelKeyError {
-    ModelKeyError::Encoding(EncodingRefusal::Limit(
-        fsl_foundation::diagnostic::LimitExceeded::new(
-            fsl_foundation::Setting::IdentityInputBytes,
-            identity.input_bytes,
-            u128::from(required),
-        ),
-    ))
-}
-
-fn budgeted_encode(
-    value: &impl Encode,
-    identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-) -> Result<Vec<u8>, ModelKeyError> {
-    encode_charged(value, identity.input_bytes, &mut Charge(budget)).map_err(|error| match error {
-        filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-        other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
-    })
-}
-
-/// Charge `bytes`'s work, parse them, and require their canonical encoding.
+/// Parse `bytes` under the scope's admission and require their canonical
+/// encoding; a noncanonical or malformed input is unsupported as `what`.
 fn budgeted_parse(
     bytes: &[u8],
-    work: u64,
     what: &'static str,
-    identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
+    scope: &ModelKeyScope<'_>,
 ) -> Result<Document, ModelKeyError> {
-    budget.work(work).map_err(|_| ModelKeyError::Denied)?;
-    let document =
-        filament_canonical::read_with_reservation(bytes, identity.input_bytes, &mut Charge(budget))
-            .map_err(|error| match error {
-                filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-                filament_canonical::ReadError::Allocation { requested } => {
-                    ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
-                }
-                filament_canonical::ReadError::Limit(limit) => {
-                    identity_limit(identity, limit.required)
-                }
-                other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),
-            })?;
-    if budgeted_encode(&document, identity, budget)? != bytes {
-        return Err(ModelKeyError::Unsupported(what));
-    }
-    Ok(document)
+    scope.read(bytes).map_err(|error| match error {
+        ModelKeyError::Unsupported(_) => ModelKeyError::Unsupported(what),
+        other => other,
+    })
 }
 
 fn budgeted_key(
@@ -436,29 +386,16 @@ fn budgeted_key(
     model_bytes: &[u8],
     monitor: Option<&AutomatonStateKey>,
     identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, ModelKeyError> {
-    if let Some(cause) = cancelled(cancel) {
-        return Err(ModelKeyError::Cancelled(cause));
-    }
-    let work = u64::try_from(model_bytes.len())
-        .map_err(|_| ModelKeyError::SizeOverflow)?
-        .saturating_add(1);
-    let model = budgeted_parse(
-        model_bytes,
-        work,
-        "canonical raw model identity",
-        identity,
-        budget,
-    )?;
+    let scope = ModelKeyScope::new(identity, exec.bounds(), exec.builder());
+    scope.poll()?;
+    let model = budgeted_parse(model_bytes, "canonical raw model identity", &scope)?;
     let monitor = match monitor {
         Some(monitor) => Some(budgeted_parse(
             monitor.as_bytes(),
-            u64::try_from(monitor.as_bytes().len()).unwrap_or(u64::MAX),
             "canonical formula monitor identity",
-            identity,
-            budget,
+            &scope,
         )?),
         None => None,
     };
@@ -468,10 +405,8 @@ fn budgeted_key(
         model: model.root(),
         monitor: monitor.as_ref().map(Document::root),
     };
-    let bytes = budgeted_encode(&key, identity, budget)?;
-    if let Some(cause) = cancelled(cancel) {
-        return Err(ModelKeyError::Cancelled(cause));
-    }
+    let bytes = scope.encode(&key)?;
+    scope.poll()?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -500,19 +435,32 @@ mod tests {
         )
     }
 
-    fn binding() -> ObjectReference {
-        ObjectReference::new(
+    fn reference(object: &str) -> ObjectReference {
+        let bounds = bounds(&Cancel::new());
+        let exec = route(&bounds, ROOMY);
+        let object =
+            filament_exact::ObjectId::construct(object.to_owned(), &bounds, exec.builder())
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        ObjectReference::construct(
             crate::test_ids::universe_id([1]),
             crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new("c").expect("a key"),
+            object,
+            &bounds,
+            exec.builder(),
         )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+    }
+
+    fn binding() -> ObjectReference {
+        reference("c")
     }
 
     /// The key with `binding` as its second member; the triple's own octets
     /// are B-6's FR-181 reference encoding.
     fn bound_vector(reference: &ObjectReference, monitor: Option<&str>) -> String {
         let triple =
-            fsl_eval::simulation::model::reference_canonical_text(reference).expect("a triple");
+            fsl_eval::simulation::model::reference_canonical_text(reference)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         let monitor = monitor.map_or("null".to_owned(), |key| format!(r#"["formula",{key}]"#));
         format!(
             r#"["filament.probability-product-key/v1",{triple},null,null,["filament.simulation.state-key/v1",{MODEL}],{monitor},null,null]"#
@@ -523,47 +471,25 @@ mod tests {
         AutomatonStateKey::imported(MONITOR.as_bytes().to_vec())
     }
 
-    /// An unlimited caller budget.
-    struct Open;
-    impl filament_exact::Reservation for Open {
-        fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
-    }
-    impl filament_exact::IntegerDecimalBudget for Open {
-        fn work(&mut self, _: u64) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
-    }
-    impl ModelKeyBudget for Open {
-        fn integer(
-            &mut self,
-            _: &filament_exact::Integer,
-        ) -> Result<(), filament_exact::ReservationDenied> {
-            Ok(())
-        }
+    /// Bounds over the test value limits observing `cancel`.
+    fn bounds(cancel: &Cancel) -> filament_exact::Bounds {
+        fsl_replay_spine::route::route_bounds(crate::test_context::value_limits(), cancel)
     }
 
-    /// A budget that denies all work.
-    struct Closed;
-    impl filament_exact::Reservation for Closed {
-        fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-            Err(filament_exact::ReservationDenied)
-        }
+    /// A route context over `bounds` whose builder storage admits
+    /// `builder_bytes`.
+    fn route(bounds: &filament_exact::Bounds, builder_bytes: u64) -> EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(
+            bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes,
+            },
+        )
     }
-    impl filament_exact::IntegerDecimalBudget for Closed {
-        fn work(&mut self, _: u64) -> Result<(), filament_exact::ReservationDenied> {
-            Err(filament_exact::ReservationDenied)
-        }
-    }
-    impl ModelKeyBudget for Closed {
-        fn integer(
-            &mut self,
-            _: &filament_exact::Integer,
-        ) -> Result<(), filament_exact::ReservationDenied> {
-            Err(filament_exact::ReservationDenied)
-        }
-    }
+
+    /// Builder storage roomy enough for every key here.
+    const ROOMY: u64 = 1 << 20;
 
     fn limits() -> ProbabilityDocumentIoLimits {
         ProbabilityDocumentIoLimits::default()
@@ -573,17 +499,15 @@ mod tests {
     #[test]
     fn untimed_model_key_is_the_fr196_eight_member_array() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let exec = route(&bounds, ROOMY);
         let expected = unbound_model_vector();
-        let limited = model_state_key(None, MODEL.as_bytes(), limits(), &cancel).unwrap();
+        let limited = model_state_key(None, MODEL.as_bytes(), limits(), &cancel)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(limited.as_bytes(), expected.as_bytes());
-        let budgeted = model_state_key_with_budget(
-            None,
-            MODEL.as_bytes(),
-            IdentityLimits::default(),
-            &mut Open,
-            &cancel,
-        )
-        .unwrap();
+        let budgeted =
+            model_state_key_with_budget(None, MODEL.as_bytes(), IdentityLimits::default(), &exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(budgeted.as_bytes(), expected.as_bytes());
     }
 
@@ -599,7 +523,8 @@ mod tests {
         expected.extend_from_slice(model);
         expected.extend_from_slice(b"],null,null,null]");
         let cancel = Cancel::new();
-        let key = model_state_key(None, model, limits(), &cancel).unwrap();
+        let key = model_state_key(None, model, limits(), &cancel)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(key.as_bytes(), expected.as_slice());
     }
 
@@ -607,19 +532,20 @@ mod tests {
     #[test]
     fn untimed_formula_key_embeds_the_parsed_monitor_key() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let exec = route(&bounds, ROOMY);
         let expected = unbound_formula_vector();
-        let limited =
-            formula_state_key(None, MODEL.as_bytes(), &monitor(), limits(), &cancel).unwrap();
+        let limited = formula_state_key(None, MODEL.as_bytes(), &monitor(), limits(), &cancel)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(limited.as_bytes(), expected.as_bytes());
         let budgeted = formula_state_key_with_budget(
             None,
             MODEL.as_bytes(),
             &monitor(),
             IdentityLimits::default(),
-            &mut Open,
-            &cancel,
+            &exec,
         )
-        .unwrap();
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(budgeted.as_bytes(), expected.as_bytes());
     }
 
@@ -627,28 +553,28 @@ mod tests {
     #[test]
     fn binding_is_the_second_member_and_changes_the_key() {
         let cancel = Cancel::new();
-        let reference = binding();
-        let bound = model_state_key(Some(&reference), MODEL.as_bytes(), limits(), &cancel).unwrap();
-        assert_eq!(bound.as_bytes(), bound_vector(&reference, None).as_bytes());
-        let other = ObjectReference::new(
-            crate::test_ids::universe_id([1]),
-            crate::test_ids::effective_id([2]),
-            filament_exact::ObjectId::new("d").expect("a key"),
-        );
-        let rebound = model_state_key(Some(&other), MODEL.as_bytes(), limits(), &cancel).unwrap();
+        let bounds = bounds(&cancel);
+        let exec = route(&bounds, ROOMY);
+        let bound_reference = binding();
+        let bound =
+            model_state_key(Some(&bound_reference), MODEL.as_bytes(), limits(), &cancel)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        assert_eq!(bound.as_bytes(), bound_vector(&bound_reference, None).as_bytes());
+        let other = reference("d");
+        let rebound = model_state_key(Some(&other), MODEL.as_bytes(), limits(), &cancel)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_ne!(bound, rebound);
         let formula = formula_state_key_with_budget(
-            Some(&reference),
+            Some(&bound_reference),
             MODEL.as_bytes(),
             &monitor(),
             IdentityLimits::default(),
-            &mut Open,
-            &cancel,
+            &exec,
         )
-        .unwrap();
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             formula.as_bytes(),
-            bound_vector(&reference, Some(MONITOR)).as_bytes()
+            bound_vector(&bound_reference, Some(MONITOR)).as_bytes()
         );
     }
 
@@ -656,58 +582,64 @@ mod tests {
     #[test]
     fn noncanonical_inputs_and_exhausted_limits_give_no_key() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let exec = route(&bounds, ROOMY);
         let spaced = MODEL.replace(',', ", ");
-        assert!(matches!(
-            model_state_key(None, spaced.as_bytes(), limits(), &cancel),
-            Err(ProbabilityDocumentError::Noncanonical)
-        ));
-        assert!(matches!(
-            model_state_key_with_budget(
-                None,
-                spaced.as_bytes(),
-                IdentityLimits::default(),
-                &mut Open,
-                &cancel,
-            ),
-            Err(ModelKeyError::Unsupported("canonical raw model identity"))
-        ));
+        match model_state_key(None, spaced.as_bytes(), limits(), &cancel) {
+            Err(ProbabilityDocumentError::Noncanonical) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a noncanonical model key is refused"),
+        }
+        match model_state_key_with_budget(
+            None,
+            spaced.as_bytes(),
+            IdentityLimits::default(),
+            &exec,
+        ) {
+            Err(ModelKeyError::Unsupported("canonical raw model identity")) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a noncanonical budgeted model key is refused"),
+        }
         let spaced_monitor = AutomatonStateKey::imported(MONITOR.replace(',', ", ").into_bytes());
-        assert!(matches!(
-            formula_state_key(None, MODEL.as_bytes(), &spaced_monitor, limits(), &cancel),
-            Err(ProbabilityDocumentError::Noncanonical)
-        ));
-        assert!(matches!(
-            model_state_key(
-                None,
-                MODEL.as_bytes(),
-                ProbabilityDocumentIoLimits {
-                    storage_bytes: 0,
-                    ..limits()
-                },
-                &cancel,
-            ),
+        match formula_state_key(None, MODEL.as_bytes(), &spaced_monitor, limits(), &cancel) {
+            Err(ProbabilityDocumentError::Noncanonical) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a noncanonical monitor key is refused"),
+        }
+        match model_state_key(
+            None,
+            MODEL.as_bytes(),
+            ProbabilityDocumentIoLimits {
+                storage_bytes: 0,
+                ..limits()
+            },
+            &cancel,
+        ) {
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::StorageBytes,
                 bound: 0,
                 ..
-            })
-        ));
+            }) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("zero storage rejects the model key"),
+        }
         let whole = unbound_model_vector().len() as u64;
-        assert!(matches!(
-            model_state_key(
-                None,
-                MODEL.as_bytes(),
-                ProbabilityDocumentIoLimits {
-                    bytes: whole - 1,
-                    ..limits()
-                },
-                &cancel,
-            ),
+        match model_state_key(
+            None,
+            MODEL.as_bytes(),
+            ProbabilityDocumentIoLimits {
+                bytes: whole - 1,
+                ..limits()
+            },
+            &cancel,
+        ) {
             Err(ProbabilityDocumentError::Limit {
                 limit: ProbabilityDocumentLimit::Bytes,
                 ..
-            })
-        ));
+            }) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a byte limit below the encoded length rejects the model key"),
+        }
         assert_eq!(
             model_state_key(
                 None,
@@ -718,37 +650,45 @@ mod tests {
                 },
                 &cancel,
             )
-            .unwrap()
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .as_bytes(),
             unbound_model_vector().as_bytes()
         );
-        assert!(matches!(
-            model_state_key_with_budget(
-                None,
-                MODEL.as_bytes(),
-                IdentityLimits::default(),
-                &mut Closed,
-                &cancel,
-            ),
-            Err(ModelKeyError::Denied)
-        ));
+        let closed = route(&bounds, 0);
+        match model_state_key_with_budget(
+            None,
+            MODEL.as_bytes(),
+            IdentityLimits::default(),
+            &closed,
+        ) {
+            Err(ModelKeyError::Stopped(filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+            ))) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("closed builder storage rejects the model key"),
+        }
         let stopped = Cancel::new();
         stopped.cancel(CancelCause::Deadline);
-        assert!(matches!(
-            model_state_key(None, MODEL.as_bytes(), limits(), &stopped),
-            Err(ProbabilityDocumentError::Cancelled(_))
-        ));
-        assert!(matches!(
-            formula_state_key_with_budget(
-                None,
-                MODEL.as_bytes(),
-                &monitor(),
-                IdentityLimits::default(),
-                &mut Open,
-                &stopped,
-            ),
-            Err(ModelKeyError::Cancelled(_))
-        ));
+        match model_state_key(None, MODEL.as_bytes(), limits(), &stopped) {
+            Err(ProbabilityDocumentError::Cancelled(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a cancelled key build remains cancelled"),
+        }
+        let stopped_bounds = super::tests::bounds(&stopped);
+        let stopped_exec = route(&stopped_bounds, ROOMY);
+        match formula_state_key_with_budget(
+            None,
+            MODEL.as_bytes(),
+            &monitor(),
+            IdentityLimits::default(),
+            &stopped_exec,
+        ) {
+            Err(ModelKeyError::Stopped(filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a cancelled budgeted key build remains cancelled"),
+        }
     }
 
     /// The checker encodes the same octets with its own code. This compares
@@ -757,16 +697,19 @@ mod tests {
     #[test]
     fn producer_and_checker_keys_are_equal_octets() {
         let cancel = Cancel::new();
+        let bounds = bounds(&cancel);
+        let exec = route(&bounds, ROOMY);
         let reference = binding();
         for binding in [None, Some(&reference)] {
             assert_eq!(
-                model_state_key(binding, MODEL.as_bytes(), limits(), &cancel).unwrap(),
+                model_state_key(binding, MODEL.as_bytes(), limits(), &cancel)
+                    .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::model_product_key(binding, MODEL.as_bytes(), None, limits(), &cancel,)
-                    .unwrap()
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
             );
             assert_eq!(
                 formula_state_key(binding, MODEL.as_bytes(), &monitor(), limits(), &cancel)
-                    .unwrap(),
+                    .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::model_product_key(
                     binding,
                     MODEL.as_bytes(),
@@ -774,25 +717,23 @@ mod tests {
                     limits(),
                     &cancel,
                 )
-                .unwrap()
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             );
             assert_eq!(
                 model_state_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
                     IdentityLimits::default(),
-                    &mut Open,
-                    &cancel,
+                    &exec,
                 )
-                .unwrap(),
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::model_product_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
                     IdentityLimits::default(),
-                    &mut Open,
-                    &cancel,
+                    &exec,
                 )
-                .unwrap()
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             );
             assert_eq!(
                 formula_state_key_with_budget(
@@ -800,19 +741,17 @@ mod tests {
                     MODEL.as_bytes(),
                     &monitor(),
                     IdentityLimits::default(),
-                    &mut Open,
-                    &cancel,
+                    &exec,
                 )
-                .unwrap(),
+                .unwrap_or_else(|error| std::panic::panic_any(error)),
                 fsl_replay::formula_product_key_with_budget(
                     binding,
                     MODEL.as_bytes(),
                     Some(&monitor()),
                     IdentityLimits::default(),
-                    &mut Open,
-                    &cancel,
+                    &exec,
                 )
-                .unwrap()
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             );
         }
     }

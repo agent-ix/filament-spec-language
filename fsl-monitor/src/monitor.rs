@@ -10,27 +10,28 @@ use std::fmt;
 use std::sync::Arc;
 
 use filament_canonical::{Node, NodeRef};
-use filament_exact::{Cancel, Value, ValueType};
+use filament_exact::{Value, ValueType};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category, InternalFault};
 use fsl_foundation::diagnostic::{Code, LimitExceeded, StageFailure, Staged};
 use fsl_foundation::source::Source;
+use fsl_foundation::stop_record::StopRecord;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace,
-    run_package_trace_subject, AuthenticationFailure, CarriedClauseLimits, ClauseDisposition,
-    ClauseRunStage, OverObject, PackageAuthentication,
-    PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
-    TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
-    TemporalVerdict, TraceRefusal,
+    authenticate_emission, authenticate_package_trace, run_package_trace_subject,
+    AuthenticationFailure, CarriedClauseLimits, ClauseDisposition, ClauseRunStage, OverObject,
+    PackageAuthentication, PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal,
+    SpineLimits, TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalVerdict, TraceRefusal,
 };
-use fsl_replay_spine::spine::TraceInput;
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
-use fsl_replay_clause::spine::clause::run_package_temporal;
-use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
 };
+use fsl_replay_base::shared_wire::diagnostic::stop_record_catalog;
+use fsl_replay_clause::spine::clause::run_package_temporal;
+use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_spine::spine::TraceInput;
 
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
@@ -55,7 +56,7 @@ pub struct MonitorClause {
 }
 
 /// The trace a `monitor` request supplies (FR-283 Inputs).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum MonitorTrace<'a> {
     /// The bytes of a `filament.monitor-trace/1` trace document.
     Document(&'a [u8]),
@@ -134,9 +135,9 @@ pub enum MonitorVerdict {
     /// A clause with a fairness set, over a trace that carries no
     /// enabledness.
     MissingFairnessPremise,
-    /// The accounting budget ran out.
+    /// A bound the run reached or an interruption stopped it; never a truth value.
     Incomplete,
-    /// A semantic family reported an incomplete result independently of the meter.
+    /// A semantic family reported an incomplete result independently of a stop.
     FamilyIncomplete,
     /// A window aggregate outgrew `max_window_values`.
     WindowLimitReached,
@@ -166,8 +167,7 @@ pub struct MonitorRecord {
 }
 
 /// FR-643 "Usage": the work a stepping session charged one clause, each
-/// member one FR-109 `ClauseRunUsage` (admission work and evaluation meter
-/// charges).
+/// member one FR-109 `ClauseRunUsage` (admission work and trace positions).
 #[derive(Clone, Debug, Default)]
 pub struct MonitorUsage {
     /// The work the session charged the clause since it opened: the sum of
@@ -182,7 +182,7 @@ impl MonitorUsage {
     /// The usage after a counted call that charged `step`.
     pub(crate) fn charged(&self, step: fsl_replay::spine::ClauseRunUsage) -> Self {
         let total = &self.cumulative;
-        let mut cumulative = fsl_replay::spine::ClauseRunUsage {
+        let cumulative = fsl_replay::spine::ClauseRunUsage {
             admission_consumed: fsl_semantics::model::observation::AdmissionUsage {
                 document_bytes: total
                     .admission_consumed
@@ -197,24 +197,10 @@ impl MonitorUsage {
                     .values
                     .saturating_add(step.admission_consumed.values),
             },
-            evaluation_admissions: total
-                .evaluation_admissions
-                .saturating_add(step.evaluation_admissions),
             temporal_visits: total.temporal_visits.saturating_add(step.temporal_visits),
             trace_positions: total.trace_positions.saturating_add(step.trace_positions),
             ledger_positions: total.ledger_positions.saturating_add(step.ledger_positions),
-            evaluation_consumed: total.evaluation_consumed.clone(),
         };
-        for (kind, consumed) in &step.evaluation_consumed {
-            match cumulative
-                .evaluation_consumed
-                .iter_mut()
-                .find(|(held, _)| held == kind)
-            {
-                Some((_, sum)) => *sum = sum.saturating_add(*consumed),
-                None => cumulative.evaluation_consumed.push((*kind, *consumed)),
-            }
-        }
         Self { cumulative, step }
     }
 
@@ -417,6 +403,9 @@ pub enum MonitorRefusal {
     Contradiction(Box<ProgressRefusal>),
     /// A malformed timed trace, with its typed reason and original clause locus.
     Trace(Box<TraceRefusal>),
+    /// A bound or an interruption stopped the request; it establishes
+    /// nothing about the clauses and is never a verdict.
+    Stopped(Box<StopRecord>),
     /// FR-643 "Checkpoint": a state that does not fit its package and request,
     /// at stage `admit`.
     State {
@@ -459,6 +448,24 @@ impl MonitorRefusal {
                 *requested,
                 location.as_ref(),
             ),
+            Self::NativeConstruction(
+                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop),
+            ) => {
+                if let Some(requested) =
+                    fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(stop)
+                {
+                    return OutcomeDocument::native_allocation(Operation::Monitor, requested, None);
+                }
+                let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+                OutcomeDocument::new(Operation::Monitor, None, code.category()).with_diagnostics(
+                    vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        "the kernel stopped the monitor request",
+                    )],
+                )
+            }
             Self::NativeConstruction(_) => {
                 OutcomeDocument::new(Operation::Monitor, None, Category::InternalFailure)
             }
@@ -525,6 +532,16 @@ impl MonitorRefusal {
                 refusal.record.catalog,
                 "the supplied progress contradicts the retained ledger".to_owned(),
             ),
+            Self::Stopped(stop) => {
+                let (code, cause) = stop_record_catalog(stop);
+                OutcomeDocument::new(Operation::Monitor, None, Category::Incomplete)
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some(cause),
+                        code.as_str(),
+                        None,
+                        format!("the monitor request stopped: {}", stop.cause.as_str()),
+                    )])
+            }
             Self::State { failure } => admission_document(
                 failure,
                 "the checkpoint does not fit the package and request".to_owned(),
@@ -546,6 +563,14 @@ impl fmt::Display for MonitorRefusal {
 fn admission_document(failure: &AdmissionFailure, message: String) -> OutcomeDocument {
     let (category, diagnostic) =
         fsl_engine_kernel::engine_kernel::admission_refusal::admission_refusal(failure, message);
+    let category = match failure {
+        AdmissionFailure::Stopped(stop) => {
+            fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop)
+                .0
+                .category()
+        }
+        _ => category,
+    };
     OutcomeDocument::new(Operation::Monitor, None, category).with_diagnostics(vec![diagnostic])
 }
 
@@ -559,21 +584,22 @@ pub(crate) type Failure = StageFailure<MonitorRefusal>;
 /// [`StageFailure::Refused`] for a trace document defect, a position whose
 /// admission fails, a clause refused at stage `admit`, an unknown clause or
 /// a source the request does not supply; [`StageFailure::Cancelled`] when
-/// `cancel` is cancelled; [`StageFailure::Fault`] when admission or the
-/// evaluator faults.
+/// `cancel` is cancelled; [`StageFailure::Stopped`] for a raw kernel stop;
+/// [`StageFailure::Fault`] when admission or the evaluator faults.
 #[implements("FR-194-AC-3")]
 pub fn monitor(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
     limits: &MonitorLimits,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
-    monitor_with_evaluator(run_package_temporal, package, request, limits, cancel)
+    monitor_with_evaluator(run_package_temporal, package, request, limits, context)
 }
 
 /// The trace evaluator [`monitor`] runs each selected clause through over a
 /// `Document` or `Typed` trace.
-pub type TraceEvaluator = for<'r> fn(&PackageTemporalRequest<'r>) -> ClauseRunReport;
+pub type TraceEvaluator =
+    for<'r, 'ctx> fn(&PackageTemporalRequest<'r>, &mut fsl_eval::context::EvalContext<'ctx>) -> ClauseRunReport;
 
 /// [`monitor`] with the trace evaluator of the `Document` and `Typed`
 /// routes supplied by the caller; [`monitor`] passes `run_package_temporal`.
@@ -585,7 +611,7 @@ pub fn monitor_with_evaluator(
     package: &CheckedPackage,
     request: &MonitorRequest<'_>,
     limits: &MonitorLimits,
-    cancel: &Cancel,
+    context: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Staged<MonitorOutcome>, Failure> {
     let document;
     let input = match &request.trace {
@@ -602,12 +628,12 @@ pub fn monitor_with_evaluator(
         MonitorTrace::Typed(input) => Some(*input),
         MonitorTrace::Samples { .. } => None,
     };
-    let runs = Runs {
+    let mut runs = Runs {
         evaluator,
         package,
         request,
         limits,
-        cancel,
+        context,
     };
     let mut records = Vec::with_capacity(request.clauses.len());
     match input {
@@ -634,17 +660,17 @@ pub fn monitor_with_evaluator(
 }
 
 /// One request's inputs, shared by the stages of [`monitor`].
-pub(crate) struct Runs<'a> {
+pub(crate) struct Runs<'r, 'ctx, 'a> {
     evaluator: TraceEvaluator,
-    package: &'a CheckedPackage,
-    request: &'a MonitorRequest<'a>,
-    limits: &'a MonitorLimits,
-    cancel: &'a Cancel,
+    package: &'r CheckedPackage,
+    request: &'r MonitorRequest<'a>,
+    limits: &'r MonitorLimits,
+    context: &'r mut fsl_eval::context::EvalContext<'ctx>,
 }
 
-impl Runs<'_> {
+impl Runs<'_, '_, '_> {
     fn cancelled(&self) -> Result<(), Failure> {
-        match self.cancel.cause() {
+        match self.context.bounds().cancel().cause() {
             Some(cause) => Err(StageFailure::Cancelled(cause)),
             None => Ok(()),
         }
@@ -679,7 +705,7 @@ impl Runs<'_> {
             self.request.temporal_selections,
             self.request.packages,
             &SpineLimits::default(),
-            self.cancel,
+            self.context.bounds().cancel(),
         )
         .map_err(|failure| Self::emission_failure(&self.request.clauses, failure, &first.name))?;
         for clause in &self.request.clauses {
@@ -688,6 +714,7 @@ impl Runs<'_> {
                 &clause.name,
                 input,
                 Some(authentication.temporal()),
+                self.context,
             ) {
                 return Err(
                     request_failure(&clause.name, &disposition).unwrap_or_else(|| {
@@ -790,6 +817,8 @@ impl Runs<'_> {
                     document,
                     self.limits.clause.observation,
                     &named,
+                    self.context.bounds(),
+                    self.context.pending(),
                 );
                 match admitted {
                     Ok(_) => {}
@@ -839,7 +868,7 @@ impl Runs<'_> {
     #[implements("FR-194-AC-2", "FR-194-AC-3", "FR-641-AC-9")]
     #[implements("FR-255-AC-62")]
     fn trace_run(
-        &self,
+        &mut self,
         clause: &MonitorClause,
         input: &TraceInput,
         authentication: Option<&PackageAuthentication>,
@@ -868,7 +897,6 @@ impl Runs<'_> {
             model_limits: self.limits.clause.model,
             snapshots: self.request.snapshots,
             observation_limits: self.limits.clause.observation,
-            accounting: self.limits.clause.accounting,
             name: &clause.name,
             trace: input,
             over,
@@ -879,8 +907,7 @@ impl Runs<'_> {
                 max_window_values: self.limits.clause.max_window_values,
                 covered_positions: self.limits.clause.covered_positions,
             },
-            cancel: self.cancel,
-        });
+        }, self.context);
         self.cancelled()?;
         Ok(report)
     }
@@ -903,9 +930,9 @@ impl Runs<'_> {
             name: &clause.name,
             subject,
             samples,
-            accounting: self.limits.clause.accounting,
+            accounting: *self.context.bounds().limits(),
             max_window_values: self.limits.clause.max_window_values,
-            cancel: self.cancel,
+            cancel: self.context.bounds().cancel(),
         });
         self.cancelled()?;
         Ok(report)
@@ -947,6 +974,7 @@ pub(crate) fn record_of(
 
 /// The atom a record names, by the source text of its condition, read
 /// from `sources` (FR-283 Behavior).
+#[implements("FR-277-AC-4")]
 fn named_atom(
     package: &CheckedPackage,
     sources: &[Source],
@@ -988,6 +1016,7 @@ fn named_atom(
         } => match fsl_replay::spine::render_clause_atom(package, sources, clause, *atom) {
             Ok(rendered) => Ok(Some((rendered.name, Some(rendered.region)))),
             Err(refusal) => Err(match *refusal {
+                RunRefusal::KernelStop(stop) => StageFailure::Stopped(stop),
                 RunRefusal::SourceNotSupplied { reference, .. } => {
                     StageFailure::Refused(MonitorRefusal::SourceNotSupplied {
                         clause: clause.to_owned(),
@@ -1006,7 +1035,8 @@ fn named_atom(
 }
 
 /// The whole-request failure `disposition` stands for, when it stands for
-/// one.
+/// one. Raw kernel Stops remain `StageFailure::Stopped`.
+#[implements("FR-277-AC-4")]
 pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> Option<Failure> {
     use ClauseDisposition as D;
     Some(match disposition {
@@ -1019,6 +1049,7 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             failure: Box::new(failure.clone()),
         }),
         D::ArgumentRefusal(refusal) => match refusal.as_ref() {
+            RunRefusal::KernelStop(stop) => StageFailure::Stopped(stop.clone()),
             RunRefusal::SourceNotSupplied { reference, .. } => {
                 StageFailure::Refused(MonitorRefusal::SourceNotSupplied {
                     clause: clause.to_owned(),
@@ -1027,6 +1058,9 @@ pub(crate) fn request_failure(clause: &str, disposition: &ClauseDisposition) -> 
             }
             _ => return None,
         },
+        D::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+            fsl_replay::spine::NativeConstructionFailure::KernelStop(stop),
+        )) => StageFailure::Stopped(stop.clone()),
         D::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(outcome)) => {
             StageFailure::Refused(MonitorRefusal::NativeConstruction(outcome.clone()))
         }
@@ -1538,5 +1572,29 @@ mod tests {
             ),
             Err(StageFailure::Fault(_))
         ));
+    }
+
+    /// A raw kernel Stop from either evaluation route remains a stage stop,
+    /// with the original physical cause intact.
+    #[trace("FR-277-AC-4")]
+    #[test]
+    fn request_failure_preserves_raw_kernel_stops() {
+        let stop = filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::Allocation {
+                requested_bytes: 17,
+            },
+        );
+        let dispositions = [
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::KernelStop(stop.clone()))),
+            ClauseDisposition::TemporalRefusal(TemporalTraceRefusal::NativeConstruction(
+                fsl_replay::spine::NativeConstructionFailure::KernelStop(stop.clone()),
+            )),
+        ];
+        for disposition in dispositions {
+            let Some(StageFailure::Stopped(actual)) = request_failure("P", &disposition) else {
+                panic!("a raw kernel Stop remains a StageFailure::Stopped");
+            };
+            assert_eq!(actual, stop);
+        }
     }
 }

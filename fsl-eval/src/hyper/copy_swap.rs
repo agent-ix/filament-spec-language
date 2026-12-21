@@ -27,14 +27,13 @@ use std::collections::BTreeSet;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::{CopyGenerator, CopyGroup};
 use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::{Bounds, Stop};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::automaton::AutomatonError;
 use crate::hyper::product::{HyperKey, HyperProduct, HyperProductHalt, HyperState, Property};
-use crate::simulation::{
-     ExpansionStop, Permutation, SymmetryClass, SymmetryGroup,
-};
+use crate::simulation::{ExpansionStop, Permutation, SymmetryClass, SymmetryGroup};
 use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The population whose "keys" are a clause's trace variables.
@@ -47,21 +46,26 @@ pub fn copy_population() -> DeclarationKey {
 
 /// The symmetry group of `copy`: one class of trace variables for each class
 /// of swappable variables.
-pub fn copy_symmetry(copy: &CopyGroup) -> SymmetryGroup {
-    SymmetryGroup {
-        classes: copy
-            .classes()
-            .iter()
-            .map(|class| {
-                let mut keys = class.clone();
-                keys.sort();
-                SymmetryClass {
-                    population: copy_population(),
-                    keys,
-                }
-            })
-            .collect(),
+pub fn copy_symmetry(copy: &CopyGroup, bounds: &Bounds) -> Result<SymmetryGroup, Stop> {
+    let mut classes = Vec::with_capacity(copy.classes().len());
+    for class in copy.classes() {
+        bounds.poll()?;
+        let mut keys = Vec::with_capacity(class.len());
+        for key in class {
+            bounds.poll()?;
+            keys.push(key.clone());
+        }
+        super::pollable_sort_by(
+            &mut keys,
+            |left, right| Ok::<_, Stop>(left.cmp(right)),
+            || bounds.poll(),
+        )?;
+        classes.push(SymmetryClass {
+            population: copy_population(),
+            keys,
+        });
     }
+    Ok(SymmetryGroup { classes })
 }
 
 /// What [`HyperProduct::new`] reads to canonicalise under the copy group.
@@ -136,6 +140,8 @@ impl HyperProduct<'_, '_> {
     pub(super) fn canonicalise(
         &self,
         state: &HyperState,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(HyperState, Permutation), ExpansionStop> {
         let mut orbit = vec![OrbitMember {
             key: self.key_bytes(state)?,
@@ -159,7 +165,7 @@ impl HyperProduct<'_, '_> {
                 }
             }
             for generator in &self.key_generators {
-                let renamed = self.rename(member, generator)?;
+                let renamed = self.rename(member, generator, bounds, storage)?;
                 if seen.insert(renamed.key.clone()) {
                     found.push(renamed);
                 }
@@ -188,13 +194,15 @@ impl HyperProduct<'_, '_> {
         &self,
         member: &OrbitMember,
         generator: &Permutation,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<OrbitMember, ExpansionStop> {
         let components = self
             .joint
             .systems
             .iter()
             .zip(&member.state.components)
-            .map(|(system, component)| system.permute(component, generator))
+            .map(|(system, component)| system.permute(component, generator, bounds, storage))
             .collect::<Result<Vec<_>, _>>()?;
         let property_key = self.property_key(&member.state.property);
         let state = HyperState::new(components, member.state.property.clone())
@@ -318,9 +326,6 @@ impl HyperProduct<'_, '_> {
             }
             AutomatonError::Cancelled(cause) => {
                 self.joint.record(HyperProductHalt::Cancelled(*cause))
-            }
-            AutomatonError::Work { limit_kind, .. } => {
-                self.joint.record(HyperProductHalt::Meter(*limit_kind))
             }
             _ => self.fault("a-reached-automaton-state-exchanges"),
         }

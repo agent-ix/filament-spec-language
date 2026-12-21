@@ -50,6 +50,11 @@ qualification runner call it. The driver-owned operations `lower`, `generate` an
 | `render` | an outcome or `View`, the output form, and `RenderSources`, the source byte provision | `Staged<Rendered>`, the rendered bytes | FR-298 |
 
 Each operation also takes its limits value (FR-277) and `&Cancel` (FR-276).
+For each call, the frontend arms the cancel handle from a finite monotonic
+deadline; the library reads no clock. An omitted deadline uses FR-255's finite
+default (`TBD(measurement)`). Only an explicitly trusted local run may opt out
+with `DeadlineSupply::Unbounded`; external replay, independent checking,
+servers and third-party packages always have a finite deadline.
 A failure is `StageFailure<C>` with the operation's own cause type `C`
 (ADR-013 T-4).
 
@@ -68,7 +73,12 @@ identity and the profile it runs under; its limits value; `&Cancel`.
 ## Behavior
 
 - Each FSL lifecycle operation shall take its typed request, its limits value
-  and `&Cancel` as its parameters.
+  and `&Cancel` as its parameters, and shall be bounded by the finite deadline
+  the owning frontend arms on that handle. The frontend uses FR-255's finite
+  default when the caller omits a deadline. An explicit `DeadlineSupply::Unbounded`
+  is accepted only from a trusted local entry point; it is never a default
+  and is unavailable to external replay, independent checking, servers or
+  third-party packages.
 - Each operation that consumes an earlier stage's output shall take that
   output's own type (`ParsedSource`, `AdmittedModels`, `CheckedPackage`,
   `EmittedPackage`), so a program that passes another stage's value, raw
@@ -79,6 +89,11 @@ identity and the profile it runs under; its limits value; `&Cancel`.
   internal invariant failure shall return `StageFailure::Fault` (or
   `CallFailure::Fault` for `execute`) rather than a panic across the public
   boundary.
+- A deadline or cancellation stop shall preserve its direct cause and be
+  incomplete, never a proved, refuted or measured verdict. A stopped checker
+  establishes no result, and a stopped operation publishes no partial
+  artifact except settled records that the operation's contract explicitly
+  preserves.
 - Each operation that takes an earlier stage's output shall run none of the
   stages that produced it: `check` runs S3 and S4 over its `ParsedSource`
   without re-running S1 or S2, and `package`, `execute`, `analyze` and
@@ -92,7 +107,7 @@ identity and the profile it runs under; its limits value; `&Cancel`.
 | FR-275-AC-2 | Passing raw source bytes to `check`, a `ParsedSource` to `package`, package bytes to `execute` or `analyze`, and a `ParsedSource` to `monitor`, each fails to compile (`compile_fail` doctests), and each has a compiling control with the correct type. | Test (TC-755) |
 | FR-275-AC-3 | Calling each of the twelve operations twice with equal requests and limits returns equal outcomes. | Test (TC-755) |
 | FR-275-AC-4 | A property test over arbitrary source bytes, arbitrary trace documents and arbitrary replay request bytes calls `parse`, `check`, `monitor` and `replay`; every call returns `Ok` or a typed `StageFailure`, and no call panics. | Test (TC-756) |
-| FR-275-AC-5 | With each stage's work counter exposed through the outcome's accounting, `check` over the `ParsedSource` of FR-275-AC-1 reports zero S1 and S2 work, and `package`, `execute` and `monitor` over its `CheckedPackage` each report zero work for S1 to S4. | Test (TC-755) |
+| FR-275-AC-5 | `check` over the `ParsedSource` of FR-275-AC-1 runs no S1 or S2 stage, and `package`, `execute` and `monitor` over its `CheckedPackage` run none of S1 to S4: with every limit of those stages set to zero, each call returns the outcome it returns under default limits, and no stop it returns names a setting of those stages. | Test (TC-755) |
 
 ## Dependencies
 

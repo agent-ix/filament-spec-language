@@ -12,14 +12,29 @@ use fsl_replay::{
     ProbabilityCertificateLocus, ProbabilityCertificateRejection, ProbabilityCertificateRule,
     ProofProfile, SubsystemBoundKind,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(
-        filament_exact::Integer::from(n),
-        filament_exact::Integer::from(d),
-    )
-    .unwrap()
+    fixture_rational(n, d)
+}
+
+/// Move the certificate members out of a proof before assigning a different profile.
+fn take_base(mut proof: fsl_replay::ProbabilityProofDocument) -> fsl_replay::ProbabilityCertificateDocument {
+    let base = proof.document_mut();
+    fsl_replay::ProbabilityCertificateDocument {
+        cyclic_dtmc: base.cyclic_dtmc,
+        identity: base.identity.clone(),
+        targets: std::mem::take(&mut base.targets),
+        event: base.event.take(),
+        failures: std::mem::take(&mut base.failures),
+        reward: base.reward.take(),
+        optimization: base.optimization,
+        timed: base.timed.take(),
+        values: std::mem::take(&mut base.values),
+        ranking: std::mem::take(&mut base.ranking),
+        policy: base.policy.take(),
+    }
 }
 
 fn weighted_nested(valid_half: bool) -> World {
@@ -60,9 +75,15 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         &Cancel::new(),
     )
     .unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let state0 = system.try_initial().unwrap().remove(0);
-    let actions0 = system.actions(&state0).unwrap().unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let state0 = system.try_initial(&mut exec).unwrap().remove(0);
+    let actions0 = system.actions(&state0, &mut exec).unwrap().unwrap();
     let a = actions0
         .iter()
         .find(|action| action.identity.operation.contains("edge_a"))
@@ -72,19 +93,18 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         .find(|action| action.identity.operation.contains("edge_d"))
         .unwrap();
     let state1 = a.draws[0].successors[0].1.clone();
-    let actions1 = system.actions(&state1).unwrap().unwrap();
+    let actions1 = system.actions(&state1, &mut exec).unwrap().unwrap();
     let b = actions1
         .iter()
         .find(|action| action.identity.operation.contains("edge_b"))
         .unwrap();
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("False"))
-        .unwrap()
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("False"))
+        .expect("the fixture has an `over` binding")
         .reference;
     let key = |state| {
         fsl_replay::model_state_product_key(
             Some(&binding),
-            &system.state_key(state, Default::default()).unwrap().0,
+            &system.state_key(state, Default::default(), &exec).unwrap().0,
         )
         .unwrap()
     };
@@ -200,7 +220,10 @@ fn qsl4565_weighted_nested_zero_actions_keep_their_true_weight() {
         component.zero_weight = Some(fsl_replay::LongRunClassPair {
             value: ratio(1, 2),
             gain: ratio(0, 1),
-            bias: component.bias.clone(),
+            bias: component.bias.iter().map(|row| fsl_replay::ExactProbabilityValue {
+                state: row.state.clone(),
+                value: row.value.fixture_copy(),
+            }).collect(),
             policy,
         });
         let bytes = fsl_replay::write_weighted_long_run_probability_certificate(
@@ -232,15 +255,20 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::TransitionSystem;
     let world = weighted_nested(true);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let initial = system.try_initial().unwrap().remove(0);
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Low"))
-        .unwrap()
-        .unwrap()
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system.try_initial(&mut exec).unwrap().remove(0);
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Low"))
+        .expect("the fixture has an `over` binding")
         .reference;
     let key_a = fsl_replay::model_state_product_key(
         Some(&binding),
-        &system.state_key(&initial, Default::default()).unwrap().0,
+        &system.state_key(&initial, Default::default(), &exec).unwrap().0,
     )
     .unwrap();
     for name in ["Low", "High"] {
@@ -329,6 +357,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
         );
         let cancel = Cancel::new();
         cancel.cancel(filament_exact::CancelCause::Requested);
+        let fixture = FixtureContext::new().with_cancel(cancel);
         assert!(matches!(
             world.checker().check_document_as(
                 world.package.checked().probabilistic_model().claims(),
@@ -336,7 +365,7 @@ fn qsl4565_distinct_weighted_and_zero_component_biases_preserve_half() {
                 &bytes,
                 CertificateRole::Claim,
                 limits(),
-                &cancel
+                fixture.bounds().cancel()
             ),
             Err(fsl_replay::ProbabilityDocumentError::Cancelled(
                 filament_exact::CancelCause::Requested
@@ -383,8 +412,10 @@ fn timed_result(
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut owner,
     )
@@ -424,7 +455,7 @@ fn qsl4565_deadline_document_cannot_censor_an_elapsed_comparison_at_zero() {
         ),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    let mut base = document.document().clone();
+    let mut base = take_base(document);
     base.identity = claim_identity(crate::claims::claim_ref(
         world.package.checker_record(),
         "False",
@@ -432,7 +463,7 @@ fn qsl4565_deadline_document_cannot_censor_an_elapsed_comparison_at_zero() {
     .unwrap();
     base.timed.as_mut().unwrap().form = fsl_replay::TimedProbabilityForm::Deadline;
     assert!(base.targets.is_empty());
-    assert!(base.values.iter().all(|row| row.value.is_zero()));
+    assert!(base.values.iter().all(|row| row.value == ratio(0, 1)));
     document = assemble_probability_proof_document(base, ProofProfile::Exact, vec![]);
     let forged =
         fsl_replay::write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();
@@ -481,14 +512,16 @@ fn qsl4565_reward_upper_rejects_a_non_target_dead_end_before_properness() {
         initial: serde_json::json!({"phase":{"integer":"0"}}),
     });
     let limits = limits();
+    let honest_bytes = produce(&world, "Control");
     let honest =
-        read_probability_proof_document(&produce(&world, "Control"), limits, &Cancel::new())
+        read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
             .expect("the finite control has an exact document");
     let dead_end = honest.document().targets[0].clone();
     let subject = world.checker();
     let claims = world.package.checked().probabilistic_model().claims();
     let control = assemble_probability_proof_document(
-        honest.document().clone(),
+        take_base(read_probability_proof_document(&honest_bytes, limits, &Cancel::new())
+            .expect("the same finite control reads")),
         ProofProfile::CyclicMdp,
         vec![],
     );
@@ -514,7 +547,7 @@ fn qsl4565_reward_upper_rejects_a_non_target_dead_end_before_properness() {
         ),
         "the target dead end is a valid finite upper"
     );
-    let mut base = honest.document().clone();
+    let mut base = take_base(honest);
     base.identity = claim_identity(world.claim("False")).unwrap();
     base.targets.clear();
     let forged = assemble_probability_proof_document(base, ProofProfile::CyclicMdp, vec![]);

@@ -4,19 +4,20 @@
 
 use std::sync::Arc;
 
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::fairness::FairnessConstraint;
-use fsl_foundation::node_wire::node_key_to_json;
+use fsl_foundation::{exec::Exec, node_wire::node_key_to_json};
 use fsl_package::{
     emit, read_import_view, AdmittedPackages, CheckedPackage, EmitLimits, EmitRequest, Import,
     V2ReadLimits,
 };
 use fsl_replay::planner::{
     dependency_graphs, read_settlement_request_with_budget, settle, Budget, PlannerResultPair,
-    ReadLimits, FORMAT,
+    PlannerResultPairError, ReadLimits, RequestRefusal, SettleRefusal, FORMAT,
 };
 use fsl_replay::CertificationPolicy;
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_route::declaration::ItemPremise;
 use fsl_route::request::{RequestItem, RequestWriter};
 use fsl_semantics::check::{
@@ -55,11 +56,21 @@ struct Dependency {
     identity: LibraryName,
 }
 
-fn dependency(identity: &str, clauses: &str) -> Dependency {
+#[derive(Debug, thiserror::Error)]
+#[error("{0:?}")]
+struct ExampleFailure<T: std::fmt::Debug>(T);
+
+fn dependency(
+    identity: &str,
+    clauses: &str,
+    exec: &Exec<'_>,
+) -> Result<Dependency, Box<dyn std::error::Error>> {
+    let bounds = exec.bounds();
+    let storage = exec.storage().budget();
     let unit = format!("{MODEL_HEADER}{clauses}");
     let model_bytes = serde_json::to_vec(&fixture::document()).expect("model fixture serializes");
-    let models = fsl_model_intake::package_input([model_bytes.as_slice()])
-        .expect("the model package is admitted");
+    let models = fsl_model_intake::package_input([model_bytes.as_slice()], bounds, storage)
+        .map_err(ExampleFailure)?;
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -79,11 +90,20 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         &built.selections().models,
         &models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        bounds,
+        storage,
     )
-    .expect("the component model is admitted");
-    let declarations =
-        PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, Vec::new())
-            .expect("the component declarations assemble");
+    .map_err(ExampleFailure)?;
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        identity.to_owned(),
+        built,
+        selected,
+        Vec::new(),
+        bounds,
+        storage,
+    )
+    .map_err(ExampleFailure)?;
     let package = Arc::new(CheckedPackage::link(
         declarations
             .check(
@@ -91,10 +111,10 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
                 CheckingLimits::default(),
                 &fsl_eval::value::S6aRewardEvaluator,
             )
-            .expect("the component checks"),
+            .map_err(ExampleFailure)?,
     ));
     let emission =
-        emit(&package, &EmitRequest::new(EmitLimits::fixture())).expect("the component emits");
+        emit(&package, &EmitRequest::new(EmitLimits::fixture())).map_err(ExampleFailure)?;
     let identity = LibraryName::new(identity).expect("the component identity is valid");
     let view = read_import_view(
         &package,
@@ -104,9 +124,11 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        bounds,
+        storage,
     )
-    .expect("the component import view is admitted");
-    Dependency {
+    .map_err(ExampleFailure)?;
+    Ok(Dependency {
         import: AdmittedImport {
             identity: identity.clone(),
             view,
@@ -114,10 +136,17 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         },
         package,
         identity,
-    }
+    })
 }
 
-fn composition(producer: &Dependency, consumer: &Dependency, members: &str) -> CheckedPackage {
+fn composition(
+    producer: &Dependency,
+    consumer: &Dependency,
+    members: &str,
+    exec: &Exec<'_>,
+) -> Result<CheckedPackage, Box<dyn std::error::Error>> {
+    let bounds = exec.bounds();
+    let storage = exec.storage().budget();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -142,24 +171,33 @@ fn composition(producer: &Dependency, consumer: &Dependency, members: &str) -> C
     let raw = parsed.source().reference().clone();
     let built = fsl_forms::build_unit(&parsed).expect("composition forms build");
     let imports = vec![producer.import.clone(), consumer.import.clone()];
-    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the composition has no local models");
+    let no_models = fsl_semantics::model::intake::ModelPackageInput::new();
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &no_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        bounds,
+        storage,
     )
-    .expect("the empty model selection is admitted");
-    let declarations = PackageDeclarations::assemble(raw, "pkg".to_owned(), built, models, imports)
-        .expect("the composition assembles");
+    .map_err(ExampleFailure)?;
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        "pkg".to_owned(),
+        built,
+        models,
+        imports,
+        bounds,
+        storage,
+    )
+    .map_err(ExampleFailure)?;
     let graph = declarations
         .check(
             CheckMode::Linked,
             CheckingLimits::default(),
             &fsl_eval::value::S6aRewardEvaluator,
         )
-        .expect("the composition checks");
-    fsl_package::link_with(
+        .map_err(ExampleFailure)?;
+    Ok(fsl_package::link_with(
         graph,
         [producer, consumer]
             .into_iter()
@@ -170,11 +208,11 @@ fn composition(producer: &Dependency, consumer: &Dependency, members: &str) -> C
             .collect(),
         EmitLimits::fixture(),
     )
-    .expect("the composition links its dependencies")
+    .map_err(ExampleFailure)?)
 }
 
-fn node_wire(node: &NodeKey) -> Value {
-    node_key_to_json(node).expect("node key serializes")
+fn node_wire(node: &NodeKey, exec: &Exec<'_>) -> Result<Value, Stop> {
+    node_key_to_json(node, exec.bounds(), exec.storage().budget())
 }
 
 fn fairness_wire(constraints: &[FairnessConstraint]) -> Vec<Value> {
@@ -215,7 +253,8 @@ fn assumption_indices(
 fn component_key_wire(
     key: &fsl_semantics::check::ComponentGuaranteeKey,
     slots: &[fsl_semantics::check::CompositionSlot],
-) -> Value {
+    exec: &Exec<'_>,
+) -> Result<Value, Stop> {
     let subject = fsl_replay::planner::subject_text(&key.key.subject).expect("subject serializes");
     let mut temporal = json!({
         "subject": serde_json::from_str::<Value>(&subject).expect("subject is JSON"),
@@ -225,23 +264,24 @@ fn component_key_wire(
     if key.key.stutter_closure {
         temporal["stutter_closure"] = json!(true);
     }
-    json!({
+    Ok(json!({
         "kind": capability_wire(key.key.kind),
-        "claim": {"node": node_wire(&key.key.claim), "occurrence": {"role": "claim", "ordinal": key.key.ordinal}},
+        "claim": {"node": node_wire(&key.key.claim, exec)?, "occurrence": {"role": "claim", "ordinal": key.key.ordinal}},
         "extent": {"classification": "unbounded"},
         "component_package": key.key.claim.package(),
         "assumptions": assumption_indices(&key.peers, slots),
         "temporal": temporal,
-    })
+    }))
 }
 
 fn premise_key_wire(
     premise: &ItemPremise,
     slots: &[fsl_semantics::check::CompositionSlot],
-) -> Value {
+    exec: &Exec<'_>,
+) -> Result<Value, Stop> {
     match premise {
-        ItemPremise::ComponentGuarantee(key) => component_key_wire(key, slots),
-        ItemPremise::Slot(slot) => json!({"role": slot.role.as_str()}),
+        ItemPremise::ComponentGuarantee(key) => component_key_wire(key, slots, exec),
+        ItemPremise::Slot(slot) => Ok(json!({"role": slot.role.as_str()})),
     }
 }
 
@@ -249,11 +289,12 @@ fn request_item_wire(
     item: &RequestItem,
     key: Option<&CompositionSlotKey>,
     slots: &[fsl_semantics::check::CompositionSlot],
-) -> Value {
+    exec: &Exec<'_>,
+) -> Result<Value, Stop> {
     let mut value = json!({
         "request_index": item.index().get(),
         "kind": capability_wire(item.kind()),
-        "claim": {"node": node_wire(item.node()), "occurrence": {"role": item.occurrence().origin().role().as_str(), "ordinal": item.occurrence().origin().ordinal()}},
+        "claim": {"node": node_wire(item.node(), exec)?, "occurrence": {"role": item.occurrence().origin().role().as_str(), "ordinal": item.occurrence().origin().ordinal()}},
         "extent": {"classification": item.extent().to_wire()},
         "candidates": {"type": "set", "backends": ["verus"]},
         "options": {},
@@ -274,11 +315,12 @@ fn request_item_wire(
         value["temporal"] = temporal;
     }
     if !item.premises().is_empty() {
-        value["premises"] = Value::Array(item.premises().iter().map(|premise| {
-            json!({"role": premise.role().as_str(), "key": premise_key_wire(premise, slots)})
-        }).collect());
+        let premises = item.premises().iter().map(|premise| {
+            Ok(json!({"role": premise.role().as_str(), "key": premise_key_wire(premise, slots, exec)?}))
+        }).collect::<Result<Vec<_>, Stop>>()?;
+        value["premises"] = Value::Array(premises);
     }
-    value
+    Ok(value)
 }
 
 fn unsupported_entry(item: &RequestItem) -> Value {
@@ -309,15 +351,22 @@ fn proved_entry(item: &RequestItem) -> Value {
 fn request(
     package: &CheckedPackage,
     include_proved_pool: bool,
-) -> (Vec<u8>, fsl_replay::planner::DependencyGraphs) {
+    exec: &Exec<'_>,
+) -> Result<(Vec<u8>, fsl_replay::planner::DependencyGraphs), Box<dyn std::error::Error>> {
     let composition = &package.checker_record().compositions()[0];
     let declaration =
         fsl_replay::planner::PlannerDeclaration::from_package(package, composition.node())
             .expect("planner declaration derives from the checked composition");
     let mut writer = RequestWriter::new();
-    let items = writer.declaration_items(package.checker_record());
+    let items = writer
+        .declaration_items(
+            package.checker_record(),
+            exec.bounds(),
+            exec.storage().budget(),
+        )
+        .map_err(ExampleFailure)?;
     let slots = composition.slots();
-    let slot_values: Vec<Value> = declaration
+    let slot_values = declaration
         .slots()
         .iter()
         .enumerate()
@@ -328,7 +377,7 @@ fn request(
             {
                 let CompositionSlotKey::ComponentGuarantee(_) = key;
                 let route = items.iter().find(|item| item.declaration == *composition.node() && item.slot == Some(index)).expect("route writes each guarantee item");
-                let item_wire = request_item_wire(&route.item, Some(key), &slots);
+                let item_wire = request_item_wire(&route.item, Some(key), &slots, exec)?;
                 let result = if include_proved_pool {
                     proved_entry(&route.item)
                 } else {
@@ -336,18 +385,20 @@ fn request(
                 };
                 slot["result"] = json!({"request": item_wire, "result": result});
             }
-            slot
+            Ok(slot)
         })
-        .collect();
+        .collect::<Result<Vec<_>, Stop>>()
+        .map_err(ExampleFailure)?;
+    let declaration_node = node_wire(declaration.node(), exec).map_err(ExampleFailure)?;
     let mut wire = json!({
         "format": FORMAT,
         "package": package.checked().package_name(),
-        "item": {"role": declaration.role().as_str(), "node": node_wire(declaration.node())},
+        "item": {"role": declaration.role().as_str(), "node": declaration_node},
         "slots": slot_values,
         "documents": [],
     });
     if include_proved_pool {
-        let guarantees: Vec<Value> = [2_usize, 0]
+        let guarantees = [2_usize, 0]
             .into_iter()
             .map(|index| {
                 let route = items
@@ -360,24 +411,28 @@ fn request(
                     .get(index)
                     .and_then(|slot| slot.key.as_ref())
                     .expect("the component guarantee has a slot key");
-                json!({
-                    "request": request_item_wire(&route.item, Some(key), &slots),
+                Ok(json!({
+                    "request": request_item_wire(&route.item, Some(key), &slots, exec)?,
                     "result": proved_entry(&route.item),
-                })
+                }))
             })
-            .collect();
+            .collect::<Result<Vec<_>, Stop>>()
+            .map_err(ExampleFailure)?;
         wire["guarantees"] = Value::Array(guarantees);
         wire["discharges"] = json!([
             {"slot": 3, "guarantee": 0},
             {"slot": 4, "guarantee": 1}
         ]);
     }
-    let dependencies = dependency_graphs(package, EmitLimits::new(1 << 26))
-        .expect("the checked dependency graphs are available");
-    (
-        serde_json::to_vec(&wire).expect("settlement request serializes"),
-        dependencies,
-    )
+    let emit = EmitLimits::new(1 << 26);
+    let dependencies = dependency_graphs(
+        package,
+        emit,
+        exec.bounds(),
+        exec.storage().budget(),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    )?;
+    Ok((serde_json::to_vec(&wire)?, dependencies))
 }
 
 #[implements("FR-530-AC-14")]
@@ -388,13 +443,16 @@ pub fn produce() -> Result<Value, Box<dyn std::error::Error>> {
 /// Emit a supported producer result and an independently settled FR-492
 /// result for integration assertions.
 pub fn produce_with_reference() -> Result<(Value, Value), Box<dyn std::error::Error>> {
-    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
     let admitted = read_settlement_request_with_budget(
         &package,
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
         Budget::default(),
+        &exec,
     )?;
     let reference = settle(
         &package,
@@ -410,6 +468,7 @@ pub fn produce_with_reference() -> Result<(Value, Value), Box<dyn std::error::Er
         &ReadLimits::default(),
         Budget::default(),
         CertificationPolicy::AdmitAny,
+        &exec,
     )?;
     Ok((pair.to_wire(), reference))
 }
@@ -417,7 +476,9 @@ pub fn produce_with_reference() -> Result<(Value, Value), Box<dyn std::error::Er
 /// Keep an unsupported-premise composition path available alongside the
 /// supported pool-backed example.
 pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
-    let (package, request_bytes, dependencies) = producer_input(false, MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(false, MEMBERS, &exec)?;
     let pair = PlannerResultPair::settle_pair(
         &package,
         &dependencies,
@@ -425,13 +486,16 @@ pub fn produce_unsupported() -> Result<Value, Box<dyn std::error::Error>> {
         &ReadLimits::default(),
         Budget::default(),
         CertificationPolicy::AdmitAny,
+        &exec,
     )?;
     Ok(pair.to_wire())
 }
 
 /// Emit a genuine work-limited result with a nonempty visited-slot prefix.
 pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>> {
-    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
     let original: Value = serde_json::from_slice(&request_bytes)?;
     let request_slot_count = original["slots"]
         .as_array()
@@ -441,15 +505,33 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
         let mut request = original.clone();
         request["limits"] = json!({"max_work": max_work});
         let request_bytes = serde_json::to_vec(&request)?;
-        let Ok(pair) = PlannerResultPair::settle_pair(
+        let pair = match PlannerResultPair::settle_pair(
             &package,
             &dependencies,
             &request_bytes,
             &ReadLimits::default(),
             Budget::default(),
             CertificationPolicy::AdmitAny,
-        ) else {
-            continue;
+            &exec,
+        ) {
+            Ok(pair) => pair,
+            Err(error) => {
+                let refusal = match &error {
+                    PlannerResultPairError::Request(refusal) => Some(refusal.as_ref()),
+                    PlannerResultPairError::Settlement(settlement) => match settlement.as_ref() {
+                        SettleRefusal::Contextual(refusal) => Some(refusal.as_ref()),
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                if matches!(
+                    refusal,
+                    Some(RequestRefusal::Cancelled(_) | RequestRefusal::Stopped { .. })
+                ) {
+                    return Err(error.into());
+                }
+                continue;
+            }
         };
         let document = pair.to_wire();
         let slots = document["result"]["slots"]
@@ -471,7 +553,9 @@ pub fn produce_work_limited_prefix() -> Result<Value, Box<dyn std::error::Error>
 
 /// Emit a real proof result downgraded by the `RequireCertified` policy.
 pub fn produce_require_certified_pair() -> Result<Value, Box<dyn std::error::Error>> {
-    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
     let mut request: Value = serde_json::from_slice(&request_bytes)?;
     let guarantees = request["guarantees"]
         .as_array_mut()
@@ -493,6 +577,7 @@ pub fn produce_require_certified_pair() -> Result<Value, Box<dyn std::error::Err
         &ReadLimits::default(),
         Budget::default(),
         CertificationPolicy::RequireCertified,
+        &exec,
     )?;
     Ok(pair.to_wire())
 }
@@ -500,13 +585,16 @@ pub fn produce_require_certified_pair() -> Result<Value, Box<dyn std::error::Err
 /// Emit a refuted composition with its real interface counterexample and an
 /// independently settled FR-492 result for preservation assertions.
 pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::error::Error>> {
-    let (package, request_bytes, dependencies) = producer_input(false, ABSENT_MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(false, ABSENT_MEMBERS, &exec)?;
     let admitted = read_settlement_request_with_budget(
         &package,
         &dependencies,
         &request_bytes,
         &ReadLimits::default(),
         Budget::default(),
+        &exec,
     )?;
     let reference = settle(
         &package,
@@ -522,6 +610,7 @@ pub fn produce_refuted_with_reference() -> Result<(Value, Value), Box<dyn std::e
         &ReadLimits::default(),
         Budget::default(),
         CertificationPolicy::AdmitAny,
+        &exec,
     )?;
     Ok((pair.to_wire(), reference))
 }
@@ -549,7 +638,9 @@ pub fn produce_with_reordered_members(
             other => other.to_string(),
         }
     }
-    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
     let reordered = reversed(&serde_json::from_slice::<Value>(&request_bytes)?).into_bytes();
     let settle_bytes = |bytes: &[u8]| {
         PlannerResultPair::settle_pair(
@@ -559,6 +650,7 @@ pub fn produce_with_reordered_members(
             &ReadLimits::default(),
             Budget::default(),
             CertificationPolicy::AdmitAny,
+            &exec,
         )
     };
     let (first, second) = (settle_bytes(&request_bytes)?, settle_bytes(&reordered)?);
@@ -569,7 +661,9 @@ pub fn produce_with_reordered_members(
 /// discharge selects it: under AG-1 the rely slot is discharged by its peer's
 /// own slot result, which a pool entry must equal.
 pub fn produce_bounded_pool_entry() -> Result<Value, Box<dyn std::error::Error>> {
-    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, request_bytes, dependencies) = producer_input(true, MEMBERS, &exec)?;
     let mut request: Value = serde_json::from_slice(&request_bytes)?;
     request["guarantees"][0]["request"]["extent"] =
         json!({"classification": "bounded", "bounds": [{"max_depth": 3}]});
@@ -581,6 +675,7 @@ pub fn produce_bounded_pool_entry() -> Result<Value, Box<dyn std::error::Error>>
         &ReadLimits::default(),
         Budget::default(),
         CertificationPolicy::AdmitAny,
+        &exec,
     )?;
     Ok(pair.to_wire())
 }
@@ -588,13 +683,16 @@ pub fn produce_bounded_pool_entry() -> Result<Value, Box<dyn std::error::Error>>
 /// Admit a consumer-supplied pair against the producer package and the
 /// planner's selected FR-489 guarantee evidence.
 pub fn validate_pair(document: Value) -> Result<(), Box<dyn std::error::Error>> {
-    let (package, _, dependencies) = producer_input(true, MEMBERS)?;
-    let pair = PlannerResultPair::read(document)?;
+    let context = FixtureContext::new();
+    let exec = context.exec();
+    let (package, _, dependencies) = producer_input(true, MEMBERS, &exec)?;
+    let pair = PlannerResultPair::read(document, &exec)?;
     pair.admit_request(
         &package,
         &dependencies,
         &ReadLimits::default(),
         Budget::default(),
+        &exec,
     )?;
     Ok(())
 }
@@ -602,6 +700,7 @@ pub fn validate_pair(document: Value) -> Result<(), Box<dyn std::error::Error>> 
 fn producer_input(
     include_proved_pool: bool,
     members: &str,
+    exec: &Exec<'_>,
 ) -> Result<
     (
         CheckedPackage,
@@ -610,10 +709,10 @@ fn producer_input(
     ),
     Box<dyn std::error::Error>,
 > {
-    let producer = dependency("test/producer", PRODUCER);
-    let consumer = dependency("test/consumer", CONSUMER);
-    let package = composition(&producer, &consumer, members);
-    let (request_bytes, dependencies) = request(&package, include_proved_pool);
+    let producer = dependency("test/producer", PRODUCER, exec)?;
+    let consumer = dependency("test/consumer", CONSUMER, exec)?;
+    let package = composition(&producer, &consumer, members, exec)?;
+    let (request_bytes, dependencies) = request(&package, include_proved_pool, exec)?;
     Ok((package, request_bytes, dependencies))
 }
 

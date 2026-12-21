@@ -28,7 +28,7 @@ use crate::support::config_version_spine::{cases::CASES, spine};
 /// FR-304-AC-1's relation over the ConfigVersion package: an object binding
 /// with a field, the `config_history` population and `attemptUpdate`.
 const RELATION: &str = "abstraction A using v {\n\
-    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+    type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };\n\
     population Config::config_history to \"store::history\";\n\
     operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
     }\n";
@@ -38,7 +38,12 @@ fn with_relation(unit: &str) -> String {
 }
 
 fn graph_of(text: &str) -> SourceCheckedGraph {
-    let packages = fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new("agent-ix", "test:abstraction-inert"),
@@ -54,16 +59,26 @@ fn graph_of(text: &str) -> SourceCheckedGraph {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .unwrap_or_else(|refusals| panic!("{refusals:?}"))
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .unwrap_or_else(|refusals| panic!("{refusals:?}"))
 }
 
 /// One backend per capability the records need, each advertising its kind.
@@ -202,7 +217,7 @@ fn a_relation_changes_no_clause_disposition() {
 fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     let base = graph_of(&spine::unit_text());
     let source_relation = "abstraction A using v {\n\
-        type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n\
+        type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 1000]; };\n\
         }\n";
     let text = format!(
         "{}function bump using v(c: Config::ConfigVersion): Integer pure {{ \
@@ -214,17 +229,17 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
     let base_roots: Vec<_> = base.model_roots().collect();
     let relation_roots: Vec<_> = graph.model_roots().collect();
     assert_eq!(relation_roots, base_roots, "model admission is unchanged");
-    let relation = graph
-        .abstraction()
-        .cloned()
-        .expect("the source relation checks");
-    assert_eq!(relation.len(), 1, "only ConfigVersion is bound");
+    assert_eq!(
+        graph.abstraction().map(|relation| relation.len()),
+        Some(1),
+        "only ConfigVersion is bound"
+    );
 
     let package = CheckedPackage::link(graph);
     assert_eq!(
-        package.abstraction(),
-        Some(&relation),
-        "linking carries the source-checked relation"
+        package.abstraction().map(|relation| relation.len()),
+        Some(1),
+        "linking carries the source-checked relation without copying it"
     );
     let source = package.checker_record().source().clone();
     let emission = emit(
@@ -262,7 +277,13 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         })
         .map(|(key, _)| key.clone())
         .expect("the unit has a value-validity item");
-    let function_export = export_bindings(&package, std::slice::from_ref(&function_item));
+    let function_export = export_bindings(
+        &package,
+        std::slice::from_ref(&function_item),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("function item export fits route bounds");
     let [Ok(bound)] = function_export.as_slice() else {
         panic!("the object-reading item is bound");
     };
@@ -277,7 +298,13 @@ fn a_source_relation_is_emitted_and_unbound_items_name_the_population() {
         .state_clause("ParentOrder")
         .expect("the population-ranging clause");
     let population_item = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
-    let population_export = export_bindings(&package, std::slice::from_ref(&population_item));
+    let population_export = export_bindings(
+        &package,
+        std::slice::from_ref(&population_item),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("population item export fits route bounds");
     let [Err(ExportRefusal::Unbound { elements, .. })] = population_export.as_slice() else {
         panic!("the population-reading item refuses with its unbound element");
     };

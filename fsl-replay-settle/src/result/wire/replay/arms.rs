@@ -10,19 +10,18 @@ use serde::Serialize;
 use serde_json::value::RawValue;
 use serde_json::Value;
 
-use super::{limit_wire, Charges, LimitWire};
+use super::{limit_wire, LimitWire};
+use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
 use fsl_replay_base::result::replay_values::{
     GraphReplayResult, GraphReplaySettlement, ProtocolReplayResult, ProtocolReplaySettlement,
     WalkDisagreement,
 };
-use fsl_replay_base::result::CauseCodecError;
-use fsl_replay_base::result::wire::CauseWire;
-use fsl_replay_base::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
 use fsl_replay_base::result::terminal_data::ReachedLimit;
-use fsl_replay_base::model_check::counterexample::ObservedTemporalKind;
+use fsl_replay_base::result::wire::temporal::{replay_locus_wire, replay_outcome_wire};
+use fsl_replay_base::result::wire::CauseWire;
+use fsl_replay_base::result::CauseCodecError;
 use fsl_replay_base::result::{
-    HybridReplayResult, HybridReplaySettlement, ObservedTemporalResult,
-    ObservedTemporalSettlement,
+    HybridReplayResult, HybridReplaySettlement, ObservedTemporalResult, ObservedTemporalSettlement,
 };
 
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";
@@ -52,23 +51,31 @@ struct HybridLimitWire {
 
 fn static_wire(outcome: &fsl_replay_base::hybrid_replay::record::StaticReplay) -> Value {
     match outcome {
-        fsl_replay_base::hybrid_replay::record::StaticReplay::Consistent => serde_json::json!({"outcome": "consistent"}),
-        fsl_replay_base::hybrid_replay::record::StaticReplay::Inconsistent { at, check } => serde_json::json!({
-            "outcome": "inconsistent",
-            "at": at.to_string(),
-            "check": check.number(),
-        }),
+        fsl_replay_base::hybrid_replay::record::StaticReplay::Consistent => {
+            serde_json::json!({"outcome": "consistent"})
+        }
+        fsl_replay_base::hybrid_replay::record::StaticReplay::Inconsistent { at, check } => {
+            serde_json::json!({
+                "outcome": "inconsistent",
+                "at": at.to_string(),
+                "check": check.number(),
+            })
+        }
     }
 }
 
 fn exact_wire(outcome: &fsl_replay_base::hybrid_replay::record::ExactRecord) -> Value {
     match outcome {
-        fsl_replay_base::hybrid_replay::record::ExactRecord::NotExact => serde_json::json!({"outcome": "not-exact"}),
-        fsl_replay_base::hybrid_replay::record::ExactRecord::NotReproduced { at, check } => serde_json::json!({
-            "outcome": "not-reproduced",
-            "at": at.to_string(),
-            "check": check.number(),
-        }),
+        fsl_replay_base::hybrid_replay::record::ExactRecord::NotExact => {
+            serde_json::json!({"outcome": "not-exact"})
+        }
+        fsl_replay_base::hybrid_replay::record::ExactRecord::NotReproduced { at, check } => {
+            serde_json::json!({
+                "outcome": "not-reproduced",
+                "at": at.to_string(),
+                "check": check.number(),
+            })
+        }
     }
 }
 
@@ -103,7 +110,9 @@ pub(super) fn hybrid(result: &HybridReplayResult) -> Result<String, CauseCodecEr
             disagreement,
         } => {
             let disagreement_type = match disagreement {
-                fsl_replay_base::result::HybridTraceDisagreement::NotReproduced { .. } => "not-reproduced",
+                fsl_replay_base::result::HybridTraceDisagreement::NotReproduced { .. } => {
+                    "not-reproduced"
+                }
                 fsl_replay_base::result::HybridTraceDisagreement::NotExact { .. } => "not-exact",
             };
             (
@@ -123,15 +132,22 @@ pub(super) fn hybrid(result: &HybridReplayResult) -> Result<String, CauseCodecEr
                 None,
             )
         }
-        HybridReplaySettlement::Incomplete { work_units } => (
+        HybridReplaySettlement::Incomplete { stop } => (
             "incomplete",
             None,
             None,
             None,
             Some(HybridLimitWire {
-                limit: "work_units",
-                value: work_units.to_string(),
-                setting: "accounting.work_units",
+                limit: stop.cause.as_str(),
+                value: match stop.needed.map(|needed| needed.amount) {
+                    Some(
+                        filament_exact::Needed::Exact(amount)
+                        | filament_exact::Needed::AtLeast(amount),
+                    ) => amount.to_string(),
+                    Some(filament_exact::Needed::Unrepresentable) => "unrepresentable".to_owned(),
+                    None => String::new(),
+                },
+                setting: stop.setting.unwrap_or(""),
             }),
         ),
     };
@@ -162,7 +178,6 @@ struct ObservedWire {
     undefined_locus: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     parity: Option<ParityWire>,
-    charges: Charges,
     #[serde(skip_serializing_if = "Option::is_none")]
     limit: Option<LimitWire>,
 }
@@ -198,8 +213,9 @@ pub(super) fn observed(
     row_category: &'static str,
     result: &ObservedTemporalResult,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<String, CauseCodecError> {
-    let outcome = replay_outcome_wire(result.outcome(), owner)?;
+    let outcome = replay_outcome_wire(result.outcome(), owner, *w)?;
     let category = if matches!(result.outcome(), TemporalOutcome::Pending) {
         "pending"
     } else {
@@ -226,8 +242,7 @@ pub(super) fn observed(
         outcome,
         undefined_locus: result.undefined_locus().map(|locus| locus.index()),
         parity,
-        charges: Charges::from(result.charges()),
-        limit: result.limit().map(limit_wire),
+        limit: result.stop().map(limit_wire),
     };
     Ok(serde_json::to_string(&wire)?)
 }
@@ -273,6 +288,7 @@ impl From<&ReachedLimit> for ReachedWire {
 pub(super) fn model_graph(
     row_category: &'static str,
     result: &GraphReplayResult,
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
 ) -> Result<String, CauseCodecError> {
     let wire = GraphWire {
         arm: "model-graph",
@@ -300,7 +316,7 @@ pub(super) fn model_graph(
             .as_ref()
             .map(fsl_replay_base::shared_wire::state_key_text),
         disagreement: match &result.settlement {
-            GraphReplaySettlement::Inconclusive(cause) => Some(CauseWire::of(cause, None)?),
+            GraphReplaySettlement::Inconclusive(cause) => Some(CauseWire::of(cause, None, w)?),
             GraphReplaySettlement::Reproduced | GraphReplaySettlement::Stopped(_) => None,
         },
         limit: match &result.settlement {

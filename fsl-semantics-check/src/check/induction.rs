@@ -215,12 +215,19 @@ fn is_integer_type(result: &ValueType) -> bool {
 }
 
 impl SourceCheckedGraph {
-    /// The V2 declaration key used by both emission and induction selection.
+    /// The V2 declaration key used by both emission and induction selection,
+    /// built under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of building the key.
     #[implements("FR-1064-AC-10", "FSpec-FR-347-AC-2")]
     pub fn induction_identity(
         &self,
         declaration: &CheckedInduction,
-    ) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<NodeKey, filament_exact::Stop> {
         use filament_exact::PathSegment;
         let mut path = vec![
             PathSegment::Text("relation".into()),
@@ -236,7 +243,7 @@ impl SourceCheckedGraph {
             ]
             .map(|target| PathSegment::Node(target.clone())),
         );
-        super::structural_node_key(self.checked().package_name(), path, 0)
+        super::structural_node_key(self.checked().package_name(), path, 0, bounds, storage)
     }
 
     /// FR-1064: the unit's checked `induction` declarations, in declaration

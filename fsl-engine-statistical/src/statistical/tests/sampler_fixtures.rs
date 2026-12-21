@@ -20,11 +20,19 @@ fn serial_sample_batch<S: BehaviourSampler>(
 fn not_markov() -> NotMarkov {
     let transition = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
-        receiver: filament_exact::ObjectReference::new(
+        receiver: filament_exact::ObjectReference::construct(
             test_ids::universe_id([1]),
             test_ids::effective_id([2]),
-            filament_exact::ObjectId::new("n").expect("a key"),
-        ),
+            filament_exact::ObjectId::construct(
+                "n".to_owned(),
+                run_context().bounds(),
+                run_context().storage(),
+            )
+            .expect("a key"),
+            run_context().bounds(),
+            run_context().storage(),
+        )
+        .expect("a receiver reference"),
         arguments: Vec::new(),
     };
     let drawn_transition = filament_semantic_value::model_transition::ModelTransition::new(
@@ -60,6 +68,8 @@ fn draw(seed: u64, trace: u64, step: u64, choice: u32, weights: &[Rational]) -> 
             choice,
         },
         weights,
+        run_context().bounds(),
+        run_context().storage(),
     )
     .expect("positive weights within the draw range")
 }
@@ -82,9 +92,10 @@ fn claim(
         form,
         ClaimBound {
             comparison,
-            threshold,
+            threshold: boxed(threshold),
         },
         confidence(iota),
+        &num(),
     )
     .expect("claim")
 }
@@ -117,7 +128,7 @@ fn request<'a>(
 }
 
 fn run<S: BehaviourSampler>(request: SampledRequest<'_>, sampler: &mut S) -> StatisticalOutcome {
-    check_sampled(request, sampler, &Cancel::new()).expect("a statistical outcome")
+    check_sampled(request, sampler, &num()).expect("a statistical outcome")
 }
 
 /// No walk: the Bernoulli samplers never run the regenerative method.
@@ -198,13 +209,13 @@ impl Service {
         self.latencies.insert(trace, latency);
         self.attempts.insert(trace, attempts);
         let (event, _) = reduce_quantile(
-            ratio(95, 100),
+            boxed(ratio(95, 100)),
             QuantileComparison::AtMost,
-            int(self.threshold),
+            boxed(int(self.threshold)),
         );
         let value = MeasureValue::Value(int(latency));
         Ok(Sample::Measured {
-            holds: event.holds(&value),
+            holds: event.holds(&value, &num())?,
             value,
         })
     }
@@ -307,9 +318,9 @@ impl RegenerationWalk for AvailWalk {
         self.node = next;
         let weight = int(weight);
         if holds {
-            self.open.0 = self.open.0.add(&weight);
+            self.open.0 = add(&self.open.0, &weight);
         }
-        self.open.1 = self.open.1.add(&weight);
+        self.open.1 = add(&self.open.1, &weight);
         let returned = next == self.initial;
         if returned {
             let cycle = std::mem::replace(&mut self.open, (int(0), int(0)));
@@ -317,7 +328,7 @@ impl RegenerationWalk for AvailWalk {
         }
         Ok(WalkStep::Position {
             holds,
-            weight: Weight::try_from(weight).expect("a non-negative weight"),
+            weight: Weight::new(weight, &num()).expect("a non-negative weight"),
             returned,
         })
     }
@@ -405,11 +416,17 @@ sampled_fixture!(Avail, AvailWalk);
 /// ADR-024 §7.2's `P95` at `c` milliseconds: `quantile 0.95 of M <= c`,
 /// reduced to `Pr(M <= c) >= 0.95` at `ι = 1/100`.
 fn p95() -> StatisticalClaim {
+    p95_at(5)
+}
+
+/// `quantile 0.95 of M <= milliseconds` at `ι = 1/100`.
+fn p95_at(milliseconds: i64) -> StatisticalClaim {
     StatisticalClaim::quantile(
-        ratio(95, 100),
+        boxed(ratio(95, 100)),
         QuantileComparison::AtMost,
-        int(5),
+        boxed(int(milliseconds)),
         confidence(ratio(1, 100)),
+        &num(),
     )
     .expect("P95")
 }

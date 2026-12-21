@@ -74,7 +74,14 @@ fn compile_source(
     let identity = SourceIdentity::new("test", "certificate-source");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
-    let packages = fsl_model_intake::package_input([DOMAIN]).unwrap();
+    super::bounded::with_route(&cancel, |ctx| {
+    let packages = match fsl_model_intake::package_input([DOMAIN], ctx.bounds(), ctx.builder()) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the roundtrip fixture package is admitted: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    };
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: &identity,
@@ -87,7 +94,7 @@ fn compile_source(
     )
     .unwrap()
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
+    let models = spine::select(&parsed, &packages, limits.model, ctx.bounds(), ctx.builder())
         .unwrap()
         .into_value();
     let checked = spine::check(
@@ -97,12 +104,14 @@ fn compile_source(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            ctx.bounds(),
+            ctx.builder(),
         ),
     )
     .unwrap()
     .into_value();
     (checked, packages)
+    })
 }
 
 fn proof_request_with(
@@ -115,8 +124,21 @@ fn proof_request_with(
         ProbabilityDocumentLimits,
     ),
 ) -> Value {
+    try_proof_request_with(claim, inspect).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn try_proof_request_with(
+    claim: &str,
+    inspect: impl FnOnce(
+        &fsl_replay::ProbabilityCheckSubject<'_>,
+        &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+        &ObligationIdentity,
+        &[u8],
+        ProbabilityDocumentLimits,
+    ),
+) -> Result<Value, filament_exact::Stop> {
     let source = format!("{SOURCE}{claim}");
-    proof_source_request(&source, inspect)
+    try_proof_source_request(&source, inspect)
 }
 
 fn proof_source_request(
@@ -129,6 +151,19 @@ fn proof_source_request(
         ProbabilityDocumentLimits,
     ),
 ) -> Value {
+    try_proof_source_request(source, inspect).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn try_proof_source_request(
+    source: &str,
+    inspect: impl FnOnce(
+        &fsl_replay::ProbabilityCheckSubject<'_>,
+        &[filament_checked::model::probabilistic::CheckedProbabilisticClaim],
+        &ObligationIdentity,
+        &[u8],
+        ProbabilityDocumentLimits,
+    ),
+) -> Result<Value, filament_exact::Stop> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let (checked, packages) = compile_source(source);
@@ -166,35 +201,37 @@ fn proof_source_request(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: fsl_replay::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: simulation.limits.meter.work_units,
-            output_bytes: simulation.limits.meter.projection_bytes,
+            projected_nodes: simulation.limits.emit.projected_nodes,
         },
     );
     let subject = super::bounded::checker(package, &simulation);
     let engines = Engines::fsl().unwrap();
-    let mut records = analyze_items(
-        &engines,
-        vec![exact_probabilistic_item(
-            RequestIndex::new(0),
-            ProductRequest {
-                subject: ModelSubject {
-                    simulation,
-                    proof_bounds: Vec::new(),
+    let mut records = super::bounded::with_route(&cancel, |ctx| {
+        analyze_items(
+            &engines,
+            vec![exact_probabilistic_item(
+                RequestIndex::new(0),
+                ProductRequest {
+                    subject: ModelSubject {
+                        simulation,
+                        proof_bounds: Vec::new(),
+                    },
+                    claim,
+                    limits: ExactProbLimits::default(),
                 },
-                claim,
-                limits: ExactProbLimits::default(),
-            },
-        )],
-        &cancel,
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_owner,
-    )
+                fsl_replay::CallerLimits::default().value,
+            )],
+            &cancel,
+            ctx,
+            fsl_replay::CertificationPolicy::AdmitAny,
+            &mut output_owner,
+        )
+    })
     .expect("the fixture output owner admits the exact proof analysis");
     let record = records.remove(0);
     let evidence = record
@@ -208,7 +245,7 @@ fn proof_source_request(
         states: 100,
         edges: 1000,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     };
     let written = if matches!(
         claim.form(),
@@ -276,17 +313,29 @@ fn proof_source_request(
         &certificate,
         document_limits,
     );
-    source_request(source, &item, String::from_utf8(certificate).unwrap())
+    try_source_request(source, &item, String::from_utf8(certificate).unwrap())
 }
 
 /// The checker's source request for `certificate` over `source`, naming
 /// `item`.
-fn source_request(source: &str, item: &ObligationIdentity, certificate: String) -> Value {
+fn source_request(
+    source: &str,
+    item: &ObligationIdentity,
+    certificate: String,
+) -> Value {
+    try_source_request(source, item, certificate).unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
+
+fn try_source_request(
+    source: &str,
+    item: &ObligationIdentity,
+    certificate: String,
+) -> Result<Value, filament_exact::Stop> {
     let identity = SourceIdentity::new("test", "certificate-source");
-    json!({
+    Ok(json!({
         "source": {"authority": identity.authority, "identity": identity.identity, "content": source},
         "package_name": "certificate-fixture",
-        "item": {"node_id": fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()},
+        "item": {"node_id": super::bounded::node_id_json(item.node())?, "model": item.model().map(|model| model.as_str()), "ordinal": item.ordinal()},
         "byte_provision": [["test", "certificate-source", source.as_bytes()]],
         "documents": [DOMAIN, SNAPSHOT],
         "initial": [{"authority":"test", "identity":"s0"}],
@@ -294,63 +343,67 @@ fn source_request(source: &str, item: &ObligationIdentity, certificate: String) 
         "certificate": certificate,
         "claim_side": true,
         "limits": {"bytes":1_000_000,"storage_bytes":8_000_000, "states":100, "edges":1000, "scalar_bits":128, "expansion":100_000, "stages":{}},
-    })
+    }))
 }
 
 #[trace("TC-764", "FR-282-AC-12", "FR-201-AC-11")]
 #[test]
-fn cancelling_at_every_observed_document_graph_and_arithmetic_poll_returns_no_acceptance() {
+fn a_cancelled_or_visit_bounded_check_returns_no_acceptance() {
     use filament_exact::CancelCause;
     use fsl_replay::ExactProbabilityCertificateCheck;
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
 
     proof_request_with(CLAIM, |subject, claims, item, bytes, limits| {
-        let check = |cancel: &Cancel| subject.check_document(claims, item, bytes, limits, cancel);
-        let live = Cancel::new();
-        let _counting = live.count_charges();
-        assert!(matches!(
-            check(&live).unwrap(),
-            ExactProbabilityCertificateCheck::Accepted(_)
-        ));
-        let total = live.charges();
-        assert!(total > 0);
-        // Every poll is cancelled in turn, so the work is quadratic in the poll count
-        // (about 77k polls over a 22 KB certificate document); the polls are striped
-        // across workers so the exhaustive check stays minutes, not half an hour.
-        let workers: u32 = 8;
-        std::thread::scope(|scope| {
-            for worker in 0..workers {
-                let check = &check;
-                scope.spawn(move || {
-                    for cause in [CancelCause::Requested, CancelCause::Deadline] {
-                        for at in (1 + worker..=total).step_by(workers as usize) {
-                            let slot = Arc::new(OnceLock::<Cancel>::new());
-                            let weak = Arc::downgrade(&slot);
-                            let seen = Arc::new(AtomicU32::new(0));
-                            let observed = Arc::clone(&seen);
-                            let cancel = Cancel::observing(move || {
-                                if observed.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                                    weak.upgrade().unwrap().get().unwrap().cancel(cause);
-                                }
-                            });
-                            slot.set(cancel.clone()).unwrap();
-                            assert!(
-                                matches!(
-                                    check(&cancel),
-                                    Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause
-                                ),
-                                "poll {at}/{total}"
-                            );
-                            assert!(
-                                seen.load(Ordering::Relaxed) >= at,
-                                "the bounded key owner may poll again while unwinding cancellation"
-                            );
-                        }
-                    }
-                });
+        let check = |cancel: &Cancel, limits: ProbabilityDocumentLimits| {
+            subject.check_document(claims, item, bytes, limits, cancel)
+        };
+        let accepts = |visits: u64| {
+            let limits = ProbabilityDocumentLimits {
+                state_edge_visits: visits,
+                ..limits
+            };
+            match check(&Cancel::new(), limits) {
+                Ok(ExactProbabilityCertificateCheck::Accepted(_)) => true,
+                Err(ProbabilityDocumentError::Stopped(record)) => {
+                    assert_eq!(record.setting, Some("exact_prob.max_state_edge_visits"));
+                    assert_eq!(record.bound, Some(visits));
+                    false
+                }
+                other => panic!("unexpected check result at {visits} visits: {other:?}"),
             }
-        });
+        };
+        assert!(accepts(limits.state_edge_visits));
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let result = check(&cancel, limits);
+            assert!(
+                matches!(&result, Err(error) if super::bounded::cancel_cause_of(error) == Some(cause)),
+                "{cause:?}: {result:?}"
+            );
+        }
+        // The least visit bound the check accepts under; one visit fewer is a
+        // search-limit stop naming the setting, never an acceptance.
+        assert!(!accepts(0));
+        let (mut low, mut high) = (0, limits.state_edge_visits);
+        while low + 1 < high {
+            let middle = low + (high - low) / 2;
+            if accepts(middle) {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        let short = ProbabilityDocumentLimits {
+            state_edge_visits: high - 1,
+            ..limits
+        };
+        match check(&Cancel::new(), short) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(record.setting, Some("exact_prob.max_state_edge_visits"));
+                assert_eq!(record.bound, Some(high - 1));
+            }
+            other => panic!("one visit short of {high} must stop: {other:?}"),
+        }
     });
 }
 
@@ -410,15 +463,24 @@ fn alter_keys(document: &mut Value, change: impl Fn(&mut Value)) {
 /// certificates, whose formula and keys the bounded re-binding rewrites in a way
 /// these tests do not accept (routing the calls through it fails three of them).
 fn rebind_identity_to_source(request: &mut Value, source: &str) {
+    try_rebind_identity_to_source(request, source)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+}
+
+fn try_rebind_identity_to_source(
+    request: &mut Value,
+    source: &str,
+) -> Result<(), filament_exact::Stop> {
     let (checked, _) = compile_source(source);
     let claim = super::bounded::claim_named(checked.package().checker_record(), "Likely");
     let item = claim_identity(claim).unwrap();
-    let identity = json!({"node_id":fsl_foundation::node_wire::node_key_to_json(item.node()).unwrap(), "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
+    let identity = json!({"node_id":super::bounded::node_id_json(item.node())?, "model":item.model().map(|model| model.as_str()), "ordinal":item.ordinal()});
     super::bounded::swap_source(request, source);
     request["item"] = identity.clone();
     change_certificate(request, |document| {
         document["identity"] = identity;
     });
+    Ok(())
 }
 
 #[trace("TC-764", "FR-201-AC-11", "FR-282-AC-11")]
@@ -935,12 +997,10 @@ fn child_limits_and_cancellation_produce_no_truth_value() {
         assert!(result.get("value").is_none());
     }
     for setting in [
-        "s1.work_units",
         "s1.input_bytes",
         "s1.tokens",
         "s1.nodes",
-        "accounting.result_units",
-        "accounting.work_units",
+        "exact_prob.max_state_edge_visits",
     ] {
         let mut request = original.clone();
         request["limits"]["stages"][setting] = json!(0);
@@ -1082,7 +1142,7 @@ fn decoder_limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 1000,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 

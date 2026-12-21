@@ -7,10 +7,11 @@ use ix_trace_rs::implements;
 
 use super::walk::{absent_rows, rows_of, Row};
 use super::{ModelSimState, ModelSystem};
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::footprint::Location;
 use filament_checked::key::DeclarationKey;
-use filament_exact::Value;
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 
 use super::application::OperationRef;
@@ -35,6 +36,11 @@ impl ModelSimState {
     /// The value `cell` holds; `None` when the object is absent or leaves
     /// the field absent.
     pub fn cell(&self, cell: &Cell) -> Option<&Value> {
+        self.retained_cell(cell).map(|value| &**value)
+    }
+
+    /// The retained value `cell` holds, so a copy shares its storage.
+    pub(crate) fn retained_cell(&self, cell: &Cell) -> Option<&StorageBox<Value>> {
         self.state()
             .populations
             .get(&cell.population)?
@@ -47,7 +53,7 @@ impl ModelSimState {
     /// absent, and `None` leaves the field absent.
     #[implements("FR-101-AC-2")]
     #[implements("FR-226-AC-9")]
-    pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<Value>) {
+    pub(crate) fn set_cell(&mut self, cell: &Cell, value: Option<StorageBox<Value>>) {
         self.write_field(&cell.population, &cell.key, &cell.field, value);
     }
 }
@@ -66,13 +72,16 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         operation: &OperationRef<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
-        let mut walk = walk_of(self, state, None)?;
-        walk.rows.extend(absent_rows(self, state));
+        let mut walk = walk_of(self, state, None, ctx)?;
+        let absent = absent_rows(self, state, &walk.ctx())?;
+        walk.rows.extend(absent);
         let mut budget = CandidateCount::new(self.limits.max_candidates);
         let mut found = Vec::new();
         for row in &walk.rows {
-            if let Some(application) = self.application_at(row, operation) {
+            let application = self.application_at(row, operation, &walk.ctx())?;
+            if let Some(application) = application {
                 frames::identities(&walk, row, application, &mut budget, &mut found)?;
             }
         }
@@ -93,12 +102,13 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         location: &Location,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Cell>, ExpansionStop> {
         let Location::Field { object, field } = location else {
             return Ok(None);
         };
-        let mut rows: Vec<Row> = rows_of(self, state.state())?;
-        rows.extend(absent_rows(self, state));
+        let mut rows: Vec<Row> = rows_of(self, state.state(), ctx)?;
+        rows.extend(absent_rows(self, state, ctx)?);
         let Some(row) = rows.into_iter().find(|row| row.reference == *object) else {
             return Ok(None);
         };
@@ -140,7 +150,7 @@ impl ModelSystem<'_> {
             let mut selected = None;
             for row in rows {
                 values
-                    .work(1)
+                    .poll()
                     .ok_or_else(|| super::walk::row_failure(values))?;
                 if super::walk::row_references_equal(values, &row.reference, object)? {
                     selected = Some(row);
@@ -152,21 +162,12 @@ impl ModelSystem<'_> {
             };
             for declared in self.fields.values().flat_map(|fields| fields.iter()) {
                 values
-                    .work(1)
+                    .poll()
                     .ok_or_else(|| super::walk::row_failure(values))?;
                 // Use original DeclarationKey equality after admitting both
                 // actual UTF-8 component scans; no native identity is copied.
-                let bytes = declared
-                    .key
-                    .package
-                    .len()
-                    .checked_add(declared.key.node.len())
-                    .and_then(|n| n.checked_add(field.package.len()))
-                    .and_then(|n| n.checked_add(field.node.len()))
-                    .and_then(|n| n.checked_add(2))
-                    .ok_or(super::ModelKeyError::SizeOverflow)?;
                 values
-                    .work(u64::try_from(bytes).map_err(|_| super::ModelKeyError::SizeOverflow)?)
+                    .poll()
                     .ok_or_else(|| super::walk::row_failure(values))?;
                 if declared.key != *field {
                     continue;

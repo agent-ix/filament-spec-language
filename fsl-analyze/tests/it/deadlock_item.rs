@@ -8,11 +8,11 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelStateGraphItem, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind};
+use fsl_replay_base::test_support::fixture_origin;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -32,7 +32,7 @@ const OVER_M: &[&str] = &[PACKAGE];
 fn occurrence(byte: u8) -> OccurrenceKey {
     OccurrenceKey::new(
         crate::fixture_ids::node_key([byte]),
-        Origin::new(Role::new("temporal"), 0),
+        fixture_origin("temporal", 0),
     )
 }
 
@@ -59,7 +59,17 @@ fn derived(terminal: &str) -> (Vec<ItemObligation<Subject>>, Vec<ItemObligation<
             package: checked.checker_record(),
         },
     ];
-    let authored = items.iter().map(ModelTemporalItem::obligation).collect();
+    let authored = items
+        .iter()
+        .map(|item| {
+            let obligation = item.obligation();
+            ItemObligation {
+                subject: (*obligation.subject).clone(),
+                kind: obligation.kind,
+                reductions: obligation.reductions,
+            }
+        })
+        .collect();
     let derived = derived_items(&items, &[], &[], OVER_M);
     for (item, obligation) in &derived {
         assert_eq!(item.item_kind(), Some(ItemKind::DeadlockFreedom));

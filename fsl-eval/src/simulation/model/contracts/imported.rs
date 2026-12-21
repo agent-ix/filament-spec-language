@@ -12,7 +12,7 @@ use crate::value::OperationClause;
 
 #[implements("FR-940-AC-85", "FR-120-AC-2")]
 pub(in super::super) fn requires(
-    walk: &Walk<'_, '_>,
+    walk: &Walk<'_, '_, '_>,
     clauses: &[OperationClause<'_>],
     row: &Row,
     args: &[(String, Value)],
@@ -44,7 +44,28 @@ pub(in super::super) fn requires(
                     .population_node(&PopulationKey::from_declaration(&row.population))
                     .cloned()
             }),
-            parameters: args.to_vec(),
+            parameters: {
+                let ctx = walk.ctx();
+                let mut parameters = Vec::new();
+                parameters.try_reserve_exact(args.len()).map_err(|_| {
+                    ExpansionStop::from_stop(filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::Allocation {
+                            requested_bytes: args
+                                .len()
+                                .saturating_mul(size_of::<(String, Value)>()),
+                        },
+                    ))
+                })?;
+                for (name, value) in args {
+                    parameters.push((
+                        name.clone(),
+                        value
+                            .checked_copy(ctx.bounds(), ctx.builder())
+                            .map_err(ExpansionStop::from_stop)?,
+                    ));
+                }
+                parameters
+            },
             value_origins,
             result: None,
         }

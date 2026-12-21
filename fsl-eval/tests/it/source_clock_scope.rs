@@ -5,9 +5,10 @@
 //! `population orders`; no domain package is selected, so the clock places
 //! carry a `SourceOwner` scope rather than a model scope.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 
-use filament_exact::{Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Outcome, Value};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
@@ -22,20 +23,6 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::support::{UnitSource, World};
-
-const LIMITS: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile P = \"filament.model.complete/v1\";\n\
@@ -162,16 +149,35 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     let snapshots = snapshot(&place);
     let model = StateModel::new(
         package.model_inputs(),
-        package.checked().scope().types(),
+        crate::kernel::built(
+            package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model");
     let (state, _) = model
-        .admit_initial(&snapshots, &identity(), ObservationLimits::default())
+        .admit_initial(
+            &snapshots,
+            &identity(),
+            ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .unwrap_or_else(|failure| panic!("the source-owned raw clock data admits: {failure:?}"));
     let observation = model
-        .observation(&state, identity())
+        .observation(
+            &state,
+            identity(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the admitted state observes");
     let owner = observation
         .environment
@@ -186,10 +192,15 @@ fn source_route_admits_transported_clock_data_of_a_source_declared_population() 
     let value = completed(
         package
             .call(
-                &QualifiedName::unqualified("stored").expect("function"),
+                &QualifiedName::unqualified(
+                    "stored",
+                    &route::bounds(),
+                    &route::builder(route::STORAGE_BYTES),
+                )
+                .expect("function"),
                 vec![Value::Reference(owner)],
                 &observation.environment,
-                &mut Meter::new(LIMITS),
+                &mut route::root(&route::bounds()),
             )
             .expect("the stored-data call evaluates"),
     );
@@ -208,9 +219,17 @@ fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_valu
     let (package, packages) = checked();
     let model = StateModel::new(
         package.model_inputs(),
-        package.checked().scope().types(),
+        crate::kernel::built(
+            package
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ),
         &packages,
         ModelNormalizationLimits::default(),
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .expect("model");
     model
@@ -218,6 +237,8 @@ fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_valu
             &snapshot(&place_of_c(&package, "o1")),
             &identity(),
             ObservationLimits::default(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the correct identity admits");
     for (what, forged) in [
@@ -235,6 +256,8 @@ fn a_source_scope_identity_naming_another_population_or_scope_is_an_invalid_valu
                 &snapshot(&forged),
                 &identity(),
                 ObservationLimits::default(),
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES),
             )
             .expect_err(what);
         let fsl_semantics::model::observation::AdmissionFailure::Refused(record) = failure else {

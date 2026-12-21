@@ -194,6 +194,7 @@ pub(super) fn visit_applications<'owner>(
         },
         &dispatch,
         &visit,
+        &mut super::admission::diagnostic_context(native.owner),
     );
     // Callback failure and native first-stop records are inspected before the
     // generic ExpansionStop used only for unwinding the original native walk.
@@ -354,5 +355,6 @@ fn unwind() -> ExpansionStop {
         cause: crate::simulation::model::EXHAUSTED,
         limit: None,
         allocation_requested: None,
+        kernel: None,
     }
 }

@@ -2,6 +2,7 @@
 #[cfg(feature = "test-support")]
 mod receipt_tests {
     use super::*;
+    use crate::exact_probabilistic::item::fixture::shared;
     use crate::exact_probabilistic::private_scenarios::Scenario;
     use crate::exact_probabilistic::route::ProbabilityOperations;
     use fsl_replay_base::product_action::FreeDelay;
@@ -25,16 +26,17 @@ mod receipt_tests {
         scenario: &mut S,
     ) {
         let (request, claim, _) = scenario.fixture(0);
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = Cancel::new();
+        let item = shared(Cancel::new());
+        let system =
+            ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
         let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
             claim,
             &limits,
-            &cancel,
+            item,
             Some(false),
             scenario.operations(),
         )
@@ -66,11 +68,10 @@ mod receipt_tests {
             path.position, 1,
             "off-row policy completion must not read a later hypothetical post"
         );
-        assert_eq!(path.probability, Rational::new(Integer::one(), Integer::from(4_u64)).unwrap(), "G=1 has mass one half, then A wins the two-operation tie with one half; no other G gives this first-A prefix");
-        let product = path
-            .steps
-            .iter()
-            .fold(one(), |mass, step| mass.mul(&step.probability));
+        assert_eq!(path.probability, item.small(1, 4).unwrap(), "G=1 has mass one half, then A wins the two-operation tie with one half; no other G gives this first-A prefix");
+        let product = path.steps.iter().fold(item.one().unwrap(), |mass, step| {
+            item.mul(&mass, &step.probability).unwrap()
+        });
         assert_eq!(product, path.probability);
     }
 
@@ -82,16 +83,17 @@ mod receipt_tests {
         scenario: &mut S,
     ) {
         let (request, claim, _) = scenario.fixture(0);
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = Cancel::new();
+        let item = shared(Cancel::new());
+        let system =
+            ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
         let limits = scenario.exact_limits();
         let mut builder = configured(
             &system,
             timed,
             claim,
             &limits,
-            &cancel,
+            item,
             None,
             scenario.operations(),
         )
@@ -122,10 +124,7 @@ mod receipt_tests {
             path.steps[0].target.certificate_state,
             path.key.certificate_state
         );
-        assert_eq!(
-            path.probability,
-            Rational::new(Integer::one(), Integer::from(2_u64)).unwrap()
-        );
+        assert_eq!(path.probability, item.small(1, 2).unwrap());
         assert!(matches!(
             path.read,
             UndefinedRead::Predicate(super::super::PredicateRole::Target)
@@ -140,19 +139,17 @@ mod receipt_tests {
         scenario: &mut S,
     ) {
         let (request, claim, _) = scenario.fixture(0);
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
-        let cancel = Cancel::new();
+        let item = shared(Cancel::new());
+        let system =
+            ModelSystem::new(request, &mut item.ctx_mut()).expect("the system admits");
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &item.ctx()).unwrap();
         let limits = scenario.exact_limits();
-        // The retained admission must drop before these ledgers.
-        let mut meter;
-        let mut storage;
         let mut builder = configured(
             &system,
             timed,
             claim,
             &limits,
-            &cancel,
+            item,
             None,
             scenario.operations(),
         )
@@ -162,31 +159,34 @@ mod receipt_tests {
         };
         let state = &builder.nodes[0].state;
         let identities = system
-            .actions_with_cancel(&state.model, &cancel)
+            .actions(&state.model, &mut item.ctx_mut())
             .unwrap()
             .unwrap();
-        let a = identities
-            .iter()
-            .find(|action| action.identity.operation.contains("/a\""))
-            .unwrap()
-            .identity
-            .clone();
-        let b = identities
-            .iter()
-            .find(|action| action.identity.operation.contains("/b\""))
-            .unwrap()
-            .identity
-            .clone();
-        let policy = ProductAction::FreeDelays(vec![
-            FreeDelayRow {
-                given: vec![(a.clone(), 1)],
-                free: vec![(b.clone(), FreeDelay::Tick(2))],
-            },
-            FreeDelayRow {
-                given: vec![(a.clone(), 3)],
-                free: vec![(b.clone(), FreeDelay::Tick(1))],
-            },
-        ]);
+        let copy = |identity: &ScheduledIdentity| {
+            super::super::build::copy_identity(item, identity).expect("identity copy fits the bounds")
+        };
+        let identity_of = |needle: &str| {
+            let found = identities
+                .iter()
+                .find(|action| action.identity.operation.contains(needle))
+                .unwrap();
+            item.boxed(copy(&found.identity)).unwrap()
+        };
+        let a = identity_of("/a\"");
+        let b = identity_of("/b\"");
+        let policy = ProductAction::FreeDelays(
+            item.boxed(vec![
+                FreeDelayRow {
+                    given: vec![(copy(&a), 1)],
+                    free: vec![(copy(&b), FreeDelay::Tick(2))],
+                },
+                FreeDelayRow {
+                    given: vec![(copy(&a), 3)],
+                    free: vec![(copy(&b), FreeDelay::Tick(1))],
+                },
+            ])
+            .unwrap(),
+        );
         let mut reached = builder
             .copy_state(state)
             .unwrap_or_else(|_| panic!("legacy state copy"));
@@ -195,29 +195,22 @@ mod receipt_tests {
             choice_source: Some(Box::new((*path.initial_key).clone())),
             choice: Some(policy.clone()),
             action: Some(a.clone()),
-            draw: Some(Vec::new()),
+            draw: Some(item.boxed(Vec::new()).unwrap()),
             probability: path.probability.clone(),
             elapsed_ticks: 1,
             chain: vec![TraceHop {
                 choice_source: Some(Box::new((*path.initial_key).clone())),
                 choice: Some(policy.clone()),
                 action: a,
-                draw: Vec::new(),
+                draw: item.boxed(Vec::new()).unwrap(),
                 probability: path.probability.clone(),
                 elapsed_ticks: 1,
                 reached,
                 target: Some((*path.key).clone()),
             }],
         };
-        let work = filament_exact::WorkScope::new(system.meter_limits());
-        meter = work.meter();
-        storage = 31;
-        builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(
-            &mut meter,
-            &mut storage,
-            1 << 24,
-            &cancel,
-        ))));
+        builder.caller_admission = Some(Rc::new(RefCell::new(scenario.operations().admission(item))));
+        let retained_before = item.storage().live();
         let copied = builder
             .copy_source_trace(&trace)
             .unwrap_or_else(|_| panic!("contextual original trace copy"));
@@ -239,11 +232,14 @@ mod receipt_tests {
             steps[0].choice_source.as_deref(),
             trace.choice_source.as_deref()
         );
-        assert!(steps[0].draw.as_ref().is_some_and(Vec::is_empty));
-        drop(builder);
+        assert!(steps[0].draw.as_ref().is_some_and(|draw| draw.is_empty()));
+        // PORT-JUDGEMENT: the cumulative storage prefix `storage > 31` is gone;
+        // the copies lease from the item, held by the retained admission, so
+        // the live bytes grow past what the item held when the view was opened.
         assert!(
-            storage > 31,
-            "new receipt copies retain the original consumed storage prefix"
+            item.storage().live() > retained_before,
+            "new receipt copies retain storage leased from the original item"
         );
+        drop(builder);
     }
 }

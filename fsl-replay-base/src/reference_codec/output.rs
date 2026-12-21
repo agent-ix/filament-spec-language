@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend conversion at the typed slots of existing analysis carriers.
 
-use crate::reference_codec::ReferenceScopeExt as _;
 use super::{ReferenceCodecError, ReferenceFailure, ReferencePurpose, ReferenceScope};
+use crate::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 use serde_json::Value;
 use std::sync::Arc;
@@ -63,8 +63,10 @@ impl ReferenceOutputError {
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Cancelled(_),
-                    ) => (fsl_foundation::Code::Cancelled, None),
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(
+                            stop @ filament_exact::Stop::Cancelled { .. },
+                        ),
+                    ) => (crate::shared_wire::diagnostic::stop_catalog(stop).0, None),
                     _ => (
                         fsl_foundation::Code::ResourceExhausted,
                         Some("insufficient-next-charge"),
@@ -100,20 +102,35 @@ impl ReferenceOutputError {
     #[implements("FR-531-AC-69")]
     #[implements("FR-230-AC-78")]
     pub fn cancellation(&self) -> Option<filament_exact::CancelCause> {
+        match self.stop()? {
+            filament_exact::Stop::Cancelled { cause } => Some(*cause),
+            _ => None,
+        }
+    }
+
+    /// Borrow the kernel stop from an admitted identity conversion.
+    #[doc(hidden)]
+    pub fn stop(&self) -> Option<&filament_exact::Stop> {
         match self {
-            Self::Catalog(_) | Self::UseSource(_) | Self::UseForm(_) | Self::BudgetUnavailable => {
-                None
-            }
-            Self::Codec(cause) => super::refusal::reference_cancel_cause(cause),
+            Self::Catalog(fsl_package_read::reference_catalog::ReferenceCatalogError::Denied(
+                stop,
+            )) => Some(stop),
+            Self::Codec(cause) => super::refusal::reference_stop(cause),
             Self::ZoneWire(ZoneCertificateWireError::ClockLayout { source, .. }) => {
                 match source.as_ref() {
                     fsl_eval::simulation::model::ModelRestoreError::Key(
-                        fsl_eval::simulation::model::ModelKeyError::Cancelled(cause),
-                    ) => Some(*cause),
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                    ) => Some(stop),
                     _ => None,
                 }
             }
-            Self::ZoneWire(_) | Self::TaskShape(_) | Self::TaskWire(_) => None,
+            Self::Catalog(_)
+            | Self::UseSource(_)
+            | Self::UseForm(_)
+            | Self::BudgetUnavailable
+            | Self::ZoneWire(_)
+            | Self::TaskShape(_)
+            | Self::TaskWire(_) => None,
         }
     }
 }
@@ -141,21 +158,19 @@ impl From<ZoneCertificateReferenceError> for ReferenceOutputError {
 #[implements("FR-940-AC-61", "FR-277-AC-14", "FR-628-AC-4")]
 pub fn with_model_output_context<T>(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
-    cancel: &filament_exact::Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     action: impl FnOnce(&mut ReferenceScope<'_, '_, '_, '_>) -> T,
 ) -> Result<Option<T>, ReferenceOutputError> {
-    let Some((budget, identity)) = system.input().reference_budget() else {
+    let Some((_, identity)) = system.input().reference_budget() else {
         return Ok(None);
     };
-    // Admission is one native phase. Do not hold its lock while a codec or
-    // a caller callback is running under the retained normalization owners.
     let catalog = {
-        let mut budget = budget
-            .lock()
-            .map_err(|_| ReferenceOutputError::BudgetUnavailable)?;
         let model = system.reference_model();
         if let Some(source) = system.input().reference_source_owner() {
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(source, model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_checked_model(
+                source, model, bounds, storage,
+            )?
         } else {
             let owner =
                 system
@@ -165,14 +180,19 @@ pub fn with_model_output_context<T>(
                         reason: ReferenceFailure::ForeignCatalog,
                         pointer: String::new(),
                     })?;
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(owner.package(), model, &mut budget)?
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_bare_model(
+                owner.package(),
+                model,
+                bounds,
+                storage,
+            )?
         }
     };
     let codec = super::ReferenceCodec::new(&catalog, system)?;
-    let mut budget = crate::reference_budget::NormalizationReferenceBudget::snapshot(&catalog);
+    let resources = crate::reference_budget::ReferenceResources::new(bounds, storage)
+        .charging(crate::reference_budget::NormalizationReferenceBudget::snapshot(&catalog));
     let mut scope = codec.scope(
-        &mut budget,
-        cancel,
+        resources,
         usize::MAX,
         filament_canonical::Limits::new(identity.input_bytes),
     );
@@ -354,7 +374,7 @@ impl ReferenceScope<'_, '_, '_, '_> {
     /// multi-model tuple does not select one model as another's authority.
     ///
     /// # Errors
-    /// Original caller work/storage, cancellation and complete byte refusals.
+    /// Original caller bounds, storage, cancellation and complete byte refusals.
     #[implements("FR-277-AC-14")]
     pub fn retain_completed_output(
         &mut self,

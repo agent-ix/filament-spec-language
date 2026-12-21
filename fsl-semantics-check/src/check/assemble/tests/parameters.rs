@@ -8,6 +8,7 @@ pub(super) fn first_parameter(
     checked: &crate::check::SourceCheckedGraph,
     function: &str,
 ) -> ValueType {
+    let exec = crate::check::stage_exec::StageExec::roomy();
     checked
         .checked()
         .functions()
@@ -15,7 +16,8 @@ pub(super) fn first_parameter(
         .unwrap_or_else(|| panic!("{function} is checked"))
         .parameters()[0]
         .1
-        .clone()
+        .checked_copy(exec.bounds(), exec.storage())
+        .expect("within the fixture limits")
 }
 
 /// The object type the invariant `clause` is over, in `checked`.

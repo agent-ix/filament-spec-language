@@ -20,7 +20,8 @@ FR-940-AC-33 to FR-940-AC-38.
 1. Compile a unit with three operation-contract items (holding, violated by a
    found case, undefined at a case) with a handoff directory. Run the three as
    a `program` request and as a `package` request; compare item records,
-   verdicts, counterexample cases, replay targets, `reproduced`, charge logs and
+   verdicts, counterexample cases, replay targets and `reproduced`, plus any
+   deterministic value-limit outcome by bound, needed amount and location, and
    process exit.
 2. Overwrite the unit's source with bytes that are not a native unit, delete
    the handoff `sources/`, and run the `package` request again.

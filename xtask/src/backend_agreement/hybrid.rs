@@ -7,19 +7,30 @@
 //! package; the counterexample and its `validated-witness` certificate are
 //! read against that claim's model and replayed under the item's own limits.
 
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass};
+use fsl_foundation::identity_text::WireLimits;
+use fsl_foundation::stop_record::{StopCause, StopRecord};
 use fsl_replay::{
-    read_hybrid_certificate, HybridCertificate, HybridCertificateExpect, HybridCounterexample,
-    HybridReplayMeter, HybridReplayRefusal, HybridSettlement, IncompleteCause, TerminalValue,
+    read_hybrid_certificate, HybridBounds, HybridCertificateExpect, HybridCheckBounds,
+    HybridCheckLimits, HybridCounterexample, HybridReplayBounds, HybridReplayRefusal,
+    HybridSettlement, HybridWireRefusal, IncompleteCause, TerminalValue,
 };
 use ix_trace_rs::implements;
 use serde_json::Value;
 
-use super::{CandidateRecord, Item, Recheck};
+use super::{driver::recheck_kernel_stop, CandidateRecord, Item, Recheck};
 
 fn refused(code: &str, cause: &str) -> Recheck {
     Recheck::Refused {
         code: code.to_owned(),
         cause: cause.to_owned(),
+    }
+}
+
+fn replay_stopped(stop: &StopRecord) -> Recheck {
+    match stop.cause {
+        StopCause::Cancelled | StopCause::Deadline => refused("cancelled", stop.cause.as_str()),
+        cause => refused("resource_exhausted", stop.setting.unwrap_or(cause.as_str())),
     }
 }
 
@@ -32,9 +43,9 @@ fn from_refusal(refusal: &HybridReplayRefusal) -> Recheck {
     match refusal {
         HybridReplayRefusal::Trace(_) => refused("invalid_runtime_input", "invalid-value"),
         HybridReplayRefusal::CertificateRetention { failure, .. } => {
-            let (code, cause) = fsl_replay::output_admission_catalog(failure);
-            refused(code.as_str(), cause)
+            recheck_kernel_stop(failure.clone())
         }
+        HybridReplayRefusal::Stopped { stop } => replay_stopped(stop),
         other => Recheck::Fault {
             detail: format!("{other:?}"),
         },
@@ -85,37 +96,51 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
     {
         return refused("evaluator_unsupported", "undefined-evaluation-locus");
     }
-    let Ok(counterexample) = HybridCounterexample::from_wire(counterexample, model) else {
-        return Recheck::Inconclusive;
+    let cancel = Cancel::new();
+    let bounds = Bounds::new(item.limits.value, cancel.clone());
+    let storage = StorageBudget::new(StorageClass::Builder, item.limits.engines.storage[3]);
+    let wire = WireLimits::new(&bounds, &storage);
+    let counterexample = match HybridCounterexample::from_wire(counterexample, model, &wire) {
+        Ok(counterexample) => counterexample,
+        Err(HybridWireRefusal::Stopped(stop)) => return recheck_kernel_stop(stop),
+        Err(HybridWireRefusal::Shape { .. } | HybridWireRefusal::Trace(_)) => {
+            return Recheck::Inconclusive;
+        }
     };
     // An unreadable certificate is no witness: exact replay still settles a
     // trace it decides, and a trace it cannot decide stays inconclusive.
-    let certificate: Option<HybridCertificate> =
-        item_record.pointer("/certificate/form").and_then(|form| {
-            read_hybrid_certificate(
-                model,
-                HybridCertificateExpect::Witness(&counterexample.trace),
-                form,
-            )
-            .ok()
-        });
-    let mut meter = HybridReplayMeter::new(item.limits.accounting.0.work_units);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: item.limits.accounting.0.work_units,
-            output_bytes: fsl_package_base::internal::emit_limit_values(
-                &item.limits.spine.package.emit(),
-            )
-            .0,
+    let certificate = match item_record.pointer("/certificate/form") {
+        Some(form) => match read_hybrid_certificate(
+            model,
+            HybridCertificateExpect::Witness(&counterexample.trace),
+            form,
+        ) {
+            Ok(Ok(certificate)) => Some(certificate),
+            Ok(Err(_)) => None,
+            Err(stop) => return recheck_kernel_stop(stop),
         },
+        None => None,
+    };
+    let steps = item.limits.engines.hybrid[0];
+    let replay = HybridReplayBounds::new(steps, cancel.clone());
+    let check = HybridCheckBounds::new(
+        HybridCheckLimits {
+            max_boxes: steps,
+            max_constraints: steps,
+            max_witnesses: steps,
+            max_coefficient_bits: item.limits.value.integer_bits,
+        },
+        cancel,
     );
     match HybridSettlement::from_provider_certified(
         graph,
         claim,
         counterexample,
         certificate.as_ref(),
-        &mut meter,
-        &mut output_owner,
+        HybridBounds {
+            replay: &replay,
+            check: &check,
+        },
     ) {
         Ok(settled) => match settled.value() {
             TerminalValue::Refuted => {
@@ -131,6 +156,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
             TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) => {
                 refused("resource_exhausted", limit.setting())
             }
+            TerminalValue::Incomplete(IncompleteCause::Stopped { stop }) => replay_stopped(stop),
             TerminalValue::Incomplete(_) => refused("resource_exhausted", "replay-incomplete"),
             _ => Recheck::Inconclusive,
         },
@@ -140,7 +166,7 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::Cancel;
+    use filament_exact::{Bounds, Cancel};
     use fsl_analyze::analyze::document::{
         resolve_items, ItemSelection, ResolvedItem, SubjectSelection,
     };
@@ -153,9 +179,17 @@ mod tests {
     use serde_json::{json, Map, Value};
     use std::path::Path;
 
-    use super::super::driver::Driver;
+    use super::super::driver::{agreement_context, Driver};
     use super::super::{CandidateRecord, Item, Negotiated, Provider, Recheck, Settlement};
     use super::recheck_hybrid;
+
+    fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+        let limits = fsl_replay::CallerLimits::default();
+        let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+        let mut context = super::super::driver::agreement_context(&bounds, &limits);
+        super::super::compare(candidates, context.bounds(), context.builder())
+            .expect("test comparison stays within default bounds")
+    }
 
     const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
          profile p = \"filament.temporal.infinite-trace/v1\";\n";
@@ -263,7 +297,8 @@ mod tests {
         limits: fsl_replay::CallerLimits,
         test: impl FnOnce(&Item<'_>),
     ) {
-        let cancel = Cancel::new();
+        let bounds = Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
         let text = format!("{HEADER}{source}");
         let identity = SourceIdentity::new("agent-ix", "hybrid.native");
         let parsed = spine::parse(
@@ -273,14 +308,20 @@ mod tests {
                 bytes: text.as_bytes(),
             },
             limits.spine.source,
-            &cancel,
+            bounds.cancel(),
         )
         .unwrap()
         .into_value();
         let packages = ModelPackageInput::default();
-        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
-            .unwrap()
-            .into_value();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.spine.model,
+            &bounds,
+            context.builder(),
+        )
+        .unwrap()
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -288,7 +329,8 @@ mod tests {
                 &models,
                 &DependencyInput::default(),
                 limits.spine,
-                &cancel,
+                &bounds,
+                context.builder(),
             ),
         )
         .unwrap()
@@ -310,6 +352,7 @@ mod tests {
             &[checked.source().reference().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut context,
         );
         assert_eq!(resolved.len(), 1, "the request names one hybrid claim");
         let Some(ResolvedItem::Claim(resolved)) = resolved.pop() else {
@@ -375,7 +418,7 @@ mod tests {
                         Some(Recheck::ReproducedWithEvaluatedWitness)
                     );
                 }
-                assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+                assert_eq!(compare(&mut backends), Settlement::Agree);
             },
         );
     }
@@ -393,7 +436,7 @@ mod tests {
                 assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
                 assert_eq!(forged.replay, Some(Recheck::Inconclusive));
                 let mut pair = [honest, forged];
-                assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+                assert_eq!(compare(&mut pair), Settlement::Conflict);
             },
         );
     }
@@ -411,7 +454,7 @@ mod tests {
                     Some(Recheck::ReproducedWithValidatedWitness)
                 );
             }
-            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+            assert_eq!(compare(&mut backends), Settlement::Agree);
         });
     }
 
@@ -427,15 +470,15 @@ mod tests {
             assert_eq!(stripped.replay, Some(Recheck::Inconclusive));
             assert_eq!(cut.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, stripped];
-            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+            assert_eq!(compare(&mut pair), Settlement::Conflict);
         });
     }
 
     #[test]
     #[trace("TC-1193", "FR-448-AC-9")]
-    fn a_zero_accounting_limit_refuses_the_hybrid_replay_and_the_item_is_not_compared() {
+    fn a_zero_hybrid_step_limit_refuses_the_hybrid_replay_and_the_item_is_not_compared() {
         let mut limits = fsl_replay::CallerLimits::default();
-        limits.accounting.0.work_units = 0;
+        limits.engines.hybrid[0] = 0;
         with_hybrid_item(BRAKING, "Positive", limits, |item| {
             let wire = braking_counterexample("0");
             let mut backends =
@@ -447,10 +490,7 @@ mod tests {
                     candidate.replay
                 );
             }
-            assert_eq!(
-                super::super::compare(&mut backends),
-                Settlement::NotCompared
-            );
+            assert_eq!(compare(&mut backends), Settlement::NotCompared);
         });
     }
 }

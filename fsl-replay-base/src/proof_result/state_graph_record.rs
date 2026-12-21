@@ -1,17 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Rank-0 state-graph result data shared by engine settlement and envelopes.
 
-use std::sync::Arc;
-
 use filament_checked::model::state_graph::PredicateRole;
+use filament_exact::{Bounds, Stop, StorageBudget};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::simulation::StateKey;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use crate::result::terminal_data::IncompleteCause;
 use crate::result::terminal_data::ReachedLimit;
+use super::{RetainedOutput, SharedOutput};
 
 /// How an exploration ended (FR-167).
 #[derive(Debug)]
@@ -29,7 +28,7 @@ pub enum RunEnd {
     /// The same original stop retained by sibling instances and terminal rows.
     StoppedShared {
         /// The original cause in request-admitted storage.
-        cause: Arc<IncompleteCause>,
+        cause: SharedOutput<IncompleteCause>,
         /// The limit reached, if the stop names one.
         limit: Option<ReachedLimit>,
     },
@@ -48,32 +47,20 @@ impl RunEnd {
     )]
     pub fn try_into_shared(
         self,
-        output: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, (Self, Stop)> {
         let Self::Stopped { cause, limit } = self else {
             return Ok(self);
         };
-        let bytes = Self::shared_stop_bytes();
-        if let Err(failure) = output.admit_output_materialization(bytes) {
-            return Err((Self::Stopped { cause, limit }, failure));
-        }
-        Ok(Self::StoppedShared {
-            cause: Arc::new(cause),
-            limit,
-        })
+        RetainedOutput::admit(cause, bounds, storage)
+            .map(|cause| Self::StoppedShared { cause, limit })
+            .map_err(|(cause, stop)| (Self::Stopped { cause, limit }, stop))
     }
 
     #[implements("FSpec-FR-331-AC-87")]
     pub(crate) fn shared_stop_bytes() -> usize {
-        std::alloc::Layout::new::<(
-            std::sync::atomic::AtomicUsize,
-            std::sync::atomic::AtomicUsize,
-        )>()
-        .extend(std::alloc::Layout::new::<IncompleteCause>())
-        .expect("Arc header and native incomplete cause fit address space")
-        .0
-        .pad_to_align()
-        .size()
+        super::shared_storage_bytes::<RetainedOutput<IncompleteCause>>()
     }
 }
 

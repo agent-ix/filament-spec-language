@@ -68,17 +68,19 @@ pub use node_key::{
     SchedulerRead, Statement,
 };
 
-use filament_exact::Integer;
+use filament_exact::{Integer, Stop};
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use fsl_forms::{
     ConfidenceItemForm, ConfidenceKey, DelayForm, ExactValueForm, ExactValueKind, ExprNode,
-    MeasureForm, ProbabilisticBody, ProbabilisticForm, RandomForm, RewardForm, WorkloadForm,
+    IntegerLiteral, MeasureForm, ProbabilisticBody, ProbabilisticForm, RandomForm, RewardForm,
+    WorkloadForm,
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::Span;
 
+use super::exact_ops::Exact;
 use super::layer::visit_located;
 use super::refusal::{
     CheckCause, CheckingLimitKind, CheckingStage, Obligation, SemanticCheckRefusal, StageLimitCause,
@@ -769,6 +771,7 @@ fn exact_refusal(
         exact::ExactFault::AboveCeiling { bits } => {
             limit_refusal(Excess { bits, ceiling }, location)
         }
+        exact::ExactFault::Stopped(stop) => super::stage_exec::stop_refusal(&location, &stop),
     }
 }
 
@@ -780,8 +783,10 @@ pub(crate) fn quantity_magnitude(
     magnitude: &ExactValueForm,
     ceiling: u64,
     location: &Location,
+    exact: Exact<'_>,
 ) -> Result<filament_exact::Rational, SemanticCheckRefusal> {
-    exact::value(magnitude, ceiling).map_err(|fault| match fault {
+    exact::value(magnitude, ceiling, exact).map_err(|fault| match fault {
+        exact::ExactFault::Stopped(stop) => super::stage_exec::stop_refusal(location, &stop),
         exact::ExactFault::ZeroDenominator => SemanticCheckRefusal {
             location: location.clone(),
             cause: Box::new(CheckCause::Unproved(Obligation::Nonzero)),
@@ -816,43 +821,61 @@ enum Magnitude {
     ZeroDenominator,
 }
 
-/// Where `value` lies, without expanding a power of ten: `c / 10^s` is below
-/// one exactly when `c` has at most `s` decimal digits.
+/// The digits of the canonical literal `literal` without its sign, and
+/// whether it is negative.
+fn unsigned(literal: &IntegerLiteral) -> (&str, bool) {
+    match literal.as_str().strip_prefix('-') {
+        Some(digits) => (digits, true),
+        None => (literal.as_str(), false),
+    }
+}
+
+/// Whether the canonical literal is greater than zero.
+fn is_positive(literal: &IntegerLiteral) -> bool {
+    let (digits, negative) = unsigned(literal);
+    !negative && digits != "0"
+}
+
+/// Whether the canonical unsigned digits `left` spell a smaller number
+/// than `right`: fewer digits, or as many and lexicographically before.
+fn digits_less(left: &str, right: &str) -> bool {
+    (left.len(), left) < (right.len(), right)
+}
+
+/// Where `value` lies, read from its canonical spelling without building
+/// or expanding it: `c / 10^s` is below one exactly when `c` has at most
+/// `s` decimal digits.
 fn magnitude(value: &ExactValueForm) -> Magnitude {
-    let below_one = |digits: &Integer, scale: &Integer| match scale.to_u64() {
-        Some(scale) => digits.decimal_digits() <= scale,
-        None => true,
-    };
     match value.kind {
         ExactValueKind::Natural => {
-            if value.first.is_zero() || value.first.is_negative() {
-                Magnitude::NonPositive
-            } else {
+            if is_positive(&value.first) {
                 Magnitude::AtLeastOne
+            } else {
+                Magnitude::NonPositive
             }
         }
         ExactValueKind::DecimalLiteral | ExactValueKind::Decimal => {
-            if value.first.is_zero() || value.first.is_negative() {
-                Magnitude::NonPositive
-            } else if below_one(&value.first, &value.second) {
+            if !is_positive(&value.first) {
+                return Magnitude::NonPositive;
+            }
+            let below_one = match value.second.to_u64() {
+                Some(scale) => u64::try_from(value.first.as_str().len()).is_ok_and(|d| d <= scale),
+                None => true,
+            };
+            if below_one {
                 Magnitude::UnitInterval
             } else {
                 Magnitude::AtLeastOne
             }
         }
         ExactValueKind::Rational => {
-            let (numerator, denominator) = (&value.first, &value.second);
-            if denominator.is_zero() {
-                return Magnitude::ZeroDenominator;
-            }
-            let (numerator, denominator) = if denominator.is_negative() {
-                (numerator.neg(), denominator.neg())
-            } else {
-                (numerator.clone(), denominator.clone())
-            };
-            if numerator.is_zero() || numerator.is_negative() {
+            let (numerator, numerator_negative) = unsigned(&value.first);
+            let (denominator, denominator_negative) = unsigned(&value.second);
+            if denominator == "0" {
+                Magnitude::ZeroDenominator
+            } else if numerator == "0" || numerator_negative != denominator_negative {
                 Magnitude::NonPositive
-            } else if numerator < denominator {
+            } else if digits_less(numerator, denominator) {
                 Magnitude::UnitInterval
             } else {
                 Magnitude::AtLeastOne
@@ -861,23 +884,32 @@ fn magnitude(value: &ExactValueForm) -> Magnitude {
     }
 }
 
-/// `value` as `numerator / denominator` with a positive denominator, or
-/// `None` for a zero denominator or a scale beyond [`MAX_EXPANDED_SCALE`].
-fn ratio(value: &ExactValueForm) -> Option<(Integer, Integer)> {
+/// `value` as `numerator / denominator` with a positive denominator, built
+/// under the stage's bounds, or `None` for a zero denominator or a scale
+/// beyond [`MAX_EXPANDED_SCALE`].
+fn ratio(value: &ExactValueForm, exact: Exact<'_>) -> Result<Option<(Integer, Integer)>, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
+    let first = || value.first.to_integer(bounds, storage);
     match value.kind {
-        ExactValueKind::Natural => Some((value.first.clone(), Integer::one())),
+        ExactValueKind::Natural => Ok(Some((first()?, Integer::one()))),
         ExactValueKind::DecimalLiteral | ExactValueKind::Decimal => {
-            let scale = value.second.to_u64().filter(|s| *s <= MAX_EXPANDED_SCALE)?;
-            Some((value.first.clone(), Integer::power_of_ten(scale)))
+            match value.second.to_u64().filter(|s| *s <= MAX_EXPANDED_SCALE) {
+                Some(scale) => Ok(Some((
+                    first()?,
+                    Integer::power_of_ten(scale, bounds, storage)?,
+                ))),
+                None => Ok(None),
+            }
         }
         ExactValueKind::Rational => {
-            let (numerator, denominator) = (&value.first, &value.second);
+            let numerator = first()?;
+            let denominator = value.second.to_integer(bounds, storage)?;
             if denominator.is_zero() {
-                None
+                Ok(None)
             } else if denominator.is_negative() {
-                Some((numerator.neg(), denominator.neg()))
+                Ok(Some((exact.neg(&numerator)?, exact.neg(&denominator)?)))
             } else {
-                Some((numerator.clone(), denominator.clone()))
+                Ok(Some((numerator, denominator)))
             }
         }
     }
@@ -925,23 +957,25 @@ fn confidence_name(key: ConfidenceKey) -> &'static str {
     }
 }
 
-fn claim(form: &ProbabilisticForm) -> Vec<ProbabilisticCause> {
+fn claim(form: &ProbabilisticForm, exact: Exact<'_>) -> Result<Vec<ProbabilisticCause>, Stop> {
     let mut causes = Vec::new();
     let claim = &form.name.name;
     let qualitative =
-        |value: &ExactValueForm, causes: &mut Vec<ProbabilisticCause>| match magnitude(value) {
-            Magnitude::UnitInterval => true,
-            Magnitude::ZeroDenominator => {
-                causes.push(ProbabilisticCause::ZeroDenominator { span: value.span });
-                false
-            }
-            Magnitude::NonPositive | Magnitude::AtLeastOne => {
-                causes.push(ProbabilisticCause::QualitativeThreshold {
-                    claim: claim.clone(),
-                    qualitative_form: qualitative_form(value),
-                    span: value.span,
-                });
-                false
+        |value: &ExactValueForm, causes: &mut Vec<ProbabilisticCause>| -> Result<bool, Stop> {
+            match magnitude(value) {
+                Magnitude::UnitInterval => Ok(true),
+                Magnitude::ZeroDenominator => {
+                    causes.push(ProbabilisticCause::ZeroDenominator { span: value.span });
+                    Ok(false)
+                }
+                Magnitude::NonPositive | Magnitude::AtLeastOne => {
+                    causes.push(ProbabilisticCause::QualitativeThreshold {
+                        claim: claim.clone(),
+                        qualitative_form: qualitative_form(value, exact)?,
+                        span: value.span,
+                    });
+                    Ok(false)
+                }
             }
         };
     // The probability, level or fraction the confidence parameters are
@@ -961,20 +995,28 @@ fn claim(form: &ProbabilisticForm) -> Vec<ProbabilisticCause> {
             });
         }
     }
-    let theta = theta.filter(|theta| qualitative(theta, &mut causes));
-    confidence(form, theta, &mut causes);
-    causes
+    let theta = match theta {
+        Some(theta) if qualitative(theta, &mut causes)? => Some(theta),
+        _ => None,
+    };
+    confidence(form, theta, &mut causes, exact)?;
+    Ok(causes)
 }
 
-fn qualitative_form(value: &ExactValueForm) -> Option<QualitativeForm> {
-    let (numerator, denominator) = ratio(value)?;
-    if numerator.is_zero() {
+fn qualitative_form(
+    value: &ExactValueForm,
+    exact: Exact<'_>,
+) -> Result<Option<QualitativeForm>, Stop> {
+    let Some((numerator, denominator)) = ratio(value, exact)? else {
+        return Ok(None);
+    };
+    Ok(if numerator.is_zero() {
         Some(QualitativeForm::Possible)
     } else if numerator == denominator {
         Some(QualitativeForm::Always)
     } else {
         None
-    }
+    })
 }
 
 /// A claim states `alpha`, `beta` and `indifference` each once, or none; when
@@ -984,9 +1026,10 @@ fn confidence(
     form: &ProbabilisticForm,
     theta: Option<&ExactValueForm>,
     causes: &mut Vec<ProbabilisticCause>,
-) {
+    exact: Exact<'_>,
+) -> Result<(), Stop> {
     let Some(first) = form.confidence.first() else {
-        return;
+        return Ok(());
     };
     let claim = &form.name.name;
     let mut partial = Vec::new();
@@ -1023,7 +1066,7 @@ fn confidence(
     }
     if !partial.is_empty() {
         causes.extend(partial);
-        return;
+        return Ok(());
     }
     let value = |key: ConfidenceKey| seen.iter().find(|item| item.key == key);
     let (Some(alpha), Some(beta), Some(indifference)) = (
@@ -1031,7 +1074,7 @@ fn confidence(
         value(ConfidenceKey::Beta),
         value(ConfidenceKey::Indifference),
     ) else {
-        return;
+        return Ok(());
     };
     let invalid = |item: &ConfidenceItemForm| ProbabilisticCause::InvalidConfidence {
         claim: claim.clone(),
@@ -1048,17 +1091,25 @@ fn confidence(
         Magnitude::NonPositive | Magnitude::ZeroDenominator
     ) {
         causes.push(invalid(indifference));
-        return;
+        return Ok(());
     }
-    let (Some(theta), Some((iota_n, iota_d))) = (theta.and_then(ratio), ratio(&indifference.value))
-    else {
-        return;
+    let theta = match theta {
+        Some(theta) => ratio(theta, exact)?,
+        None => None,
     };
-    let (theta_n, theta_d) = theta;
+    let (Some((theta_n, theta_d)), Some((iota_n, iota_d))) =
+        (theta, ratio(&indifference.value, exact)?)
+    else {
+        return Ok(());
+    };
     // θ − ι > 0 and θ + ι < 1, over the common denominator θd · ιd.
-    let below = theta_n.mul(&iota_d).sub(&iota_n.mul(&theta_d));
-    let above = theta_n.mul(&iota_d).add(&iota_n.mul(&theta_d));
-    if below.is_zero() || below.is_negative() || above >= theta_d.mul(&iota_d) {
+    let theta_scaled = exact.mul(&theta_n, &iota_d)?;
+    let iota_scaled = exact.mul(&iota_n, &theta_d)?;
+    let below = exact.sub(&theta_scaled, &iota_scaled)?;
+    let above = exact.add(&theta_scaled, &iota_scaled)?;
+    let common = exact.mul(&theta_d, &iota_d)?;
+    if below.is_zero() || below.is_negative() || !exact.less(&above, &common)? {
         causes.push(invalid(indifference));
     }
+    Ok(())
 }

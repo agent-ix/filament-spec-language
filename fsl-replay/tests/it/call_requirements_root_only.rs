@@ -1,37 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1089 (FR-395-AC-9): a consumer reaches `run_with_requirements`, its
 //! result types and `run`'s call types through the `fsl_replay` root alone.
-//! This file names no `fsl_replay::spine`, `fsl_semantics` or `filament_exact`
-//! item, so it stops compiling if the facade needs one. `SuppliedLimits`
-//! comes from its owner, `filament_semantic_value` (FR-403).
+//! The call's execution context is built with the route constructors
+//! (`fsl_replay_spine::route`), which the crate root does not re-export, so
+//! this file no longer names the root alone (context gap, QSL-4944).
+//! `SuppliedLimits` comes from its owner, `filament_semantic_value` (FR-403).
 
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_replay::{
     run_with_requirements, Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal,
     CallValue, Cancel, CancelCause, CompileRefusal, DependencyInput, Integer, LibraryName,
-    ObjectEnvironment, RunRefusal, ScalarLimits, SourceIdentity, SpineLimits, Value,
+    ObjectEnvironment, RunRefusal, SourceIdentity, SpineLimits, Value,
 };
+use fsl_replay_base::test_support::scalar_limits;
+use fsl_replay_spine::route::{route_bounds, route_exec};
 use ix_trace_rs::trace;
 
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
      function inc using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
-
-fn accounting() -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: 1_000_000,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    }
-}
 
 fn run(source: &str, cancel: &Cancel) -> Result<fsl_replay::RunWithRequirements, Box<RunRefusal>> {
     let call = Call {
@@ -44,7 +31,8 @@ fn run(source: &str, cancel: &Cancel) -> Result<fsl_replay::RunWithRequirements,
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: accounting(),
+        accounting: scalar_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -66,7 +54,9 @@ fn run(source: &str, cancel: &Cancel) -> Result<fsl_replay::RunWithRequirements,
         &objects,
         cancel,
     );
-    run_with_requirements(request, |_, _| ()).map(|(run, ())| run)
+    let bounds = route_bounds(scalar_limits(), cancel);
+    let exec = route_exec(&bounds);
+    run_with_requirements(request, &exec, |_, _| ()).map(|(run, ())| run)
 }
 
 /// The whole consumer path: call, read the id, the outcome's payloads and the

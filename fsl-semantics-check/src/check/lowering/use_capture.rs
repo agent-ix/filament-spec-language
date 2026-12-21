@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original consuming edges, independent of structural node sharing.
 
-use filament_contract_model::{CheckedUseLocationSlot as Slot, NativeJoinChargeKind};
+use filament_contract_model::CheckedUseLocationSlot as Slot;
 use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use ix_trace_rs::implements;
@@ -33,25 +33,15 @@ pub trait SourceUseBudget {
     /// The owner's original typed denial.
     type Error;
 
-    /// Admit work or logical storage before inspection or allocation.
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        locus: SourceUseLocus,
-    ) -> Result<(), Self::Error>;
+    /// Admit `amount` discrete visits before the inspection they cover.
+    fn visit(&mut self, amount: u128, locus: SourceUseLocus) -> Result<(), Self::Error>;
 }
 
 impl<B: SourceUseBudget + ?Sized> SourceUseBudget for &mut B {
     type Error = B::Error;
     #[implements("FSpec-FR-322-AC-666")]
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        locus: SourceUseLocus,
-    ) -> Result<(), Self::Error> {
-        (**self).charge(kind, amount, locus)
+    fn visit(&mut self, amount: u128, locus: SourceUseLocus) -> Result<(), Self::Error> {
+        (**self).visit(amount, locus)
     }
 }
 
@@ -368,14 +358,13 @@ impl Captures {
     }
 }
 
-fn charge<B: SourceUseBudget>(
+fn visit<B: SourceUseBudget>(
     budget: &mut B,
-    kind: NativeJoinChargeKind,
     amount: u128,
     locus: SourceUseLocus,
 ) -> Result<(), SourceUseRefusal<B::Error>> {
     budget
-        .charge(kind, amount, locus)
+        .visit(amount, locus)
         .map_err(SourceUseRefusal::Budget)
 }
 
@@ -385,11 +374,7 @@ fn push<T, B: SourceUseBudget>(
     locus: SourceUseLocus,
     budget: &mut B,
 ) -> Result<(), SourceUseRefusal<B::Error>> {
-    charge(budget, NativeJoinChargeKind::Work, 1, locus)?;
-    if values.capacity() == 0 {
-        charge(budget, NativeJoinChargeKind::Storage, 1, locus)?;
-    }
-    charge(budget, NativeJoinChargeKind::Storage, 1, locus)?;
+    visit(budget, 1, locus)?;
     if values.len() == values.capacity() {
         let required = values
             .len()
@@ -457,7 +442,7 @@ impl<'g> SourceUseRoots<'g> {
     fn advance<B: SourceUseBudget>(&mut self, budget: &mut B) -> RootSelection<'g, B::Error> {
         while let Some(owner) = self.captures.owners.get(self.owner) {
             let locus = SourceUseLocus::Root(self.owner);
-            charge(budget, NativeJoinChargeKind::Work, 1, locus)?;
+            visit(budget, 1, locus)?;
             let (declaration, occurrence) = self.captures.record(owner.claim)?;
             if self
                 .occurrences
@@ -516,12 +501,7 @@ impl<'g> SourceUseRoots<'g> {
                 self.part = None;
             }
             if let Some(at) = self.pending.pop() {
-                charge(
-                    budget,
-                    NativeJoinChargeKind::Work,
-                    1,
-                    SourceUseLocus::Edge(at),
-                )?;
+                visit(budget, 1, SourceUseLocus::Edge(at))?;
                 let edge = self
                     .captures
                     .edges
@@ -586,7 +566,7 @@ impl<'g> SourceUseLocations<'g> {
     ) -> Result<Option<SourceUseLocation<'g>>, SourceUseRefusal<B::Error>> {
         if let Some(at) = self.interval.take() {
             let locus = SourceUseLocus::Edge(at);
-            charge(budget, NativeJoinChargeKind::Work, 1, locus)?;
+            visit(budget, 1, locus)?;
             let edge = self
                 .captures
                 .edges
@@ -595,12 +575,7 @@ impl<'g> SourceUseLocations<'g> {
             let (Some(record), Some(interval)) = (edge.record, edge.interval.as_ref()) else {
                 return Err(SourceUseRefusal::Inconsistent(locus));
             };
-            charge(
-                budget,
-                NativeJoinChargeKind::Work,
-                1,
-                SourceUseLocus::Record(record),
-            )?;
+            visit(budget, 1, SourceUseLocus::Record(record))?;
             let (application, occurrence) = self.captures.record(record)?;
             let visit = self.visit;
             self.visit = visit
@@ -616,7 +591,7 @@ impl<'g> SourceUseLocations<'g> {
         }
         while let Some(at) = self.pending.pop() {
             let locus = SourceUseLocus::Edge(at);
-            charge(budget, NativeJoinChargeKind::Work, 1, locus)?;
+            visit(budget, 1, locus)?;
             let edge = self
                 .captures
                 .edges
@@ -633,12 +608,7 @@ impl<'g> SourceUseLocations<'g> {
                 }
             }
             if let Some(record) = edge.record {
-                charge(
-                    budget,
-                    NativeJoinChargeKind::Work,
-                    1,
-                    SourceUseLocus::Record(record),
-                )?;
+                visit(budget, 1, SourceUseLocus::Record(record))?;
                 let (application, occurrence) = self.captures.record(record)?;
                 let location = self
                     .occurrences
@@ -673,26 +643,21 @@ mod tests {
 
     #[derive(Clone, Copy, Debug, Eq, PartialEq)]
     struct Denied {
-        kind: NativeJoinChargeKind,
         amount: u128,
         locus: SourceUseLocus,
     }
 
     struct Budget {
-        work: u128,
-        storage: u128,
-        work_limit: u128,
-        storage_limit: u128,
+        visits: u128,
+        limit: u128,
         denied: Option<Denied>,
     }
 
     impl Budget {
-        fn finite(work_limit: u128, storage_limit: u128) -> Self {
+        fn finite(limit: u128) -> Self {
             Self {
-                work: 0,
-                storage: 0,
-                work_limit,
-                storage_limit,
+                visits: 0,
+                limit,
                 denied: None,
             }
         }
@@ -700,35 +665,27 @@ mod tests {
 
     impl SourceUseBudget for Budget {
         type Error = Denied;
-        fn charge(
-            &mut self,
-            kind: NativeJoinChargeKind,
-            amount: u128,
-            locus: SourceUseLocus,
-        ) -> Result<(), Denied> {
+        fn visit(&mut self, amount: u128, locus: SourceUseLocus) -> Result<(), Denied> {
             if let Some(denied) = self.denied {
                 return Err(denied);
             }
-            let (used, limit) = match kind {
-                NativeJoinChargeKind::Work => (&mut self.work, self.work_limit),
-                NativeJoinChargeKind::Storage => (&mut self.storage, self.storage_limit),
-            };
-            if amount > limit.saturating_sub(*used) {
-                let denied = Denied {
-                    kind,
-                    amount,
-                    locus,
-                };
+            if amount > self.limit.saturating_sub(self.visits) {
+                let denied = Denied { amount, locus };
                 self.denied = Some(denied);
                 return Err(denied);
             }
-            *used += amount;
+            self.visits += amount;
             Ok(())
         }
     }
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new("capture", vec![PathSegment::Text(name.to_owned())], 0).expect("fixture key")
+        crate::check::test_exact::node_key_of(
+            "capture",
+            vec![PathSegment::Text(name.to_owned())],
+            0,
+        )
+        .expect("fixture key")
     }
 
     fn fixture() -> (Captures, DeclarationOccurrences<Location>) {
@@ -736,17 +693,30 @@ mod tests {
         let claim = key("claim");
         let application = key("shared");
         let declaration = Location::root(ExpressionOwner::Expression);
-        let claim_origin = occurrences.record(claim.clone(), OccurrenceRole::Claim, declaration);
-        let first = occurrences.record(
-            application.clone(),
-            OccurrenceRole::Expression,
-            Location::at(ExpressionOwner::Expression, &[9]),
-        );
-        let second = occurrences.record(
-            application.clone(),
-            OccurrenceRole::Expression,
-            Location::at(ExpressionOwner::Expression, &[1]),
-        );
+        let claim_origin = occurrences
+            .record(
+                claim.clone(),
+                OccurrenceRole::Claim,
+                declaration,
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
+        let first = occurrences
+            .record(
+                application.clone(),
+                OccurrenceRole::Expression,
+                Location::at(ExpressionOwner::Expression, &[9]),
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
+        let second = occurrences
+            .record(
+                application.clone(),
+                OccurrenceRole::Expression,
+                Location::at(ExpressionOwner::Expression, &[1]),
+                crate::check::test_exact::exact(),
+            )
+            .expect("within the fixture limits");
         let records = vec![
             Record {
                 node: claim.into(),
@@ -818,7 +788,7 @@ mod tests {
     #[trace("FR-531-AC-65", "FR-531-AC-66")]
     fn source_use_keeps_descending_selected_occurrences_and_two_parents() {
         let (captures, occurrences) = fixture();
-        let mut budget = Budget::finite(1_000, 1_000);
+        let mut budget = Budget::finite(1_000);
         let root = captures
             .roots(&occurrences)
             .next_root(&mut budget)
@@ -847,7 +817,7 @@ mod tests {
         let (mut captures, occurrences) = fixture();
         captures.edges[2].follow_children = false;
         let retained_children = captures.edges[2].children.clone();
-        let mut budget = Budget::finite(1_000, 1_000);
+        let mut budget = Budget::finite(1_000);
         let root = captures
             .roots(&occurrences)
             .next_root(&mut budget)
@@ -870,16 +840,12 @@ mod tests {
             .expect("opaque root selection")
             .expect("opaque root");
         let mut cursor = root.locations(&mut budget).expect("opaque setup");
-        let before = (budget.work, budget.storage);
+        let before = budget.visits;
         assert!(cursor
             .next_location(&mut budget)
             .expect("opaque edge")
             .is_none());
-        assert_eq!(budget.work - before.0, 1, "the original edge read is paid");
-        assert_eq!(
-            budget.storage, before.1,
-            "no child stack entry is allocated"
-        );
+        assert_eq!(budget.visits - before, 1, "the original edge read is paid");
         assert_eq!(captures.edges[2].children, retained_children);
     }
 
@@ -890,11 +856,14 @@ mod tests {
         let root_key = key("formula");
         let atom_key = key("holds");
         for node in [root_key, atom_key] {
-            let origin = occurrences.record(
-                node.clone(),
-                OccurrenceRole::Expression,
-                Location::root(ExpressionOwner::Expression),
-            );
+            let origin = occurrences
+                .record(
+                    node.clone(),
+                    OccurrenceRole::Expression,
+                    Location::root(ExpressionOwner::Expression),
+                    crate::check::test_exact::exact(),
+                )
+                .expect("within the fixture limits");
             captures.records.push(Record {
                 node: node.into(),
                 origin: Some(origin),
@@ -916,7 +885,7 @@ mod tests {
         });
         captures.owners[0].direct.clear();
         captures.owners[0].formula = Some(6);
-        let mut budget = Budget::finite(10_000, 10_000);
+        let mut budget = Budget::finite(10_000);
         let mut roots = captures.roots(&occurrences);
         let mut slots = Vec::new();
         while let Some(root) = roots.next_root(&mut budget).expect("raw roots") {
@@ -954,14 +923,14 @@ mod tests {
                 .expect("root");
             root.locations(budget).expect("setup allowance")
         };
-        let mut measured = Budget::finite(1_000, 1_000);
+        let mut measured = Budget::finite(1_000);
         let mut cursor = run(&mut measured);
         while cursor
             .next_location(&mut measured)
             .expect("measured allowance")
             .is_some()
         {}
-        let mut exact = Budget::finite(measured.work, measured.storage);
+        let mut exact = Budget::finite(measured.visits);
         let mut cursor = run(&mut exact);
         let mut count = 0;
         while cursor
@@ -972,29 +941,21 @@ mod tests {
             count += 1;
         }
         assert_eq!(count, 3);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            let mut budget = Budget::finite(
-                measured.work - u128::from(kind == NativeJoinChargeKind::Work),
-                measured.storage - u128::from(kind == NativeJoinChargeKind::Storage),
-            );
-            let mut cursor = run(&mut budget);
-            loop {
-                match cursor.next_location(&mut budget) {
-                    Ok(Some(_)) => {}
-                    Err(SourceUseRefusal::Budget(denied)) => {
-                        assert_eq!(denied.kind, kind);
-                        break;
-                    }
-                    other => panic!("one short must refuse: {other:?}"),
-                }
+        let mut budget = Budget::finite(measured.visits - 1);
+        let mut cursor = run(&mut budget);
+        loop {
+            match cursor.next_location(&mut budget) {
+                Ok(Some(_)) => {}
+                Err(SourceUseRefusal::Budget(_)) => break,
+                other => panic!("one short must refuse: {other:?}"),
             }
-            let prefix = (budget.work, budget.storage, budget.denied);
-            assert!(cursor
-                .next_location(&mut budget)
-                .expect("denied cursor is fused")
-                .is_none());
-            assert_eq!(prefix, (budget.work, budget.storage, budget.denied));
         }
+        let prefix = (budget.visits, budget.denied);
+        assert!(cursor
+            .next_location(&mut budget)
+            .expect("denied cursor is fused")
+            .is_none());
+        assert_eq!(prefix, (budget.visits, budget.denied));
     }
 
     #[test]
@@ -1026,7 +987,7 @@ mod tests {
             });
             root = next;
         }
-        let mut budget = Budget::finite(1_000_000, 1_000_000);
+        let mut budget = Budget::finite(1_000_000);
         for (target, expected) in [(deep, 1), (root, 4096)] {
             captures.owners[0].direct[0].1 = Some(target);
             let mut roots = captures.roots(&occurrences);

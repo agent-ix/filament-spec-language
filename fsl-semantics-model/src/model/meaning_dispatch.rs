@@ -5,8 +5,10 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
+use filament_exact::{Bounds, StorageBudget};
+
 use super::domain_package::DomainPackageRecord;
-use super::intake::{meaning, PendingFrame};
+use super::intake::{meaning, PendingFrame, ReadFailure};
 use super::normalize::Refusals;
 
 /// Shared inputs for a meaning-specific binder. Every binder receives the
@@ -24,6 +26,10 @@ pub(super) struct MeaningBindingContext<'a, 'm> {
     pub(super) construct_shape: Option<&'a str>,
     pub(super) records: &'a mut Vec<DomainPackageRecord>,
     pub(super) pending: &'a mut Vec<PendingFrame>,
+    /// The caller's bounds for every kernel value the binder reads.
+    pub(super) bounds: &'a Bounds,
+    /// The caller's storage owner for every kernel value the binder retains.
+    pub(super) storage: &'a StorageBudget,
 }
 
 /// Route the FR-208 meanings with dedicated binder modules. `None` leaves
@@ -33,18 +39,20 @@ pub(super) struct MeaningBindingContext<'a, 'm> {
 pub(super) fn bind(
     meaning_id: &str,
     context: &mut MeaningBindingContext<'_, '_>,
-) -> Option<Result<(), Refusals>> {
+) -> Option<Result<(), ReadFailure<Refusals>>> {
     Some(match meaning_id {
-        meaning::RECORD_VALUE_TYPE => super::record_value::bind(context).map_err(Refusals::from),
-        meaning::EVENT_TYPE => super::event::bind(context).map_err(Refusals::from),
-        meaning::STATE_MACHINE => super::state_machine::bind(context).map_err(Refusals::from),
-        meaning::PROCESS => super::process::bind(context).map_err(Refusals::from),
+        meaning::RECORD_VALUE_TYPE => super::record_value::bind(context).map_err(ReadFailure::from),
+        meaning::EVENT_TYPE => super::event::bind(context).map_err(ReadFailure::from),
+        meaning::STATE_MACHINE => super::state_machine::bind(context).map_err(ReadFailure::from),
+        meaning::PROCESS => super::process::bind(context).map_err(ReadFailure::from),
         meaning::PERSISTENCE_INTERFACE => {
-            super::persistence_interface::bind(context).map_err(Refusals::from)
+            super::persistence_interface::bind(context).map_err(ReadFailure::from)
         }
-        meaning::NAMESPACE => super::namespace::bind(context).map_err(Refusals::from),
-        meaning::VARIANT_TYPE => super::variant_type::bind(context),
-        meaning::TUPLE_VALUE_TYPE => super::tuple_value_type::bind(context),
+        meaning::NAMESPACE => super::namespace::bind(context).map_err(ReadFailure::from),
+        meaning::VARIANT_TYPE => super::variant_type::bind(context).map_err(ReadFailure::from),
+        meaning::TUPLE_VALUE_TYPE => {
+            super::tuple_value_type::bind(context).map_err(ReadFailure::from)
+        }
         _ => return None,
     })
 }

@@ -34,26 +34,29 @@ use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{CardinalityBound, CollectionKind, CollectionType, Meter, ValueType};
+use filament_checked::model::domain_package::OperationEffect;
+use filament_exact::Stop;
+use filament_exact::{CardinalityBound, CollectionKind, CollectionType, ValueType};
 use fsl_foundation::IntakeLimits;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::conformance::{resolve_redefinition_target, RedefinitionTargetOutcome};
 use fsl_semantics::model::dispatch::GeneralizationClosure;
-use filament_checked::model::domain_package::OperationEffect;
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord};
 use fsl_semantics::model::index::ModelIndex;
 use fsl_semantics::model::intake::{
     admit, meaning, read_domain_package, read_records, ModelPackageDocument, ModelPackageInput,
+    ReadFailure,
 };
+use fsl_semantics::model::model_query::{evaluate_all_instances, ModelQueryHalt};
 use fsl_semantics::model::normalize::{
     normalize_shared, EffectiveView, ModelRefusal, NormalizeOutcome,
 };
 use fsl_semantics::model::population::PopulationBinding;
-use fsl_semantics::model::population::{
-    admit_binding, admit_invocation, AdmissionMeter, AdmissionOutcome, InvocationContext,
-    InvocationDelta, PopulationAdmissionLimits, PopulationDocument, PopulationMember,
+use fsl_semantics_model::model::population::{
+    admit_binding_bounded, admit_invocation_bounded, BoundedAdmissionOutcome, InvocationBinding,
+    InvocationContext, InvocationDelta, PopulationAdmissionLimits, PopulationDocument,
+    PopulationMember,
 };
-use fsl_semantics::model::model_query::{evaluate_all_instances, ModelQueryHalt};
 use serde_json::{json, Value};
 
 /// Package sizes in the widening-redefinition benchmark and probe.
@@ -320,12 +323,14 @@ pub fn offer(document: Vec<u8>) -> Offer {
 }
 
 /// Which intake stage refused.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum IntakeFailure {
     /// FR-154's four-check admission table (`intake::admit`) refused.
     Admit(Box<ModelRefusal>),
     /// The per-node reader (`intake::read_records`) refused these nodes.
     Read(Vec<ModelRefusal>),
+    /// The caller's kernel bounds or storage stopped package reading.
+    Stopped(Stop),
 }
 
 // Every call into `model::intake` goes through the three functions below,
@@ -345,22 +350,32 @@ pub fn admit_offer(
 }
 
 /// Parse package bytes the way `admit` does (`fsl_model_intake::parse_document`).
-pub fn parse_document(bytes: &[u8]) -> Result<ModelPackageDocument, Box<ModelRefusal>> {
-    fsl_model_intake::parse_document(bytes, IntakeLimits::default()).map_err(Box::new)
+pub fn parse_document(bytes: &[u8]) -> Result<ModelPackageDocument, ReadFailure<ModelRefusal>> {
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    fsl_model_intake::parse_document(bytes, IntakeLimits::default(), &bounds, &storage)
 }
 
 /// The per-node reader (`intake::read_records`) over an admitted document.
 pub fn read(
     document: &ModelPackageDocument,
-) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    read_records(PACKAGE, document)
+) -> Result<Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>>, Stop> {
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    read_records(PACKAGE, document, &bounds, &storage)
 }
 
 /// FR-154 intake: [`admit_offer`], then `read_domain_package` so the resulting
 /// package retains each declaration's original meaning and FCD provenance.
 pub fn intake(offer: &Offer) -> Result<DomainPackage, IntakeFailure> {
     let (selection, document) = admit_offer(offer).map_err(IntakeFailure::Admit)?;
-    read_domain_package(selection, &document).map_err(IntakeFailure::Read)
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    match read_domain_package(selection, &document, &bounds, &storage) {
+        Ok(Ok(package)) => Ok(package),
+        Ok(Err(refusals)) => Err(IntakeFailure::Read(refusals)),
+        Err(stop) => Err(IntakeFailure::Stopped(stop)),
+    }
 }
 
 /// FR-150 normalization of `domain_package` under the default limits (NFR-012). The
@@ -375,15 +390,13 @@ pub fn view(domain_package: &Arc<DomainPackage>) -> EffectiveView {
     view_with_limits(domain_package, ModelNormalizationLimits::default())
 }
 
-/// FR-153 normalization for benchmark shapes whose size exceeds the
-/// production work-unit default. Other limits retain their production
+/// FR-153 normalization for benchmark shapes whose ancestor chain exceeds
+/// the production ancestor-step bound. Other limits retain their production
 /// values so the timed work still exercises the normal admission path.
 pub fn view_for_large_shape(domain_package: &Arc<DomainPackage>) -> EffectiveView {
     view_with_limits(
         domain_package,
-        ModelNormalizationLimits::default()
-            .with_work_units(u64::MAX)
-            .with_ancestor_steps(u64::MAX),
+        ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX),
     )
 }
 
@@ -393,7 +406,9 @@ pub fn view_with_limits(
     domain_package: &Arc<DomainPackage>,
     limits: ModelNormalizationLimits,
 ) -> EffectiveView {
-    match normalize_shared(Arc::clone(domain_package), limits) {
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    match normalize_shared(Arc::clone(domain_package), limits, &bounds, &storage) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("the generated package normalizes: {other:?}"),
     }
@@ -417,15 +432,22 @@ pub fn population_document(shape: ModelShape, members: usize) -> PopulationDocum
 
 /// FR-153 binding admission of `document` into `Pop`, with a closed
 /// subtype closure and a declared maximum of `document`'s own size.
-pub fn admit_population(view: &EffectiveView, document: &PopulationDocument) -> AdmissionOutcome {
-    let mut meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-    admit_binding(
+pub fn admit_population(
+    view: &EffectiveView,
+    document: &PopulationDocument,
+) -> Result<BoundedAdmissionOutcome, Stop> {
+    let limits = PopulationAdmissionLimits::default();
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    admit_binding_bounded(
         view,
         document,
         &key("Pop"),
         GeneralizationClosure::Closed,
         Some(u64::try_from(document.members.len()).unwrap_or(u64::MAX)),
-        &mut meter,
+        &limits,
+        &bounds,
+        &storage,
     )
 }
 
@@ -437,12 +459,13 @@ pub fn admit_population(view: &EffectiveView, document: &PopulationDocument) -> 
 pub fn admit_unchanged_invocation(
     view: &EffectiveView,
     document: &PopulationDocument,
-) -> AdmissionOutcome {
+) -> Result<BoundedAdmissionOutcome, Stop> {
     let population = key("Pop");
     let effect = OperationEffect::default();
-    let mut pre_meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-    let mut post_meter = AdmissionMeter::new(PopulationAdmissionLimits::default());
-    admit_invocation(
+    let limits = PopulationAdmissionLimits::default();
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    admit_invocation_bounded(
         InvocationContext {
             view,
             population: &population,
@@ -456,8 +479,10 @@ pub fn admit_unchanged_invocation(
             declared_created: &[],
             declared_deleted: &[],
         },
-        &mut pre_meter,
-        &mut post_meter,
+        &InvocationBinding::default(),
+        &limits,
+        &bounds,
+        &storage,
     )
 }
 
@@ -467,12 +492,15 @@ pub fn admit_unchanged_invocation(
 /// # Panics
 ///
 /// Panics when intake or admission refuses: every generated shape is valid.
-pub fn admitted(shape: ModelShape, members: usize) -> (Arc<DomainPackage>, PopulationBinding) {
+pub fn admitted(
+    shape: ModelShape,
+    members: usize,
+) -> Result<(Arc<DomainPackage>, PopulationBinding), Stop> {
     let domain_package =
         Arc::new(intake(&offer(document(shape))).expect("the generated document passes intake"));
     let effective = view(&domain_package);
-    match admit_population(&effective, &population_document(shape, members)) {
-        AdmissionOutcome::Admitted(binding) => (domain_package, binding),
+    match admit_population(&effective, &population_document(shape, members))? {
+        BoundedAdmissionOutcome::Admitted(binding) => Ok((domain_package, binding)),
         other => panic!("the generated population admits: {other:?}"),
     }
 }
@@ -498,8 +526,9 @@ pub fn query_all_instances_of_root(
         ValueType::Reference(root),
         Some(CardinalityBound::new(0, maximum).expect("0 <= any maximum")),
     );
-    let mut meter = Meter::new(crate::check::SCALAR_UNLIMITED);
-    evaluate_all_instances(binding, &collection, &mut meter)
+    let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    evaluate_all_instances(binding, &collection, &bounds, &storage)
 }
 
 /// `resolve_redefinition_target` for the chain root's field: one model
@@ -530,14 +559,14 @@ mod tests {
     #[test]
     fn smallest_shape_admits_and_queries() {
         let shape = ModelShape { types: 1, depth: 0 };
-        let (domain_package, binding) = admitted(shape, 1);
+        let (domain_package, binding) = admitted(shape, 1).expect("bounded population admission");
         assert_eq!(domain_package.records.len(), 3);
         assert!(query_all_instances_of_root(&binding).is_ok());
         let effective = view(&domain_package);
         assert!(resolve_root_field_redefinition(effective.model_index()).is_ok());
         assert!(matches!(
             admit_unchanged_invocation(&effective, &population_document(shape, 1)),
-            AdmissionOutcome::Admitted(_)
+            Ok(BoundedAdmissionOutcome::Admitted(_))
         ));
     }
 
@@ -614,8 +643,21 @@ mod tests {
             serde_json::from_slice(&seed).expect("the generated document is JSON");
         value["types"][0]["fields"][0]["typeRef"] = json!("ix://bench/model/Absent");
         let bytes = serde_json::to_vec(&value).expect("the invalid fixture serializes");
-        let refusals = fsl_model_intake::parse_document_with_causes(&bytes, IntakeLimits::default())
-            .expect_err("the byte reader rejects the absent field type");
+        let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+        let storage = crate::route::builder();
+        let failure = fsl_model_intake::parse_document_with_causes(
+            &bytes,
+            IntakeLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect_err("the byte reader rejects the absent field type");
+        let refusals = match failure {
+            ReadFailure::Refused(refusals) => refusals,
+            ReadFailure::Stopped(stop) => {
+                panic!("the invalid package is refused without a bounded stop: {stop:?}")
+            }
+        };
         let refusals: Vec<_> = refusals.iter().collect();
         assert_eq!(
             refusals.len(),
@@ -645,7 +687,14 @@ mod tests {
             "agent-ix.semantic-ir.UNRESOLVED_TYPE_REF",
             " at /ir/types/0/fields/0/typeRef: "
         )));
-        let first = parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
+        let first =
+            parse_document(&bytes).expect_err("the benchmark reader refuses the same bytes");
+        let first = match first {
+            ReadFailure::Refused(first) => first,
+            ReadFailure::Stopped(stop) => {
+                panic!("the invalid package is refused without a bounded stop: {stop:?}")
+            }
+        };
         assert_eq!(first.cause, refusal.cause);
     }
 
@@ -675,7 +724,14 @@ mod tests {
             serde_json::to_vec(&value).expect("the invalid fixture serializes"),
         ))
         .expect("intake retains a declaration refusal until normalization charges records");
-        let (outcome, meter) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+        let bounds = crate::route::bounds(crate::check::SCALAR_UNLIMITED);
+        let storage = crate::route::builder();
+        let (outcome, meter) = normalize_with_meter(
+            &package,
+            ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
+        );
         assert_eq!(
             meter.admission_count(),
             4,

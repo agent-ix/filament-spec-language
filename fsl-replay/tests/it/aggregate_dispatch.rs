@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-480-AC-3: cross-unit dispatch links model aliases to shared declarations.
 
-use filament_exact::{
-    Cancel, FieldValue, Integer, LimitKind, Meter, ObjectId, ObjectReference, UniverseId,
-    Value as Quire,
-};
+use filament_exact::{Cancel, FieldValue, Integer, Value as Quire};
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -12,6 +9,10 @@ use fsl_foundation::QualifiedName;
 use fsl_package::EmitLimits;
 use fsl_replay::spine::{self, admit_parsed_unit_list, check_units, select_units, ParseRequest};
 use fsl_replay::{DependencyInput, SourceIdentity, SuppliedLibrary};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_object_reference, fixture_storage, fixture_universe,
+};
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -130,14 +131,19 @@ fn linked(body_b: &str) -> Result<Vec<spine::CheckedUnit>, String> {
     let admitted = admit_parsed_unit_list(vec![b, a], &dependencies)
         .map_err(|error| format!("admit: {error:?}"))?;
     let document = model_document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("model package input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model package input");
     let models = select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .map_err(|error| format!("select: {error:?}"))?
     .into_value();
@@ -148,7 +154,8 @@ fn linked(body_b: &str) -> Result<Vec<spine::CheckedUnit>, String> {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .map(|checked| checked.into_value())
@@ -173,14 +180,19 @@ fn linked_clauses(reverse: bool) -> Vec<spine::CheckedUnit> {
     let units = if reverse { vec![b, a] } else { vec![a, b] };
     let admitted = admit_parsed_unit_list(units, &dependencies).expect("units admitted");
     let document = model_document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("model package input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model package input");
     let models = select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("model aliases selected")
     .into_value();
@@ -191,7 +203,8 @@ fn linked_clauses(reverse: bool) -> Vec<spine::CheckedUnit> {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("split clauses link")
@@ -242,13 +255,19 @@ fn d10(swapped: bool, split_pb1: bool, reverse: bool) -> Vec<spine::CheckedUnit>
     let units = if reverse { vec![b, a] } else { vec![a, b] };
     let admitted = admit_parsed_unit_list(units, &dependencies).expect("D10 units admitted");
     let document = model_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("D10 model input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("D10 model input");
     let models = select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("D10 model selected")
     .into_value();
@@ -259,7 +278,8 @@ fn d10(swapped: bool, split_pb1: bool, reverse: bool) -> Vec<spine::CheckedUnit>
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("D10 package links")
@@ -301,14 +321,19 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
     let admitted =
         admit_parsed_unit_list(vec![parsed], &dependencies).expect("single D10 unit admitted");
     let document = model_document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("single D10 model input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("single D10 model input");
     let models = select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("single D10 model selected")
     .into_value();
@@ -336,7 +361,8 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("single D10 package links")
@@ -344,23 +370,12 @@ fn d10_single(swapped: bool) -> spine::CheckedUnit {
     .remove(0)
 }
 
-fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
+fn run_d10(checked: &spine::CheckedUnit) -> String {
     let package = checked.package();
     let graph = package.checker_record();
     let clause = graph.checked().state_clause("I").expect("I precondition");
     let effective = clause.context();
-    let reference = ObjectReference::new(
-        UniverseId::new(
-            filament_exact::NodeKey::new(
-                "d10",
-                vec![filament_exact::PathSegment::Text("d1".into())],
-                0,
-            )
-            .expect("d1 key"),
-        ),
-        effective.clone(),
-        ObjectId::new("d1".to_owned()).expect("d1 id"),
-    );
+    let reference = fixture_object_reference(fixture_universe(1), effective.clone(), "d1");
     let environment = ObjectEnvironment::new(
         ObjectClosure::new(
             graph.scope().types(),
@@ -375,6 +390,8 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
                 ],
             )],
             &[],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("closed environment"),
     )
@@ -415,18 +432,17 @@ fn run_d10(checked: &spine::CheckedUnit) -> (String, u64) {
         created: vec![],
         deleted: vec![],
     };
-    let mut meter = Meter::new(spine::default_accounting(1_000_000));
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
     let evaluation = package
         .evaluate_clause(
-            &QualifiedName::unqualified("I").expect("qualified name"),
+            &QualifiedName::unqualified("I", fixture_bounds(), fixture_storage())
+                .expect("qualified name"),
             &observations,
-            &mut meter,
+            &mut ctx,
         )
         .expect("D10 evaluates");
-    (
-        format!("{:?}", evaluation.evaluation.outcome),
-        meter.consumed(LimitKind::WorkUnits),
-    )
+    format!("{:?}", evaluation.evaluation.outcome)
 }
 
 #[trace("FR-480-AC-1")]
@@ -480,10 +496,10 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                 let first = run_d10(&checked[0]);
                 let opposite = d10(swapped, split_pb1, !reverse);
                 let second = run_d10(&opposite[0]);
-                assert_eq!(first, second, "link order changed D10 result/charges");
+                assert_eq!(first, second, "link order changed the D10 result");
                 assert_eq!(
                     first, single_unit_oracle,
-                    "split D10 differs from its single-unit result/charges"
+                    "split D10 differs from its single-unit result"
                 );
                 let first_emission = fsl_package::emit(
                     checked[0].package(),
@@ -500,8 +516,12 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                 let mut first_wire: Value =
                     serde_json::from_slice(first_emission.package().bytes())
                         .expect("canonical package wire is JSON");
-                fsl_package::wire_id::resolve_operand_slots(&mut first_wire)
-                    .expect("every operand slot names a row entry");
+                fsl_package::wire_id::resolve_operand_slots_bounded(
+                    &mut first_wire,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("every operand slot names a row entry");
                 let second_wire: Value = serde_json::from_slice(second_emission.package().bytes())
                     .expect("opposite-order package wire is JSON");
                 assert_eq!(
@@ -568,12 +588,12 @@ fn split_d10_clauses_match_the_single_order_oracle_in_every_link_order() {
                 if let Some(expected) = &placement_oracle {
                     assert_eq!(
                         &first, expected,
-                        "placement/request order changed D10 result/charges"
+                        "placement/request order changed the D10 result"
                     );
                 } else {
                     placement_oracle = Some(first.clone());
                 }
-                let text = &first.0;
+                let text = &first;
                 if !swapped {
                     assert!(
                         text.contains("AbsentKey") || text.contains("absent-key"),
@@ -619,9 +639,12 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
         .replace(PACKAGE, OTHER_PACKAGE)
         .replace("ConfigVersion", "ConfigV2")
         .into_bytes();
-    let packages =
-        fsl_model_intake::package_input([first_document.as_slice(), second_document.as_slice()])
-            .expect("both model packages admit");
+    let packages = fsl_model_intake::package_input(
+        [first_document.as_slice(), second_document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("both model packages admit");
     let source_a = SourceIdentity::new("test", "alias-a");
     let source_b = SourceIdentity::new("test", "alias-b");
     let a = parse_unit_for_package(
@@ -643,7 +666,8 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("each source-local M selects its package")
     .into_value();
@@ -655,7 +679,8 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("each source's M resolves to its own model identity")
@@ -675,7 +700,8 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("both same-unit package identities admit")
     .into_value();
@@ -686,7 +712,8 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
             &duplicate_models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect_err("a same-unit duplicate model alias refuses");
@@ -708,7 +735,8 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("both model identities admit before alias validation")
     .into_value();
@@ -719,7 +747,8 @@ fn aggregate_resolves_a_reused_model_alias_per_source_unit() {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect_err("a later unit's M=I then M=J selections remain a duplicate");
@@ -781,14 +810,19 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
     );
     let admitted = admit_parsed_unit_list(vec![b, a.clone()], &dependencies)
         .expect("source units admit in either request order");
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty model input");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("empty model input");
     let models = select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("units select with no models")
     .into_value();
@@ -799,7 +833,8 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("each m::f resolves against its declaring unit's import")
@@ -825,7 +860,8 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("units select with no models")
     .into_value();
@@ -836,7 +872,8 @@ fn aggregate_resolves_a_reused_import_alias_per_source_unit() {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect_err("unit B cannot use unit A's import alias");

@@ -32,4 +32,4 @@ produces a value in the selected target unit and follows FR-142's conversion
 rule. `Time` itself supplies no runtime value. Matching dimension names or
 exponent vectors do not merge `s` and `ms`; a direct mixed-unit comparison is
 refused before evaluation, while the explicit conversion comparison returns
-the same result and ordered charge log as the in-process package.
+the same semantic outcome and value as the in-process package.

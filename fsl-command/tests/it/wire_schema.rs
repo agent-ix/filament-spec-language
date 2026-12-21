@@ -58,11 +58,11 @@ fn outcome_golden_validates_and_rejects_mutations() {
     );
     assert!(validate.is_valid(&refused_value));
 
-    let input_locus = fsl_replay::OutcomeLocus::from(&fsl_foundation::diagnostic::Locus::Input {
+    let input_locus = fsl_replay::OutcomeLocus::Input {
         operand: "./out/handoff".to_owned(),
         member: Some("selection.json".to_owned()),
         pointer: None,
-    });
+    };
     let input_document = OutcomeDocument::new(Operation::Check, None, Category::Refusal)
         .with_diagnostics(vec![fsl_replay::OutcomeDiagnostic::new(
             Some("invalid-input"),

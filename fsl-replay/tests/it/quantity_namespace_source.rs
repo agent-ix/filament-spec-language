@@ -13,18 +13,22 @@ const HEADER: &str =
 const UNITS: &str = "dimension Length;\nunit m : Length = rational(1, 1);\n";
 
 fn assert_admitted(source: &str) {
-    let compiled = compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "quantity-names.native",
-            bytes: source.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let compiled = compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "quantity-names.native",
+                bytes: source.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .unwrap_or_else(|error| panic!("FSL admission failed for {source}: {error:?}"));
     let wire: Value = serde_json::from_slice(compiled.package().bytes()).unwrap();
     let mut evidence = CheckedPackageEvidence::new();

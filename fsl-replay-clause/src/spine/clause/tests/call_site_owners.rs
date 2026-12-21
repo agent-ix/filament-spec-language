@@ -16,6 +16,13 @@ use fsl_replay_spine::spine::call_site::{CallSite, CallSiteRefusal, OperationSit
 use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, TerminalValue};
 use fsl_replay_base::target::FrameOperation;
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::test_support::prelude::*;
+
+fn admit_packages<'a>(documents: impl IntoIterator<Item = &'a [u8]>) -> fsl_semantics::model::intake::ModelPackageInput {
+    let fixture = FixtureContext::new();
+    fsl_model_intake::package_input(documents, fixture.bounds(), fixture.storage())
+        .expect("fixture model packages admit")
+}
 
 const PACKAGE: &str = CONFIG_VERSION_PACKAGE_IDENTITY;
 
@@ -326,6 +333,10 @@ fn locate(
     document: &[u8],
     selection: &OperationName,
 ) -> Result<CallSite<OperationSite>, Box<CallSiteRefusal>> {
+    let fixture = FixtureContext::new();
+    let packages = admit_packages([document]);
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
     call_site(
         &fsl_cst::ParserContext::new(),
         source(),
@@ -334,10 +345,9 @@ fn locate(
             "call-site-owners.native",
             unit.as_bytes(),
         ),
-        &fsl_model_intake::package_input([document]).expect("fixture model packages admit"),
-        &DependencyInput::default(),
-        &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+        fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
         selection,
+        &fixture.exec(),
     )
 }
 
@@ -368,7 +378,7 @@ fn clause_names(site: &OperationSite) -> Vec<&str> {
 /// The `semantic_form` of the node `site.anchor` is the operation anchor of
 /// (its `context`), in the graph compiled from `unit`.
 fn anchor_context_form(unit: &str, document: &[u8], anchor: filament_exact::NodeKey) -> String {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = admit_packages([document]);
     let compiled = compile_config_version_unit(unit, &packages);
     let graph = compiled.package.checker_record();
     let node = graph
@@ -389,7 +399,7 @@ fn anchor_context_form(unit: &str, document: &[u8], anchor: filament_exact::Node
 /// The frame `site` names is the compiled graph's frame of the operation
 /// that `owner` declares, at its `generated` occurrence.
 fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, owner: &str) {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = admit_packages([document]);
     let compiled = compile_config_version_unit(unit, &packages);
     let graph = compiled.package.checker_record();
     let frame = graph
@@ -415,7 +425,7 @@ fn assert_generated_frame(unit: &str, document: &[u8], site: &OperationSite, own
         site.frame_occurrence.clone(),
         filament_semantic_value::provenance::OccurrenceKey::new(
             site.frame.clone(),
-            filament_exact::Origin::new(filament_exact::Role::new("generated"), 0)
+            fsl_replay_base::test_support::fixture_origin("generated", 0)
         )
     );
 }
@@ -576,15 +586,20 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
 
     let document = owners_document(false);
     let unit = owners_unit(&document, &format!("{FLOW_CLAUSES}\n{LIFECYCLE_CLAUSES}"));
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = admit_packages([document.as_slice()]);
     let compiled = compile_config_version_unit(&unit, &packages);
     let graph = compiled.package.checker_record();
     let package_name = fsl_semantics::library::LibraryName::new("fixture").unwrap();
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
 
     for (owner, name) in [("Flow", "go"), ("OrderLifecycle", "place")] {
         let site = locate(&unit, &document, &selection(owner, name))
             .unwrap_or_else(|refusal| panic!("{owner}::{name}: {refusal:?}"));
-        let (context, frame) = resolve_target(graph, &site.site.frame_operation, &package_name)
+        let (context, frame) = resolve_target(graph, &site.site.frame_operation, &package_name, &ctx)
             .unwrap_or_else(|refusal| panic!("{owner}::{name}: {refusal:?}"));
         assert_eq!(frame.frame().clone(), site.site.frame);
         assert_eq!(*frame.operation().declaring(), context);
@@ -597,7 +612,7 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
     }
 
     let inherited = frame_operation("ExpressLifecycle", "place");
-    let Err(refusal) = resolve_target(graph, &inherited, &package_name) else {
+    let Err(refusal) = resolve_target(graph, &inherited, &package_name, &ctx) else {
         panic!("ExpressLifecycle only inherits place");
     };
     assert!(
@@ -621,6 +636,10 @@ fn a_call_site_frame_operation_resolves_as_a_replay_frame_target() {
 fn a_field_of_a_process_or_state_machine_is_not_selectable() {
     let document = owners_document(false);
     let unit = owners_unit(&document, FLOW_CLAUSES);
+    let fixture = FixtureContext::new();
+    let packages = admit_packages([document.as_slice()]);
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay_base::shared_wire::request_clocks::RequestClocks::default();
     for (owner, field) in [("Flow", "n"), ("OrderLifecycle", "placed")] {
         let wanted = fsl_replay_base::outcome::call_site_refusal::FieldName {
             model: identifier("Config"),
@@ -635,11 +654,9 @@ fn a_field_of_a_process_or_state_machine_is_not_selectable() {
                 "call-site-owners.native",
                 unit.as_bytes(),
             ),
-            &fsl_model_intake::package_input([document.as_slice()])
-                .expect("fixture model packages admit"),
-            &DependencyInput::default(),
-            &fsl_replay_base::shared_wire::request_clocks::RequestClocks::default(),
+            fsl_replay_spine::spine::call_site::CallSiteInputs { packages: &packages, dependencies: &dependencies, clocks: &clocks },
             &wanted,
+            &fixture.exec(),
         )
         .expect_err("fields are selected on object types only");
         assert!(

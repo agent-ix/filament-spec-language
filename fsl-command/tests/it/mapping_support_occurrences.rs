@@ -72,7 +72,10 @@ temporal Second using t over (c: Alpha::ConfigVersion) clock "model-steps" on or
     let [declaration] = clauses.as_slice() else {
         panic!("the two declarations must share one clause: {clauses:?}");
     };
-    let view = temporal_subject(&package, declaration).expect("checked subject");
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    let view = temporal_subject(&package, declaration, context.bounds(), context.storage())
+        .expect("the temporal subject walk completes")
+        .expect("the temporal declaration has a checked subject");
     let classification = mapping_support(&view, Closure::Complete).expect("classification");
     assert_eq!(&classification.retained.declaration, *declaration);
     assert_eq!(classification.retained.name, None);

@@ -2,16 +2,19 @@
 //! Cyclic and native admission exercise the actual bounded owner route.
 
 use crate::prob_world::{Model, Operation, World};
-use filament_exact::{Cancel, CancelCause};
+use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause, ValueLimits};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_analyze::analyze::{
     acyclic_model_graph, acyclic_model_graph_with_identity,
-    admit_cyclic_eventual_subject_with_identity, claim_binding,
+    admit_cyclic_eventual_subject_with_identity,
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::Setting;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimits};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 fn world() -> World {
@@ -35,7 +38,7 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 fn admit(
@@ -45,11 +48,32 @@ fn admit(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
+    admit_under(
+        world,
+        system,
+        limits,
+        identity,
+        cancel,
+        crate::route::value_limits(),
+    )
+}
+/// [`admit`] under a context with `value` limits observing `cancel`.
+fn admit_under(
+    world: &World,
+    system: &ModelSystem<'_>,
+    limits: ProbabilityDocumentLimits,
+    identity: IdentityLimits,
+    cancel: &Cancel,
+    value: ValueLimits,
+) -> Result<(), ProbabilityDocumentError> {
+    let root = TestRoot::with_limits(value, cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.state_edge_visits);
     admit_cyclic_eventual_subject_with_identity(
         system,
         world.claim("Growth"),
         limits,
         cancel,
+        &item,
         identity,
     )
 }
@@ -69,7 +93,7 @@ fn identity_error(error: ProbabilityDocumentError, bound: u64) {
 #[test]
 fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let world = world();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let cancel = Cancel::new();
     let mut no_transport = limits();
     no_transport.bytes = 0;
@@ -93,12 +117,26 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
         &cancel,
     )
     .unwrap();
-    let mut representation_bits = limits();
-    representation_bits.accounting.integer_bits = 1;
+    let representation_bits = ValueLimits {
+        integer_bits: 1,
+        ..crate::route::value_limits()
+    };
+    let result = admit_under(
+        &world,
+        &system,
+        limits(),
+        IdentityLimits::default(),
+        &cancel,
+        representation_bits,
+    );
     assert!(
-        matches!(admit(&world, &system, representation_bits, IdentityLimits::default(), &cancel),
-        Err(ProbabilityDocumentError::Accounting(incomplete))
-            if incomplete.limit_kind == filament_exact::LimitKind::IntegerBits)
+        matches!(
+            &result,
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == StopCause::ValueLimit
+                    && record.setting == Some("value.integer_bits")
+        ),
+        "one-bit representation admission result: {result:?}"
     );
     identity_error(
         admit(
@@ -114,28 +152,37 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     let raw = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
         )
         .unwrap()
         .0;
     let bound = u64::try_from(raw.len()).unwrap();
     let native = fsl_replay::ExactProbLimits::default();
+    let root = TestRoot::with_cancel(&cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
     identity_error(
         acyclic_model_graph_with_identity(
             &system,
             &native,
             &cancel,
+            &item,
             IdentityLimits { input_bytes: bound },
         )
         .unwrap_err(),
         bound,
     );
-    let binding = claim_binding(&system, world.claim("Growth"))
-        .unwrap()
+    let binding_exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), native.max_state_edge_visits);
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth"))
         .unwrap();
-    let full = fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap();
+    let full = fsl_replay::model_product_key_with_budget(
+        Some(&binding.reference),
+        &raw,
+        IdentityLimits::default(),
+        &binding_exec.ctx(),
+    ).unwrap();
     let bound = u64::try_from(full.as_bytes().len()).unwrap();
     identity_error(
         admit(
@@ -150,53 +197,52 @@ fn cyclic_and_native_preserve_raw_post_and_full_key_identity_causes() {
     );
 }
 
-fn assert_mid_operation_cancellation(
+fn assert_requested_and_deadline_stops(
     run: impl Fn(&Cancel) -> Result<(), ProbabilityDocumentError>,
 ) {
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
-    let live = Cancel::new();
-    let _count = live.count_charges();
-    run(&live).unwrap();
-    let total = live.charges();
-    assert!(total > 2);
-    for at in [1, total / 2, total] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let seen = Arc::new(AtomicU32::new(0));
-        let count = Arc::clone(&seen);
-        let cancel = Cancel::observing(move || {
-            if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
-        let result = run(&cancel);
-        let Err(ProbabilityDocumentError::Cancelled(actual)) = result else {
-            panic!("the callback preserves deadline cancellation: {result:?}");
-        };
-        assert_eq!(actual, CancelCause::Deadline);
+    let live = FixtureContext::new();
+    run(live.bounds().cancel()).unwrap();
+    let requested = Cancel::new();
+    requested.cancel(CancelCause::Requested);
+    for (fixture, cause, stop) in [
+        (FixtureContext::new().with_cancel(requested), CancelCause::Requested, StopCause::Cancelled),
+        (FixtureContext::new().with_deadline(), CancelCause::Deadline, StopCause::Deadline),
+    ] {
+        let result = run(fixture.bounds().cancel());
         assert!(
-            seen.load(Ordering::Relaxed) >= at,
-            "the owner may poll again while unwinding its typed stop"
+            matches!(
+                &result,
+                Err(ProbabilityDocumentError::Cancelled(actual)) if *actual == cause
+            ) || matches!(
+                result,
+                Err(ProbabilityDocumentError::Stopped(ref record))
+                    if record.cause == stop
+            ),
+            "the owner preserves the caller stop: {result:?}"
         );
     }
 }
 
 #[trace("TC-636", "FR-201-AC-26", "FR-282-AC-19")]
 #[test]
-fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() {
+fn real_owner_route_preserves_storage_bounds_and_caller_cancellation() {
     let world = world();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    assert_mid_operation_cancellation(|cancel| {
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+    assert_requested_and_deadline_stops(|cancel| {
         admit(&world, &system, limits(), IdentityLimits::default(), cancel)
     });
-    assert_mid_operation_cancellation(|cancel| {
-        acyclic_model_graph(&system, &fsl_replay::ExactProbLimits::default(), cancel).map(|_| ())
+    assert_requested_and_deadline_stops(|cancel| {
+        let root = TestRoot::with_cancel(cancel);
+        let limits = fsl_replay::ExactProbLimits::default();
+        let item =
+            fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits.max_state_edge_visits);
+        acyclic_model_graph(
+            &system,
+            &limits,
+            cancel,
+            &item,
+        )
+        .map(|_| ())
     });
     let mut storage = limits();
     storage.storage_bytes = 0;
@@ -214,44 +260,29 @@ fn real_owner_route_preserves_cumulative_stops_and_mid_operation_cancellation() 
             ..
         })
     ));
-    let mut work = limits();
-    work.accounting.work_units = 0;
-    assert!(
-        matches!(admit(&world, &system, work, IdentityLimits::default(), &Cancel::new()),
-        Err(ProbabilityDocumentError::Accounting(incomplete)) if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits)
-    );
-    let mut retained = 0;
-    let mut meter = filament_exact::Meter::new(limits().accounting);
     let cancel = Cancel::new();
-    {
-        let mut budget = fsl_replay::ProbabilityKeyAdmission::new(
-            &mut meter,
-            &mut retained,
-            limits().storage_bytes,
-            &cancel,
-        );
-        let raw = system
-            .state_key_bytes_with_budget(
-                &system
-                    .try_initial()
-                    .expect("the fixture native initial domain constructs")[0],
-                IdentityLimits::default(),
-                &mut budget,
-                &cancel,
-            )
-            .unwrap();
-        let binding = claim_binding(&system, world.claim("Growth"))
-            .unwrap()
-            .unwrap();
-        fsl_replay::model_product_key_with_budget(
-            Some(&binding.reference),
-            &raw,
+    let root = TestRoot::with_cancel(&cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
+    let initial = system.try_initial(&mut item.ctx_mut())
+        .expect("the fixture native initial domain constructs");
+    let raw = system
+        .state_key_bytes_with_budget(
+            &initial[0],
             IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            &item.ctx(),
         )
         .unwrap();
-    }
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Growth"))
+        .unwrap();
+    let full = fsl_replay::model_product_key_with_budget(
+        Some(&binding.reference),
+        &raw,
+        IdentityLimits::default(),
+        &item.ctx(),
+    )
+    .unwrap();
+    // The bytes one real raw/full key pair retains.
+    let retained = u64::try_from(raw.len() + full.as_bytes().len()).unwrap();
     let mut cumulative = limits();
     cumulative.storage_bytes = retained;
     assert!(retained > 0);

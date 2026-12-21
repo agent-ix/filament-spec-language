@@ -4,47 +4,25 @@
 use crate::reference_codec::ReferenceOutputKind;
 use crate::reference_codec::{ReferenceCodecError, ReferenceFailure, ReferenceRuntime};
 use crate::spine::reference_codec_tests::with_carrier_codec;
-use filament_exact::{Cancel, IntegerDecimalBudget, Reservation, ReservationDenied};
+use filament_exact::{Bounds, StorageBudget, StorageClass};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 struct Budget {
-    work: u64,
-    storage: usize,
-    work_bound: u64,
-    storage_bound: usize,
+    bounds: Bounds,
+    storage: StorageBudget,
 }
 
 impl Budget {
     fn measured() -> Self {
         Self {
-            work: 0,
-            storage: 0,
-            work_bound: 10_000_000,
-            storage_bound: 10_000_000,
+            bounds: crate::route::test_bounds(),
+            storage: StorageBudget::new(StorageClass::Builder, 10_000_000),
         }
     }
-}
 
-impl Reservation for Budget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        let next = self.storage.checked_add(bytes).ok_or(ReservationDenied)?;
-        if next > self.storage_bound {
-            return Err(ReservationDenied);
-        }
-        self.storage = next;
-        Ok(())
-    }
-}
-
-impl IntegerDecimalBudget for Budget {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        let next = self.work.checked_add(units).ok_or(ReservationDenied)?;
-        if next > self.work_bound {
-            return Err(ReservationDenied);
-        }
-        self.work = next;
-        Ok(())
+    fn resources(&self) -> crate::reference_budget::ReferenceResources<'_> {
+        crate::reference_budget::ReferenceResources::new(&self.bounds, &self.storage)
     }
 }
 
@@ -64,11 +42,9 @@ fn backend_output_uses_explicit_identity_conventions_and_identity_only_inspectio
     with_carrier_codec(|codec| {
         let mut native = native_reference(codec);
         native["identity"] = "6162".into();
-        let cancel = Cancel::new();
-        let mut budget = Budget::measured();
+        let budget = Budget::measured();
         let mut scope = codec.scope(
-            &mut budget,
-            &cancel,
+            budget.resources(),
             64,
             filament_canonical::Limits::new(1_000_000),
         );
@@ -113,12 +89,10 @@ fn analysis_output_converts_typed_slots_and_preserves_opaque_metadata() {
                     {"type": "json_object", "value": opaque.to_string()},
                     {"type": "option", "value": reference}]} }],
             "loop": [], "metadata": opaque});
-        let cancel = Cancel::new();
-        let mut budget = Budget::measured();
+        let budget = Budget::measured();
         let actual = codec
             .scope(
-                &mut budget,
-                &cancel,
+                budget.resources(),
                 64,
                 filament_canonical::Limits::new(1_000_000),
             )
@@ -141,12 +115,11 @@ fn analysis_output_converts_typed_slots_and_preserves_opaque_metadata() {
             filament_canonical::to_vec(&actual, filament_canonical::Limits::new(1_000_000))
                 .unwrap();
         let bytes = u64::try_from(expected.len()).unwrap();
-        let mut exact = Budget::measured();
+        let exact = Budget::measured();
         assert_eq!(
             codec
                 .scope(
-                    &mut exact,
-                    &cancel,
+                    exact.resources(),
                     64,
                     filament_canonical::Limits::new(bytes)
                 )
@@ -154,23 +127,18 @@ fn analysis_output_converts_typed_slots_and_preserves_opaque_metadata() {
                 .unwrap(),
             actual
         );
-        let mut short = Budget::measured();
+        let short = Budget::measured();
         assert!(
-            matches!(codec.scope(&mut short, &cancel, 64, filament_canonical::Limits::new(bytes - 1))
+            matches!(codec.scope(short.resources(), 64, filament_canonical::Limits::new(bytes - 1))
             .encode_output(&input, ReferenceOutputKind::Temporal),
             Err(ReferenceCodecError::Key { source: fsl_eval::simulation::model::ModelKeyError::Encoding(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)), .. })
                 if limit.setting() == fsl_foundation::Setting::IdentityInputBytes
                     && limit.configured_bound() == bytes - 1 && limit.actual() == u128::from(bytes))
         );
-        let mut shared = Budget {
-            work_bound: exact.work,
-            storage_bound: exact.storage,
-            ..Budget::measured()
-        };
+        let shared = Budget::measured();
         let mut scope = codec.scope(
-            &mut shared,
-            &cancel,
+            shared.resources(),
             64,
             filament_canonical::Limits::new(bytes),
         );
@@ -195,7 +163,6 @@ fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
         let mut reference = native_reference(codec);
         reference["identity"] = "6162".into();
         let effective_type = reference["object_type"].clone();
-        let cancel = Cancel::new();
         for kind in ["exact-value", "value-bounds"] {
             let entry_value = if kind == "exact-value" {
                 json!({"type": "exact", "value": {"numerator": "1", "denominator": "2"}})
@@ -209,11 +176,10 @@ fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
                 {"initial": 1, "binding": null, "instance": reference,
                     "value": entry_value, "extremum": null}], "reductions": []});
             let original = native.clone();
-            let mut budget = Budget::measured();
+            let budget = Budget::measured();
             let output = codec
                 .scope(
-                    &mut budget,
-                    &cancel,
+                    budget.resources(),
                     64,
                     filament_canonical::Limits::new(1_000_000),
                 )
@@ -238,12 +204,11 @@ fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
                 .len(),
             )
             .unwrap();
-            let mut exact = Budget::measured();
+            let exact = Budget::measured();
             assert_eq!(
                 codec
                     .scope(
-                        &mut exact,
-                        &cancel,
+                        exact.resources(),
                         64,
                         filament_canonical::Limits::new(bytes)
                     )
@@ -251,8 +216,8 @@ fn proof_basis_converts_all_entry_references_under_one_carrier_limit() {
                     .unwrap(),
                 output
             );
-            let mut short = Budget::measured();
-            assert!(matches!(codec.scope(&mut short, &cancel, 64,
+            let short = Budget::measured();
+            assert!(matches!(codec.scope(short.resources(), 64,
                 filament_canonical::Limits::new(bytes - 1))
                 .retain_output(&native, ReferenceOutputKind::ProofBasis),
                 Err(ReferenceCodecError::Key { source:
@@ -276,11 +241,9 @@ fn simulation_and_task_carriers_convert_typed_steps_and_keep_opaque_states() {
             "receiver": reference, "arguments": []});
         let state = json!({"type": "reference", "identity": "opaque state payload"});
         let trace = json!({"states": [state], "steps": [{"transition": transition}]});
-        let cancel = Cancel::new();
-        let mut budget = Budget::measured();
+        let budget = Budget::measured();
         let mut scope = codec.scope(
-            &mut budget,
-            &cancel,
+            budget.resources(),
             64,
             filament_canonical::Limits::new(1_000_000),
         );

@@ -20,7 +20,7 @@ impl Future<'_> {
 
     pub(super) fn until(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
         mut branch: Branch,
         demand: bool,
         output: &mut Vec<Branch>,
@@ -62,7 +62,7 @@ impl Future<'_> {
 
     fn until_windows(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
         active: Vec<Branch>,
         output: &mut Vec<Branch>,
     ) -> Result<(), Stop> {
@@ -88,7 +88,7 @@ impl Future<'_> {
 
     fn until_window(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
         mut branch: Branch,
         slot: usize,
         position: WindowPosition,
@@ -120,7 +120,7 @@ impl Future<'_> {
 
     pub(super) fn release(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
         branch: Branch,
         demand: bool,
         output: &mut Vec<Branch>,
@@ -150,7 +150,7 @@ impl Future<'_> {
 
     fn start_release(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
         mut branch: Branch,
         demand: bool,
     ) -> Result<Vec<Branch>, Stop> {
@@ -179,7 +179,7 @@ impl Future<'_> {
 
     fn release_windows(
         &self,
-        owner: &mut PlanZones<'_, '_>,
+        owner: &mut PlanZones<'_, '_, '_>,
         branch: Branch,
         output: &mut Vec<Branch>,
     ) -> Result<(), Stop> {

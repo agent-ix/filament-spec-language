@@ -7,6 +7,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::CheckedStepMatch;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
@@ -60,7 +61,7 @@ pub(super) fn hyper_item<'a>(
     provision: &'a super::SourceProvision,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let clause = analysis
         .package
@@ -82,6 +83,8 @@ pub(super) fn hyper_item<'a>(
             manifest::BACKEND_ID,
             move |cancel: &Cancel, _engine, _claim, _diagnostic, output_admission| {
                 let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+                let root = limits.route_root(cancel);
+                let mut exec = root.exec();
                 let report = (|| {
                     let evaluator_clause = clause;
                     let simulation = ModelSimulationRequest {
@@ -96,7 +99,6 @@ pub(super) fn hyper_item<'a>(
                             expansion: ExpansionLimits {
                                 max_candidates: form.max_candidates,
                             },
-                            meter: limits.subject.meter,
                             emit: limits.subject.emit,
                         },
                     };
@@ -107,7 +109,7 @@ pub(super) fn hyper_item<'a>(
                     let mut owned = Vec::with_capacity(clause.identity().aliases().len());
                     for (index, alias) in clause.identity().aliases().iter().enumerate() {
                         let provision = provisions.get(index).and_then(Option::as_ref);
-                        match alias_system(&simulation, provision, alias.as_str()) {
+                        match alias_system(&simulation, provision, alias.as_str(), &mut exec) {
                             Ok(system) => owned.push(system),
                             Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                         }
@@ -130,8 +132,14 @@ pub(super) fn hyper_item<'a>(
                         input.evaluator,
                         evaluator_clause,
                         systems.clone(),
+                        &exec,
                     ) {
                         Ok(letters) => letters,
+                        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
                         Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     };
                     let matcher =
@@ -160,6 +168,7 @@ pub(super) fn hyper_item<'a>(
                                 form: &form,
                                 limits,
                                 cancel,
+                                exec: &mut exec,
                                 provision,
                                 binding: &binding,
                                 accounting: &mut accounting,
@@ -167,7 +176,7 @@ pub(super) fn hyper_item<'a>(
                             output_admission,
                         );
                     }
-                    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
+                    let retained = limits.engines.item_budget(cancel);
                     search_parameters(
                         &mut accounting,
                         &simulation,
@@ -181,47 +190,77 @@ pub(super) fn hyper_item<'a>(
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             clause,
                             evaluator_clause,
-                            subjects: clause
-                                .identity()
-                                .aliases()
-                                .iter()
-                                .map(|_| ModelSubject {
-                                    simulation: simulation.clone(),
-                                    proof_bounds: form.proof_bounds.clone(),
-                                })
-                                .collect(),
+                            subjects: {
+                                let mut subjects =
+                                    Vec::with_capacity(clause.identity().aliases().len());
+                                for _ in clause.identity().aliases() {
+                                    let proof_bounds = match form
+                                        .proof_bounds
+                                        .iter()
+                                        .map(|bound| {
+                                            bound.checked_copy(exec.bounds(), exec.builder())
+                                        })
+                                        .collect::<Result<Vec<_>, _>>()
+                                    {
+                                        Ok(bounds) => bounds,
+                                        Err(stop) => {
+                                            return Ok(EngineReport::Refused(
+                                                super::items::kernel_stop_refusal(stop),
+                                            ));
+                                        }
+                                    };
+                                    subjects.push(ModelSubject {
+                                        simulation: simulation.clone(),
+                                        proof_bounds,
+                                    });
+                                }
+                                subjects
+                            },
                             letters: &letters,
                             matcher: &matcher,
                             limits: form.limits,
                             max_depth: form.max_depth,
-                            meter: limits.subject.meter,
                             reductions: form.reductions.clone(),
                             retained: Some(&retained),
                         },
-                        cancel,
                         &used_reductions,
                         &mut accounting,
+                        &mut exec,
                     ) {
                         Ok(outcome) => outcome,
-                        Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+                        Err(refusal) => {
+                            return Ok(EngineReport::Refused(model_refusal(refusal, &exec)))
+                        }
                     };
                     // The certificate is checked over each alias's own model, as the
                     // engine built it.
-                    let subjects = (0..clause.identity().aliases().len())
-                        .map(|slot| {
-                            let mut simulation = simulation.clone();
-                            if let Some(provision) = provisions.get(slot).and_then(Option::as_ref) {
-                                simulation.snapshots = provision;
+                    let mut subjects = Vec::with_capacity(clause.identity().aliases().len());
+                    for slot in 0..clause.identity().aliases().len() {
+                        let proof_bounds = match form
+                            .proof_bounds
+                            .iter()
+                            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                            .collect::<Result<Vec<_>, _>>()
+                        {
+                            Ok(bounds) => bounds,
+                            Err(stop) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ));
                             }
-                            ModelSubject {
-                                simulation,
-                                proof_bounds: form.proof_bounds.clone(),
-                            }
-                        })
-                        .collect::<Vec<_>>();
+                        };
+                        let mut simulation = simulation.clone();
+                        if let Some(provision) = provisions.get(slot).and_then(Option::as_ref) {
+                            simulation.snapshots = provision;
+                        }
+                        subjects.push(ModelSubject {
+                            simulation,
+                            proof_bounds,
+                        });
+                    }
                     let certificate = fsl_replay::ProductClosureRequest {
                         subject: fsl_replay::CheckedProductSubject {
-                            subjects: match checked_hyper_subjects(&subjects) {
+                            subjects: match checked_hyper_subjects(&subjects, &exec) {
                                 Ok(subjects) => subjects,
                                 Err(_) => {
                                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)))
@@ -230,7 +269,6 @@ pub(super) fn hyper_item<'a>(
                             claim: replay_claim.clone(),
                             position_limit: crate::plan::MODEL_BASED_POSITIONS,
                         },
-                        meter: limits.subject.meter,
                     };
                     let selected_instance = match &outcome {
                         fsl_replay::HyperOutcome::Violated { counterexample, .. } => {
@@ -246,7 +284,7 @@ pub(super) fn hyper_item<'a>(
                             replay: HyperReplayRequest {
                                 subject: certificate.subject,
                                 instance: selected_instance,
-                                meter: limits.subject.meter,
+                                meter: limits.value,
                                 max_witness_set: form.limits.max_witness_set,
                                 identity: form.limits.identity,
                                 max_states: u64::try_from(form.limits.limits.max_states)
@@ -255,6 +293,7 @@ pub(super) fn hyper_item<'a>(
                             },
                         },
                         output_admission,
+                        &mut exec,
                     );
                     Ok(match settled {
                         Ok(record) => {
@@ -271,7 +310,7 @@ pub(super) fn hyper_item<'a>(
                                 clause.occurrence(),
                                 &owned,
                                 |_, alias| slot_of(alias),
-                                cancel,
+                                &exec,
                             ) {
                                 Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                                 Err(cause) => EngineReport::Refused(*cause),
@@ -318,10 +357,11 @@ pub(super) fn hyper_item<'a>(
     )
 }
 
-struct SingleControl<'a, 'capture> {
+struct SingleControl<'a, 'capture, 'b> {
     form: &'a TemporalItem,
     limits: AnalyzeLimits,
     cancel: &'a Cancel,
+    exec: &'capture mut EvalContext<'b>,
     provision: &'a super::SourceProvision,
     binding: &'a SubjectBinding<'a>,
     accounting: &'capture mut AccountingCapture,
@@ -342,7 +382,7 @@ fn single(
     simulation: ModelSimulationRequest<'_>,
     system: &ModelSystem<'_>,
     letters: &CheckedHyperLetters<'_, '_>,
-    control: SingleControl<'_, '_>,
+    control: SingleControl<'_, '_, '_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     use fsl_replay::{StateGraphMethod, StateGraphPropertyForm, TerminalValue};
@@ -350,6 +390,7 @@ fn single(
         form,
         limits,
         cancel,
+        exec,
         provision,
         binding,
         accounting,
@@ -358,9 +399,22 @@ fn single(
     if let Some(samples) = form.witness_samples {
         budgets.witness_samples = samples;
     }
+    let proof_bounds = match form
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(bounds) => bounds,
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
+        }
+    };
     let subject = ModelSubject {
         simulation: simulation.clone(),
-        proof_bounds: form.proof_bounds.clone(),
+        proof_bounds,
     };
     search_parameters(accounting, &simulation, None);
     let search = limits.effective_model_check_search();
@@ -375,22 +429,33 @@ fn single(
             limits: budgets,
             max_depth: form.max_depth,
             seed: form.seed,
-            meter: limits.subject.meter,
         },
-        output_owner,
-        cancel,
         Some(accounting),
+        &mut *exec,
     ) {
         Ok(run) => run,
-        Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+        Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal, &exec))),
+    };
+    let proof_bounds = match form
+        .proof_bounds
+        .iter()
+        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+    {
+        Ok(bounds) => bounds,
+        Err(stop) => {
+            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                stop,
+            )))
+        }
     };
     let subjects = [ModelSubject {
         simulation: simulation.clone(),
-        proof_bounds: form.proof_bounds.clone(),
+        proof_bounds,
     }];
     let request = fsl_replay::ProductClosureRequest {
         subject: fsl_replay::CheckedProductSubject {
-            subjects: match checked_hyper_subjects(&subjects) {
+            subjects: match checked_hyper_subjects(&subjects, exec) {
                 Ok(subjects) => subjects,
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             },
@@ -400,7 +465,6 @@ fn single(
             },
             position_limit: crate::plan::MODEL_BASED_POSITIONS,
         },
-        meter: limits.subject.meter,
     };
     let max_depth = match form.max_depth.map(u64::try_from).transpose() {
         Ok(depth) => depth,
@@ -416,29 +480,38 @@ fn single(
     for instance in run.instances {
         let exploration = instance.stats;
         let named = if clause.parameters().len() == 1 {
-            match item_binding(clause, system, &instance.instance) {
-                Some(named) => named,
-                None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+            match item_binding(clause, system, &instance.instance, exec) {
+                Ok(Some(named)) => named,
+                Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                Err(stop) => {
+                    return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                        stop,
+                    )))
+                }
             }
         } else {
             None
         };
-        let settled =
-            match fsl_replay::settle_existential(&request, instance, &method, output_owner, cancel)
-            {
-                Ok(settled) => settled,
-                Err(refusal) => {
-                    let refusal = match refusal {
-                        fsl_replay::ExistentialSettlementRefusal::Product(refusal) => {
-                            super::items::product_settlement_refusal(refusal)?
-                        }
-                        fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. } => {
-                            Refusal::Failed(BROKEN)
-                        }
-                    };
-                    return Ok(EngineReport::Refused(refusal));
-                }
-            };
+        let settled = match fsl_replay::settle_existential(
+            &request,
+            instance,
+            &method,
+            output_owner,
+            &mut *exec,
+        ) {
+            Ok(settled) => settled,
+            Err(refusal) => {
+                let refusal = match refusal {
+                    fsl_replay::ExistentialSettlementRefusal::Product(refusal) => {
+                        super::items::product_settlement_refusal(refusal)?
+                    }
+                    fsl_replay::ExistentialSettlementRefusal::InvalidInstance { .. } => {
+                        Refusal::Failed(BROKEN)
+                    }
+                };
+                return Ok(EngineReport::Refused(refusal));
+            }
+        };
         super::accounting::update(accounting, |core| {
             super::settlement::accounting::graph_parameters(core, &settled.record)
         });
@@ -458,9 +531,19 @@ fn single(
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let reference = match system.written_reference(declared.clone(), instance) {
-                    Ok(reference) => reference,
-                    Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                let reference = match system.written_reference(
+                    declared.clone(),
+                    instance,
+                    exec.bounds(),
+                    exec.builder(),
+                ) {
+                    Ok(Ok(reference)) => reference,
+                    Ok(Err(_)) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
+                    }
                 };
                 references.push((parameter.name(), reference));
             }
@@ -498,7 +581,7 @@ fn single(
                     cancel,
                     unavailable: &unavailable,
                 };
-                match replay.run(accounting, output_owner) {
+                match replay.run(accounting, output_owner, &mut *exec) {
                     Ok(true) => {}
                     Err(original)
                         if super::is_replay_materialization_failure(original.as_ref()) =>
@@ -562,20 +645,27 @@ fn single(
     }
     Ok(super::reference_output::graph(
         system,
-        single_existential_item(reports),
-        cancel,
+        single_existential_item(reports, exec.bounds(), exec.builder()),
+        exec,
     ))
 }
 
 /// The item-level binding of `instance`: the clause's object parameter bound
 /// to the reference its evidence writes. `Some(None)` for a clause with no
 /// object parameter, `None` when the key names no instance of `system`.
+///
+/// # Errors
+///
+/// The kernel stop that ended listing the instances or writing the reference.
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
 fn item_binding(
     clause: &filament_checked::model::hyper::CheckedHyperClause,
     system: &ModelSystem<'_>,
     instance: &[(String, String)],
-) -> Option<Option<fsl_replay::StateGraphInstance>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<Option<fsl_replay::StateGraphInstance>>, filament_exact::Stop> {
+    use fsl_eval::simulation::model::NoClaimInstances;
+    use fsl_eval::simulation::NotSimulated;
     let (Some(parameter), Some(declared), Some((_, key))) = (
         clause.parameters().first(),
         clause
@@ -584,19 +674,30 @@ fn item_binding(
             .map(|parameter| parameter.object()),
         instance.first(),
     ) else {
-        return Some(None);
+        return Ok(Some(None));
     };
-    let instances = system
-        .claim_instances(&filament_exact::ValueType::Reference(declared.clone()))
-        .ok()?;
-    let bound = instances
-        .as_slice()
-        .iter()
-        .find(|found| &found.key == key)?;
-    let reference = system.written_reference(declared.clone(), bound).ok()?;
-    fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(&reference))
-        .ok()
-        .map(Some)
+    let instances = match system.claim_instances(
+        &filament_exact::ValueType::Reference(declared.clone()),
+        exec.bounds(),
+        exec.builder(),
+    ) {
+        Ok(instances) => instances,
+        Err(NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop))) => return Err(stop),
+        Err(_) => return Ok(None),
+    };
+    let Some(bound) = instances.as_slice().iter().find(|found| &found.key == key) else {
+        return Ok(None);
+    };
+    let Ok(reference) =
+        system.written_reference(declared.clone(), bound, exec.bounds(), exec.builder())?
+    else {
+        return Ok(None);
+    };
+    Ok(
+        fsl_replay::StateGraphInstance::new(Some(parameter.name()), Some(&reference))
+            .ok()
+            .map(Some),
+    )
 }
 
 /// The item that runs the checked step relation `key` names (FR-179): the
@@ -609,49 +710,80 @@ pub(super) fn relation_item<'a>(
     limits: AnalyzeLimits,
     key: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
     shared: Option<crate::provider::Shared<'_>>,
+    cancel: &Cancel,
 ) -> Option<AnalyzeItem<'a>> {
     let checked = analysis.package.checked().step_relation(key)?;
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    // A relation the package does not describe refuses as broken; one whose
+    // description the route stopped refuses with that stop.
+    let broken = || Refusal::Failed(BROKEN);
     let relation = match shared {
         Some(shared) => (|| {
             use fsl_package::AnalysisView;
             let view = fsl_package::BarePackage::new(shared.read.admitted());
-            let row = view.claim_names().iter().find(|row| {
-                view.node_key(&row.declaration).as_ref() == Some(key.node())
-                    && row.occurrence.ordinal == key.origin().ordinal()
-                    && row.occurrence.role == fsl_package::CheckedOccurrenceRole::Claim
-            })?;
+            let mut found = None;
+            for row in view.claim_names() {
+                if row.occurrence.ordinal != key.origin().ordinal()
+                    || row.occurrence.role != fsl_package::CheckedOccurrenceRole::Claim
+                {
+                    continue;
+                }
+                let node = view
+                    .node_key(&row.declaration, bounds, storage)
+                    .map_err(super::items::kernel_stop_refusal)?;
+                if node.as_ref() == Some(key.node()) {
+                    found = Some(row);
+                    break;
+                }
+            }
+            let row = found.ok_or_else(broken)?;
             let selected = fsl_package::ClaimOccurrence {
                 declaration: row.declaration.clone(),
                 occurrence: row.occurrence.clone(),
             };
-            let package_form = view.model_relation_form(&selected).ok()?;
+            let package_form = match view.model_relation_form(&selected, bounds, storage) {
+                Ok(form) => form,
+                Err(fsl_package::ModelRelationFormRefusal::Stopped(stop)) => {
+                    return Err(super::items::kernel_stop_refusal(stop))
+                }
+                Err(_) => return Err(broken()),
+            };
             fsl_eval::simulation::model::ModelRelationDescriptor::of_source_form(
                 analysis.package,
                 checked,
                 &package_form,
+                bounds,
+                storage,
             )
-            .ok()
+            .map_err(|failure| admission(&failure))
         })(),
         None => fsl_eval::simulation::model::ModelRelationDescriptor::of_source(
             analysis.package,
             checked,
+            bounds,
+            storage,
         )
-        .ok(),
+        .map_err(|failure| admission(&failure)),
     };
-    let Some(relation) = relation else {
-        return Some(
-            AnalyzeItem::new(
-                index,
-                Capability::TemporalSatisfaction,
-                Some(DeclarationFamily::RelationClaim),
-                Mode::Bounded,
-                manifest::BACKEND_ID,
-                |_| EngineReport::Refused(Refusal::Failed(BROKEN)),
+    let relation = match relation {
+        Ok(relation) => relation,
+        Err(refusal) => {
+            return Some(
+                AnalyzeItem::new(
+                    index,
+                    Capability::TemporalSatisfaction,
+                    Some(DeclarationFamily::RelationClaim),
+                    Mode::Bounded,
+                    manifest::BACKEND_ID,
+                    move |_| EngineReport::Refused(refusal),
+                )
+                .claimed(key.clone()),
             )
-            .claimed(key.clone()),
-        );
+        }
     };
     let input = analysis.model.clone();
     let binding = binding.clone();
@@ -687,13 +819,13 @@ pub(super) fn relation_item<'a>(
 #[implements("FR-126-AC-33", "FR-126-AC-34")]
 #[implements("FR-255-AC-1")]
 #[implements("FR-255-AC-49")]
-fn run_relation(
+fn run_relation<'a>(
     index: RequestIndex,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     limits: AnalyzeLimits,
     relation: &fsl_eval::simulation::model::ModelRelationDescriptor,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {
@@ -712,19 +844,32 @@ fn run_relation(
             expansion: ExpansionLimits {
                 max_candidates: form.max_candidates,
             },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     };
-    let subjects: Vec<_> = relation
-        .aliases()
-        .iter()
-        .map(|_| ModelSubject {
-            simulation: simulation.clone(),
-            proof_bounds: form.proof_bounds.clone(),
-        })
-        .collect();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
+    let mut subjects = Vec::with_capacity(relation.aliases().len());
+    for _ in relation.aliases() {
+        let proof_bounds = match form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+        {
+            Ok(bounds) => bounds,
+            Err(stop) => {
+                return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                    stop,
+                )))
+            }
+        };
+        subjects.push(ModelSubject {
+            simulation: simulation.clone(),
+            proof_bounds,
+        });
+    }
     search_parameters(&mut accounting, &simulation, None);
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
@@ -737,29 +882,42 @@ fn run_relation(
             }
         } else {
             let search = limits.effective_model_check_search();
+            let mut request_subjects = Vec::with_capacity(subjects.len());
+            for subject in &subjects {
+                let proof_bounds = match subject
+                    .proof_bounds
+                    .iter()
+                    .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                    .collect::<Result<Vec<_>, _>>()
+                {
+                    Ok(bounds) => bounds,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )));
+                    }
+                };
+                request_subjects.push(ModelSubject {
+                    simulation: subject.simulation.clone(),
+                    proof_bounds,
+                });
+            }
             let outcome = match crate::model_check::check_model_relation_input_with_accounting(
                 crate::model_check::ModelRelationInput {
                     fingerprint: search.fingerprint,
                     spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                     relation,
                     evaluator: input.evaluator,
-                    subjects: subjects
-                        .iter()
-                        .map(|subject| ModelSubject {
-                            simulation: subject.simulation.clone(),
-                            proof_bounds: subject.proof_bounds.clone(),
-                        })
-                        .collect(),
+                    subjects: request_subjects,
                     limits: form.limits,
                     max_depth: form.max_depth,
-                    meter: limits.subject.meter,
                 },
-                cancel,
                 Some(&mut accounting),
+                &mut exec,
             ) {
                 Ok(outcome) => outcome,
                 Err(ModelRelationRefusal::Model(refusal)) => {
-                    return Ok(EngineReport::Refused(model_refusal(refusal)));
+                    return Ok(EngineReport::Refused(model_refusal(refusal, &exec)));
                 }
                 Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
             };
@@ -851,6 +1009,7 @@ fn run_relation(
                     limit,
                     count,
                     stats,
+                    stop: _,
                 } => HyperOutcome::Stopped {
                     cause: match cancel.cause() {
                         Some(source) if limit.is_none() => IncompleteCause::Cancelled { source },
@@ -871,21 +1030,20 @@ fn run_relation(
             let Some(identity) = relation.model_package_identity(alias) else {
                 return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
             };
-            match ModelSystem::for_model_identity(simulation.clone(), identity) {
+            match ModelSystem::for_model_identity(simulation.clone(), identity, &mut exec) {
                 Ok(system) => systems.push(system),
                 Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
             }
         }
         let certificate = fsl_replay::ModelRelationClosureRequest {
             subject: fsl_replay::CheckedProductSubject {
-                subjects: match checked_hyper_subjects(&subjects) {
+                subjects: match checked_hyper_subjects(&subjects, &exec) {
                     Ok(subjects) => subjects,
                     Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                 },
                 claim: relation.occurrence().clone(),
                 position_limit: crate::plan::MODEL_BASED_POSITIONS,
             },
-            meter: limits.subject.meter,
         };
         let settled = fsl_replay::settle_model_relation_check(
             outcome,
@@ -895,7 +1053,7 @@ fn run_relation(
                 replay: HyperReplayRequest {
                     subject: certificate.subject,
                     instance: Vec::new(),
-                    meter: limits.subject.meter,
+                    meter: limits.value,
                     max_witness_set: form.limits.max_witness_set,
                     identity: form.limits.identity,
                     max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
@@ -903,6 +1061,7 @@ fn run_relation(
                 },
             },
             output_admission,
+            &mut exec,
         );
         Ok(match settled {
             Ok(record) => {
@@ -919,7 +1078,7 @@ fn run_relation(
                                 execution == variable && expected_alias == alias
                             })
                     },
-                    cancel,
+                    &exec,
                 ) {
                     Ok(wire) => EngineReport::Hyper(Box::new(record), wire),
                     Err(cause) => EngineReport::Refused(*cause),
@@ -1008,19 +1167,25 @@ impl<'a> PackageRelationSubject<'a> {
 #[implements("FR-1051-AC-4")]
 pub(super) fn checked_hyper_subjects<'a>(
     subjects: &[ModelSubject<'a>],
+    exec: &EvalContext<'_>,
 ) -> Result<Vec<fsl_replay::CheckedSubject<'a>>, fsl_replay::ReplayRefusal> {
     subjects
         .iter()
         .map(|subject| {
-            fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                .ok_or_else(|| {
-                    fsl_replay::ReplayRefusal::Fault(
-                        filament_semantic_value::catalog::InternalFault::new(
-                            "hyper-item",
-                            "subject-has-checked-owner",
-                        ),
-                    )
-                })
+            let proof_bounds = subject
+                .proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                .collect::<Result<Vec<_>, _>>()
+                .map_err(fsl_replay::ReplayRefusal::ValueMaterialization)?;
+            fsl_replay::checked_subject(&subject.simulation, proof_bounds).ok_or_else(|| {
+                fsl_replay::ReplayRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "hyper-item",
+                        "subject-has-checked-owner",
+                    ),
+                )
+            })
         })
         .collect()
 }
@@ -1062,6 +1227,7 @@ impl ReplayEnvelope<'_, '_> {
         &self,
         accounting: &mut AccountingCapture,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
+        exec: &mut EvalContext<'_>,
     ) -> Result<bool, Box<fsl_replay::ReplayRefusal>> {
         use fsl_replay::{
             GraphEvidenceEnvelope, GraphReplaySettlement, ModelTraceSubject, ProfileSelection,
@@ -1100,17 +1266,25 @@ impl ReplayEnvelope<'_, '_> {
             .inspect_err(|error| capture_replay_stop(accounting, error))
             .map_err(Box::new)?;
         let obligation = fsl_package::ObligationIdentity::new(node.clone(), None, 0);
-        let identity = SubjectIdentity::of(&ModelSubject {
+        let proof_bounds = self
+            .form
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|stop| Box::new(fsl_replay::ReplayRefusal::ValueMaterialization(stop)))?;
+        let identity_subject = ModelSubject {
             simulation: self.simulation.clone(),
-            proof_bounds: self.form.proof_bounds.clone(),
-        });
+            proof_bounds,
+        };
+        let identity = SubjectIdentity::of(&identity_subject, exec.bounds(), exec.builder())
+            .map_err(|stop| Box::new(fsl_replay::ReplayRefusal::ValueMaterialization(stop)))?;
         // The one definition of a hyper item's obligation.
-        let item = fsl_route::deadlock::ModelTemporalItem {
-            occurrence: &occurrence,
-            subject: &identity,
-            package: self.package.checker_record(),
-        }
-        .obligation();
+        let item = fsl_route::deadlock::ItemObligation {
+            subject: identity,
+            kind: fsl_route::deadlock::ObligationKind::Authored(occurrence.clone()),
+            reductions: fsl_route::reductions::ObligationReductions::default(),
+        };
         let document =
             filament_canonical::to_vec(self.document, filament_canonical::Limits::new(u64::MAX))
                 .map_err(|_| fault("hyper-evidence-bytes"))?;
@@ -1120,31 +1294,32 @@ impl ReplayEnvelope<'_, '_> {
             occurrence,
             node,
             Vec::<ProfileSelection>::new(),
-            self.limits.subject.meter,
+            self.limits.value,
             Vec::new(),
             fsl_foundation::BackendId::new(manifest::BACKEND_ID),
             document,
         );
+        let (documents, _documents_storage) = super::replay_documents(self.binding, exec)?;
         let wire = ReplayRequestWire {
             certificate: None,
             package,
             profile_selections: Vec::new(),
             dependencies: crate::source_acquisition::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
-            source: ReplaySource::ModelGraph(Box::new(envelope)),
+            source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             invocation: None,
             observation: None,
             source_invocation: None,
             obligation_identity: obligation,
             backend: manifest::BACKEND_ID.to_owned(),
             state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-            accounting_limits: self.limits.subject.meter,
+            value_limits: self.limits.value,
             stage_limits: self.limits.replay_stage_limits(),
             supplied_limits: None,
             object_environment: None,
             declared_domains: Vec::new(),
             byte_provision: self.provision.wire_entries(),
-            documents: super::replay_documents(self.binding, output_owner)?,
+            documents,
         };
         let subject = ModelTraceSubject {
             timed: None,
@@ -1165,10 +1340,12 @@ impl ReplayEnvelope<'_, '_> {
             },
             &selections,
             None,
-            super::clause_item::replay_budget(&self.simulation.input),
-            self.form.limits.identity,
-            self.limits.replay,
-            self.cancel,
+            fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                reference_budget: super::clause_item::replay_budget(&self.simulation.input),
+                identity: self.form.limits.identity,
+                replay_limits: self.limits.replay,
+                ctx: exec,
+            },
         )
         .inspect_err(|error| capture_replay_stop(accounting, error))
         .map_err(Box::new)?

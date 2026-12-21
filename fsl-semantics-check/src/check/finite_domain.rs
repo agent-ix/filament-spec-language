@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared structural traversal with each synthesis context's finite-domain policy.
 
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{NodeKey, Stop, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use std::collections::BTreeSet;
+
+use super::exact_ops::Exact;
 
 /// The value set a checking rule is asking to enumerate.
 #[derive(Clone, Copy)]
@@ -58,11 +60,17 @@ impl DomainContext {
 /// Find the first offending component in declaration order. The structural
 /// walk, first-back-edge rule and ordering are shared; leaf classification
 /// and historical diagnostic path spelling are explicitly context-specific.
+/// Each composite is looked up under `exact`.
+///
+/// # Errors
+///
+/// The [`Stop`] of a lookup.
 pub(crate) fn first_unbounded_component(
     types: &TypeEnvironment,
     value_type: &ValueType,
     context: DomainContext,
-) -> Option<String> {
+    exact: Exact<'_>,
+) -> Result<Option<String>, Stop> {
     enum Work<'a> {
         Visit(&'a ValueType, String),
         Leave(NodeKey),
@@ -89,29 +97,29 @@ pub(crate) fn first_unbounded_component(
             }
         };
         if let Some(leaf) = context.unbounded_leaf(ty) {
-            return Some(member(leaf));
+            return Ok(Some(member(leaf)));
         }
         match ty {
             ValueType::Option(inner) => pending.push(Work::Visit(inner, member("some"))),
             ValueType::Collection(collection) => {
                 if collection.bound().is_none() {
-                    return Some(member("unbounded collection"));
+                    return Ok(Some(member("unbounded collection")));
                 }
                 pending.push(Work::Visit(collection.element(), member("element")));
             }
             ValueType::Map(map) => {
                 if map.bound().is_none() {
-                    return Some(member("unbounded map"));
+                    return Ok(Some(member("unbounded map")));
                 }
                 pending.push(Work::Visit(map.values(), member("value")));
                 pending.push(Work::Visit(map.key(), member("key")));
             }
             ValueType::Composite(key) => {
                 if !visiting.insert(key.clone()) {
-                    return Some(member("recursive composite"));
+                    return Ok(Some(member("recursive composite")));
                 }
-                let Some(declaration) = types.composite(key.clone()) else {
-                    return Some(member("unknown composite"));
+                let Some(declaration) = types.composite(key, exact.bounds(), exact.storage())? else {
+                    return Ok(Some(member("unknown composite")));
                 };
                 pending.push(Work::Leave(key.clone()));
                 let children: Vec<_> = match declaration.shape() {
@@ -146,15 +154,14 @@ pub(crate) fn first_unbounded_component(
             _ => {}
         }
     }
-    None
+    Ok(None)
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::{first_unbounded_component, DomainContext};
-    use filament_exact::{
-        EffectiveId, Integer, IntegerInterval, OriginalDeclarationKey, RationalDomain, ValueType,
-    };
+    use crate::check::test_exact::{bounds, effective_id, exact, storage};
+    use filament_exact::{Integer, RationalDomain, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use ix_trace_rs::trace;
 
@@ -162,36 +169,42 @@ mod tests {
     #[trace("FR-754-AC-2", "FSpec-FR-806-AC-1")]
     fn planning_and_value_synthesis_keep_their_distinct_leaf_policies() {
         let types = TypeEnvironment::default();
+        let exact = exact();
+        let unbounded = |value_type: &ValueType, context| {
+            first_unbounded_component(&types, value_type, context, exact).expect("a bounded walk")
+        };
         let rational = ValueType::Rational(
-            RationalDomain::new(
-                IntegerInterval::new(Integer::from(0_i64), Integer::from(2_i64)).unwrap(),
-                IntegerInterval::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap(),
+            RationalDomain::construct(
+                exact
+                    .interval(Integer::from(0_i64), Integer::from(2_i64))
+                    .unwrap(),
+                exact
+                    .interval(Integer::from(1_i64), Integer::from(2_i64))
+                    .unwrap(),
+                bounds(),
+                storage(),
             )
             .unwrap(),
         );
+        assert_eq!(unbounded(&rational, DomainContext::PlanParameter), None);
         assert_eq!(
-            first_unbounded_component(&types, &rational, DomainContext::PlanParameter),
-            None
-        );
-        assert_eq!(
-            first_unbounded_component(&types, &rational, DomainContext::ValueSynthesis),
+            unbounded(&rational, DomainContext::ValueSynthesis),
             Some("domain.Rational".to_owned())
         );
-        let reference = ValueType::option(ValueType::Reference(EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("test", "ix://test/Object"),
-        )));
+        let reference = ValueType::option(
+            ValueType::Reference(effective_id(None, "test", "ix://test/Object")),
+            bounds(),
+            storage(),
+        )
+        .unwrap();
+        assert_eq!(unbounded(&reference, DomainContext::PlanParameter), None);
         assert_eq!(
-            first_unbounded_component(&types, &reference, DomainContext::PlanParameter),
-            None
-        );
-        assert_eq!(
-            first_unbounded_component(&types, &reference, DomainContext::ValueSynthesis),
+            unbounded(&reference, DomainContext::ValueSynthesis),
             Some("domain.some.unbounded population".to_owned())
         );
-        let integer = ValueType::option(ValueType::Integer);
+        let integer = ValueType::option(ValueType::Integer, bounds(), storage()).unwrap();
         assert_eq!(
-            first_unbounded_component(&types, &integer, DomainContext::PlanParameter),
+            unbounded(&integer, DomainContext::PlanParameter),
             Some("some.Integer".to_owned())
         );
     }

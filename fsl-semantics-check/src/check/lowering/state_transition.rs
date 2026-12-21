@@ -12,18 +12,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::convert::Infallible;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
+use filament_exact::{EffectiveId, NodeKey, ValueType};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
 
 use super::state::OperationBinding;
 use super::NodeRef;
 use super::SemanticGraph;
-use super::{fault, refuse, LoweredClause, Lowering};
+use super::{fault, LoweredClause, Lowering};
 use crate::check::family::OccurrenceRole;
 use crate::check::node_key::{
     BindingValue, BodyTerm, GroupTerm, LawRole, LeafTerm, MemberTerm, NodeTag, Operation,
 };
-use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use crate::check::refusal::{KeyFault, SemanticCheckRefusal};
 use crate::model::domain_package::{DomainPackageRecord, NativeValueType, ValueTypeRef};
 use crate::value::member::Member;
 use filament_checked::key::DeclarationKey;
@@ -335,14 +335,7 @@ impl Lowering<'_> {
             .collect();
 
         let law = self.law(LawRole::ProtocolProfile, location)?;
-        let operator = Identifier::new("transition".to_owned()).map_err(|_| {
-            refuse(
-                location,
-                CheckCause::NodePreimage(
-                    crate::check::node_key::NodeKeyRefusal::EmptyQualifiedName,
-                ),
-            )
-        })?;
+        let operator = super::identifier("transition", location, self.exact())?;
         let key = self.insert(
             location,
             NodeTag::State,
@@ -370,7 +363,7 @@ impl Lowering<'_> {
             ),
         )?;
         for clause in post_set.declarations() {
-            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone());
+            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone())?;
         }
         Ok(())
     }
@@ -485,7 +478,7 @@ impl Lowering<'_> {
             ),
         )?;
         for clause in set.declarations() {
-            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone());
+            self.record(key.clone(), OccurrenceRole::Claim, clause.location.clone())?;
         }
         built.clauses.insert((kind, keys), key.clone());
         Ok(key)
@@ -623,8 +616,8 @@ mod stack_safe_tests {
     use ix_trace_rs::trace;
 
     fn key(label: &str) -> NodeKey {
-        NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![PathSegment::Text(label.to_owned())],
             0,
         )
@@ -666,7 +659,7 @@ mod stack_safe_tests {
                     Operator::Query,
                     Some(Member::Field {
                         declaration: key(object),
-                        name: Identifier::new("f").expect("a name"),
+                        name: crate::check::test_exact::identifier("f"),
                         explicit_deref: None,
                         population: None,
                     }),

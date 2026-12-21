@@ -67,7 +67,7 @@ Scope: FR-100-AC-7 to FR-100-AC-9, and FR-100-AC-12.
      - `IeeeRationalOutOfDomain` with target domain `Rational[-5, 5; 1, 12]`;
      - `CheckedInvariant`;
    - `Outcome::Undefined` of each of the five kernel reasons;
-   - `Outcome::Incomplete` at `work_units`;
+   - a value-limit stop with setting, bound, needed size, location and call stack;
    - `FamilyResult::Refused` of `ModelRefusalCause::AbsentKey` with
      `binding` `"people"` and key bytes `p7`, and of
      `ModelRefusalCause::ForeignUniverse` with `actual` 32 bytes of `0x01`
@@ -75,21 +75,14 @@ Scope: FR-100-AC-7 to FR-100-AC-9, and FR-100-AC-12.
      key-table row);
    - `FamilyResult::Refused` of `ModelRefusalCause::TypeMismatch` and of
      `ModelRefusalCause::AncestorSteps` (`TypeMismatch` has no row;
-     `AncestorSteps` has the denied-charge record of FR-255 Behavior 1);
+   `AncestorSteps` preserves its typed cause and needed count);
    - `FamilyResult::Undefined` with reason `precondition-false` and
      `absent-key`;
    - a `CallFailure::Fault` of `InternalFault::new("S6a",
      "checked-identity-not-resolved-by-package")`.
-5. Count the charges a live `Cancel::observing` handle sees while
-   `fsl_replay::spine::run` compiles and calls FR-100-AC-1's `seven`:
-   `F` charges up to the end of S4 and `T` in all, with `T > F` (S6a charges
-   at least once, FR-100-AC-6). Run `seven` twice more, each with a fresh
-   handle tripped by the `Cancel::observing` gate harness
-   (`fsl-replay/src/spine/lifecycle/tests.rs`) so that the run observes it
-   only from the chosen charge on: (a) `CancelCause::Requested` at charge
-   `F`, the last front-end charge; (b) `CancelCause::Deadline` at charge
-   `F + 1`, the first S6a charge, inside `CheckedPackage::call`. Pass each
-   result to `OutcomeDocument::from_run`.
+5. Cancel `fsl_replay::spine::run` while it compiles and calls FR-100-AC-1's
+   `seven`, once with `Requested` during intake and once with `Deadline`
+   during evaluator dispatch. Pass each result to `OutcomeDocument::from_run`.
 
 Tag the tests `#[trace("TC-452", "FR-100-AC-7")]` (steps 1 and 2),
 `#[trace("TC-452", "FR-100-AC-8")]` (step 3) and
@@ -151,7 +144,8 @@ Tag the tests `#[trace("TC-452", "FR-100-AC-7")]` (steps 1 and 2),
     `{"stage": "S6a", "invariant": "checked-program-invariant"}`, at
     FR-100's internal-failure exit status.
   - `undefined` with each kernel reason's tabled spelling, exit 10;
-    `incomplete` with `limit` `work_units`, exit 22.
+    a stopped outcome with cause `value-limit`, setting, bound and exact
+    needed size, exit 22.
   - `AbsentKey`: `code` `invalid_runtime_input`, `cause` `absent-key`,
     `fields` exactly `{"binding": "people", "key": "p7"}`; exit 20.
   - `ForeignUniverse`: `code` `foreign_reference`, `cause`
@@ -160,8 +154,8 @@ Tag the tests `#[trace("TC-452", "FR-100-AC-7")]` (steps 1 and 2),
     (`"0202…02"` and `"0101…01"`, 64 characters each); exit 20.
   - `TypeMismatch`: `code` `ill_typed`, `cause` `type-mismatch`, no `fields`
     member; exit 20. `AncestorSteps`: `code` `resource_exhausted`, `cause`
-    `insufficient-next-charge`, `fields` exactly `setting`, `limit`, `actual`,
-    `stage`, `accounting_contract`, `limit_kind`, `consumed`, `next_charge` and `charge_point`;
+    its stop record preserves the originating setting, bound, needed count,
+    stage and location, with no accounting contract or charge point;
     exit 22.
   - `undefined` with `reason` `precondition-false` and `absent-key`, exit 10.
   - `CallFailure::Fault`: a `runtime_invariant` command error at stage

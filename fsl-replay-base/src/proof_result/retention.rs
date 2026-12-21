@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use ix_trace_rs::implements;
 
 use crate::result::terminal_data::IncompleteCause;
@@ -17,7 +17,7 @@ use super::{
 /// Cloning shares the existing admitted source, never its native basis.
 #[derive(Clone, Debug)]
 pub struct RetainedUncertifiedProof {
-    original: Arc<TerminalValue>,
+    original: SharedOutput<TerminalValue>,
     certification: Certification,
 }
 
@@ -26,7 +26,7 @@ impl RetainedUncertifiedProof {
     /// Validate an already shared proof without admission or allocation.
     #[implements("FR-1052-AC-1", "FR-1052-AC-5", "FSpec-FR-331-AC-87")]
     #[implements("FSpec-FR-331-AC-8")]
-    fn new(original: Arc<TerminalValue>) -> Result<Self, Arc<TerminalValue>> {
+    fn new(original: SharedOutput<TerminalValue>) -> Result<Self, SharedOutput<TerminalValue>> {
         let withheld = original.certification().filter(|certification| {
             original.category() == filament_semantic_value::catalog::Category::Success
                 && CertificationPolicy::RequireCertified.withholds(*certification)
@@ -61,8 +61,9 @@ impl RetainedUncertifiedProof {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     pub(super) fn retain_checked(
         original: TerminalValue,
-        owner: &mut OutputAdmission,
-    ) -> Result<Self, Box<(TerminalValue, OutputAdmissionFailure)>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Box<(TerminalValue, Stop)>> {
         let source = match original {
             TerminalValue::ProofView(view) => {
                 let (original, certification) = view.into_parts();
@@ -72,14 +73,7 @@ impl RetainedUncertifiedProof {
                 });
             }
             TerminalValue::Shared(source) => source,
-            original => {
-                if let Err(failure) =
-                    owner.admit_output_materialization(TerminalValue::retention_bytes())
-                {
-                    return Err(Box::new((original, failure)));
-                }
-                Arc::new(original)
-            }
+            original => RetainedOutput::admit(original, bounds, storage).map_err(Box::new)?,
         };
         Ok(Self::new(source).unwrap_or_else(|_| {
             unreachable!("the consuming policy checked the original proof before retention")
@@ -91,12 +85,12 @@ impl RetainedUncertifiedProof {
 #[doc(hidden)]
 pub trait RetainedUncertifiedProofExt: Sized {
     /// Share the source with its existing canonical output view.
-    fn source(&self) -> &Arc<TerminalValue>;
+    fn source(&self) -> &SharedOutput<TerminalValue>;
 }
 
 impl RetainedUncertifiedProofExt for RetainedUncertifiedProof {
     #[implements("FSpec-FR-331-AC-87")]
-    fn source(&self) -> &Arc<TerminalValue> {
+    fn source(&self) -> &SharedOutput<TerminalValue> {
         &self.original
     }
 }
@@ -115,7 +109,67 @@ pub fn shared_storage_bytes<T>() -> usize {
     .size()
 }
 
-type SharedValueResult<T> = Result<(T, Arc<TerminalValue>), Box<(T, OutputAdmissionFailure)>>;
+/// An immutable replay payload that holds its allocation reservation.
+#[doc(hidden)]
+pub type SharedOutput<T> = Arc<RetainedOutput<T>>;
+
+/// The inline payload and lease shared by every reader.
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct RetainedOutput<T> {
+    value: T,
+    _storage: StorageLease,
+}
+
+impl<T> std::ops::Deref for RetainedOutput<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> AsRef<T> for RetainedOutput<T> {
+    fn as_ref(&self) -> &T {
+        &self.value
+    }
+}
+
+impl<T> RetainedOutput<T> {
+    /// Reserve the shared allocation before building its payload.
+    #[doc(hidden)]
+    pub fn reserve(bounds: &Bounds, storage: &StorageBudget) -> Result<StorageLease, Stop> {
+        bounds.poll()?;
+        storage.reserve(filament_exact::length_amount(shared_storage_bytes::<Self>()))
+    }
+
+    /// Move the payload and the allocation's reservation into one shared owner.
+    #[doc(hidden)]
+    pub fn from_reserved(value: T, storage: StorageLease) -> SharedOutput<T> {
+        debug_assert!(
+            storage.bytes() >= filament_exact::length_amount(shared_storage_bytes::<Self>())
+        );
+        Arc::new(Self {
+            value,
+            _storage: storage,
+        })
+    }
+
+    /// Retain the payload, returning the original and its kernel stop on denial.
+    #[doc(hidden)]
+    pub fn admit(
+        value: T,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<SharedOutput<T>, (T, Stop)> {
+        match Self::reserve(bounds, storage) {
+            Ok(lease) => Ok(Self::from_reserved(value, lease)),
+            Err(stop) => Err((value, stop)),
+        }
+    }
+}
+
+type SharedValueResult<T> = Result<(T, SharedOutput<TerminalValue>), Box<(T, Stop)>>;
 
 impl<A, D> super::TerminalStorage<A, D> {
     /// Share only this record's own value, preserving its evidence and backend.
@@ -126,18 +180,23 @@ impl<A, D> super::TerminalStorage<A, D> {
     #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
     pub fn try_share_value(
         self,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> SharedValueResult<Self> {
         if let TerminalValue::Shared(value) = &self.value {
             let source = Arc::clone(value);
             return Ok((self, source));
         }
-        if let Err(denial) = owner.admit_output_materialization(TerminalValue::retention_bytes()) {
-            return Err(Box::new((self, denial)));
-        }
+        let lease = match RetainedOutput::<TerminalValue>::reserve(bounds, storage) {
+            Ok(lease) => lease,
+            Err(stop) => return Err(Box::new((self, stop))),
+        };
         let (parts, original) = self.into_parts();
-        let source = Arc::new(original);
-        Ok((parts.with_value(TerminalValue::Shared(Arc::clone(&source))), source))
+        let source = RetainedOutput::from_reserved(original, lease);
+        Ok((
+            parts.with_value(TerminalValue::Shared(Arc::clone(&source))),
+            source,
+        ))
     }
 }
 
@@ -153,48 +212,21 @@ impl TerminalValue {
     #[implements("FSpec-FR-331-AC-87")]
     pub fn try_split_for_retention(
         self,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Self, Self), (Self, OutputAdmissionFailure)> {
-        self.split_with_fixed_storage(0, owner)
-            .map_err(|failure| *failure)
-    }
-
-    /// Admit the fixed warning-source layout together with the value, before
-    /// either source moves or allocates. Only the sibling warning transaction
-    /// supplies this checked, fixed type layout.
-    #[implements("FSpec-FR-331-AC-87")]
-    pub(super) fn split_with_fixed_storage(
-        self,
-        additional: usize,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Self, Self), Box<(Self, OutputAdmissionFailure)>> {
-        let sibling = self.retention_handle_or_scalar();
-        let native_bytes = if sibling.is_some() {
-            0
-        } else if matches!(&self, Self::Incomplete(_)) {
-            shared_storage_bytes::<IncompleteCause>()
-        } else {
-            Self::retention_bytes()
-        };
-        let bytes = native_bytes
-            .checked_add(additional)
-            .expect("the fixed terminal and warning-source layouts fit address space");
-        if bytes != 0 {
-            if let Err(failure) = owner.admit_output_materialization(bytes) {
-                return Err(Box::new((self, failure)));
-            }
-        }
-        if let Some(sibling) = sibling {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(Self, Self), (Self, Stop)> {
+        if let Some(sibling) = self.retention_handle_or_scalar() {
             return Ok((self, sibling));
         }
         if let Self::Incomplete(cause) = self {
-            let original = Arc::new(cause);
+            let original = RetainedOutput::admit(cause, bounds, storage)
+                .map_err(|(cause, stop)| (Self::Incomplete(cause), stop))?;
             return Ok((
                 Self::IncompleteShared(Arc::clone(&original)),
                 Self::IncompleteShared(original),
             ));
         }
-        let original = Arc::new(self);
+        let original = RetainedOutput::admit(self, bounds, storage)?;
         Ok((Self::Shared(Arc::clone(&original)), Self::Shared(original)))
     }
 
@@ -203,7 +235,7 @@ impl TerminalValue {
     /// this is not a promise about an allocator's private reservation size.
     #[implements("FSpec-FR-331-AC-87")]
     fn retention_bytes() -> usize {
-        shared_storage_bytes::<Self>()
+        shared_storage_bytes::<RetainedOutput<Self>>()
     }
     );
 
@@ -269,6 +301,10 @@ impl TerminalValue {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,
                 IncompleteCause::Cancelled { source } => {
                     IncompleteCause::Cancelled { source: *source }
+                }
+                IncompleteCause::Stopped { stop } => IncompleteCause::Stopped { stop: stop.clone() },
+                IncompleteCause::KernelStopped(stop) => {
+                    IncompleteCause::KernelStopped(stop.clone())
                 }
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
                 IncompleteCause::LimitReached {
@@ -508,7 +544,13 @@ mod retention_fixtures;
 mod tests {
     use super::retention_fixtures::*;
     use super::*;
+    use crate::test_support::fixture_bounds;
+    use filament_exact::{Needed, PhysicalStop, StorageClass};
     use ix_trace_rs::trace;
+
+    fn owner(bytes: u64) -> StorageBudget {
+        StorageBudget::new(StorageClass::Retained, bytes)
+    }
 
     #[test]
     #[trace("FR-289-AC-3", "FSpec-FR-331-AC-87")]
@@ -518,15 +560,17 @@ mod tests {
 
         let record = TerminalRecord::proved(RequestIndex::new(7), BackendId::new("sharing"), 3);
         let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
-        let (record, _) = *record.try_share_value(&mut owner(0)).unwrap_err();
+        let (record, _) = *record
+            .try_share_value(fixture_bounds(), &owner(0))
+            .unwrap_err();
         assert_eq!(record.request_index(), RequestIndex::new(7));
         assert_eq!(record.backend(), Some(&BackendId::new("sharing")));
-        let mut output = owner(charge);
-        let (record, source) = record.try_share_value(&mut output).unwrap();
-        let (record, again) = record.try_share_value(&mut output).unwrap();
-        assert_eq!(output.output_bytes(), charge);
+        let output = owner(charge);
+        let (record, source) = record.try_share_value(fixture_bounds(), &output).unwrap();
+        let (record, again) = record.try_share_value(fixture_bounds(), &output).unwrap();
+        assert_eq!(output.live(), charge);
         assert!(Arc::ptr_eq(&source, &again));
-        assert!(std::ptr::eq(record.value(), source.as_ref()));
+        assert!(std::ptr::eq(record.value(), source.native_value()));
         assert!(matches!(
             source.proof_basis(),
             Some(ProofBasis::Checks { success_checks: 3 })
@@ -544,28 +588,31 @@ mod tests {
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
-    fn terminal_retention_keeps_original_payload_and_cumulative_owner() {
+    fn terminal_retention_keeps_original_payload_and_live_storage() {
         let value = original();
         let buffer = predicate(&value).as_ptr();
         let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
-        let mut output = owner(charge);
+        let output = owner(charge);
         let (left, right) = value
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(fixture_bounds(), &output)
             .expect("one admitted source");
-        assert_eq!(output.output_bytes(), charge);
+        assert_eq!(output.live(), charge);
         assert_eq!(predicate(&left).as_ptr(), buffer);
         assert_eq!(predicate(&right).as_ptr(), buffer);
         assert!(std::ptr::eq(left.native_value(), right.native_value()));
         assert_eq!(left.measured_bytes(), right.measured_bytes());
 
         let (left, third) = left
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(fixture_bounds(), &output)
             .expect("reuse admitted storage");
-        assert_eq!(output.output_bytes(), charge);
+        assert_eq!(output.live(), charge);
         let TerminalValue::Shared(source) = &left else {
             panic!("the unshared payload needs retained storage")
         };
-        assert!(!matches!(source.as_ref(), TerminalValue::Shared(_)));
+        assert!(!matches!(
+            source.as_ref().as_ref(),
+            TerminalValue::Shared(_)
+        ));
         assert!(std::ptr::eq(third.native_value(), right.native_value()));
         drop(left);
         drop(right);
@@ -574,25 +621,27 @@ mod tests {
         let denied = original();
         let denied_buffer = predicate(&denied).as_ptr();
         let (returned, failure) = denied
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(fixture_bounds(), &output)
             .expect_err("same owner has no second retention allowance");
         assert!(matches!(returned, TerminalValue::Unsupported(_)));
         assert_eq!(predicate(&returned).as_ptr(), denied_buffer);
         assert_eq!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: charge,
-                consumed: charge,
-                requested: charge
-            }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: charge,
+                requested: Needed::Exact(2 * charge),
+            })
         );
-        assert_eq!(output.output_bytes(), charge);
+        assert_eq!(output.live(), charge);
+        drop(third);
+        assert_eq!(output.live(), 0);
     }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn terminal_retention_scalars_and_existing_handles_need_no_new_storage() {
-        let mut output = owner(0);
+        let output = owner(0);
         for value in [
             TerminalValue::Tested,
             TerminalValue::Refuted,
@@ -606,7 +655,7 @@ mod tests {
         ] {
             let category = value.category();
             let (left, right) = value
-                .try_split_for_retention(&mut output)
+                .try_split_for_retention(fixture_bounds(), &output)
                 .expect("fixed scalars stay inline");
             assert!(!matches!(left, TerminalValue::Shared(_)));
             assert!(!matches!(right, TerminalValue::Shared(_)));
@@ -615,14 +664,17 @@ mod tests {
         }
         // The fixture begins with an already shared source; this tests handle
         // reuse, not the producer's admission of that existing source.
-        let cause = Arc::new(IncompleteCause::TimedOut);
-        let source = Arc::as_ptr(&cause);
+        let source_storage = owner(4096);
+        let cause =
+            RetainedOutput::admit(IncompleteCause::TimedOut, fixture_bounds(), &source_storage)
+                .unwrap();
+        let source = std::ptr::from_ref(&**cause);
         let (left, right) = TerminalValue::IncompleteShared(cause)
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(fixture_bounds(), &output)
             .expect("reuse existing cause handles");
         assert!(std::ptr::eq(left.incomplete_cause().unwrap(), source));
         assert!(std::ptr::eq(right.incomplete_cause().unwrap(), source));
-        assert_eq!(output.output_bytes(), 0);
+        assert_eq!(output.live(), 0);
     }
 
     #[test]
@@ -637,9 +689,9 @@ mod tests {
         let address = record.as_ref() as *const TerminalRecord;
         let basis = reduction_buffer(record.value());
         let backend = record.backend().unwrap().as_str().as_ptr();
-        let mut output = owner(0);
+        let output = owner(0);
         let (returned, failure) = record
-            .require_certified(&mut output)
+            .require_certified(fixture_bounds(), &output)
             .expect_err("retention must be admitted before mutation");
         assert!(std::ptr::eq(returned.as_ref(), address));
         assert_eq!(reduction_buffer(returned.value()), basis);
@@ -649,14 +701,14 @@ mod tests {
         );
         assert_eq!(returned.request_index(), RequestIndex::new(7));
         assert_eq!(returned.backend().unwrap().as_str().as_ptr(), backend);
-        assert_eq!(output.output_bytes(), 0);
+        assert_eq!(output.live(), 0);
         assert_eq!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: u64::try_from(TerminalValue::retention_bytes()).unwrap()
-            }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: 0,
+                requested: Needed::Exact(u64::try_from(TerminalValue::retention_bytes()).unwrap()),
+            })
         );
     }
 
@@ -665,9 +717,9 @@ mod tests {
     fn certification_policy_reuses_admitted_shared_proof_and_passes_inline_nonproof() {
         use crate::{BackendId, RequestIndex, TerminalRecord};
         let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
-        let mut output = owner(charge);
+        let output = owner(charge);
         let (source, sibling) = uncertified_proof()
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(fixture_bounds(), &output)
             .expect("one admitted original source");
         let native = source.native_value() as *const TerminalValue;
         let record = Box::new(TerminalRecord::with_backend(
@@ -677,7 +729,7 @@ mod tests {
         ));
         let address = record.as_ref() as *const TerminalRecord;
         let record = record
-            .require_certified(&mut output)
+            .require_certified(fixture_bounds(), &output)
             .expect("reuse the exhausted owner's existing source");
         assert!(std::ptr::eq(record.as_ref(), address));
         let TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) =
@@ -690,10 +742,13 @@ mod tests {
             proof.source().native_value(),
             sibling.native_value()
         ));
-        assert!(!matches!(proof.source().as_ref(), TerminalValue::Shared(_)));
-        assert_eq!(output.output_bytes(), charge);
+        assert!(!matches!(
+            proof.source().as_ref().as_ref(),
+            TerminalValue::Shared(_)
+        ));
+        assert_eq!(output.live(), charge);
 
-        let mut empty = owner(0);
+        let empty = owner(0);
         for value in [
             TerminalValue::Failed,
             TerminalValue::Tested,
@@ -711,13 +766,13 @@ mod tests {
             ));
             let address = original.as_ref() as *const TerminalRecord;
             let returned = original
-                .require_certified(&mut empty)
+                .require_certified(fixture_bounds(), &empty)
                 .expect("non-withheld records do not allocate");
             assert!(std::ptr::eq(returned.as_ref(), address));
             assert_eq!(returned.value().category(), category);
             assert_eq!(returned.value().certification(), certification);
         }
-        assert_eq!(empty.output_bytes(), 0);
+        assert_eq!(empty.live(), 0);
     }
 
     #[test]
@@ -730,7 +785,7 @@ mod tests {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 certification,
             };
-            let mut inline_owner = owner(0);
+            let inline_owner = owner(0);
             let inline = Box::new(TerminalRecord::with_backend(
                 RequestIndex::new(0),
                 BackendId::new("kani"),
@@ -738,7 +793,7 @@ mod tests {
             ));
             let inline_address = inline.as_ref() as *const TerminalRecord;
             let inline = inline
-                .require_certified(&mut inline_owner)
+                .require_certified(fixture_bounds(), &inline_owner)
                 .expect("a vacuous result is not a withheld proof");
             assert!(std::ptr::eq(inline.as_ref(), inline_address));
             assert_eq!(
@@ -749,14 +804,11 @@ mod tests {
                 inline.value().inconclusive_cause(),
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             ));
-            assert_eq!(inline_owner.output_bytes(), 0);
+            assert_eq!(inline_owner.live(), 0);
 
             let charge = u64::try_from(TerminalValue::retention_bytes()).unwrap();
-            let mut shared_owner = owner(charge);
-            shared_owner
-                .admit_output_materialization(TerminalValue::retention_bytes())
-                .unwrap();
-            let source = Arc::new(value());
+            let shared_owner = owner(charge);
+            let source = RetainedOutput::admit(value(), fixture_bounds(), &shared_owner).unwrap();
             let rejected = RetainedUncertifiedProof::new(Arc::clone(&source))
                 .expect_err("a canonically inconclusive source cannot become a retained proof");
             assert!(Arc::ptr_eq(&source, &rejected));
@@ -767,7 +819,7 @@ mod tests {
             ));
             let shared_address = shared.as_ref() as *const TerminalRecord;
             let shared = shared
-                .require_certified(&mut shared_owner)
+                .require_certified(fixture_bounds(), &shared_owner)
                 .expect("reuse the original vacuous source");
             assert!(std::ptr::eq(shared.as_ref(), shared_address));
             assert!(std::ptr::eq(shared.value(), source.native_value()));
@@ -779,7 +831,7 @@ mod tests {
                 shared.value().inconclusive_cause(),
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             ));
-            assert_eq!(shared_owner.output_bytes(), charge);
+            assert_eq!(shared_owner.live(), charge);
         }
     }
 
@@ -793,25 +845,25 @@ mod tests {
             basis,
             certification: Certification::Certified,
         };
-        let mut output = owner(65536);
+        let output = owner(65536);
         for value in [certified, original()] {
             let (value, sibling) = value
-                .try_split_for_retention(&mut output)
+                .try_split_for_retention(fixture_bounds(), &output)
                 .expect("admit actual source once");
             let TerminalValue::Shared(source) = value else {
                 panic!("the dynamic fixture retains its original source")
             };
             let identity = Arc::as_ptr(&source);
-            let used = output.output_bytes();
+            let used = output.live();
             let returned = RetainedUncertifiedProof::new(source)
                 .expect_err("only a withheld proof yields this cause");
-            assert!(std::ptr::eq(returned.as_ref(), identity));
+            assert!(std::ptr::eq(Arc::as_ptr(&returned), identity));
             assert!(std::ptr::eq(
                 returned.native_value(),
                 sibling.native_value()
             ));
             assert_eq!(
-                output.output_bytes(),
+                output.live(),
                 used,
                 "validation neither allocates nor resets admission"
             );

@@ -6,10 +6,10 @@ use std::collections::BTreeMap;
 use crate::emit::{order_metadata, reserve_metadata_slot, UseProducerBudget};
 use crate::wire_id::WireGraph;
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedSemanticNodeV2, ClaimForm,
-    NativeJoinChargeKind,
+    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedSemanticNodeV2,
+    CheckedTraversalBudget, ClaimForm,
 };
-use filament_exact::{Cancel, NodeKey, Origin, Role};
+use filament_exact::{NodeKey, Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package_base::{EmissionGraph, EmissionIdentity, EmitRefusal};
 use fsl_semantics::check::SourceUseLocus;
@@ -25,20 +25,20 @@ pub(crate) fn from_emitted_nodes(
     graph: WireGraph,
     unavailable: BTreeMap<NodeKey, EmitRefusal>,
     nodes: &[CheckedSemanticNodeV2],
-    cancel: &Cancel,
     budget: &mut impl UseProducerBudget,
 ) -> Result<EmissionGraph, EmitRefusal> {
-    let poll = || match cancel.poll().then(|| cancel.cause()).flatten() {
-        Some(cause) => Err(fsl_package_base::EmitRefusal::Cancelled { cause }),
-        None => Ok(()),
-    };
     let mut wrappers = Vec::<Wrapper>::new();
     for (holder, node) in nodes.iter().enumerate() {
         let locus = SourceUseLocus::CanonicalNode(holder);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        poll()?;
-        if let Some(wrapper) = crate::read::source_read::emitted_hyper_wrapper(&graph, holder, node)
-            .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
+        budget.visit(1, locus)?;
+        if let Some(wrapper) = crate::read::source_read::emitted_hyper_wrapper(
+            &graph,
+            holder,
+            node,
+            budget.bounds(),
+            budget.storage(),
+        )?
+        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
         {
             reserve_metadata_slot(&mut wrappers, budget, locus)?;
             wrappers.push(Wrapper {
@@ -48,18 +48,13 @@ pub(crate) fn from_emitted_nodes(
         }
     }
     order_metadata(&mut wrappers, budget, &mut |left, right, budget| {
-        budget.charge(
-            NativeJoinChargeKind::Work,
-            1,
-            SourceUseLocus::CanonicalNode(left.holder),
-        )?;
+        budget.visit(1, SourceUseLocus::CanonicalNode(left.holder))?;
         Ok(left.key.cmp(&right.key))
     })?;
     let mut identities = Vec::<(OccurrenceKey, EmissionIdentity, usize)>::new();
     for (holder, node) in nodes.iter().enumerate() {
         let locus = SourceUseLocus::CanonicalNode(holder);
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
-        poll()?;
+        budget.visit(1, locus)?;
         let key = graph
             .keys()
             .get(holder)
@@ -71,20 +66,26 @@ pub(crate) fn from_emitted_nodes(
             .and_then(|tag| CheckedNodeKind::decode(tag, &node.semantic_form))
             == Some(CheckedNodeKind::Claim(ClaimForm::StateGraph))
         {
-            budget.charge(
-                NativeJoinChargeKind::Work,
-                node.occurrences.len() as u128,
-                locus,
-            )?;
+            budget.visit(node.occurrences.len() as u128, locus)?;
         }
-        let identity = if let Some(identity) =
-            crate::read::source_read::emitted_clause_identity(&graph, holder, node)
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
+        let identity = if let Some(identity) = crate::read::source_read::emitted_clause_identity(
+            &graph,
+            holder,
+            node,
+            budget.bounds(),
+            budget.storage(),
+        )?
+        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
         {
             Some(identity)
-        } else if let Some(identity) =
-            crate::read::source_read::emitted_state_graph_identity(&graph, holder, node)
-                .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
+        } else if let Some(identity) = crate::read::source_read::emitted_state_graph_identity(
+            &graph,
+            holder,
+            node,
+            budget.bounds(),
+            budget.storage(),
+        )?
+        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?
         {
             Some(identity)
         } else {
@@ -94,33 +95,25 @@ pub(crate) fn from_emitted_nodes(
             continue;
         };
         for occurrence in &node.occurrences {
-            budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+            budget.visit(1, locus)?;
             if occurrence.role != CheckedOccurrenceRole::Claim {
                 continue;
             }
             reserve_metadata_slot(&mut identities, budget, locus)?;
             let role = copy_role(occurrence.role.as_wire(), budget, locus)?;
-            let occurrence = OccurrenceKey::new(
-                key.clone(),
-                Origin::new(Role::new(role), occurrence.ordinal),
-            );
+            let role = Role::construct(role, budget.bounds(), budget.storage())?;
+            let origin =
+                Origin::construct(role, occurrence.ordinal, budget.bounds(), budget.storage())?;
+            let occurrence = OccurrenceKey::new(key.clone(), origin);
             identities.push((occurrence, identity.clone(), holder));
         }
     }
     order_metadata(&mut identities, budget, &mut |left, right, budget| {
-        budget.charge(
-            NativeJoinChargeKind::Work,
-            1,
-            SourceUseLocus::CanonicalNode(left.2),
-        )?;
+        budget.visit(1, SourceUseLocus::CanonicalNode(left.2))?;
         Ok(left.0.cmp(&right.0))
     })?;
     for pair in identities.windows(2) {
-        budget.charge(
-            NativeJoinChargeKind::Work,
-            1,
-            SourceUseLocus::CanonicalNode(pair[1].2),
-        )?;
+        budget.visit(1, SourceUseLocus::CanonicalNode(pair[1].2))?;
         if pair[0].0 == pair[1].0 {
             return Err(fsl_package_base::EmitRefusal::SourceMapInvariant);
         }
@@ -141,7 +134,7 @@ fn is_wrapper(
 ) -> Result<bool, EmitRefusal> {
     let (mut low, mut high) = (0, wrappers.len());
     while low < high {
-        budget.charge(NativeJoinChargeKind::Work, 1, locus)?;
+        budget.visit(1, locus)?;
         let middle = low + (high - low) / 2;
         match wrappers[middle].key.cmp(key) {
             std::cmp::Ordering::Less => low = middle + 1,
@@ -158,7 +151,7 @@ fn copy_role(
     budget: &mut impl UseProducerBudget,
     locus: SourceUseLocus,
 ) -> Result<String, EmitRefusal> {
-    budget.text_copy(role, locus)?;
+    budget.visit(1, locus)?;
     let mut copied = String::new();
     copied.try_reserve_exact(role.len()).map_err(|_| {
         fsl_package_base::EmitRefusal::UseLocationAllocation {

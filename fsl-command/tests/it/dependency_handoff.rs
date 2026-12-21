@@ -55,7 +55,7 @@ fn prepare_with(directory: &Path, diamond: bool, label: impl Fn(&str) -> Value) 
         .map(|(identity, file, _)| json!({"identity": identity, "source": label(file)}))
         .collect();
     let request = json!({"models": [], "program": {"source": source("unit.native")}, "libraries": libraries,
-        "handoff": {"directory": "handoff", "package_name": "dependency-root", "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+        "handoff": {"directory": "handoff", "package_name": "dependency-root", "native_join": {"storage": 1_u64 << 24}}});
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
@@ -688,7 +688,7 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
         .unwrap()
         .replace("test/counter", "test/replacement-counter")
         .into_bytes();
-    fsl_model_intake::package_input([changed.as_slice()])
+    crate::fixture_package_input([changed.as_slice()])
         .expect("the replacement passes outer validation before dependency selection");
     std::fs::write(directory.join("counter.json"), changed).unwrap();
     let (exit, result) = run_request(directory, request, Default::default());
@@ -947,7 +947,7 @@ fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inpu
         format!("{HEADER}{imports}function answer using v(): Integer pure {{ l00::answer() }}\n"),
     )
     .unwrap();
-    let request = json!({"program": {"source": source("unit.native")}, "models": [], "libraries": libraries, "handoff": {"directory": "handoff", "package_name": "root", "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 26}}});
+    let request = json!({"program": {"source": source("unit.native")}, "models": [], "libraries": libraries, "handoff": {"directory": "handoff", "package_name": "root", "native_join": {"storage": 1_u64 << 26}}});
     let path = directory.path().join("compile.json");
     std::fs::write(
         &path,
@@ -1100,7 +1100,14 @@ fn duplicate_and_unreachable_selected_identities_refuse_at_the_manifest_row() {
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 28),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         },
         &unrelated,
     )
@@ -1319,7 +1326,14 @@ fn supply_under_root_name(directory: &Path) {
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 28),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         },
         &other,
     )

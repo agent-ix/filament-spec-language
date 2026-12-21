@@ -3,6 +3,7 @@
 //! the clause's dynamic constructs and step names from the linked package,
 //! then supplies them with the subject to the producer's step view.
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 use fsl_replay_base::refinement::vocabulary::{
@@ -31,8 +32,9 @@ pub fn protocol_step_view(
     names: &ArenaNames,
     subject: &ProtocolSubject<'_>,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolStepView, StepViewRefusal> {
-    step_view_over(unstepped, names, subject, max_states)
+    step_view_over(unstepped, names, subject, max_states, ctx)
 }
 
 /// Build the channel-only projection over an admitted protocol subject.
@@ -46,6 +48,7 @@ pub fn protocol_refinement_view<'a>(
     subject: &ProtocolSubject<'a>,
     visible_channels: &[filament_contract_model::CheckedNodeId],
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ProtocolRefinementView<'a>, StepViewRefusal> {
     implementation::projected::refinement_view_over(
         unstepped,
@@ -53,5 +56,6 @@ pub fn protocol_refinement_view<'a>(
         subject,
         visible_channels,
         max_states,
+        ctx,
     )
 }

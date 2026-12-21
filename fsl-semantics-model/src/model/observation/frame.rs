@@ -17,10 +17,10 @@ use super::AdmissionRecordExt;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_exact::{EffectiveId, ObjectReference, ValueType};
+use filament_exact::{Bounds, EffectiveId, ObjectReference, Stop, StorageBudget, ValueType};
 
 use super::document::{
-    find_declaration, raw_field, read_context, record_field_type, record_keys, RawObject,
+    find_declaration, raw_field, read_context, record_declarations, record_field_type, RawObject,
     RawPopulation, SnapshotDocument,
 };
 use super::helpers::object_reference;
@@ -58,6 +58,10 @@ pub(super) struct FrameContext<'a> {
     pub(super) limits: ModelNormalizationLimits,
     /// The operation's authored frame.
     pub(super) effect: &'a OperationEffect,
+    /// The caller's value bounds.
+    pub(super) bounds: &'a Bounds,
+    /// The caller's storage owner.
+    pub(super) storage: &'a StorageBudget,
 }
 
 /// Who the invocation's receiver and reference arguments are (FR-013): what
@@ -248,10 +252,18 @@ fn field_name<'a>(pre: &'a WireSide<'_>, object: &str, field: &'a DeclarationKey
         .unwrap_or(field.node.as_str())
 }
 
+/// Why [`decide_frame`] stopped before a decision: a denied frame charge,
+/// or the kernel stop of a field comparison.
+enum FrameDenial {
+    Charge(NormalizationIncomplete),
+    Stopped(Stop),
+}
+
 /// Where check 11 stopped short of the admitted delta.
 enum FrameStop<'a> {
     /// A wire object check 6 should already have admitted did not resolve,
-    /// or a delta object's key was not a valid object identity.
+    /// a delta object's key was not a valid object identity, or a kernel
+    /// operation stopped under the caller's bounds.
     Admission(Box<AdmissionFailure>),
     /// [`decide_frame`]'s first finding.
     Decision(Box<Decision<'a>>),
@@ -319,7 +331,13 @@ fn run<'a>(
             .collect()
     };
 
-    let record_keys = record_keys(context.views);
+    let records = record_declarations(
+        context.views,
+        context.types,
+        context.bounds,
+        context.storage,
+    )
+    .map_err(|stop| FrameStop::Admission(Box::new(AdmissionFailure::Stopped(stop))))?;
     let mut meter = NormalizationMeter::new(context.limits);
     let mut created = Vec::new();
     let mut deleted = Vec::new();
@@ -343,16 +361,23 @@ fn run<'a>(
             &pre.frame,
             &post.frame,
             |_, left, right| {
-                Ok(typed_values_equal(left, right, &|identity, field| {
-                    record_field_type(context.types, &record_keys, identity, field)
-                }))
+                typed_values_equal(
+                    left,
+                    right,
+                    &|identity, field| record_field_type(&records, identity, field),
+                    context.bounds,
+                    context.storage,
+                )
+                .map_err(FrameDenial::Stopped)
             },
             &mut |charge| {
                 let point = match charge {
                     FrameCharge::Write => NormalizationChargePoint::FrameWrite,
                     FrameCharge::RedefinesLink => NormalizationChargePoint::FrameRedefinesLink,
                 };
-                meter.charge(Charge::new(point))
+                meter
+                    .charge(Charge::new(point))
+                    .map_err(FrameDenial::Charge)
             },
         ) {
             Ok(delta) => delta,
@@ -363,7 +388,14 @@ fn run<'a>(
                     pre,
                 })))
             }
-            Err(DecisionStop::Denied(incomplete)) => return Err(FrameStop::Denied(incomplete)),
+            Err(DecisionStop::Denied(FrameDenial::Charge(incomplete))) => {
+                return Err(FrameStop::Denied(incomplete))
+            }
+            Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
+                return Err(FrameStop::Admission(Box::new(AdmissionFailure::Stopped(
+                    stop,
+                ))))
+            }
         };
 
         for (keys, side, into) in [
@@ -378,6 +410,8 @@ fn run<'a>(
                     context.views,
                     facts.effective_type.clone(),
                     key,
+                    context.bounds,
+                    context.storage,
                 )?);
             }
         }
@@ -390,6 +424,8 @@ fn run<'a>(
         (post.populations, post.relationships),
         context.effect,
         declared_deleted,
+        context.bounds,
+        context.storage,
     )? {
         return Err(FrameStop::Link(Box::new(link)));
     }
@@ -452,8 +488,15 @@ pub(super) fn enforce_contexts<'a>(
     const RECEIVER: &str = "context";
     let side = |snapshot: &'a SnapshotDocument| -> Result<_, AdmissionFailure> {
         let (raw, effective) =
-            read_context(context.views, context.types, snapshot, machine.clone())
-                .ok_or_else(|| fault("frame-read-context-missing"))?;
+            read_context(
+                context.views,
+                context.types,
+                snapshot,
+                machine.clone(),
+                context.bounds,
+                context.storage,
+            )?
+            .ok_or_else(|| fault("frame-read-context-missing"))?;
         let type_identity = view_of(context.views, effective.clone())
             .and_then(|view| view.declaration_key(effective.clone()))
             .cloned()
@@ -471,7 +514,12 @@ pub(super) fn enforce_contexts<'a>(
     };
     let (pre_raw, pre_names, pre_object) = side(pre)?;
     let (_, _, post_object) = side(post)?;
-    let record_keys = record_keys(context.views);
+    let records = record_declarations(
+        context.views,
+        context.types,
+        context.bounds,
+        context.storage,
+    )?;
     let frame = FrameDecision {
         index: context.context_view.view.model_index(),
         ancestor_steps: context.limits.ancestor_steps,
@@ -487,20 +535,32 @@ pub(super) fn enforce_contexts<'a>(
         &[pre_object],
         &[post_object],
         |_, left, right| {
-            Ok(typed_values_equal(left, right, &|identity, field| {
-                record_field_type(context.types, &record_keys, identity, field)
-            }))
+            typed_values_equal(
+                left,
+                right,
+                &|identity, field| record_field_type(&records, identity, field),
+                context.bounds,
+                context.storage,
+            )
+            .map_err(FrameDenial::Stopped)
         },
         &mut |charge| {
             let point = match charge {
                 FrameCharge::Write => NormalizationChargePoint::FrameWrite,
                 FrameCharge::RedefinesLink => NormalizationChargePoint::FrameRedefinesLink,
             };
-            meter.charge(Charge::new(point))
+            meter
+                .charge(Charge::new(point))
+                .map_err(FrameDenial::Charge)
         },
     ) {
         Ok(_) => Ok(()),
-        Err(DecisionStop::Denied(incomplete)) => Err(refuse(budget_record(&incomplete))),
+        Err(DecisionStop::Denied(FrameDenial::Charge(incomplete))) => {
+            Err(refuse(budget_record(&incomplete)))
+        }
+        Err(DecisionStop::Denied(FrameDenial::Stopped(stop))) => {
+            Err(AdmissionFailure::Stopped(stop))
+        }
         Err(DecisionStop::Refused(refusal)) => {
             let record = super::admission_record(refusal.code, refusal.cause.as_str())
                 .with("machine", pre_raw.machine.clone());
@@ -544,7 +604,8 @@ pub(super) struct WitnessDocuments<'a> {
 /// frame (steps 1 to 3) is [`FrameVerdict::Violation`] carrying the
 /// evaluated frame witness; any other finding, a declared delta that
 /// disagrees (step 4) among them, is [`FrameVerdict::Refused`], since the
-/// frame cannot be evaluated over that input.
+/// frame cannot be evaluated over that input. A broken invariant is a
+/// `Fault`; a kernel stop of the caller's bounds is `Stopped`.
 pub(super) fn verdict(
     context: &FrameContext<'_>,
     binding: &FrameBinding<'_>,
@@ -553,7 +614,7 @@ pub(super) fn verdict(
     post: FrameSnapshot<'_>,
     declared_created: &[SelectedObject],
     declared_deleted: &[SelectedObject],
-) -> Result<FrameVerdict, InternalFault> {
+) -> Result<FrameVerdict, AdmissionFailure> {
     let stop = match run(
         context,
         binding,
@@ -569,12 +630,14 @@ pub(super) fn verdict(
         FrameStop::Admission(failure) => match *failure {
             AdmissionFailure::Refused(record) => return Ok(FrameVerdict::Refused(*record)),
             AdmissionFailure::Incomplete(_) => {
-                return Err(InternalFault::new(
+                return Err(AdmissionFailure::Fault(InternalFault::new(
                     "observation-admission",
                     "frame-check-incomplete",
-                ))
+                )))
             }
-            AdmissionFailure::Fault(fault) => return Err(fault),
+            failure @ (AdmissionFailure::Fault(_) | AdmissionFailure::Stopped(_)) => {
+                return Err(failure)
+            }
         },
         // The first denied charge ends the check with the caller's budget
         // record and no frame verdict.
@@ -664,10 +727,10 @@ pub(super) fn verdict(
         // `decide_frame` raises `frame_violation` with the four causes above
         // alone; any other is a broken invariant, never a verdict.
         _ => {
-            return Err(InternalFault::new(
+            return Err(AdmissionFailure::Fault(InternalFault::new(
                 "observation-admission",
                 "frame-violation-cause-has-no-witness",
-            ))
+            )))
         }
     };
     Ok(FrameVerdict::Violation(Box::new(FrameWitness {
@@ -700,13 +763,18 @@ fn typed_values_equal<'t>(
     left: Option<&TypedRaw<'t>>,
     right: Option<&TypedRaw<'t>>,
     field_type: &dyn Fn(&str, &str) -> Option<&'t ValueType>,
-) -> bool {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
     match (left, right) {
-        (None, None) => true,
-        (Some(left), Some(right)) => {
-            left.value
-                .equals_by(right.value, Some(left.declared), field_type)
-        }
-        _ => false,
+        (None, None) => Ok(true),
+        (Some(left), Some(right)) => left.value.equals_by(
+            right.value,
+            Some(left.declared),
+            field_type,
+            bounds,
+            storage,
+        ),
+        _ => Ok(false),
     }
 }

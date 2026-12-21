@@ -34,7 +34,6 @@ fn late_refusal<'a>(
     system: ProtocolSystem<'a, Sc>,
     subject: &'a ProtocolSubject<'a>,
     bytes: u64,
-    work: u64,
     cancelled: bool,
 ) -> Produced {
     assert_eq!(system.program.replicated.len(), 1);
@@ -53,12 +52,9 @@ fn late_refusal<'a>(
     let max_live_instances = system.max_live_instances;
     let session = system.model.native_protocol_session_policy();
     let request = Cancel::new();
-    let _polls = request.count_charges();
-    let mut scalar_limits = super::super::super::source_tests::LIMITS;
-    scalar_limits.work_units = work;
     let grant = DiagnosticGrant {
         retained_bytes: bytes,
-        scalar_limits,
+        scalar_limits: super::super::super::source_tests::LIMITS,
         max_candidates: 10_000,
     };
     let owner = grant.budget(&request);
@@ -108,19 +104,22 @@ fn late_refusal<'a>(
             stream
         };
     let model = system.model;
+    let bounds = crate::simulation::test_route::bounds();
+    let mut ctx = crate::simulation::test_route::root(&bounds);
     let stream = if source {
-        ProtocolSystem::new_with_preparation_recovery(model, subject, Sc, target, finish)
+        ProtocolSystem::new_with_preparation_recovery(model, subject, Sc, target, &mut ctx, finish)
     } else {
-        ProtocolSystem::new_package_with_preparation_recovery(model, subject, Sc, target, finish)
+        ProtocolSystem::new_package_with_preparation_recovery(
+            model, subject, Sc, target, &mut ctx, finish,
+        )
     };
-    assert_eq!(request.charges(), 0, "verdict authority is untouched");
     assert_eq!(request.tripped(), None);
     assert_eq!(stream.usage(), owner.usage());
     (stream, owner.usage(), calls)
 }
 
-fn run(limits: [(u64, u64); 2], cancelled: bool) -> [Produced; 2] {
-    let models = fsl_model_intake::package_input([include_bytes!(
+fn run(limits: [u64; 2], cancelled: bool) -> [Produced; 2] {
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -131,8 +130,8 @@ fn run(limits: [(u64, u64); 2], cancelled: bool) -> [Produced; 2] {
         &models,
         |source, bare, source_subject, bare_subject| {
             produced = Some([
-                late_refusal(source, source_subject, limits[0].0, limits[0].1, cancelled),
-                late_refusal(bare, bare_subject, limits[1].0, limits[1].1, cancelled),
+                late_refusal(source, source_subject, limits[0], cancelled),
+                late_refusal(bare, bare_subject, limits[1], cancelled),
             ]);
         },
     );
@@ -193,7 +192,7 @@ fn budget(stream: &OwnedDiagnosticStream<()>) -> Option<&BudgetStop> {
 #[trace("FR-226-AC-13", "FR-226-AC-16", "FR-125-AC-9")]
 #[test]
 fn actual_late_source_and_bare_refusal_resume_the_same_native_factory_and_role_recipe() {
-    for (stream, usage, calls) in run([(100_000_000, 100_000_000); 2], false) {
+    for (stream, usage, calls) in run([100_000_000; 2], false) {
         assert!(
             stream.is_complete(),
             "actual native H completes, despite independent main native refusal"
@@ -205,61 +204,39 @@ fn actual_late_source_and_bare_refusal_resume_the_same_native_factory_and_role_r
         assert!(stream.point().is_none());
         assert!(!stream.has_later_preparation_stop());
         assert_eq!(calls, 1);
-        assert!(usage.retained_bytes > 0 && usage.work_units > 0);
+        assert!(usage.retained_bytes > 0);
     }
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn actual_recovered_factory_preserves_zero_exact_neighbor_bounds_and_first_cancel() {
-    let ample = run([(100_000_000, 100_000_000); 2], false);
+    let ample = run([100_000_000; 2], false);
     let exact = [ample[0].1, ample[1].1];
     assert!(ample.iter().all(|outcome| outcome.0.is_complete()));
     for neighbor in [None, Some(-1_i64), Some(0), Some(1)] {
         let bounds = exact.map(|usage| {
-            (
-                neighbor.map_or(0, |offset| {
-                    usage.retained_bytes.checked_add_signed(offset).unwrap()
-                }),
-                100_000_000,
-            )
+            neighbor.map_or(0, |offset| {
+                usage.retained_bytes.checked_add_signed(offset).unwrap()
+            })
         });
         let outcomes = run(bounds, false);
         for (route, (stream, _, _)) in outcomes.iter().enumerate() {
             assert_eq!(
                 stream.is_complete(),
-                bounds[route].0 >= exact[route].retained_bytes
+                bounds[route] >= exact[route].retained_bytes
             );
-            if bounds[route].0 < exact[route].retained_bytes {
+            if bounds[route] < exact[route].retained_bytes {
                 assert!(matches!(budget(stream), Some(BudgetStop::Limit(_))));
             }
         }
-        let bounds = exact.map(|usage| {
-            (
-                100_000_000,
-                neighbor.map_or(0, |offset| {
-                    usage.work_units.checked_add_signed(offset).unwrap()
-                }),
-            )
-        });
-        let outcomes = run(bounds, false);
-        for (route, (stream, _, _)) in outcomes.iter().enumerate() {
-            assert_eq!(
-                stream.is_complete(),
-                bounds[route].1 >= exact[route].work_units
-            );
-            if bounds[route].1 < exact[route].work_units {
-                assert!(matches!(budget(stream), Some(BudgetStop::Accounting(_))));
-            }
-        }
     }
-    for (stream, usage, calls) in run([(100_000_000, 100_000_000); 2], true) {
+    for (stream, usage, calls) in run([100_000_000; 2], true) {
         assert!(matches!(
             budget(&stream),
             Some(BudgetStop::Cancelled(CancelCause::Requested))
         ));
         assert_eq!(usage.retained_bytes, 0);
-        assert_eq!(usage.work_units, 0);
         assert_eq!(calls, 1, "native setup stops with the original output loan");
     }
 }
@@ -267,7 +244,7 @@ fn actual_recovered_factory_preserves_zero_exact_neighbor_bounds_and_first_cance
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn actual_early_source_constructor_without_execution_is_incomplete_before_any_output_fee() {
-    let models = fsl_model_intake::package_input([include_bytes!(
+    let models = crate::simulation::protocol::history::test_kit::package_input([include_bytes!(
         "../../../../../../../examples/config-version/model.semantic-ir.json"
     )
     .as_slice()])
@@ -282,7 +259,9 @@ fn actual_early_source_constructor_without_execution_is_incomplete_before_any_ou
             let unknown = crate::model_subject::ProtocolSubject {
                 model: crate::model_subject::ModelSubject {
                     simulation: source_subject.model.simulation.clone(),
-                    proof_bounds: source_subject.model.proof_bounds.clone(),
+                    proof_bounds: crate::simulation::protocol::history::test_kit::proof_bounds(
+                        &source_subject.model.proof_bounds,
+                    ),
                 },
                 protocol: "Undeclared".to_owned(),
                 over: source_subject.over.clone(),
@@ -293,12 +272,9 @@ fn actual_early_source_constructor_without_execution_is_incomplete_before_any_ou
             let max_live_instances = source.max_live_instances;
             let session = source.model.native_protocol_session_policy();
             let request = Cancel::new();
-            let _polls = request.count_charges();
-            let mut scalar_limits = super::super::super::source_tests::LIMITS;
-            scalar_limits.work_units = 0;
             let grant = DiagnosticGrant {
                 retained_bytes: 0,
-                scalar_limits,
+                scalar_limits: super::super::super::source_tests::LIMITS,
                 max_candidates: 0,
             };
             let owner = grant.budget(&request);
@@ -310,6 +286,7 @@ fn actual_early_source_constructor_without_execution_is_incomplete_before_any_ou
                 &unknown,
                 Sc,
                 None,
+                &mut crate::simulation::test_route::root(&crate::simulation::test_route::bounds()),
                 |result, recovered| {
                     assert!(
                         matches!(&result, Err(ProtocolRefusal::UnknownProtocol { protocol }) if protocol == "Undeclared")
@@ -340,8 +317,6 @@ fn actual_early_source_constructor_without_execution_is_incomplete_before_any_ou
             );
             assert_eq!(output_calls, 0);
             assert_eq!(owner.usage().retained_bytes, 0);
-            assert_eq!(owner.usage().work_units, 0);
-            assert_eq!(request.charges(), 0);
             assert_eq!(request.tripped(), None);
         },
     );

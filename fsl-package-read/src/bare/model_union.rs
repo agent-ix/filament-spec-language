@@ -7,7 +7,7 @@ use filament_contract_model::{
 use filament_exact::{OriginalDeclarationKey, UnionMember};
 use serde::{Deserialize, Serialize};
 
-use super::{malformed, IdentityFileRefusal, IdentityMember};
+use super::{original, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::{OriginalNodeKey, OriginalValueType};
 
 #[derive(Deserialize, Serialize)]
@@ -52,14 +52,18 @@ enum PayloadJson {
 }
 
 impl ModelUnionJson {
-    pub(super) fn of(row: &SelectedModelUnionRow) -> Result<Self, IdentityFileRefusal> {
+    pub(super) fn of(
+        row: &SelectedModelUnionRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
         Ok(Self {
             structural_node: row.structural_node.clone(),
             selected_document: row.selected_document.to_string(),
-            type_handle: OriginalNodeKey::of(&row.type_handle)
-                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
-            settled_key: OriginalNodeKey::of(&row.settled_key)
-                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+            type_handle: OriginalNodeKey::of(&row.type_handle, bounds, storage)
+                .map_err(original(IdentityMember::ModelUnions))?,
+            settled_key: OriginalNodeKey::of(&row.settled_key, bounds, storage)
+                .map_err(original(IdentityMember::ModelUnions))?,
             cases: row
                 .cases
                 .iter()
@@ -72,8 +76,8 @@ impl ModelUnionJson {
                             package: case.original_case.package().to_owned(),
                             node: case.original_case.node().to_owned(),
                         },
-                        member: OriginalNodeKey::of(case.member.declaration())
-                            .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+                        member: OriginalNodeKey::of(case.member.declaration(), bounds, storage)
+                            .map_err(original(IdentityMember::ModelUnions))?,
                         payload: match &case.payload {
                             SelectedModelUnionPayload::None => PayloadJson::None,
                             SelectedModelUnionPayload::Clock { payload_type } => {
@@ -86,8 +90,8 @@ impl ModelUnionJson {
                                 original_type,
                             } => PayloadJson::Data {
                                 node: node.clone(),
-                                original_type: OriginalValueType::of(original_type)
-                                    .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+                                original_type: OriginalValueType::of(original_type, bounds, storage)
+                                    .map_err(original(IdentityMember::ModelUnions))?,
                             },
                         },
                     })
@@ -96,18 +100,22 @@ impl ModelUnionJson {
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedModelUnionRow, IdentityFileRefusal> {
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedModelUnionRow, IdentityFileRefusal> {
         Ok(SelectedModelUnionRow {
             structural_node: self.structural_node,
             selected_document: self.selected_document.into(),
             type_handle: self
                 .type_handle
-                .key()
-                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+                .key(bounds, storage)
+                .map_err(original(IdentityMember::ModelUnions))?,
             settled_key: self
                 .settled_key
-                .key()
-                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+                .key(bounds, storage)
+                .map_err(original(IdentityMember::ModelUnions))?,
             cases: self
                 .cases
                 .into_iter()
@@ -115,18 +123,25 @@ impl ModelUnionJson {
                     Ok(SelectedModelUnionCaseRow {
                         rank: case.rank,
                         position: case.position,
-                        member: UnionMember::from_admitted(
-                            case.member
-                                .key()
-                                .map_err(|_| malformed(IdentityMember::ModelUnions))?,
-                            case.name.clone(),
-                        )
-                        .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+                        member: super::admitted_name(
+                            UnionMember::construct(
+                                case.member
+                                    .key(bounds, storage)
+                                    .map_err(original(IdentityMember::ModelUnions))?,
+                                case.name.clone(),
+                                bounds,
+                                storage,
+                            ),
+                            IdentityMember::ModelUnions,
+                        )?,
                         name: case.name.into(),
-                        original_case: OriginalDeclarationKey::new(
+                        original_case: OriginalDeclarationKey::construct(
                             case.original_case.package,
                             case.original_case.node,
-                        ),
+                            bounds,
+                            storage,
+                        )
+                        .map_err(super::identity_stopped("identity-file-original-case"))?,
                         payload: match case.payload {
                             PayloadJson::None => SelectedModelUnionPayload::None,
                             PayloadJson::Clock { payload_type } => {
@@ -139,9 +154,11 @@ impl ModelUnionJson {
                                 original_type,
                             } => SelectedModelUnionPayload::Data {
                                 node,
-                                original_type: original_type
-                                    .value()
-                                    .map_err(|_| malformed(IdentityMember::ModelUnions))?,
+                                original_type: std::sync::Arc::new(
+                                    original_type
+                                        .value(bounds, storage)
+                                        .map_err(original(IdentityMember::ModelUnions))?,
+                                ),
                             },
                         },
                     })

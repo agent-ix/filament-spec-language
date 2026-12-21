@@ -19,13 +19,13 @@ pub(super) fn checked_package() -> CheckedPackage {
         crate::shared_world::OperationClauses::Unparsed,
         Vec::new(),
     )
-    .expect("the empty model package fixture assembles")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
     )
-    .expect("the empty model package fixture checks");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     CheckedPackage::link(graph)
 }
 
@@ -37,10 +37,15 @@ fn source_selection_does_not_treat_raw_only_probabilistic_input_as_absent() {
         probabilistic: Some(serde_json::json!({"evidence": "exact"})),
         ..ItemSelection::default()
     };
-    let claim = OccurrenceKey::new(
+    let root = crate::test_context::TestRoot::new();
+    let exec = root.exec();
+    let claim = super::occurrence_key(
         crate::test_ids::node_key("raw-only-probabilistic"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-    );
+        "claim",
+        0,
+        &exec,
+    )
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let refused = match resolve_probabilistic_selection(
         RequestIndex::new(0),
         "P",

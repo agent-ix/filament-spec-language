@@ -2,7 +2,8 @@
 //! Protocol productions preserve policy children, scoped binders and source locations.
 
 use fsl_cst::{
-    CompleteCause, CompleteCode, CstElement, CstNode, SyntaxLimits, ParsedSource, Production, TokenKind,
+    CompleteCause, CompleteCode, CstElement, CstNode, ParsedSource, Production, SyntaxLimits,
+    TokenKind,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

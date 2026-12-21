@@ -2,7 +2,6 @@
 //! FSpec FR-375 refinement node identity on the S4 wire.
 
 use crate::refinement_declarations::{cas_refines_counter, checked_counter, only_refinement};
-use filament_exact::PathSegment;
 use ix_trace_rs::trace;
 
 /// FSpec-FR-322-AC-200: S4 writes the checked refinement as its relation/refinement
@@ -17,12 +16,8 @@ fn refinement_node_identity_uses_the_relation_refinement_path() {
         .expect("a checked refinement has its S4 node");
 
     assert_eq!(
-        identity.path(),
-        [
-            PathSegment::Text("relation".to_owned()),
-            PathSegment::Text("refinement".to_owned()),
-            PathSegment::Text("CasRefinesCounter".to_owned()),
-        ],
+        crate::path_texts(identity),
+        ["relation", "refinement", "CasRefinesCounter"],
         "FSpec FR-375 keys a refinement by its relation/refinement path"
     );
 }

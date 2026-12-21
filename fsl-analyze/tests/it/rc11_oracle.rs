@@ -9,6 +9,7 @@ use std::num::NonZeroUsize;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_eval::simulation::protocol::{ProtocolSystem, Ra, Sc, Tso};
 use fsl_eval::simulation::{StateKey, SubjectSystem, TransitionSystem};
+use fsl_replay_base::test_support::prelude::FixtureNumberExt;
 use ix_trace_rs::trace;
 
 use crate::fill::{reachable, reachable_with_workers, Explored};
@@ -230,7 +231,7 @@ fn lt16_collected_sc_predecessors_still_constrain_the_sc_load() {
                 .iter()
                 .map(|name| register(model, "core", name))
                 .eq([2, 3, 3, 0])
-                && matches!(model.cell(x), Some(Value::Integer(value)) if value.to_string() == "1")
+                && matches!(model.cell(x), Some(Value::Integer(value)) if value.fixture_to_string() == "1")
         }));
 }
 
@@ -254,13 +255,20 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
     let system = case.system(&selection, Ra::default()).expect("builds");
     let parallel = reachable(&system);
 
-    let key_of = |state: &_| SubjectSystem::canonical_state_key(&system, state).expect("a key");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let key_of = |state: &_, exec: &_| {
+        SubjectSystem::canonical_state_key(&system, state, exec).expect("a key")
+    };
     let mut known: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut queue = VecDeque::new();
     let mut keys: Vec<StateKey> = Vec::new();
     let mut edges: Vec<Vec<usize>> = Vec::new();
-    for state in system.try_initial().expect("initial states settle") {
-        let key = key_of(&state);
+    for state in system
+        .try_initial(&mut exec)
+        .expect("initial states settle")
+    {
+        let key = key_of(&state, &exec);
         if !known.contains_key(key.as_bytes()) {
             let retained_key = key.clone();
             known.insert(key.as_bytes().to_vec(), keys.len());
@@ -271,7 +279,7 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
     }
     while let Some((at, state)) = queue.pop_front() {
         let mut successors: Vec<_> = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors
             .into_iter()
@@ -284,7 +292,7 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
             .collect();
         successors.sort_by(|left, right| left.0.cmp(&right.0));
         for (_, next) in successors {
-            let key = key_of(&next);
+            let key = key_of(&next, &exec);
             let index = if let Some(&index) = known.get(key.as_bytes()) {
                 index
             } else {

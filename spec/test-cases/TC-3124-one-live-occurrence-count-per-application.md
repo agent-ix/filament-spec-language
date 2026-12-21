@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-The live-occurrence limit counts every frame of an application in one sum, whether the root is an interpreted function or a registered host body.
+The live-frame limit counts every live occurrence of an application in one per-call count, whether the root is an interpreted function or a registered host body.
 
 Scope: NFR-130-AC-5.
 
@@ -22,5 +22,5 @@ Tag the tests `#[trace("TC-3124", "NFR-130-AC-5")]`.
 
 ## Expected Results
 
-- Three-argument `c`: both runs stop incomplete with `LiveOccurrences`, limit 10, consumed 7, next charge 4, at `c`'s call of `n`; the outcomes are equal.
+- Three-argument `c`: both runs stop with the common `StopRecord`, cause `live-frames`, setting `live_occurrences`, bound 10 and needed 11, at `c`'s call of `n`; the outcomes are equal.
 - Two-argument `c`: both complete with equal values and `peak_live_occurrences` 10.

@@ -9,9 +9,10 @@
 //! encodes and decodes on a small native stack, and only the entry's byte
 //! length bounds it.
 
-use filament_exact::NodeKey;
+use filament_exact::{NodeKey, Stop};
+use fsl_foundation::identity_text::WireLimits;
 use ix_trace_rs::implements;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use filament_canonical::{read, to_vec, Error as CanonicalError, Limits, Node, NodeRef, Writer};
 use filament_exact::Integer;
@@ -35,12 +36,26 @@ pub enum BoundedWitnessReadError {
     },
     /// Native converted bytes exceeded the replay reader ceiling.
     Bound(crate::bounds::BoundExceeded),
+    /// The read stopped under the caller's bounds or storage.
+    Stopped(Stop),
 }
 
 /// Why a value text did not encode.
 #[derive(Debug, thiserror::Error)]
-#[error("a witness value does not encode: {0}")]
-pub struct ValueTextError(#[from] CanonicalError);
+pub enum ValueTextError {
+    /// The canonical writer refused the value.
+    #[error("a witness value does not encode: {0}")]
+    Canonical(#[from] CanonicalError),
+    /// The caller's bounds or storage stopped spelling the value.
+    #[error("a witness value spelling stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for ValueTextError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
 
 /// What is wrong with a witness entry that did not decode (FR-070 "Decode").
 /// It tells the refusals apart without carrying any of the entry's content.
@@ -66,6 +81,30 @@ pub enum EntryFault {
     /// `set` or `bag` elements out of ascending order, or two elements with
     /// equal JCS bytes in a `set` or an `ordered-set`.
     Elements,
+}
+
+/// A witness entry read that either found an [`EntryFault`] or was stopped by
+/// the caller's bounds or storage. A stop is not a fault: the entry is
+/// neither accepted nor judged.
+#[doc(hidden)]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EntryReadError {
+    /// The entry is not a value of its form.
+    Fault(EntryFault),
+    /// The read stopped under the caller's bounds or storage.
+    Stopped(Stop),
+}
+
+impl From<EntryFault> for EntryReadError {
+    fn from(fault: EntryFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Stop> for EntryReadError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -94,12 +133,29 @@ enum Task<'v> {
 
 /// A declaration node as value text spells it: the node's compact JSON
 /// object, as a string member.
-fn node_text(node: &NodeKey) -> String {
-    crate::id_text::node_text(node).unwrap_or_default()
+fn node_text(node: &NodeKey, w: &WireLimits<'_>) -> Result<String, Stop> {
+    crate::id_text::node_text(node, w)
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+fn hex(bytes: &[u8], w: &WireLimits<'_>) -> Result<String, Stop> {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
+    let capacity = bytes.len().checked_mul(2).ok_or(Stop::Physical(
+        filament_exact::PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        },
+    ))?;
+    let mut text = String::new();
+    text.try_reserve_exact(capacity).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: capacity,
+        })
+    })?;
+    for byte in bytes {
+        w.bounds.poll()?;
+        text.push(char::from(DIGITS[(*byte >> 4) as usize]));
+        text.push(char::from(DIGITS[(*byte & 0x0f) as usize]));
+    }
+    Ok(text)
 }
 
 fn push_in_order<'v>(tasks: &mut Vec<Task<'v>>, steps: Vec<Task<'v>>) {
@@ -123,8 +179,8 @@ fn tag(name: &'static str) -> (&'static str, Task<'static>) {
     ("type", Task::Str(name))
 }
 
-fn text_of(value: &Integer) -> Task<'static> {
-    Task::Owned(value.to_string())
+fn text_of(value: &Integer, w: &WireLimits<'_>) -> Result<Task<'static>, Stop> {
+    Ok(Task::Owned(w.integer_text(value)?))
 }
 
 /// One value's shell: the JCS bytes of the value with each child written as
@@ -142,14 +198,16 @@ struct Shell<'v> {
 fn encode_shell<'v>(
     value: &'v WitnessValue,
     order: Option<&[usize]>,
-) -> Result<Shell<'v>, CanonicalError> {
+    w: &WireLimits<'_>,
+) -> Result<Shell<'v>, ValueTextError> {
     let mut bytes = Vec::new();
     let mut children = Vec::new();
     {
         let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
-        let mut tasks = value_steps(value, order);
+        let mut tasks = value_steps(value, order, w)?;
         tasks.reverse();
         while let Some(task) = tasks.pop() {
+            w.bounds.poll()?;
             match task {
                 Task::Name(name) => writer.name(name)?,
                 Task::Str(text) => writer.string(text)?,
@@ -169,9 +227,9 @@ fn encode_shell<'v>(
                 },
                 Task::Value(child) => {
                     writer.integer(i128::try_from(children.len()).map_err(|_| {
-                        CanonicalError::Internal {
+                        ValueTextError::Canonical(CanonicalError::Internal {
                             invariant: "a value has fewer children than i128 holds",
-                        }
+                        })
                     })?)?;
                     children.push(child);
                 }
@@ -193,13 +251,14 @@ enum Piece {
 /// and a [`Piece::Child`] naming the matching entry of `ids` for each
 /// placeholder, found by scanning the shell outside its strings. The bytes
 /// are moved once; nothing of a child is copied into its parent.
-fn cut(shell: &[u8], ids: &[usize]) -> Result<Vec<Piece>, CanonicalError> {
+fn cut(shell: &[u8], ids: &[usize], w: &WireLimits<'_>) -> Result<Vec<Piece>, ValueTextError> {
     let invariant = |invariant| CanonicalError::Internal { invariant };
     let mut pieces = Vec::new();
     let mut literal = Vec::new();
     let mut position = 0;
     let mut in_string = false;
     while let Some(&byte) = shell.get(position) {
+        w.bounds.poll()?;
         if in_string {
             literal.push(byte);
             match byte {
@@ -250,21 +309,19 @@ impl<'a> Chunks<'a> {
             stack: vec![(root, 0)],
         }
     }
-}
-
-impl<'a> Iterator for Chunks<'a> {
-    type Item = &'a [u8];
-
-    fn next(&mut self) -> Option<&'a [u8]> {
+    fn next(&mut self, bounds: &filament_exact::Bounds) -> Result<Option<&'a [u8]>, Stop> {
         loop {
-            let (rope, index) = self.stack.last_mut()?;
+            bounds.poll()?;
+            let Some((rope, index)) = self.stack.last_mut() else {
+                return Ok(None);
+            };
             let piece = self.arena.get(*rope).and_then(|pieces| pieces.get(*index));
             *index += 1;
             match piece {
                 None => {
                     self.stack.pop();
                 }
-                Some(Piece::Bytes(bytes)) => return Some(bytes),
+                Some(Piece::Bytes(bytes)) => return Ok(Some(bytes)),
                 Some(Piece::Child(child)) => self.stack.push((*child, 0)),
             }
         }
@@ -288,54 +345,134 @@ fn compare(
     left: usize,
     right: usize,
     compared: &mut u64,
-) -> std::cmp::Ordering {
+    w: &WireLimits<'_>,
+) -> Result<std::cmp::Ordering, Stop> {
     use std::cmp::Ordering;
     let mut lefts = Chunks::new(arena, left);
     let mut rights = Chunks::new(arena, right);
     let mut a: &[u8] = &[];
     let mut b: &[u8] = &[];
     loop {
+        w.bounds.poll()?;
         while a.is_empty() {
-            match lefts.next() {
+            match lefts.next(w.bounds)? {
                 Some(chunk) => a = chunk,
                 None => break,
             }
         }
         while b.is_empty() {
-            match rights.next() {
+            match rights.next(w.bounds)? {
                 Some(chunk) => b = chunk,
                 None => break,
             }
         }
         match (a.is_empty(), b.is_empty()) {
-            (true, true) => return Ordering::Equal,
-            (true, false) => return Ordering::Less,
-            (false, true) => return Ordering::Greater,
+            (true, true) => return Ok(Ordering::Equal),
+            (true, false) => return Ok(Ordering::Less),
+            (false, true) => return Ok(Ordering::Greater),
             (false, false) => {}
         }
         let n = a.len().min(b.len());
         *compared = compared.saturating_add(n as u64);
         let (a_head, a_rest) = a.split_at(n);
         let (b_head, b_rest) = b.split_at(n);
-        match a_head.cmp(b_head) {
-            Ordering::Equal => {
-                a = a_rest;
-                b = b_rest;
+        for (index, (left_byte, right_byte)) in a_head.iter().zip(b_head).enumerate() {
+            if index % 256 == 0 {
+                w.bounds.poll()?;
             }
-            other => return other,
+            match left_byte.cmp(right_byte) {
+                Ordering::Equal => {}
+                other => return Ok(other),
+            }
         }
+        a = a_rest;
+        b = b_rest;
     }
 }
 
+/// A stable bottom-up merge sort whose comparisons can propagate the caller's
+/// deadline or cancellation Stop.
+fn sort_keyed(
+    keyed: &mut Vec<(usize, usize)>,
+    arena: &[Vec<Piece>],
+    compared: &mut u64,
+    w: &WireLimits<'_>,
+) -> Result<(), Stop> {
+    let bytes = keyed
+        .len()
+        .checked_mul(std::mem::size_of::<(usize, usize)>())
+        .ok_or(Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: usize::MAX,
+        }))?;
+    let reserved_bytes = u64::try_from(bytes).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: bytes,
+        })
+    })?;
+    let _lease = w.storage.reserve(reserved_bytes)?;
+    let mut scratch = Vec::new();
+    scratch.try_reserve_exact(keyed.len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: bytes,
+        })
+    })?;
+    for _ in 0..keyed.len() {
+        w.bounds.poll()?;
+        scratch.push((0, 0));
+    }
+    let mut width = 1_usize;
+    while width < keyed.len() {
+        w.bounds.poll()?;
+        let mut start = 0;
+        while start < keyed.len() {
+            let middle = start.saturating_add(width).min(keyed.len());
+            let end = middle.saturating_add(width).min(keyed.len());
+            let (mut left, mut right, mut output) = (start, middle, start);
+            while left < middle && right < end {
+                w.bounds.poll()?;
+                if compare(arena, keyed[left].0, keyed[right].0, compared, w)?
+                    != std::cmp::Ordering::Greater
+                {
+                    scratch[output] = keyed[left];
+                    left += 1;
+                } else {
+                    scratch[output] = keyed[right];
+                    right += 1;
+                }
+                output += 1;
+            }
+            while left < middle {
+                w.bounds.poll()?;
+                scratch[output] = keyed[left];
+                left += 1;
+                output += 1;
+            }
+            while right < end {
+                w.bounds.poll()?;
+                scratch[output] = keyed[right];
+                right += 1;
+                output += 1;
+            }
+            start = end;
+        }
+        for (index, item) in scratch.iter().copied().enumerate() {
+            w.bounds.poll()?;
+            keyed[index] = item;
+        }
+        width = width.saturating_mul(2);
+    }
+    Ok(())
+}
 /// `value`'s JCS bytes in one streaming pass of one writer, children
 /// expanded in place. Sets and bags inside are written in their given order,
 /// so a caller uses this only for a value with none.
-fn encode_flat(value: &WitnessValue) -> Result<Vec<u8>, CanonicalError> {
+fn encode_flat(value: &WitnessValue, w: &WireLimits<'_>) -> Result<Vec<u8>, ValueTextError> {
     let mut bytes = Vec::new();
     {
         let mut writer = Writer::new(&mut bytes, Limits::new(u64::MAX));
         let mut tasks = vec![Task::Value(value)];
         while let Some(task) = tasks.pop() {
+            w.bounds.poll()?;
             match task {
                 Task::Name(name) => writer.name(name)?,
                 Task::Str(text) => writer.string(text)?,
@@ -353,7 +490,7 @@ fn encode_flat(value: &WitnessValue) -> Result<Vec<u8>, CanonicalError> {
                         push_in_order(&mut tasks, object(vec![tag("null")], Vec::new()));
                     }
                 },
-                Task::Value(child) => push_in_order(&mut tasks, value_steps(child, None)),
+                Task::Value(child) => push_in_order(&mut tasks, value_steps(child, None, w)?),
             }
         }
         writer.finish()?;
@@ -367,30 +504,65 @@ fn encode_flat(value: &WitnessValue) -> Result<Vec<u8>, CanonicalError> {
 /// its shell is encoded once into pieces that name its children, so no
 /// value's bytes are copied into an ancestor, and the set's elements are
 /// ordered by comparing their finished bytes in place.
-fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), CanonicalError> {
+fn encode_pieces(
+    root: &WitnessValue,
+    w: &WireLimits<'_>,
+) -> Result<(Vec<Vec<Piece>>, Work), ValueTextError> {
     let mut preorder = Vec::new();
     let mut parents = Vec::new();
     let mut pending = vec![(root, usize::MAX)];
     while let Some((value, parent)) = pending.pop() {
+        w.bounds.poll()?;
         let id = preorder.len();
         preorder.push(value);
         parents.push(parent);
-        pending.extend(value.children().into_iter().map(|child| (child, id)));
+        match value {
+            WitnessValue::Option(Some(child)) => {
+                w.bounds.poll()?;
+                pending.push((child, id));
+            }
+            WitnessValue::Record { fields, .. } => {
+                for field in fields {
+                    w.bounds.poll()?;
+                    if let WitnessSlot::Present(child) = &field.slot {
+                        pending.push((child, id));
+                    }
+                }
+            }
+            WitnessValue::Tuple { components, .. } | WitnessValue::Union { components, .. } => {
+                for child in components {
+                    w.bounds.poll()?;
+                    pending.push((child, id));
+                }
+            }
+            WitnessValue::Sequence(children)
+            | WitnessValue::OrderedSet(children)
+            | WitnessValue::Set(children)
+            | WitnessValue::Bag(children) => {
+                for child in children {
+                    w.bounds.poll()?;
+                    pending.push((child, id));
+                }
+            }
+            _ => {}
+        }
     }
-    let ids: HashMap<*const WitnessValue, usize> = preorder
-        .iter()
-        .enumerate()
-        .map(|(id, value)| (std::ptr::from_ref(*value), id))
-        .collect();
+    let mut ids = HashMap::new();
+    for (id, value) in preorder.iter().enumerate() {
+        w.bounds.poll()?;
+        ids.insert(std::ptr::from_ref(*value), id);
+    }
     let missing = || CanonicalError::Internal {
         invariant: "a child is finished before its parent",
     };
     // Whether a set or bag sits at or below each value.
-    let mut has_set: Vec<bool> = preorder
-        .iter()
-        .map(|value| matches!(value, WitnessValue::Set(_) | WitnessValue::Bag(_)))
-        .collect();
+    let mut has_set = Vec::new();
+    for value in &preorder {
+        w.bounds.poll()?;
+        has_set.push(matches!(value, WitnessValue::Set(_) | WitnessValue::Bag(_)));
+    }
     for id in (1..preorder.len()).rev() {
+        w.bounds.poll()?;
         let below = has_set.get(id).copied().unwrap_or(false);
         let parent = parents.get(id).copied().unwrap_or(usize::MAX);
         if let Some(flag) = has_set.get_mut(parent) {
@@ -398,9 +570,13 @@ fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), Canonic
         }
     }
     let mut arena: Vec<Vec<Piece>> = Vec::new();
-    arena.resize_with(preorder.len(), Vec::new);
+    for _ in 0..preorder.len() {
+        w.bounds.poll()?;
+        arena.push(Vec::new());
+    }
     let mut work = Work::default();
     for (id, value) in preorder.iter().enumerate().rev() {
+        w.bounds.poll()?;
         let sets_below = has_set.get(id).copied().unwrap_or(false);
         if !sets_below {
             // Part of a set-free subtree: its top is written in one pass,
@@ -409,7 +585,7 @@ fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), Canonic
             if parent != usize::MAX && !has_set.get(parent).copied().unwrap_or(false) {
                 continue;
             }
-            let bytes = encode_flat(value)?;
+            let bytes = encode_flat(value, w)?;
             work.written = work
                 .written
                 .saturating_add(u64::try_from(bytes.len()).unwrap_or(u64::MAX));
@@ -420,12 +596,12 @@ fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), Canonic
             WitnessValue::Set(elements) | WitnessValue::Bag(elements) => {
                 let mut keyed = Vec::with_capacity(elements.len());
                 for (index, element) in elements.iter().enumerate() {
+                    w.bounds.poll()?;
                     let child = *ids.get(&std::ptr::from_ref(element)).ok_or_else(missing)?;
                     keyed.push((child, index));
                 }
                 let mut compared = 0;
-                keyed
-                    .sort_by(|(left, _), (right, _)| compare(&arena, *left, *right, &mut compared));
+                sort_keyed(&mut keyed, &arena, &mut compared, w)?;
                 work.compared = work.compared.saturating_add(compared);
                 Some(
                     keyed
@@ -436,15 +612,16 @@ fn encode_pieces(root: &WitnessValue) -> Result<(Vec<Vec<Piece>>, Work), Canonic
             }
             _ => None,
         };
-        let shell = encode_shell(value, order.as_deref())?;
+        let shell = encode_shell(value, order.as_deref(), w)?;
         work.written = work
             .written
             .saturating_add(u64::try_from(shell.bytes.len()).unwrap_or(u64::MAX));
         let mut children = Vec::with_capacity(shell.children.len());
         for child in &shell.children {
+            w.bounds.poll()?;
             children.push(*ids.get(&std::ptr::from_ref(*child)).ok_or_else(missing)?);
         }
-        let pieces = cut(&shell.bytes, &children)?;
+        let pieces = cut(&shell.bytes, &children, w)?;
         *arena.get_mut(id).ok_or_else(missing)? = pieces;
     }
     Ok((arena, work))
@@ -456,6 +633,25 @@ fn array<'v>(elements: Vec<&'v WitnessValue>) -> Vec<Task<'v>> {
     steps.extend(elements.into_iter().map(Task::Value));
     steps.push(Task::EndArray);
     steps
+}
+
+fn bounded_values<'v>(
+    elements: &'v [WitnessValue],
+    w: &WireLimits<'_>,
+) -> Result<Vec<&'v WitnessValue>, Stop> {
+    let mut values = Vec::new();
+    values.try_reserve_exact(elements.len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: elements
+                .len()
+                .saturating_mul(std::mem::size_of::<&WitnessValue>()),
+        })
+    })?;
+    for element in elements {
+        w.bounds.poll()?;
+        values.push(element);
+    }
+    Ok(values)
 }
 
 /// An object holding `members`, then the member `name` whose value is the
@@ -477,8 +673,13 @@ fn with_array<'v>(
 }
 
 /// The steps that write one value.
-fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task<'v>> {
-    match value {
+fn value_steps<'v>(
+    value: &'v WitnessValue,
+    order: Option<&[usize]>,
+    w: &WireLimits<'_>,
+) -> Result<Vec<Task<'v>>, Stop> {
+    w.bounds.poll()?;
+    Ok(match value {
         WitnessValue::Boolean(flag) => {
             object(vec![tag("boolean"), ("value", Task::Bool(*flag))], vec![])
         }
@@ -487,7 +688,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             vec![],
         ),
         WitnessValue::ExactInteger(number) => {
-            object(vec![tag("integer"), ("value", text_of(number))], vec![])
+            object(vec![tag("integer"), ("value", text_of(number, w)?)], vec![])
         }
         WitnessValue::Enum {
             declaration,
@@ -495,7 +696,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => object(
             vec![
                 tag("enum"),
-                ("name", Task::Owned(node_text(declaration))),
+                ("name", Task::Owned(node_text(declaration, w)?)),
                 ("member", Task::Str(member)),
             ],
             vec![],
@@ -523,16 +724,16 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => object(
             vec![
                 tag("rational"),
-                ("numerator", text_of(numerator)),
-                ("denominator", text_of(denominator)),
+                ("numerator", text_of(numerator, w)?),
+                ("denominator", text_of(denominator, w)?),
             ],
             vec![],
         ),
         WitnessValue::Decimal { coefficient, scale } => object(
             vec![
                 tag("decimal"),
-                ("coefficient", text_of(coefficient)),
-                ("scale", text_of(scale)),
+                ("coefficient", text_of(coefficient, w)?),
+                ("scale", text_of(scale, w)?),
             ],
             vec![],
         ),
@@ -554,18 +755,18 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
                     denominator,
                 } => vec![
                     tag("rational"),
-                    ("numerator", text_of(numerator)),
-                    ("denominator", text_of(denominator)),
+                    ("numerator", text_of(numerator, w)?),
+                    ("denominator", text_of(denominator, w)?),
                 ],
                 QuantityMagnitude::Decimal { coefficient, scale } => vec![
                     tag("decimal"),
-                    ("coefficient", text_of(coefficient)),
-                    ("scale", text_of(scale)),
+                    ("coefficient", text_of(coefficient, w)?),
+                    ("scale", text_of(scale, w)?),
                 ],
             };
             members.push((
                 "unit",
-                Task::Owned(crate::id_text::unit_text(unit).unwrap_or_default()),
+                Task::Owned(crate::id_text::unit_text(unit, w)?.unwrap_or_default()),
             ));
             object(members, vec![])
         }
@@ -578,13 +779,13 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
                 tag("reference"),
                 (
                     "universe",
-                    Task::Owned(crate::id_text::universe_text(universe).unwrap_or_default()),
+                    Task::Owned(crate::id_text::universe_text(universe, w)?),
                 ),
                 (
                     "object_type",
                     Task::Owned(crate::id_text::effective_text(object_type).unwrap_or_default()),
                 ),
-                ("identity", Task::Owned(hex(identity))),
+                ("identity", Task::Owned(hex(identity, w)?)),
             ],
             vec![],
         ),
@@ -598,6 +799,7 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => {
             let mut elements = vec![Task::BeginArray];
             for field in fields {
+                w.bounds.poll()?;
                 elements.extend(object(
                     vec![
                         ("name", Task::Str(&field.name)),
@@ -608,7 +810,10 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             }
             elements.push(Task::EndArray);
             with_array(
-                vec![tag("record"), ("name", Task::Owned(node_text(declaration)))],
+                vec![
+                    tag("record"),
+                    ("name", Task::Owned(node_text(declaration, w)?)),
+                ],
                 "fields",
                 elements,
             )
@@ -617,9 +822,12 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
             declaration,
             components,
         } => with_array(
-            vec![tag("tuple"), ("name", Task::Owned(node_text(declaration)))],
+            vec![
+                tag("tuple"),
+                ("name", Task::Owned(node_text(declaration, w)?)),
+            ],
             "components",
-            array(components.iter().collect()),
+            array(bounded_values(components, w)?),
         ),
         WitnessValue::Union {
             declaration,
@@ -628,21 +836,21 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
         } => with_array(
             vec![
                 tag("union"),
-                ("name", Task::Owned(node_text(declaration))),
+                ("name", Task::Owned(node_text(declaration, w)?)),
                 ("member", Task::Str(member)),
             ],
             "components",
-            array(components.iter().collect()),
+            array(bounded_values(components, w)?),
         ),
         WitnessValue::Sequence(elements) => with_array(
             vec![tag("sequence")],
             "elements",
-            array(elements.iter().collect()),
+            array(bounded_values(elements, w)?),
         ),
         WitnessValue::OrderedSet(elements) => with_array(
             vec![tag("ordered-set")],
             "elements",
-            array(elements.iter().collect()),
+            array(bounded_values(elements, w)?),
         ),
         WitnessValue::Set(elements) | WitnessValue::Bag(elements) => {
             let name = if matches!(value, WitnessValue::Set(_)) {
@@ -651,16 +859,26 @@ fn value_steps<'v>(value: &'v WitnessValue, order: Option<&[usize]>) -> Vec<Task
                 "bag"
             };
             // The element order is the sorted one computed for this node.
-            let ordered: Vec<&WitnessValue> = match order {
-                Some(order) => order
-                    .iter()
-                    .filter_map(|index| elements.get(*index))
-                    .collect(),
-                None => elements.iter().collect(),
-            };
+            let mut ordered = Vec::new();
+            match order {
+                Some(order) => {
+                    for index in order {
+                        w.bounds.poll()?;
+                        if let Some(element) = elements.get(*index) {
+                            ordered.push(element);
+                        }
+                    }
+                }
+                None => {
+                    for element in elements {
+                        w.bounds.poll()?;
+                        ordered.push(element);
+                    }
+                }
+            }
             with_array(vec![tag(name)], "elements", array(ordered))
         }
-    }
+    })
 }
 
 impl WitnessValue {
@@ -668,11 +886,21 @@ impl WitnessValue {
     /// JCS encoding with `%`, `;`, `<` and `>` replaced by `%25`, `%3B`,
     /// `%3C` and `%3E`. Set and bag elements are written ascending by their
     /// own JCS bytes, so equal values always give the same text.
-    pub fn to_value_text(&self) -> Result<String, ValueTextError> {
-        let (arena, _) = encode_pieces(self)?;
+    ///
+    /// # Errors
+    /// The canonical writer's refusal, or the kernel stop of a spelling under
+    /// the caller's `bounds` and `storage`.
+    pub fn to_value_text(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<String, ValueTextError> {
+        let (arena, _) = encode_pieces(self, &WireLimits::new(bounds, storage))?;
         let mut escaped = Vec::new();
-        for chunk in Chunks::new(&arena, 0) {
+        let mut chunks = Chunks::new(&arena, 0);
+        while let Some(chunk) = chunks.next(bounds)? {
             for byte in chunk {
+                bounds.poll()?;
                 match byte {
                     b'%' => escaped.extend_from_slice(b"%25"),
                     b';' => escaped.extend_from_slice(b"%3B"),
@@ -683,7 +911,7 @@ impl WitnessValue {
             }
         }
         String::from_utf8(escaped).map_err(|_| {
-            ValueTextError(CanonicalError::Internal {
+            ValueTextError::Canonical(CanonicalError::Internal {
                 invariant: "JCS output is UTF-8",
             })
         })
@@ -692,13 +920,34 @@ impl WitnessValue {
     /// The byte length of [`Self::to_value_text`], counted over the finished
     /// pieces without building the text. A value that does not encode counts
     /// as `usize::MAX`, so the reader bound refuses it.
-    pub fn value_text_len(&self) -> usize {
-        encode_pieces(self).map_or(usize::MAX, |(arena, _)| {
-            Chunks::new(&arena, 0)
-                .flatten()
-                .map(|byte| if is_escaped(*byte) { 3_usize } else { 1 })
-                .sum()
-        })
+    ///
+    /// # Errors
+    /// The kernel stop of a spelling under the caller's `bounds` and
+    /// `storage`; a stop is never counted as a length.
+    pub fn value_text_len(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<usize, Stop> {
+        match encode_pieces(self, &WireLimits::new(bounds, storage)) {
+            Ok((arena, _)) => {
+                let mut length = 0_usize;
+                let mut chunks = Chunks::new(&arena, 0);
+                while let Some(chunk) = chunks.next(bounds)? {
+                    for byte in chunk {
+                        bounds.poll()?;
+                        length = length
+                            .checked_add(if is_escaped(*byte) { 3 } else { 1 })
+                            .ok_or(Stop::Physical(filament_exact::PhysicalStop::Capacity {
+                                requested: filament_exact::Needed::Unrepresentable,
+                            }))?;
+                    }
+                }
+                Ok(length)
+            }
+            Err(ValueTextError::Canonical(_)) => Ok(usize::MAX),
+            Err(ValueTextError::Stopped(stop)) => Err(stop),
+        }
     }
 
     /// Read the existing typed witness JSON form directly from bytes, using
@@ -708,17 +957,25 @@ impl WitnessValue {
     ///
     /// The original witness entry fault for malformed JSON, an unknown value
     /// form or a collection that violates its canonical ordering.
-    pub fn from_wire_bytes(written: &[u8]) -> Result<Self, EntryFault> {
+    /// The kernel stop of a spelling under the caller's `bounds` and `storage`.
+    pub fn from_wire_bytes(
+        written: &[u8],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, EntryReadError> {
         Self::from_wire_bytes_bounded(
             written,
             crate::bounds::ReplayLimits {
                 input_bytes: u64::MAX,
             },
+            bounds,
+            storage,
         )
         .map_err(|error| match error {
-            BoundedWitnessReadError::Value(fault) => fault,
-            BoundedWitnessReadError::LocatedValue { fault, .. } => fault,
-            BoundedWitnessReadError::Bound(_) => EntryFault::Json,
+            BoundedWitnessReadError::Value(fault) => EntryReadError::Fault(fault),
+            BoundedWitnessReadError::LocatedValue { fault, .. } => EntryReadError::Fault(fault),
+            BoundedWitnessReadError::Bound(_) => EntryReadError::Fault(EntryFault::Json),
+            BoundedWitnessReadError::Stopped(stop) => EntryReadError::Stopped(stop),
         })
     }
 
@@ -728,6 +985,8 @@ impl WitnessValue {
     pub fn from_wire_bytes_bounded(
         written: &[u8],
         limits: crate::bounds::ReplayLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, BoundedWitnessReadError> {
         use BoundedWitnessReadError::{Bound, Value};
         crate::bounds::BoundExceeded::check(written.len(), limits).map_err(Bound)?;
@@ -749,15 +1008,25 @@ impl WitnessValue {
             &mut visit,
             &mut collections,
             &mut record_field_name,
+            &WireLimits::new(bounds, storage),
         )
-        .map_err(|fault| BoundedWitnessReadError::LocatedValue {
-            fault,
-            visit,
-            record_field_name,
+        .map_err(|error| match error {
+            EntryReadError::Fault(fault) => BoundedWitnessReadError::LocatedValue {
+                fault,
+                visit,
+                record_field_name,
+            },
+            EntryReadError::Stopped(stop) => BoundedWitnessReadError::Stopped(stop),
         })?;
         let mut collection = None;
-        check_collections_located(&canonical, &mut collection).map_err(
-            |fault| match collection {
+        check_collections_located(
+            &canonical,
+            &mut collection,
+            &WireLimits::new(bounds, storage),
+        )
+        .map_err(|error| match error {
+            EntryReadError::Stopped(stop) => BoundedWitnessReadError::Stopped(stop),
+            EntryReadError::Fault(fault) => match collection {
                 Some(index) => BoundedWitnessReadError::LocatedValue {
                     fault,
                     visit: collections[index],
@@ -765,23 +1034,28 @@ impl WitnessValue {
                 },
                 None => Value(fault),
             },
-        )?;
+        })?;
         Ok(value)
     }
 
     test_support_public!(pub(crate),
     /// The value text `escaped`, read as one value (FR-070 "Decode").
     #[ix_trace_rs::string_edge]
-    fn from_value_text(escaped: &str) -> Result<Self, EntryFault> {
-        let bytes = unescape(escaped)?;
+    fn from_value_text(
+        escaped: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, EntryReadError> {
+        let w = WireLimits::new(bounds, storage);
+        let bytes = unescape(escaped, &w)?;
         let document = read(&bytes, u64::MAX).map_err(|_| EntryFault::Json)?;
         let canonical =
             to_vec(&document.root(), Limits::new(u64::MAX)).map_err(|_| EntryFault::Json)?;
-        if canonical != bytes {
-            return Err(EntryFault::NotJcs);
+        if compare_slices(&canonical, &bytes, &w)? != std::cmp::Ordering::Equal {
+            return Err(EntryFault::NotJcs.into());
         }
-        let value = build(document.root())?;
-        check_collections(&bytes)?;
+        let value = build(document.root(), &w)?;
+        check_collections(&bytes, &w)?;
         Ok(value)
     }
     );
@@ -794,11 +1068,12 @@ impl WitnessValue {
 /// Reverse the four replacements. A `%` that begins none of them, an escape
 /// in lowercase hex, and a raw `;`, `<` or `>` (which no escaped text holds)
 /// are refused.
-fn unescape(text: &str) -> Result<Vec<u8>, EntryFault> {
+fn unescape(text: &str, w: &WireLimits<'_>) -> Result<Vec<u8>, EntryReadError> {
     let bytes = text.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while let Some(&byte) = bytes.get(index) {
+        w.bounds.poll()?;
         match byte {
             b'%' => {
                 let replaced = match bytes.get(index + 1..index + 3) {
@@ -806,12 +1081,12 @@ fn unescape(text: &str) -> Result<Vec<u8>, EntryFault> {
                     Some(b"3B") => b';',
                     Some(b"3C") => b'<',
                     Some(b"3E") => b'>',
-                    _ => return Err(EntryFault::Escape),
+                    _ => return Err(EntryFault::Escape.into()),
                 };
                 out.push(replaced);
                 index += 3;
             }
-            b';' | b'<' | b'>' => return Err(EntryFault::Escape),
+            b';' | b'<' | b'>' => return Err(EntryFault::Escape.into()),
             other => {
                 out.push(other);
                 index += 1;
@@ -856,60 +1131,88 @@ fn string_member<'d>(members: &[(&str, NodeRef<'d>)], name: &str) -> Result<&'d 
     }
 }
 
-fn integer_member(members: &[(&str, NodeRef<'_>)], name: &str) -> Result<Integer, EntryFault> {
-    string_member(members, name)?
-        .parse::<Integer>()
-        .map_err(|_| EntryFault::Spelling)
+fn integer_member(
+    members: &[(&str, NodeRef<'_>)],
+    name: &str,
+    w: &WireLimits<'_>,
+) -> Result<Integer, EntryReadError> {
+    Ok(w.parse_integer(string_member(members, name)?)?
+        .ok_or(EntryFault::Spelling)?)
 }
 
-fn declaration_member(members: &[(&str, NodeRef<'_>)], name: &str) -> Result<NodeKey, EntryFault> {
-    crate::id_text::node_from_text(string_member(members, name)?).ok_or(EntryFault::Spelling)
+fn declaration_member(
+    members: &[(&str, NodeRef<'_>)],
+    name: &str,
+    w: &WireLimits<'_>,
+) -> Result<NodeKey, EntryReadError> {
+    Ok(
+        crate::id_text::node_from_text(string_member(members, name)?, w)?
+            .ok_or(EntryFault::Spelling)?,
+    )
 }
 
 /// Whether `text` is lowercase hex of exactly `digits` digits.
-fn lower_hex(text: &str, digits: usize) -> bool {
-    text.len() == digits
-        && text
-            .bytes()
-            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+fn lower_hex(text: &str, digits: usize, w: &WireLimits<'_>) -> Result<bool, Stop> {
+    if text.len() != digits {
+        return Ok(false);
+    }
+    for byte in text.bytes() {
+        w.bounds.poll()?;
+        if !matches!(byte, b'0'..=b'9' | b'a'..=b'f') {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
-fn bits_member(members: &[(&str, NodeRef<'_>)], digits: usize) -> Result<u64, EntryFault> {
+fn bits_member(
+    members: &[(&str, NodeRef<'_>)],
+    digits: usize,
+    w: &WireLimits<'_>,
+) -> Result<u64, EntryReadError> {
     let text = string_member(members, "bits")?;
-    if !lower_hex(text, digits) {
-        return Err(EntryFault::Spelling);
+    if !lower_hex(text, digits, w)? {
+        return Err(EntryFault::Spelling.into());
     }
-    u64::from_str_radix(text, 16).map_err(|_| EntryFault::Spelling)
+    u64::from_str_radix(text, 16).map_err(|_| EntryFault::Spelling.into())
 }
 
 /// The rational `numerator`/`denominator` members: reduced, with a positive
 /// denominator.
-fn rational_members(members: &[(&str, NodeRef<'_>)]) -> Result<(Integer, Integer), EntryFault> {
-    let numerator = integer_member(members, "numerator")?;
-    let denominator = integer_member(members, "denominator")?;
-    let reduced = !denominator.is_zero()
-        && !denominator.is_negative()
-        && numerator.gcd(&denominator) == Integer::one();
-    if reduced {
+fn rational_members(
+    members: &[(&str, NodeRef<'_>)],
+    w: &WireLimits<'_>,
+) -> Result<(Integer, Integer), EntryReadError> {
+    let numerator = integer_member(members, "numerator", w)?;
+    let denominator = integer_member(members, "denominator", w)?;
+    if denominator.is_zero() || denominator.is_negative() {
+        return Err(EntryFault::Spelling.into());
+    }
+    // Reduced exactly when the kernel's reduction leaves both parts as given.
+    let reduced =
+        filament_exact::Rational::from_parts(&numerator, &denominator, w.bounds, w.storage)?;
+    if *reduced.numerator() == numerator && *reduced.denominator() == denominator {
         Ok((numerator, denominator))
     } else {
-        Err(EntryFault::Spelling)
+        Err(EntryFault::Spelling.into())
     }
 }
 
 /// An identity as lowercase hex of whole bytes.
-fn identity_bytes(text: &str) -> Result<Vec<u8>, EntryFault> {
-    if !text.len().is_multiple_of(2) || !lower_hex(text, text.len()) {
-        return Err(EntryFault::Spelling);
+fn identity_bytes(text: &str, w: &WireLimits<'_>) -> Result<Vec<u8>, EntryReadError> {
+    if !text.len().is_multiple_of(2) || !lower_hex(text, text.len(), w)? {
+        return Err(EntryFault::Spelling.into());
     }
-    (0..text.len())
-        .step_by(2)
-        .map(|start| {
-            text.get(start..start + 2)
-                .and_then(|pair| u8::from_str_radix(pair, 16).ok())
-                .ok_or(EntryFault::Spelling)
-        })
-        .collect()
+    let mut bytes = Vec::with_capacity(text.len() / 2);
+    for start in (0..text.len()).step_by(2) {
+        w.bounds.poll()?;
+        let byte = text
+            .get(start..start + 2)
+            .and_then(|pair| u8::from_str_radix(pair, 16).ok())
+            .ok_or(EntryFault::Spelling)?;
+        bytes.push(byte);
+    }
+    Ok(bytes)
 }
 
 /// What a collection's elements must satisfy.
@@ -987,16 +1290,21 @@ enum Open {
 /// element's bytes are its own span of `bytes`: one scan finds every span,
 /// and nothing is encoded again at any nesting depth. The scan runs on an
 /// explicit stack.
-fn check_collections(bytes: &[u8]) -> Result<(), EntryFault> {
-    check_collections_located(bytes, &mut None)
+fn check_collections(bytes: &[u8], w: &WireLimits<'_>) -> Result<(), EntryReadError> {
+    check_collections_located(bytes, &mut None, w)
 }
 
 #[implements("FR-862-AC-13")]
-fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Result<(), EntryFault> {
+fn check_collections_located(
+    bytes: &[u8],
+    location: &mut Option<usize>,
+    w: &WireLimits<'_>,
+) -> Result<(), EntryReadError> {
     let mut stack: Vec<Open> = Vec::new();
     let mut position = 0;
     let mut next_collection = 0;
     while let Some(&byte) = bytes.get(position) {
+        w.bounds.poll()?;
         match byte {
             b'{' => {
                 stack.push(Open::Object {
@@ -1022,9 +1330,9 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
                     }
                     Open::Object { start, members, .. } => {
                         let mut collection = false;
-                        let result = check_object(bytes, &members, &mut collection);
+                        let result = check_object(bytes, &members, &mut collection, w);
                         if collection {
-                            if result.is_err() {
+                            if matches!(&result, Err(EntryReadError::Fault(_))) {
                                 *location = Some(next_collection);
                             }
                             next_collection += 1;
@@ -1036,7 +1344,7 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
             }
             b',' | b':' => position += 1,
             b'"' => {
-                let end = string_end(bytes, position)?;
+                let end = string_end(bytes, position, w)?;
                 match stack.last_mut() {
                     Some(Open::Object { key, .. }) if key.is_none() => {
                         *key = Some((position + 1, end - 1));
@@ -1046,10 +1354,14 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
                 position = end;
             }
             _ => {
-                let end = bytes
-                    .get(position..)
-                    .and_then(|rest| rest.iter().position(|b| matches!(b, b',' | b'}' | b']')))
-                    .map_or(bytes.len(), |offset| position + offset);
+                let mut end = position;
+                while let Some(&next) = bytes.get(end) {
+                    w.bounds.poll()?;
+                    if matches!(next, b',' | b'}' | b']') {
+                        break;
+                    }
+                    end += 1;
+                }
                 deliver(&mut stack, (position, end), None)?;
                 position = end;
             }
@@ -1059,16 +1371,17 @@ fn check_collections_located(bytes: &[u8], location: &mut Option<usize>) -> Resu
 }
 
 /// The end (one past the closing quote) of the string starting at `start`.
-fn string_end(bytes: &[u8], start: usize) -> Result<usize, EntryFault> {
+fn string_end(bytes: &[u8], start: usize, w: &WireLimits<'_>) -> Result<usize, EntryReadError> {
     let mut position = start + 1;
     while let Some(&byte) = bytes.get(position) {
+        w.bounds.poll()?;
         match byte {
             b'\\' => position += 2,
             b'"' => return Ok(position + 1),
             _ => position += 1,
         }
     }
-    Err(EntryFault::Json)
+    Err(EntryFault::Json.into())
 }
 
 /// Hand a finished value to the array or object holding it.
@@ -1090,13 +1403,9 @@ fn check_object(
     bytes: &[u8],
     members: &[(Span, Span, Option<Vec<Span>>)],
     collection: &mut bool,
-) -> Result<(), EntryFault> {
-    let named = |name: &[u8]| {
-        members
-            .iter()
-            .find(|((start, end), ..)| bytes.get(*start..*end) == Some(name))
-    };
-    let Some(((_, _), (start, end), _)) = named(b"type") else {
+    w: &WireLimits<'_>,
+) -> Result<(), EntryReadError> {
+    let Some(((_, _), (start, end), _)) = named_member(bytes, members, b"type", w)? else {
         return Ok(());
     };
     let kind = match bytes.get(*start..*end) {
@@ -1106,36 +1415,96 @@ fn check_object(
         _ => return Ok(()),
     };
     *collection = true;
-    let Some((_, _, Some(elements))) = named(b"elements") else {
+    let Some((_, _, Some(elements))) = named_member(bytes, members, b"elements", w)? else {
         return Ok(());
     };
     // No order or distinctness check applies below two elements.
     if elements.len() < 2 {
         return Ok(());
     }
-    let keys: Vec<&[u8]> = elements
-        .iter()
-        .map(|(start, end)| bytes.get(*start..*end).ok_or(EntryFault::Shape))
-        .collect::<Result<_, _>>()?;
     let ordered = match kind {
-        CollectionKind::Set => keys.windows(2).all(|pair| pair[0] < pair[1]),
-        CollectionKind::Bag => keys.windows(2).all(|pair| pair[0] <= pair[1]),
+        CollectionKind::Set | CollectionKind::Bag => {
+            let mut ordered = true;
+            for pair in elements.windows(2) {
+                w.bounds.poll()?;
+                let left = bytes.get(pair[0].0..pair[0].1).ok_or(EntryFault::Shape)?;
+                let right = bytes.get(pair[1].0..pair[1].1).ok_or(EntryFault::Shape)?;
+                let ordering = compare_slices(left, right, w)?;
+                let valid = if matches!(kind, CollectionKind::Set) {
+                    ordering == std::cmp::Ordering::Less
+                } else {
+                    ordering != std::cmp::Ordering::Greater
+                };
+                if !valid {
+                    ordered = false;
+                    break;
+                }
+            }
+            ordered
+        }
         CollectionKind::OrderedSet => {
-            let distinct: HashSet<&[u8]> = keys.iter().copied().collect();
-            distinct.len() == keys.len()
+            let mut distinct = true;
+            for index in 0..elements.len() {
+                w.bounds.poll()?;
+                let left = elements[index];
+                let left = bytes.get(left.0..left.1).ok_or(EntryFault::Shape)?;
+                for right in &elements[index + 1..] {
+                    w.bounds.poll()?;
+                    let right = bytes.get(right.0..right.1).ok_or(EntryFault::Shape)?;
+                    if compare_slices(left, right, w)? == std::cmp::Ordering::Equal {
+                        distinct = false;
+                        break;
+                    }
+                }
+                if !distinct {
+                    break;
+                }
+            }
+            distinct
         }
         CollectionKind::Sequence => true,
     };
     if ordered {
         Ok(())
     } else {
-        Err(EntryFault::Elements)
+        Err(EntryFault::Elements.into())
     }
 }
 
+fn named_member<'a>(
+    bytes: &[u8],
+    members: &'a [(Span, Span, Option<Vec<Span>>)],
+    name: &[u8],
+    w: &WireLimits<'_>,
+) -> Result<Option<&'a (Span, Span, Option<Vec<Span>>)>, EntryReadError> {
+    for member in members {
+        w.bounds.poll()?;
+        let ((start, end), _, _) = member;
+        if bytes.get(*start..*end) == Some(name) {
+            return Ok(Some(member));
+        }
+    }
+    Ok(None)
+}
+
+fn compare_slices(
+    left: &[u8],
+    right: &[u8],
+    w: &WireLimits<'_>,
+) -> Result<std::cmp::Ordering, EntryReadError> {
+    for (left, right) in left.iter().zip(right) {
+        w.bounds.poll()?;
+        match left.cmp(right) {
+            std::cmp::Ordering::Equal => {}
+            ordering => return Ok(ordering),
+        }
+    }
+    Ok(left.len().cmp(&right.len()))
+}
+
 /// The value `root` holds, read on an explicit heap stack.
-fn build(root: NodeRef<'_>) -> Result<WitnessValue, EntryFault> {
-    build_located(root, &mut 0, &mut Vec::new(), &mut None)
+fn build(root: NodeRef<'_>, w: &WireLimits<'_>) -> Result<WitnessValue, EntryReadError> {
+    build_located(root, &mut 0, &mut Vec::new(), &mut None, w)
 }
 
 #[implements("FR-862-AC-13")]
@@ -1144,7 +1513,8 @@ fn build_located(
     location: &mut usize,
     collections: &mut Vec<usize>,
     record_field_name: &mut Option<usize>,
-) -> Result<WitnessValue, EntryFault> {
+    w: &WireLimits<'_>,
+) -> Result<WitnessValue, EntryReadError> {
     let mut pending = vec![Step::Visit(root)];
     let mut values: Vec<WitnessValue> = Vec::new();
     let mut next_visit = 0;
@@ -1160,6 +1530,7 @@ fn build_located(
                     &mut values,
                     *location,
                     record_field_name,
+                    w,
                 )?;
             }
             Step::Option { present } => {
@@ -1238,7 +1609,7 @@ fn build_located(
     }
     match (values.pop(), values.is_empty()) {
         (Some(value), true) => Ok(value),
-        _ => Err(EntryFault::Shape),
+        _ => Err(EntryFault::Shape.into()),
     }
 }
 
@@ -1292,14 +1663,16 @@ fn visit<'d>(
     values: &mut Vec<WitnessValue>,
     location: usize,
     record_field_name: &mut Option<usize>,
-) -> Result<(), EntryFault> {
+    w: &WireLimits<'_>,
+) -> Result<(), EntryReadError> {
+    w.bounds.poll()?;
     let Node::Object(first) = node.node() else {
-        return Err(EntryFault::Shape);
+        return Err(EntryFault::Shape.into());
     };
     // FR-056's closed UUID and Timestamp wire objects carry a `kind`, not a
     // `type`; they are leaves.
     if !first.clone().any(|(name, _)| name == "type") {
-        return visit_native(node, first.clone(), values);
+        return Ok(visit_native(node, first.clone(), values)?);
     }
     let tag = first
         .clone()
@@ -1307,27 +1680,27 @@ fn visit<'d>(
         .map(|(_, tag)| tag)
         .ok_or(EntryFault::Shape)?;
     let Node::String(tag) = tag.node() else {
-        return Err(EntryFault::Shape);
+        return Err(EntryFault::Shape.into());
     };
     let has_unit = first.clone().any(|(name, _)| name == "unit");
     match tag {
         "boolean" => {
             let members = exact_object(node, &["type", "value"])?;
             let Node::Bool(flag) = member(&members, "value")?.node() else {
-                return Err(EntryFault::Shape);
+                return Err(EntryFault::Shape.into());
             };
             values.push(WitnessValue::Boolean(flag));
         }
         "integer" => {
             let members = exact_object(node, &["type", "value"])?;
             values.push(WitnessValue::ExactInteger(integer_member(
-                &members, "value",
+                &members, "value", w,
             )?));
         }
         "enum" => {
             let members = exact_object(node, &["type", "name", "member"])?;
             values.push(WitnessValue::Enum {
-                declaration: declaration_member(&members, "name")?,
+                declaration: declaration_member(&members, "name", w)?,
                 member: string_member(&members, "member")?.to_owned(),
             });
         }
@@ -1351,22 +1724,28 @@ fn visit<'d>(
                 .collect();
             let members = exact_object(node, &names)?;
             let magnitude = if rational {
-                let (numerator, denominator) = rational_members(&members)?;
+                let (numerator, denominator) = rational_members(&members, w)?;
                 QuantityMagnitude::Rational {
                     numerator,
                     denominator,
                 }
             } else {
                 QuantityMagnitude::Decimal {
-                    coefficient: integer_member(&members, "coefficient")?,
-                    scale: integer_member(&members, "scale")?,
+                    coefficient: integer_member(&members, "coefficient", w)?,
+                    scale: integer_member(&members, "scale", w)?,
                 }
             };
             values.push(if has_unit {
                 WitnessValue::Quantity {
                     magnitude,
-                    unit: crate::id_text::unit_from_text(string_member(&members, "unit")?)
-                        .ok_or(EntryFault::Spelling)?,
+                    unit: match crate::id_text::unit_from_text(string_member(&members, "unit")?, w)?
+                        .ok_or(EntryFault::Spelling)?
+                    {
+                        crate::id_text::UnitSpelling::Declared(node) => {
+                            filament_exact::UnitId::Declared(node)
+                        }
+                        crate::id_text::UnitSpelling::Compound(unit) => unit,
+                    },
                 }
             } else {
                 match magnitude {
@@ -1386,24 +1765,27 @@ fn visit<'d>(
         "float32" => {
             let members = exact_object(node, &["type", "bits"])?;
             let bits =
-                u32::try_from(bits_member(&members, 8)?).map_err(|_| EntryFault::Spelling)?;
+                u32::try_from(bits_member(&members, 8, w)?).map_err(|_| EntryFault::Spelling)?;
             values.push(WitnessValue::Float32(bits));
         }
         "float64" => {
             let members = exact_object(node, &["type", "bits"])?;
-            values.push(WitnessValue::Float64(bits_member(&members, 16)?));
+            values.push(WitnessValue::Float64(bits_member(&members, 16, w)?));
         }
         "reference" => {
             let members = exact_object(node, &["type", "universe", "object_type", "identity"])?;
             values.push(WitnessValue::Reference {
-                universe: crate::id_text::universe_from_text(string_member(&members, "universe")?)
-                    .ok_or(EntryFault::Spelling)?,
-                object_type: crate::id_text::effective_from_text(string_member(
-                    &members,
-                    "object_type",
-                )?)
+                universe: crate::id_text::universe_from_text(
+                    string_member(&members, "universe")?,
+                    w,
+                )?
                 .ok_or(EntryFault::Spelling)?,
-                identity: identity_bytes(string_member(&members, "identity")?)?,
+                object_type: crate::id_text::effective_from_text(
+                    string_member(&members, "object_type")?,
+                    w,
+                )?
+                .ok_or(EntryFault::Spelling)?,
+                identity: identity_bytes(string_member(&members, "identity")?, w)?,
             });
         }
         "option" => {
@@ -1417,7 +1799,7 @@ fn visit<'d>(
         }
         "record" => {
             let members = exact_object(node, &["type", "name", "fields"])?;
-            let declaration = declaration_member(&members, "name")?;
+            let declaration = declaration_member(&members, "name", w)?;
             let mut fields = Vec::new();
             let mut present = Vec::new();
             for (index, entry) in array_of(member(&members, "fields")?)?
@@ -1449,7 +1831,7 @@ fn visit<'d>(
         }
         "tuple" => {
             let members = exact_object(node, &["type", "name", "components"])?;
-            let declaration = declaration_member(&members, "name")?;
+            let declaration = declaration_member(&members, "name", w)?;
             let components = array_of(member(&members, "components")?)?;
             pending.push(Step::Tuple {
                 declaration,
@@ -1459,7 +1841,7 @@ fn visit<'d>(
         }
         "union" => {
             let members = exact_object(node, &["type", "name", "member", "components"])?;
-            let declaration = declaration_member(&members, "name")?;
+            let declaration = declaration_member(&members, "name", w)?;
             let member_name = string_member(&members, "member")?.to_owned();
             let components = array_of(member(&members, "components")?)?;
             pending.push(Step::Union {
@@ -1485,8 +1867,8 @@ fn visit<'d>(
             });
             pending.extend(elements.into_iter().rev().map(Step::Visit));
         }
-        "null" => return Err(EntryFault::Null),
-        _ => return Err(EntryFault::Shape),
+        "null" => return Err(EntryFault::Null.into()),
+        _ => return Err(EntryFault::Shape.into()),
     }
     Ok(())
 }

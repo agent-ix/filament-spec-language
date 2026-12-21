@@ -4,6 +4,7 @@
 //! emitter produced and the reader admitted. Expected values are read from
 //! the package and the request, never from the evaluator's own output.
 
+use filament_eval::{CallAdmissionFailure, CallFailure};
 use fsl_eval::temporal::evidence::{
     CounterKind, EvidenceCounter, EvidenceIncomplete, EvidencePackage, EvidenceRef,
     EvidenceRequest, EvidenceResult, ResultSubject, TemporalEvidenceLimits, Truth,
@@ -16,7 +17,7 @@ use ix_trace_rs::trace;
 
 use super::checked_handoff::KINDS;
 use super::temporal_package_route::{
-    clause_ids, event_clauses, recipe, request, run, twins, Built,
+    clause_ids, event_clauses, evidence_context, recipe, request, run, twins, Built,
 };
 
 fn claim(ordinal: u64) -> CheckedOccurrence {
@@ -27,9 +28,11 @@ fn claim(ordinal: u64) -> CheckedOccurrence {
 }
 
 fn read_back<'a>(read: &'a AdmittedPackageRead<'a>) -> EvidencePackage<'a> {
+    let evidence_context = evidence_context();
     EvidencePackage::from_read(
         read,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        evidence_context.bounds(),
+        evidence_context.builder(),
     )
     .expect("the read-back package")
 }
@@ -95,13 +98,15 @@ fn assert_support_is_admitted(asked: &EvidenceRequest, result: &EvidenceResult) 
 #[trace("FR-526-AC-20", "TC-1321", "NFR-008-M-3", "NFR-008-M-6")]
 #[test]
 fn every_result_names_the_checked_subject_it_was_evaluated_for() {
+    let evidence_context = evidence_context();
     let mut called = 0;
     for kind in KINDS {
         let built = recipe(kind);
         let read = built.read(&built.emission);
         let package = read_back(&read);
         for clause in clause_ids(&package) {
-            let view = package.temporal_subject(&clause).expect("reads");
+            let view = package.temporal_subject(&clause, evidence_context.bounds(), evidence_context.builder())
+            .expect("the bounded view read finishes").expect("reads");
             let [only] = view.occurrences() else {
                 continue;
             };
@@ -109,9 +114,14 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
             let expected = expected_subject(read.admitted(), &clause, ordinal);
             let mut asked = request(&package, &clause, None, 3);
             asked.correspondence.authority_revision = "revision-7".to_owned();
-            let (result, _) = run(&package, &clause, &asked);
-            let Ok(result) = result else {
-                continue;
+            let result = match run(&package, &clause, &asked) {
+                Ok(result) => result,
+                Err(CallFailure::Admission(failure))
+                    if matches!(&*failure, CallAdmissionFailure::Refused(_)) =>
+                {
+                    continue;
+                }
+                Err(failure) => panic!("{kind}: unexpected evidence failure: {failure:?}"),
             };
             called += 1;
             assert_eq!(result.result().subject, expected, "{kind}");
@@ -140,7 +150,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 if used == 0 {
                     let mut zero = asked.clone();
                     zero.limits = TemporalEvidenceLimits::default().with_ceiling(counter, 0);
-                    let (zero, _) = run(&package, &clause, &zero);
+                    let zero = run(&package, &clause, &zero);
                     let zero = zero.expect("zero-use dimension remains complete at zero");
                     assert!(zero.result().incomplete.is_none(), "{kind} {counter:?}=0");
                     assert_eq!(zero.result().usage.get(counter), 0, "{kind} {counter:?}");
@@ -149,7 +159,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let mut raised = asked.clone();
                     raised.limits = TemporalEvidenceLimits::default()
                         .with_ceiling(counter, ceiling.saturating_add(1));
-                    let (raised, _) = run(&package, &clause, &raised);
+                    let raised = run(&package, &clause, &raised);
                     let raised = raised.expect("zero-use counter remains complete above default");
                     assert!(raised.result().incomplete.is_none(), "{kind} {counter:?}");
                     assert_eq!(raised.result().usage.get(counter), 0, "{kind} {counter:?}");
@@ -161,7 +171,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let mut raised = asked.clone();
                     raised.limits =
                         TemporalEvidenceLimits::default().with_ceiling(counter, raised_ceiling);
-                    let (raised, _) = run(&package, &clause, &raised);
+                    let raised = run(&package, &clause, &raised);
                     let raised = raised.expect("a cap above default yields a complete result");
                     assert!(raised.result().incomplete.is_none(), "{kind} {counter:?}");
                     assert_eq!(
@@ -189,7 +199,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                     let mut funded = asked.clone();
                     funded.limits =
                         TemporalEvidenceLimits::default().with_ceiling(counter, ceiling);
-                    let (funded, _) = run(&package, &clause, &funded);
+                    let funded = run(&package, &clause, &funded);
                     let funded = funded.expect("funded result");
                     if ceiling == 0 {
                         let Some(EvidenceIncomplete::Limit(reached)) = &funded.result().incomplete
@@ -218,7 +228,7 @@ fn every_result_names_the_checked_subject_it_was_evaluated_for() {
                 }
                 let mut stopped = asked.clone();
                 stopped.limits = TemporalEvidenceLimits::default().with_ceiling(counter, used - 1);
-                let (stopped, _) = run(&package, &clause, &stopped);
+                let stopped = run(&package, &clause, &stopped);
                 let stopped = stopped.expect("an Ok result");
                 let Some(EvidenceIncomplete::Limit(reached)) = &stopped.result().incomplete else {
                     panic!(
@@ -262,7 +272,7 @@ fn twin_occurrences_return_subjects_that_differ_only_in_occurrence() {
     let mut subjects = Vec::new();
     for ordinal in [3, 7] {
         let asked = request(&package, &node, Some(ordinal), 3);
-        let (result, _) = run(&package, &node, &asked);
+        let result = run(&package, &node, &asked);
         let result = result.expect("a result");
         assert_eq!(
             result.result().subject,
@@ -290,9 +300,10 @@ fn both() -> Built {
 
 /// `a` and `b` true at position 0 and false at position 1.
 fn both_request(package: &EvidencePackage<'_>, clause: &CheckedNodeId) -> EvidenceRequest {
+    let evidence_context = evidence_context();
     let mut asked = request(package, clause, None, 2);
     let atoms = package
-        .subject(clause, None)
+        .subject(clause, None, &evidence_context)
         .expect("reads")
         .facts
         .formula()
@@ -316,102 +327,97 @@ fn both_request(package: &EvidencePackage<'_>, clause: &CheckedNodeId) -> Eviden
 #[trace("FR-526-AC-30", "TC-1321")]
 #[test]
 fn issued_full_result_borrows_preserve_outputs_and_do_not_evaluate_again() {
-    use super::temporal_package_route::unlimited;
     use fsl_eval::temporal::evidence::{Relation, TemporalEvidenceSettlement};
 
-    let built = both();
-    let read = built.read(&built.emission);
-    let package = read_back(&read);
-    let [clause] = clause_ids(&package).try_into().expect("one clause");
-    let mut asked = both_request(&package, &clause);
-    asked.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
-    let mut meter = unlimited();
-    let original = package
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &asked,
-            &mut meter,
-        )
-        .expect("an issued original");
-    let charged = format!("{:?}", meter.admitted_charges());
-    assert!(!meter.admitted_charges().is_empty());
-    let result = original.result();
-    assert_eq!(result.truth, Some(Truth::True));
-    assert_eq!(
-        result.settlement,
-        Some(TemporalEvidenceSettlement::DecisiveWitness)
-    );
-    assert_eq!(result.support.len(), 2);
-    assert!(result.support.iter().all(|entry| entry.position == 0));
-    assert_eq!(
-        result.subject,
-        expected_subject(read.admitted(), &clause, result.subject.occurrence.ordinal)
-    );
-    let original_ledger = result.ledger.clone();
-    let predecessor = original.predecessor().clone();
-    assert_eq!(&predecessor, &result.result_identity);
-    assert!(std::ptr::eq(original.result(), original.result()));
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let built = both();
+        let read = built.read(&built.emission);
+        let package = read_back(&read);
+        let [clause] = clause_ids(&package).try_into().expect("one clause");
+        let mut asked = both_request(&package, &clause);
+        asked.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Open);
+        let original = package
+            .evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                &clause,
+                &asked,
+                ctx,
+            )
+            .expect("an issued original");
+        let result = original.result();
+        assert_eq!(result.truth, Some(Truth::True));
+        assert_eq!(
+            result.settlement,
+            Some(TemporalEvidenceSettlement::DecisiveWitness)
+        );
+        assert_eq!(result.support.len(), 2);
+        assert!(result.support.iter().all(|entry| entry.position == 0));
+        assert_eq!(
+            result.subject,
+            expected_subject(read.admitted(), &clause, result.subject.occurrence.ordinal)
+        );
+        let original_ledger = result.ledger.clone();
+        let predecessor = original.predecessor().clone();
+        assert_eq!(&predecessor, &result.result_identity);
+        assert!(std::ptr::eq(original.result(), original.result()));
 
-    let mut correction = asked.clone();
-    correction.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Closed);
-    for position in &mut correction.positions {
-        position
-            .valuations
-            .values_mut()
-            .for_each(|value| *value = Valuation::False);
-    }
-    correction.relation = Relation::Superseding(predecessor.clone());
-    correction.ledger = Some(original_ledger.clone());
-    let corrected = package
-        .evaluate_temporal_evidence(
-            &crate::support::observation_producer(),
-            &clause,
-            &correction,
-            &mut meter,
-        )
-        .expect("an issued correction");
-    assert_eq!(corrected.result().truth, Some(Truth::False));
-    assert_eq!(
-        corrected.result().settlement,
-        Some(TemporalEvidenceSettlement::ClosedScope)
-    );
-    assert_ne!(corrected.result().support, original.result().support);
-    assert_ne!(corrected.result().ledger, original_ledger);
-    assert_eq!(corrected.result().lineage, 1);
-    assert_eq!(
-        corrected.result().relation,
-        Relation::Superseding(predecessor)
-    );
-    let after_correction = format!("{:?}", meter.admitted_charges());
-    assert_ne!(after_correction, charged);
+        let mut correction = asked.clone();
+        correction.decision_closure = Some(fsl_foundation::progress::ProgressClosure::Closed);
+        for position in &mut correction.positions {
+            position
+                .valuations
+                .values_mut()
+                .for_each(|value| *value = Valuation::False);
+        }
+        correction.relation = Relation::Superseding(predecessor.clone());
+        correction.ledger = Some(original_ledger.clone());
+        let corrected = package
+            .evaluate_temporal_evidence(
+                &crate::support::observation_producer(),
+                &clause,
+                &correction,
+                ctx,
+            )
+            .expect("an issued correction");
+        assert_eq!(corrected.result().truth, Some(Truth::False));
+        assert_eq!(
+            corrected.result().settlement,
+            Some(TemporalEvidenceSettlement::ClosedScope)
+        );
+        assert_ne!(corrected.result().support, original.result().support);
+        assert_ne!(corrected.result().ledger, original_ledger);
+        assert_eq!(corrected.result().lineage, 1);
+        assert_eq!(
+            corrected.result().relation,
+            Relation::Superseding(predecessor)
+        );
 
-    // `EvidenceResult` holds uncloneable causes, so the caller's snapshot is a
-    // clone of the read members it changes.
-    let mut truth = original.result().truth;
-    let mut support = original.result().support.clone();
-    let mut settlement = original.result().settlement;
-    let mut ledger = original.result().ledger.clone();
-    assert_eq!(truth, original.result().truth);
-    assert_eq!(settlement, original.result().settlement);
-    truth = Some(Truth::False);
-    support.clear();
-    settlement = None;
-    ledger.clone_from(&corrected.result().ledger);
-    assert_ne!(truth, original.result().truth);
-    assert_ne!(support, original.result().support);
-    assert_ne!(settlement, original.result().settlement);
-    assert_ne!(ledger, original.result().ledger);
-    assert_eq!(original.result().truth, Some(Truth::True));
-    assert_eq!(original.result().support.len(), 2);
-    assert_eq!(
-        original.result().settlement,
-        Some(TemporalEvidenceSettlement::DecisiveWitness)
-    );
-    assert_eq!(original.result().ledger, original_ledger);
-    assert_eq!(original.result().lineage, 0);
-    assert_eq!(original.result().relation, Relation::Original);
-    assert_eq!(format!("{:?}", meter.admitted_charges()), after_correction);
+        // `EvidenceResult` holds uncloneable causes, so the caller's snapshot is a
+        // clone of the read members it changes.
+        let mut truth = original.result().truth;
+        let mut support = original.result().support.clone();
+        let mut settlement = original.result().settlement;
+        let mut ledger = original.result().ledger.clone();
+        assert_eq!(truth, original.result().truth);
+        assert_eq!(settlement, original.result().settlement);
+        truth = Some(Truth::False);
+        support.clear();
+        settlement = None;
+        ledger.clone_from(&corrected.result().ledger);
+        assert_ne!(truth, original.result().truth);
+        assert_ne!(support, original.result().support);
+        assert_ne!(settlement, original.result().settlement);
+        assert_ne!(ledger, original.result().ledger);
+        assert_eq!(original.result().truth, Some(Truth::True));
+        assert_eq!(original.result().support.len(), 2);
+        assert_eq!(
+            original.result().settlement,
+            Some(TemporalEvidenceSettlement::DecisiveWitness)
+        );
+        assert_eq!(original.result().ledger, original_ledger);
+        assert_eq!(original.result().lineage, 0);
+        assert_eq!(original.result().relation, Relation::Original);
+    });
 }
 
 /// FR-526-AC-22 (TC-1321 row 22): the result is `True` and `support` is
@@ -426,7 +432,7 @@ fn two_atoms_of_one_position_are_two_support_entries() {
     let package = read_back(&read);
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let asked = both_request(&package, &clause);
-    let (result, _) = run(&package, &clause, &asked);
+    let result = run(&package, &clause, &asked);
     let result = result.expect("a result");
     assert_eq!(result.result().truth, Some(Truth::True));
     let mut entries: Vec<_> = result
@@ -459,7 +465,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     let [clause] = clause_ids(&package).try_into().expect("one clause");
     let mut asked = both_request(&package, &clause);
     // With `b` valued the verdict rests on the pair (position 0, `b`) ...
-    let (valued, _) = run(&package, &clause, &asked);
+    let valued = run(&package, &clause, &asked);
     let valued = valued.expect("a result");
     assert_eq!(valued.result().truth, Some(Truth::True));
     assert!(valued
@@ -470,7 +476,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     // ... and with it withdrawn the same decision still names the pair the
     // evaluator's support rule selects, so only the admission filter removes it.
     asked.positions[0].valuations.remove(&1);
-    let (result, _) = run(&package, &clause, &asked);
+    let result = run(&package, &clause, &asked);
     let result = result.expect("a result");
     assert_eq!(result.result().truth, None);
     assert!(result
@@ -485,7 +491,7 @@ fn no_support_entry_names_a_pair_without_an_admitted_valuation() {
     missing.positions[0]
         .valuations
         .insert(1, Valuation::Missing);
-    let (result, _) = run(&package, &clause, &missing);
+    let result = run(&package, &clause, &missing);
     let result = result.expect("a result");
     assert_support_is_admitted(&missing, result.result());
 }

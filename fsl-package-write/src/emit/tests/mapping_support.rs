@@ -6,13 +6,14 @@
 
 use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedSelectionRole};
 
+use super::checked_views::temporal_subject;
 use super::temporal_clause::{
     admit, compile, declared, declared_on, evidence, unit, EVENT, INFINITE,
 };
 use super::*;
 use crate::checked_views::{
-    mapping_support, temporal_subject, ActivationArgument, Classification, Closure, MappingRefusal,
-    Support, Target, Unmatched, ViewRefusal, OUTSTANDING_PREMISES,
+    mapping_support, ActivationArgument, Classification, Closure, MappingRefusal, Support, Target,
+    Unmatched, ViewRefusal, OUTSTANDING_PREMISES,
 };
 use crate::read::V2ReadRefusal;
 

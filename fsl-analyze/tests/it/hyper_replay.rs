@@ -7,7 +7,8 @@
 //! changed. Replay resolves the authored claim from its checked owner and
 //! reconstructs its systems, atoms, matches and selected instance.
 
-use filament_exact::{Cancel, Undefined};
+use filament_exact::{Cancel, CancelCause, Undefined};
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
@@ -15,10 +16,11 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
     check_match_witness, replay_hyper_trace_tuple, settle_hyper_check, DisagreementCause,
     HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperOutcome, HyperStep, HyperTrace,
-    InconclusiveCause, MatchWitness, MatchWitnessCheck, ModelCheckLimit, ModelCheckLimits,
+    MatchWitness, MatchWitnessCheck, ModelCheckLimit, ModelCheckLimits,
     ModelStep, ModelTraceObservation, ModelTraceRefusal, ModelTraceSettlement, ModelTraceValue,
     ReachedLimit, ReplayLimits, ReplayRefusal, RunStats, StepMark, TerminalValue,
 };
+use fsl_replay_base::test_support::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 use crate::hyper_projected_support::{aligned, IDLE, MID_OPERATION};
@@ -32,8 +34,7 @@ use crate::hyper_world::{
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -48,6 +49,63 @@ fn refuted(world: &World) -> HyperCounterexample {
     {
         HyperOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {other:?}"),
+    }
+}
+
+fn copy_model_step(system: &ModelSystem<'_>, step: &ModelStep, fixture: &FixtureContext) -> ModelStep {
+    ModelStep {
+        transition: system.clone_transition_within(&step.transition, Default::default(), fixture.bounds(), fixture.storage())
+            .expect("the original transition copies within fixture limits"),
+        post_state: step.post_state.clone(),
+        delay: step.delay.as_ref().map(FixtureCheckedCopy::fixture_copy),
+    }
+}
+
+fn copy_hyper_step(system: &ModelSystem<'_>, step: &HyperStep, fixture: &FixtureContext) -> HyperStep {
+    match step {
+        HyperStep::Model(step) => HyperStep::Model(copy_model_step(system, step, fixture)),
+        HyperStep::TerminalStutter => HyperStep::TerminalStutter,
+    }
+}
+
+fn copy_trace(system: &ModelSystem<'_>, trace: &HyperTrace, fixture: &FixtureContext) -> HyperTrace {
+    HyperTrace {
+        variable: trace.variable.clone(),
+        alias: trace.alias.clone(),
+        initial: trace.initial,
+        steps: trace.steps.iter().map(|step| copy_hyper_step(system, step, fixture)).collect(),
+        results: trace.results.clone(),
+        marks: trace.marks.clone(),
+    }
+}
+
+/// Copy native evidence under fixture bounds for separately mutated replay cases.
+pub(crate) fn copy_counterexample(world: &World, original: &HyperCounterexample) -> HyperCounterexample {
+    let fixture = FixtureContext::new();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec())
+        .expect("the original subject admits");
+    let kind = match &original.kind {
+        HyperCounterexampleKind::Undefined(undefined) => HyperCounterexampleKind::Undefined(fsl_replay::HyperUndefined {
+            position: undefined.position,
+            state_keys: undefined.state_keys.clone(),
+            variables: undefined.variables.clone(),
+            locus: undefined.locus.clone(),
+            transition: undefined.transition.as_ref().map(|transition| system.clone_transition_within(
+                transition, Default::default(), fixture.bounds(), fixture.storage(),
+            ).expect("the undefined guard transition copies")),
+            cause: undefined.cause.clone(),
+        }),
+        HyperCounterexampleKind::Lockstep { loop_entry } => HyperCounterexampleKind::Lockstep { loop_entry: *loop_entry },
+        HyperCounterexampleKind::WitnessExhausted { loop_entry, position } => HyperCounterexampleKind::WitnessExhausted { loop_entry: *loop_entry, position: *position },
+        HyperCounterexampleKind::Projected => HyperCounterexampleKind::Projected,
+        HyperCounterexampleKind::Closed => HyperCounterexampleKind::Closed,
+        HyperCounterexampleKind::StepTuple => HyperCounterexampleKind::StepTuple,
+    };
+    HyperCounterexample {
+        kind,
+        instance: original.instance.clone(),
+        traces: original.traces.iter().map(|trace| copy_trace(&system, trace, &fixture)).collect(),
+        trace_position: original.trace_position,
     }
 }
 
@@ -122,9 +180,9 @@ fn assert_same_settlement(left: ModelTraceSettlement, right: ModelTraceSettlemen
 
 /// The step `step(input)` out of `state` and the state it reaches.
 fn take(world: &World, state: &ModelSimState, input: i64) -> (ModelStep, ModelSimState) {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let (transition, next) = system
-        .successors(state)
+        .successors(state, &mut crate::route::TestRoot::new().exec())
         .expect("the vault expands")
         .successors
         .into_iter()
@@ -137,6 +195,7 @@ fn take(world: &World, state: &ModelSimState, input: i64) -> (ModelStep, ModelSi
         .state_key(
             &next,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("a key")
         .0
@@ -186,42 +245,43 @@ fn the_leaky_lockstep_counterexample_replays_to_its_evaluated_witness() {
 fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
     let world = leaky();
     let counterexample = refuted(&world);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
 
-    let mut shorter = counterexample.clone();
+    let mut shorter = copy_counterexample(&world, &counterexample);
     shorter.traces[1].steps.pop();
     assert!(matches!(
         refusal(world.replay(&shorter)),
         ModelTraceRefusal::HyperShape { .. }
     ));
 
-    let mut unmatched = counterexample.clone();
+    let mut unmatched = copy_counterexample(&world, &counterexample);
     // `b`'s input is changed to 1 at both steps. Changing its first input alone
     // leaves its loop (re-entered at 1) open, since the second `step(0)` sets
     // `l` to 1, and the loop is checked before `μ_U`; with both changed the
     // loop closes (its secret is 1, and `l` stays 0) and only `μ_U` is false.
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [unmatched.traces[1].initial as usize]
         .clone();
     let (step, _) = take(&world, &initial, 1);
-    unmatched.traces[1].steps = vec![HyperStep::Model(step.clone()), HyperStep::Model(step)];
+    unmatched.traces[1].steps = vec![HyperStep::Model(copy_model_step(&system, &step, &FixtureContext::new())), HyperStep::Model(step)];
     assert_eq!(
         refusal(world.replay(&unmatched)),
         ModelTraceRefusal::HyperUnmatched { joint: 1 }
     );
 
-    let mut altered = counterexample.clone();
+    let mut altered = copy_counterexample(&world, &counterexample);
     let HyperStep::Model(step) = &mut altered.traces[0].steps[1] else {
         panic!("a model step");
     };
     step.post_state = system
         .state_key(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[1],
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("a key")
         .0
@@ -233,7 +293,7 @@ fn a_counterexample_that_breaks_a_replay_rule_is_refused() {
 
     // `a` returns to its initial state, `b` does not: the loop re-entered at 0
     // closes for `a` and not for `b`.
-    let mut open = counterexample.clone();
+    let mut open = copy_counterexample(&world, &counterexample);
     open.kind = HyperCounterexampleKind::Lockstep { loop_entry: 0 };
     assert!(matches!(
         refusal(world.replay(&open)),
@@ -298,8 +358,8 @@ fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
             .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(ModelTraceObservation::Reproduced { .. })
     ));
-    let mut forged = honest.clone();
-    forged.traces[1] = forged.traces[0].clone();
+    let mut forged = copy_counterexample(&world, &honest);
+    forged.traces[1] = copy_counterexample(&world, &honest).traces.remove(0);
     forged.traces[1].variable = "b".to_owned();
     assert!(
         matches!(
@@ -322,7 +382,7 @@ fn a_witness_forged_to_differ_in_a_holds_atom_is_not_reproduced() {
 fn a_lockstep_counterexample_on_which_the_body_holds_is_inconclusive() {
     let world = leaky();
     let mut counterexample = refuted(&world);
-    counterexample.traces[1] = counterexample.traces[0].clone();
+    counterexample.traces[1] = copy_counterexample(&world, &counterexample).traces.remove(0);
     counterexample.traces[1].variable = "b".to_owned();
     assert!(matches!(
         world
@@ -351,7 +411,7 @@ fn an_undefined_match_counterexample_replays_to_its_value() {
         KERNEL_MOD_FUNCTION,
     );
     let counterexample = refuted(&world);
-    let HyperCounterexampleKind::Undefined(claimed) = counterexample.kind.clone() else {
+    let HyperCounterexampleKind::Undefined(claimed) = copy_counterexample(&world, &counterexample).kind else {
         panic!("expected an undefined-evaluation counterexample");
     };
     assert_eq!(
@@ -360,7 +420,7 @@ fn an_undefined_match_counterexample_replays_to_its_value() {
     );
     assert_reproduced(
         world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceValue::HyperUndefined(claimed.clone()),
+        ModelTraceValue::HyperUndefined(claimed),
         Some(1),
     );
 
@@ -413,11 +473,10 @@ fn a_symmetric_undefined_match_at_a_joint_step_precedes_its_letter() {
         undefined.cause,
         UndefinedCause::Kernel(Undefined::DivisionByZero)
     );
-    assert_reproduced(
-        world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceValue::HyperUndefined(undefined.clone()),
-        Some(1),
-    );
+    assert!(matches!(
+        world.replay(&counterexample).expect("the replay settles").into_observation(),
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(1) } if &value == undefined
+    ));
 
     let mut letter_first = counterexample;
     let HyperCounterexampleKind::Undefined(undefined) = &mut letter_first.kind else {
@@ -488,11 +547,10 @@ fn undefined_body_at_the_first_tuple_precedes_the_undefined_guard() {
         .all(|trace| trace.steps.is_empty()));
     assert_eq!(positions(&world, &counterexample, 0), [(0, 0)]);
     assert_eq!(positions(&world, &counterexample, 1), [(1, 0)]);
-    assert_reproduced(
-        world.replay(&counterexample).expect("the replay settles"),
-        ModelTraceValue::HyperUndefined(undefined.clone()),
-        Some(0),
-    );
+    assert!(matches!(
+        world.replay(&counterexample).expect("the replay settles").into_observation(),
+        ModelTraceObservation::Reproduced { value: ModelTraceValue::HyperUndefined(value), trace_position: Some(0) } if &value == undefined
+    ));
 
     let defined_clause = format!(
         "hyper NonInterference using inf over behaviours (v: V::Vault) \
@@ -634,9 +692,9 @@ fn a_witness_envelope_whose_sets_disagree_is_inconclusive_and_a_small_budget_sto
     ));
 
     let at = |position: u64, extra_step: bool| {
-        let mut changed = counterexample.clone();
+        let mut changed = copy_counterexample(&leaky, &counterexample);
         if extra_step {
-            let again = changed.traces[0].steps[0].clone();
+            let again = copy_counterexample(&leaky, &counterexample).traces.remove(0).steps.remove(0);
             changed.traces[0].steps.push(again);
         }
         changed.kind = HyperCounterexampleKind::WitnessExhausted {
@@ -676,17 +734,17 @@ fn a_witness_exhausted_counterexample_that_breaks_a_replay_rule_is_refused() {
         );
     };
 
-    let mut with_partner = counterexample.clone();
-    let mut partner = with_partner.traces[0].clone();
+    let mut with_partner = copy_counterexample(&world, &counterexample);
+    let mut partner = copy_counterexample(&world, &counterexample).traces.remove(0);
     partner.variable = "b".to_owned();
     with_partner.traces.push(partner);
     shape(&with_partner);
 
-    let mut moved = counterexample.clone();
+    let mut moved = copy_counterexample(&world, &counterexample);
     moved.trace_position = 0;
     shape(&moved);
 
-    let mut outside = counterexample.clone();
+    let mut outside = copy_counterexample(&world, &counterexample);
     outside.kind = HyperCounterexampleKind::WitnessExhausted {
         loop_entry: 1,
         position: 1,
@@ -694,14 +752,14 @@ fn a_witness_exhausted_counterexample_that_breaks_a_replay_rule_is_refused() {
     shape(&outside);
 
     // `step(0)` then `step(1)` from (0, 0) ends at (0, 1), not where it began.
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (first, after) = take(&world, &initial, 0);
     let (second, _) = take(&world, &after, 1);
-    let mut open = counterexample.clone();
+    let mut open = copy_counterexample(&world, &counterexample);
     open.traces[0].steps = vec![HyperStep::Model(first), HyperStep::Model(second)];
     open.kind = HyperCounterexampleKind::WitnessExhausted {
         loop_entry: 0,
@@ -790,118 +848,31 @@ fn no_value_settlement(result: Result<ModelTraceSettlement, ReplayRefusal>) {
 
 /// FR-183 "WitnessExhausted": a set emptied by a member the replay could not
 /// keep is not an empty set. §8.2's leaky counterexample replayed over the
-/// secure vault with a caller allowance admitting no scalar work completes
-/// no value. Settlement retains that resource disagreement and never treats
-/// the unfinished witness-set calculation as a reproduced empty set.
+/// secure vault under a cancelled context never reproduces: the unfinished
+/// witness-set calculation is not a reproduced empty set, and settlement
+/// retains no refutation.
 #[trace("TC-608", "FR-183-AC-4")]
 #[test]
-fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
+fn a_cancelled_replay_reproduces_nothing() {
     let secure = opaque_over(Vault::Secure);
     let counterexample = exhausted();
     let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let mut request = secure.replay_request(&cancel);
-    request.meter = crate::counter::ZERO;
     request.max_witness_set = 65_536;
-    let replayed = replay_hyper_trace_tuple(&request, &counterexample);
-    no_value_settlement(replayed);
-
-    let mut output_owner = fixture_output_admission();
-    let record = settle_hyper_check(
-        HyperOutcome::Violated {
-            counterexample: Box::new(counterexample),
-            stats: RunStats::default(),
-        },
-        &fsl_replay::HyperSettlementRequest {
-            replay: request,
-            limits: ModelCheckLimits::default(),
-            requested: &[],
-        },
-        &mut output_owner,
-    )
-    .expect("settles");
-    assert!(matches!(
-        record.value(),
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-            DisagreementCause::NoValue { .. }
-        ))
-    ));
-    assert_eq!(record.counterexample(), None);
-}
-
-/// Only the authored existential match exceeds this request's scalar bound;
-/// the universal match and body letter complete under that same bound.
-#[trace("TC-608", "FR-183-AC-1", "FR-183-AC-4")]
-#[test]
-fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
-    use filament_exact::Meter;
-    use fsl_eval::hyper::{HyperLetters, MatchReading, StepLabel, StepMatch};
-
-    let sum = std::iter::repeat_n("x", 256)
-        .collect::<Vec<_>>()
-        .join(" + ");
-    let function = format!("function q using v(x: Integer): Integer pure {{ {sum} }}");
-    let conjunct = " and (if present(b.step.Vault::step.i) then \
-        q(value(b.step.Vault::step.i)) = q(value(b.step.Vault::step.i)) else true)";
-    let world = World::new_with_kernel_function(
-        Vault::Secure,
-        false,
-        &STARTS,
-        &opaque(conjunct),
-        &function,
-    );
-    let allowance = filament_exact::ScalarLimits {
-        work_units: 128,
-        ..crate::counter::UNLIMITED
-    };
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
-    let initials = system
-        .try_initial()
-        .expect("the fixture initial domain constructs");
-    let (a, _) = take(&world, &initials[0], 0);
-    let (b, _) = take(&world, &initials[1], 0);
-    let labels = [
-        StepLabel::Operation(&a.transition),
-        StepLabel::Operation(&b.transition),
-    ];
-    let seams = world.seams();
-    let instance = crate::hyper_world::instance();
-    assert!(matches!(
-        seams.universal(&instance, &labels[..1], &mut Meter::new(allowance)),
-        Ok(MatchReading::Holds)
-    ));
-    let atom = fsl_eval::automaton::translate_negation(
-        world.extra.evaluator_clause.formula(),
-        world.extra.evaluator_clause.profile(),
-        u64::MAX,
-        None,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-    )
-    .expect("the body translates")
-    .atoms()[0];
-    assert!(matches!(
-        seams.atom(
-            atom,
-            &instance,
-            &[&initials[0], &initials[1]],
-            &mut Meter::new(allowance)
-        ),
-        Ok(fsl_eval::temporal::AtomReading::True)
-    ));
+    let replayed = replay_hyper_trace_tuple(&request, &counterexample, &mut exec);
     assert!(
-        seams
-            .existential(&instance, &labels, &mut Meter::new(allowance))
-            .is_err(),
-        "the real authored q body reaches this request's scalar bound"
+        !matches!(
+            replayed.as_ref().map(ModelTraceSettlement::observation),
+            Ok(ModelTraceObservation::Reproduced { .. })
+        ),
+        "{replayed:?}"
     );
 
-    let cancel = Cancel::new();
-    let mut request = world.replay_request(&cancel);
-    request.meter = allowance;
-    let mut counterexample = exhausted();
-    counterexample.traces[0].steps = vec![HyperStep::Model(a)];
-    no_value_settlement(replay_hyper_trace_tuple(&request, &counterexample));
     let mut output_owner = fixture_output_admission();
-    let record = settle_hyper_check(
+    let settled = settle_hyper_check(
         HyperOutcome::Violated {
             counterexample: Box::new(counterexample),
             stats: RunStats::default(),
@@ -912,15 +883,23 @@ fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
             requested: &[],
         },
         &mut output_owner,
-    )
-    .expect("the unfinished replay settles");
-    assert!(matches!(
-        record.value(),
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
-            DisagreementCause::NoValue { .. }
-        ))
-    ));
-    assert_eq!(record.counterexample(), None);
+        &mut exec,
+    );
+    assert!(
+        matches!(
+            settled,
+            Err(fsl_replay::HyperSettleRefusal::Certificate(ref refusal))
+                if matches!(
+                    refusal.as_ref(),
+                    fsl_replay::ProductClosureRefusal::Stopped(
+                        fsl_replay::IncompleteCause::Cancelled {
+                            source: CancelCause::Requested
+                        }
+                    )
+                )
+        ),
+        "settlement propagates the cancelled certificate replay: {settled:?}"
+    );
 }
 
 /// A set emptied by an existential `μ_E` with no value is the same: §8.2's
@@ -956,9 +935,9 @@ fn a_witness_set_that_lost_a_member_to_an_undefined_contract_reproduces_nothing(
         GUARDED_CLAUSE,
         KERNEL_DIV_FUNCTION,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[1]
         .clone();
     let (first, after) = take(&world, &initial, 0);
@@ -1011,9 +990,9 @@ fn an_undefined_witness_counterexample_reads_each_match_over_its_own_variables()
         "{replayed:?}"
     );
 
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [counterexample.traces[1].initial as usize]
         .clone();
@@ -1057,9 +1036,9 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
         Some(counterexample.trace_position),
     );
     // The first post-state `a`'s first step has is not the one it took.
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [counterexample.traces[0].initial as usize]
         .clone();
@@ -1067,7 +1046,7 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
         panic!("a model step");
     };
     let posts: Vec<_> = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("the vault expands")
         .successors
         .into_iter()
@@ -1077,6 +1056,7 @@ fn a_witness_replay_follows_the_post_state_a_nondeterministic_step_took() {
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("a key")
                 .1
@@ -1138,12 +1118,12 @@ fn a_position_past_a_longer_or_late_loop_reads_the_state_it_goes_around_to() {
         let counterexample = refuted(&world);
         assert_eq!(
             (
-                counterexample.kind.clone(),
+                &counterexample.kind,
                 counterexample.steps(),
                 counterexample.trace_position
             ),
             (
-                HyperCounterexampleKind::WitnessExhausted {
+                &HyperCounterexampleKind::WitnessExhausted {
                     loop_entry: entry,
                     position
                 },
@@ -1160,7 +1140,7 @@ fn a_position_past_a_longer_or_late_loop_reads_the_state_it_goes_around_to() {
         // One position earlier or later is a different claim: the set is not
         // first empty there.
         for claimed in [position - 1, position + 1] {
-            let mut moved = counterexample.clone();
+            let mut moved = copy_counterexample(&world, &counterexample);
             moved.kind = HyperCounterexampleKind::WitnessExhausted {
                 loop_entry: entry,
                 position: claimed,
@@ -1201,18 +1181,18 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         &clause,
         KERNEL_MOD_FUNCTION,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let (a_step, _) = take(
         &world,
         &system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0],
         0,
     );
     let (b_step, _) = take(
         &world,
         &system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[1],
         1,
     );
@@ -1222,20 +1202,21 @@ fn an_undefined_witness_path_through_a_rejected_existential_step_is_not_reproduc
         evaluator_clause.profile(),
         u64::MAX,
         None,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        filament_exact::Cancel::new(),
     )
     .expect("the body translates")
     .atoms()[0];
     let mut counterexample = exhausted();
-    counterexample.traces.push(counterexample.traces[0].clone());
+    counterexample.traces.push(copy_counterexample(&world, &counterexample).traces.remove(0));
     counterexample.traces[1].variable = "b".to_owned();
     counterexample.traces[1].initial = 1;
-    counterexample.traces[0].steps = vec![HyperStep::Model(a_step.clone())];
-    counterexample.traces[1].steps = vec![HyperStep::Model(b_step.clone())];
+    let state_keys = vec![a_step.post_state.clone(), b_step.post_state.clone()];
+    counterexample.traces[0].steps = vec![HyperStep::Model(a_step)];
+    counterexample.traces[1].steps = vec![HyperStep::Model(b_step)];
     counterexample.trace_position = 1;
     counterexample.kind = HyperCounterexampleKind::Undefined(fsl_replay::HyperUndefined {
         position: 1,
-        state_keys: vec![a_step.post_state, b_step.post_state],
+        state_keys,
         variables: vec![
             ("a".to_owned(), "V".to_owned()),
             ("b".to_owned(), "V".to_owned()),
@@ -1276,11 +1257,11 @@ fn a_witness_set_computed_past_a_universal_contract_with_no_value_reproduces_not
         &opaque(""),
         KERNEL_DIV_FUNCTION,
     );
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let (step, _) = take(
         &world,
         &system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0],
         0,
     );
@@ -1338,9 +1319,9 @@ const REFUSED: Vault = Vault::Custom(
 #[test]
 fn a_witness_replay_through_a_state_with_a_refused_contract_reproduces_nothing() {
     let world = World::new(REFUSED, false, &STARTS, GUARDED_CLAUSE);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[1]
         .clone();
     let (first, _) = take(&world, &initial, 0);
@@ -1395,7 +1376,7 @@ fn a_projected_counterexample_replays_to_its_evaluated_witness() {
 fn a_projected_counterexample_on_which_the_body_holds_is_inconclusive() {
     let world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let mut counterexample = refuted(&world);
-    counterexample.traces[1] = counterexample.traces[0].clone();
+    counterexample.traces[1] = copy_counterexample(&world, &counterexample).traces.remove(0);
     counterexample.traces[1].variable = "b".to_owned();
     assert!(matches!(
         world
@@ -1452,15 +1433,15 @@ fn a_projected_counterexample_that_breaks_a_replay_rule_is_refused() {
     };
     assert_eq!(counterexample.traces[long].marks[0], StepMark::Skipped);
 
-    let mut skipped_step = counterexample.clone();
+    let mut skipped_step = copy_counterexample(&world, &counterexample);
     for trace in &mut skipped_step.traces {
         trace.marks.fill(StepMark::Skipped);
     }
     skipped_step.trace_position = 0;
     assert!(shape_reason(&world, &skipped_step).contains("skipped whose operation is not in"));
 
-    let mut visible_mix = counterexample.clone();
-    visible_mix.traces[short] = counterexample.traces[long].clone();
+    let mut visible_mix = copy_counterexample(&world, &counterexample);
+    visible_mix.traces[short] = copy_counterexample(&world, &counterexample).traces.remove(long);
     visible_mix.traces[short].variable = counterexample.traces[short].variable.clone();
     for trace in &mut visible_mix.traces {
         trace.marks = vec![StepMark::Visible; trace.steps.len()];
@@ -1470,13 +1451,13 @@ fn a_projected_counterexample_that_breaks_a_replay_rule_is_refused() {
 
     // The first trace's visible count is the position, so only the unequal
     // counts are wrong.
-    let mut fewer = counterexample.clone();
+    let mut fewer = copy_counterexample(&world, &counterexample);
     fewer.traces[short].steps.clear();
     fewer.traces[short].marks.clear();
     fewer.trace_position = visible_marks(&fewer.traces[0]);
     assert!(shape_reason(&world, &fewer).contains("unequal visible step counts"));
 
-    let mut elsewhere = counterexample.clone();
+    let mut elsewhere = copy_counterexample(&world, &counterexample);
     elsewhere.trace_position = 2;
     assert!(shape_reason(&world, &elsewhere).contains("other than its visible step count"));
 
@@ -1488,9 +1469,9 @@ fn a_projected_counterexample_that_breaks_a_replay_rule_is_refused() {
     // `μ_U` is false at the one joint visible step.
     let idle = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let mut unmatched = refuted(&idle);
-    let system = ModelSystem::new(idle.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(idle.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         [unmatched.traces[1].initial as usize]
         .clone();
@@ -1512,17 +1493,17 @@ fn a_projected_counterexample_that_breaks_a_replay_rule_is_refused() {
 fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it() {
     let world = World::busy(Vault::BusyLeaky, &IDLE, &aligned(&[]));
     let mut counterexample = refuted(&world);
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     for trace in &mut counterexample.traces {
         let mut state = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[trace.initial as usize]
             .clone();
         let (_, next) = take(&world, &state, 0);
         state = next;
         if busy_of(&state) == 1 {
             let (transition, next) = system
-                .successors(&state)
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
                 .expect("the vault expands")
                 .successors
                 .into_iter()
@@ -1532,6 +1513,7 @@ fn a_projected_prefix_that_is_bad_early_reproduces_at_the_position_that_fixes_it
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("a key")
                 .0
@@ -1615,9 +1597,11 @@ fn every_listed_refusal_settles_no_result() {
 /// request binding `v` to `bound`; both checks answer alike.
 fn checked_witness(world: &World, bound: &str, witness: &MatchWitness) -> MatchWitnessCheck {
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let mut request = world.replay_request(&cancel);
     request.instance = vec![("v".to_owned(), bound.to_owned())];
-    let check = || check_match_witness(&request, witness, ReplayLimits::default());
+    let mut check = || check_match_witness(&request, witness, ReplayLimits::default(), &mut exec);
     let first = check();
     assert_eq!(format!("{first:?}"), format!("{:?}", check()));
     first
@@ -1626,9 +1610,9 @@ fn checked_witness(world: &World, bound: &str, witness: &MatchWitness) -> MatchW
 /// The trace of `variable` from `(h, l) = (0, 0)` taking `step` with each of
 /// `inputs`.
 fn witness_trace(world: &World, variable: &str, inputs: [i64; 2]) -> HyperTrace {
-    let system = ModelSystem::new(world.subject().simulation).expect("the subject admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let start = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -1678,7 +1662,7 @@ fn a_match_witness_is_checked_without_the_body_against_its_instance_and_match() 
     };
     let a = witness_trace(&world, "a", [0, 0]);
 
-    let matched = witness("v", vec![a.clone(), witness_trace(&world, "b", [0, 0])]);
+    let matched = witness("v", vec![witness_trace(&world, "a", [0, 0]), witness_trace(&world, "b", [0, 0])]);
     assert!(matches!(
         checked_witness(&world, "v", &matched),
         MatchWitnessCheck::Accepted
@@ -1713,7 +1697,7 @@ fn a_match_witness_is_checked_without_the_body_against_its_instance_and_match() 
     );
 
     // No subject has initial state 7, so a re-executed trace would refuse that.
-    let mut outside = witness("w", matched.traces.clone());
+    let mut outside = witness("w", matched.traces);
     for trace in &mut outside.traces {
         trace.initial = 7;
     }
@@ -1788,9 +1772,11 @@ fn an_instance_no_initial_state_admits_is_refused_before_replay() {
         trace.initial = 7;
     }
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let mut request = world.replay_request(&cancel);
     request.instance = vec![("v".to_owned(), "w".to_owned())];
-    let result = replay_hyper_trace_tuple(&request, &at_w);
+    let result = replay_hyper_trace_tuple(&request, &at_w, &mut exec);
     let refused = refusal(result);
     assert!(not_an_instance(&refused), "{refused:?}");
 }

@@ -13,7 +13,9 @@ pub(super) fn append(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     sources: &mut BTreeSet<CheckedSourceRef>,
+    admission: Admission<'_>,
 ) -> Result<(), EmitRefusal> {
+    let Admission { bounds, storage } = admission;
     for declaration in graph.inductions() {
         let targets = [
             declaration.property(),
@@ -28,7 +30,7 @@ pub(super) fn append(
             .induction_declaration_region(declaration)
             .filter(|region| region.start() < region.end())
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
-        let key = graph.induction_identity(declaration).map_err(encoding)?;
+        let key = graph.induction_identity(declaration, bounds, storage)?;
         let id = node_id(ids, key);
         let [property, base, step, order] = targets.map(|target| node_id(ids, target));
         let body =

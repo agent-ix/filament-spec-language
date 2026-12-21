@@ -2,16 +2,17 @@
 //! Concrete task replay borrows original resources and checked bindings.
 
 use super::*;
-use filament_exact::{CancelCause, Charge, ChargePoint, Integer, LimitKind, Meter};
+use crate::route::TestRoot;
 use fsl_replay::outcome::TaskProductTraceReplayRefusal as Refused;
-use fsl_replay::{TaskReplayResourceRefusal, TaskReplayResources};
+use fsl_replay::TaskReplayResources;
 
 fn finite_payload(
     product: &TaskProductSystem<'_, '_>,
     trace: &TaskProductTrace,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> TemporalCounterexample<TaskProductTransition> {
     let states = product
-        .replay_trace_states(trace)
+        .replay_trace_states(trace, ctx)
         .expect("native finite prefix");
     TemporalCounterexample {
         initial_state: trace.initial_state,
@@ -22,9 +23,9 @@ fn finite_payload(
             .map(|(step, state)| ModelStep {
                 transition: step.transition.clone(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state).unwrap(),
+                    product.state_key(state, ctx).unwrap(),
                 ),
-                delay: Some(step.delay.clone()),
+                delay: Some((&*step.delay).fixture_copy()),
             })
             .collect(),
         over_binding: None,
@@ -42,31 +43,27 @@ pub(super) fn replay_finite(
     world: &crate::timed_world::World,
     product: &TaskProductSystem<'_, '_>,
     trace: &TaskProductTrace,
-) -> u64 {
-    let payload = finite_payload(product, trace);
+) {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let payload = finite_payload(product, trace, &mut exec);
     let (subject, claim) = replay_inputs(world);
-    let cancel = filament_exact::Cancel::new();
-    let mut limits = world.request().limits.meter;
-    limits.work_units = 1_000_000;
-    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
     fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            accounting: &mut meter,
+            exec: &mut exec,
             identity: product.source().system().identity_limits(),
-            cancel: &cancel,
         },
     )
     .expect("independent replay accepts every native finite post-state");
-    meter.consumed(LimitKind::WorkUnits)
 }
 
 #[trace("FR-237-AC-11", "FR-237-AC-12", "FR-237-AC-16")]
 #[test]
-fn task_mismatch_text_uses_original_result_admission_before_allocation() {
+fn task_mismatch_text_names_the_precise_original_diagnostic() {
     let first = "a".repeat(512);
     let second = "z".repeat(512);
     let world = world(
@@ -83,10 +80,13 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
              schedulable SFp on S under fixed_priority;\n"
         ),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
-    let group = product.source_steps(&initial).unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
+    let group = product.source_steps(&initial, &mut exec).unwrap().remove(0);
     let transitions = group.transitions();
     assert_eq!(transitions.len(), 2);
     let trace = TaskProductTrace {
@@ -94,17 +94,18 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
         steps: transitions
             .into_iter()
             .map(|transition| TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition,
             })
             .collect(),
         lasso_entry: None,
     };
-    let honest = finite_payload(&product, &trace);
+    let honest = finite_payload(&product, &trace, &mut exec);
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
     for case in 0..5 {
-        let mut payload = honest.clone();
+        let mut payload = honest
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded counterexample copy");
         let (pointer, expected) = match case {
             0 => {
                 let TaskProductTransition::Task(identity) = &payload.prefix[0].transition else {
@@ -149,36 +150,22 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
                 )
             }
         };
-        let invoke = |meter: &mut Meter| {
-            fsl_replay::replay_task_product_trace(
-                &subject,
-                &claim,
-                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-                &payload,
-                &mut TaskReplayResources {
-                    accounting: meter,
-                    identity: system.identity_limits(),
-                    cancel: &cancel,
-                },
-            )
-        };
-        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
-        let error = invoke(&mut meter).expect_err("adequate resources retain the precise mismatch");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let error = fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &payload,
+            &mut TaskReplayResources {
+                exec: &mut exec,
+                identity: system.identity_limits(),
+            },
+        )
+        .expect_err("adequate resources retain the precise mismatch");
         assert!(
             matches!(error, Refused::InvalidRuntimeInput { pointer: ref actual, ref recomputed, .. }
             if actual == pointer && recomputed == &expected),
-            "{error:?}"
-        );
-        let needed = meter.consumed(LimitKind::ResultUnits);
-        assert!(needed > expected.len() as u64);
-        let mut limits = world.request().limits.meter;
-        limits.result_units = needed - 1;
-        let mut short = Meter::new(limits).with_cancel(cancel.clone());
-        let error = invoke(&mut short)
-            .expect_err("one-short original result storage denies diagnostic construction");
-        assert!(
-            matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
-            if stop.limit_kind == LimitKind::ResultUnits && stop.limit == needed - 1),
             "{error:?}"
         );
     }
@@ -186,7 +173,7 @@ fn task_mismatch_text_uses_original_result_admission_before_allocation() {
 
 #[trace("FR-237-AC-16")]
 #[test]
-fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
+fn source_and_scheduler_mismatches_retain_their_native_literals() {
     let world = world(
         &document(&[], &[("fire", &["phase"]), ("sleep", &["phase"])]),
         "",
@@ -201,43 +188,50 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
              schedulable SFp on S under fixed_priority;\n"
         ),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .unwrap();
     let sleep = product
-        .source_steps(&activation.state)
+        .source_steps(&activation.state, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| step.source.operation().contains("sleep"))
         .unwrap();
-    let dispatch = product.scheduler_steps(&activation.state).remove(0);
+    let dispatch = product
+        .scheduler_steps(&activation.state, &exec)
+        .unwrap()
+        .remove(0);
     assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
     let trace = TaskProductTrace {
         initial_state: 0,
         steps: vec![
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: activation.transitions().remove(0),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: dispatch.transition(),
             },
         ],
         lasso_entry: None,
     };
-    let honest = finite_payload(&product, &trace);
+    let honest = finite_payload(&product, &trace, &mut exec);
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
     for source_mismatch in [true, false] {
-        let mut payload = honest.clone();
-        let (pointer, supplied, expected, omitted, charges) = if source_mismatch {
+        let mut payload = honest
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded counterexample copy");
+        let (pointer, supplied, expected) = if source_mismatch {
             payload.prefix.truncate(1);
             payload.prefix[0].transition = sleep.transitions().remove(0);
             assert!(matches!(
@@ -248,8 +242,6 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
                 "/prefix/0/transition",
                 "transition",
                 "no enabled source transition",
-                10,
-                [10, 28, 11],
             )
         } else {
             let TaskProductTransition::Task(identity) = &mut payload.prefix[1].transition else {
@@ -260,69 +252,24 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
                 "/prefix/1/transition",
                 "Complete",
                 "no enabled step with this action",
-                32,
-                [8, 32, 11],
             )
         };
-        let invoke = |meter: &mut Meter| {
-            fsl_replay::replay_task_product_trace(
-                &subject,
-                &claim,
-                fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-                &payload,
-                &mut TaskReplayResources {
-                    accounting: meter,
-                    identity: system.identity_limits(),
-                    cancel: &cancel,
-                },
-            )
-        };
-        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
-        meter.enable_charge_capture(65_536, 65_536);
-        let error =
-            invoke(&mut meter).expect_err("adequate original resources retain the mismatch");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
+        let error = fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &payload,
+            &mut TaskReplayResources {
+                exec: &mut exec,
+                identity: system.identity_limits(),
+            },
+        )
+        .expect_err("adequate original resources retain the mismatch");
         assert!(
             matches!(error, Refused::InvalidRuntimeInput { pointer: ref actual, supplied: ref actual_supplied, ref recomputed, .. }
             if actual == pointer && actual_supplied == supplied && recomputed == expected),
-            "{error:?}"
-        );
-        let capture = meter
-            .take_charge_capture()
-            .unwrap()
-            .expect("the bounded native observer includes every charge on this short path");
-        let retained: Vec<_> = capture
-            .events()
-            .iter()
-            .filter(|event| !event.result_units.is_zero())
-            .collect();
-        let suffix = &retained[retained.len() - 3..];
-        assert_eq!(
-            charges,
-            [
-                supplied.len() as u64,
-                expected.len() as u64,
-                "/transition".len() as u64
-            ],
-            "the oracle counts every independently specified owned text byte"
-        );
-        for (event, bytes) in suffix.iter().zip(charges) {
-            assert_eq!(event.point, ChargePoint::GraphResultRetain);
-            assert_eq!(event.result_units, Integer::from(bytes));
-        }
-        let full_text_cost: u64 = charges.into_iter().sum();
-        let before_text = meter.consumed(LimitKind::ResultUnits) - full_text_cost;
-        let mut limits = world.request().limits.meter;
-        limits.result_units = before_text + full_text_cost - omitted;
-        let mut short = Meter::new(limits).with_cancel(cancel.clone());
-        let error = invoke(&mut short)
-            .expect_err("funding only the formerly charged bytes cannot publish the mismatch");
-        assert!(
-            matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
-            if stop.limit_kind == LimitKind::ResultUnits
-                && stop.limit == limits.result_units
-                && stop.charge_point == ChargePoint::GraphResultRetain
-                && stop.consumed == before_text + if source_mismatch { 38 } else { 8 }
-                && stop.next_charge == Integer::from(if source_mismatch { 11_u64 } else { 32 })),
             "{error:?}"
         );
     }
@@ -330,7 +277,7 @@ fn mismatch_literals_charge_each_owned_byte_before_returning_the_error() {
 
 #[trace("FR-237-AC-16")]
 #[test]
-fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
+fn source_changes_and_reused_slots_keep_keys() {
     let world = world(
         &document(&[], &[("first", &["phase"]), ("second", &["phase"])]),
         "",
@@ -345,22 +292,23 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
          schedulable PairFp on Pair under fixed_priority;\n"
         ),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product =
-        TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
-    let mut state = product.initial().unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "PairFp", &exec).unwrap();
+    let mut state = product.initial(&mut exec).unwrap().remove(0);
     let mut trace = TaskProductTrace {
         initial_state: 0,
         steps: Vec::new(),
         lasso_entry: None,
     };
-    let mut costs = Vec::new();
     let mut releases = Vec::new();
     for cycle in 0..8 {
         let delay = crate::zone_support::exact(if cycle == 0 { 0 } else { 3 }, 1);
-        state = product.delay(&state, &delay).unwrap().unwrap();
+        state = product.delay(&state, &delay, &mut exec).unwrap().unwrap();
         let activation = product
-            .source_steps(&state)
+            .source_steps(&state, &mut exec)
             .unwrap()
             .into_iter()
             .find(|step| !step.activations.is_empty())
@@ -370,30 +318,35 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
         assert_eq!(activation.activations[0].slot, 0);
         releases.push(activation.activations[0].release.clone());
         trace.steps.push(TaskProductTraceStep {
-            delay,
+            delay: filament_exact::StorageBox::admitted(delay, fixture_bounds(), fixture_storage())
+                .expect("bounded trace delay"),
             transition: activation.transitions().remove(0),
         });
         state = activation.state;
-        let dispatch = product.scheduler_steps(&state).remove(0);
+        let dispatch = product.scheduler_steps(&state, &exec).unwrap().remove(0);
         assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
         trace.steps.push(TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: dispatch.transition(),
         });
         state = product
-            .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+            .delay(
+                &dispatch.state,
+                &crate::zone_support::exact(1, 1),
+                &mut exec,
+            )
             .unwrap()
             .unwrap();
-        let complete = product.scheduler_steps(&state).remove(0);
+        let complete = product.scheduler_steps(&state, &exec).unwrap().remove(0);
         assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
         trace.steps.push(TaskProductTraceStep {
-            delay: crate::zone_support::exact(1, 1),
+            delay: fixture_boxed_rational(1, 1),
             transition: complete.transition(),
         });
         state = complete.state;
         assert!(state.jobs().is_empty());
         if [1, 3, 7].contains(&cycle) {
-            costs.push(replay_finite(&world, &product, &trace));
+            replay_finite(&world, &product, &trace);
         }
     }
     assert_ne!(
@@ -401,42 +354,11 @@ fn source_changes_and_reused_slots_keep_keys_and_proportional_prefix_work() {
         "slot reuse changes its native release encoding"
     );
     assert_eq!(releases[0], releases[2]);
-    assert!(costs[0] < costs[1] && costs[1] < costs[2], "{costs:?}");
-    assert!(costs[2] <= 4 * costs[0], "eight periods require at most four times the work of two, including original setup: {costs:?}");
-
-    let mut payload = finite_payload(&product, &trace);
-    let last = payload.prefix.last_mut().unwrap();
-    let mut bytes = last.post_state.as_bytes().to_vec();
-    bytes[0] ^= 1;
-    last.post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(bytes);
-    let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
-    let mut limits = world.request().limits.meter;
-    limits.work_units = costs[2] - 1;
-    let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-    let result = fsl_replay::replay_task_product_trace(
-        &subject,
-        &claim,
-        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        &payload,
-        &mut TaskReplayResources {
-            accounting: &mut meter,
-            identity: system.identity_limits(),
-            cancel: &cancel,
-        },
-    );
-    assert!(
-        matches!(
-            result,
-            Err(Refused::Resources(TaskReplayResourceRefusal::Accounting(_)))
-        ),
-        "native comparison/diagnostic admission wins over a mismatch: {result:?}"
-    );
 }
 
 #[trace("FR-237-AC-10", "FR-237-AC-16")]
 #[test]
-fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
+fn zero_elapsed_loop_mismatch_is_an_invalid_runtime_input() {
     let world = world(
         &document(&[], &[("fire", &["phase"]), ("spin", &["phase"])]), "",
         &format!("{DENSE}\
@@ -448,11 +370,14 @@ fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
             release S.a on M::Call::fire;\n\
             schedulable SFp on S under fixed_priority;\n"),
     );
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = world.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "SFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -460,74 +385,68 @@ fn zero_elapsed_loop_mismatch_uses_the_same_funded_diagnostic_owner() {
     let mut trace = TaskProductTrace {
         initial_state: 0,
         steps: vec![TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: activation.transitions()[0].clone(),
         }],
         lasso_entry: None,
     };
-    let dispatch = product.scheduler_steps(&activation.state).remove(0);
+    let dispatch = product
+        .scheduler_steps(&activation.state, &exec)
+        .unwrap()
+        .remove(0);
     assert_eq!(dispatch.identity.action, TaskTransitionAction::Dispatch);
     trace.steps.push(TaskProductTraceStep {
-        delay: crate::zone_support::exact(0, 1),
+        delay: fixture_boxed_rational(0, 1),
         transition: dispatch.transition(),
     });
     let reached = product
-        .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(1, 1),
+            &mut exec,
+        )
         .unwrap()
         .unwrap();
-    let complete = product.scheduler_steps(&reached).remove(0);
+    let complete = product.scheduler_steps(&reached, &exec).unwrap().remove(0);
     assert_eq!(complete.identity.action, TaskTransitionAction::Complete);
     trace.steps.push(TaskProductTraceStep {
-        delay: crate::zone_support::exact(1, 1),
+        delay: fixture_boxed_rational(1, 1),
         transition: complete.transition(),
     });
     let entry = trace.steps.len();
     let spin = product
-        .source_steps(&complete.state)
+        .source_steps(&complete.state, &mut exec)
         .unwrap()
         .into_iter()
         .find(|step| step.source.operation().contains("spin"))
         .unwrap();
     trace.steps.push(TaskProductTraceStep {
-        delay: crate::zone_support::exact(0, 1),
+        delay: fixture_boxed_rational(0, 1),
         transition: spin.transitions()[0].clone(),
     });
-    let mut payload = finite_payload(&product, &trace);
+    let mut payload = finite_payload(&product, &trace, &mut exec);
     payload.lasso = Some(fsl_replay::Lasso {
         entry,
         terminal_stutter: false,
         terminal_stutter_delay: None,
     });
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
-    let invoke = |meter: &mut Meter| {
-        fsl_replay::replay_task_product_trace(
-            &subject,
-            &claim,
-            fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-            &payload,
-            &mut TaskReplayResources {
-                accounting: meter,
-                identity: system.identity_limits(),
-                cancel: &cancel,
-            },
-        )
-    };
-    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
-    let error = invoke(&mut meter).unwrap_err();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let error = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &payload,
+        &mut TaskReplayResources {
+            exec: &mut exec,
+            identity: system.identity_limits(),
+        },
+    )
+    .unwrap_err();
     assert!(
         matches!(error, Refused::InvalidRuntimeInput { ref pointer, ref supplied, ref recomputed }
         if pointer == "/loop" && supplied == "loop elapsed 0/1" && recomputed == "a positive loop elapsed time"),
-        "{error:?}"
-    );
-    let needed = meter.consumed(LimitKind::ResultUnits);
-    let mut limits = world.request().limits.meter;
-    limits.result_units = needed - 1;
-    let mut short = Meter::new(limits).with_cancel(cancel.clone());
-    let error = invoke(&mut short).unwrap_err();
-    assert!(
-        matches!(error, Refused::Resources(TaskReplayResourceRefusal::Accounting(ref stop))
-        if stop.limit_kind == LimitKind::ResultUnits && stop.limit == needed - 1),
         "{error:?}"
     );
 }
@@ -551,11 +470,13 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
         )
     };
     let control = make("");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let system = control.system();
-    let product =
-        TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "PairFp").unwrap();
-    let initial = product.initial().unwrap().remove(0);
-    let candidates = product.source_steps(&initial).unwrap();
+    let timed = TimedSystem::new(&system, "M", &exec).unwrap();
+    let product = TaskProductSystem::new(timed, "PairFp", &exec).unwrap();
+    let initial = product.initial(&mut exec).unwrap().remove(0);
+    let candidates = product.source_steps(&initial, &mut exec).unwrap();
     let first = candidates
         .iter()
         .position(|step| step.activations.iter().any(|task| task.task == "a"))
@@ -572,28 +493,27 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
         initial_state: 0,
         lasso_entry: None,
         steps: vec![TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: candidates[first].transitions().remove(0),
         }],
     };
-    let payload = finite_payload(&product, &trace);
+    let payload = finite_payload(&product, &trace, &mut exec);
     replay_finite(&control, &product, &trace);
     // Only the other checked task's jitter changes. This genuine first-task
     // prefix remains selected, while a later candidate has a native refusal.
     let world = make(" jitter 1 ms");
     let system = world.system();
     let (subject, claim) = replay_inputs(&world);
-    let cancel = filament_exact::Cancel::new();
-    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let result = fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         &payload,
         &mut TaskReplayResources {
-            accounting: &mut meter,
+            exec: &mut exec,
             identity: system.identity_limits(),
-            cancel: &cancel,
         },
     );
     assert!(
@@ -609,61 +529,40 @@ fn a_later_source_candidate_retains_its_native_refusal_before_selection() {
 
 #[trace("FR-237-AC-16")]
 #[test]
-fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
+fn public_task_replay_uses_the_original_cancel_context() {
     let world = tick_world(&["a", "b"]);
+    let model_root = TestRoot::new();
+    let model_exec = model_root.exec();
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").unwrap();
-    let product = TaskProductSystem::new(timed, "TwoFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+    let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     let (subject, claim) = replay_inputs(&world);
-    for (allowance, precharged, cancelled) in [
-        (0, 0, false),
-        (3, 3, false),
-        (100_000_000, 0, true),
-        (100_000_000, 0, false),
-    ] {
-        let cancel = filament_exact::Cancel::new();
-        let mut limits = world.request().limits.meter;
-        limits.work_units = allowance;
-        let mut meter = Meter::new(limits).with_cancel(cancel.clone());
-        if precharged != 0 {
-            meter
-                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(precharged)))
-                .unwrap();
-        }
-        if cancelled {
-            cancel.cancel(CancelCause::Deadline);
-        }
+    for cancelled in [true, false] {
+        let fixture = if cancelled {
+            FixtureContext::new().with_deadline()
+        } else {
+            FixtureContext::new()
+        };
+        let root = TestRoot::with_cancel(fixture.bounds().cancel());
+        let mut exec = root.exec();
+        let _ =
+            fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement();
         let result = fsl_replay::replay_task_product_counterexample(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                accounting: &mut meter,
+                exec: &mut exec,
                 identity: system.identity_limits(),
-                cancel: &cancel,
             },
         );
         if cancelled {
             assert!(
-                matches!(
-                    result,
-                    Err(Refused::Resources(TaskReplayResourceRefusal::Cancelled(
-                        CancelCause::Deadline
-                    )))
-                ),
-                "{result:?}"
+                matches!(&result, Err(Refused::Resources(fsl_replay::CheckerResourceRefusal::Stopped(record))) if record.cause == fsl_foundation::stop_record::StopCause::Deadline),
+                "a cancelled context stops the replay, never a verdict: {result:?}"
             );
-        } else if allowance == precharged {
-            assert!(
-                matches!(
-                    result,
-                    Err(Refused::Resources(TaskReplayResourceRefusal::Accounting(_)))
-                ),
-                "{result:?}"
-            );
-            assert_eq!(meter.consumed(LimitKind::WorkUnits), precharged);
         } else {
             assert!(
                 matches!(
@@ -674,7 +573,18 @@ fn public_task_replay_uses_zero_precharged_and_original_cancel_resources() {
                 ),
                 "{result:?}"
             );
-            assert!(meter.consumed(LimitKind::WorkUnits) > 0);
+            let retained =
+                fsl_replay_certificate_check::measurement_support::take_retained_bytes_measurement(
+                );
+            assert!(
+                retained.total > 0,
+                "successful replay should retain checker-owned bytes"
+            );
+            eprintln!(
+                "QSL4938 storage-measure route=fsl-analyze owner=CheckerResources public_task_replay retained_bytes={} peak_bytes={} location=fsl-analyze/tests/it/task_product/replay_admission.rs::public_task_replay_uses_the_original_cancel_context",
+                retained.total,
+                retained.peak,
+            );
         }
     }
 }
@@ -707,7 +617,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use fsl_semantics::model::intake::admit_units_with_cancel;
+    use fsl_semantics::model::intake::admit_units;
 
     let mut world = alias_world(["N", "N"], false);
     let selected = std::str::from_utf8(&world.extra.unit).unwrap();
@@ -721,7 +631,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         [other, selected]
     };
     let context = fsl_cst::ParserContext::new();
-    let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new();
     let units = [("a", "a.native"), ("b", "b.native")]
         .into_iter()
         .zip(sources)
@@ -743,11 +653,12 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect::<Vec<_>>();
-    let models = admit_units_with_cancel(
+    let models = admit_units(
         &selections,
         &world.documents.packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("both declarations select their own model");
     let graph = PackageDeclarations::assemble_units(
@@ -756,7 +667,8 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         models,
         Vec::new(),
         AssemblyLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("both source units assemble")
     .with_unwritten_timed_members()
@@ -766,7 +678,7 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .expect("the task unit and its sibling check together");
-    world.package = fsl_package::CheckedPackage::link(graph);
+    world.package = std::sync::Arc::new(fsl_package::CheckedPackage::link(graph));
     world
 }
 
@@ -774,8 +686,11 @@ fn colliding_alias_world(selected_first: bool) -> crate::timed_world::World {
 #[test]
 fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
     let original = tick_world(&["a", "b"]);
+    let model_root = TestRoot::new();
+    let model_exec = model_root.exec();
     let system = original.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "TwoFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+    let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     for selected_first in [true, false] {
         let world = colliding_alias_world(selected_first);
@@ -788,17 +703,16 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
             assert_eq!(binding.operation().key().package, "test/timed");
         }
         let (subject, claim) = replay_inputs(&world);
-        let cancel = filament_exact::Cancel::new();
-        let mut meter = Meter::new(request.limits.meter).with_cancel(cancel.clone());
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                accounting: &mut meter,
+                exec: &mut exec,
                 identity: world.system().identity_limits(),
-                cancel: &cancel,
             },
         );
         assert!(
@@ -812,8 +726,11 @@ fn concrete_replay_resolves_reused_alias_in_the_releasing_unit() {
 #[test]
 fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding() {
     let original = tick_world(&["a", "b"]);
+    let model_root = TestRoot::new();
+    let model_exec = model_root.exec();
     let system = original.system();
-    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "TwoFp").unwrap();
+    let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+    let product = TaskProductSystem::new(timed, "TwoFp", &model_exec).unwrap();
     let payload = refutation_of(&product);
     // Only M declares time. Even the first release can name N, and no
     // release needs to use the clock owner's spelling.
@@ -826,17 +743,16 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
     ] {
         let world = alias_world(aliases, foreign);
         let (subject, claim) = replay_inputs(&world);
-        let cancel = filament_exact::Cancel::new();
-        let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let result = fsl_replay::replay_task_product_trace(
             &subject,
             &claim,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
             &payload,
             &mut TaskReplayResources {
-                accounting: &mut meter,
+                exec: &mut exec,
                 identity: world.system().identity_limits(),
-                cancel: &cancel,
             },
         );
         if foreign {
@@ -857,9 +773,10 @@ fn concrete_replay_keeps_same_model_alias_releases_and_refuses_a_foreign_binding
             // Observe the source plan separately. Replay above always uses
             // the original M-only counterexample, never this plan's output.
             let system = world.system();
-            let timed = TimedSystem::new(&system, "M").unwrap();
-            let plan = fsl_eval::simulation::model::TaskProductPlan::new(&timed, "TwoFp")
-                .expect("both checked aliases belong to M's timed model");
+            let timed = TimedSystem::new(&system, "M", &model_exec).unwrap();
+            let plan =
+                fsl_eval::simulation::model::TaskProductPlan::new(&timed, "TwoFp", &model_exec)
+                    .expect("both checked aliases belong to M's timed model");
             assert_eq!(plan.releases.len(), 2);
             for (i, alias) in aliases.into_iter().enumerate() {
                 let retained = &plan.releases[i];

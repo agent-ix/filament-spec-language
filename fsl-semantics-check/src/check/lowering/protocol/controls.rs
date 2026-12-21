@@ -29,6 +29,7 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_exact::node_wire::NodeWireText;
 use filament_exact::{Integer, NodeKey};
 use filament_semantic_value::protocol::ProtocolNodeKind;
 use fsl_forms::{AnchorSite, JoinPolicy, Outstanding};
@@ -228,7 +229,7 @@ impl Lowering<'_> {
                 .get(&node)
                 .ok_or_else(unchecked)?
                 .iter()
-                .map(|segment| identifier(segment, &location))
+                .map(|segment| identifier(segment, &location, self.exact()))
                 .collect::<Result<Vec<_>, _>>()?;
             // An `await` after a compensation reads the template, which is
             // written once its forward effect and commit control are keyed.
@@ -252,7 +253,7 @@ impl Lowering<'_> {
             let operation = Operation {
                 laws: vec![inputs.law.clone()],
                 member: Some(Member::ProfileOperator {
-                    operator: identifier(operator, &location)?,
+                    operator: identifier(operator, &location, self.exact())?,
                 }),
                 ..Operation::plain("filament.op.protocol.control")
             };
@@ -912,7 +913,7 @@ impl Lowering<'_> {
                             expression.clone(),
                             OccurrenceRole::Expression,
                             body.root().location().clone(),
-                        );
+                        )?;
                         expression
                     };
                     nodes.push(expression);
@@ -959,19 +960,14 @@ impl Lowering<'_> {
             let relationship = self.model_node(relationship.key(), location)?;
             let from = self.scoped_body(controls, &related.ends[0], &readable, location)?;
             let to = self.scoped_body(controls, &related.ends[1], &readable, location)?;
+            let exact = self.exact();
             let canonical = |term: &LeafTerm| {
                 let LeafTerm::Reference { target } = term else {
                     return Err(unchecked());
                 };
                 let target = target.admitted().ok_or_else(unchecked)?;
-                fsl_foundation::node_wire::node_key_to_text(target).map_err(|error| {
-                    super::super::preimage_refusal(
-                        location,
-                        crate::check::node_key::NodeKeyRefusal::Encode {
-                            reason: error.to_string(),
-                        },
-                    )
-                })
+                fsl_foundation::node_wire::node_key_to_text(target, exact.bounds(), exact.storage())
+                    .map_err(super::super::stopped(location))
             };
             let order = (relationship.clone(), canonical(&from)?, canonical(&to)?);
             let ends = related.ends.each_ref().map(|end| end.root().location());
@@ -986,7 +982,7 @@ impl Lowering<'_> {
                 source_ordinal,
             ));
         }
-        records.sort_by(|left, right| left.0.cmp(&right.0));
+        records.sort_by(|left, right| related_order(&left.0, &right.0));
         // Each end is named by its record's position in the emitted array;
         // a record that collapses into an equal one takes that one's
         // position (FSpec FR-322-AC-388).
@@ -1004,7 +1000,7 @@ impl Lowering<'_> {
             if index > 0
                 && records
                     .get(index - 1)
-                    .is_some_and(|(held, _, _, _)| held != order)
+                    .is_some_and(|(held, _, _, _)| related_order(held, order).is_ne())
             {
                 position += 1;
             }
@@ -1031,7 +1027,7 @@ impl Lowering<'_> {
             self.related_canonical_positions
                 .insert(key, canonical_positions);
         }
-        records.dedup_by(|left, right| left.0 == right.0);
+        records.dedup_by(|left, right| related_order(&left.0, &right.0).is_eq());
         Ok(MemberTerm::binding(
             "related",
             BindingValue::Tuple(TupleTerm::new(
@@ -1085,6 +1081,18 @@ impl Lowering<'_> {
         let mut binders = Binders::new(slot_names, &scope);
         self.expression(body.body().root(), &mut binders)
     }
+}
+
+/// The order of two `related` records: by relationship node, then by the
+/// canonical spellings of their `from` and `to` ends.
+fn related_order(
+    left: &(NodeKey, NodeWireText, NodeWireText),
+    right: &(NodeKey, NodeWireText, NodeWireText),
+) -> std::cmp::Ordering {
+    left.0
+        .cmp(&right.0)
+        .then_with(|| left.1.as_str().cmp(right.1.as_str()))
+        .then_with(|| left.2.as_str().cmp(right.2.as_str()))
 }
 
 fn sorted_node_refs(nodes: impl IntoIterator<Item = NodeRef>) -> Vec<NodeRef> {

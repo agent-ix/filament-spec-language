@@ -7,11 +7,12 @@ use filament_checked::model::temporal::FormulaNode;
 use std::collections::BTreeSet;
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Rational, Undefined};
+use filament_exact::{Cancel, Rational, Undefined};
 use fsl_analyze::zone_check::{
     check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, TimedBehaviour, TimedSystem};
 use fsl_eval::temporal::{
@@ -22,9 +23,10 @@ use fsl_replay::{
     CertEdge, CertificateCheckLimits, CounterexampleKind, DivergentTarget, TemporalCounterexample,
     TimedPoint, UndefinedLocus, ZoneCertificateRefusal, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::Reductions;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 
 use ix_trace_rs::trace;
 
@@ -37,19 +39,21 @@ use crate::timed_world::{document, world, World, DENSE};
 #[path = "../support/zone_search_fixtures.rs"]
 mod zone_search_fixtures;
 pub(crate) use zone_search_fixtures::{
-    assert_edges_cover, check, claim, claim_occurrence, claim_with, deadlock, deadlock_result,
-    deadlock_with, operation, operations, proved, request, rpc, rpc_claim, rpc_document,
-    rpc_document_with, rpc_model, rpc_variant, ticker, ticker_with, violated, Certificate,
-    Checkable, Outcome, INFINITE, SUBJECT, TIMED,
+    assert_edges_cover, check, claim, claim_occurrence, claim_result, claim_with,
+    claim_with_result, deadlock, deadlock_result, deadlock_with, operation, operations, proved,
+    request, rpc, rpc_claim, rpc_document, rpc_document_with, rpc_model, rpc_variant, ticker,
+    ticker_with, violated, Certificate, Checkable, Outcome, ZoneFixtureFailure, INFINITE, SUBJECT,
+    TIMED,
 };
 
 /// Rebuild the first authored claim from the original world, independently of the proof.
-pub(crate) fn proof_inputs(
-    world: &World,
+pub(crate) fn proof_inputs<'a>(
+    world: &'a World,
+    provision: &'a fsl_package_base::PackageProvision,
     limits: CertificateCheckLimits,
 ) -> Result<
     (
-        fsl_replay::ZoneCertificateRequest<'_>,
+        fsl_replay::ZoneCertificateRequest<'a>,
         ItemObligation<serde_json::Value>,
         CertificateCheckLimits,
     ),
@@ -59,10 +63,7 @@ pub(crate) fn proof_inputs(
     let request = fsl_replay::ZoneCertificateRequest {
         identity: world.system().identity_limits(),
         subject: fsl_replay::checked_subject(&simulation, Vec::new()).expect("zone package"),
-        package_provision: Ok(Some(crate::timed_world::package_provision(
-            &world.package,
-            simulation.limits.emit,
-        ))),
+        package_provision: Ok(Some(provision)),
         model: "M",
         max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
         item: fsl_replay::CertifiedItem::Clause {
@@ -100,7 +101,8 @@ pub(crate) fn time_lock_item_with(
     reductions: &Reductions,
 ) -> Outcome {
     let system: ModelSystem<'_> = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -113,16 +115,21 @@ pub(crate) fn time_lock_item_with(
             limits,
             reductions,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("EN-6 takes the item")
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
 }
 
 pub(crate) fn delays(counterexample: &TemporalCounterexample) -> Vec<Rational> {
     counterexample
         .prefix
         .iter()
-        .map(|step| step.delay.clone().expect("a timed step carries its delay"))
+        .map(|step| {
+            step.delay
+                .as_ref()
+                .expect("a timed step carries its delay")
+                .fixture_copy()
+        })
         .collect()
 }
 
@@ -168,26 +175,32 @@ fn no_late_reply_holds_at_four_and_is_refuted_at_three() {
     // state the subject reaches by taking the same steps after the same
     // delays.
     let system = three.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let [initial] = <[_; 1]>::try_from(
         timed
-            .initial()
-            .expect("the fixture native initial domain constructs"),
+            .initial(&crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
     )
     .expect("one initial state");
-    let mut behaviour = TimedBehaviour::new(initial);
+    let mut behaviour = TimedBehaviour::new(initial, &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
     for step in &counterexample.prefix {
         behaviour
             .advance(
                 &timed,
                 step.delay.as_ref().expect("a timed step carries its delay"),
                 &step.transition,
+                &mut crate::route::TestRoot::new().exec(),
             )
-            .expect("the counterexample's step is admitted");
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         assert_eq!(
             timed
-                .state_key(behaviour.last().state())
-                .expect("a state_key"),
+                .state_key(
+                    behaviour.last().state(),
+                    &crate::route::TestRoot::new().exec()
+                )
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
             step.post_state
         );
     }
@@ -235,8 +248,11 @@ fn the_retry_that_integer_time_misses_is_found() {
         panic!("two delays");
     };
     let (zero, one) = (exact(0, 1), exact(1, 1));
-    assert!(d1 > &zero && d1 < &one, "{d1:?}");
-    assert!(d2 < &one && d1.add(d2) > one, "{d2:?}");
+    assert!(fixture_less(&zero, d1) && fixture_less(d1, &one), "{d1:?}");
+    assert!(
+        fixture_less(d2, &one) && fixture_less(&one, &fixture_add(d1, d2)),
+        "{d2:?}"
+    );
     assert_eq!(
         counterexample,
         violated(claim(&world, ZoneCheckLimits::default(), &Cancel::new()))
@@ -303,9 +319,12 @@ fn budgets_and_cancellation_stop_the_search() {
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let ZoneCheckOutcome::Stopped { cause, .. } =
-        claim(&world, ZoneCheckLimits::default(), &cancel)
-    else {
+    let fixture = FixtureContext::new().with_cancel(cancel);
+    let ZoneCheckOutcome::Stopped { cause, .. } = claim(
+        &world,
+        ZoneCheckLimits::default(),
+        fixture.bounds().cancel(),
+    ) else {
         panic!("a cancelled run stops");
     };
     assert_eq!(cause, ZoneStop::Cancelled);
@@ -849,10 +868,8 @@ fn a_safety_proof_carries_a_reachability_certificate() {
     assert_eq!(admitted.start, 0);
     assert!(admitted.path.is_empty());
     assert_eq!(admitted.target, DivergentTarget::Quiescent(0));
-    assert_eq!(
-        certificate,
-        proved(claim(&four, ZoneCheckLimits::default(), &Cancel::new()))
-    );
+    let repeated = proved(claim(&four, ZoneCheckLimits::default(), &Cancel::new()));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
 
     let deadlock_free = proved(deadlock(&four));
     assert_eq!(
@@ -882,11 +899,13 @@ fn a_locked_node_is_listed_with_its_edges() {
         panic!("one locked node: {locked:?}");
     };
     // `x <= 1` in scaled units: the upper bound of `x` is the scale.
-    let one = Ok(Some((certificate.scale.clone(), false)));
-    assert_eq!(
-        crate::timed_zone_checker::zone_of(&certificate.nodes[*b].zone).bound(1, 0),
-        one
-    );
+    let one = Ok(Some((certificate.scale.fixture_copy(), false)));
+    let root = crate::route::TestRoot::new();
+    let ctx = root.exec();
+    let bound = |stored: &fsl_replay::StoredZone| {
+        crate::timed_zone_checker::zone_of(stored).bound(1, 0, &ctx)
+    };
+    assert_eq!(bound(&certificate.nodes[*b].zone), one);
     // Everything `B` reaches.
     let mut reached = vec![*b];
     let mut at = 0;
@@ -905,10 +924,7 @@ fn a_locked_node_is_listed_with_its_edges() {
     for &node in &reached {
         let node = &certificate.nodes[node];
         assert!(node.locked);
-        assert_eq!(
-            crate::timed_zone_checker::zone_of(&node.zone).bound(1, 0),
-            one
-        );
+        assert_eq!(bound(&node.zone), one);
     }
     assert_eq!(
         certificate.admitted.as_ref().unwrap().target,
@@ -924,10 +940,11 @@ fn a_locked_node_is_listed_with_its_edges() {
 }
 
 fn edge_index(certificate: &Certificate, edge: &CertEdge) -> usize {
+    let expected = format!("{edge:#?}");
     certificate
         .edges
         .iter()
-        .position(|other| other == edge)
+        .position(|other| format!("{other:#?}") == expected)
         .expect("a listed edge")
 }
 
@@ -1109,9 +1126,12 @@ fn a_tick_source_admits_by_a_tick() {
 fn a_request_obligation_must_be_its_items() {
     let world = rpc(4);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1127,7 +1147,7 @@ fn a_request_obligation_must_be_its_items() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(matches!(refused, Err(ZoneCheckRefusal::ObligationMismatch)));
     let refused = check_timed_model(
@@ -1142,7 +1162,7 @@ fn a_request_obligation_must_be_its_items() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(matches!(refused, Err(ZoneCheckRefusal::ObligationMismatch)));
 }
@@ -1266,9 +1286,9 @@ impl ModelLetters for ShortOfData<'_> {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        Ok(match self.0.atom(atom, instance, state, meter)? {
+        Ok(match self.0.atom(atom, instance, state, exec)? {
             AtomReading::False => AtomReading::Undefined(short_of_data()),
             reading => reading,
         })
@@ -1278,17 +1298,24 @@ impl ModelLetters for ShortOfData<'_> {
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.0.activation(instance, state, meter)
+        self.0.activation(instance, state, exec)
     }
 
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        self.0.activation_reads()
+    fn activation_reads(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        self.0.activation_reads(ctx)
     }
 
-    fn reads(&self, atom: FormulaNodeId) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-        self.0.reads(atom)
+    fn reads(
+        &self,
+        atom: FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        self.0.reads(atom, ctx)
     }
 }
 
@@ -1317,8 +1344,17 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
     };
     let node = &world.package.checked().temporal_clauses()[0];
     let clause = node.clause();
-    let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
-    let mut meter = Meter::new(world.system().meter_limits());
+    let trace = TimedTrace::new(
+        unrolled
+            .stamps
+            .iter()
+            .map(FixtureCheckedCopy::fixture_copy)
+            .collect(),
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("a timed trace");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let reference = evaluate_timed_at(
         &clause,
         &trace,
@@ -1327,7 +1363,7 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
             unrolled: &unrolled,
             p: None,
         },
-        &mut meter,
+        &mut exec,
     )
     .expect("the evaluator reads the trace");
     assert!(
@@ -1347,9 +1383,12 @@ fn a_window_short_of_data_is_insufficient_data_not_holds() {
 /// The first clause of `world` put to EN-6 over [`ShortOfData`] letters.
 pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1365,9 +1404,9 @@ pub(crate) fn short_of_data_claim(world: &World) -> Outcome {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("EN-6 takes the claim")
+    .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
 }
 
 /// FR-242-AC-3: over ADR-026 §11's `Rpc` (TC-697's fixture), `always
@@ -1451,7 +1490,7 @@ fn a_nested_window_is_read_by_the_timed_claim_automaton() {
     let punctual = going_late(2, "eventually[0 ms, 3 ms] always[1 ms, 1 ms] holds(c.late)");
     assert!(matches!(
         request(&punctual),
-        Err(ZoneCheckRefusal::UnsupportedForm)
+        Err(ZoneFixtureFailure::Check(ZoneCheckRefusal::UnsupportedForm))
     ));
 }
 
@@ -1465,7 +1504,7 @@ fn a_claim_past_the_clock_limit_is_refused_alike() {
     let wide = going_late(2, "eventually always[32 ms, 33 ms] holds(c.late)");
     assert!(matches!(
         request(&wide),
-        Err(ZoneCheckRefusal::UnsupportedForm)
+        Err(ZoneFixtureFailure::Check(ZoneCheckRefusal::UnsupportedForm))
     ));
     // A certificate of another claim, renamed to the wide claim's
     // obligation so that the checker rebuilds its automaton.
@@ -1628,7 +1667,7 @@ impl TemporalLetters for Lasso<'_> {
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let at = usize::try_from(position.index()).expect("a small position");
         Ok(self.reading(atom, at))
@@ -1637,7 +1676,7 @@ impl TemporalLetters for Lasso<'_> {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _exec: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these clauses have no `when` condition");
     }
@@ -1691,6 +1730,8 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
         atoms.sort_by_key(|(start, _)| *start);
         let p = (atoms.len() == 2).then(|| atoms[0].1);
         let (mut held, mut failed, mut odd) = (0, 0, 0);
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         for _ in 0..1_000 {
             let unrolled = lasso(&mut stream, 3);
             let mut letters = Lasso {
@@ -1701,16 +1742,26 @@ fn the_window_automaton_agrees_with_the_evaluator_on_random_lassos() {
                 node,
                 &unrolled.stamps,
                 &mut |atom, at| letters.reading(atom, at),
+                &exec,
             )
             .expect("the automaton reads the lasso");
-            let trace = TimedTrace::new(unrolled.stamps.clone()).expect("a timed trace");
-            let mut meter = Meter::new(world.system().meter_limits());
+            let trace = TimedTrace::new(
+                unrolled
+                    .stamps
+                    .iter()
+                    .map(FixtureCheckedCopy::fixture_copy)
+                    .collect(),
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("a timed trace");
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
             let reference = evaluate_timed_at(
                 &evaluator_clause,
                 &trace,
                 TemporalPosition::new(0),
                 &mut letters,
-                &mut meter,
+                &mut exec,
             )
             .expect("the evaluator reads the lasso");
             match (&verdict, &reference) {
@@ -1921,9 +1972,12 @@ fn a_capture_read_is_refused_by_the_zone_route() {
          { capture l: Boolean = c.late; always holds(c.late = l) }\n",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("letters");
     let refused = check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1939,7 +1993,7 @@ fn a_capture_read_is_refused_by_the_zone_route() {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(refused, Err(ZoneCheckRefusal::UnsupportedForm)),

@@ -20,13 +20,15 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ScalarLimits, Value};
+use filament_exact::{StorageBox, Value};
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
 use fsl_foundation::SourceIdentity;
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_integer_value, FixtureContext};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -40,21 +42,6 @@ use crate::ring_world::ring_queue::{
 };
 
 const BOOLEAN: &str = "ix://filament/native/Boolean";
-
-/// A budget no fixture evaluation exhausts.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 /// A refusal of the unit with the text it is located at.
 #[derive(Debug)]
@@ -643,8 +630,13 @@ impl Unit {
     }
 
     fn packages(&self) -> fsl_semantics::model::intake::ModelPackageInput {
-        fsl_model_intake::package_input([self.documents.0.as_slice(), self.documents.1.as_slice()])
-            .unwrap()
+        let fixture = FixtureContext::new();
+        fsl_model_intake::package_input(
+            [self.documents.0.as_slice(), self.documents.1.as_slice()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap()
     }
 
     /// The domain documents for the abstract model and the concrete model.
@@ -716,10 +708,13 @@ impl Unit {
         .expect("S1 parses the unit");
         assert_eq!(parsed.diagnostics(), [], "the unit is admissible: {text}");
         let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+        let fixture = FixtureContext::new();
         let models = admit_unit(
             &built.selections().models,
             &packages,
             ModelNormalizationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the model selections admit")
         .with_parsed_operation_clauses(|text| {
@@ -727,7 +722,7 @@ impl Unit {
                 &fsl_cst::ParserContext::new(),
                 text,
                 fsl_cst::SyntaxLimits::default(),
-                &filament_exact::Cancel::new(),
+                fixture.bounds().cancel(),
             )
         })
         .expect("the operation clauses parse");
@@ -737,6 +732,8 @@ impl Unit {
             built,
             models,
             Vec::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the unit assembles");
         let declarations = match internals {
@@ -938,13 +935,8 @@ impl<'u> World<'u> {
     }
 
     /// The request over `package` with `initial` states, the universe
-    /// `{r}`, and each clause evaluated under `meter`.
-    fn request(
-        &self,
-        package: &str,
-        initial: Vec<DocumentRef>,
-        meter: ScalarLimits,
-    ) -> ModelSimulationRequest<'_> {
+    /// `{r}`.
+    fn request(&self, package: &str, initial: Vec<DocumentRef>) -> ModelSimulationRequest<'_> {
         ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
             packages: &self.packages,
@@ -960,37 +952,32 @@ impl<'u> World<'u> {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }
     }
 
     /// The concrete subject's request.
-    pub fn concrete_request(&self, meter: ScalarLimits) -> ModelSimulationRequest<'_> {
-        self.request(
-            self.unit.concrete_package,
-            self.concrete_initials.clone(),
-            meter,
-        )
+    pub fn concrete_request(&self) -> ModelSimulationRequest<'_> {
+        self.request(self.unit.concrete_package, self.concrete_initials.clone())
     }
 
-    /// The abstract subject's system, evaluating each clause under `meter`.
-    pub fn abstract_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
+    /// The abstract subject's system, admitted under `ctx`.
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         ModelSystem::over_model(
             self.request(
                 self.unit.abstract_package,
                 vec![self.abstract_initial.clone()],
-                meter,
             ),
             self.unit.abstract_package,
+            ctx,
         )
         .expect("the abstract system admits")
     }
 
-    /// The concrete subject's system, evaluating each clause under `meter`.
-    pub fn concrete_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        ModelSystem::over_model(self.concrete_request(meter), self.unit.concrete_package)
+    /// The concrete subject's system, admitted under `ctx`.
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        ModelSystem::over_model(self.concrete_request(), self.unit.concrete_package, ctx)
             .expect("the concrete system admits")
     }
 
@@ -1016,6 +1003,7 @@ impl<'u> World<'u> {
 
     fn objects(&self, package: &str, objects: &[(&str, &[(&str, Value)])]) -> ModelState {
         let owner = self.unit.object;
+        let fixture = FixtureContext::new();
         ModelState {
             populations: BTreeMap::from([(
                 ring_queue::key(package, self.unit.population),
@@ -1035,7 +1023,17 @@ impl<'u> World<'u> {
                                                     package,
                                                     &format!("{owner}/{name}"),
                                                 ),
-                                                value.clone(),
+                                                StorageBox::admitted(
+                                                    value
+                                                        .checked_copy(
+                                                            fixture.bounds(),
+                                                            fixture.storage(),
+                                                        )
+                                                        .expect("the fixture field copies"),
+                                                    fixture.bounds(),
+                                                    fixture.storage(),
+                                                )
+                                                .expect("the fixture field fits"),
                                             )
                                         })
                                         .collect(),
@@ -1052,7 +1050,7 @@ impl<'u> World<'u> {
 
 /// The integer `value` as a state field.
 pub fn int(value: i64) -> Value {
-    Value::Integer(Integer::from(value))
+    Value::Integer(fixture_integer_value(i128::from(value)))
 }
 
 /// The boolean `value` as a state field.

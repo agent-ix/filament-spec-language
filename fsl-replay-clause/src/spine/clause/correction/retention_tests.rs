@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Both actual settlement boundaries fund the retained projection owner once.
+//! Both settlement boundaries retain the correction under the route storage owner.
 
-use super::*;
-use crate::spine::clause::{ClauseDisposition, FiniteWindowPremises, FiniteWindowReport};
-use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};
+use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
 use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_replay_spine::spine::{
     FiniteWindowAssessment, TemporalVerdict, TimestampedCover, TimestampedWindow,
 };
 use ix_trace_rs::trace;
+
+use super::*;
+use crate::spine::clause::{ClauseDisposition, FiniteWindowPremises, FiniteWindowReport};
 
 fn report(shared: bool) -> ClauseRunReport {
     let mut report = ClauseRunReport {
@@ -121,75 +123,52 @@ fn selection() -> ClauseRunSelection {
     }
 }
 
-fn seeded(work: u64, bytes: u64) -> OutputAdmission {
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: work,
-        output_bytes: bytes,
-    });
-    owner.admit_work(7).unwrap();
-    owner.admit_output_materialization(19).unwrap();
-    owner
-}
-
 fn settle(
     run: bool,
     report: &mut ClauseRunReport,
     selection: &ClauseRunSelection,
-    owner: &mut OutputAdmission,
+    wire: &WireLimits<'_>,
 ) -> Result<(), NativeRunResultError> {
     if run {
-        settle_run_correction(report, selection, owner)
+        settle_run_correction(report, selection, wire)
     } else {
-        settle_correction(report, RunRelation::Original, None, false, owner)
+        settle_correction(report, RunRelation::Original, None, false, wire)
     }
 }
 
 fn boundary(run: bool, shared: bool) {
     let selection = selection();
-    // Measure the native owner's work/storage before retention, independently
-    // of either setter, while preserving previously consumed request resources.
+    let fixture = FixtureContext::new();
+    let fixture_wire = WireLimits::new(fixture.bounds(), fixture.storage());
+    // Measure the retained correction size independently of either setter.
     let unretained = report(shared);
-    let mut native = seeded(1_000_000, 1_000_000);
-    correction(
+    let record = correction(
         unretained.finite_window.as_ref().unwrap(),
         &RunRelation::Original,
         None,
         false,
-        &mut native,
+        &fixture_wire,
     )
     .unwrap();
-    let storage =
-        u64::try_from(std::mem::size_of::<CorrectionRecord>() + 2 * std::mem::size_of::<usize>())
-            .unwrap();
-    let exact = native.output_bytes() + storage;
-    let work = native.work_units();
+    let already_live = 19;
+    let exact = record._storage.bytes() + already_live;
+    let storage = StorageBudget::new(StorageClass::Retained, exact);
+    let _existing = storage.reserve(already_live).unwrap();
+    let wire = WireLimits::new(fixture.bounds(), &storage);
     let mut complete = report(shared);
-    let mut owner = seeded(work, exact);
-    settle(run, &mut complete, &selection, &mut owner).unwrap();
-    assert_eq!(
-        owner.output_bytes(),
-        exact,
-        "one retention charge at the setter boundary"
-    );
-    assert_eq!(
-        owner.work_units(),
-        work,
-        "the original work owner remains cumulative"
-    );
+    settle(run, &mut complete, &selection, &wire).unwrap();
+    assert_eq!(storage.live(), exact, "the setter retains one correction");
     let retained = complete
         .finite_window
         .as_ref()
         .unwrap()
         .correction()
-        .unwrap();
-    let reused = run_correction(&complete, &selection, Some(&mut owner))
+        .unwrap() as *const CorrectionRecord;
+    assert!(run_correction(&complete, &selection, &wire)
         .unwrap()
-        .unwrap();
-    assert!(matches!(reused, Cow::Borrowed(_)));
-    assert!(std::ptr::eq(retained, reused.as_ref()));
-    assert_eq!((owner.work_units(), owner.output_bytes()), (work, exact));
-    let retained = retained as *const CorrectionRecord;
-    settle_run_correction(&mut complete, &selection, &mut owner).unwrap();
+        .is_none());
+    assert_eq!(storage.live(), exact);
+    settle_run_correction(&mut complete, &selection, &wire).unwrap();
     assert!(std::ptr::eq(
         retained,
         complete
@@ -199,29 +178,24 @@ fn boundary(run: bool, shared: bool) {
             .correction()
             .unwrap()
     ));
-    assert_eq!((owner.work_units(), owner.output_bytes()), (work, exact));
+    assert_eq!(storage.live(), exact);
+    drop(complete);
+    assert_eq!(storage.live(), already_live);
 
     let mut incomplete = report(shared);
-    let mut denied = seeded(work, exact - 1);
-    let error = settle(run, &mut incomplete, &selection, &mut denied).unwrap_err();
-    let NativeRunResultError::Witness(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-        failure,
-    )) = error
-    else {
-        panic!("retention denial keeps its typed output admission failure");
-    };
-    assert_eq!(
-        failure,
-        OutputAdmissionFailure::OutputBytes {
-            limit: exact - 1,
-            consumed: native.output_bytes(),
-            requested: storage,
-        }
-    );
-    assert_eq!(
-        (denied.work_units(), denied.output_bytes()),
-        (work, native.output_bytes())
-    );
+    let denied = StorageBudget::new(StorageClass::Retained, exact - 1);
+    let _existing = denied.reserve(already_live).unwrap();
+    let denied_wire = WireLimits::new(fixture.bounds(), &denied);
+    let error = settle(run, &mut incomplete, &selection, &denied_wire).unwrap_err();
+    assert!(matches!(
+        error,
+        NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Retained,
+            bound,
+            requested: Needed::Exact(requested),
+        })) if bound == exact - 1 && requested == exact
+    ));
+    assert_eq!(denied.live(), already_live);
     assert!(incomplete
         .finite_window
         .as_ref()
@@ -232,7 +206,7 @@ fn boundary(run: bool, shared: bool) {
 
 #[test]
 #[trace("FR-286-AC-46")]
-fn direct_setter_funds_exact_retention_and_reuses_the_projected_owner() {
+fn direct_setter_retains_one_correction_and_reuses_it() {
     for shared in [false, true] {
         boundary(false, shared);
     }
@@ -240,7 +214,7 @@ fn direct_setter_funds_exact_retention_and_reuses_the_projected_owner() {
 
 #[test]
 #[trace("FR-286-AC-46")]
-fn run_setter_funds_exact_retention_and_reuses_the_projected_owner() {
+fn run_setter_retains_one_correction_and_reuses_it() {
     for shared in [false, true] {
         boundary(true, shared);
     }

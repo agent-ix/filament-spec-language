@@ -5,7 +5,7 @@
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::node_wire::node_key_to_json;
+use super::key::node_value;
 use fsl_foundation::wire_format::WireFormat;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
@@ -174,7 +174,7 @@ pub(crate) fn settle_transfer_facts(
         under_policy(policy, value, cause.map(std::sync::Arc::new), certification);
     let mut result = json!({
         "format": WireFormat::PlannerResult.as_str(),
-        "item": {"role": "transfer", "node": node_key_to_json(&request.refinement)?},
+        "item": {"role": "transfer", "node": node_value(&request.refinement)?},
         "value": value.as_str(),
         "basis": value.basis().as_str(),
         "slots": request.premises.iter().enumerate().map(|(slot, (_, value))| {
@@ -238,6 +238,10 @@ pub enum TransferSettlementRefusal {
     /// The original universe admission refusal.
     #[error(transparent)]
     Universe(#[from] fsl_replay_base::proof_result::subject_universes::AmbiguousUniversePopulation),
+    /// The route's bounds, storage or cancellation stopped a subject's
+    /// admission; the kernel stop is kept as it arose.
+    #[error("transfer subject admission stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// The declaration identities requested for one transfer settlement.
@@ -705,8 +709,8 @@ fn transfer_record(request: &TransferSettlement) -> Result<Value, super::KeyWire
         (false, None) => return Err(super::KeyWireError),
     };
     Ok(json!({
-        "refinement": node_key_to_json(&request.refinement)?,
-        "clause": node_key_to_json(&request.clause)?,
+        "refinement": node_value(&request.refinement)?,
+        "clause": node_value(&request.clause)?,
         "subject": request.subject,
         "premises": request.premises.iter().enumerate().map(|(slot, (identity, _))| {
             json!({"slot": slot, "identity": identity})

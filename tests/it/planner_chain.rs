@@ -51,7 +51,12 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
         .iter()
         .map(|document| serde_json::to_vec(document).expect("the fixture serializes"))
         .collect();
-    let packages = fsl_model_intake::package_input(bytes.iter().map(Vec::as_slice)).unwrap();
+    let packages = fsl_model_intake::package_input(
+        bytes.iter().map(Vec::as_slice),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", "test:planner-chain"),
@@ -69,11 +74,20 @@ pub(crate) fn compile_with(unit: &str, documents: &[Value]) -> Result<CheckedPac
         &built.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the models are admitted");
-    let assembled =
-        PackageDeclarations::assemble(raw, PACKAGE.to_owned(), built, models, Vec::new())
-            .map_err(Failure::Assembly)?;
+    let assembled = PackageDeclarations::assemble(
+        raw,
+        PACKAGE.to_owned(),
+        built,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .map_err(Failure::Assembly)?;
     assembled
         .check(
             CheckMode::Linked,
@@ -101,7 +115,12 @@ fn fairness_wire(constraints: &[FairnessConstraint]) -> Vec<Value> {
 }
 
 fn node_wire(node: &NodeKey) -> Value {
-    node_key_to_json(node).expect("a node writes")
+    node_key_to_json(
+        node,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a node writes")
 }
 
 /// The FR-331 request item of the route-written `item`, whose derived slot
@@ -257,7 +276,13 @@ impl Chain {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let declaration = PlannerDeclaration::from_package(&package, node)?;
         let mut writer = fsl_route::request::RequestWriter::new();
-        let items = writer.declaration_items(package.checker_record());
+        let items = writer
+            .declaration_items(
+                package.checker_record(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("planner declaration writing succeeds");
         let (keys, slots) = declared_keys(&package, node);
         Ok(Self {
             package,
@@ -355,13 +380,21 @@ impl Chain {
         request: &Value,
         limits: &ReadLimits,
     ) -> Result<SettlementRequest, RequestRefusal> {
-        let dependencies = dependency_graphs(&self.package, fsl_package::EmitLimits::new(1 << 26))
-            .expect("the dependency closure has graphs");
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let dependencies = dependency_graphs(
+            &self.package,
+            fsl_package::EmitLimits::new(1 << 26),
+            fixture.bounds(),
+            fixture.storage(),
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        )
+        .expect("the dependency closure has graphs");
         read_settlement_request(
             &self.package,
             &dependencies,
             &serde_json::to_vec(request).expect("bytes"),
             limits,
+            &fixture.exec(),
         )
     }
 
@@ -397,7 +430,12 @@ fn declared_keys(
         .find(|guarantee| guarantee.node() == node)
     {
         let keys = guarantee
-            .slots(PACKAGE)
+            .slots(
+                PACKAGE,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("the guarantee slots form within bounds")
             .into_iter()
             .map(|slot| slot.key.map(|key| (key, Vec::new())))
             .collect();

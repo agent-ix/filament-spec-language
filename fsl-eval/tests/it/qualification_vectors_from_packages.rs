@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Published package-selection vectors whose unit graph spans domain packages.
 
-use filament_exact::{Integer, Meter, Outcome, Quantity as ExactQuantity, Rational, Value};
+use filament_exact::{
+    Integer, LimitKind, Needed, Outcome, Quantity as ExactQuantity, Rational, Stop, Value,
+    ValueLimits,
+};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_specification::{QualificationVector, TestCase, QUALIFICATION_VECTORS};
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -13,10 +16,12 @@ use fsl_semantics::check::{
     TopologyRetained,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_unit, ModelPackageDocument, ModelPackageInput};
+use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
+
+use crate::support::{kernel, route};
 
 const P_WITH_ROOT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     domain \"acme/p\";\n dimension L;\n unit m : L = rational(1, 1);\n\
@@ -75,7 +80,7 @@ fn package_input_from(sources: &[&str]) -> ModelPackageInput {
     {
         documents.push(G_WITHOUT_ROOT.as_bytes());
     }
-    fsl_model_intake::package_input(documents)
+    fsl_model_intake::package_input(documents, &kernel::bounds(), &kernel::storage())
         .expect("authored domain packages compile into intake documents")
 }
 
@@ -439,13 +444,13 @@ fn assembled(
     .expect("source intake");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("source forms");
-    let models = admit_unit(
+    let models = kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("selected authored domain packages admit");
-    PackageDeclarations::assemble(
+    kernel::assemble(
         parsed.source().reference().clone(),
         "qualification-package-vector".to_owned(),
         unit,
@@ -467,16 +472,26 @@ fn checked_package(packages: ModelPackageInput, unit_body: &str) -> CheckedPacka
     )
 }
 
-fn quantity_value(package: &CheckedPackage, name: &str, meter: &mut Meter) -> ExactQuantity {
-    let evaluation = package
+/// The outcome of calling the parameterless function `name` under `bounds`.
+fn call(
+    package: &CheckedPackage,
+    name: &str,
+    bounds: &filament_exact::Bounds,
+) -> filament_eval::FamilyOutcome<Value> {
+    package
         .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
+            &QualifiedName::unqualified(name, &kernel::bounds(), &kernel::storage())
+                .expect("an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            meter,
+            &mut route::root(bounds),
         )
-        .unwrap_or_else(|error| panic!("{name} runs: {error:?}"));
-    match evaluation.outcome {
+        .unwrap_or_else(|error| panic!("{name} runs: {error:?}"))
+        .outcome
+}
+
+fn quantity_value(package: &CheckedPackage, name: &str) -> ExactQuantity {
+    match call(package, name, &route::bounds()) {
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => {
             value
         }
@@ -484,23 +499,41 @@ fn quantity_value(package: &CheckedPackage, name: &str, meter: &mut Meter) -> Ex
     }
 }
 
-fn boolean_value(package: &CheckedPackage, name: &str, meter: &mut Meter) -> bool {
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
-            Vec::new(),
-            &ObjectEnvironment::default(),
-            meter,
-        )
-        .unwrap_or_else(|error| panic!("{name} runs: {error:?}"));
-    match evaluation.outcome {
+fn boolean_value(package: &CheckedPackage, name: &str) -> bool {
+    match call(package, name, &route::bounds()) {
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
         other => panic!("{name} completes with a Boolean, got {other:?}"),
     }
 }
 
+/// The unit edges the one operation of `name` traverses: the exact count the
+/// unit-edge bound stops it at when no edge is admitted, or zero when it
+/// completes without one.
+fn unit_edges(package: &CheckedPackage, name: &str) -> u64 {
+    let bounds = route::bounds_of(ValueLimits {
+        unit_edges: 0,
+        ..route::LIMITS
+    });
+    match call(package, name, &bounds) {
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(_)) => 0,
+        filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::UnitEdges,
+            bound: 0,
+            needed: Needed::Exact(edges),
+        })) => edges,
+        other => panic!("{name} completes or stops at the unit-edge bound, got {other:?}"),
+    }
+}
+
 fn integer(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    kernel::whole(Integer::from(value))
+}
+
+fn fraction(numerator: i64, denominator: i64) -> Rational {
+    kernel::built(kernel::rational(
+        Integer::from(numerator),
+        Integer::from(denominator),
+    ))
 }
 
 /// FSpec FR-142-AC-11 and TC-187 U30: quantity literals are checked against
@@ -516,8 +549,7 @@ fn source_quantity_literals_match_u30_and_do_not_charge_unit_edges() {
         function f using v(d: Quantity<ms>): Quantity<ms> pure { d }\n\
         function invoke using v(): Quantity<ms> pure { f(3 ms) }\n";
     let checked = checked_package(package.clone(), body);
-    let mut meter = Meter::new(super::quantity_literals::UNLIMITED);
-    let value = quantity_value(&checked, "invoke", &mut meter);
+    let value = quantity_value(&checked, "invoke");
     assert_eq!(value.magnitude(), &integer(3), "U30 literal is 3 ms");
     assert_eq!(
         value.unit(),
@@ -533,11 +565,7 @@ fn source_quantity_literals_match_u30_and_do_not_charge_unit_edges() {
         },
         "U30 literal keeps the checked ms node"
     );
-    assert_eq!(
-        meter.consumed(filament_exact::LimitKind::UnitEdges),
-        0,
-        "U30 call"
-    );
+    assert_eq!(unit_edges(&checked, "invoke"), 0, "U30 call");
 
     for (source, cause) in [
         (
@@ -659,13 +687,13 @@ fn unit_graph_error(
     .expect("source intake");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("source forms");
-    let models = admit_unit(
+    let models = kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("selected authored domain packages admit");
-    let refusal = PackageDeclarations::assemble(
+    let refusal = kernel::assemble(
         parsed.source().reference().clone(),
         "qualification-package-vector".to_owned(),
         unit,
@@ -690,7 +718,23 @@ fn equivalence_retained(packages: ModelPackageInput, unit_body: &str) -> Vec<Str
             error.cause
         );
     };
-    retained.iter().map(ToString::to_string).collect()
+    retained.iter().map(retained_text).collect()
+}
+
+/// A retained equivalence item as written: a declaration's two dimensions, a
+/// dimension or unit name, or a value as `numerator/denominator`.
+fn retained_text(item: &fsl_semantics::check::EquivalenceRetained) -> String {
+    use fsl_semantics::check::EquivalenceRetained;
+    match item {
+        EquivalenceRetained::Declaration {
+            dimensions: [first, second],
+            ..
+        } => format!("{first} ~ {second}"),
+        EquivalenceRetained::Dimension { name, .. } | EquivalenceRetained::Unit { name } => {
+            name.clone()
+        }
+        EquivalenceRetained::Value(value) => kernel::rational_text(value),
+    }
 }
 
 /// FR-091-AC-55 and FSpec FR-142-AC-18 / TC-187 U11r-U11u: imported unit
@@ -814,7 +858,7 @@ fn imported_unit_rows_match_the_published_u11r_through_u11u_outcomes() {
     assert_eq!(fault, TopologyFault::ZeroScale, "U11u");
     assert!(retained.iter().any(|item| matches!(
         item,
-        TopologyRetained::Scale(scale) if scale == &filament_exact::Rational::from_integer(filament_exact::Integer::zero())
+        TopologyRetained::Scale(scale) if **scale == kernel::whole(filament_exact::Integer::zero())
     )));
 }
 
@@ -947,12 +991,18 @@ fn same_spelled_package_units_keep_their_identity_in_u34() {
         .find(|node| {
             let key = node.key();
             key.package() == "acme/p"
-                && key.path()
-                    == [
-                        filament_exact::PathSegment::Text("scalar_type".to_owned()),
-                        filament_exact::PathSegment::Text("unit".to_owned()),
-                        filament_exact::PathSegment::Text("ix://acme/p/unit/ms".to_owned()),
-                    ]
+                && key
+                    .view()
+                    .path()
+                    .map(|segment| match segment {
+                        filament_exact::PathSegmentView::Text(text) => Some(text),
+                        filament_exact::PathSegmentView::Node(_) => None,
+                    })
+                    .eq([
+                        Some("scalar_type"),
+                        Some("unit"),
+                        Some("ix://acme/p/unit/ms"),
+                    ])
                 && node.semantic_form() == "unit"
         })
         .expect("U34 model unit node ms");
@@ -1142,7 +1192,7 @@ fn imported_dimensions_from_two_packages_match_u35() {
     )
     .expect("U35 source intake");
     let unit = fsl_forms::build_unit(&parsed).expect("U35 source forms");
-    let conflict = admit_unit(
+    let conflict = kernel::admit_unit(
         &unit.selections().models,
         &conflicting,
         ModelNormalizationLimits::default(),
@@ -1236,11 +1286,7 @@ fn values_from_distinct_package_dimensions_match_u36() {
          function local using v(d: Quantity<s>): Quantity<s> pure { d }\n\
          function foreign using v(d: Quantity<Q::s>): Quantity<Q::s> pure { d }\n",
     );
-    let value = quantity_value(
-        &admitted,
-        "g",
-        &mut Meter::new(super::quantity_literals::UNLIMITED),
-    );
+    let value = quantity_value(&admitted, "g");
     assert_eq!(value.magnitude(), &integer(3), "U36 admitted call result");
     assert_eq!(
         value.unit(),
@@ -1339,11 +1385,7 @@ fn values_from_distinct_package_dimensions_match_u36() {
          function composed using v(): Boolean pure { let c = ((3 P::s) * (1 P::s)) / (1 P::s) in convert<Quantity<dsec>>(c) = 3 dsec }\n",
     );
     assert!(
-        boolean_value(
-            &let_case,
-            "composed",
-            &mut Meter::new(super::quantity_literals::UNLIMITED)
-        ),
+        boolean_value(&let_case, "composed"),
         "U36 composed unit result is exactly 3 dsec"
     );
 }
@@ -1678,20 +1720,15 @@ fn conversions_over_equivalent_dimensions_match_u38() {
              function equal_converted using v(): Boolean pure {{ convert<Quantity<Q::ms>>(3 P::s) = 3000 Q::ms }}\n"
         ),
     );
-    let mut meter = Meter::new(super::quantity_literals::UNLIMITED);
-    let converted = quantity_value(&executable, "converted", &mut meter);
+    let converted = quantity_value(&executable, "converted");
     assert_eq!(converted.magnitude(), &integer(3000), "U38 converted value");
     assert_eq!(
-        meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&executable, "converted"),
         2,
         "U38 conversion crosses the equivalence and Q::ms edges"
     );
     assert!(
-        boolean_value(
-            &executable,
-            "equal_converted",
-            &mut Meter::new(super::quantity_literals::UNLIMITED)
-        ),
+        boolean_value(&executable, "equal_converted"),
         "U38 equivalent conversion result"
     );
 }
@@ -1720,23 +1757,21 @@ fn equivalent_dimension_values_and_unit_edges_match_u38() {
         ("in_seconds", integer(3)),
         ("in_milliseconds", integer(3000)),
     ] {
-        let mut meter = Meter::new(super::quantity_literals::UNLIMITED);
-        let value = quantity_value(&checked, name, &mut meter);
+        let value = quantity_value(&checked, name);
         assert_eq!(value.magnitude(), &expected, "U38 {name} value");
         assert_eq!(
-            meter.consumed(filament_exact::LimitKind::UnitEdges),
+            unit_edges(&checked, name),
             if name == "in_seconds" { 1 } else { 2 },
             "U38 {name} edge count"
         );
     }
-    let mut back_meter = Meter::new(super::quantity_literals::UNLIMITED);
     assert_eq!(
-        quantity_value(&checked, "back_to_p", &mut back_meter).magnitude(),
-        &integer(3).div(&integer(2)).expect("3/2"),
+        quantity_value(&checked, "back_to_p").magnitude(),
+        &fraction(3, 2),
         "U38 reverse conversion is 3/2 R::s"
     );
     assert_eq!(
-        back_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&checked, "back_to_p"),
         2,
         "U38 reverse conversion crosses Q::ms and class identification"
     );
@@ -1747,22 +1782,10 @@ fn equivalent_dimension_values_and_unit_edges_match_u38() {
         "product_q",
         "product_p",
     ] {
-        assert!(
-            boolean_value(
-                &checked,
-                name,
-                &mut Meter::new(super::quantity_literals::UNLIMITED)
-            ),
-            "U38 {name} admitted outcome"
-        );
+        assert!(boolean_value(&checked, name), "U38 {name} admitted outcome");
     }
     assert_eq!(
-        quantity_value(
-            &checked,
-            "add_after_convert",
-            &mut Meter::new(super::quantity_literals::UNLIMITED)
-        )
-        .magnitude(),
+        quantity_value(&checked, "add_after_convert").magnitude(),
         &integer(6),
         "U38 converted quantity plus same-unit value is 6 R::s"
     );
@@ -1801,12 +1824,7 @@ fn equivalent_dimension_values_and_unit_edges_match_u38() {
          function combined using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(3 Q::s) + 3 P::s }\n",
     );
     assert_eq!(
-        quantity_value(
-            &same_unit_sum,
-            "combined",
-            &mut Meter::new(super::quantity_literals::UNLIMITED)
-        )
-        .magnitude(),
+        quantity_value(&same_unit_sum, "combined").magnitude(),
         &integer(6),
         "U38 converted same-unit sum is 6 R::s"
     );
@@ -1824,36 +1842,33 @@ fn equivalent_dimension_values_and_unit_edges_match_u38() {
         function p_to_g using v(): Quantity<G::ms> pure { convert<Quantity<G::ms>>(3 P::s) }\n\
         function q_to_g using v(): Quantity<G::ms> pure { convert<Quantity<G::ms>>(3 Q::s) }\n";
     let three_root_package = checked_package(three_roots, three_root_source);
-    let mut q_to_p_meter = Meter::new(super::quantity_literals::UNLIMITED);
     assert_eq!(
-        quantity_value(&three_root_package, "q_to_p", &mut q_to_p_meter).magnitude(),
+        quantity_value(&three_root_package, "q_to_p").magnitude(),
         &integer(3),
         "U38 conversion between two non-root units preserves value"
     );
     assert_eq!(
-        q_to_p_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&three_root_package, "q_to_p"),
         2,
         "U38 conversion between two non-root units charges two edges"
     );
-    let mut p_to_g_meter = Meter::new(super::quantity_literals::UNLIMITED);
     assert_eq!(
-        quantity_value(&three_root_package, "p_to_g", &mut p_to_g_meter).magnitude(),
+        quantity_value(&three_root_package, "p_to_g").magnitude(),
         &integer(3000),
         "U38 conversion involving the class root preserves value"
     );
     assert_eq!(
-        p_to_g_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&three_root_package, "p_to_g"),
         1,
         "U38 conversion involving the class root charges one edge"
     );
-    let mut q_to_g_meter = Meter::new(super::quantity_literals::UNLIMITED);
     assert_eq!(
-        quantity_value(&three_root_package, "q_to_g", &mut q_to_g_meter).magnitude(),
+        quantity_value(&three_root_package, "q_to_g").magnitude(),
         &integer(3000),
         "U38 conversion between non-class roots preserves value"
     );
     assert_eq!(
-        q_to_g_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&three_root_package, "q_to_g"),
         1,
         "U38 conversion involving the class root charges one edge"
     );
@@ -1948,12 +1963,7 @@ fn equivalent_dimension_values_and_unit_edges_match_u38() {
         ),
     );
     assert_eq!(
-        quantity_value(
-            &torque_package,
-            "converted",
-            &mut Meter::new(super::quantity_literals::UNLIMITED)
-        )
-        .magnitude(),
+        quantity_value(&torque_package, "converted").magnitude(),
         &integer(1),
         "U38 N_m converts exactly to 1 J"
     );
@@ -2015,49 +2025,38 @@ fn root_ratios_across_three_packages_match_u40() {
          function quotient using v(): Boolean pure { 3 P::s / 3 G::ms = 1000 P::s / 1 P::s }\n\
          function product using v(): Boolean pure { 3 P::s * 2 G::ms = rational(3, 500) P::s * 1 P::s }\n",
     );
-    let mut conversion_meter = Meter::new(super::quantity_literals::UNLIMITED);
-    let converted = quantity_value(&executable, "converted_ms", &mut conversion_meter);
+    let converted = quantity_value(&executable, "converted_ms");
     assert_eq!(converted.magnitude(), &integer(3000), "U40 converted value");
     assert_eq!(
-        conversion_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&executable, "converted_ms"),
         1,
         "U40 conversion to G::ms traverses one edge"
     );
-    let mut root_meter = Meter::new(super::quantity_literals::UNLIMITED);
-    let root = quantity_value(&executable, "converted_root", &mut root_meter);
+    let root = quantity_value(&executable, "converted_root");
     assert_eq!(root.magnitude(), &integer(3), "U40 converted root value");
     assert_eq!(
-        root_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&executable, "converted_root"),
         2,
         "U40 conversion to G::s traverses two edges"
     );
     for name in ["quotient", "product"] {
         assert!(
-            boolean_value(
-                &executable,
-                name,
-                &mut Meter::new(super::quantity_literals::UNLIMITED)
-            ),
+            boolean_value(&executable, name),
             "U40 {name} retains exact value and dimension"
         );
     }
-    let mut reverse_meter = Meter::new(super::quantity_literals::UNLIMITED);
-    assert_eq!(
-        quantity_value(
-            &checked_package(
-                packages.clone(),
+    let reverse = checked_package(
+        packages.clone(),
                 "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
                  function reverse using v(): Quantity<P::s> pure { convert<Quantity<P::s>>(1500 G::ms) }\n",
-            ),
-            "reverse",
-            &mut reverse_meter,
-        )
-        .magnitude(),
-        &integer(3).div(&integer(2)).expect("3/2"),
+    );
+    assert_eq!(
+        quantity_value(&reverse, "reverse").magnitude(),
+        &fraction(3, 2),
         "U40 reverse conversion is 3/2 R::s"
     );
     assert_eq!(
-        reverse_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&reverse, "reverse"),
         1,
         "U40 reverse conversion charges one edge"
     );
@@ -2066,14 +2065,13 @@ fn root_ratios_across_three_packages_match_u40() {
         "dimension P::Time ~ G::Time by 1 P::s = 1000 G::ms;\n\
          function root using v(): Quantity<G::s> pure { convert<Quantity<G::s>>(3 P::s) }\n",
     );
-    let mut root_conversion_meter = Meter::new(super::quantity_literals::UNLIMITED);
     assert_eq!(
-        quantity_value(&root_conversion, "root", &mut root_conversion_meter).magnitude(),
+        quantity_value(&root_conversion, "root").magnitude(),
         &integer(3),
         "U40 conversion to G::s is 3"
     );
     assert_eq!(
-        root_conversion_meter.consumed(filament_exact::LimitKind::UnitEdges),
+        unit_edges(&root_conversion, "root"),
         2,
         "U40 conversion to G::s charges two edges"
     );

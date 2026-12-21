@@ -10,12 +10,13 @@ use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNamesExt as _;
 use std::collections::BTreeMap;
 
 use filament_contract_model::CheckedNodeId;
+use filament_exact::{Bounds, Stop, StorageLease};
 use fsl_eval::simulation::model::ModelFinding;
 use fsl_eval::simulation::protocol::{
     ProtocolState, ProtocolSystem, ProtocolTransition, Sc, StepKind,
 };
 use fsl_eval::simulation::ExpansionStop;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::identity_text::WireLimits;
 use fsl_package::protocol_view::ViewRefusal;
 use ix_trace_rs::implements;
 
@@ -32,9 +33,10 @@ use super::{ObservationClass, Observed, ProtocolPremises, StrategyAction};
 /// Why the arena could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ArenaError {
-    /// A retained observation's native value could not be copied under its request owner.
+    /// A retained observation could not be materialized: its storage was
+    /// not representable or not allocated.
     #[error("protocol observation value copy refused: {0:?}")]
-    ValueCopy(filament_exact::ValueFundingError<OutputAdmissionFailure>),
+    ValueCopy(filament_exact::Stop),
     /// The request owner refused funded comparison of the retained witness.
     #[error(transparent)]
     WitnessComparison(Box<fsl_replay_certificate_check::execute::refusal::ReplayRefusal>),
@@ -44,9 +46,6 @@ pub enum ArenaError {
     /// The protocol refused while settling an initial state.
     #[error(transparent)]
     Protocol(fsl_eval::simulation::protocol::ProtocolRefusal),
-    /// The request owner refused retaining or comparing protocol observations.
-    #[error("the request owner refused protocol observation work: {0:?}")]
-    Admission(OutputAdmissionFailure),
     /// A protocol read refused.
     #[error(transparent)]
     View(#[from] ViewRefusal),
@@ -70,9 +69,9 @@ impl From<ExpansionStop> for ArenaError {
     }
 }
 
-impl From<OutputAdmissionFailure> for ArenaError {
-    fn from(failure: OutputAdmissionFailure) -> Self {
-        Self::Admission(failure)
+impl From<Stop> for ArenaError {
+    fn from(stop: Stop) -> Self {
+        Self::ValueCopy(stop)
     }
 }
 
@@ -162,17 +161,22 @@ fn channel(names: &ArenaNames, qualified: &str) -> Result<(usize, usize), ArenaE
 pub struct Seen {
     captures: Vec<(u64, Vec<u8>)>,
     steps: Vec<ObservationClass>,
+    storage: StorageLease,
 }
 
 impl Seen {
     /// Nothing shown to any of `roles` roles.
-    #[must_use]
     #[implements("FR-571-AC-4")]
-    pub fn new(roles: usize) -> Self {
-        Self {
+    pub fn new(roles: usize, wire: &WireLimits<'_>) -> Result<Self, ArenaError> {
+        wire.bounds.poll()?;
+        let mut storage = wire.storage.reserve(0)?;
+        let mut steps = observation_storage(roles, &mut storage)?;
+        steps.resize_with(roles, Vec::new);
+        Ok(Self {
             captures: Vec::new(),
-            steps: vec![Vec::new(); roles],
-        }
+            steps,
+            storage,
+        })
     }
 
     /// Arena::bind already admitted the moved payload. Vector growth moves old
@@ -182,8 +186,9 @@ impl Seen {
         &mut self,
         instance: u64,
         payload: Vec<u8>,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
     ) -> Result<(), ArenaError> {
+        bounds.poll()?;
         if let Err(index) = self
             .captures
             .binary_search_by_key(&instance, |(held, _)| *held)
@@ -198,20 +203,20 @@ impl Seen {
                 .ok_or_else(|| observation_capacity(usize::MAX))?;
             std::alloc::Layout::array::<(u64, Vec<u8>)>(count)
                 .map_err(|_| observation_capacity(bytes))?;
-            owner.admit_output_materialization(std::mem::size_of::<(u64, Vec<u8>)>())?;
-            self.captures.try_reserve_exact(1).map_err(|_| {
-                ArenaError::ValueCopy(filament_exact::ValueFundingError::Allocation {
-                    requested: bytes,
-                })
-            })?;
+            let requested = std::mem::size_of::<(u64, Vec<u8>)>()
+                .checked_add(payload.capacity())
+                .ok_or_else(|| observation_capacity(usize::MAX))?;
+            reserve_observation_storage(&mut self.storage, requested)?;
+            self.captures
+                .try_reserve_exact(1)
+                .map_err(|_| observation_allocation(bytes))?;
             self.captures.insert(index, (instance, payload));
         }
         Ok(())
     }
 
     /// This play extended by `step`, when a role takes it.
-    /// Every retained prefix buffer is admitted before it is copied. A refusal
-    /// leaves this original history unchanged and keeps the owner's admitted work.
+    /// Every retained prefix buffer is admitted before it is copied.
     ///
     /// # Errors
     /// Returns the original request admission or native value-copy failure.
@@ -222,30 +227,29 @@ impl Seen {
     pub fn extended(
         &self,
         step: Option<&RoleStep>,
-        owner: &mut OutputAdmission,
+        wire: &WireLimits<'_>,
     ) -> Result<Self, ArenaError> {
-        if let Some(step) = step {
-            charge_observation_work(&step.observed, owner)?;
-        }
-        let mut captures = observation_storage(self.captures.len(), owner)?;
+        wire.bounds.poll()?;
+        let mut storage = wire.storage.reserve(0)?;
+        let mut captures = observation_storage(self.captures.len(), &mut storage)?;
         for (instance, payload) in &self.captures {
-            owner.admit_work(observation_work_bytes(payload.len()).saturating_add(1))?;
-            captures.push((*instance, copy_observation_payload(payload, owner)?));
+            wire.bounds.poll()?;
+            captures.push((*instance, copy_observation_payload(payload, &mut storage)?));
         }
-        let mut steps = observation_storage(self.steps.len(), owner)?;
+        let mut steps = observation_storage(self.steps.len(), &mut storage)?;
         for (role, prefix) in self.steps.iter().enumerate() {
-            charge_observation_work(prefix, owner)?;
+            wire.bounds.poll()?;
             let appended = step.filter(|step| step.role == role);
             let count = prefix
                 .len()
                 .checked_add(appended.map_or(0, |step| step.observed.len()))
                 .ok_or_else(|| observation_capacity(usize::MAX))?;
-            let mut copied = observation_storage(count, owner)?;
+            let mut copied = observation_storage(count, &mut storage)?;
             for observation in prefix
                 .iter()
                 .chain(appended.into_iter().flat_map(|step| step.observed.iter()))
             {
-                copied.push(copy_observation(observation, owner)?);
+                copied.push(copy_observation(observation, wire.bounds, &mut storage)?);
             }
             steps.push(copied);
         }
@@ -255,7 +259,7 @@ impl Seen {
                 "an arena-classified step names an existing role"
             );
         }
-        Ok(Self { captures, steps })
+        Ok(Self { captures, steps, storage })
     }
 
     /// Whether some role's own steps exceed `max_history`.
@@ -277,31 +281,28 @@ impl Seen {
     #[implements("FR-571-AC-4")]
     pub fn observations(
         &self,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &mut StorageLease,
     ) -> Result<Vec<ObservationClass>, ArenaError> {
-        for observations in &self.steps {
-            let capture_work = self.captures.iter().fold(0u64, |total, (_, payload)| {
-                total.saturating_add(observation_work_bytes(payload.len()))
-            });
-            owner.admit_work(capture_work)?;
-            charge_observation_work(observations, owner)?;
-        }
-        let mut observations = observation_storage(self.steps.len(), owner)?;
+        bounds.poll()?;
+        let mut observations = observation_storage(self.steps.len(), storage)?;
         for own in &self.steps {
+            bounds.poll()?;
             let count = self
                 .captures
                 .len()
                 .checked_add(own.len())
                 .ok_or_else(|| observation_capacity(usize::MAX))?;
-            let mut class = observation_storage(count, owner)?;
+            let mut class = observation_storage(count, storage)?;
             for (instance, payload) in &self.captures {
+                bounds.poll()?;
                 class.push(Observed::Captures {
                     instance: *instance,
-                    payload: copy_observation_payload(payload, owner)?,
+                    payload: copy_observation_payload(payload, storage)?,
                 });
             }
             for observed in own {
-                class.push(copy_observation(observed, owner)?);
+                class.push(copy_observation(observed, bounds, storage)?);
             }
             observations.push(class);
         }
@@ -309,14 +310,15 @@ impl Seen {
     }
 
     /// Whether this role's observation class matches another under the
-    /// request's funded work and native-storage budget, without copying either class.
+    /// request's bounds, borrowing both classes.
     #[implements("FR-571-AC-4")]
     pub(crate) fn same_observations(
         &self,
         other: &Self,
         role: usize,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
     ) -> Result<bool, ArenaError> {
+        bounds.poll()?;
         if self.captures.len() != other.captures.len()
             || self.steps.get(role).map(Vec::len) != other.steps.get(role).map(Vec::len)
         {
@@ -327,10 +329,7 @@ impl Seen {
         loop {
             match (left_captures.next(), right_captures.next()) {
                 (Some((left_id, left_payload)), Some((right_id, right_payload))) => {
-                    owner.admit_work(
-                        observation_work_bytes(left_payload.len())
-                            .saturating_add(observation_work_bytes(right_payload.len())),
-                    )?;
+                    bounds.poll()?;
                     if left_id != right_id || left_payload != right_payload {
                         return Ok(false);
                     }
@@ -343,17 +342,13 @@ impl Seen {
         else {
             return Ok(false);
         };
-        for (position, (left, right)) in left_steps.iter().zip(right_steps).enumerate() {
-            let work = observation_work(left).saturating_add(observation_work(right));
-            owner.admit_work(work)?;
+        for (left, right) in left_steps.iter().zip(right_steps) {
+            bounds.poll()?;
             let equal = match (left, right) {
                 (
                     Observed::ActingInstance { object: left },
                     Observed::ActingInstance { object: right },
-                ) => left
-                    .compare_with_funding(right, &mut |request| owner.admit_value_funding(request))
-                    .map_err(fsl_replay_base::result::CauseCodecError::IdentityComparison)?
-                    .is_eq(),
+                ) => left == right,
                 (
                     Observed::Captures {
                         instance: left,
@@ -383,10 +378,7 @@ impl Seen {
                         node: right,
                         payload: right_payload,
                     },
-                ) => {
-                    observation_nodes_equal(left, right, position, owner)?
-                        && left_payload == right_payload
-                }
+                ) => left == right && left_payload == right_payload,
                 _ => false,
             };
             if !equal {
@@ -397,100 +389,76 @@ impl Seen {
     }
 }
 
-#[implements("FR-571-AC-4")]
-fn observation_nodes_equal(
-    left: &CheckedNodeId,
-    right: &CheckedNodeId,
-    position: usize,
-    owner: &mut OutputAdmission,
-) -> Result<bool, fsl_replay_base::result::CauseCodecError> {
-    use filament_contract_model::CheckedNodeComparisonError;
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::PreparationSelection(position),
-        form: "protocol_observation_node",
-    };
-    filament_contract_model::compare_checked_node_ids(
-        left,
-        right,
-        &mut fsl_replay_base::result::identity_admission::IdentityAdmission::new(owner),
-        locus,
-    )
-    .map(|order| order.is_eq())
-    .map_err(|error| match error {
-        CheckedNodeComparisonError::Budget(error) => error,
-        CheckedNodeComparisonError::Allocation { requested, source } => {
-            fsl_replay_base::result::CauseCodecError::NodeComparisonAllocation(
-                CheckedNodeComparisonError::Allocation { requested, source },
-            )
-        }
-    })
-}
-
 fn observation_capacity(requested: usize) -> ArenaError {
-    ArenaError::ValueCopy(filament_exact::ValueFundingError::Capacity { requested })
+    ArenaError::ValueCopy(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::Capacity {
+            requested: u64::try_from(requested).map_or(
+                filament_exact::Needed::Unrepresentable,
+                filament_exact::Needed::Exact,
+            ),
+        },
+    ))
 }
 
-fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, ArenaError> {
-    observation_storage_funded(count, owner).map_err(|error| match error {
-        filament_exact::ValueFundingError::Policy(failure) => ArenaError::Admission(failure),
-        original => ArenaError::ValueCopy(original),
-    })
+fn observation_allocation(requested_bytes: usize) -> ArenaError {
+    ArenaError::ValueCopy(filament_exact::Stop::Physical(
+        filament_exact::PhysicalStop::Allocation { requested_bytes },
+    ))
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn observation_storage_funded<T>(
-    count: usize,
-    owner: &mut OutputAdmission,
-) -> Result<Vec<T>, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
-    use filament_exact::ValueFundingError;
-    owner.admit_work(1).map_err(ValueFundingError::Policy)?;
+fn observation_storage<T>(count: usize, held: &mut StorageLease) -> Result<Vec<T>, ArenaError> {
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
-        .ok_or(ValueFundingError::Capacity {
-            requested: usize::MAX,
-        })?;
-    std::alloc::Layout::array::<T>(count)
-        .map_err(|_| ValueFundingError::Capacity { requested: bytes })?;
-    owner
-        .admit_output_materialization(bytes)
-        .map_err(ValueFundingError::Policy)?;
+        .ok_or_else(|| observation_capacity(usize::MAX))?;
+    std::alloc::Layout::array::<T>(count).map_err(|_| observation_capacity(bytes))?;
+    reserve_observation_storage(held, bytes)?;
     let mut storage = Vec::new();
     storage
         .try_reserve_exact(count)
-        .map_err(|_| ValueFundingError::Allocation { requested: bytes })?;
+        .map_err(|_| observation_allocation(bytes))?;
     Ok(storage)
+}
+
+fn reserve_observation_storage(held: &mut StorageLease, bytes: usize) -> Result<(), ArenaError> {
+    let total = held.bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or_else(|| observation_capacity(usize::MAX))?;
+    held.resize(total)?;
+    Ok(())
 }
 
 fn copy_observation_payload(
     payload: &[u8],
-    owner: &mut OutputAdmission,
+    storage: &mut StorageLease,
 ) -> Result<Vec<u8>, ArenaError> {
-    let mut copied = observation_storage(payload.len(), owner)?;
+    let mut copied = observation_storage(payload.len(), storage)?;
     copied.extend_from_slice(payload);
     Ok(copied)
 }
 
-fn copy_observation_node(
-    node: &CheckedNodeId,
-    owner: &mut OutputAdmission,
-) -> Result<CheckedNodeId, ArenaError> {
-    copy_observation_node_funded(node, owner).map_err(|error| match error {
-        filament_exact::ValueFundingError::Policy(failure) => ArenaError::Admission(failure),
-        original => ArenaError::ValueCopy(original),
-    })
-}
-
 #[implements("FSpec-FR-331-AC-87")]
-/// Copy one observed node while charging the original output owner.
+/// Copy an observed node under the original bounds and storage owner.
+///
+/// # Errors
+/// The owner's admission refusal, or the copy's capacity or allocation stop.
 pub fn copy_observation_node_funded(
     node: &CheckedNodeId,
-    owner: &mut OutputAdmission,
-) -> Result<CheckedNodeId, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
-    let mut path = observation_storage_funded(node.path.len(), owner)?;
+    wire: &WireLimits<'_>,
+) -> Result<CheckedNodeId, ArenaError> {
+    let mut storage = wire.storage.reserve(0)?;
+    copy_observation_node(node, wire.bounds, &mut storage)
+}
+
+fn copy_observation_node(
+    node: &CheckedNodeId,
+    bounds: &Bounds,
+    storage: &mut StorageLease,
+) -> Result<CheckedNodeId, ArenaError> {
+    bounds.poll()?;
+    let mut path = observation_storage(node.path.len(), storage)?;
     for segment in &node.path {
-        owner
-            .admit_work(1)
-            .map_err(filament_exact::ValueFundingError::Policy)?;
+        bounds.poll()?;
         path.push(segment.clone());
     }
     Ok(CheckedNodeId {
@@ -502,51 +470,30 @@ pub fn copy_observation_node_funded(
 
 fn copy_observation(
     observation: &Observed,
-    owner: &mut OutputAdmission,
+    bounds: &Bounds,
+    storage: &mut StorageLease,
 ) -> Result<Observed, ArenaError> {
+    bounds.poll()?;
     match observation {
-        Observed::ActingInstance { object } => object
-            .try_clone_with_funding(&mut |request| owner.admit_value_funding(request))
-            .map(|object| Observed::ActingInstance { object })
-            .map_err(ArenaError::ValueCopy),
+        Observed::ActingInstance { object } => {
+            // The kernel reference copy shares its identity; it allocates nothing.
+            Ok(Observed::ActingInstance {
+                object: object.clone(),
+            })
+        }
         Observed::Captures { instance, payload } => Ok(Observed::Captures {
             instance: *instance,
-            payload: copy_observation_payload(payload, owner)?,
+            payload: copy_observation_payload(payload, storage)?,
         }),
         Observed::Sent { node, payload } => Ok(Observed::Sent {
-            node: copy_observation_node(node, owner)?,
-            payload: copy_observation_payload(payload, owner)?,
+            node: copy_observation_node(node, bounds, storage)?,
+            payload: copy_observation_payload(payload, storage)?,
         }),
         Observed::Received { node, payload } => Ok(Observed::Received {
-            node: copy_observation_node(node, owner)?,
-            payload: copy_observation_payload(payload, owner)?,
+            node: copy_observation_node(node, bounds, storage)?,
+            payload: copy_observation_payload(payload, storage)?,
         }),
     }
-}
-
-fn observation_work(observed: &Observed) -> u64 {
-    let payload = match observed {
-        Observed::Captures { payload, .. }
-        | Observed::Sent { payload, .. }
-        | Observed::Received { payload, .. } => payload.len(),
-        Observed::ActingInstance { .. } => 0,
-    };
-    observation_work_bytes(std::mem::size_of_val(observed).saturating_add(payload))
-}
-
-fn observation_work_bytes(bytes: usize) -> u64 {
-    u64::try_from(bytes).unwrap_or(u64::MAX)
-}
-
-fn charge_observation_work(
-    observations: &[Observed],
-    owner: &mut OutputAdmission,
-) -> Result<(), ArenaError> {
-    let work = observations.iter().fold(0u64, |total, observed| {
-        total.saturating_add(observation_work(observed))
-    });
-    owner.admit_work(work)?;
-    Ok(())
 }
 
 /// The findings' value; the FR-220 deferred and shared records classify
@@ -590,8 +537,10 @@ impl Arena<'_, '_> {
     pub fn classify(
         &self,
         transition: &ProtocolTransition,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
+        storage: &mut StorageLease,
     ) -> Result<Option<RoleStep>, ArenaError> {
+        bounds.poll()?;
         let unnamed = |what: &str| ArenaError::UnnamedNode(what.to_owned());
         let path = transition.node().unwrap_or_default();
         let (role, receive_from) = match transition.kind() {
@@ -609,13 +558,13 @@ impl Arena<'_, '_> {
             }
             _ => return Ok(None),
         };
-        let node = node(&self.names, path)?.clone();
+        let node = copy_observation_node(node(&self.names, path)?, bounds, storage)?;
         let payload = self
             .system
             .binder_record_bytes(transition)?
             .unwrap_or_default();
-        owner.admit_output_bytes(payload.len())?;
-        let mut observed = Vec::new();
+        reserve_observation_storage(storage, payload.capacity())?;
+        let mut observed = observation_storage(1 + usize::from(transition.actor().is_some()), storage)?;
         if let Some(actor) = transition.actor() {
             observed.push(Observed::ActingInstance {
                 object: actor.object.clone(),
@@ -624,12 +573,12 @@ impl Arena<'_, '_> {
         let (action, event) = match receive_from {
             Some(sender) => (
                 StrategyAction::Receive {
-                    peer: self.names.roles()[sender].clone(),
+                    peer: copy_observation_node(&self.names.roles()[sender], bounds, storage)?,
                 },
                 Observed::Received { node, payload },
             ),
             None => (
-                StrategyAction::Send { node: node.clone() },
+                StrategyAction::Send { node: copy_observation_node(&node, bounds, storage)? },
                 Observed::Sent { node, payload },
             ),
         };
@@ -655,11 +604,11 @@ impl Arena<'_, '_> {
         &self,
         state: &ProtocolState<Sc>,
         mut seen: Seen,
-        owner: &mut OutputAdmission,
+        bounds: &Bounds,
     ) -> Result<Seen, ArenaError> {
+        bounds.poll()?;
         for (instance, payload) in self.system.capture_bytes(state)? {
-            owner.admit_output_bytes(payload.len())?;
-            seen.bind_capture(instance, payload, owner)?;
+            seen.bind_capture(instance, payload, bounds)?;
         }
         Ok(seen)
     }
@@ -669,7 +618,8 @@ impl Arena<'_, '_> {
 mod retained_prefix_tests {
     use super::*;
     use filament_contract_model::CheckedNodePathSegment;
-    use fsl_foundation::budget::OutputAdmissionLimits;
+    use filament_exact::{PhysicalStop, StorageBudget, StorageClass};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
     use ix_trace_rs::trace;
     use std::sync::Arc;
 
@@ -681,8 +631,26 @@ mod retained_prefix_tests {
         }
     }
 
+    fn wire(storage: &StorageBudget) -> WireLimits<'_> {
+        WireLimits {
+            bounds: fixture_bounds(),
+            storage,
+        }
+    }
+
+    fn workspace_stop(error: &ArenaError, bound: u64) -> bool {
+        matches!(
+            error,
+            ArenaError::ValueCopy(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: actual,
+                ..
+            })) if *actual == bound
+        )
+    }
+
     fn history() -> Seen {
-        let mut seen = Seen::new(2);
+        let mut seen = Seen::new(2, &wire(fixture_storage())).unwrap();
         seen.captures = vec![(2, vec![2]), (9, vec![9, 8])];
         seen.steps[0].push(Observed::Sent {
             node: node("sent"),
@@ -695,15 +663,15 @@ mod retained_prefix_tests {
         seen
     }
 
-    /// Comparison component control; independent large identities cannot use fixed-size equality.
+    /// Independently allocated actor identities compare by value.
     #[test]
     #[trace("FR-571-AC-4")]
-    fn actor_comparison_funds_large_equal_identities_and_cumulative_denial() {
+    fn actor_comparison_matches_large_equal_identities() {
         let actor = || {
-            filament_exact::ObjectReference::new(
+            fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("a".repeat(8192)).expect("the original actor id"),
+                &"a".repeat(8192),
             )
         };
         let left_actor = actor();
@@ -712,80 +680,15 @@ mod retained_prefix_tests {
             left_actor.object().as_str().as_ptr(),
             right_actor.object().as_str().as_ptr()
         );
-        let mut oracle = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_048_576,
+        let mut left = Seen::new(1, &wire(fixture_storage())).unwrap();
+        left.steps[0].push(Observed::ActingInstance {
+            object: left_actor,
         });
-        assert!(left_actor
-            .compare_with_funding(&right_actor, &mut |event| oracle.admit_value_funding(event))
-            .expect("the explicit finite observation oracle admits the native leaf")
-            .is_eq());
-        let base = 2 * u64::try_from(std::mem::size_of::<Observed>()).unwrap();
-        let exact = base + oracle.work_units();
-        assert!(exact > base + 8192);
-        let mut left = Seen::new(1);
-        left.steps[0].push(Observed::ActingInstance { object: left_actor });
-        let mut right = Seen::new(1);
+        let mut right = Seen::new(1, &wire(fixture_storage())).unwrap();
         right.steps[0].push(Observed::ActingInstance {
             object: right_actor,
         });
-        for limit in [0, base, exact - 1, exact] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: limit,
-                output_bytes: 1_048_576,
-            });
-            let result = left.same_observations(&right, 0, &mut owner);
-            if limit == exact {
-                assert!(matches!(result, Ok(true)));
-                assert_eq!(owner.work_units(), exact);
-                assert_eq!(owner.output_bytes(), oracle.output_bytes());
-            } else {
-                let failure = match &result {
-                    Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(
-                        fsl_replay_base::result::CauseCodecError::IdentityComparison(
-                            filament_exact::ValueFundingError::Policy(failure),
-                        ),
-                    )) => failure,
-                    _ => panic!("comparison must preserve its actual structural or native denial"),
-                };
-                let OutputAdmissionFailure::Work {
-                    limit: actual,
-                    consumed,
-                    requested,
-                } = failure
-                else {
-                    panic!("only work is restricted in this observation request");
-                };
-                assert_eq!(*actual, limit);
-                assert_eq!(*consumed, owner.work_units());
-                assert!(*consumed + *requested > limit);
-                if limit == base {
-                    assert_eq!(*consumed, base);
-                }
-            }
-        }
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 2 * exact - 1,
-            output_bytes: 1_048_576,
-        });
-        assert!(left.same_observations(&right, 0, &mut owner).unwrap());
-        assert_eq!(owner.work_units(), exact);
-        let Err(ArenaError::WitnessCodec(
-            fsl_replay_base::result::CauseCodecError::IdentityComparison(
-                filament_exact::ValueFundingError::Policy(OutputAdmissionFailure::Work {
-                    limit,
-                    consumed,
-                    requested,
-                }),
-            ),
-        )) = left.same_observations(&right, 0, &mut owner)
-        else {
-            panic!("the second comparison retains the kernel's cumulative owner denial");
-        };
-        assert_eq!(limit, 2 * exact - 1);
-        assert_eq!(consumed, owner.work_units());
-        assert!(consumed >= exact && consumed + requested > limit);
+        assert!(left.same_observations(&right, 0, fixture_bounds()).unwrap());
         assert!(
             matches!(&left.steps[0][0], Observed::ActingInstance { object } if object.object().as_str() == "a".repeat(8192))
         );
@@ -794,10 +697,10 @@ mod retained_prefix_tests {
         );
     }
 
-    /// Native checked-node traversal owns both variable path work and continuation storage.
+    /// A nested checked-node path compares by value across independent allocations.
     #[test]
     #[trace("FR-571-AC-4")]
-    fn node_comparison_funds_long_paths_at_exact_and_one_short() {
+    fn node_comparison_matches_independent_long_paths() {
         let long_node = || {
             let mut id = node(&"n".repeat(4096));
             for _ in 0..64 {
@@ -808,12 +711,12 @@ mod retained_prefix_tests {
                 .push(CheckedNodePathSegment::Node(Arc::new(node("nested"))));
             id
         };
-        let mut left = Seen::new(1);
+        let mut left = Seen::new(1, &wire(fixture_storage())).unwrap();
         left.steps[0].push(Observed::Sent {
             node: long_node(),
             payload: vec![1, 2, 3],
         });
-        let mut right = Seen::new(1);
+        let mut right = Seen::new(1, &wire(fixture_storage())).unwrap();
         right.steps[0].push(Observed::Sent {
             node: long_node(),
             payload: vec![1, 2, 3],
@@ -830,100 +733,7 @@ mod retained_prefix_tests {
             panic!("authentic sent fixtures");
         };
         assert_ne!(left_node.path.as_ptr(), right_node.path.as_ptr());
-        let mut oracle = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_048_576,
-        });
-        assert!(observation_nodes_equal(left_node, right_node, 0, &mut oracle).unwrap());
-        let base = 2 * u64::try_from(std::mem::size_of::<Observed>() + 3).unwrap();
-        let exact = base + oracle.work_units();
-        assert!(exact > base + 4096);
-        for limit in [0, base, exact - 1, exact] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: limit,
-                output_bytes: 1_048_576,
-            });
-            let result = left.same_observations(&right, 0, &mut owner);
-            if limit == exact {
-                assert!(matches!(result, Ok(true)));
-                assert_eq!(owner.work_units(), exact);
-                assert_eq!(owner.output_bytes(), oracle.output_bytes());
-            } else {
-                let failure = match &result {
-                    Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(
-                        fsl_replay_base::result::CauseCodecError::OutputAdmission(failure),
-                    )) => failure,
-                    _ => panic!(
-                        "comparison must retain the actual structural or checked-node denial"
-                    ),
-                };
-                let OutputAdmissionFailure::Work {
-                    limit: actual,
-                    consumed,
-                    requested,
-                } = failure
-                else {
-                    panic!("only work is restricted");
-                };
-                assert_eq!(*actual, limit);
-                assert_eq!(*consumed, owner.work_units());
-                assert!(*consumed + *requested > limit);
-            }
-        }
-        assert!(
-            oracle.output_bytes() > 0,
-            "the nested node needs an admitted continuation"
-        );
-        for byte_limit in [0, oracle.output_bytes() - 1] {
-            let mut byte_owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 1_000_000,
-                output_bytes: byte_limit,
-            });
-            let Err(ArenaError::WitnessCodec(
-                fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes {
-                        limit,
-                        consumed,
-                        requested,
-                    },
-                ),
-            )) = left.same_observations(&right, 0, &mut byte_owner)
-            else {
-                panic!("native continuation admission must retain its original byte denial");
-            };
-            assert_eq!(limit, byte_limit);
-            assert_eq!(consumed, byte_owner.output_bytes());
-            assert!(consumed + requested > limit);
-        }
-        let mut exact_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: exact,
-            output_bytes: oracle.output_bytes(),
-        });
-        assert!(left.same_observations(&right, 0, &mut exact_owner).unwrap());
-        assert_eq!(exact_owner.work_units(), exact);
-        assert_eq!(exact_owner.output_bytes(), oracle.output_bytes());
-        let mut cumulative = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 2 * exact,
-            output_bytes: 2 * oracle.output_bytes() - 1,
-        });
-        assert!(left.same_observations(&right, 0, &mut cumulative).unwrap());
-        assert_eq!(cumulative.output_bytes(), oracle.output_bytes());
-        let Err(ArenaError::WitnessCodec(
-            fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                OutputAdmissionFailure::OutputBytes {
-                    limit,
-                    consumed,
-                    requested,
-                },
-            ),
-        )) = left.same_observations(&right, 0, &mut cumulative)
-        else {
-            panic!("the second native comparison must retain its cumulative storage denial");
-        };
-        assert_eq!(limit, 2 * oracle.output_bytes() - 1);
-        assert_eq!(consumed, cumulative.output_bytes());
-        assert!(consumed >= oracle.output_bytes() && consumed + requested > limit);
+        assert!(left.same_observations(&right, 0, fixture_bounds()).unwrap());
         assert_eq!(left_node.path.len(), 66);
         assert_eq!(right_node.path.len(), 66);
     }
@@ -934,41 +744,37 @@ mod retained_prefix_tests {
     fn observation_comparison_keeps_role_variant_capture_and_node_distinctions() {
         let left = history();
         let mut right = history();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_048_576,
-        });
-        assert!(left.same_observations(&right, 0, &mut owner).unwrap());
-        assert!(left.same_observations(&right, 1, &mut owner).unwrap());
-        assert!(!left.same_observations(&right, 2, &mut owner).unwrap());
+        assert!(left.same_observations(&right, 0, fixture_bounds()).unwrap());
+        assert!(left.same_observations(&right, 1, fixture_bounds()).unwrap());
+        assert!(!left.same_observations(&right, 2, fixture_bounds()).unwrap());
         right.captures[0].0 = 1;
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
         right.captures[0].0 = 2;
         right.captures[0].1[0] = 0;
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
         right.captures[0].1[0] = 2;
         let Observed::Sent { node: id, .. } = &mut right.steps[0][0] else {
             panic!("sent fixture");
         };
         id.ordinal += 1;
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
         let Observed::Sent { node: id, payload } = &mut right.steps[0][0] else {
             panic!("sent fixture");
         };
         id.ordinal -= 1;
         payload[0] = 0;
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
         right.steps[0][0] = Observed::Received {
             node: node("sent"),
             payload: vec![3, 4, 5],
         };
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
-        assert!(left.same_observations(&right, 1, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
+        assert!(left.same_observations(&right, 1, fixture_bounds()).unwrap());
         right.steps[0][0] = Observed::Sent {
             node: node("different"),
             payload: vec![3, 4, 5],
         };
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
         right.steps[0][0] = Observed::Sent {
             node: node("sent"),
             payload: vec![3, 4, 5],
@@ -977,26 +783,26 @@ mod retained_prefix_tests {
             node: node("extra"),
             payload: vec![],
         });
-        assert!(!left.same_observations(&right, 0, &mut owner).unwrap());
-        let mut actor_left = Seen::new(1);
+        assert!(!left.same_observations(&right, 0, fixture_bounds()).unwrap());
+        let mut actor_left = Seen::new(1, &wire(fixture_storage())).unwrap();
         actor_left.steps[0].push(Observed::ActingInstance {
-            object: filament_exact::ObjectReference::new(
+            object: fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                filament_exact::ObjectId::new("actor").unwrap(),
+                "actor",
             ),
         });
         for (universe, effective, object) in [(3, 2, "actor"), (1, 4, "actor"), (1, 2, "other")] {
-            let mut actor_right = Seen::new(1);
+            let mut actor_right = Seen::new(1, &wire(fixture_storage())).unwrap();
             actor_right.steps[0].push(Observed::ActingInstance {
-                object: filament_exact::ObjectReference::new(
+                object: fsl_replay_base::test_support::fixture_object_reference(
                     fsl_replay_base::test_support::fixture_universe(universe),
                     fsl_replay_base::test_support::fixture_effective(effective),
-                    filament_exact::ObjectId::new(object).unwrap(),
+                    object,
                 ),
             });
             assert!(!actor_left
-                .same_observations(&actor_right, 0, &mut owner)
+                .same_observations(&actor_right, 0, fixture_bounds())
                 .unwrap());
         }
     }
@@ -1018,39 +824,33 @@ mod retained_prefix_tests {
         let prefix_pointer = seen.steps[0].as_ptr();
         let _ = allocation_counter::measure(|| {});
         for appended in [None, Some(&step)] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: 0,
-            });
+            let storage = StorageBudget::new(StorageClass::Builder, 0);
+            let wire = wire(&storage);
             let mut result = None;
             let measured = allocation_counter::measure(|| {
-                result = Some(seen.extended(appended, &mut owner));
+                result = Some(seen.extended(appended, &wire));
             });
             assert_eq!(
                 measured.count_total, 0,
                 "denial must precede every native prefix copy"
             );
-            let Some(Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested,
-            }))) = result
-            else {
-                panic!(
-                    "the original output owner must deny the first public capture-slot reservation"
-                );
+            let Some(Err(error)) = result else {
+                panic!("the route must refuse the first capture-slot reservation");
             };
-            assert_eq!(
-                requested,
-                u64::try_from(2 * std::mem::size_of::<(u64, Vec<u8>)>()).unwrap()
+            assert!(
+                matches!(
+                    error,
+                    ArenaError::ValueCopy(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                        class: StorageClass::Builder,
+                        bound: 0,
+                        requested: filament_exact::Needed::Exact(requested),
+                    })) if requested == filament_exact::length_amount(
+                        2 * std::mem::size_of::<(u64, Vec<u8>)>(),
+                    )
+                ),
+                "{error:?}"
             );
-            assert_eq!(owner.output_bytes(), 0);
-            let appended_work = if appended.is_some() {
-                u64::try_from(std::mem::size_of::<Observed>() + 3).unwrap()
-            } else {
-                0
-            };
-            assert_eq!(owner.work_units(), appended_work + 1);
+            assert_eq!(storage.live(), 0);
             assert_eq!(seen.captures, [(2, vec![2]), (9, vec![9, 8])]);
             assert_eq!(seen.captures[0].1.as_ptr(), capture_pointer);
             assert_eq!(seen.steps[0].as_ptr(), prefix_pointer);
@@ -1083,14 +883,11 @@ mod retained_prefix_tests {
             + 4 * std::mem::size_of::<CheckedNodePathSegment>()
             + 7;
         let exact = u64::try_from(exact).unwrap();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: exact,
-        });
+        let storage = StorageBudget::new(StorageClass::Builder, exact);
         let next = seen
-            .extended(Some(&step), &mut owner)
+            .extended(Some(&step), &wire(&storage))
             .expect("the complete public prefix footprint fits exactly");
-        assert_eq!(owner.output_bytes(), exact);
+        assert_eq!(storage.live(), exact);
         assert_eq!(next.captures, [(2, vec![2]), (9, vec![9, 8])]);
         assert_eq!(next.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2]);
         let (
@@ -1126,44 +923,27 @@ mod retained_prefix_tests {
         assert!(
             matches!(&next.steps[1][1], Observed::Sent { node, payload } if node.package.as_ref() == "arena-fixture" && node.ordinal == 7 && matches!(node.path.as_slice(), [CheckedNodePathSegment::Name(name)] if name.as_ref() == "next") && payload == &[8, 9])
         );
-        let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-            limit,
-            consumed,
-            requested,
-        })) = next.observations(&mut owner)
-        else {
-            panic!("class materialization must reuse the prefix's exhausted output allowance");
+        let mut classes = storage.reserve(0).unwrap();
+        let Err(error) = next.observations(fixture_bounds(), &mut classes) else {
+            panic!("class materialization must reuse the prefix's exhausted storage owner");
         };
-        assert_eq!(limit, exact);
-        assert_eq!(consumed, exact);
-        assert_eq!(
-            requested,
-            u64::try_from(2 * std::mem::size_of::<ObservationClass>()).unwrap()
-        );
-        assert_eq!(owner.output_bytes(), exact);
-        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: exact - 1,
-        });
-        let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-            limit,
-            consumed,
-            requested,
-        })) = seen.extended(Some(&step), &mut denied)
-        else {
-            panic!("one byte below the exact prefix must refuse without changing its source");
+        assert!(workspace_stop(&error, exact), "{error:?}");
+        assert_eq!(classes.bytes(), 0);
+        assert_eq!(storage.live(), exact);
+        let short_storage = StorageBudget::new(StorageClass::Builder, exact - 1);
+        let Err(error) = seen.extended(Some(&step), &wire(&short_storage)) else {
+            panic!("one byte below the exact prefix must refuse");
         };
-        assert_eq!(limit, exact - 1);
-        assert_eq!(consumed, denied.output_bytes());
-        assert!(consumed + requested > limit);
+        assert!(workspace_stop(&error, exact - 1), "{error:?}");
+        assert_eq!(short_storage.live(), 0);
         assert_eq!(seen.captures, [(2, vec![2]), (9, vec![9, 8])]);
         assert_eq!(seen.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1]);
     }
 
-    /// A denied descendant keeps its already admitted ancestor and request counters.
+    /// A live ancestor keeps its reservation while a descendant is built.
     #[test]
     #[trace("FR-571-AC-4")]
-    fn successive_prefixes_reuse_the_original_cumulative_owner() {
+    fn successive_prefixes_share_the_live_storage_owner() {
         let step = RoleStep {
             role: 0,
             action: StrategyAction::End,
@@ -1176,74 +956,37 @@ mod retained_prefix_tests {
             std::mem::size_of::<ObservationClass>() + std::mem::size_of::<Observed>() + 1,
         )
         .unwrap();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 2 * bytes - 1,
-        });
-        let first = Seen::new(1)
-            .extended(Some(&step), &mut owner)
+        let limit = 2 * bytes - 1;
+        let storage = StorageBudget::new(StorageClass::Builder, limit);
+        let bounded_wire = wire(&storage);
+        let first = Seen::new(1, &wire(fixture_storage()))
+            .unwrap()
+            .extended(Some(&step), &bounded_wire)
             .expect("the first prefix fits");
-        assert_eq!(owner.output_bytes(), bytes);
-        let work_before = owner.work_units();
-        let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-            limit,
-            consumed,
-            requested: 1,
-        })) = first.extended(None, &mut owner)
-        else {
-            panic!("the second prefix must use the first prefix's remaining allowance");
+        assert_eq!(storage.live(), bytes);
+        let Err(error) = first.extended(None, &bounded_wire) else {
+            panic!("the second prefix must use the first prefix's remaining space");
         };
-        assert_eq!(limit, 2 * bytes - 1);
-        assert_eq!(consumed, 2 * bytes - 1);
-        assert_eq!(owner.output_bytes(), consumed);
-        assert!(owner.work_units() > work_before);
+        assert!(workspace_stop(&error, limit), "{error:?}");
+        assert_eq!(storage.live(), bytes, "the denied descendant releases its lease");
         assert!(
             matches!(first.steps[0].as_slice(), [Observed::Captures { instance: 4, payload }] if payload == &[42])
         );
     }
 
-    /// The original kernel identity copier owns the actor leaf's policy refusal.
+    /// Extending a prefix keeps the complete actor identity.
     #[test]
     #[trace("FR-571-AC-4")]
-    fn actor_prefix_preserves_the_original_kernel_copy_denial() {
-        let object = filament_exact::ObjectReference::new(
+    fn actor_prefix_preserves_the_copied_identity() {
+        let object = fsl_replay_base::test_support::fixture_object_reference(
             fsl_replay_base::test_support::fixture_universe(1),
             fsl_replay_base::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("actor").expect("the original actor id"),
+            "actor",
         );
-        let mut seen = Seen::new(1);
+        let mut seen = Seen::new(1, &wire(fixture_storage())).unwrap();
         seen.steps[0].push(Observed::ActingInstance { object });
-        let before_kernel = 3 + u64::try_from(std::mem::size_of::<Observed>()).unwrap();
-        let mut denied = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: before_kernel,
-            output_bytes: 1_048_576,
-        });
-        let Err(ArenaError::ValueCopy(filament_exact::ValueFundingError::Policy(
-            OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                requested: 1,
-            },
-        ))) = seen.extended(None, &mut denied)
-        else {
-            panic!("the kernel copy must retain the actual originating work denial");
-        };
-        assert_eq!(limit, before_kernel);
-        assert_eq!(consumed, before_kernel);
-        assert_eq!(denied.work_units(), before_kernel);
-        assert_eq!(
-            denied.output_bytes(),
-            u64::try_from(
-                std::mem::size_of::<ObservationClass>() + std::mem::size_of::<Observed>()
-            )
-            .unwrap()
-        );
-        let mut admitted = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 1_048_576,
-        });
         let copied = seen
-            .extended(None, &mut admitted)
+            .extended(None, &wire(fixture_storage()))
             .expect("the finite original request admits the actor copy");
         let (
             Observed::ActingInstance { object: original },
@@ -1253,13 +996,7 @@ mod retained_prefix_tests {
             panic!("the complete typed actor reference survives the prefix copy");
         };
         assert_eq!(original.object().as_str(), "actor");
-        assert_eq!(
-            copied
-                .compare_with_funding(original, &mut |request| admitted
-                    .admit_value_funding(request))
-                .expect("the same request funds the exact identity comparison"),
-            std::cmp::Ordering::Equal
-        );
+        assert_eq!(copied, original);
     }
 
     /// The copied class, including every capture prefix, belongs to this owner.
@@ -1268,33 +1005,31 @@ mod retained_prefix_tests {
     fn observation_denial_precedes_copied_class_allocation() {
         let seen = history();
         let original = seen.captures[0].1.as_ptr();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 0,
-        });
+        let storage = StorageBudget::new(StorageClass::Builder, 0);
+        let mut lease = storage.reserve(0).unwrap();
         let _ = allocation_counter::measure(|| {});
         let mut result = None;
         let measured = allocation_counter::measure(|| {
-            result = Some(seen.observations(&mut owner));
+            result = Some(seen.observations(fixture_bounds(), &mut lease));
         });
         assert_eq!(measured.count_total, 0);
-        let Some(Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-            limit: 0,
-            consumed: 0,
-            requested,
-        }))) = result
-        else {
+        let Some(Err(error)) = result else {
             panic!("the originating owner must deny the outer class buffer before copying");
         };
-        assert_eq!(
-            requested,
-            u64::try_from(2 * std::mem::size_of::<ObservationClass>()).unwrap()
+        assert!(
+            matches!(
+                error,
+                ArenaError::ValueCopy(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    class: StorageClass::Builder,
+                    bound: 0,
+                    requested: filament_exact::Needed::Exact(requested),
+                })) if requested == filament_exact::length_amount(
+                    2 * std::mem::size_of::<ObservationClass>(),
+                )
+            ),
+            "{error:?}"
         );
-        assert_eq!(owner.output_bytes(), 0);
-        assert_eq!(
-            owner.work_units(),
-            u64::try_from(2 * std::mem::size_of::<Observed>() + 12).unwrap()
-        );
+        assert_eq!(storage.live(), 0);
         assert_eq!(seen.captures[0].1.as_ptr(), original);
         assert_eq!(seen.captures, [(2, vec![2]), (9, vec![9, 8])]);
     }
@@ -1302,7 +1037,7 @@ mod retained_prefix_tests {
     /// Prefix and class copies share one explicit allowance, with no render reset.
     #[test]
     #[trace("FR-571-AC-4")]
-    fn observation_classes_keep_order_at_exact_cumulative_storage() {
+    fn observation_classes_keep_order_at_exact_live_storage() {
         let seen = history();
         let step = RoleStep {
             role: 1,
@@ -1324,40 +1059,28 @@ mod retained_prefix_tests {
             + 13;
         let exact = u64::try_from(prefix_bytes + class_bytes).unwrap();
         for limit in [exact - 1, exact] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: limit,
-            });
+            let storage = StorageBudget::new(StorageClass::Builder, limit);
             let next = seen
-                .extended(Some(&step), &mut owner)
+                .extended(Some(&step), &wire(&storage))
                 .expect("this request admits the original prefix first");
-            assert_eq!(owner.output_bytes(), u64::try_from(prefix_bytes).unwrap());
-            let before_projection = owner.work_units();
+            assert_eq!(storage.live(), filament_exact::length_amount(prefix_bytes));
             let source_pointer = next.captures[0].1.as_ptr();
-            let observations = next.observations(&mut owner);
-            assert!(owner.work_units() > before_projection);
+            let mut classes = storage.reserve(0).unwrap();
+            let observations = next.observations(fixture_bounds(), &mut classes);
             assert_eq!(next.captures[0].1.as_ptr(), source_pointer);
             assert_eq!(next.captures, [(2, vec![2]), (9, vec![9, 8])]);
             assert_eq!(next.steps.iter().map(Vec::len).collect::<Vec<_>>(), [1, 2]);
             if limit < exact {
-                let Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-                    limit: configured,
-                    consumed,
-                    requested,
-                })) = observations
-                else {
-                    panic!(
-                        "one byte below the combined allowance must preserve the original refusal"
-                    );
+                let Err(error) = observations else {
+                    panic!("one byte below the combined allowance must preserve the original refusal");
                 };
-                assert_eq!(configured, limit);
-                assert_eq!(owner.output_bytes(), consumed);
-                assert!(consumed + requested > limit);
+                assert!(workspace_stop(&error, limit), "{error:?}");
+                assert_eq!(storage.live(), next.storage.bytes() + classes.bytes());
                 continue;
             }
             let observations =
                 observations.expect("the complete prefix and class copies fit exactly");
-            assert_eq!(owner.output_bytes(), exact);
+            assert_eq!(storage.live(), exact);
             assert_eq!(
                 observations.iter().map(Vec::len).collect::<Vec<_>>(),
                 [3, 4]
@@ -1407,113 +1130,48 @@ mod retained_prefix_tests {
         }
     }
 
-    /// Capture payload debits are supplied by bind; only a new metadata row is added here.
+    /// A duplicate keeps the first binding without taking another storage slot.
     #[test]
     #[trace("FR-571-AC-4")]
     fn capture_rows_admit_only_new_slots_and_keep_first_binding() {
-        let row = u64::try_from(std::mem::size_of::<(u64, Vec<u8>)>()).unwrap();
-        let exact = 2 * row + 6;
+        let row = filament_exact::length_amount(std::mem::size_of::<(u64, Vec<u8>)>());
+        let exact = 2 * row + 5;
         let _ = allocation_counter::measure(|| {});
         for limit in [exact - 1, exact] {
-            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 100_000,
-                output_bytes: limit,
-            });
-            let mut seen = Seen::new(0);
-            owner
-                .admit_output_bytes(2)
-                .expect("the actual original capture payload fits");
-            seen.bind_capture(7, vec![1, 2], &mut owner)
+            let storage = StorageBudget::new(StorageClass::Builder, limit);
+            let mut seen = Seen::new(0, &wire(&storage)).unwrap();
+            seen.bind_capture(7, vec![1, 2], fixture_bounds())
                 .expect("the first row fits");
-            assert_eq!(owner.output_bytes(), row + 2);
+            assert_eq!(storage.live(), row + 2);
             let original = seen.captures[0].1.as_ptr();
-            owner
-                .admit_output_bytes(1)
-                .expect("bind still charges the duplicate payload once");
-            seen.bind_capture(7, vec![99], &mut owner)
+            seen.bind_capture(7, vec![99], fixture_bounds())
                 .expect("an existing ordinal needs no additional row");
-            assert_eq!(owner.output_bytes(), row + 3);
+            assert_eq!(storage.live(), row + 2);
             assert_eq!(seen.captures, [(7, vec![1, 2])]);
             assert_eq!(seen.captures[0].1.as_ptr(), original);
-            owner
-                .admit_output_bytes(3)
-                .expect("the new original payload fits before its row");
             let payload = vec![3, 4, 5];
             let mut result = None;
             let measured = allocation_counter::measure(|| {
-                result = Some(seen.bind_capture(3, payload, &mut owner));
+                result = Some(seen.bind_capture(3, payload, fixture_bounds()));
             });
-            assert_eq!(
-                owner.work_units(),
-                0,
-                "moving an owned row does not introduce a copy-work quota"
-            );
             if limit < exact {
                 assert_eq!(
                     measured.count_total, 0,
                     "row denial precedes vector growth and insertion"
                 );
-                let Some(Err(ArenaError::Admission(OutputAdmissionFailure::OutputBytes {
-                    limit: configured,
-                    consumed,
-                    requested,
-                }))) = result
-                else {
-                    panic!("the original owner must refuse the next metadata row");
+                let Some(Err(error)) = result else {
+                    panic!("the original owner must refuse the next row and its payload");
                 };
-                assert_eq!(configured, limit);
-                assert_eq!(consumed, row + 6);
-                assert_eq!(requested, row);
-                assert_eq!(owner.output_bytes(), consumed);
+                assert!(workspace_stop(&error, limit), "{error:?}");
+                assert_eq!(storage.live(), row + 2);
                 assert_eq!(seen.captures, [(7, vec![1, 2])]);
                 assert_eq!(seen.captures[0].1.as_ptr(), original);
             } else {
                 assert!(matches!(result, Some(Ok(()))));
-                assert_eq!(owner.output_bytes(), exact);
+                assert_eq!(storage.live(), exact);
                 assert_eq!(seen.captures, [(3, vec![3, 4, 5]), (7, vec![1, 2])]);
                 assert_eq!(seen.captures[1].1.as_ptr(), original);
             }
         }
-    }
-
-    /// A class's actor copy retains the kernel's original refusal under the same owner.
-    #[test]
-    #[trace("FR-571-AC-4")]
-    fn actor_observation_preserves_the_original_kernel_copy_denial() {
-        let object = filament_exact::ObjectReference::new(
-            fsl_replay_base::test_support::fixture_universe(1),
-            fsl_replay_base::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("actor").expect("the original actor id"),
-        );
-        let mut seen = Seen::new(1);
-        seen.steps[0].push(Observed::ActingInstance { object });
-        let before_kernel = 2 + u64::try_from(std::mem::size_of::<Observed>()).unwrap();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: before_kernel,
-            output_bytes: 1_048_576,
-        });
-        let Err(ArenaError::ValueCopy(filament_exact::ValueFundingError::Policy(
-            OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                requested: 1,
-            },
-        ))) = seen.observations(&mut owner)
-        else {
-            panic!("class materialization must preserve the actual kernel policy denial");
-        };
-        assert_eq!(limit, before_kernel);
-        assert_eq!(consumed, before_kernel);
-        assert_eq!(owner.work_units(), before_kernel);
-        assert_eq!(
-            owner.output_bytes(),
-            u64::try_from(
-                std::mem::size_of::<ObservationClass>() + std::mem::size_of::<Observed>()
-            )
-            .unwrap()
-        );
-        assert!(
-            matches!(&seen.steps[0][0], Observed::ActingInstance { object } if object.object().as_str() == "actor")
-        );
     }
 }

@@ -10,25 +10,23 @@
 //! every status, `null` where the status gives it no value, with every
 //! value in FSpec FR-181's typed value form.
 
-use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
-use std::collections::{BTreeMap, BTreeSet};
-use std::num::NonZeroU64;
-
-use filament_exact::{CancelCause, Integer, Rational};
+use filament_exact::{Bounds, CancelCause, Integer, Rational, Stop, StorageBudget};
 use fsl_analyze::plan_adapter::PlanObjective;
 use fsl_analyze::plan_search::{
     CertificateOutcome, Direction, PlanLimit, PlanResult, PlanSearchLimits, PlanStatus,
     PlanStopCause,
 };
-use fsl_foundation::AccountingSetting;
+use fsl_replay::plan_certificate::{PlanStep, RetainedPlanSemanticIncomplete, RuleStop};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+use std::num::NonZeroU64;
 
 /// The pointer of the `synthesis` member in a `native-run/1` document.
 pub const NATIVE_RUN_POINTER: &str = "/request/synthesis";
 
 /// An admitted plan request (FSpec FR-805 "Request").
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub struct PlanRequest {
     /// The selected `synthesis` declaration; omitted, FSpec FR-823
     /// "Selection" picks the package's only one.
@@ -39,11 +37,6 @@ pub struct PlanRequest {
     pub policy: Vec<String>,
     /// The planner limits in force, defaults filled.
     pub limits: PlanSearchLimits,
-    /// The evaluation-meter overrides by counter.
-    pub accounting: BTreeMap<AccountingSetting, NonZeroU64>,
-    /// The I2 reader work bound the request states (`i2.work_units`); the
-    /// published default applies when absent (FSpec FR-805-AC-13).
-    pub i2_work_units: Option<NonZeroU64>,
     /// The wall-clock deadline in milliseconds.
     pub deadline_ms: Option<u64>,
     /// A hybrid plan's exact positive dwell grid (FSpec FR-819).
@@ -89,13 +82,22 @@ pub struct PlanRequestRefusal {
     pub cause: PlanRequestCause,
 }
 
-const MEMBERS: [&str; 8] = [
+/// Why a plan request read failed: malformed request data or a bounded route stop.
+#[derive(Debug, thiserror::Error)]
+pub enum PlanRequestReadError {
+    /// The request contains a located defect.
+    #[error(transparent)]
+    Refused(#[from] PlanRequestRefusal),
+    /// The caller's bounds or storage stopped exact-number parsing.
+    #[error("plan request read stopped: {0:?}")]
+    Stopped(Stop),
+}
+
+const MEMBERS: [&str; 6] = [
     "declaration",
     "initial",
     "policy",
     "limits",
-    "accounting",
-    "i2",
     "deadline_ms",
     "dwell_grid",
 ];
@@ -107,10 +109,17 @@ impl PlanRequest {
     /// # Errors
     /// [`PlanRequestRefusal`] at the first defect, in member order.
     #[implements("FSpec-FR-805-AC-13")]
-    pub fn read(member: &Value, pointer: &str) -> Result<Self, PlanRequestRefusal> {
-        let refuse = |path: &str, cause| PlanRequestRefusal {
-            pointer: format!("{pointer}{path}"),
-            cause,
+    pub fn read(
+        member: &Value,
+        pointer: &str,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, PlanRequestReadError> {
+        let refuse = |path: &str, cause| {
+            PlanRequestReadError::Refused(PlanRequestRefusal {
+                pointer: format!("{pointer}{path}"),
+                cause,
+            })
         };
         let Value::Object(object) = member else {
             return Err(refuse("", PlanRequestCause::MalformedJson));
@@ -172,24 +181,6 @@ impl PlanRequest {
             }
             Some(_) => return Err(refuse("/limits", PlanRequestCause::WrongValueKind)),
         }
-        let mut accounting = BTreeMap::new();
-        match object.get("accounting") {
-            None => {}
-            Some(Value::Object(members)) => {
-                for (name, value) in members {
-                    let path = format!("/accounting/{}", escape(name));
-                    let Some(setting) = AccountingSetting::from_counter(name) else {
-                        return Err(refuse(&path, PlanRequestCause::UnknownMember));
-                    };
-                    accounting.insert(
-                        setting,
-                        positive(value).map_err(|cause| refuse(&path, cause))?,
-                    );
-                }
-            }
-            Some(_) => return Err(refuse("/accounting", PlanRequestCause::WrongValueKind)),
-        }
-        let i2_work_units = read_i2(object, pointer)?;
         let deadline_ms = match object.get("deadline_ms") {
             None => None,
             Some(Value::Number(number)) => match number.as_u64() {
@@ -200,17 +191,21 @@ impl PlanRequest {
         };
         let dwell_grid = match object.get("dwell_grid") {
             None => None,
-            Some(value) => {
-                Some(exact_positive(value).map_err(|cause| refuse("/dwell_grid", cause))?)
-            }
+            Some(value) => Some(exact_positive(value, bounds, storage).map_err(
+                |error| match error {
+                    PlanRequestReadError::Refused(mut refusal) => {
+                        refusal.pointer = format!("{pointer}/dwell_grid");
+                        PlanRequestReadError::Refused(refusal)
+                    }
+                    stopped @ PlanRequestReadError::Stopped(_) => stopped,
+                },
+            )?),
         };
         Ok(Self {
             declaration,
             initial,
             policy,
             limits,
-            accounting,
-            i2_work_units,
             deadline_ms,
             dwell_grid,
         })
@@ -245,39 +240,6 @@ fn escape(token: &str) -> String {
     token.replace('~', "~0").replace('/', "~1")
 }
 
-/// Read the optional `i2` member: an object whose only member is `work_units`
-/// (FSpec FR-805-AC-13), a positive integer bound on the I2 reader's work.
-///
-/// # Errors
-/// [`PlanRequestRefusal`] at `<pointer>/i2` or the member's own pointer.
-#[implements("FSpec-FR-805-AC-13")]
-fn read_i2(
-    object: &Map<String, Value>,
-    pointer: &str,
-) -> Result<Option<NonZeroU64>, PlanRequestRefusal> {
-    let refuse = |path: String, cause| PlanRequestRefusal {
-        pointer: format!("{pointer}{path}"),
-        cause,
-    };
-    let Some(member) = object.get("i2") else {
-        return Ok(None);
-    };
-    let Value::Object(members) = member else {
-        return Err(refuse("/i2".to_owned(), PlanRequestCause::WrongValueKind));
-    };
-    if let Some(unknown) = members.keys().find(|key| key.as_str() != "work_units") {
-        return Err(refuse(
-            format!("/i2/{}", escape(unknown)),
-            PlanRequestCause::UnknownMember,
-        ));
-    }
-    members
-        .get("work_units")
-        .map(positive)
-        .transpose()
-        .map_err(|cause| refuse("/i2/work_units".to_owned(), cause))
-}
-
 /// A limit value: an unsigned 64-bit integer of at least 1 (FSpec FR-801
 /// "Invalid values").
 fn positive(value: &Value) -> Result<NonZeroU64, PlanRequestCause> {
@@ -292,47 +254,107 @@ fn positive(value: &Value) -> Result<NonZeroU64, PlanRequestCause> {
 
 /// An exact positive rational in FSpec FR-181's typed `rational` or
 /// `decimal` form (FSpec FR-805 `dwell_grid`).
-fn exact_positive(value: &Value) -> Result<Rational, PlanRequestCause> {
+fn exact_positive(
+    value: &Value,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Rational, PlanRequestReadError> {
     let Value::Object(object) = value else {
-        return Err(PlanRequestCause::WrongValueKind);
+        return Err(PlanRequestRefusal {
+            pointer: String::new(),
+            cause: PlanRequestCause::WrongValueKind,
+        }
+        .into());
     };
-    let text = |name: &str| match object.get(name) {
-        Some(Value::String(text)) => text.parse::<Integer>().ok(),
-        _ => None,
+    let text = |name: &str| -> Result<Option<Integer>, PlanRequestReadError> {
+        match object.get(name) {
+            Some(Value::String(text)) => match Integer::parse_canonical(text, bounds, storage) {
+                Ok(integer) => Ok(Some(integer)),
+                Err(Stop::Semantic(_)) => Ok(None),
+                Err(stop) => Err(PlanRequestReadError::Stopped(stop)),
+            },
+            _ => Ok(None),
+        }
     };
     let closed = |names: &[&str]| object.keys().all(|key| names.contains(&key.as_str()));
     let rational = match object.get("type").and_then(Value::as_str) {
         Some("rational") if closed(&["type", "numerator", "denominator"]) => {
-            let (Some(numerator), Some(denominator)) = (text("numerator"), text("denominator"))
+            let (Some(numerator), Some(denominator)) = (text("numerator")?, text("denominator")?)
             else {
-                return Err(PlanRequestCause::InvalidValue);
+                return Err(PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                }
+                .into());
             };
             if denominator.is_zero() || denominator.is_negative() {
-                return Err(PlanRequestCause::InvalidValue);
+                return Err(PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                }
+                .into());
             }
-            Rational::new(numerator, denominator).map_err(|_| PlanRequestCause::InvalidValue)?
+            Rational::from_parts(&numerator, &denominator, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?
         }
         Some("decimal") if closed(&["type", "coefficient", "scale"]) => {
-            let (Some(coefficient), Some(scale)) = (text("coefficient"), text("scale")) else {
-                return Err(PlanRequestCause::InvalidValue);
+            let (Some(coefficient), Some(scale)) = (text("coefficient")?, text("scale")?) else {
+                return Err(PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                }
+                .into());
             };
             let scale: u64 = scale
-                .to_string()
+                .to_decimal_text(bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?
+                .as_str()
                 .parse()
-                .map_err(|_| PlanRequestCause::InvalidValue)?;
-            Rational::from_integer(coefficient).divided_by_power_of_ten(scale)
+                .map_err(|_| PlanRequestRefusal {
+                    pointer: String::new(),
+                    cause: PlanRequestCause::InvalidValue,
+                })?;
+            let denominator = Integer::power_of_ten(scale, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?;
+            Rational::from_parts(&coefficient, &denominator, bounds, storage)
+                .map_err(PlanRequestReadError::Stopped)?
         }
-        _ => return Err(PlanRequestCause::WrongValueKind),
+        _ => {
+            return Err(PlanRequestRefusal {
+                pointer: String::new(),
+                cause: PlanRequestCause::WrongValueKind,
+            }
+            .into())
+        }
     };
     if rational.is_zero() || rational.numerator().is_negative() {
-        return Err(PlanRequestCause::InvalidValue);
+        return Err(PlanRequestRefusal {
+            pointer: String::new(),
+            cause: PlanRequestCause::InvalidValue,
+        }
+        .into());
     }
     Ok(rational)
 }
 
-fn rational(value: &Rational) -> Value {
-    json!({"type": "rational", "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string()})
+fn rational(
+    value: &Rational,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
+    let numerator = value
+        .numerator()
+        .to_decimal_text(bounds, storage)
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?;
+    let denominator = value
+        .denominator()
+        .to_decimal_text(bounds, storage)
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?;
+    Ok(json!({
+        "type": "rational",
+        "numerator": numerator.as_str(),
+        "denominator": denominator.as_str()
+    }))
 }
 
 /// One plan step as the outcome writes it.
@@ -408,6 +430,8 @@ pub fn plan_outcome(
     result: &mut PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     plan: Option<&RenderedPlan>,
     output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     if matches!(result.cause, Some(PlanStopCause::NativeFailure(_))) {
         if let Some(PlanStopCause::NativeFailure(original)) = result.cause.take() {
@@ -419,7 +443,10 @@ pub fn plan_outcome(
         .objective
         .as_ref()
         .filter(|_| reported)
-        .and_then(|value| header.objective.form().write(value));
+        .map(|value| header.objective.form().write(value, bounds, storage))
+        .transpose()
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?
+        .flatten();
     let mut objective = objective_member(header.objective, objective_value);
     if let Some(step) = result.negative_step {
         objective["negative_step"] = json!(step);
@@ -480,15 +507,27 @@ pub fn plan_outcome(
     document.insert("replay".to_owned(), replay);
     document.insert("certificate".to_owned(), certificate.unwrap_or(Value::Null));
     document.insert("certification".to_owned(), certification);
-    let bound = result.bound.as_ref().and_then(|bound| {
-        header.objective.form().write(&bound.value).map(|value| {
-            json!({
-                "side": "lower",
-                "value": value,
-                "attained": bound.attained,
-            })
+    let bound = result
+        .bound
+        .as_ref()
+        .map(|bound| {
+            header
+                .objective
+                .form()
+                .write(&bound.value, bounds, storage)
+                .map(|value| {
+                    value.map(|value| {
+                        json!({
+                            "side": "lower",
+                            "value": value,
+                            "attained": bound.attained,
+                        })
+                    })
+                })
         })
-    });
+        .transpose()
+        .map_err(|stop| fsl_analyze::plan_search::PlanSearchError::Kernel(Box::new(stop)))?
+        .flatten();
     document.insert("bound".to_owned(), bound.unwrap_or(Value::Null));
     let explored: &fsl_analyze::plan_search::PlanExplored = &result.explored;
     document.insert(
@@ -503,7 +542,7 @@ pub fn plan_outcome(
         result
             .cause
             .take()
-            .map(|cause| cause_member(cause, output_owner))
+            .map(|cause| cause_member(cause, output_owner, bounds, storage))
             .transpose()?
             .unwrap_or(Value::Null),
     );
@@ -563,6 +602,8 @@ fn limits_member(limits: &PlanSearchLimits) -> Value {
 fn cause_member(
     cause: PlanStopCause<RuleStop, RetainedPlanSemanticIncomplete>,
     mut output_owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     Ok(match cause {
         PlanStopCause::NativeFailure(original) => return Err(*original),
@@ -576,7 +617,7 @@ fn cause_member(
             CancelCause::Deadline => "deadline",
         }}),
         PlanStopCause::GridExhausted { dwell_grid } => {
-            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid)})
+            json!({"type": "grid-exhausted", "dwell_grid": rational(&dwell_grid, bounds, storage)?})
         }
         PlanStopCause::CertificateRejected { rule, entry } => {
             json!({"type": "certificate-rejected", "rule": rule.name(), "entry": entry})
@@ -588,20 +629,14 @@ fn cause_member(
             json!({"type": "invariant-undetermined", "invariant": invariant})
         }
         PlanStopCause::SharedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+            family_incomplete_member(&cause, output_owner.as_deref_mut(), bounds, storage)?
         }
         PlanStopCause::FamilySemanticIncomplete(cause) => {
-            family_incomplete_member(&cause, output_owner.as_deref_mut())?
+            family_incomplete_member(&cause, output_owner.as_deref_mut(), bounds, storage)?
         }
         PlanStopCause::RetainedFamilySemanticIncomplete(cause) => {
-            family_incomplete_member(cause.cause(), output_owner)?
+            family_incomplete_member(cause.cause(), output_owner, bounds, storage)?
         }
-        PlanStopCause::MeterIncomplete(incomplete) => json!({
-            "type": "limit-reached",
-            "limit": incomplete.limit_kind.as_str(),
-            "value": incomplete.limit,
-            "setting": format!("accounting.{}", incomplete.limit_kind.as_str()),
-        }),
         PlanStopCause::Inconclusive(cause) => json!({"type": cause.as_str()}),
     })
 }
@@ -611,6 +646,8 @@ fn cause_member(
 fn family_incomplete_member(
     cause: &fsl_foundation::semantic_incomplete::SemanticIncomplete,
     owner: Option<&mut fsl_foundation::budget::OutputAdmission>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Value, fsl_analyze::plan_search::PlanSearchError<RuleStop>> {
     let owner =
         owner.ok_or(fsl_analyze::plan_search::PlanSearchError::IncompleteProjectionPending)?;
@@ -619,23 +656,28 @@ fn family_incomplete_member(
         "code": cause.code,
         "cause": cause.cause,
     });
-    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner)? {
+    if let Some(fields) = fsl_replay::incomplete_fields_json(cause, owner, bounds, storage)? {
         value["fields"] = fields;
     }
     if let Some(index) = cause.occurrence_index {
         value["occurrence_index"] = json!(index);
     }
     if let Some(path) = cause.source_value_path() {
-        value["value_path"] = fsl_replay::runtime_value_path_json(path, Some(owner))?;
+        value["value_path"] = fsl_replay::runtime_value_path_json(
+            path,
+            Some(owner),
+            &fsl_foundation::identity_text::WireLimits::new(bounds, storage),
+        )?;
     }
     Ok(value)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{cause_member, PlanRequest, PlanRequestCause};
-    use filament_exact::{IeeeValue, IeeeWidth, Integer, Rational};
+    use super::{cause_member, PlanRequest, PlanRequestCause, PlanRequestReadError};
+    use filament_exact::{IeeeValue, IeeeWidth, LimitKind, PhysicalStop, Rational, Stop};
     use fsl_analyze::plan_adapter::ValueForm;
+    use fsl_replay_base::test_support::{fixture_rational, scalar_limits, FixtureContext};
     use ix_trace_rs::trace;
     use serde_json::{json, Value};
 
@@ -644,23 +686,54 @@ mod tests {
     #[ix_trace_rs::trace("FR-262-AC-14")]
     fn native_plan_stop_returns_the_original_failure_before_json() {
         use fsl_analyze::plan_search::{PlanSearchError, PlanStopCause};
+        use fsl_eval::simulation::ExpansionStop;
         use fsl_replay::plan_certificate::RuleStop;
-        let stop = fsl_eval::simulation::ExpansionStop::allocation(usize::MAX);
-        let original = PlanSearchError::Expansion(Box::new(stop));
-        assert!(matches!(
-            cause_member(PlanStopCause::NativeFailure(Box::new(original)), None),
-            Err(PlanSearchError::Expansion(_)),
-        ));
-        let original =
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeConstruction(Box::new(stop))));
-        assert!(matches!(
-            cause_member(PlanStopCause::NativeFailure(Box::new(original)), None),
-            Err(PlanSearchError::RuleStopped(_)),
-        ));
+        let fixture = FixtureContext::new();
+        let allocation = || {
+            Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: usize::MAX,
+            })
+        };
+        let cause = |error| {
+            cause_member(
+                PlanStopCause::NativeFailure(Box::new(error)),
+                None,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+        };
+        let returned = cause(PlanSearchError::Expansion(Box::new(
+            ExpansionStop::from_stop(allocation()),
+        )));
+        let Err(PlanSearchError::Expansion(stop)) = returned else {
+            panic!("expected the original expansion stop: {returned:?}");
+        };
+        assert_eq!(stop.kernel.as_deref(), Some(&allocation()));
+
+        let returned = cause(PlanSearchError::RuleStopped(Box::new(
+            RuleStop::NativeConstruction(Box::new(ExpansionStop::from_stop(allocation()))),
+        )));
+        let Err(PlanSearchError::RuleStopped(rule)) = returned else {
+            panic!("expected the original rule stop: {returned:?}");
+        };
+        let RuleStop::NativeConstruction(stop) = *rule else {
+            panic!("expected the native allocation failure: {rule:?}");
+        };
+        assert_eq!(stop.kernel.as_deref(), Some(&allocation()));
     }
 
     fn refusal(member: Value) -> (String, &'static str) {
-        let refusal = PlanRequest::read(&member, "/request/synthesis").unwrap_err();
+        let fixture = FixtureContext::new();
+        let failure = PlanRequest::read(
+            &member,
+            "/request/synthesis",
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .unwrap_err();
+        let PlanRequestReadError::Refused(refusal) = failure else {
+            panic!("expected request refusal, got {failure:?}");
+        };
         (refusal.pointer, refusal.cause.name())
     }
 
@@ -727,11 +800,6 @@ mod tests {
                 "unknown-member",
             ),
             (
-                json!({"accounting": {"steps": 1}}),
-                "/request/synthesis/accounting/steps",
-                "unknown-member",
-            ),
-            (
                 json!({"dwell_grid": 1}),
                 "/request/synthesis/dwell_grid",
                 "wrong-value-kind",
@@ -767,46 +835,6 @@ mod tests {
         assert_eq!(refusal(json!([])).1, PlanRequestCause::MalformedJson.name());
     }
 
-    /// FSpec FR-805-AC-13: the `i2` member states the I2 reader's work bound;
-    /// an absent member leaves it unstated, and each malformed form refuses at
-    /// its own pointer, bare and under a host `synthesis` member.
-    #[test]
-    #[trace("FSpec-FR-805-AC-13")]
-    fn the_i2_member_states_the_reader_work_bound_or_refuses() {
-        let read = |member: Value, pointer: &str| {
-            PlanRequest::read(&member, pointer)
-                .map(|request| request.i2_work_units.map(std::num::NonZeroU64::get))
-        };
-        let base = |i2: Value| json!({"declaration": "Reach", "initial": "s.json", "i2": i2});
-        assert_eq!(
-            read(base(json!({"work_units": 2_000_000})), "/request/synthesis"),
-            Ok(Some(2_000_000))
-        );
-        assert_eq!(
-            read(json!({"declaration": "Reach", "initial": "s.json"}), ""),
-            Ok(None)
-        );
-        for pointer in ["", "/request/synthesis"] {
-            for (i2, path, cause) in [
-                (json!({"nodes": 1}), "/i2/nodes", "unknown-member"),
-                (json!({"work_units": 0}), "/i2/work_units", "invalid-value"),
-                (
-                    json!({"work_units": "5"}),
-                    "/i2/work_units",
-                    "wrong-value-kind",
-                ),
-                (json!([]), "/i2", "wrong-value-kind"),
-            ] {
-                let refusal = read(base(i2.clone()), pointer).unwrap_err();
-                assert_eq!(
-                    (refusal.pointer, refusal.cause.name()),
-                    (format!("{pointer}{path}"), cause),
-                    "{i2}"
-                );
-            }
-        }
-    }
-
     /// FR-090-AC-27: planning's stopped cause retains dynamic family strings,
     /// arbitrary fields and occurrence identity.
     #[test]
@@ -832,12 +860,8 @@ mod tests {
                 Ok(Some(()))
             }
         }
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 256,
-                output_bytes: 4096,
-            },
-        );
+        let fixture = FixtureContext::new();
+        let mut owner = super::super::package_run::output_owner();
         let value = cause_member(
             fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(
                 fsl_foundation::semantic_incomplete::SemanticIncomplete {
@@ -850,6 +874,8 @@ mod tests {
                 },
             )),
             Some(&mut owner),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         assert_eq!(
@@ -862,24 +888,27 @@ mod tests {
                 "occurrence_index": 2,
             })
         );
-        let meter_incomplete = filament_exact::Incomplete {
-            limit_kind: filament_exact::LimitKind::ProjectionBytes,
-            limit: 7,
-            consumed: 7,
-            next_charge: filament_exact::Integer::from(1_i64),
-            charge_point: filament_exact::ChargePoint::FunctionCall,
-        };
+        // A value-limit stop of the search keeps its own setting.
         assert_eq!(
             cause_member(
-                fsl_analyze::plan_search::PlanStopCause::MeterIncomplete(meter_incomplete),
+                fsl_analyze::plan_search::PlanStopCause::LimitReached {
+                    limit: fsl_foundation::stop_record::StopCause::ValueLimit.as_str(),
+                    value: 7,
+                    setting: fsl_foundation::stop_record::limit_setting(
+                        filament_exact::LimitKind::IntegerBits,
+                    )
+                    .to_owned(),
+                },
                 Some(&mut owner),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .unwrap(),
             json!({
                 "type": "limit-reached",
-                "limit": "projection_bytes",
+                "limit": "value-limit",
                 "value": 7,
-                "setting": "accounting.projection_bytes",
+                "setting": "value.integer_bits",
             })
         );
     }
@@ -892,12 +921,8 @@ mod tests {
         use fsl_foundation::semantic_incomplete::{
             IncompleteFields, IncompleteProjectionState, SemanticIncomplete,
         };
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 256,
-                output_bytes: 4096,
-            },
-        );
+        let fixture = FixtureContext::new();
+        let mut owner = super::super::package_run::output_owner();
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -910,6 +935,8 @@ mod tests {
             cause_member(
                 fsl_analyze::plan_search::PlanStopCause::FamilySemanticIncomplete(Box::new(cause)),
                 Some(&mut owner),
+                fixture.bounds(),
+                fixture.storage(),
             ),
             Err(fsl_analyze::plan_search::PlanSearchError::Output(
                 fsl_replay::CauseCodecError::IncompleteProjection(
@@ -922,9 +949,12 @@ mod tests {
     /// FSpec FR-801-AC-7: an override replaces only its member.
     #[test]
     fn a_limit_override_replaces_only_its_member() {
+        let fixture = FixtureContext::new();
         let request = PlanRequest::read(
             &json!({"declaration": "Reach", "initial": "s.json", "limits": {"max_states": 500}}),
             "/request/synthesis",
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         let limits = request.limits.by_setting();
@@ -939,14 +969,17 @@ mod tests {
     /// grammar decides which of `initial` and `dwell_grid` is required.
     #[test]
     fn the_dwell_grid_is_exact_and_the_grammar_selects_its_members() {
+        let fixture = FixtureContext::new();
+        let member = json!({"declaration": "Reach",
+            "dwell_grid": {"type": "rational", "numerator": "1", "denominator": "2"}});
         let hybrid = PlanRequest::read(
-            &json!({"declaration": "Reach",
-                "dwell_grid": {"type": "rational", "numerator": "1", "denominator": "2"}}),
+            &member,
             "/request/synthesis",
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).unwrap();
-        assert_eq!(hybrid.dwell_grid, Some(half));
+        assert_eq!(hybrid.dwell_grid, Some(fixture_rational(1, 2)));
         assert!(hybrid.check_grammar(true, "/request/synthesis").is_ok());
         assert_eq!(
             hybrid
@@ -959,6 +992,8 @@ mod tests {
             &json!({"declaration": "Reach", "initial": "s.json",
                 "dwell_grid": {"type": "decimal", "coefficient": "5", "scale": "1"}}),
             "/request/synthesis",
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         let refusal = with_initial
@@ -966,6 +1001,29 @@ mod tests {
             .unwrap_err();
         assert_eq!(refusal.pointer, "/request/synthesis/initial");
         assert_eq!(refusal.cause, PlanRequestCause::UnknownMember);
+
+        let tight = FixtureContext::new().with_limits(filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..scalar_limits()
+        });
+        let failure = PlanRequest::read(
+            &member,
+            "/request/synthesis",
+            tight.bounds(),
+            tight.storage(),
+        )
+        .expect_err("the denominator requires more than one integer bit");
+        assert!(
+            matches!(
+                failure,
+                PlanRequestReadError::Stopped(Stop::ValueLimit {
+                    limit: LimitKind::IntegerBits,
+                    bound: 1,
+                    ..
+                })
+            ),
+            "{failure:?}"
+        );
     }
 
     /// FSpec FR-805-AC-3 and AC-7: values are written in the typed form,
@@ -973,44 +1031,48 @@ mod tests {
     #[test]
     #[trace("FSpec-FR-802-AC-5", "FSpec-FR-805-AC-3")]
     fn objective_values_are_written_in_the_typed_form() {
-        let tenth =
-            |count: i64| Rational::new(Integer::from(count), Integer::from(10_i64)).unwrap();
+        let fixture = FixtureContext::new();
+        let write = |form: ValueForm, value: Rational| {
+            form.write(&value, fixture.bounds(), fixture.storage())
+                .expect("the objective value writes within fixture bounds")
+        };
         assert_eq!(
-            ValueForm::Decimal { scale: 2 }.write(&tenth(3)),
+            write(ValueForm::Decimal { scale: 2 }, fixture_rational(3, 10)),
             Some(json!({"type": "decimal", "coefficient": "30", "scale": "2"}))
         );
         assert_eq!(
-            ValueForm::Integer.write(&Rational::from_integer(Integer::from(3_i64))),
+            write(ValueForm::Integer, fixture_rational(3, 1)),
             Some(json!({"type": "integer", "value": "3"}))
         );
         assert_eq!(
-            ValueForm::Rational
-                .write(&Rational::new(Integer::from(6_i64), Integer::from(8_i64)).unwrap()),
+            write(ValueForm::Rational, fixture_rational(6, 8)),
             Some(json!({"type": "rational", "numerator": "3", "denominator": "4"}))
         );
         assert_eq!(
-            ValueForm::Quantity {
-                unit: "min".to_owned()
-            }
-            .write(&Rational::from_integer(Integer::from(60_i64))),
+            write(
+                ValueForm::Quantity {
+                    unit: "min".to_owned(),
+                },
+                fixture_rational(60, 1),
+            ),
             Some(json!({"type": "rational", "numerator": "60", "denominator": "1", "unit": "min"}))
         );
         assert_eq!(
-            ValueForm::Float {
-                width: IeeeWidth::Binary32
-            }
-            .write(&Rational::from_integer(Integer::from(
-                IeeeValue::binary32(0x8000_0000).total_order_key(),
-            ))),
+            write(
+                ValueForm::Float {
+                    width: IeeeWidth::Binary32,
+                },
+                fixture_rational(IeeeValue::binary32(0x8000_0000).total_order_key(), 1),
+            ),
             Some(json!({"type":"float32", "bits":"80000000"}))
         );
         assert_eq!(
-            ValueForm::Float {
-                width: IeeeWidth::Binary64
-            }
-            .write(&Rational::from_integer(Integer::from(
-                IeeeValue::binary64(0).total_order_key(),
-            ))),
+            write(
+                ValueForm::Float {
+                    width: IeeeWidth::Binary64,
+                },
+                fixture_rational(IeeeValue::binary64(0).total_order_key(), 1),
+            ),
             Some(json!({"type":"float64", "bits":"0000000000000000"}))
         );
     }

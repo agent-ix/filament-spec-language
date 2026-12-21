@@ -53,7 +53,7 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
             "identity": "test:w21:unit.native", "document": "W21", "formal_revision": 1}},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:w21:unit.native",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+            "native_join": {"storage": 1_u64 << 24}}
     }});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, compile.to_string()).unwrap();
@@ -416,6 +416,7 @@ fn enum_spec_models() -> Vec<(&'static str, &'static str, Vec<u8>)> {
 }
 
 fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let mut expected = Vec::new();
     for package in owners {
         let identity = format!("ix://{package}/Tier");
@@ -424,12 +425,21 @@ fn expected_enum_case_rows(owners: &[&str]) -> Vec<(String, String)> {
             "model",
             "variant_type",
             &identity,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the enum declaration key");
-        let binding = fsl_foundation::node_wire::node_key_to_text(&declaration)
-            .expect("the enum declaration key has wire text");
         for case in ["Gold", "Silver"] {
-            expected.push((format!("e_{case}"), binding.clone()));
+            let binding = fsl_foundation::node_wire::node_key_to_text(
+                &declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the enum declaration key has wire text");
+            expected.push((
+                format!("e_{case}"),
+                binding.as_str().to_owned(),
+            ));
         }
     }
     expected.sort();
@@ -1008,14 +1018,15 @@ fn an_incomplete_export_renders_its_limit() {
 }
 
 fn render(result: &fsl_command::command::RunResult) -> Vec<String> {
-    use filament_exact::Cancel;
     use fsl_inspect::{render_outcome, RenderForm, RenderSources};
+    let render_context = fsl_replay::test_support::FixtureContext::new();
     let rendered = render_outcome(
         result.outcome.as_ref().expect("an outcome document"),
         RenderForm::Text,
         &RenderSources::from_sources(Vec::new()),
         fsl_replay::RenderLimits::default(),
-        &Cancel::new(),
+        render_context.bounds(),
+        render_context.storage(),
     )
     .expect("the document renders");
     rendered
@@ -1045,31 +1056,6 @@ fn an_export_with_no_output_file_renders_none() {
     );
     assert_eq!(lines[lines.len() - 2], "bytes written: 0", "{lines:?}");
     assert_eq!(lines[lines.len() - 1], "output: none", "{lines:?}");
-}
-
-/// FR-1015 "Meter": writing the text charges one `export.work_units` per
-/// output region on top of the node charges, so the least bound that lets
-/// the counter export finish is the node charges plus one per definition.
-#[test]
-fn writing_the_regions_charges_work_units() {
-    let least = |setting: &str| {
-        (1_u64..400)
-            .find(|bound| {
-                let mut member = tla();
-                member["limits"] = json!({ setting: bound });
-                counter_export(member).0 == 0
-            })
-            .expect("a bound that admits the export")
-    };
-    let (exit, value) = counter_export(tla());
-    assert_eq!(exit, 0, "{value}");
-    // The `VARIABLES` comment annotates a declaration, not a definition.
-    let definitions = text(&value).matches("\n\\* fsl: ").count() as u64 - 1;
-    assert_eq!(
-        least("export.work_units"),
-        least("export.nodes") + definitions,
-        "one work unit per written definition on top of the node charges"
-    );
 }
 
 /// Optional references to the same object type retain their key domain and

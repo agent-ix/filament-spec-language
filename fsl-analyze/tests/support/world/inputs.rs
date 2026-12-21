@@ -13,17 +13,32 @@
 //! it holds no certificate, key, expected verdict or checker entry.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use super::CheckedPackage;
+use filament_exact::Stop;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::check::{AdmittedImport, PackageDeclarations};
-use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::intake::{ModelPackageInput, UnitIntakeCause};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use serde_json::{json, Value as Json};
+
+pub(crate) fn package_input_or_panic<T, E: std::fmt::Debug>(
+    result: Result<T, fsl_model_intake::ReadFailure<E>>,
+) -> T {
+    match result {
+        Ok(input) => input,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the test package input admits: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
+}
 
 /// A checked package, the documents it is read with and its initial states. A
 /// test file with more to hold names its own `extra`.
 pub(crate) struct World<E> {
-    pub(crate) package: CheckedPackage,
+    pub(crate) package: Arc<CheckedPackage>,
     pub(crate) documents: ModelDocuments,
     pub(crate) initial: Vec<DocumentRef>,
     pub(crate) extra: E,
@@ -41,8 +56,13 @@ pub(crate) struct ModelDocuments {
 impl ModelDocuments {
     /// The domain package `document`, with no snapshot yet.
     pub(crate) fn new(document: Vec<u8>) -> Self {
+        let context = FixtureContext::new();
         Self {
-            packages: fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+            packages: package_input_or_panic(fsl_model_intake::package_input(
+                [document.as_slice()],
+                context.bounds(),
+                context.storage(),
+            )),
             document,
             snapshots: BTreeMap::new(),
         }
@@ -50,10 +70,14 @@ impl ModelDocuments {
 
     /// The input of a unit that selects no model.
     pub(crate) fn without_models() -> Self {
+        let context = FixtureContext::new();
         Self {
             document: Vec::new(),
-            packages: fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-                .expect("no model documents"),
+            packages: package_input_or_panic(fsl_model_intake::package_input(
+                std::iter::empty::<&[u8]>(),
+                context.bounds(),
+                context.storage(),
+            )),
             snapshots: BTreeMap::new(),
         }
     }
@@ -118,6 +142,7 @@ pub(crate) enum UnitFailure {
     Syntax(String),
     Forms(String),
     Admission(String),
+    Stopped(Stop),
     OperationClauses(String),
     Assembly(String),
 }
@@ -160,12 +185,20 @@ pub(crate) fn declarations(
 ) -> Result<PackageDeclarations, UnitFailure> {
     let context = fsl_cst::ParserContext::new();
     let (parsed, built) = parse_unit(&context, text, source)?;
-    let models = fsl_semantics::model::intake::admit_unit(
+    let fixture = FixtureContext::new();
+    let models = match fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-    )
-    .map_err(|refusal| UnitFailure::Admission(format!("{refusal:?}")))?;
+        fixture.bounds(),
+        fixture.storage(),
+    ) {
+        Ok(models) => models,
+        Err(refusal) => match refusal.cause {
+            UnitIntakeCause::Stopped(stop) => return Err(UnitFailure::Stopped(stop)),
+            cause => return Err(UnitFailure::Admission(format!("{cause:?}"))),
+        },
+    };
     let models = match clauses {
         OperationClauses::Parsed => models
             .with_parsed_operation_clauses(|text| {
@@ -173,7 +206,7 @@ pub(crate) fn declarations(
                     &context,
                     text,
                     fsl_cst::SyntaxLimits::default(),
-                    &filament_exact::Cancel::new(),
+                    fixture.bounds().cancel(),
                 )
             })
             .map_err(|refusal| UnitFailure::OperationClauses(format!("{refusal:?}")))?,
@@ -185,6 +218,8 @@ pub(crate) fn declarations(
         built,
         models,
         imports,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(|refusal| UnitFailure::Assembly(format!("{refusal:?}")))
 }

@@ -35,8 +35,9 @@ typed cause set, without copying or extending its enum in FSL.
 3. Send each resulting fault through replay's existing admission-fault and
    evaluation-fault paths. Inspect terminal classification, diagnostic,
    replay basis and retained typed provenance.
-4. Compare meter events before and after each mapping. Pair with ordinary
-   kernel refusal, Undefined and Incomplete stops and a typed family refusal.
+4. Verify mapping does not invoke evaluation or alter the received fault.
+   Pair with ordinary kernel refusal, Undefined and Incomplete stops and a
+   typed family refusal.
    Include an FSL-owned `boolean-value-expected` fault as a provenance-negative
    control, without manufacturing a kernel payload for it.
 
@@ -53,8 +54,8 @@ kernel cause requires explicit enumeration, not a fallback cause.
 Public mappings retain `CallFailure::Fault` and the original stage, invariant
 and typed provenance. Both replay fault paths produce Failed with an
 internal-failure diagnostic and unavailable basis; neither produces an
-ordinary-refusal Inconclusive terminal. Mapping adds no meter event and does
-not erase earlier charges. Ordinary refusal/undefined/incomplete controls
+ordinary-refusal Inconclusive terminal. Mapping performs no evaluation and
+preserves the received cause. Ordinary refusal/undefined/incomplete controls
 retain their existing outcomes; an ordinary replay refusal remains
 Inconclusive. The FSL-owned negative control has no synthetic kernel cause.
 

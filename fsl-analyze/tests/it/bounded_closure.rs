@@ -13,7 +13,8 @@
 //! bound, an interval in an operand and past operators, which have no
 //! canonical bounded state yet (Remaining work: QSL-878).
 
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::automaton::{AutomatonStateKey, BoundedState, BoundedTranslation, StateContext};
@@ -29,7 +30,8 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::counter::{reference, subject, value, Letters, UNLIMITED};
+use crate::counter::{reference, subject, value, Letters};
+use fsl_replay_base::test_support::{fixture_key, fixture_rational, FixtureContext};
 use crate::lasso_support::{bounded_fixture, bounded_fixture_on, bounded_fixture_over_with_mode};
 use crate::liveness_support::Fixture;
 
@@ -47,16 +49,16 @@ impl ModelLetters for Condition {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
-        self.atoms.atom(atom, instance, state, meter)
+        self.atoms.atom(atom, instance, state, ctx)
     }
 
     fn activation(
         &self,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(match (self.when)(value(state, &instance.key)) {
             Some(true) => AtomReading::True,
@@ -67,11 +69,15 @@ impl ModelLetters for Condition {
         })
     }
 
-    fn reads(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> crate::units::Reads {
-        self.atoms.reads(atom)
+    fn reads(
+        &self,
+        atom: filament_checked::model::temporal::FormulaNodeId,
+        ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
+        self.atoms.reads(atom, ctx)
     }
 
-    fn activation_reads(&self) -> crate::units::Reads {
+    fn activation_reads(&self, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 }
@@ -167,15 +173,19 @@ impl Bounded {
 
     fn request(&self) -> CertificateRequest<'_> {
         let fixture = &self.fixture;
+        let root = crate::route::TestRoot::new();
         CertificateRequest {
             temporal_clock_selections: &fixture.temporal_clock_selections,
-            subject: fsl_analyze::analyze::checked_model_subject(&subject(
-                &fixture.package,
-                &fixture.documents,
-                fixture.initial.clone(),
-                &fixture.keys,
-                UNLIMITED,
-            ))
+            subject: fsl_analyze::analyze::checked_model_subject(
+                &subject(
+                    &fixture.package,
+                    &fixture.documents,
+                    fixture.initial.clone(),
+                    &fixture.keys,
+                ),
+                &root.exec(),
+            )
+            .expect("bounded subject identity")
             .expect("the subject names its package"),
             item: fsl_analyze::model_check::ModelCheckRequest::check_item(
                 &self.item(),
@@ -186,7 +196,7 @@ impl Bounded {
                 &fixture.package,
                 &fixture.temporal_clock_selections,
                 fsl_package::EmitLimits::fixture(),
-                &filament_exact::Cancel::new(),
+                root.bounds().cancel(),
             )
             .map(Some),
             smt_encoding: fsl_replay::SmtEncodingLimits::default(),
@@ -210,7 +220,6 @@ impl Bounded {
                     &fixture.documents,
                     fixture.initial.clone(),
                     &fixture.keys,
-                    UNLIMITED,
                 ),
                 item: self.item(),
                 max_depth,
@@ -219,20 +228,21 @@ impl Bounded {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("checked")
     }
 
     fn translation(&self) -> BoundedTranslation {
         let fixture = &self.fixture;
+        let context = FixtureContext::new();
         let identity = ClauseIdentity::resolve(
             fsl_package::provide_package,
             &fixture.package,
             &fixture.documents.packages,
             &fixture.clauses[0],
             &fixture.temporal_clock_selections,
-            &Cancel::new(),
+            (context.bounds(), context.storage()),
             fsl_package::EmitLimits::fixture(),
         )
         .expect("the package declares the clause");
@@ -255,18 +265,18 @@ impl Bounded {
                 &fixture.documents,
                 fixture.initial.clone(),
                 &fixture.keys,
-                UNLIMITED,
             )
             .simulation,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the subject admits");
         let mut state: ModelSimState = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .remove(0);
         while value(&state, "c") != v {
             state = system
-                .successors(&state)
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
                 .expect("expands")
                 .successors
                 .remove(0)
@@ -277,6 +287,7 @@ impl Bounded {
                 .state_key(
                     &state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .expect("encodes");
             fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
@@ -343,15 +354,14 @@ fn check(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the request is checked")
 }
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -469,7 +479,6 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 clause.fixture.temporal_clock_selections.clone(),
             ),
@@ -482,6 +491,7 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
@@ -507,7 +517,6 @@ fn bounded_settlement_requires_the_original_configured_clock() {
             fsl_replay::ModelSettlementRequest {
                 certificate: &request,
                 limits: &ModelCheckLimits::default(),
-                cancel: &Cancel::new(),
                 clocks,
                 reading: None,
                 replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -518,6 +527,7 @@ fn bounded_settlement_requires_the_original_configured_clock() {
                 )),
             },
             &mut output_owner,
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let original = &clause.fixture.temporal_clock_selections;
@@ -704,7 +714,7 @@ fn a_stopped_bounded_check_names_what_stopped_it() {
         (transitions, stop(ModelCheckLimit::MaxTransitions, 1)),
     ] {
         assert_temporal_check!(
-            check_closure(&request, &proof, &limits, &Cancel::new()).expect("checked"),
+            check_closure(&request, &proof, &limits, &mut crate::route::TestRoot::new().exec()).expect("checked"),
             expected
         );
     }
@@ -751,12 +761,11 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         timed: None,
         failures: Vec::new(),
         identity: fsl_package::ObligationIdentity::new(
-            filament_exact::NodeKey::new(
+            fixture_key(
                 "fixture",
                 vec![filament_exact::PathSegment::Text("formula".to_owned())],
                 0,
-            )
-            .unwrap(),
+            ),
             None,
             0,
         ),
@@ -764,7 +773,7 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         targets: vec![key.clone()],
         values: vec![fsl_replay::ExactProbabilityValue {
             state: key.clone(),
-            value: filament_exact::Rational::from_integer(filament_exact::Integer::one()),
+            value: fixture_rational(1, 1),
         }],
         ranking: vec![(key, 0)],
         policy: None,
@@ -775,7 +784,7 @@ fn a_formula_product_embeds_the_real_complete_monitor_without_inner_transport() 
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: u64::MAX,
     };
     let bytes = fsl_replay::write_probability_certificate(&document, limits, &Cancel::new())
         .expect("structural formula keys admit");
@@ -814,7 +823,6 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Err(fsl_replay::ReplayRefusal::Fault(
@@ -825,6 +833,7 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
@@ -925,7 +934,6 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 clause.fixture.temporal_clock_selections.clone(),
             ),
@@ -938,6 +946,7 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);
@@ -1392,7 +1401,6 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 clause.fixture.temporal_clock_selections.clone(),
             ),
@@ -1405,6 +1413,7 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert_eq!(record.label(), ResultLabel::Proved);

@@ -8,7 +8,7 @@
 //!   retained as an [`AuthenticatedBinding`] (FR-522).
 //! * [`IdentityBuilder`]: the result identity is an equality of the members
 //!   a result was computed from (FR-522).
-//! * [`TemporalEvidenceLimits`], [`CallMeter`] and [`EvidenceUsage`]: the
+//! * [`TemporalEvidenceLimits`], [`CallCounters`] and [`EvidenceUsage`]: the
 //!   thirteen counters, their ceilings and the `temporal_evidence.*`
 //!   settings, with the stop scope of one call (FR-523).
 
@@ -29,8 +29,8 @@ mod work;
 
 /// Selected evaluator failure types returned by temporal evidence calls.
 pub use filament_eval::{CallAdmissionFailure, CallAdmissionLocus, CallFailure};
-/// Selected meter and limit types used by temporal evidence calls.
-pub use filament_exact::{LimitKind, Meter, ScalarLimits, Undefined};
+/// Selected limit types used by temporal evidence calls.
+pub use filament_exact::{LimitKind, Undefined};
 
 pub use super::facts::{ClauseFacts, ClauseFormula};
 pub use activation::{
@@ -43,7 +43,7 @@ pub use binding::{
     MismatchedDimension, TraceBinding, ADMIT_STAGE,
 };
 pub use call::{evaluate_temporal_evidence, matches_result_identity, EvaluatedEvidence};
-pub use counters::{CallMeter, ClauseStop, EvidenceStop, LimitReached, Visit};
+pub use counters::{CallCounters, ClauseStop, Counts, EvidenceStop, LimitReached, Visit};
 pub use identity::{
     IdentityBuilder, IdentityMember, InputIdentity, MemberEncoder, MemberFault, ResultIdentity,
 };

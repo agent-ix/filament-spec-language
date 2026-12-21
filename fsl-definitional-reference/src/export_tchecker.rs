@@ -112,7 +112,7 @@ fn constraint(
     Ok(format!(
         "{}{operator}{}",
         clock.name(),
-        constraint.bound().numerator()
+        crate::exact::exact().text(constraint.bound().numerator())?
     ))
 }
 
@@ -212,7 +212,7 @@ fn operation<'graph>(
     }
     Ok(Operation {
         name,
-        receiver: object.reference.clone(),
+        receiver: crate::exact::exact().copy_value(&object.reference)?,
         preconditions: data_of(StateClauseKind::Precondition),
         postconditions: data_of(StateClauseKind::Postcondition),
         data_guards,
@@ -391,18 +391,8 @@ pub fn export_tchecker(
     let mut system = String::new();
     // Writing to a `String` cannot fail.
     for (location, valuation) in order.iter().enumerate() {
-        let fields: Vec<String> = valuations[*valuation]
-            .entries()
-            .map(|((object, field), value)| {
-                let value = match value {
-                    Value::Boolean(value) => value.to_string(),
-                    Value::Integer(value) => value.to_string(),
-                    _ => "?".to_owned(),
-                };
-                format!("{object}.{field}={value}")
-            })
-            .collect();
-        let _ = writeln!(system, "# l{location}: {}", fields.join(" "));
+        let fields = valuations[*valuation].valuation_text()?;
+        let _ = writeln!(system, "# l{location}: {}", fields);
     }
     let _ = writeln!(system, "system:oracle");
     for operation in &operations {

@@ -9,7 +9,7 @@
 
 use filament_checked::node::NodeId;
 use filament_checked::node::NodeKind;
-use filament_exact::{Identifier, IllTypedCause, NodeKey, UnionMember, ValueType};
+use filament_exact::{IllTypedCause, NodeKey, UnionMember, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -24,6 +24,8 @@ use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
 
 use super::mint_union_member_key;
+use crate::check::declaration_copy;
+use crate::check::test_exact::{bounds, copied, node_key_of, storage};
 use super::{ExhaustivenessObligation, SumCaseCause};
 use crate::check::check::{bind_parameters, Scope, Signatures, Typer};
 use crate::check::{
@@ -72,6 +74,8 @@ fn unit(declarations: &str) -> Unit {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("the unit assembles: {refusal:?}"));
     Unit { package }
@@ -110,14 +114,12 @@ impl Unit {
     /// The scope the package's own declarations give.
     fn scope(&self) -> Scope {
         let package = &self.package;
-        Scope::new(
-            package.types.clone(),
-            package.operations.clone(),
-            package.enums.clone(),
-            package.aliases.clone(),
-            package.model_operations.clone(),
-            package.ieee_profile.clone(),
-            Vec::new(),
+        scope_of_types(
+            self,
+            package
+                .types
+                .checked_copy(bounds(), storage())
+                .expect("the types copy"),
         )
     }
 
@@ -132,15 +134,14 @@ impl Unit {
         let (parameters, result) = package
             .resolved_signatures
             .get(0)
-            .cloned()
             .expect("the assembler resolved f's signature");
         let function = &package.functions[0];
         let signatures = Signatures::default();
         let mut nodes = 0;
         let mut typer = Typer::new(scope, &signatures, limits, &mut nodes, clause);
         let location = Self::body();
-        let typed = bind_parameters(&mut typer, &parameters, &location)
-            .and_then(|()| typer.check_as(&function.body, &result, &location));
+        let typed = bind_parameters(&mut typer, parameters, &location)
+            .and_then(|()| typer.check_as(&function.body, result, &location));
         drop(typer);
         (typed, nodes)
     }
@@ -167,7 +168,7 @@ fn locals(node: CheckedNode<'_>) -> Vec<(Slot, ValueType)> {
     let mut stack = vec![node];
     while let Some(node) = stack.pop() {
         if let NodeKind::Local(slot) = node.kind() {
-            found.push((*slot, node.value_type().clone()));
+            found.push((*slot, copied(node.value_type())));
         }
         stack.extend(node.children());
     }
@@ -472,15 +473,15 @@ fn a_case_adds_no_claim_and_its_arm_bodies_are_claim_sites() {
         .package
         .resolved_signatures
         .get(0)
-        .cloned()
         .expect("f's signature");
     let claims = crate::check::claims::claims_of(
         body.root(),
-        &parameters,
+        parameters,
         &Unit::body(),
         &unit.package.types,
         &crate::check::source_facts::SourceFactsCell::default(),
         u64::MAX,
+        crate::check::test_exact::exact(),
     )
     .expect("the claims walk finds the binders of every arm");
     // `r * r`, `(r * r) * 3` and `w * h`; none at the `case` itself.
@@ -533,7 +534,7 @@ fn union_value(body: &CheckedBody) -> (NodeKey, usize, Vec<(&NodeKind<NodeId>, V
     };
     let arguments = arguments
         .iter()
-        .map(|id| (root.at(*id).kind(), root.at(*id).value_type().clone()))
+        .map(|id| (root.at(*id).kind(), copied(root.at(*id).value_type())))
         .collect();
     (declaration.clone(), *member, arguments)
 }
@@ -677,8 +678,8 @@ fn a_construction_checks_the_same_under_every_clause_kind() {
 
 /// A structural key for a second union named `q`, distinguished by `key`.
 fn other_union_key(key: u8) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
+    node_key_of(
+        "fixture",
         vec![filament_exact::PathSegment::Text(format!("other-q-{key}"))],
         0,
     )
@@ -695,8 +696,9 @@ fn union_q(key: u8, members: &[(&str, Vec<ValueType>)]) -> CompositeDeclaration 
                 .iter()
                 .map(|(name, payload)| {
                     UnionMemberDeclaration::resolved(
-                        Identifier::new(*name).expect("an identifier"),
-                        payload.clone(),
+                        crate::check::test_exact::identifier(name),
+                        declaration_copy::value_types(payload, bounds(), storage())
+                            .expect("the payload copies"),
                     )
                 })
                 .collect(),
@@ -707,16 +709,17 @@ fn union_q(key: u8, members: &[(&str, Vec<ValueType>)]) -> CompositeDeclaration 
 /// The scope of `unit` with `extra` composites and `enums` added to it.
 fn scope_over(unit: &Unit, extra: Vec<CompositeDeclaration>, enums: Vec<EnumBinding>) -> Scope {
     let package = &unit.package;
-    let declared: Vec<CompositeDeclaration> =
-        package.types.composites().cloned().chain(extra).collect();
-    Scope::new(
-        TypeEnvironment::new(declared, []).expect("the composites are admitted"),
-        package.operations.clone(),
-        package.enums.iter().cloned().chain(enums).collect(),
-        package.aliases.clone(),
-        package.model_operations.clone(),
-        package.ieee_profile.clone(),
-        Vec::new(),
+    let declared: Vec<CompositeDeclaration> = package
+        .types
+        .composites()
+        .map(|declaration| declaration_copy::composite(declaration, bounds(), storage()))
+        .chain(extra.into_iter().map(Ok))
+        .collect::<Result<_, _>>()
+        .expect("the composites copy");
+    scope_with(
+        unit,
+        crate::check::test_exact::type_environment(declared, []),
+        enums,
     )
 }
 
@@ -824,16 +827,28 @@ fn an_enum_member_and_a_tuple_constructor_resolve_as_before_unions() {
 
 /// The scope of `unit` over `types`.
 fn scope_of_types(unit: &Unit, types: TypeEnvironment) -> Scope {
+    scope_with(unit, types, Vec::new())
+}
+
+/// The scope of `unit` over `types`, with `enums` added to its own.
+fn scope_with(unit: &Unit, types: TypeEnvironment, enums: Vec<EnumBinding>) -> Scope {
     let package = &unit.package;
     Scope::new(
         types,
-        package.operations.clone(),
-        package.enums.clone(),
-        package.aliases.clone(),
+        package
+            .operations
+            .checked_copy(bounds(), storage())
+            .expect("the operations copy"),
+        package.enums.iter().cloned().chain(enums).collect(),
+        declaration_copy::parameters(&package.aliases, bounds(), storage())
+            .expect("the aliases copy"),
         package.model_operations.clone(),
         package.ieee_profile.clone(),
         Vec::new(),
+        bounds(),
+        storage(),
     )
+    .expect("the scope fits the roomy context")
 }
 
 /// `unit`'s types with every union sealed under the final key `final_key`
@@ -841,7 +856,11 @@ fn scope_of_types(unit: &Unit, types: TypeEnvironment) -> Scope {
 /// that final key. The final declaration key of a union is the checked node
 /// id of its type node (FR-319), which lowering owns; a test chooses one.
 fn sealed_types(unit: &Unit, final_key: impl Fn(NodeKey) -> NodeKey) -> TypeEnvironment {
-    let mut types = unit.package.types.clone();
+    let mut types = unit
+        .package
+        .types
+        .checked_copy(bounds(), storage())
+        .expect("the types copy");
     let unions: Vec<(NodeKey, Vec<String>)> = types
         .composites()
         .filter_map(|declaration| match declaration.shape() {
@@ -859,11 +878,11 @@ fn sealed_types(unit: &Unit, final_key: impl Fn(NodeKey) -> NodeKey) -> TypeEnvi
         let key = final_key(handle.clone());
         let bindings = members
             .into_iter()
-            .map(|member| UnionMember::from_admitted(key.clone(), member))
+            .map(|member| UnionMember::construct(key.clone(), member, bounds(), storage()))
             .collect::<Result<Vec<_>, _>>()
             .expect("nonempty member names");
         types
-            .seal_union_verified(handle, key, bindings)
+            .seal_union_verified(handle, key, bindings, bounds(), storage())
             .expect("the union seals under its final key");
     }
     types
@@ -879,9 +898,18 @@ fn a_union_member_variant_id_is_its_member_key_and_selects_only_its_union() {
     );
     // A final key distinct from the handle, so a test cannot confuse them.
     let final_of = |handle: NodeKey| {
-        let mut path = handle.path();
+        let mut path: Vec<filament_exact::PathSegment> = handle
+            .view()
+            .path()
+            .map(|segment| match segment {
+                filament_exact::PathSegmentView::Text(text) => {
+                    filament_exact::PathSegment::Text(text.to_owned())
+                }
+                filament_exact::PathSegmentView::Node(_) => panic!("fixture paths are text"),
+            })
+            .collect();
         path.push(filament_exact::PathSegment::Text("final".to_owned()));
-        NodeKey::new(handle.package(), path, 0).expect("a structural final key")
+        node_key_of(handle.package(), path, 0).expect("a structural final key")
     };
     let types = sealed_types(&unit, final_of);
 
@@ -889,15 +917,18 @@ fn a_union_member_variant_id_is_its_member_key_and_selects_only_its_union() {
     // the declared position, and its member key sits under the union.
     let shape = final_of(unit.key("Shape"));
     for (position, member) in ["Empty", "Circle", "Rect"].into_iter().enumerate() {
-        let variant = mint_union_variant_id(shape.clone(), member).expect("a member name");
-        let member_key = mint_union_member_key(&shape, member).expect("a member key");
-        assert_eq!(
-            member_key.path().last(),
-            Some(&filament_exact::PathSegment::Text(member.to_owned())),
+        let variant = mint_union_variant_id(shape.clone(), member, bounds(), storage()).expect("a member name");
+        let member_key = mint_union_member_key(&shape, member, bounds(), storage()).expect("a member key");
+        assert!(
+            matches!(
+                member_key.view().path().last(),
+                Some(filament_exact::PathSegmentView::Text(text)) if text == member
+            ),
             "{member}"
         );
         let (found, declared) = types
-            .union_member(unit.key("Shape"), variant)
+            .union_member(&unit.key("Shape"), &variant, bounds())
+            .expect("the lookup completes")
             .expect("the sealed union resolves its member");
         assert_eq!(found, position);
         assert_eq!(declared.identifier(), member);
@@ -907,17 +938,37 @@ fn a_union_member_variant_id_is_its_member_key_and_selects_only_its_union() {
     let (a, b) = (final_of(unit.key("A")), final_of(unit.key("B")));
     let enum_key = unit.package.enums[0].declaration.key();
     let ids = [
-        mint_union_variant_id(a, "X").expect("a member name"),
-        mint_union_variant_id(b, "X").expect("a member name"),
-        mint_variant_id(enum_key, "X").expect("a case name"),
+        mint_union_variant_id(a, "X", bounds(), storage()).expect("a member name"),
+        mint_union_variant_id(b, "X", bounds(), storage()).expect("a member name"),
+        mint_variant_id(enum_key, "X", bounds(), storage()).expect("a case name"),
     ];
     assert!(ids[0] != ids[1] && ids[0] != ids[2] && ids[1] != ids[2]);
 
     // A `VariantId` selects only its own union's member.
-    assert!(types.union_member(unit.key("A"), ids[0].clone()).is_some());
-    assert!(types.union_member(unit.key("A"), ids[1].clone()).is_none());
-    assert!(types.union_member(unit.key("A"), ids[2].clone()).is_none());
-    assert!(types.union_member(unit.key("B"), ids[0].clone()).is_none());
+    assert!(
+        types
+            .union_member(&unit.key("A"), &ids[0], bounds())
+            .expect("the lookup completes")
+            .is_some()
+    );
+    assert!(
+        types
+            .union_member(&unit.key("A"), &ids[1], bounds())
+            .expect("the lookup completes")
+            .is_none()
+    );
+    assert!(
+        types
+            .union_member(&unit.key("A"), &ids[2], bounds())
+            .expect("the lookup completes")
+            .is_none()
+    );
+    assert!(
+        types
+            .union_member(&unit.key("B"), &ids[0], bounds())
+            .expect("the lookup completes")
+            .is_none()
+    );
 }
 
 #[trace("FR-319-AC-3", "TC-826")]
@@ -988,7 +1039,11 @@ fn refused_over(parameters: &str, result: &str, body: &str) -> SemanticCheckRefu
 fn a_case_result_type_follows_the_expectation_then_the_arm_bodies() {
     let arm = |index: usize| Unit::body().child(0).child(1 + index);
     let int = |lower: i64, upper: i64| {
-        ValueType::Int(filament_exact::IntegerInterval::new(lower.into(), upper.into()).unwrap())
+        ValueType::Int(
+            crate::check::test_exact::exact()
+                .interval(lower.into(), upper.into())
+                .unwrap(),
+        )
     };
 
     // An expectation `Int[0, 100]` is the result type.

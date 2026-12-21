@@ -102,11 +102,13 @@ document and the counterexample alone, by re-evaluating the body over the
 named traces. A counterexample whose trace identities or positions are
 edited does not reproduce.
 
-Replay uses one replay-stage scalar meter over the complete quantifier
-evaluation, under the original caller's `ScalarLimits`. It does not reset
-that meter between positions or tuples. A scalar stop retains its native
-accounting cause, and cancellation retains the original invocation's cause;
-neither is a fabricated refutation or an evaluator invariant failure.
+Replay bounds the quantifier search with finite caller-owned tuple and
+position counts. It counts each tuple and each temporal-node/joint-position
+visit as a discrete visit in its owning search stage; counts are not shared
+across evaluator stages. When a count, value or storage bound stops replay,
+it returns the common `StopRecord` and no truth value. Deadline and
+cancellation stops use that same record and preserve their cause. No stopped
+tuple is treated as a refutation or an evaluator invariant failure.
 
 ### Decision: the trace domain is a record type, and the traces are request data
 
@@ -127,7 +129,7 @@ stays incomplete, because FSpec FR-191 forbids comparing unrelated positions.
 | FR-898-AC-3 | Over a closed population of three traces in which equal `in` values always give equal `out` values, `Det` settles `proved`. With a third trace whose `out` differs at position 1, it settles `refuted`, naming the two traces and joint position 1. | Test (TC-2535) |
 | FR-898-AC-4 | `forall trace a exists trace b { a.out = b.in }` and `exists trace b forall trace a { a.out = b.in }` over one population give different results, as FSpec FR-191-AC-2 requires. A population of four traces under `bounded 3` settles `requires-bound` naming 3. An open population with AC-3's actual violating tuple settles `refuted`; an open population with no decisive refutation settles `inconclusive`. A duplicate trace identity, including an identical repeated trace, refuses at its `identity` member. | Test (TC-2535) |
 | FR-898-AC-5 | A body that reads `a` at position 2 when trace `a` has two records leaves that tuple incomplete: the clause settles `inconclusive`, unless another tuple refutes it. | Test (TC-2535) |
-| FR-898-AC-6 | `fsl-replay` reproduces AC-3's refutation from the population and the counterexample. The counterexample with one trace identity swapped, or the joint position changed, does not reproduce. Replay keeps one cumulative replay-stage meter under the original scalar limits across positions and tuples, and preserves native accounting and cancellation causes. | Test (TC-2535) |
+| FR-898-AC-6 | `fsl-replay` reproduces AC-3's refutation from the population and the counterexample. The counterexample with one trace identity swapped, or the joint position changed, does not reproduce. Replay applies its finite caller-owned tuple and position bounds across the search, and a denied next tuple or visit returns the common `StopRecord`; no work total is compared. Cancellation preserves its cause in that record. | Test (TC-2535) |
 | FR-898-AC-7 | `Det` of AC-1 under event-position, compiled with `clocks` `{"t": {"kind": "event_position", "sequence_authority": "obs"}}`, emits two `temporal_bindings` rows at its `hyperproperty` node and `claim` occurrence, `trace` `a` then `b`, each with `clock_name` `t` and that configuration, and the package is admitted; the same compile with no `clocks` member, with an extra unused role, or with a `fixed_sample` configuration for `t` refuses with no package. | Test (TC-3001) |
 | FR-898-AC-8 | A finite population admits states only as canonical tagged values of the declared record type `Q`. It refuses a record with a wrong type, missing/extra fields, wrong field types or values outside their declared bounds at the offending state/field JSON Pointer. Any repeated trace identity, including an identical repetition, is refused at the repeated identity's pointer; an empty trace is refused at its `states` pointer. | Test (FSpec TC-1786) |
 

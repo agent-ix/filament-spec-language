@@ -13,7 +13,9 @@ const CONTEXT: &str =
     r#"[["deadlock-freedom"],"filament.temporal.event-position.false-extension/v1","origin",[]]"#;
 const PROPERTY: &str = r#"["property-automaton-context/v1","bounded","ordinary",["2"],[[["0",["atom","0"]],["1",["not","0"]],["2",["future","always",["closed","0","10"],null,"0"]],["3",["future","eventually",["closed","0","10"],null,"1"]],["4",["future","eventually",["closed","0","100"],null,"2"]],["5",["future","always",["closed","0","100"],null,"3"]]],[false,false,true,true,true,true],["0","1","2","3","4","5"]],["property-state/v1",["4"],[],[],[]],[null,null,null,null,null]]"#;
 
-fn formula(body: &str) -> CheckedFormula {
+fn with_formula<R>(body: &str, use_formula: impl FnOnce(&CheckedFormula) -> R) -> R {
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -38,13 +40,15 @@ fn formula(body: &str) -> CheckedFormula {
         unit,
         fsl_semantics::model::intake::SelectedModels::default(),
         Vec::new(),
+        ctx.bounds(),
+        ctx.builder(),
     )
     .unwrap();
     let clauses = check_clauses(&package);
     let [Ok(clause)] = clauses.as_slice() else {
         panic!("{clauses:?}")
     };
-    clause.0.formula().clone()
+    use_formula(clause.0.formula())
 }
 
 fn context() -> StateContext {
@@ -57,7 +61,9 @@ fn context() -> StateContext {
 }
 
 fn monitor(body: &str) -> BoundedMonitor {
-    BoundedMonitor::new(&formula(body), &context(), 1000).unwrap()
+    with_formula(body, |formula| {
+        BoundedMonitor::new(formula, &context(), 1000).unwrap()
+    })
 }
 
 fn expected(body: &str) -> Vec<u8> {
@@ -249,15 +255,19 @@ fn allocation_order_is_not_identity_and_limits_are_typed() {
         Err(MonitorError::UnknownState)
     );
     assert!(matches!(
-        BoundedMonitor::new(&formula(body), &context(), 0),
+        with_formula(body, |formula| BoundedMonitor::new(formula, &context(), 0)),
         Err(MonitorError::StateLimit { limit: 0 })
     ));
-    let mut capped = BoundedMonitor::new(&formula(body), &context(), 1).unwrap();
+    let mut capped = with_formula(body, |formula| {
+        BoundedMonitor::new(formula, &context(), 1).unwrap()
+    });
     assert_eq!(
         capped.start(false),
         Err(MonitorError::StateLimit { limit: 1 })
     );
-    let mut capped = BoundedMonitor::new(&formula(body), &context(), 2).unwrap();
+    let mut capped = with_formula(body, |formula| {
+        BoundedMonitor::new(formula, &context(), 2).unwrap()
+    });
     let state = capped.start(false).unwrap();
     assert_eq!(capped.start(false).unwrap(), state);
     assert_eq!(
@@ -275,27 +285,28 @@ fn admission_is_derived_from_checked_syntax_and_context() {
         "always[0,2] holds(true)",
         "eventually[0,100] always[0,10] holds(true)",
     ] {
-        let formula = formula(body);
-        assert!(BoundedMonitor::supports(
-            &formula,
-            TemporalProfile::EventPositionFalseExtension
-        ));
-        assert!(!BoundedMonitor::supports(
-            &formula,
-            TemporalProfile::InfiniteTrace
-        ));
-        let mut foreign = context();
-        foreign.profile = TemporalProfile::InfiniteTrace;
-        assert!(matches!(
-            BoundedMonitor::new(&formula, &foreign, 1000),
-            Err(MonitorError::Unsupported)
-        ));
-        foreign = context();
-        foreign.activation = ContextActivation::Each;
-        assert!(matches!(
-            BoundedMonitor::new(&formula, &foreign, 1000),
-            Err(MonitorError::Unsupported)
-        ));
+        with_formula(body, |formula| {
+            assert!(BoundedMonitor::supports(
+                formula,
+                TemporalProfile::EventPositionFalseExtension
+            ));
+            assert!(!BoundedMonitor::supports(
+                formula,
+                TemporalProfile::InfiniteTrace
+            ));
+            let mut foreign = context();
+            foreign.profile = TemporalProfile::InfiniteTrace;
+            assert!(matches!(
+                BoundedMonitor::new(formula, &foreign, 1000),
+                Err(MonitorError::Unsupported)
+            ));
+            foreign = context();
+            foreign.activation = ContextActivation::Each;
+            assert!(matches!(
+                BoundedMonitor::new(formula, &foreign, 1000),
+                Err(MonitorError::Unsupported)
+            ));
+        });
     }
     for body in [
         "eventually[1,2] holds(true)",
@@ -303,14 +314,15 @@ fn admission_is_derived_from_checked_syntax_and_context() {
         "always[0,2] eventually[0,1] holds(true)",
         "holds(true) and holds(false)",
     ] {
-        let formula = formula(body);
-        assert!(
-            !BoundedMonitor::supports(&formula, TemporalProfile::EventPositionFalseExtension),
-            "{body}"
-        );
-        assert!(matches!(
-            BoundedMonitor::new(&formula, &context(), 1000),
-            Err(MonitorError::Unsupported)
-        ));
+        with_formula(body, |formula| {
+            assert!(
+                !BoundedMonitor::supports(formula, TemporalProfile::EventPositionFalseExtension),
+                "{body}"
+            );
+            assert!(matches!(
+                BoundedMonitor::new(formula, &context(), 1000),
+                Err(MonitorError::Unsupported)
+            ));
+        });
     }
 }

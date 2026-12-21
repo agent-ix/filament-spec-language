@@ -18,7 +18,7 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
         };
         let mut binding = None;
         let mut report = super::super::run_compiling(
-            request,
+            &request,
             &[],
             false,
             None,
@@ -26,6 +26,7 @@ fn run(request: ClauseRunRequest) -> (ClauseRunReport, Option<Json>) {
             super::super::ClauseObservers {
                 retain_source_map: Some(&mut retain),
                 consequent_limits: None,
+                cancel_override: None,
             },
             &mut binding,
         )

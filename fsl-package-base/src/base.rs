@@ -6,8 +6,8 @@ use alloc::{string::String, vec::Vec};
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     CheckedCapability, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedPackageEvidence, CheckedPackageHostAllocationFailed, CheckedPackageRefusal,
-    CheckedPackageRefusalCode, CheckedRational, CheckedSourceMapEntry,
+    CheckedPackageEvidence, CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedRational,
+    CheckedSourceMapEntry,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
@@ -67,7 +67,7 @@ pub struct SourceObjectMemberFacts {
     pub presence: filament_exact::Presence,
     /// The field's checked original value type; `None` for a clock entry,
     /// which has no Exact value type.
-    pub value_type: Option<filament_exact::ValueType>,
+    pub value_type: Option<std::sync::Arc<filament_exact::ValueType>>,
 }
 
 /// One operation a source object type itself declares, as its FR-569
@@ -121,9 +121,9 @@ pub enum SourceMapDefect {
     Provenance(#[from] InvalidProvenance),
 }
 
-/// Why the reader could not admit the offered bytes (ADR-011 §4). Distinct
-/// from a [`fsl_foundation::diagnostic::LimitExceeded`]: a refusal names a
-/// defect in the input, never a resource ceiling (FR-322-AC-9).
+/// Why the reader could not admit the offered bytes (ADR-011 §4). A refusal
+/// names a defect in the input. Structural ceilings and bounded execution
+/// stops travel separately through the stage outcome (FR-322-AC-9).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum V2ReadRefusal {
     /// IR refused the contract version (ADR-013 O-22), located at the
@@ -165,35 +165,6 @@ pub enum V2ReadRefusal {
     /// A broken invariant between IR's reader and this one (ADR-013 T-4).
     #[error("internal fault: {} broke {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
-    /// The host refused storage the strict reader had already admitted.
-    #[error(
-        "host allocation failed during {:?}: requested {} bytes after {} bytes were admitted",
-        .0.stage,
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(CheckedPackageHostAllocationFailed),
-}
-
-/// A native denial with the stage's original ceiling and attempted charge.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("{limit}: {native}")]
-pub struct NativeJoinLimitError {
-    /// The native refusal, including its structural locus and admitted work.
-    #[source]
-    pub native: crate::NativeJoinFailure,
-    /// The stage limit with its configured bound and attempted total.
-    pub limit: fsl_foundation::diagnostic::LimitExceeded,
-}
-
-impl filament_semantic_value::catalog::CatalogCoded for NativeJoinLimitError {
-    fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
-        self.limit.catalog_code()
-    }
-
-    fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
-        self.limit.catalog_fields()
-    }
 }
 
 /// One node the wire omits, and why.
@@ -258,7 +229,7 @@ pub enum EmitRefusal {
     SourceUseOwnerPoisoned,
     /// The caller's region conversion places no region, or an empty one,
     /// for one occurrence.
-    #[error("occurrence {role:?}/{ordinal} of node {node} has no source region")]
+    #[error("occurrence {role:?}/{ordinal} of node {node:?} has no source region")]
     UnlocatedOccurrence {
         /// The node.
         node: NodeKey,
@@ -268,7 +239,7 @@ pub enum EmitRefusal {
         ordinal: u64,
     },
     /// `check` recorded an occurrence role FR-322 does not name.
-    #[error("occurrence role {role} of node {node} is not an FR-322 occurrence role")]
+    #[error("occurrence role {role} of node {node:?} is not an FR-322 occurrence role")]
     UnknownOccurrenceRole {
         /// The node.
         node: NodeKey,
@@ -349,6 +320,10 @@ pub enum EmitRefusal {
     /// The package's abstraction relation has no node to write (FR-306).
     #[error("the abstraction relation cannot be written: {0}")]
     Abstraction(AbstractionNodeRefusal),
+    /// The caller's bounds, cancellation or live storage owner stopped the
+    /// emitter. The stop is carried whole, never rendered as text.
+    #[error("the emitter stopped: {0:?}")]
+    Stopped(Box<filament_exact::Stop>),
     /// The caller's [`filament_exact::Cancel`] handle was cancelled, and the
     /// emitter stopped at its next charge (FR-276).
     #[error("the emitter was cancelled ({cause:?})")]
@@ -612,6 +587,12 @@ pub enum EmitRefusal {
     },
 }
 
+impl From<filament_exact::Stop> for EmitRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(Box::new(stop))
+    }
+}
+
 impl From<filament_canonical::Error> for EmitRefusal {
     fn from(error: filament_canonical::Error) -> Self {
         match error {
@@ -619,8 +600,7 @@ impl From<filament_canonical::Error> for EmitRefusal {
                 Self::OutputLimit(fsl_foundation::diagnostic::LimitExceeded::new(
                     fsl_foundation::Setting::EmitOutputBytes,
                     limit.bound,
-                    u128::from(limit.required)
-                        .min(u128::from(limit.bound).saturating_add(1)),
+                    u128::from(limit.required).min(u128::from(limit.bound).saturating_add(1)),
                 ))
             }
             other => Self::Encoding {
@@ -797,7 +777,7 @@ pub struct SelectedSourceRecordMemberRow {
     pub type_node: Option<CheckedNodeId>,
     /// The checked field type after presence handling; `None` exactly for a
     /// clock entry.
-    pub value_type: Option<filament_exact::ValueType>,
+    pub value_type: Option<std::sync::Arc<filament_exact::ValueType>>,
     /// The FSpec FR-789 rendering of a clock entry's type; `None` for a data
     /// entry.
     pub member_type: Option<Box<str>>,
@@ -821,7 +801,7 @@ pub struct SelectedSourceCollectionRow {
     pub key_node: Option<CheckedNodeId>,
     /// The checker's `ValueType::Collection` or `ValueType::Map`, kind,
     /// element and bound included.
-    pub value_type: filament_exact::ValueType,
+    pub value_type: std::sync::Arc<filament_exact::ValueType>,
 }
 
 /// the id exists.
@@ -909,7 +889,6 @@ pub struct TemporalClockSelection {
 }
 
 /// The emitted package and the nodes it omits.
-#[derive(Clone)]
 pub struct Emission {
     /// The v2 bytes and their manifest package name.
     pub(crate) package: EmittedPackage,
@@ -1013,7 +992,7 @@ pub struct EqualityFactWitnessRow {
     pub(crate) structural_key: NodeKey,
     pub(crate) structural_node: CheckedNodeId,
     pub(crate) owner: Option<CheckedNodeOwner>,
-    pub(crate) value_type: Option<filament_exact::ValueType>,
+    pub(crate) value_type: Option<std::sync::Arc<filament_exact::ValueType>>,
     pub(crate) fact: EqualityFactWitness,
     // Derived eligibility in this final emission, not an admission claim. It
     // avoids building a temporary identity index in the budgeted row adapter.
@@ -1134,7 +1113,7 @@ pub enum EqualityUnitRole {
 }
 
 /// and exact occurrence. This is in-memory producer data, not wire data.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct EqualityProducerEmissionRow {
     pub(crate) application: NodeKey,
     pub(crate) checked_node: CheckedNodeId,
@@ -1178,7 +1157,7 @@ impl EmitRefusal {
     pub fn native_use_charge(
         &self,
     ) -> Option<(
-        filament_contract_model::NativeJoinDeniedCharge,
+        crate::NativeDeniedCharge,
         filament_contract_model::NativeJoinLocus,
     )> {
         let Self::UseLocationLimit {
@@ -1191,16 +1170,12 @@ impl EmitRefusal {
             return None;
         };
         let kind = match limit.setting() {
-            fsl_foundation::Setting::EmitUseLocationWorkUnits => {
-                filament_contract_model::NativeJoinChargeKind::Work
-            }
-            fsl_foundation::Setting::EmitUseLocationStorage => {
-                filament_contract_model::NativeJoinChargeKind::Storage
-            }
+            fsl_foundation::Setting::EmitUseLocationWorkUnits => crate::NativeChargeKind::Work,
+            fsl_foundation::Setting::EmitUseLocationStorage => crate::NativeChargeKind::Storage,
             _ => return None,
         };
         Some((
-            filament_contract_model::NativeJoinDeniedCharge {
+            crate::NativeDeniedCharge {
                 kind,
                 amount: *native_amount,
             },
@@ -1236,6 +1211,12 @@ impl EmitRefusal {
             Self::Abstraction(_) => Code::UnsupportedProjection,
             Self::StaleProtocolReference { .. } => Code::MissingDeclaration,
             Self::Cancelled { .. } => Code::Cancelled,
+            Self::Stopped(stop) => match **stop {
+                filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+                filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+                filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+                filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+            },
             Self::UseLocationAllocation { .. }
             | Self::UseLocationEntryAllocation { .. }
             | Self::UseLocationSizeOverflow { .. } => Code::ResourceExhausted,
@@ -1293,6 +1274,7 @@ impl EmitRefusal {
             | Self::Encoding { .. }
             | Self::Abstraction(_)
             | Self::Cancelled { .. }
+            | Self::Stopped(_)
             | Self::TimedModelNodeSetMismatch
             | Self::DuplicateTimedRoot { .. }
             | Self::UnkeyedProbabilisticClaim { .. }
@@ -1499,7 +1481,7 @@ impl V2ReadRefusal {
             Self::Structural(refusal) => refusal.code(),
             Self::IdentityMismatch { .. } => Code::InvalidPackage,
             Self::SourceMap(_) => Code::InvalidSourceMap,
-            Self::Fault(_) | Self::HostAllocationFailed(_) => Code::RuntimeInvariant,
+            Self::Fault(_) => Code::RuntimeInvariant,
         }
     }
 
@@ -1511,10 +1493,7 @@ impl V2ReadRefusal {
             Self::UnsupportedVersion { locus, .. } => Some(locus),
             Self::Envelope { locus, .. } => locus.as_deref(),
             Self::IdentityMismatch { locus, .. } => Some(locus),
-            Self::Structural(_)
-            | Self::SourceMap(_)
-            | Self::Fault(_)
-            | Self::HostAllocationFailed(_) => None,
+            Self::Structural(_) | Self::SourceMap(_) | Self::Fault(_) => None,
         }
     }
 
@@ -1614,6 +1593,27 @@ impl TemporalBindingRows {
 }
 
 impl EqualityProducerEmissionRow {
+    /// This row copied under the caller's bounds and live storage owner.
+    ///
+    /// # Errors
+    ///
+    /// The [`filament_exact::Stop`] of a copy.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self {
+            application: self.application.clone(),
+            checked_node: self.checked_node.clone(),
+            occurrence: self.occurrence.clone(),
+            location: self.location.clone(),
+            source_map_entry: self.source_map_entry.clone(),
+            producer_identity: self.producer_identity.checked_copy(bounds, storage)?,
+            producer_data: self.producer_data.checked_copy(bounds, storage)?,
+        })
+    }
+
     /// The exact FSL application key retained during lowering.
     pub fn application(&self) -> &NodeKey {
         &self.application
@@ -1694,7 +1694,7 @@ impl EqualityFactWitnessRow {
     /// The checker's exact static type for this producer row when it names a
     /// typed operand or comparison type.
     pub fn value_type(&self) -> Option<&filament_exact::ValueType> {
-        self.value_type.as_ref()
+        self.value_type.as_deref()
     }
 
     /// The exact producer fact retained for this row.
@@ -1936,23 +1936,6 @@ impl Emission {
     /// Exact producer facts joined to final structural IDs for equality.
     pub fn equality_fact_witness_rows(&self) -> &[EqualityFactWitnessRow] {
         &self.equality_fact_witness_rows
-    }
-
-    /// Validates the selected model enum rows against this admitted package.
-    pub fn selected_model_enums<'a>(
-        &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
-        work_limit: u64,
-    ) -> Result<
-        filament_contract_model::SelectedModelEnums<'a>,
-        filament_contract_model::SelectedModelEnumError,
-    > {
-        filament_contract_model::SelectedModelEnums::from_stage_rows(
-            package,
-            self.selected_model_enum_declaration_rows.clone(),
-            self.selected_model_enum_member_rows.clone(),
-            work_limit,
-        )
     }
 
     /// Validates the operation-member rows against this emission's admitted IR

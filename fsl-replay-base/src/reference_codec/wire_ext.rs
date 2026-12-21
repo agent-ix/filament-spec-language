@@ -30,8 +30,7 @@ pub trait StateLocusExt: Sized {
     fn read_with_budget<E: From<fsl_eval::simulation::model::ModelKeyError>>(
         value: &Value,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         work: &mut impl FnMut(usize) -> Result<(), E>,
         defect: &mut impl FnMut(Option<&str>, WireDefectKind) -> Result<E, E>,
     ) -> Result<Self, E>;
@@ -92,8 +91,7 @@ impl StateLocusExt for StateLocus {
     fn read_with_budget<E: From<fsl_eval::simulation::model::ModelKeyError>>(
         value: &Value,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &fsl_eval::context::EvalContext<'_>,
         work: &mut impl FnMut(usize) -> Result<(), E>,
         defect: &mut impl FnMut(Option<&str>, WireDefectKind) -> Result<E, E>,
     ) -> Result<Self, E> {
@@ -110,8 +108,10 @@ impl StateLocusExt for StateLocus {
         let bytes = size
             .checked_mul(std::mem::size_of::<u8>())
             .ok_or_else(|| E::from(ModelKeyError::SizeOverflow))?;
-        filament_exact::Reservation::reserve(budget, bytes)
-            .map_err(|_| E::from(ModelKeyError::Denied))?;
+        let decode_lease = ctx
+            .builder()
+            .reserve(u64::try_from(bytes).map_err(|_| E::from(ModelKeyError::SizeOverflow))?)
+            .map_err(|stop| E::from(ModelKeyError::Stopped(stop)))?;
         let mut decoded = Vec::new();
         decoded.try_reserve_exact(size).map_err(|_| {
             E::from(ModelKeyError::Encoding(
@@ -136,7 +136,8 @@ impl StateLocusExt for StateLocus {
             )));
         }
         decoded.truncate(written);
-        fsl_eval::simulation::model::from_canonical_bytes_with_budget(decoded, budget, cancel)
+        drop(decode_lease);
+        fsl_eval::simulation::model::from_canonical_bytes_with_budget(decoded, ctx)
             .map(Self::from)
             .map_err(E::from)
     }
@@ -206,14 +207,11 @@ impl RationalObjectExt for RationalObject {
         if denominator.is_zero() || denominator.is_negative() {
             return Err(shape(WireDefect::new("", WireDefectKind::Invalid)));
         }
-        if !resources.resource_coprime(&numerator, &denominator)? {
+        let value = resources.resource_rational(&numerator, &denominator)?;
+        if *value.numerator() != numerator || *value.denominator() != denominator {
             return Err(shape(WireDefect::new("", WireDefectKind::Invalid)));
         }
-        if denominator == Integer::one() {
-            Ok(Rational::from_integer(numerator))
-        } else {
-            Err(resources.resource_rational_unavailable().into())
-        }
+        Ok(value)
     }
 }
 

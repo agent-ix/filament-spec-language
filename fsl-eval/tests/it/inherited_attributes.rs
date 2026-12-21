@@ -10,13 +10,13 @@
 //! supertype view of a subtype object, `deref(lookup<M::A>(p, rb)).f`, is
 //! in `model_reference_queries.rs`, where `lookup` produces it.
 
+use crate::support::route;
 use filament_checked::model::expression::ExpressionRecord;
 use filament_eval::CallFailure;
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    EffectiveId, FieldValue, Integer, Meter, ObjectId, ObjectReference, Outcome, Presence,
-    ScalarLimits, Value, ValueType,
+    EffectiveId, FieldValue, Integer, ObjectReference, Outcome, Presence, Value, ValueType,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::declaration::{
@@ -30,20 +30,6 @@ use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal
 use fsl_semantics::family::FamilyKind;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 fn effective(label: &str) -> EffectiveId {
     crate::support::ids::effective_id(label.as_bytes())
@@ -71,14 +57,18 @@ fn object(
 }
 
 fn package(object_types: Vec<ObjectTypeDeclaration>) -> (CheckedPackage, TypeEnvironment) {
-    let types = TypeEnvironment::new([crate::support::ids::declared_type()], object_types).unwrap();
+    let types =
+        crate::kernel::type_environment([crate::support::ids::declared_type()], object_types)
+            .unwrap();
     let graph = {
         let mut declarations = PackageDeclarations::new(
             fsl_semantics::check::fixture_source(),
             "fixture".to_owned(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = types.clone();
+        declarations.types = crate::kernel::built(
+            types.checked_copy(&crate::kernel::bounds(), &crate::kernel::storage()),
+        );
         declarations
     }
     .check(
@@ -91,10 +81,10 @@ fn package(object_types: Vec<ObjectTypeDeclaration>) -> (CheckedPackage, TypeEnv
 }
 
 fn reference(label: &str, object: &str) -> ObjectReference {
-    ObjectReference::new(
+    crate::object_reference(
         crate::support::ids::universe_id([0x42]),
         effective(label),
-        ObjectId::new(object).unwrap(),
+        crate::object_id(object),
     )
 }
 
@@ -142,7 +132,7 @@ fn read(
             &checked,
             vec![Value::Reference(object.clone())],
             objects,
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .unwrap();
     match evaluation.outcome {
@@ -190,18 +180,20 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
     let (package, types) = package(vec![object("M::A", vec![integer_field("x"), peer], &[])]);
     let root = reference("M::A", "root");
     let removed = reference("M::A", "removed");
-    let root_attributes = vec![
-        ("x", int(1)),
-        (
-            "peer",
-            FieldValue::Present(Value::Reference(removed.clone())),
-        ),
-    ];
+    let root_attributes = || {
+        vec![
+            ("x", int(1)),
+            (
+                "peer",
+                FieldValue::Present(Value::Reference(removed.clone())),
+            ),
+        ]
+    };
     let previous_state = ObjectEnvironment::new(
         ObjectClosure::new(
             &types,
             [
-                (root.clone(), root_attributes.clone()),
+                (root.clone(), root_attributes()),
                 (
                     removed.clone(),
                     vec![
@@ -214,6 +206,8 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
                 ),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -221,8 +215,10 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
     let current_state = ObjectEnvironment::new(
         ObjectClosure::new(
             &types,
-            [(root.clone(), root_attributes)],
+            [(root.clone(), root_attributes())],
             std::slice::from_ref(&removed),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("the incomplete current population may retain this dangling reference"),
     );
@@ -247,7 +243,7 @@ fn an_attribute_read_of_an_object_absent_from_the_current_state_is_a_fault() {
         &checked,
         vec![Value::Reference(root)],
         &current_state,
-        &mut Meter::new(UNLIMITED),
+        &mut route::root(&route::bounds()),
     );
     let Err(CallFailure::Fault(fault)) = failure else {
         panic!("an absent-state attribute read faults, got {failure:?}");
@@ -277,6 +273,8 @@ fn deref_reads_an_inherited_field_through_the_subtype() {
             &types,
             [(b1.clone(), vec![("x", int(7)), ("y", int(8))])],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -310,6 +308,8 @@ fn deref_through_a_redefined_field_reads_the_redefiner() {
                 (b1.clone(), vec![("x", int(2))]),
             ],
             &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .unwrap(),
     );
@@ -336,7 +336,14 @@ fn deref_reads_the_most_derived_redefinition() {
     ]);
     let c1 = reference("M::C", "c1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&types, [(c1.clone(), vec![("x", int(9))])], &[]).unwrap(),
+        ObjectClosure::new(
+            &types,
+            [(c1.clone(), vec![("x", int(9))])],
+            &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
     );
     assert_eq!(
         read(&package, &objects, "M::C", "x", &c1),
@@ -357,7 +364,14 @@ fn deref_through_a_renamed_redefinition_reads_the_new_name() {
     ]);
     let b1 = reference("M::B", "b1");
     let objects = ObjectEnvironment::new(
-        ObjectClosure::new(&types, [(b1.clone(), vec![("y", int(4))])], &[]).unwrap(),
+        ObjectClosure::new(
+            &types,
+            [(b1.clone(), vec![("y", int(4))])],
+            &[],
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .unwrap(),
     );
     assert_eq!(
         read(&package, &objects, "M::B", "y", &b1),

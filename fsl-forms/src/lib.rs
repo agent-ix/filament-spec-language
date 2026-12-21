@@ -18,7 +18,7 @@
 //! `fsl-forms` is layer 2 (ADR-011 §6.1), which depends on layer 1
 //! (`fsl-cst`), F (`fsl-foundation`), K (`filament-exact`) and the shared
 //! walker leaf W (`filament-walk`), and on nothing else. It carries kernel types directly as parsed-form payloads
-//! (ADR-013 OQ-A): `filament_exact::Integer` for an integer literal and
+//! (ADR-013 OQ-A): `IntegerLiteral`, the kernel's canonical decimal spelling, for an integer literal and
 //! `filament_exact::CollectionKind` for a collection kind, both in an
 //! [`ExprNode`] and in a [`TypeForm`]'s collection head. A parsed form
 //! holds no `ValueType` and no `NodeKey` (FR-091-AC-11): [`ExprNode`]'s
@@ -119,25 +119,26 @@ pub use syntax::{
     ExactValueKind, ExpectedQuantity, ExprId, ExprNode, ExprRef, Expression, ExpressionBuilder,
     ExpressionForm, ExtensionClauseForm, ExtensionForm, FairnessConstraintForm, FieldInitializer,
     FractionForm, FrameEntryForm, FunctionDeclaration, HorizonForm, HybridForm, HybridInitialForm,
-    HybridModeForm, InitialEntryForm, IntervalForm, IntervalUpper, MeasureForm, MeasureWindowForm,
-    ModeSwitchForm, NameForm, ObjectFieldForm, ObjectForm, ObjectMemberForm, ObjectOperationForm,
-    ObjectPopulationForm, OperationBodyForm, OperatorInterval, ParameterForm, PastWindowForm,
-    PolicyForm, PopulationBoundForm, PopulationForm, PriorityForm, ProbabilisticBody,
-    ProbabilisticForm, ProtocolBodyForm, ProtocolConstructForm, ProtocolConstructKind,
-    ProtocolDeclarationForm, ProtocolNodeDeclaration, QuantifiedClockBoundForm, QuantityForm,
-    RandomForm, RatioNumberForm, RatioNumberKind, RatioTermForm, RecordFieldForm, RecordForm,
-    RedefinesForm, RelatedForm, RelationshipForm, ReleaseForm, ReplicatedRoleForm, RequirementForm,
-    ResponseForm, RewardForm, RoleForm, RoleLifetime, SchedulableForm, SchedulerForm, ScopeEntry,
-    ScopeId, ScopeName, ScopedAnchorForm, ShapeChanged, SignedQuantityForm, Spellings,
-    StateClauseForm, StateGraphClaimForm, StateGraphClaimKind, StateGraphPredicateForm,
-    StepLabelForm, StringLiteral, SynthesisDirectionForm, SynthesisForm, SynthesisObjectiveForm,
-    TaskForm, TasksetForm, TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm,
-    TemporalOperatorForm, TemporalOperatorUse, TermOperator, TerminalDeclarationForm,
-    TerminalDeclarationKind, TimeInvariantBoundForm, TimeInvariantForm, TimeSourceForm,
-    TimeSourceSyntax, TimedIntervalForm, TimedUpper, TransitionForm, TreeRefusal, TupleForm,
-    TypeForm, TypeFormHead, UnionForm, UnionMemberForm, UnitForm, UnitTermForm, UrgentForm,
-    UrgentTarget, UsingAlias, VerificationPlanForm, VerificationStepForm, WeightedDelayForm,
-    WeightedValueForm, WeightingForm, WorkloadForm, WorkloadWeightForm,
+    HybridModeForm, InitialEntryForm, IntegerLiteral, IntervalForm, IntervalUpper, MeasureForm,
+    MeasureWindowForm, ModeSwitchForm, NameForm, ObjectFieldForm, ObjectForm, ObjectMemberForm,
+    ObjectOperationForm, ObjectPopulationForm, OperationBodyForm, OperatorInterval, ParameterForm,
+    PastWindowForm, PolicyForm, PopulationBoundForm, PopulationForm, PriorityForm,
+    ProbabilisticBody, ProbabilisticForm, ProtocolBodyForm, ProtocolConstructForm,
+    ProtocolConstructKind, ProtocolDeclarationForm, ProtocolNodeDeclaration,
+    QuantifiedClockBoundForm, QuantityForm, RandomForm, RatioNumberForm, RatioNumberKind,
+    RatioTermForm, RecordFieldForm, RecordForm, RedefinesForm, RelatedForm, RelationshipForm,
+    ReleaseForm, ReplicatedRoleForm, RequirementForm, ResponseForm, RewardForm, RoleForm,
+    RoleLifetime, SchedulableForm, SchedulerForm, ScopeEntry, ScopeId, ScopeName, ScopedAnchorForm,
+    ShapeChanged, SignedQuantityForm, Spellings, StateClauseForm, StateGraphClaimForm,
+    StateGraphClaimKind, StateGraphPredicateForm, StepLabelForm, StringLiteral,
+    SynthesisDirectionForm, SynthesisForm, SynthesisObjectiveForm, TaskForm, TasksetForm,
+    TemporalClauseForm, TemporalFormulaForm, TemporalNodeForm, TemporalOperatorForm,
+    TemporalOperatorUse, TermOperator, TerminalDeclarationForm, TerminalDeclarationKind,
+    TimeInvariantBoundForm, TimeInvariantForm, TimeSourceForm, TimeSourceSyntax, TimedIntervalForm,
+    TimedUpper, TransitionForm, TreeRefusal, TupleForm, TypeForm, TypeFormHead, UnionForm,
+    UnionMemberForm, UnitForm, UnitTermForm, UrgentForm, UrgentTarget, UsingAlias,
+    VerificationPlanForm, VerificationStepForm, WeightedDelayForm, WeightedValueForm,
+    WeightingForm, WorkloadForm, WorkloadWeightForm,
 };
 
 /// Each explicit heap stack S2 and the form traits keep grows by at most a

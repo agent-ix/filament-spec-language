@@ -37,8 +37,8 @@ query, which erases the refusal that query asks for.
 1. Reuse the `l14_lookup_expression_undefined_mode` package and population
    argument.
 2. Evaluate the checked expression `lookup<A>(p, r) absent undefined` with
-   `r` naming `c9` through `CheckedPackage::evaluate`, with an unlimited
-   meter.
+   `r` naming `c9` through `CheckedPackage::evaluate`, with caller bounds
+   sufficient for completion.
 3. Match the result as `Ok(e)` and `e.outcome` as
    `FamilyOutcome::FamilyEvaluated(FamilyResult::Undefined(cause))`, and take
    `record = cause.undefined_record()`.

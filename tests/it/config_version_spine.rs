@@ -12,6 +12,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_replay::spine::{
     run_clause, CallOutcome, ClauseDisposition, ClauseRunRequest, ClauseRunStage,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::{collections::BTreeSet, path::Path, process::Command};
@@ -28,15 +29,15 @@ enum Expected {
     Refused { stage: ClauseRunStage, code: Code },
     /// `admit`, `incomplete`, `incomplete_population`, exit 22.
     IncompletePopulation,
-    /// `evaluate`, `incomplete`, `work_units`, exit 22.
-    ExhaustedWork,
+    /// `evaluate`, `incomplete`, `value.integer_bits`, exit 22.
+    ValueLimitStop,
 }
 
 fn expected(case: Case) -> Expected {
     use Case::{
         AboveRange, Absent, Advanced, BelowRange, BoundaryMax, BoundaryZero, Changed, Cycle,
-        Dangling, Distinct, Exhausted, ForbiddenParent, Healthy, Incomplete, MissingModel,
-        SelfLoop, Unchanged, Violating,
+        Dangling, Distinct, ForbiddenParent, Healthy, Incomplete, MissingModel, SelfLoop,
+        Unchanged, ValueLimit, Violating,
     };
     match case {
         Healthy | Absent | Unchanged | Advanced | BoundaryZero | BoundaryMax => Expected::Success,
@@ -50,7 +51,7 @@ fn expected(case: Case) -> Expected {
             stage: ClauseRunStage::Compile,
             code: Code::MissingImport,
         },
-        Exhausted => Expected::ExhaustedWork,
+        ValueLimit => Expected::ValueLimitStop,
         ForbiddenParent => Expected::Refused {
             stage: ClauseRunStage::Admit,
             code: Code::FrameViolation,
@@ -132,7 +133,7 @@ fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::Clause
                 case.id()
             );
         }
-        Expected::ExhaustedWork => {
+        Expected::ValueLimitStop => {
             assert_eq!(
                 disposition.stage(),
                 ClauseRunStage::Evaluate,
@@ -147,7 +148,12 @@ fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::Clause
             );
             match disposition {
                 ClauseDisposition::Evaluate(CallOutcome::Incomplete(incomplete)) => {
-                    assert_eq!(incomplete.limits_field(), "work_units", "{}", case.id());
+                    assert_eq!(
+                        incomplete.stop.setting,
+                        Some("value.integer_bits"),
+                        "{}",
+                        case.id()
+                    );
                 }
                 other => panic!(
                     "{}: expected Evaluate(Incomplete), got {other:?}",
@@ -258,6 +264,7 @@ fn parent_order_decision_path(
         panic!("the ConfigVersion command selects a program source");
     };
     let cancel = filament_exact::Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let parsed = parse(
         &ParseRequest {
             source: identity,
@@ -269,9 +276,15 @@ fn parent_order_decision_path(
     )
     .expect("the selected unit parses")
     .into_value();
-    let models = select(&parsed, &request.packages, request.limits.model, &cancel)
-        .expect("the selected model admits")
-        .into_value();
+    let models = select(
+        &parsed,
+        &request.packages,
+        request.limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the selected model admits")
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -279,36 +292,44 @@ fn parent_order_decision_path(
             &models,
             &request.dependencies,
             request.limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("the selected unit checks")
     .into_value();
     let graph = checked.package().checker_record();
     let semantic = graph.semantic_graph();
-    [&[][..], &[1_usize][..]].map(|path| {
+    let occurrence_fixture = FixtureContext::new();
+    let occurrence = |path: &[usize]| {
         graph
-            .occurrences()
-            .find(|(key, _, location)| {
-                matches!(
+            .occurrences(occurrence_fixture.bounds(), occurrence_fixture.storage())
+            .expect("the occurrence ordering stays within fixture bounds")
+            .find_map(|(key, origin, location)| {
+                let selected = matches!(
                     &location.origin,
                     filament_semantic_value::location::ExpressionOwner::StateClause {
                         clause, ..
                     } if clause == "ParentOrder"
-                ) && location.path() == path
-                    && matches!(
-                        semantic.node(key.clone()).map(|node| node.body()),
-                        Some(BodyTerm::Application(ApplicationTerm {
-                            operator: Operator::Binary,
-                            ..
-                        }))
-                    )
-            })
-            .map(|(key, origin, _)| {
-                filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin)
+                ) && location.path() == path;
+                if !selected {
+                    return None;
+                }
+                let node = semantic.node(key)?;
+                matches!(
+                    node.body(),
+                    BodyTerm::Application(ApplicationTerm {
+                        operator: Operator::Binary,
+                        ..
+                    })
+                )
+                .then(|| {
+                    filament_semantic_value::provenance::OccurrenceKey::new(node.key(), origin)
+                })
             })
             .unwrap_or_else(|| panic!("ParentOrder has an authored binary node at {path:?}"))
-    })
+    };
+    [occurrence(&[]), occurrence(&[1_usize])]
 }
 
 fn rename_identity(value: &mut Value, old: &str, new: &str) {
@@ -334,8 +355,12 @@ fn rename_identity(value: &mut Value, old: &str, new: &str) {
 
 fn emitted_model_bytes(document: &Value) -> Vec<u8> {
     let input = serde_json::to_vec(document).expect("the model fixture is JSON");
-    let packages = fsl_model_intake::package_input([input.as_slice()])
-        .expect("the mutated domain package is keyed by its declared identity");
+    let packages = fsl_model_intake::package_input(
+        [input.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the mutated domain package is keyed by its declared identity");
     crate::support::front_end::emitted(
         spine::unit_identity(),
         "spine-unit.native",
@@ -857,81 +882,6 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     assert_eq!(parameters.len(), 1);
 }
 
-/// FR-312-AC-6: the clause-run accounting object carries all eleven counters;
-/// the legacy direct `work_units` member is not accepted.
-#[trace("TC-891", "FR-312-AC-6")]
-#[test]
-fn clause_run_accounting_object_sets_all_counters_and_rejects_legacy_member() {
-    let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("accounting-object");
-    build(&path, Case::Healthy);
-
-    let defaults = current_clause_request();
-    std::fs::write(
-        path.join("request.json"),
-        serde_json::to_vec(&defaults).unwrap(),
-    )
-    .unwrap();
-    let decoded_defaults =
-        fsl_command::command::read_clause_run_request(&path.join("request.json"))
-            .expect("omitted accounting uses the published defaults");
-    assert_eq!(
-        decoded_defaults.accounting,
-        fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS)
-    );
-
-    let mut request = current_clause_request();
-    request["request"]["clause"]["accounting"] = json!({
-        "integer_bits":1,
-        "decimal_digits":2,
-        "scale_expansion":3,
-        "text_input_bytes":4,
-        "text_scalars":5,
-        "normalized_scalars":6,
-        "unit_edges":7,
-        "value_occurrences":8,
-        "work_units":9,
-        "result_units":10,
-        "projection_bytes":10
-    });
-    std::fs::write(
-        path.join("request.json"),
-        serde_json::to_vec(&request).unwrap(),
-    )
-    .unwrap();
-    let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"))
-        .expect("the closed accounting counter object is accepted");
-    assert_eq!(
-        decoded.accounting,
-        filament_exact::ScalarLimits {
-            integer_bits: 1,
-            decimal_digits: 2,
-            scale_expansion: 3,
-            text_input_bytes: 4,
-            text_scalars: 5,
-            normalized_scalars: 6,
-            unit_edges: 7,
-            value_occurrences: 8,
-            work_units: 9,
-            result_units: 10,
-            projection_bytes: 10,
-        }
-    );
-
-    let mut legacy = current_clause_request();
-    legacy["request"]["clause"]["work_units"] = json!(0);
-    let output = run_clause_file(&path, &legacy);
-    assert_eq!(output.status.code(), Some(20), "{output:?}");
-    assert!(output.stdout.is_empty(), "{output:?}");
-    let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(failure["stage"], "request", "{failure}");
-    assert_eq!(failure["code"], "invalid-request", "{failure}");
-    assert!(
-        failure["message"].as_str().unwrap().contains("work_units"),
-        "{failure}"
-    );
-}
-
 /// FR-312: the function-argument adapter diagnoses an invalid deep form by
 /// member after parsing it, rather than refusing at a JSON stack limit.
 #[trace("TC-891", "FR-312-AC-5")]
@@ -1004,9 +954,9 @@ fn clause_run_command_routes_function_and_frame() {
     };
     in_process.selection = fsl_replay_spine::spine::ClauseRunSelection::Frame {
         operation: fsl_replay::spine::OperationName {
-            model: filament_exact::Identifier::new("Config").unwrap(),
-            object: filament_exact::Identifier::new("ConfigVersion").unwrap(),
-            operation: filament_exact::Identifier::new("attemptUpdate").unwrap(),
+            model: fsl_replay_base::test_support::fixture_identifier("Config"),
+            object: fsl_replay_base::test_support::fixture_identifier("ConfigVersion"),
+            operation: fsl_replay_base::test_support::fixture_identifier("attemptUpdate"),
         },
         invocation,
     };
@@ -1254,10 +1204,11 @@ fn clause_run_reader_distinguishes_pre_and_invocation_roles() {
 }
 
 /// FR-312-AC-4 / FR-267: every reached spine stage remains a clause report
-/// on stdout, including selection and admission refusals and exhausted work.
+/// on stdout, including selection and admission refusals and an observation
+/// input-byte stop.
 #[trace("TC-891", "FR-312-AC-4", "FR-267-AC-9")]
 #[test]
-fn clause_run_command_reports_select_admit_and_incomplete_classes() {
+fn clause_run_command_reports_select_admit_and_observation_limit_incomplete_classes() {
     let directory = tempfile::tempdir().unwrap();
     type StageCase = (
         Case,
@@ -1288,19 +1239,13 @@ fn clause_run_command_reports_select_admit_and_incomplete_classes() {
         ),
         (
             Case::Healthy,
-            |v: &mut Value| v["request"]["clause"]["accounting"]["work_units"] = json!(0),
-            "evaluate",
-            None,
+            |v: &mut Value| {
+                v["request"]["clause"]["observation_limits"] = json!({"document_bytes": 1})
+            },
+            "admit",
+            Some("stage_limit_exceeded"),
             22,
-            Some("work_units"),
-        ),
-        (
-            Case::Healthy,
-            |v: &mut Value| v["request"]["clause"]["accounting"]["integer_bits"] = json!(1),
-            "evaluate",
-            None,
-            22,
-            Some("integer_bits"),
+            Some("observation.input_bytes"),
         ),
     ];
     for &(case, edit, stage, code, exit, incomplete_limit) in cases {
@@ -1322,8 +1267,10 @@ fn clause_run_command_reports_select_admit_and_incomplete_classes() {
         );
         if let Some(limit) = incomplete_limit {
             assert_eq!(value["disposition"]["category"], "incomplete");
-            assert_eq!(value["disposition"]["outcome"]["kind"], "incomplete");
-            assert_eq!(value["disposition"]["outcome"]["limit"], limit);
+            assert_eq!(
+                value["disposition"]["refusal"]["fields"]["setting"],
+                limit
+            );
         }
         assert_eq!(value["basis"], "unavailable");
     }
@@ -1711,14 +1658,20 @@ fn tc_469_step_4_generation_and_reports_are_deterministic() {
             case.id()
         );
         assert_eq!(
-            report_a.usage.evaluation_admissions,
-            report_b.usage.evaluation_admissions,
+            report_a.usage.temporal_visits,
+            report_b.usage.temporal_visits,
             "{}",
             case.id()
         );
         assert_eq!(
-            report_a.usage.evaluation_consumed,
-            report_b.usage.evaluation_consumed,
+            report_a.usage.trace_positions,
+            report_b.usage.trace_positions,
+            "{}",
+            case.id()
+        );
+        assert_eq!(
+            report_a.usage.ledger_positions,
+            report_b.usage.ledger_positions,
             "{}",
             case.id()
         );
@@ -1739,7 +1692,12 @@ fn tc_469_step_6_the_emitted_package_admits_via_i04() {
         spine::unit_identity(),
         "spine-unit.native",
         unit.as_bytes(),
-        &fsl_model_intake::package_input([spine::DOMAIN_PACKAGE.as_bytes()]).unwrap(),
+        &fsl_model_intake::package_input(
+            [spine::DOMAIN_PACKAGE.as_bytes()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap(),
         &fsl_replay::spine::DependencyInput::default(),
     )
     .expect("the FR-108 unit compiles");

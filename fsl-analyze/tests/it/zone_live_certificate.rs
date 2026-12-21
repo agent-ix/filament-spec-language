@@ -4,6 +4,7 @@
 //! FR-240's product and of the time-lock-freedom item, each accepted by the
 //! core's checker and rejected with one part tampered.
 
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_replay::{
@@ -11,6 +12,7 @@ use fsl_replay::{
     Components, DivergenceWitness, DivergentTarget, FairnessMember, NonZeno,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::ObligationKind;
 use ix_trace_rs::trace;
 
@@ -30,7 +32,10 @@ fn assert_rejection(
     expected_locus: CertificateLocus,
 ) {
     let ZoneCertificateVerdict::Rejected(actual) = actual else {
-        panic!("expected {expected_rule:?} at {expected_locus:?}, got {actual:?}");
+        match actual {
+            ZoneCertificateVerdict::Stopped(stop) => std::panic::panic_any(stop),
+            other => panic!("expected {expected_rule:?} at {expected_locus:?}, got {other:?}"),
+        }
     };
     assert_eq!(actual.rule, expected_rule);
     let locus_matches = match (&actual.at, &expected_locus) {
@@ -124,7 +129,8 @@ fn a_liveness_proof_carries_components_with_reasons() {
     assert!(certificate.divergence.is_none());
     assert!(numbered(&certificate));
     assert!(certificate.nodes.iter().all(|node| node.product.is_some()));
-    assert_eq!(certificate, proved(decide(&rpc)));
+    let repeated = proved(decide(&rpc));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
     assert!(matches!(
         verdict(&rpc, &certificate),
         ZoneCertificateVerdict::Accepted
@@ -173,7 +179,8 @@ fn a_time_lock_proof_carries_a_divergence_part() {
             "{witness:?}"
         );
     }
-    assert_eq!(certificate, proved(time_lock_item(&world)));
+    let repeated = proved(time_lock_item(&world));
+    assert_eq!(format!("{certificate:#?}"), format!("{repeated:#?}"));
     assert!(matches!(
         verdict(&world, &certificate),
         ZoneCertificateVerdict::Accepted
@@ -202,7 +209,7 @@ fn a_dense_zone_certificate_is_rejected_when_a_zone_is_removed() {
         ZoneCertificateVerdict::Accepted
     ));
 
-    let mut one_zone_removed = certificate.clone();
+    let mut one_zone_removed = crate::timed_zone_checker::copy_certificate(&certificate);
     one_zone_removed
         .nodes
         .pop()
@@ -227,7 +234,7 @@ fn a_tampered_component_part_is_rejected() {
     let certificate = proved(decide(&rpc));
     // One edge between two components, its target renumbered below its
     // source: the first edge the check then finds backward.
-    let mut backward = certificate.clone();
+    let mut backward = crate::timed_zone_checker::copy_certificate(&certificate);
     let numbering = &components(&certificate).numbering;
     let edge = certificate
         .edges
@@ -269,7 +276,7 @@ fn a_tampered_component_part_is_rejected() {
         .into_iter()
         .find(|&index| components(&certificate).reasons[index] == weak_serve)
         .expect("the idle loop's component");
-    let mut wrong = certificate.clone();
+    let mut wrong = crate::timed_zone_checker::copy_certificate(&certificate);
     wrong.components.as_mut().expect("components").reasons[index] =
         ComponentReason::Weak(FairnessMember {
             constraint: 1,
@@ -285,7 +292,7 @@ fn a_tampered_component_part_is_rejected() {
 
     // Without its component part, before any successor is recomputed: the
     // same verdict with every edge's target removed too.
-    let mut missing = certificate.clone();
+    let mut missing = crate::timed_zone_checker::copy_certificate(&certificate);
     missing.components = None;
     assert_rejection(
         verdict(&fair, &missing),
@@ -383,7 +390,7 @@ fn a_divergence_part_must_cover_every_valuation() {
 
     let honest = rpc(4);
     let certificate = proved(time_lock_item(&honest));
-    let mut moved = certificate.clone();
+    let mut moved = crate::timed_zone_checker::copy_certificate(&certificate);
     let witnesses = moved.divergence.as_mut().expect("a divergence part");
     witnesses[1] = witnesses[0].clone();
     assert_rejection(
@@ -443,7 +450,7 @@ fn a_strong_nesting_deeper_than_its_nodes_is_malformed() {
             }],
         };
     }
-    let mut deep = certificate.clone();
+    let mut deep = crate::timed_zone_checker::copy_certificate(&certificate);
     deep.components.as_mut().expect("components").reasons[index] = ComponentReason::Strong {
         constraints,
         nested: Box::new(chain),
@@ -467,12 +474,29 @@ fn padding_edges_are_charged_against_the_edge_limit() {
     let rpc = response(4, "");
     let certificate = proved(decide(&rpc));
     let own = u64::try_from(certificate.edges.len()).expect("a small count");
-    let mut padded = certificate.clone();
-    let mut junk = certificate.edges[0].clone();
-    junk.to = certificate.nodes.len() - 1;
-    junk.from = certificate.nodes.len() - 1;
+    let mut padded = crate::timed_zone_checker::copy_certificate(&certificate);
+    let junk = &certificate.edges[0];
     for _ in 0..64 {
-        padded.edges.push(junk.clone());
+        padded.edges.push(fsl_replay::CertEdge {
+            from: certificate.nodes.len() - 1,
+            to: certificate.nodes.len() - 1,
+            transition: junk.transition.clone(),
+            task_transition: junk.task_transition.clone(),
+            part: junk.part,
+            horizon: junk.horizon.as_ref().map(|constraints| {
+                constraints
+                    .iter()
+                    .map(|constraint| {
+                        fsl_eval::simulation::model::PlaceConstraint::new(
+                            constraint.place(),
+                            constraint.op(),
+                            constraint.bound().fixture_copy(),
+                        )
+                    })
+                    .collect()
+            }),
+            silent: junk.silent.clone(),
+        });
     }
     assert!(matches!(
         verdict(&rpc, &padded),
@@ -498,76 +522,63 @@ fn padding_edges_are_charged_against_the_edge_limit() {
     ));
 }
 
-/// The independent checker exhausts its own work counter on a genuine
-/// liveness product, even with edge and byte capacity. The same work
-/// operation must report a deadline if the original request is cancelled.
+/// The independent checker stops at its finite edge ceiling on a genuine
+/// liveness product and preserves an expired caller deadline.
 #[test]
-fn the_liveness_checker_enforces_its_own_work_limit() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-
+fn the_liveness_checker_enforces_its_own_edge_limit_and_deadline() {
     use filament_exact::CancelCause;
     use fsl_replay::{IncompleteCause, ModelCheckLimit};
 
     let world = response(4, "");
     let certificate = proved(decide(&world));
     assert!(certificate.components.is_some());
-    let checked = fsl_replay::read_stored_certificate(&certificate).expect("genuine zones");
+    let checked = fsl_replay::read_stored_certificate(&certificate, &TestRoot::new().exec())
+        .expect("genuine zones");
     let enough = CertificateCheckLimits::default();
-    let work = u64::try_from(certificate.nodes.len() + certificate.edges.len())
-        .expect("small certificate");
     let short = CertificateCheckLimits {
-        max_check_work: work,
+        max_certificate_edges: 1,
         ..enough
     };
     let check = |limits, cancel: &Cancel| {
+        let provision =
+            crate::timed_world::package_provision(&world.package, world.request().limits.emit);
         let (request, obligation, limits) =
-            crate::zone_search::proof_inputs(&world, limits).expect("the original proof subject");
-        fsl_replay::check_zone_certificate(request, &obligation, &checked, limits, cancel)
-            .expect("the checker returns a verdict")
+            crate::zone_search::proof_inputs(&world, &provision, limits)
+                .expect("the original proof subject");
+        fsl_replay::check_zone_certificate(
+            request,
+            &obligation,
+            &checked,
+            limits,
+            &mut TestRoot::with_cancel(&cancel).exec(),
+        )
+        .expect("the checker returns a verdict")
     };
     assert!(matches!(
         check(enough, &Cancel::new()),
         ZoneCertificateVerdict::Accepted
     ));
-    let counted = Cancel::new();
-    let _counting = counted.count_charges();
-    let stopped = check(short, &counted);
+    let stopped = check(short, &Cancel::new());
     let ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
         limit,
         value,
         required: None,
     }) = stopped
     else {
-        panic!("expected the independent work stop, got {stopped:?}");
+        panic!("expected the independent edge stop, got {stopped:?}");
     };
-    assert_eq!(limit, ModelCheckLimit::ZoneMaxCheckWork);
-    assert_eq!(limit.as_str(), "max_check_work");
-    assert_eq!(limit.setting(), "zone_check.max_check_work");
-    assert_eq!(value, work);
+    assert_eq!(limit, ModelCheckLimit::CertificateMaxEdges);
+    assert_eq!(value, 1);
 
-    let final_poll = usize::try_from(counted.charges()).expect("poll count fits");
-    assert!(final_poll > 0);
-    let slot = Arc::new(OnceLock::<Cancel>::new());
-    let weak = Arc::downgrade(&slot);
-    let polls = AtomicUsize::new(0);
-    let deadline = Cancel::observing(move || {
-        if polls.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
-            weak.upgrade()
-                .expect("the test owns the slot")
-                .get()
-                .expect("the deadline handle is installed")
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    slot.set(deadline.clone()).expect("initialize the deadline");
+    let fixture = FixtureContext::new().with_deadline();
+    let deadline = fixture.bounds().cancel();
     assert!(matches!(
-        check(short, &deadline),
+        check(enough, deadline),
         ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Deadline
         })
     ));
-    assert_eq!(deadline.tripped(), Some(CancelCause::Deadline));
+    assert_eq!(deadline.cause(), Some(CancelCause::Deadline));
 }
 
 /// FR-245 (SR-1647001 FND-004): a component numbering nested 200,000
@@ -629,7 +640,7 @@ fn the_non_zeno_premise_is_recomputed_over_the_zones_a_fair_proof_reads() {
         if flipped == stated {
             continue;
         }
-        let mut tampered = certificate.clone();
+        let mut tampered = crate::timed_zone_checker::copy_certificate(&certificate);
         tampered.non_zeno = Some(flipped);
         assert_rejection(
             verdict(&fair, &tampered),

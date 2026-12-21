@@ -13,7 +13,7 @@ fn noncanonical_instance_bindings_are_rejected_at_the_offered_product_state() {
     let world = world(CONTRACT, &[("a", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let full = certificate(&invariant.run(&world));
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     super::assert_temporal_check(&check(&request, &full), &TemporalCertificateCheck::Accepted);
     let original = &full.states[0];
     let key: serde_json::Value =
@@ -46,7 +46,7 @@ fn replacing_one_instances_contexts_by_another_does_not_certify_both() {
     let world = world(CONTRACT, &[("a", 0), ("b", 0)]);
     let invariant = world.invariant("always holds(c.value <= 3)", |v| Some(v <= 3));
     let full = certificate(&invariant.run(&world));
-    let request = invariant.request(&world, UNLIMITED);
+    let request = invariant.request(&world);
     let context_of = |state: &ProductStateRef| {
         let key: serde_json::Value =
             serde_json::from_slice(state.automaton_state.as_bytes()).expect("engine key");

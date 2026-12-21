@@ -7,7 +7,7 @@
 //! `ok`; the workload draws `ok` 99:1 and every call costs 1.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use fsl_analyze::analyze::{claim_binding, claim_identity};
+use fsl_analyze::analyze::claim_identity;
 use fsl_replay::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityWitnessError,
     ProbabilityWitnessReplay, ProductAction, Schedule,
@@ -58,7 +58,8 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }
 
@@ -73,24 +74,29 @@ fn encoded(key: &ProbabilityProductKey) -> String {
 /// The complete product keys of the initial state and of the other model
 /// state, reached by one call.
 fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProductKey) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name)).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let start = key(initial);
     let other = system
-        .actions(initial)
+        .actions(initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -104,12 +110,16 @@ fn keys(world: &World, name: &str) -> (ProbabilityProductKey, ProbabilityProduct
 
 /// The scheduled identity of `call(ok)` at the initial state.
 fn call(world: &World, ok: bool) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let action = system
-        .actions(initial)
+        .actions(initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -120,6 +130,7 @@ fn call(world: &World, ok: bool) -> ProductAction {
                         .state_key(
                             post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .unwrap()
                         .0
@@ -127,6 +138,7 @@ fn call(world: &World, ok: bool) -> ProductAction {
                             .state_key(
                                 initial,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &crate::route::TestRoot::new().exec(),
                             )
                             .unwrap()
                             .0
@@ -139,13 +151,23 @@ fn call(world: &World, ok: bool) -> ProductAction {
 
 /// Resolve a named operation in the reachable, one-step `Avail2` chain.
 fn call_named(world: &World, name: &str) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let mut states = system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")
-        .to_vec();
-    for state in states.clone() {
-        if let Ok(actions) = system.actions(&state).unwrap() {
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("the fixture native initial domain constructs");
+    let initial_count = states.len();
+    for initial_index in 0..initial_count {
+        if let Ok(actions) = system
+            .actions(
+                &states[initial_index],
+                &mut crate::route::TestRoot::new().exec(),
+            )
+            .unwrap()
+        {
             for action in actions {
                 for draw in action.draws {
                     states.extend(draw.successors.into_iter().map(|(_, post)| post));
@@ -158,6 +180,7 @@ fn call_named(world: &World, name: &str) -> ProductAction {
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0
@@ -167,6 +190,7 @@ fn call_named(world: &World, name: &str) -> ProductAction {
             .state_key(
                 left,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0
@@ -174,12 +198,16 @@ fn call_named(world: &World, name: &str) -> ProductAction {
                 .state_key(
                     right,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0
     });
     for state in states {
-        if let Ok(actions) = system.actions(&state).unwrap() {
+        if let Ok(actions) = system
+            .actions(&state, &mut crate::route::TestRoot::new().exec())
+            .unwrap()
+        {
             if let Some(action) = actions
                 .into_iter()
                 .find(|action| action.identity.operation.contains(name))
@@ -192,13 +220,16 @@ fn call_named(world: &World, name: &str) -> ProductAction {
 }
 
 fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim("AtLeast")).unwrap();
-    let binding = claim_binding(&system, world.claim("AtLeast"))
-        .unwrap()
-        .unwrap();
+    let binding =
+        crate::prob_world::fixture_claim_binding(&system, world.claim("AtLeast")).unwrap();
     let (up, down) = keys(world, "AtLeast");
-    let rational = |n: i64, d: i64| Rational::new(Integer::from(n), Integer::from(d)).unwrap();
+    let rational = |n: i64, d: i64| fixture_rational(n, d);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value,
@@ -224,29 +255,32 @@ fn fast_avail2_witness(world: &World) -> ProbabilisticCounterexample {
         },
     ];
     policy.sort_by(|a, b| a.state.cmp(&b.state));
-    let certificate = fsl_analyze::analyze::long_run_document(
-        &system,
-        world.claim("AtLeast"),
-        &item,
-        values,
-        vec![fsl_replay::LongRunProbabilityComponent {
-            zero_weight: None,
-            value: rational(1800, 1801),
-            gain: rational(1800, 1801),
-            bias,
-            policy: Some(policy),
-        }],
-        limits(),
-        &Cancel::new(),
-        None,
-    )
-    .unwrap();
+    let certificate =
+        fsl_analyze::analyze::long_run_document(
+            &system,
+            world.claim("AtLeast"),
+            &item,
+            values,
+            vec![fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
+                value: rational(1800, 1801),
+                gain: rational(1800, 1801),
+                bias,
+                policy: Some(policy),
+            }],
+            limits(),
+            &Cancel::new(),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+        )
+        .unwrap();
     let subsystem =
         fsl_replay::subsystem_from_long_run(&certificate, limits(), &Cancel::new()).unwrap();
     let initial = system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")[0]
-        .clone();
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let mut scheduler = vec![
         (
             up.clone(),
@@ -280,13 +314,16 @@ fn refuted(world: &World, name: &str) -> fsl_analyze::analyze::AnalyzeRecord {
     record
 }
 
-fn evidence(record: &fsl_analyze::analyze::AnalyzeRecord) -> ProbabilisticCounterexample {
-    record
+fn evidence(
+    world: &World,
+    record: &fsl_analyze::analyze::AnalyzeRecord,
+) -> ProbabilisticCounterexample {
+    let found = record
         .probabilistic_counterexample
         .as_ref()
         .expect("the replayed counterexample stays in the result")
-        .evidence()
-        .clone()
+        .evidence();
+    crate::state_probabilistic_replay::copy_witness(world, found)
 }
 
 fn document(evidence: &ProbabilisticCounterexample) -> Value {
@@ -304,10 +341,11 @@ fn wire(record: &fsl_analyze::analyze::AnalyzeRecord) -> Value {
 }
 
 fn offering(
+    world: &World,
     evidence: &ProbabilisticCounterexample,
     document: &Value,
 ) -> ProbabilisticCounterexample {
-    let mut offered = evidence.clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(world, evidence);
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(document).unwrap(),
@@ -401,13 +439,16 @@ fn settle_tampered_with_owner(
         RequestIndex::new(0),
         world.request(name, ModelCheckLimits::default()),
         tamper,
+        crate::route::value_limits(),
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![item],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -451,373 +492,8 @@ fn certificate_rejected(
     let CertificateLocus::ProbabilityProductState(actual) = actual_at.as_locus() else {
         panic!("the rejection must identify a probability product state");
     };
-    output_owner
-        .admit_work(u64::try_from(actual.as_bytes().len()).expect("key length fits u64"))
-        .expect("the request output allowance funds the key comparison");
     assert_eq!(actual.as_bytes(), at.as_bytes());
     assert!(record.probabilistic_counterexample.is_none());
-}
-
-/// Subsystem certificate production refuses on the item's shared allowance.
-#[trace("FR-203-AC-29")]
-#[test]
-fn subsystem_certificate_production_uses_the_shared_work_scope() {
-    let world = World::new(&architecture(
-        false,
-        &format!(
-            "{TRAFFIC}{CALLS}{}",
-            claim(
-                "Fails",
-                "Traffic",
-                "expected accumulate calls until holds(s.up) <= 1"
-            ),
-        ),
-    ));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let item = claim_identity(world.claim("Fails")).unwrap();
-    let cancel = Cancel::new();
-    let local_accounting = system.meter_limits();
-    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    // A base written by hand from the claim: no target, no reward member
-    // read, the workload objective.
-    let base = fsl_replay::ProbabilityCertificateDocument {
-        cyclic_dtmc: true,
-        identity: item,
-        targets: Vec::new(),
-        event: None,
-        failures: Vec::new(),
-        reward: None,
-        optimization: fsl_replay::ProbabilityObjective::Workload,
-        timed: None,
-        values: Vec::new(),
-        ranking: Vec::new(),
-        policy: None,
-    };
-    // One value row, whose exact value the writer charges to the scope.
-    let binding = claim_binding(&system, world.claim("Fails")).unwrap();
-    let raw = system
-        .state_key(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-        .unwrap()
-        .0;
-    let initial =
-        fsl_replay::model_state_product_key(binding.as_ref().map(|bound| &bound.reference), &raw)
-            .unwrap();
-    let values = [fsl_replay::ExactProbabilityValue {
-        state: initial,
-        value: Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
-    }];
-    // The writer's work on the scope, counted by hand: it encodes the
-    // members and rows without a meter, then reads its own bytes back
-    // strictly, and the only metered step of that read is each value row's
-    // exact rational, `1 / 2` read as `Divide(1/1, 2/1)`. That division
-    // charges four kernel points of one work unit each (operands,
-    // arithmetic, normalize, result-retain), so one row is 1 * 4 = 4 units.
-    const WRITER_WORK: u64 = 4;
-    let write_at = |work_units| {
-        let mut shared_accounting = local_accounting;
-        shared_accounting.work_units = work_units;
-        let work = filament_exact::WorkScope::new(shared_accounting);
-        let result = fsl_replay::subsystem_from_value_bound(
-            &base,
-            fsl_replay::SubsystemBoundKind::Lower,
-            &values,
-            None,
-            fsl_replay::ProbabilityDocumentLimits::for_exact(&exact, local_accounting),
-            &cancel,
-            Some(&work),
-        );
-        (result, work.consumed_work())
-    };
-    for short in [0, WRITER_WORK - 1] {
-        let (result, consumed) = write_at(short);
-        assert!(
-            matches!(
-                &result,
-                Err(fsl_replay::ProbabilityDocumentError::Accounting(incomplete))
-                    if incomplete.limit_kind == filament_exact::LimitKind::WorkUnits
-                        && incomplete.limit == short
-            ),
-            "{short}: {result:?}"
-        );
-        assert_eq!(consumed, short);
-    }
-    let (complete, consumed) = write_at(WRITER_WORK);
-    assert!(complete.is_ok(), "{complete:?}");
-    assert_eq!(consumed, WRITER_WORK);
-}
-
-#[cfg(feature = "test-support")]
-#[trace("FR-203-AC-31", "FR-203-AC-32")]
-#[test]
-fn subsystem_refutation_checkpoints_share_work_on_source_and_owner_routes() {
-    let world = World::new(&architecture(
-        false,
-        &format!(
-            "{TRAFFIC}{CALLS}{}",
-            claim(
-                "Fails",
-                "Traffic",
-                "expected accumulate calls until holds(s.up) <= 1"
-            ),
-        ),
-    ));
-    // Reward-subject admission uses a separate meter under the same ceiling.
-    // Measure the shared phases here and test exact limits on the event fixture.
-    let ample = prob_world::UNLIMITED.work_units;
-    let (source_record, source_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "Fails", ample);
-    assert!(matches!(
-        source_record.terminal().unwrap().value().native_value(),
-        TerminalValue::Refuted
-    ));
-    let (production_start, production_end) =
-        phase_span(&source_checkpoints, ExactWorkPhase::WitnessProduction);
-    assert!(production_start > 0);
-    assert!(production_end > production_start);
-    let (replay_start, replay_end) = phase_span(&source_checkpoints, ExactWorkPhase::WitnessReplay);
-    assert_eq!(replay_start, production_end);
-    assert!(replay_end > replay_start);
-    let source_witness = source_record
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the sufficient cumulative allowance accepts the source witness");
-    assert!(source_witness.evidence().subsystem.is_some());
-
-    let package_world = World::new(&architecture(
-        false,
-        &claim(
-            "ComesUp",
-            "every scheduler",
-            "probability >= 0.5 [ eventually holds(s.up) ]",
-        ),
-    ));
-    let (package_source_record, package_source_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", ample);
-    assert!(matches!(
-        package_source_record
-            .terminal()
-            .unwrap()
-            .value()
-            .native_value(),
-        TerminalValue::Refuted
-    ));
-    let (event_start, event_production_end) = phase_span(
-        &package_source_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-    );
-    assert!(event_start > 0);
-    assert!(event_production_end > event_start);
-    let (event_replay_start, event_total) =
-        phase_span(&package_source_checkpoints, ExactWorkPhase::WitnessReplay);
-    assert_eq!(event_replay_start, event_production_end);
-    assert!(event_total > event_replay_start);
-
-    let (source_production_short, source_production_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end - 1);
-    assert_work_limit(&source_production_short, event_production_end - 1);
-    assert!(source_production_short
-        .probabilistic_counterexample
-        .is_none());
-    assert_phase_starts_without_completing(
-        &source_production_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-    );
-    assert!(!source_production_checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::WitnessReplay));
-
-    let (source_production_exact, source_production_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_production_end);
-    assert_work_limit(&source_production_exact, event_production_end);
-    assert!(source_production_exact
-        .probabilistic_counterexample
-        .is_none());
-    assert_phase_work(
-        &source_production_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-        event_production_end,
-    );
-    assert_phase_starts_without_completing(
-        &source_production_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-    );
-
-    let (source_replay_short, source_replay_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total - 1);
-    assert_work_limit(&source_replay_short, event_total - 1);
-    assert!(source_replay_short.probabilistic_counterexample.is_none());
-    assert_phase_work(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-        event_production_end,
-    );
-    assert_phase_starts_without_completing(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-    );
-
-    let (source_replay_exact, source_replay_checkpoints) =
-        settle_with_work_and_checkpoints(&package_world, "ComesUp", event_total);
-    assert!(matches!(
-        source_replay_exact
-            .terminal()
-            .unwrap()
-            .value()
-            .native_value(),
-        TerminalValue::Refuted
-    ));
-    assert_phase_work(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessProduction,
-        event_start,
-        event_production_end,
-    );
-    assert_phase_work(
-        &source_replay_checkpoints,
-        ExactWorkPhase::WitnessReplay,
-        event_production_end,
-        event_total,
-    );
-    let package_witness = source_replay_exact
-        .probabilistic_counterexample
-        .as_ref()
-        .expect("the exact cumulative allowance accepts the eventuality witness");
-    assert!(package_witness.evidence().subsystem.is_some());
-
-    use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
-    use fsl_package::{BarePackage, BareSupply};
-
-    let simulation = package_world.subject().simulation;
-    let emission = fsl_package::emit(
-        &package_world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .expect("the checked package emits");
-    let package_limits = fsl_package::V2ReadLimits::bounded(1 << 24);
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        simulation.packages,
-        package_limits,
-    )
-    .expect("the emitted package admits");
-    let mut join_budget = package_limits.native_join_limits().budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut join_budget)
-        .expect("identity rows join");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut join_budget)
-        .expect("the equality witness joins");
-    let bare = BarePackage::new(&admitted)
-        .with_supply(
-            BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            &mut join_budget,
-        )
-        .expect("the package owner supply joins");
-    let owner = PackageModelInput::of(&bare, simulation.packages, simulation.limits.normalization)
-        .expect("the owner input admits");
-    let package_system = ModelSystem::new(ModelSimulationRequest {
-        input: owner.input(),
-        ..simulation
-    })
-    .expect("the owner-backed system admits");
-    let package_subject = fsl_replay::ProbabilityCheckSubject::from_package(
-        &owner,
-        package_world.subject_input(),
-        &Cancel::new(),
-    )
-    .expect("the owner-backed subject admits");
-    let exact = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    let owner_claim = package_world.claim("ComesUp");
-    assert_eq!(
-        claim_identity(owner_claim).unwrap(),
-        package_witness.evidence().item,
-        "the package owner retains the source witness's claim identity"
-    );
-    let owner_item = claim_identity(owner_claim).unwrap();
-    let owner_binding = claim_binding(&package_system, owner_claim)
-        .unwrap()
-        .unwrap();
-    let owner_initial = package_system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")[0]
-        .clone();
-    let owner_raw = package_system
-        .state_key(
-            &owner_initial,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        )
-        .unwrap()
-        .0;
-    let owner_initial_key =
-        fsl_replay::model_state_product_key(Some(&owner_binding.reference), &owner_raw).unwrap();
-    assert_eq!(package_witness.evidence().item, owner_item);
-    assert_eq!(
-        package_witness.evidence().binding.as_ref(),
-        Some(&owner_binding.reference)
-    );
-    assert_eq!(package_witness.evidence().initial_key, owner_initial_key);
-    let replay_at = |work_units| {
-        let mut accounting = prob_world::UNLIMITED;
-        accounting.work_units = work_units;
-        let work = filament_exact::WorkScope::new(accounting);
-        for _ in 0..event_production_end {
-            work.meter()
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::CollectionMemberTest,
-                ))
-                .expect("the measured source product and production prefix is admitted");
-        }
-        let result = package_subject.replay_witness_with_work_scope(
-            &package_witness.evidence().item,
-            package_witness.evidence(),
-            &exact,
-            &Cancel::new(),
-            Some(&work),
-        );
-        (result, work.consumed_work())
-    };
-    let (owner_measured, owner_total) = replay_at(ample);
-    assert!(matches!(
-        owner_measured,
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
-    assert!(owner_total > event_production_end);
-    assert_eq!(
-        owner_total - event_production_end,
-        event_total - event_replay_start,
-        "the source and package owner replay the same witness at the same work cost"
-    );
-
-    let owner_bound = owner_total - 1;
-    let (owner_short, owner_short_work) = replay_at(owner_bound);
-    assert!(matches!(
-        owner_short,
-        Err(fsl_replay::ProbabilityWitnessError::Limit {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value,
-        }) if value == owner_bound
-    ));
-    assert_eq!(owner_short_work, owner_bound);
-
-    let (owner_complete, owner_complete_work) = replay_at(owner_total);
-    assert!(matches!(
-        owner_complete,
-        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
-    ));
-    assert_eq!(owner_complete_work, owner_total);
 }
 
 #[trace("TC-3156", "FR-202-AC-31")]
@@ -837,7 +513,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     ));
     let (down, up) = keys(&world, "Fails");
     let record = refuted(&world, "Fails");
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     assert!(found.scheduler.is_empty());
     assert!(found.paths.is_empty());
     assert_eq!(found.initial_key, down);
@@ -872,7 +548,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     let terminal = at_bound.terminal().unwrap();
     assert!(matches!(terminal.value(), TerminalValue::Proved { .. }));
     let proof = terminal.exact_certificate_document().unwrap().to_vec();
-    let mut offered = found.clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, &found);
     offered.item = claim_identity(world.claim("AtBound")).unwrap();
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_bytes(&proof, limits(), &Cancel::new()).unwrap(),
@@ -886,7 +562,7 @@ fn a_failing_workload_long_run_fraction_is_refuted_by_its_replayed_long_run_cert
     // A changed bias fails its gain-bias equation over the rebuilt chain.
     let mut broken = doc.clone();
     broken["components"][0]["bias"][1]["value"] = q(2, 1);
-    let replayed = replay(&world, &offering(&found, &broken));
+    let replayed = replay(&world, &offering(&world, &found, &broken));
     assert!(
         matches!(
             replayed,
@@ -933,7 +609,7 @@ fn a_failing_workload_expected_total_is_refuted_by_a_strict_lower_certificate() 
     ));
     let (down, up) = keys(&world, "Fails");
     let record = refuted(&world, "Fails");
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     assert!(found.scheduler.is_empty());
     let doc = document(&found);
     assert_eq!(doc["kind"], "lower");
@@ -964,27 +640,34 @@ fn a_failing_workload_expected_total_is_refuted_by_a_strict_lower_certificate() 
     let mut equal = doc.clone();
     set_value(&mut equal, &down, q(1, 1));
     rejected(
-        replay(&world, &offering(&found, &equal)),
+        replay(&world, &offering(&world, &found, &equal)),
         ProbabilityCertificateRule::ThresholdMissed,
         &down,
     );
     let mut invalid = doc.clone();
     set_value(&mut invalid, &down, q(2, 1));
     rejected(
-        replay(&world, &offering(&found, &invalid)),
+        replay(&world, &offering(&world, &found, &invalid)),
         ProbabilityCertificateRule::InequalityFails,
         &down,
     );
     let mut target = doc.clone();
     set_value(&mut target, &up, q(1, 1));
     rejected(
-        replay(&world, &offering(&found, &target)),
+        replay(&world, &offering(&world, &found, &target)),
         ProbabilityCertificateRule::InequalityFails,
         &up,
     );
     let (equality, mut output_owner) =
         settle_tampered_with_owner(&world, "Fails", move |witness| {
-            *witness = offering(witness, &equal);
+            witness.subsystem = Some(Box::new(
+                fsl_replay::subsystem_from_bytes(
+                    &serde_json::to_vec(&equal).unwrap(),
+                    limits(),
+                    &Cancel::new(),
+                )
+                .unwrap(),
+            ));
         });
     certificate_rejected(
         &equality,
@@ -1014,7 +697,7 @@ fn an_every_scheduler_expected_total_carries_its_scheduler_and_a_proper_upper_ce
         ),
     ));
     let record = refuted(&at_target, "Zero");
-    let found = evidence(&record);
+    let found = evidence(&at_target, &record);
     let up = found.initial_key.clone();
     // The initial state already satisfies the target: no choice is made.
     assert!(found.scheduler.is_empty());
@@ -1044,7 +727,7 @@ fn an_every_scheduler_expected_total_carries_its_scheduler_and_a_proper_upper_ce
     ));
     let (down, up) = keys(&world, "Two");
     let record = refuted(&world, "Two");
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     let selected = call(&world, true);
     assert_eq!(
         found.scheduler,
@@ -1106,14 +789,14 @@ fn an_every_scheduler_expected_total_carries_its_scheduler_and_a_proper_upper_ce
     let mut equal = doc.clone();
     set_value(&mut equal, &down, q(2, 1));
     rejected(
-        replay(&world, &offering(&found, &equal)),
+        replay(&world, &offering(&world, &found, &equal)),
         ProbabilityCertificateRule::ThresholdMissed,
         &down,
     );
     let mut improper = doc.clone();
     set_rank(&mut improper, &down, 0);
     rejected(
-        replay(&world, &offering(&found, &improper)),
+        replay(&world, &offering(&world, &found, &improper)),
         ProbabilityCertificateRule::RankBroken,
         &down,
     );
@@ -1132,7 +815,7 @@ fn an_every_scheduler_eventually_without_random_is_refuted_by_event_avoidance() 
     ));
     let (down, _) = keys(&world, "ComesUp");
     let record = refuted(&world, "ComesUp");
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     let stay = call(&world, false);
     assert_eq!(
         found.scheduler,
@@ -1163,7 +846,7 @@ fn an_every_scheduler_eventually_without_random_is_refuted_by_event_avoidance() 
     let mut halved = doc.clone();
     set_value(&mut halved, &down, q(1, 2));
     rejected(
-        replay(&world, &offering(&found, &halved)),
+        replay(&world, &offering(&world, &found, &halved)),
         ProbabilityCertificateRule::InequalityFails,
         &down,
     );
@@ -1175,7 +858,7 @@ fn an_every_scheduler_eventually_without_random_is_refuted_by_event_avoidance() 
          probabilistic Half using inf on M over (x: M::Item) under every scheduler on origin \
          { probability >= rational(1,2) [ eventually holds(x.phase = 1) ] }\n",
     ));
-    let split_found = evidence(&refuted(&split_world, "Event"));
+    let split_found = evidence(&split_world, &refuted(&split_world, "Event"));
     let at_half = reidentified(&split_world, "Half", &split_found);
     rejected(
         replay(&split_world, &at_half),
@@ -1229,7 +912,7 @@ fn a_rarely_failing_workload_always_is_refuted_by_its_rejecting_union() {
         "no path-set search on the cyclic subject"
     );
     decisive(&record);
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     assert!(found.scheduler.is_empty());
     assert!(found.paths.is_empty());
     let doc = document(&found);
@@ -1302,18 +985,21 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
          { probability >= rational(3,4) [ eventually holds(x.phase = 1) ] }\n",
     ));
     let record = refuted(&world, "Event");
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     let doc = document(&found);
     let s = found.initial_key.clone();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = claim_binding(&system, world.claim("Event"))
-        .unwrap()
-        .unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Event")).unwrap();
     let successors = system
         .actions(
             &system
-                .try_initial()
+                .try_initial(&mut crate::route::TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .unwrap()
@@ -1325,6 +1011,7 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
                 .state_key(
                     &post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0;
@@ -1375,37 +1062,37 @@ fn event_avoidance_derives_the_event_free_bottom_component_itself() {
     // FSpec FR-412-AC-24's certificate also names the event state at 0.
     let mut full = doc.clone();
     insert_row(&mut full, &e, q(0, 1), 0);
-    reproduced(replay(&world, &offering(&found, &full)));
+    reproduced(replay(&world, &offering(&world, &found, &full)));
 
     let mut above = full.clone();
     set_value(&mut above, &s, q(3, 4));
     rejected(
-        replay(&world, &offering(&found, &above)),
+        replay(&world, &offering(&world, &found, &above)),
         ProbabilityCertificateRule::InequalityFails,
         &s,
     );
     let mut event = full.clone();
     set_value(&mut event, &e, q(1, 1));
     rejected(
-        replay(&world, &offering(&found, &event)),
+        replay(&world, &offering(&world, &found, &event)),
         ProbabilityCertificateRule::InequalityFails,
         &e,
     );
     let mut flat = doc.clone();
     set_rank(&mut flat, &s, 0);
     rejected(
-        replay(&world, &offering(&found, &flat)),
+        replay(&world, &offering(&world, &found, &flat)),
         ProbabilityCertificateRule::RankBroken,
         &s,
     );
     let mut quarter = doc.clone();
     set_value(&mut quarter, &s, q(1, 4));
     rejected(
-        replay(&world, &offering(&found, &quarter)),
+        replay(&world, &offering(&world, &found, &quarter)),
         ProbabilityCertificateRule::ThresholdMissed,
         &s,
     );
-    let mut unscheduled = found.clone();
+    let mut unscheduled = crate::state_probabilistic_replay::copy_witness(&world, &found);
     unscheduled.scheduler.clear();
     assert!(
         matches!(
@@ -1443,7 +1130,7 @@ fn an_infinite_expected_total_is_refuted_by_a_finite_lower_certificate() {
     assert!(terminal.exact_certificate().is_none());
     assert!(terminal.exact_certificate_document().is_none());
     assert!(wire(&record).get("value").is_none());
-    let found = evidence(&record);
+    let found = evidence(&world, &record);
     assert_eq!(
         found.scheduler,
         vec![(
@@ -1465,7 +1152,7 @@ fn an_infinite_expected_total_is_refuted_by_a_finite_lower_certificate() {
     let mut equal = doc.clone();
     set_value(&mut equal, &down, q(1, 1));
     rejected(
-        replay(&world, &offering(&found, &equal)),
+        replay(&world, &offering(&world, &found, &equal)),
         ProbabilityCertificateRule::ThresholdMissed,
         &down,
     );
@@ -1529,11 +1216,15 @@ fn reidentified(
 ) -> ProbabilisticCounterexample {
     let doc = document(found);
     let rational = |value: &Value| {
-        Rational::new(
-            value["numerator"].as_str().unwrap().parse().unwrap(),
-            value["denominator"].as_str().unwrap().parse().unwrap(),
+        let numerator = fixture_integer(value["numerator"].as_str().unwrap());
+        let denominator = fixture_integer(value["denominator"].as_str().unwrap());
+        Rational::from_parts(
+            &numerator,
+            &denominator,
+            fixture_bounds(),
+            fixture_storage(),
         )
-        .unwrap()
+        .expect("fixture rational is admissible")
     };
     let values = doc["values"]
         .as_array()
@@ -1557,7 +1248,7 @@ fn reidentified(
             .collect::<Vec<_>>()
     });
     let base = reidentified_base(&doc, world.claim(name));
-    let mut offered = found.clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, &found);
     offered.item = base.identity.clone();
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_value_bound(
@@ -1582,7 +1273,6 @@ fn reidentified(
 /// retain the actual typed `incomplete` cause" (no AC states it yet).
 #[test]
 fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
-    use std::sync::atomic::AtomicUsize;
     let world = World::new(&architecture(
         false,
         &claim(
@@ -1591,87 +1281,43 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
             "probability >= 0.5 [ eventually holds(s.up) ]",
         ),
     ));
-    let found = evidence(&refuted(&world, "ComesUp"));
-    let replay_under = |meter: filament_exact::ScalarLimits,
-                        limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
+    let found = evidence(&world, &refuted(&world, "ComesUp"));
+    let replay_under = |limits: &fsl_analyze::exact_probabilistic::ExactProbLimits,
                         cancel: &Cancel| {
-        let mut input = world.subject_input();
-        input.limits.meter = meter;
-        let subject = world.checker_with(input);
+        let subject = world.checker();
         subject.replay_witness(&found.item, &found, limits, cancel)
     };
     let defaults = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
-    // A handle that cancels itself at its `at`-th meter charge.
-    let cancelling_at = |at: usize| {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let charges = Arc::new(AtomicUsize::new(0));
-        let (handle, counted) = (slot.clone(), charges.clone());
-        let cancel = Cancel::observing(move || {
-            if counted.fetch_add(1, Ordering::SeqCst) + 1 == at {
-                if let Some(cancel) = handle.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        });
-        slot.set(cancel.clone()).expect("set once");
-        (cancel, charges)
-    };
-    let (uncancelled, charges) = cancelling_at(usize::MAX);
     assert!(matches!(
-        replay_under(prob_world::UNLIMITED, &defaults, &uncancelled),
+        replay_under(&defaults, &Cancel::new()),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
-    let total = charges.load(Ordering::SeqCst);
-    assert!(total > 1, "the entry charges its own meter");
-    // Cancellation spread over the replay, through the entry's own checks
-    // up to its last charge before the final acceptance poll, keeps its
-    // cause. The last charge lies inside the entry, after every check.
-    let mut points = (1..total).step_by((total / 64).max(1)).collect::<Vec<_>>();
-    points.push(total);
-    for at in points {
-        let (cancel, _) = cancelling_at(at);
-        let replayed = replay_under(prob_world::UNLIMITED, &defaults, &cancel);
+    let requested = Cancel::new();
+    requested.cancel(CancelCause::Requested);
+    for (fixture, cause) in [
+        (
+            FixtureContext::new().with_cancel(requested),
+            CancelCause::Requested,
+        ),
+        (FixtureContext::new().with_deadline(), CancelCause::Deadline),
+    ] {
+        let replayed = replay_under(&defaults, fixture.bounds().cancel());
         assert!(
             matches!(
                 replayed,
                 Err(ProbabilityWitnessError::Graph(
-                    ExactProbabilityGraphError::Cancelled(CancelCause::Requested)
-                ))
+                    ExactProbabilityGraphError::Cancelled(found)
+                )) if found == cause
             ),
-            "cancel at charge {at} of {total}: {replayed:?}"
+            "cancelled replay: {replayed:?}"
         );
     }
-    // Each work budget below the replay's need stops it at that budget.
-    let mut work = 1;
-    loop {
-        let meter = filament_exact::ScalarLimits {
-            work_units: work,
-            ..prob_world::UNLIMITED
-        };
-        match replay_under(meter, &defaults, &Cancel::new()) {
-            Ok(ProbabilityWitnessReplay::Reproduced(_)) => break,
-            replayed => assert!(
-                matches!(
-                    replayed,
-                    Err(ProbabilityWitnessError::Limit {
-                        limit: ModelCheckLimit::EvaluationMeter {
-                            counter: filament_exact::LimitKind::WorkUnits
-                        },
-                        value,
-                    }) if value == work
-                ),
-                "work_units {work}: {replayed:?}"
-            ),
-        }
-        work *= 2;
-    }
-    assert!(work > 1, "the entry spends work units");
     // Each working-storage budget below the replay's need stops it there.
     let mut storage = 1;
     loop {
         let mut limits = defaults;
         limits.document.storage_bytes = storage;
-        match replay_under(prob_world::UNLIMITED, &limits, &Cancel::new()) {
+        match replay_under(&limits, &Cancel::new()) {
             Ok(ProbabilityWitnessReplay::Reproduced(_)) => break,
             replayed => assert!(
                 matches!(
@@ -1689,7 +1335,7 @@ fn the_subsystem_entry_keeps_typed_limit_and_cancellation_causes() {
     assert!(storage > 1, "the entry retains working storage");
     let mut one_state = defaults;
     one_state.model.limits.max_states = 1;
-    let replayed = replay_under(prob_world::UNLIMITED, &one_state, &Cancel::new());
+    let replayed = replay_under(&one_state, &Cancel::new());
     assert!(
         matches!(
             replayed,
@@ -1712,10 +1358,14 @@ fn scheduled_long_run(
     // The evidence of the chain that stays up (value 1) rather than down (0).
     stays_up: bool,
 ) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
     let (down, up) = keys(world, name);
-    let rational = |n: i64| Rational::new(Integer::from(n), Integer::from(1i64)).unwrap();
+    let rational = |n: i64| fixture_rational(n, 1);
     let row = |state: &ProbabilityProductKey, value: Rational| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
         value,
@@ -1772,32 +1422,35 @@ fn scheduled_long_run(
             },
         )
     };
-    let document = fsl_analyze::analyze::long_run_document(
-        &system,
-        world.claim(name),
-        &item,
-        values,
-        vec![component],
-        limits(),
-        &Cancel::new(),
-        None,
-    )
-    .unwrap();
+    let document =
+        fsl_analyze::analyze::long_run_document(
+            &system,
+            world.claim(name),
+            &item,
+            values,
+            vec![component],
+            limits(),
+            &Cancel::new(),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+        )
+        .unwrap();
     assert_eq!(
         document.optimization,
         fsl_replay::LongRunOptimization::Minimum
     );
     let subsystem =
         fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
-    let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name)).unwrap();
     ProbabilisticCounterexample {
         item,
         binding: Some(binding.reference),
         instance: None,
         initial: system
-            .try_initial()
-            .expect("the fixture native initial domain constructs")[0]
-            .clone(),
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .expect("the fixture native initial domain constructs")
+            .remove(0),
         initial_key: down,
         scheduler,
         paths: Vec::new(),
@@ -1807,19 +1460,24 @@ fn scheduled_long_run(
 
 /// The scheduled identity of the call that keeps the up state up.
 fn call_staying_up(world: &World) -> ProductAction {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = &system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let start = system
         .state_key(
             initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
     let up = system
-        .actions(initial)
+        .actions(initial, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1831,6 +1489,7 @@ fn call_staying_up(world: &World) -> ProductAction {
                 .state_key(
                     post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &crate::route::TestRoot::new().exec(),
                 )
                 .unwrap()
                 .0
@@ -1841,11 +1500,12 @@ fn call_staying_up(world: &World) -> ProductAction {
         .state_key(
             &up,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &crate::route::TestRoot::new().exec(),
         )
         .unwrap()
         .0;
     let action = system
-        .actions(&up)
+        .actions(&up, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
@@ -1856,6 +1516,7 @@ fn call_staying_up(world: &World) -> ProductAction {
                         .state_key(
                             post,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .unwrap()
                         .0
@@ -1927,7 +1588,7 @@ fn an_every_scheduler_long_run_refutation_is_replayed_over_the_chain_its_policy_
 
     // A randomised row, a choice naming no action and a missing row for a
     // reachable undecided state are each malformed at `policy`.
-    let half = Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap();
+    let half = fixture_rational(1, 2);
     policy_malformed(replay(
         &world,
         &scheduled_long_run(
@@ -1936,7 +1597,7 @@ fn an_every_scheduler_long_run_refutation_is_replayed_over_the_chain_its_policy_
             vec![(
                 down.clone(),
                 ProbabilisticSchedulerChoice::Randomized(vec![
-                    (call(&world, false), half.clone()),
+                    (call(&world, false), half.fixture_copy()),
                     (call(&world, true), half),
                 ]),
             )],
@@ -1997,15 +1658,28 @@ fn take(
     state: &fsl_eval::simulation::model::ModelSimState,
     op: &str,
 ) -> (ProductAction, fsl_eval::simulation::model::ModelSimState) {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let action = system
-        .actions(state)
+        .actions(state, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .into_iter()
         .find(|action| action.identity.operation.contains(op))
         .expect("the operation is enabled");
-    let post = action.draws[0].successors[0].1.clone();
+    let post = action
+        .draws
+        .into_iter()
+        .next()
+        .expect("a draw")
+        .successors
+        .into_iter()
+        .next()
+        .expect("a post-state")
+        .1;
     (
         ProductAction::Identity(Schedule::of(&system, &action.identity).unwrap()),
         post,
@@ -2015,53 +1689,61 @@ fn take(
 /// A scheduler witness that fails the service at once and forever: one
 /// component, the down state, of value 0.
 fn failing_witness(world: &World, name: &str) -> ProbabilisticCounterexample {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let item = claim_identity(world.claim(name)).unwrap();
-    let binding = claim_binding(&system, world.claim(name)).unwrap().unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name)).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let start = system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")[0]
-        .clone();
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let (fail_at_start, down) = take(world, &start, "fail");
     let (fail_at_down, _) = take(world, &down, "fail");
     let (up_key, down_key) = (key(&start), key(&down));
-    let zero = Rational::new(Integer::from(0i64), Integer::from(1i64)).unwrap();
+    let zero = fixture_rational(0, 1);
     let row = |state: &ProbabilityProductKey| fsl_replay::ExactProbabilityValue {
         state: state.clone(),
-        value: zero.clone(),
+        value: zero.fixture_copy(),
     };
     let mut values = vec![row(&up_key), row(&down_key)];
     values.sort_by(|a, b| a.state.cmp(&b.state));
-    let document = fsl_analyze::analyze::long_run_document(
-        &system,
-        world.claim(name),
-        &item,
-        values,
-        vec![fsl_replay::LongRunProbabilityComponent {
-            zero_weight: None,
-            value: zero.clone(),
-            gain: zero.clone(),
-            bias: vec![row(&down_key)],
-            policy: Some(vec![fsl_replay::LongRunPolicyRow {
-                state: down_key.clone(),
-                choice: fsl_replay::LongRunPolicyChoice::Deterministic(fail_at_down.clone()),
-            }]),
-        }],
-        limits(),
-        &Cancel::new(),
-        None,
-    )
-    .unwrap();
+    let document =
+        fsl_analyze::analyze::long_run_document(
+            &system,
+            world.claim(name),
+            &item,
+            values,
+            vec![fsl_replay::LongRunProbabilityComponent {
+                zero_weight: None,
+                value: zero.fixture_copy(),
+                gain: zero.fixture_copy(),
+                bias: vec![row(&down_key)],
+                policy: Some(vec![fsl_replay::LongRunPolicyRow {
+                    state: down_key.clone(),
+                    choice: fsl_replay::LongRunPolicyChoice::Deterministic(fail_at_down.clone()),
+                }]),
+            }],
+            limits(),
+            &Cancel::new(),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+        )
+        .unwrap();
     let subsystem =
         fsl_replay::subsystem_from_long_run(&document, limits(), &Cancel::new()).unwrap();
     let mut scheduler = vec![
@@ -2109,16 +1791,20 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
     // bottom component and never taken: the induced chain is unfair, so the
     // witness is rejected at the initial state.
     let (up, _) = {
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
-        let binding = claim_binding(&system, world.claim("Weak"))
-            .unwrap()
-            .unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
+        let binding =
+            crate::prob_world::fixture_claim_binding(&system, world.claim("Weak")).unwrap();
         let raw = system
             .state_key(
                 &system
-                    .try_initial()
+                    .try_initial(&mut crate::route::TestRoot::new().exec())
                     .expect("the fixture native initial domain constructs")[0],
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
@@ -2137,25 +1823,28 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
     // leaves out, has probability 2^-k, and k = 2 is the first k whose chain
     // value (1/4) is below 1/2 (k = 1 gives exactly 1/2).
     let record = refuted(&world, "Weak");
-    let found = evidence(&record);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let binding = claim_binding(&system, world.claim("Weak"))
-        .unwrap()
-        .unwrap();
+    let found = evidence(&world, &record);
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Weak")).unwrap();
     let key = |state: &fsl_eval::simulation::model::ModelSimState| {
         let raw = system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         fsl_replay::model_state_product_key(Some(&binding.reference), &raw).unwrap()
     };
     let start = system
-        .try_initial()
-        .expect("the fixture native initial domain constructs")[0]
-        .clone();
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("the fixture native initial domain constructs")
+        .remove(0);
     let (fail_at_start, down) = take(&world, &start, "fail");
     let (repair_at_start, _) = take(&world, &start, "repair");
     let (fail_at_down, _) = take(&world, &down, "fail");
@@ -2179,8 +1868,7 @@ fn a_fairness_set_accepts_a_deterministic_witness_only_when_every_bottom_compone
 /// FR-200's randomized fair choice at k = 2: the optimum's action has
 /// probability 3/4 and the one action it leaves out 1/4.
 fn mixed(optimum: ProductAction, omitted: ProductAction) -> ProbabilisticSchedulerChoice {
-    let quarters =
-        |numerator: i64| Rational::new(Integer::from(numerator), Integer::from(4_i64)).unwrap();
+    let quarters = |numerator: i64| fixture_rational(numerator, 4);
     ProbabilisticSchedulerChoice::Randomized(vec![(optimum, quarters(3)), (omitted, quarters(1))])
 }
 
@@ -2221,7 +1909,7 @@ fn an_every_scheduler_long_run_claim_settles_refuted_with_its_scheduler_witness(
         ("FairFails", fair, q(1, 4), 1),
     ] {
         let record = refuted(&world, name);
-        let found = evidence(&record);
+        let found = evidence(&world, &record);
         assert_eq!(found.initial_key, down, "{name}");
         // The document is the long-run value over the witness's chain and the
         // replay reproduced it.
@@ -2267,7 +1955,7 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         .replace("using inf", "using ev"),
     )));
 
-    let slow = evidence(&refuted(&world, "AtLeast"));
+    let slow = evidence(&world, &refuted(&world, "AtLeast"));
     let slow_document = document(&slow);
     assert_eq!(slow_document["kind"], "long-run");
     assert_eq!(slow_document["objective"]["optimization"], "minimum");
@@ -2295,7 +1983,7 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
     let mut wrong_fast_certificate = slow_document.clone();
     wrong_fast_certificate["components"][0]["policy"] =
         fast_document["components"][0]["policy"].clone();
-    let fast_with_slow_certificate = offering(&fast_at_least, &wrong_fast_certificate);
+    let fast_with_slow_certificate = offering(&world, &fast_at_least, &wrong_fast_certificate);
     let wrong_replay = replay(&world, &fast_with_slow_certificate);
     assert!(
         matches!(
@@ -2310,12 +1998,12 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         "the slow certificate with fast policy is rejected: {wrong_replay:?}"
     );
 
-    let fast = evidence(&refuted(&world, "AtMost"));
+    let fast = evidence(&world, &refuted(&world, "AtMost"));
     assert!(format!("{:?}", fast.scheduler).contains("repair_fast"));
     assert_eq!(document(&fast)["components"][0]["value"], q(1800, 1801));
     reproduced(replay(&world, &fast));
 
-    let event_position = evidence(&refuted(&world, "EventPosition"));
+    let event_position = evidence(&world, &refuted(&world, "EventPosition"));
     assert!(format!("{:?}", event_position.scheduler).contains("repair_slow"));
     assert_eq!(
         document(&event_position)["components"][0]["value"],
@@ -2323,7 +2011,7 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
     );
     reproduced(replay(&world, &event_position));
     assert!(matches!(
-        replay(&world, &offering(&event_position, &slow_document)),
+        replay(&world, &offering(&world, &event_position, &slow_document)),
         Err(ProbabilityWitnessError::Refused)
     ));
 
@@ -2359,27 +2047,21 @@ fn avail2_every_scheduler_long_run_refutations_replay_their_induced_chains() {
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
 
-    let mut missing_scheduler = slow.clone();
+    let mut missing_scheduler = crate::state_probabilistic_replay::copy_witness(&world, &slow);
     missing_scheduler.scheduler.clear();
     assert!(!matches!(
         replay(&world, &missing_scheduler),
         Ok(ProbabilityWitnessReplay::Reproduced(_))
     ));
-    let mut randomized_scheduler = slow.clone();
+    let mut randomized_scheduler = crate::state_probabilistic_replay::copy_witness(&world, &slow);
     let slow_row = randomized_scheduler
         .scheduler
         .iter_mut()
         .find(|(_, choice)| format!("{choice:?}").contains("repair_slow"))
         .expect("the counterexample names repair_slow");
     slow_row.1 = ProbabilisticSchedulerChoice::Randomized(vec![
-        (
-            call_named(&world, "repair_slow"),
-            Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
-        ),
-        (
-            call_named(&world, "repair_fast"),
-            Rational::new(Integer::from(1i64), Integer::from(2i64)).unwrap(),
-        ),
+        (call_named(&world, "repair_slow"), fixture_rational(1, 2)),
+        (call_named(&world, "repair_fast"), fixture_rational(1, 2)),
     ]);
     assert!(!matches!(
         replay(&world, &randomized_scheduler),

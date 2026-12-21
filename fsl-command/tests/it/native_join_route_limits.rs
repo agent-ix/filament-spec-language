@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A value synthesis uses the same native budget from checked-package
-//! admission through the final supply join.
+//! Native identity joins for synthesis and selected model types.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
 use fsl_command::command::{self, RequestOverrides, RunRequest};
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{BarePackage, BareSupply, Emission, NativeJoinFailure, V2ReadLimits};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -20,12 +21,8 @@ const PICK: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[path = "../../../fsl-semantics/tests/support/variant_fields.rs"]
 mod variant_model_fixture;
 
-fn run_under(
-    request: &Path,
-    setting: Setting,
-    bound: u64,
-) -> Result<command::RunResult, Box<command::RunError>> {
-    let limits = BTreeMap::from([(setting, bound)]);
+fn run_under(request: &Path, bound: u64) -> Result<command::RunResult, Box<command::RunError>> {
+    let limits = BTreeMap::from([(Setting::I2NativeJoinStorage, bound)]);
     command::run(&RunRequest {
         overrides: RequestOverrides {
             limits: Some(&limits),
@@ -35,11 +32,10 @@ fn run_under(
     })
 }
 
-/// Mirror the synthesis pass up to the point where the command converts
-/// the typed supply denial to a clause request error. An earlier refusal
-/// must fail the test, even if it names the same setting.
-fn supply(emission: &Emission, limits: V2ReadLimits) -> Result<(u64, u64), NativeJoinFailure> {
-    let mut budget = limits.native_join_budget();
+/// Fund the strict read and source witness construction separately so a
+/// storage stop comes from the final supply join.
+fn supply(emission: &Emission, limits: V2ReadLimits, bound: u64) -> Result<(), NativeJoinFailure> {
+    let context = FixtureContext::new();
     let evidence = fsl_package::checked_package_evidence(&Default::default(), &BTreeMap::new())
         .expect("no dependencies");
     let bytes = emission.package().bytes();
@@ -48,13 +44,17 @@ fn supply(emission: &Emission, limits: V2ReadLimits) -> Result<(u64, u64), Nativ
         &evidence,
         &Default::default(),
         limits,
-        &mut budget,
+        context.bounds(),
+        context.storage(),
     )
     .expect("the checked package admits");
     let identities =
-        fsl_package::identity_rows(emission, &admitted, &mut budget).expect("identity rows");
+        fsl_package::identity_rows(emission, &admitted, context.bounds(), context.storage())
+            .expect("identity rows");
     let equality =
-        fsl_package::equality_witness(emission, &admitted, &mut budget).expect("equality rows");
+        fsl_package::equality_witness(emission, &admitted, context.bounds(), context.storage())
+            .expect("equality rows");
+    let storage = StorageBudget::new(StorageClass::Workspace, bound);
     BarePackage::new(&admitted)
         .with_canonical_bytes(bytes)
         .with_supply(
@@ -62,14 +62,15 @@ fn supply(emission: &Emission, limits: V2ReadLimits) -> Result<(u64, u64), Nativ
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
-        )?;
-    Ok((budget.consumed().work, budget.consumed().storage))
+            context.bounds(),
+            &storage,
+        )
+        .map(|_| ())
 }
 
 #[trace("FR-255-AC-66")]
 #[test]
-fn the_callers_i2_limits_bound_the_native_join_budget_of_synthesis() {
+fn synthesis_runs_when_its_native_supply_fits_live_storage() {
     let directory = tempfile::tempdir().unwrap();
     let unit = directory.path().join("unit.native");
     std::fs::write(&unit, PICK).unwrap();
@@ -81,64 +82,45 @@ fn the_callers_i2_limits_bound_the_native_join_budget_of_synthesis() {
     }});
     std::fs::write(&request, body.to_string()).unwrap();
 
-    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("agent-ix", NAME),
-            package_name: NAME.to_owned(),
-            path: unit.to_str().unwrap(),
-            bytes: PICK.as_bytes(),
-        },
-        &Default::default(),
-        &Default::default(),
-        Default::default(),
-        Default::default(),
-    ))
+    let context = FixtureContext::new();
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", NAME),
+                package_name: NAME.to_owned(),
+                path: unit.to_str().unwrap(),
+                bytes: PICK.as_bytes(),
+            },
+            &Default::default(),
+            &Default::default(),
+            Default::default(),
+            Default::default(),
+        ),
+        &context.exec(),
+    )
     .expect("Pick compiles");
     let limits = fsl_replay::spine::SpineLimits::default().imports;
     let emission = compiled.emission();
-    let (work, storage) = supply(emission, limits).expect("the supply joins");
-    for (setting, need) in [
-        (Setting::I2WorkUnits, work),
-        (Setting::I2NativeJoinStorage, storage),
-    ] {
-        assert!(need > 0, "{setting:?} must be charged");
-        let at = |bound| {
-            let mut adjusted = limits;
-            if setting == Setting::I2WorkUnits {
-                adjusted.work = bound;
-            } else {
-                adjusted.storage = bound;
-            }
-            supply(emission, adjusted)
-        };
-        assert_eq!(at(need).unwrap(), (work, storage));
-        let denial = at(need - 1).expect_err("the supply join must refuse");
-        let limit = denial.limit().expect("a typed native denial");
-        assert_eq!(limit.setting(), setting);
-        assert_eq!(limit.configured_bound(), need - 1);
-        assert_eq!(limit.actual(), u128::from(need));
+    supply(emission, limits, limits.storage).expect("the bounded supply joins");
+    let short = supply(emission, limits, 0).expect_err("storage is required to join the supply");
+    assert!(
+        matches!(
+            short.stop(),
+            Some(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                bound: 0,
+                ..
+            }))
+        ),
+        "{short:?}"
+    );
 
-        let result = run_under(&request, setting, need).expect("the measured allowance suffices");
-        assert_eq!(result.exit_code, 0);
-        let document: Value = serde_json::from_str(&result.value.to_string()).unwrap();
-        assert_eq!(document["synthesis"]["status"], "candidate");
-        let short = run_under(&request, setting, need - 1).expect_err("one below the supply need");
-        let command::RunCause::ClauseRequest { member, reason } = &short.cause else {
-            panic!("{setting:?}: {:?}", short.cause);
-        };
-        assert_eq!(member, "synthesis");
-        assert!(
-            reason.starts_with("/request/synthesis: package admission:"),
-            "{reason}"
-        );
-        let envelope = short.value().expect("a refusal envelope");
-        assert_eq!(envelope["code"], "invalid-request", "{envelope}");
-        assert_eq!(envelope["stage"], "request", "{envelope}");
-    }
+    let result = run_under(&request, limits.storage).expect("the bounded synthesis runs");
+    assert_eq!(result.exit_code, 0);
+    assert_eq!(result.value.as_value()["synthesis"]["status"], "candidate");
 }
 
 #[test]
-fn tuple_and_union_member_types_project_under_the_retained_native_budget() {
+fn tuple_and_union_member_types_project_under_bounded_storage() {
     use fsl_semantics::model::intake::meaning;
 
     fn model_document() -> Vec<u8> {
@@ -196,8 +178,8 @@ fn tuple_and_union_member_types_project_under_the_retained_native_budget() {
         emission: &Emission,
         model: &[u8],
         limits: V2ReadLimits,
-    ) -> Result<(u64, u64), NativeJoinFailure> {
-        let mut budget = limits.native_join_budget();
+    ) -> Result<(), NativeJoinFailure> {
+        let context = FixtureContext::new();
         let mut evidence = emission.evidence().clone();
         evidence
             .insert_domain_package_document("test/orders", model)
@@ -208,16 +190,19 @@ fn tuple_and_union_member_types_project_under_the_retained_native_budget() {
             &evidence,
             &Default::default(),
             limits,
-            &mut budget,
+            context.bounds(),
+            context.storage(),
         )
         .expect("the checked package admits");
-        let identities = fsl_package::identity_rows(emission, &admitted, &mut budget)
-            .expect("tuple and union identity rows");
+        let identities =
+            fsl_package::identity_rows(emission, &admitted, context.bounds(), context.storage())
+                .expect("tuple and union identity rows");
         assert_eq!(identities.model_tuples().len(), 1);
         assert_eq!(identities.model_unions().len(), 1);
         assert_eq!(identities.model_unions()[0].cases.len(), 2);
         let equality =
-            fsl_package::equality_witness(emission, &admitted, &mut budget).expect("equality rows");
+            fsl_package::equality_witness(emission, &admitted, context.bounds(), context.storage())
+                .expect("equality rows");
         let bare = BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
             .with_supply(
@@ -225,30 +210,35 @@ fn tuple_and_union_member_types_project_under_the_retained_native_budget() {
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                context.bounds(),
+                context.storage(),
             )?;
         let union_node = identities.model_unions()[0].structural_node.clone();
         assert!(
-            bare.exact_type_projections().values().any(|projection| {
-                projection
-                    .as_ref()
-                    .is_ok_and(|projection| projection.type_node() == &union_node)
-            }),
+            bare.exact_type_projections()
+                .values()
+                .any(|projection| match projection {
+                    Ok(projection) => projection.type_node() == &union_node,
+                    Err(refusal) => {
+                        assert!(
+                            refusal.stop.is_none(),
+                            "type projection stopped: {refusal:?}"
+                        );
+                        false
+                    }
+                }),
             "the selected Shape node resolves through project_exact_type"
         );
-        let mut selection_budget =
-            filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
         let selected = identities
-            .selected(&admitted, &mut selection_budget)
+            .selected(&admitted, context.bounds(), context.storage())
             .expect("model tuple and union identities join");
-        let mut declarations_budget =
-            filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
         let declarations = admitted
-            .project_selected_type_declarations(
+            .project_selected_type_declarations_bounded(
                 &selected,
                 identities.model_tuples(),
                 &[],
-                &mut declarations_budget,
+                context.bounds(),
+                context.storage(),
             )
             .expect("the selected model tuple and union members project");
         let [pair] = declarations.tuples() else {
@@ -273,67 +263,59 @@ fn tuple_and_union_member_types_project_under_the_retained_native_budget() {
         assert!(matches!(
             &count.payload,
             filament_contract_model::SelectedModelUnionPayload::Data { original_type, .. }
-                if *original_type == filament_exact::ValueType::Integer
+                if original_type.as_ref() == &filament_exact::ValueType::Integer
         ));
-        let needed = declarations_budget.consumed().work;
-        assert!(needed > 0, "selected member projection charges native work");
-        let mut one_short = filament_contract_model::NativeJoinBudget::new(needed - 1, u64::MAX);
+        let empty = StorageBudget::new(StorageClass::Workspace, 0);
         let refusal = admitted
-            .project_selected_type_declarations(
+            .project_selected_type_declarations_bounded(
                 &selected,
                 identities.model_tuples(),
                 &[],
-                &mut one_short,
+                context.bounds(),
+                &empty,
             )
-            .expect_err("the selected member projection stops at its one-short budget");
-        assert_eq!(
-            refusal.code,
-            filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
+            .expect_err("selected member projection cannot allocate with no storage");
+        assert!(
+            matches!(
+                refusal,
+                filament_contract_model::SelectedTypeDeclarationsBoundedError::Stopped(
+                    Stop::Physical(PhysicalStop::WorkspaceLimit {
+                    bound: 0,
+                    ..
+                    })
+                )
+            ),
+            "{refusal:?}"
         );
-        let denied = refusal.denied.expect("typed unpaid projection charge");
-        assert_eq!(
-            denied.kind,
-            filament_contract_model::NativeJoinChargeKind::Work
-        );
-        assert_eq!(
-            u128::from(refusal.work) + denied.amount,
-            u128::from(needed),
-            "one-short configured work {} attempts cumulative work {needed}",
-            needed - 1
-        );
-        Ok((budget.consumed().work, budget.consumed().storage))
+        Ok(())
     }
 
     let model = model_document();
-    let packages = fsl_model_intake::package_input([model.as_slice()])
+    let packages = crate::fixture_package_input([model.as_slice()])
         .expect("tuple and union domain declarations are admitted");
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.model.complete/v1\";\n\
         model M = \"test/orders\";\n\
         function keepPair using v(x: M::Pair): M::Pair pure { x }\n\
         function keepShape using v(x: M::Shape): M::Shape pure { x }\n";
-    let compiled = fsl_replay::compile_package(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("agent-ix", "test:member-types"),
-            package_name: "test:member-types".to_owned(),
-            path: "member-types.native",
-            bytes: UNIT.as_bytes(),
-        },
-        &packages,
-        &Default::default(),
-        Default::default(),
-        Default::default(),
-    ))
+    let context = FixtureContext::new();
+    let compiled = fsl_replay::compile_package(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:member-types"),
+                package_name: "test:member-types".to_owned(),
+                path: "member-types.native",
+                bytes: UNIT.as_bytes(),
+            },
+            &packages,
+            &Default::default(),
+            Default::default(),
+            Default::default(),
+        ),
+        &context.exec(),
+    )
     .expect("source selecting the model tuple and union compiles");
     let emission = compiled.emission();
     let limits = fsl_replay::spine::SpineLimits::default().imports;
-    let (work, storage) = joined(emission, &model, limits).expect("member types project");
-    assert!(
-        work > 0,
-        "the shared package route retains native work charges"
-    );
-    assert!(
-        storage > 0,
-        "the baseline also retained native storage charges"
-    );
+    joined(emission, &model, limits).expect("member types project under the retained storage");
 }

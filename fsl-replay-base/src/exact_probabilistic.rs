@@ -157,7 +157,7 @@ pub enum ProbabilityCertificateLocus {
 pub enum ProbabilityWitnessError {
     /// Independent original-subject admission retained its native cause.
     Subject(Box<fsl_semantics::model::observation::AdmissionFailure>),
-    /// A subject expansion stopped with its original accounting or failure cause.
+    /// A subject expansion stopped with its original failure cause.
     Build(Box<ExactProbBuildIssue>),
     /// Model admission, graph enumeration, unsupported shape or cancellation.
     Graph(ExactProbabilityGraphError),
@@ -172,6 +172,11 @@ pub enum ProbabilityWitnessError {
         /// Its configured bound.
         value: u64,
     },
+    /// A bound, deadline or cancellation stopped replay; no verdict.
+    Stopped(Box<fsl_foundation::stop_record::StopRecord>),
+    /// The kernel stopped arithmetic outside any execution context; the
+    /// stop is carried as it arose. No verdict.
+    Kernel(Box<filament_exact::Stop>),
 }
 
 impl From<fsl_eval::simulation::ExpansionStop> for ProbabilityWitnessError {
@@ -187,7 +192,7 @@ impl From<ExactProbabilityGraphError> for ProbabilityWitnessError {
 }
 
 /// A semantic operation, draw and resulting state in a finite witness.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilityWitnessStep {
     /// The complete FR-202 choice, including digital delay and idle-tail
     /// actions. Identity choices carry the semantic operation below.
@@ -215,14 +220,14 @@ pub struct ProbabilityWitnessStep {
 }
 
 /// One finite path from the witness's initial state.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilityWitnessPath {
     /// The semantic steps in execution order.
     pub steps: Vec<ProbabilityWitnessStep>,
 }
 
 /// Typed path-set evidence for one exact checked claim and binding.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilisticCounterexample<C> {
     /// The checked claim occurrence, including its owning package identity.
     pub item: ObligationIdentity,
@@ -244,7 +249,7 @@ pub struct ProbabilisticCounterexample<C> {
 }
 
 /// Untrusted path and the exact pre-read location it claims is undefined.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ProbabilityUndefinedWitness<C> {
     /// Exactly one positive-probability path, with its scheduler and binding.
     pub path: ProbabilisticCounterexample<C>,

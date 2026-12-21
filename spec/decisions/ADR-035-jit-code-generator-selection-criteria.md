@@ -44,10 +44,10 @@ The two candidates differ along lines that matter to FSL:
   toolchain (NFR-017). Cranelift is a set of crates.io crates. An LLVM
   binding needs an LLVM installation on the build host, or a bundled build of
   LLVM.
-- **Translation time against code quality.** `prepare` is charged per
-  translated node (FR-294 "Prepare charges"), and a JIT is only worth having
-  if preparation plus execution beats the interpreter. Cranelift translates
-  faster; LLVM usually produces faster code.
+- **Translation time against code quality.** `prepare` visits each translated
+  node under a finite compile-node bound (FR-294 "Prepare bounds"), and a JIT
+  is only worth having if preparation plus execution beats the interpreter.
+  Cranelift translates faster; LLVM usually produces faster code.
 - **Boundaries.** Both must call only the kernel table (FR-561), report each
   generated block's byte length before it is kept (FR-294), and expose
   relocation records that FR-561-AC-3 inspects.
@@ -75,10 +75,11 @@ failure is CG-3 reopen condition 1:
 1. **Rust-only default build.** The default workspace build and the
    NFR-017 clean-clone gate stay Rust-only: the code generator needs no
    system library.
-2. **Prepare accounting.** The code generator lets `fsl-jit` charge
-   `compile_work_units` before translating each checked node and
-   `code_bytes` with each block's byte length before keeping it, and poll
-   `&Cancel` at each charge (FR-294).
+2. **Prepare bounds.** `fsl-jit` supplies a finite `compile_nodes` bound and
+   a finite `code_bytes` storage limit. The generator checks the node bound
+   before translating each checked node, reserves each block's byte length
+   before retaining it, and polls the finite deadline and direct `&Cancel`
+   handle at each node visit (FR-294).
 3. **Call boundary.** Generated code calls only `KernelTable` entries and
    blocks of the same prepared value, and the code generator exposes the
    relocation records that show it (FR-561).
@@ -113,9 +114,9 @@ The spike's JIT also passes the FR-563 parity gate.
 
 This record is reopened only when the spike, or later use, shows a blocker:
 
-1. Cranelift fails a CG-1 must criterion (for example, it cannot charge
-   `PrepareLimits` per node, or cannot target one of the CG-1 item 6
-   targets).
+1. Cranelift fails a CG-1 must criterion (for example, it cannot enforce
+   `PrepareLimits::compile_nodes` per node, or cannot target one of the CG-1
+   item 6 targets).
 2. The Cranelift JIT cannot pass the FR-563 parity gate because of the code
    generator, not because of a `fsl-jit` defect.
 3. Prepare time plus run time is not below the interpreter time on
@@ -137,9 +138,10 @@ Translator traversal is iterative, and the translator is generic over
 cranelift_module::Module (FR-1058). These are future implementation
 obligations, not claims that the current translator already meets them.
 
-FR-1057 permits inline add-and-compare charging only through the exact
-owner's stable meter-cell interface; operation shims remain one per kernel
-operation under FR-561. NFR-143 extends qualification evidence without
+FR-1057 permits generated code to consult only the call-owned execution
+context for the owner's finite discrete operation bounds, deadline and direct
+cancellation handle; operation shims remain one per kernel operation under
+FR-561. NFR-143 extends qualification evidence without
 reopening CG-1 or claiming the CG-2 measurements were performed.
 
 ### CG-4 Unsafe code in `fsl-jit` (ruled: one confined module)
@@ -158,8 +160,8 @@ module list, which holds that one entry (FR-568).
    the prepared value that owns the module;
 2. convert that address to the one entry signature `fsl-jit` generates for
    every entry (`extern "C" fn(*const EntryFrame) -> u32`, the frame holding
-   the argument handles, the meter (which holds the cancellation handle) and the result record; the frame
-   holds no `KernelTable` and no function pointer, because each shim is a
+   the argument handles, call-owned execution context and result record. The
+   frame holds no `KernelTable` and no function pointer, because each shim is a
    module symbol fixed at link time);
 3. call it once per `call` or `evaluate`, with a frame the safe wrapper
    built;
@@ -168,7 +170,7 @@ module list, which holds that one entry (FR-568).
 The unsafe operations allocate no other memory, make no system call of
 their own and touch no global state. Safe EntryFrame construction and
 activation growth remain call-owned; moving a growable buffer cannot
-invalidate handles retained by generated code, and the stable meter-cell
+invalidate handles retained by generated code, and the execution-context
 borrow lasts only for that call.
 
 The `extern "C"` entry wrappers and shims that generated code calls are defined
@@ -208,8 +210,8 @@ signature check, the FR-561 call-target check and the FR-563 parity gate.
 
 - **LLVM.** Rejected. An LLVM binding needs a system LLVM or a bundled LLVM
   build, which breaks CG-1 item 1 for the default build, and its slower
-  translation works against per-node prepare charges. Its better code quality
-  is not needed for a first JIT.
+  translation works against the finite per-node prepare bound. Its better
+  code quality is not needed for a first JIT.
 - **Measure both before deciding.** Not done. The owner decided RES-56 for
   Cranelift for now; the CG-3 conditions cover the case where that proves
   wrong.

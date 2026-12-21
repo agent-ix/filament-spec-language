@@ -97,6 +97,35 @@ pub enum InspectCause {
     },
 }
 
+/// An inspection refusal or a bounded operation stop.
+#[derive(Debug)]
+pub enum InspectFailure<C = InspectCause> {
+    /// The inspection stage refused or reached its entry limit.
+    Stage(StageFailure<C>),
+    /// A bounded identity or value operation stopped.
+    Stop(filament_exact::Stop),
+}
+
+impl<C> From<StageFailure<C>> for InspectFailure<C> {
+    fn from(failure: StageFailure<C>) -> Self {
+        Self::Stage(failure)
+    }
+}
+
+impl<C> From<filament_exact::Stop> for InspectFailure<C> {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+pub(crate) fn node_selector_text(
+    key: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, filament_exact::Stop> {
+    Ok(fsl_foundation::node_wire::node_key_to_text(key, bounds, storage)?.as_str().into())
+}
+
 impl CatalogCoded for InspectCause {
     fn catalog_code(&self) -> CatalogCode {
         match self {
@@ -234,9 +263,11 @@ pub(crate) fn inspect_package<'a>(
     emission: &'a Emission,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    package_view(package, emission, &mut budget, cancel)
+    package_view(package, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Package(view)))
 }
 
@@ -246,7 +277,9 @@ pub(crate) fn package_view<'a>(
     emission: &'a Emission,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<PackageView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<PackageView<'a>, InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     let mut dependencies = Vec::new();
     for (identity, dependency) in package.dependencies() {
@@ -267,9 +300,10 @@ pub(crate) fn package_view<'a>(
     }
     let mut exports = Vec::new();
     for node in graph.semantic_graph().nodes() {
+        let node_text = node_selector_text(&node.key(), bounds, storage)?;
         if node.declaration().is_some()
             && budget.admit(cancel, || {
-                OmittedEntry::named("node", node.key().to_string())
+                OmittedEntry::named("node", node_text)
             })?
         {
             exports.push(node);
@@ -277,9 +311,8 @@ pub(crate) fn package_view<'a>(
     }
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
-        if budget.admit(cancel, || {
-            OmittedEntry::named("requirement", key.to_string())
-        })? {
+        let key_text = key.render(bounds, storage)?;
+        if budget.admit(cancel, || OmittedEntry::named("requirement", key_text))? {
             requirements.push((key, record));
         }
     }
@@ -308,9 +341,11 @@ pub(crate) fn inspect_node<'a>(
     selector: &NodeSelector,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    node_view(package, emission, selector, &mut budget, cancel)
+    node_view(package, emission, selector, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Node(view)))
 }
 
@@ -321,13 +356,29 @@ fn take_occurrence<'a>(
     regions: &'a [SourceRegion],
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<Option<OccurrenceView<'a>>, StageFailure<InspectCause>> {
-    let kept = budget.admit(cancel, || {
-        OmittedEntry::named("occurrence", key.to_string())
-    })?;
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<OccurrenceView<'a>>, InspectFailure<InspectCause>> {
+    let node_text = fsl_foundation::node_wire::node_key_to_text(key.node(), bounds, storage)?;
+    let key_text = alloc::format!(
+        "({}, {}, {})",
+        node_text.as_str(),
+        key.origin().role().as_str(),
+        key.origin().ordinal(),
+    );
+    let kept = budget.admit(cancel, || OmittedEntry::named("occurrence", key_text))?;
     let mut kept_regions = 0;
     for region in regions {
-        let admitted = budget.admit(cancel, || OmittedEntry::region(key, region))?;
+        let omitted = OmittedEntry::region(
+            alloc::format!(
+                "({}, {}, {})",
+                node_text.as_str(),
+                key.origin().role().as_str(),
+                key.origin().ordinal(),
+            ),
+            region,
+        );
+        let admitted = budget.admit(cancel, || omitted)?;
         if kept && admitted {
             kept_regions += 1;
         }
@@ -345,7 +396,9 @@ pub(crate) fn node_view<'a>(
     selector: &NodeSelector,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<NodeView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeView<'a>, InspectFailure<InspectCause>> {
     node_view_with_source_map(
         package,
         emission,
@@ -353,6 +406,8 @@ pub(crate) fn node_view<'a>(
         selector,
         budget,
         cancel,
+        bounds,
+        storage,
     )
 }
 
@@ -364,56 +419,67 @@ fn node_view_with_source_map<'a>(
     selector: &NodeSelector,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<NodeView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<NodeView<'a>, InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     let graph = package.checker_record();
     let (node_key, selected_occurrence) = match selector {
         NodeSelector::Node(key) => (key, None),
         NodeSelector::Occurrence(key) => (key.node(), Some(key)),
     };
-    let Some(node) = graph.semantic_graph().node(node_key.clone()) else {
+    let node_text = node_selector_text(node_key, bounds, storage)?;
+    let owned_node = fsl_foundation::node_wire::node_key_from_view(
+        node_key.view(),
+        bounds,
+        storage,
+    )?;
+    let Some(node) = graph.semantic_graph().node(owned_node) else {
         return Err(StageFailure::Refused(InspectCause::UnknownNode {
-            selector: node_key.to_string(),
-        }));
+            selector: node_text,
+        }).into());
     };
-    if emission
-        .omitted()
-        .iter()
-        .any(|omitted| id_names_key(&omitted.node, node_key))
-    {
+    let mut omitted_match = false;
+    for omitted in emission.omitted() {
+        if id_names_key(&omitted.node, node_key, bounds, storage)? {
+            omitted_match = true;
+            break;
+        }
+    }
+    if omitted_match {
         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-            selector: node_key.to_string(),
-        }));
+            selector: node_text.clone(),
+        }).into());
     }
     let mut occurrences = Vec::new();
     match selected_occurrence {
         Some(key) => match source_map.regions(key) {
             Some(regions) => {
-                occurrences.extend(take_occurrence(key, regions, budget, cancel)?);
+                occurrences.extend(take_occurrence(key, regions, budget, cancel, bounds, storage)?);
             }
             None => {
                 let cause = if source_map.occurrences(node_key).next().is_some() {
                     InspectCause::UnknownOccurrence {
-                        selector: format!("{key:?}"),
+                        selector: key.render(bounds, storage)?,
                     }
                 } else {
                     InspectCause::SourceCorrespondence {
-                        selector: format!("{key:?}"),
+                        selector: key.render(bounds, storage)?,
                     }
                 };
-                return Err(StageFailure::Refused(cause));
+                return Err(StageFailure::Refused(cause).into());
             }
         },
         None => {
             let mut found = false;
             for (key, regions) in source_map.occurrences(node_key) {
                 found = true;
-                occurrences.extend(take_occurrence(key, regions, budget, cancel)?);
+                occurrences.extend(take_occurrence(key, regions, budget, cancel, bounds, storage)?);
             }
             if !found {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                    selector: node_key.to_string(),
-                }));
+                    selector: node_text,
+                }).into());
             }
         }
     }
@@ -423,8 +489,9 @@ fn node_view_with_source_map<'a>(
         .collect::<alloc::collections::BTreeSet<_>>();
     let mut requirements = Vec::new();
     for (key, record) in graph.requirements() {
+        let key_text = key.render(bounds, storage)?;
         if selected.contains(key)
-            && budget.admit_uncharged(|| OmittedEntry::named("requirement", key.to_string()))
+            && budget.admit_uncharged(|| OmittedEntry::named("requirement", key_text))
         {
             requirements.push((key, record));
         }
@@ -547,8 +614,17 @@ pub fn unresolved_cause(error: UnresolvedOccurrence, selector: &str) -> InspectC
 
 /// Whether the omitted node's structural id `id` (it is in no graph, so it
 /// holds no index segment) names the same node as `key`.
-fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
-    fsl_package_base::wire_id::structural_key(id).is_ok_and(|named| named == *key)
+fn id_names_key(
+    id: &CheckedNodeId,
+    key: &NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
+    match fsl_package_base::wire_id::structural_key(id, bounds, storage) {
+        Ok(named) => Ok(named == *key),
+        Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(false),
+    }
 }
 
 #[cfg(test)]
@@ -564,16 +640,18 @@ pub(crate) mod tests {
     use ix_trace_rs::trace;
 
     fn fixture_node(name: &str) -> NodeKey {
-        NodeKey::new(
-            "fixture",
+        NodeKey::construct(
+            "fixture".to_owned(),
             vec![filament_exact::PathSegment::Text(name.to_owned())],
             0,
+            fsl_replay::test_support::fixture_bounds(),
+            fsl_replay::test_support::fixture_storage(),
         )
-        .expect("a fixture node key is well formed")
+        .expect("a fixture node key is admitted")
     }
 
     pub(crate) fn emitted_spine_package(
-    ) -> (fsl_package::CheckedPackage, fsl_package_base::Emission) {
+    ) -> (fsl_package::CheckedPackage, alloc::sync::Arc<fsl_package_base::Emission>) {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         const FIXTURE: &[u8] = include_bytes!("../../tests/fixtures/spine-compile.native");
         let parsed = fsl_cst::parse(
@@ -587,12 +665,15 @@ pub(crate) mod tests {
         assert_eq!(parsed.diagnostics(), []);
         let raw = parsed.source().reference().clone();
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the checked-package fixture");
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let graph = PackageDeclarations::assemble(
             raw,
             "checked-package-fixture".into(),
             unit,
             fsl_semantics::model::intake::SelectedModels::default(),
             Vec::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the fixture assembles")
         .check(
@@ -615,11 +696,14 @@ pub(crate) mod tests {
     #[test]
     fn package_view_preserves_package_metadata() {
         let (package, emission) = emitted_spine_package();
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let result = inspect_package(
             &package,
             &emission,
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("a checked package with its own emission is inspectable");
         let View::Package(view) = result.value() else {
@@ -657,6 +741,8 @@ pub(crate) mod tests {
                 max_view_entries: selected_entries,
             },
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .is_ok());
         assert!(matches!(
@@ -667,8 +753,10 @@ pub(crate) mod tests {
                     max_view_entries: selected_entries - 1,
                 },
                 &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             ),
-            Err(StageFailure::Limit(limit))
+            Err(super::InspectFailure::Stage(StageFailure::Limit(limit)))
                 if limit.setting() == Setting::InspectMaxViewEntries
                     && limit.configured_bound() == selected_entries - 1
                     && limit.actual() == u128::from(selected_entries)
@@ -679,6 +767,7 @@ pub(crate) mod tests {
     #[test]
     fn node_view_uses_checked_identity_and_unknown_node_refusal_is_typed() {
         let (package, emission) = emitted_spine_package();
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let node = package
             .checker_record()
             .semantic_graph()
@@ -695,6 +784,8 @@ pub(crate) mod tests {
             &NodeSelector::Node(node_key.clone()),
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("a checked node with emitted correspondence is inspectable");
         let View::Node(view) = result.value() else {
@@ -723,6 +814,8 @@ pub(crate) mod tests {
                 max_view_entries: selected_entries,
             },
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .is_ok());
         assert!(matches!(
@@ -734,8 +827,10 @@ pub(crate) mod tests {
                     max_view_entries: selected_entries - 1,
                 },
                 &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             ),
-            Err(StageFailure::Limit(limit))
+            Err(super::InspectFailure::Stage(StageFailure::Limit(limit)))
                 if limit.setting() == Setting::InspectMaxViewEntries
                     && limit.actual() == u128::from(selected_entries)
         ));
@@ -747,16 +842,28 @@ pub(crate) mod tests {
             &NodeSelector::Node(absent.clone()),
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect_err("unknown checked identity refuses");
-        assert!(
-            matches!(refusal, StageFailure::Refused(InspectCause::UnknownNode { selector })
-            if selector == absent.to_string())
-        );
+        let absent_text = super::node_selector_text(&absent, fixture.bounds(), fixture.storage())
+            .expect("fixture identity text is bounded");
+        assert!(matches!(
+            refusal,
+            super::InspectFailure::Stage(StageFailure::Refused(InspectCause::UnknownNode { selector }))
+                if selector == absent_text
+        ));
 
         let absent_occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
-            Origin::new(Role::new("missing-role"), 0),
+            Origin::construct(
+                Role::construct("missing-role".into(), fixture.bounds(), fixture.storage())
+                    .expect("fixture role is bounded"),
+                0,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture origin is bounded"),
         );
         let refusal = inspect_node(
             &package,
@@ -764,11 +871,13 @@ pub(crate) mod tests {
             &NodeSelector::Occurrence(absent_occurrence),
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect_err("absent occurrence on a known node refuses separately");
         assert!(matches!(
             refusal,
-            StageFailure::Refused(InspectCause::UnknownOccurrence { .. })
+            super::InspectFailure::Stage(StageFailure::Refused(InspectCause::UnknownOccurrence { .. }))
         ));
     }
 
@@ -778,6 +887,7 @@ pub(crate) mod tests {
     #[test]
     fn node_and_occurrence_selections_preserve_mapped_regions() {
         let (package, emission) = emitted_spine_package();
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let graph = package.checker_record().semantic_graph();
         let node_key = graph
             .nodes()
@@ -795,11 +905,25 @@ pub(crate) mod tests {
         let repeated = region(1, 4);
         let first = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
-            Origin::new(Role::new("primary"), 0),
+            Origin::construct(
+                Role::construct("primary".into(), fixture.bounds(), fixture.storage())
+                    .expect("fixture role is bounded"),
+                0,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture origin is bounded"),
         );
         let second = filament_semantic_value::provenance::OccurrenceKey::new(
             node_key.clone(),
-            Origin::new(Role::new("secondary"), 1),
+            Origin::construct(
+                Role::construct("secondary".into(), fixture.bounds(), fixture.storage())
+                    .expect("fixture role is bounded"),
+                1,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture origin is bounded"),
         );
         let expected_regions = [repeated.clone(), repeated.clone()];
         let second_regions = [region(6, 10)];
@@ -817,6 +941,8 @@ pub(crate) mod tests {
             &NodeSelector::Node(node_key.clone()),
             &mut budget,
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("node selection is inspectable");
         assert_eq!(all.occurrences.len(), 2);
@@ -833,6 +959,8 @@ pub(crate) mod tests {
             &NodeSelector::Occurrence(first.clone()),
             &mut budget,
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("occurrence selection is inspectable");
         assert_eq!(one.occurrences.len(), 1);
@@ -842,11 +970,25 @@ pub(crate) mod tests {
         for absent in [
             filament_semantic_value::provenance::OccurrenceKey::new(
                 node_key.clone(),
-                Origin::new(Role::new("missing-role"), 0),
+                Origin::construct(
+                    Role::construct("missing-role".into(), fixture.bounds(), fixture.storage())
+                        .expect("fixture role is bounded"),
+                    0,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture origin is bounded"),
             ),
             filament_semantic_value::provenance::OccurrenceKey::new(
                 node_key.clone(),
-                Origin::new(Role::new("primary"), u64::MAX),
+                Origin::construct(
+                    Role::construct("primary".into(), fixture.bounds(), fixture.storage())
+                        .expect("fixture role is bounded"),
+                    u64::MAX,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture origin is bounded"),
             ),
         ] {
             let mut budget = EntryBudget::new(InspectLimits::default());
@@ -858,10 +1000,12 @@ pub(crate) mod tests {
                     &NodeSelector::Occurrence(absent),
                     &mut budget,
                     &Cancel::new(),
+                    fixture.bounds(),
+                    fixture.storage(),
                 ),
-                Err(StageFailure::Refused(
+                Err(super::InspectFailure::Stage(StageFailure::Refused(
                     InspectCause::UnknownOccurrence { .. }
-                ))
+                )))
             ));
         }
     }
@@ -870,6 +1014,7 @@ pub(crate) mod tests {
     #[test]
     fn outcome_occurrence_locus_resolves_through_its_emission_map() {
         let (package, emission) = emitted_spine_package();
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let node = package
             .checker_record()
             .semantic_graph()
@@ -883,12 +1028,21 @@ pub(crate) mod tests {
             .expect("the declaration has a mapped occurrence")
             .0
             .clone();
-        let location = Location::new(node.key(), key.origin().clone());
+        let location = Location::construct(
+            node.key(),
+            key.origin().clone(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture location is bounded");
         let locus = fsl_foundation::diagnostic::Locus::Occurrence(location);
         let diagnostic = fsl_replay::OutcomeDiagnostic::new(
             None,
             "inspection_fixture",
-            Some(fsl_replay::OutcomeLocus::from(&locus)),
+            Some(
+                fsl_replay::OutcomeLocus::of(&locus, fixture.bounds(), fixture.storage())
+                    .expect("fixture occurrence locus text is bounded"),
+            ),
             "fixture",
         );
         let document = fsl_replay::OutcomeDocument::new(
@@ -903,6 +1057,8 @@ pub(crate) mod tests {
             Some(&emission),
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the occurrence resolves through the associated emission");
         let View::Outcome(view) = result.value() else {
@@ -928,10 +1084,12 @@ pub(crate) mod tests {
                 Some(&emission),
                 InspectLimits::default(),
                 &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             ),
-            Err(StageFailure::Refused(
+            Err(super::InspectFailure::Stage(StageFailure::Refused(
                 InspectCause::IncompatibleSelection { .. }
-            ))
+            )))
         ));
     }
 
@@ -944,6 +1102,7 @@ pub(crate) mod tests {
             IncompleteCause, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem,
             RequestIndex, TerminalRecord, UnavailabilityCause,
         };
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
 
         let backend = || fsl_foundation::BackendId::new("fixture");
         let terminal = |mut record: TerminalRecord| OutcomeItem::from_terminal(&mut record);
@@ -1006,6 +1165,8 @@ pub(crate) mod tests {
                 None,
                 InspectLimits::default(),
                 &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("a terminal record can be inspected");
             let View::Outcome(view) = result.value() else {

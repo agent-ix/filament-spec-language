@@ -56,8 +56,8 @@ FSpec owns the model subject, behaviours, positions and their anchors, the
 terminal-state readings, the `over` binding and the meaning of interval
 operators over an infinite trace (ADR-018 QS-1, QS-2, QS-5, QS-13;
 References), in FSpec FR-361. FSL specifies how it builds the subject from
-FR-120, how its evaluator reads a lasso, what it charges and what it
-reports.
+FR-120, how its evaluator reads a lasso, its temporal-node visit bound and
+what it reports.
 
 ## Inputs
 
@@ -372,10 +372,10 @@ formula guard and is read as an ordinary `holds` condition.
   `UndefinedRecord` of the first such atom in clause-node order as its
   cause.
 
-### Work
+### Visits
 
-- The evaluator SHALL charge one TR-5 work unit for each visit of a node at
-  a position, unrolled positions included.
+- The temporal stage SHALL count each visit of a node at a position,
+  including unrolled positions, against `temporal_evidence.evaluation_steps`.
 
 ## Acceptance Criteria
 
@@ -383,7 +383,7 @@ formula guard and is read as an ordinary `holds` condition.
 |----|----------|--------------|
 | FR-125-AC-1 | Over the `Counter` subject (universe `{c}`, initial value 0, no `terminal` declaration), the one behaviour is positions `0, 1, 2, 3` with anchors `initialization`, `inc`, `inc`, `inc`. Under infinite-trace it continues with the terminal stutter step repeating position 3, whose transition identity differs from every `inc` identity. | Test (TC-520) |
 | FR-125-AC-2 | Over that behaviour, `always[0,5] holds(c.value <= 3)` from position 0 evaluates `false` under event-position false-extension (positions 4 and 5 are past closure) and `true` under infinite-trace (the stutter repeats `value = 3`); `eventually holds(c.value = 3)` under infinite-trace evaluates `true`, and `always eventually holds(c.value = 0)` evaluates `false`. | Test (TC-520) |
-| FR-125-AC-3 | On ADR-018 §6's lasso (empty prefix, loop `(0,0) (1,0) (2,0)`), `eventually[0,4] holds(a.versionNumber = 0)` at position 2 reads the states of positions 2 to 6 by wrapping and evaluates `true` (position 3 holds `(0,0)`); `once[0,3] holds(a.versionNumber = 2)` at position 1 reads positions 1 and 0, the rest before position 0 as false, and evaluates `false`; each visit charges one work unit. | Test (TC-520) |
+| FR-125-AC-3 | On ADR-018 §6's lasso (empty prefix, loop `(0,0) (1,0) (2,0)`), `eventually[0,4] holds(a.versionNumber = 0)` at position 2 reads the states of positions 2 to 6 by wrapping and evaluates `true` (position 3 holds `(0,0)`); `once[0,3] holds(a.versionNumber = 2)` at position 1 reads positions 1 and 0, the rest before position 0 as false, and evaluates `false`. The temporal-node visits are counted against `temporal_evidence.evaluation_steps`. | Test (TC-520) |
 | FR-125-AC-4 | Over ADR-018 §6's subject, a clause with `over (c: Config::ConfigVersion)` yields one instance per object of `{a, b}`. A subject whose `initial` list is empty is `NoInitialState` before any state is explored. | Test (TC-520) |
 | FR-125-AC-5 | On the same lasso, `always eventually (holds(a.versionNumber = 0) and once[1,1] holds(a.versionNumber = 2))` has past reach 1 and is evaluated over `m = 2` loop copies, 6 positions: the conjunction is `false` at position 0, which has no previous position, and `true` at position 3, whose previous position holds version 2, and the formula evaluates `true`. The same conjunction read at position 9 by congruence is `true`. | Test (TC-520) |
 | FR-125-AC-6 | Over the `Counter` subject, with `function q using v(x: Integer): Integer pure { 6 mod x }`, its body checked under `CheckMode::Kernel` (FR-495-AC-3) and called by the Linked clause (FR-952): the letter of `always holds(q(2 - c.value) >= 0)` under infinite-trace is defined at positions 0 and 1 and undefined at position 2, cause `division-by-zero`. `eventually[0,1] holds(q(2 - c.value) = 0 and c.value = 1)` under event-position false-extension, `on origin`, reads positions 0 and 1 only and evaluates `true`. | Test (TC-537) |

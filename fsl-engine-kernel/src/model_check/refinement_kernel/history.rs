@@ -18,55 +18,67 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, Stop, Value};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, ResolvedStep, RowReading};
 use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_semantics::model::state::ModelState;
 
 use super::map::{
-    object_of, EvalFailure, MappingFailure, MappingRowRef, MappingUndetermined, ObjectKey,
-    Outcomes, BROKEN_INVARIANT,
+    object_of, reserve, EvalFailure, MapError, MappingFailure, MappingRowRef, MappingUndetermined,
+    ObjectKey, Outcomes, BROKEN_INVARIANT,
 };
 
 pub(super) use fsl_replay_base::refinement::history::vocabulary::HistoryValues;
 
 /// Materialize the named history values for the model state.
+///
+/// # Errors
+///
+/// [`MappingFailure::Fault`] for an object `state` does not hold, or the
+/// route's stop, carried as it is.
 pub fn history_environment(
     history: &HistoryValues,
     system: &ModelSystem<'_>,
     state: &ModelState,
-) -> Result<BTreeMap<(ObjectReference, String), Value>, filament_semantic_value::catalog::CatalogCode>
-{
-    history
-        .entries
-        .iter()
-        .map(|((object, field), value)| {
-            let held = state
-                .populations
-                .get(&object.population)
-                .and_then(|objects| objects.get(object.key.as_str()))
-                .ok_or(BROKEN_INVARIANT)?;
-            let reference = system
-                .object_reference(&held.type_identity, &object.key)
-                .map_err(|_| BROKEN_INVARIANT)?;
-            Ok(((reference, field.clone()), value.clone()))
-        })
-        .collect()
+    ctx: &EvalContext<'_>,
+) -> Result<BTreeMap<(ObjectReference, String), Value>, MapError> {
+    let mut environment = BTreeMap::new();
+    for ((object, field), value) in &history.entries {
+        let held = state
+            .populations
+            .get(&object.population)
+            .and_then(|objects| objects.get(object.key.as_str()))
+            .ok_or(MappingFailure::Fault(BROKEN_INVARIANT))?;
+        let reference = system
+            .object_reference(&held.type_identity, &object.key, ctx)
+            .map_err(|failure| MapError::admission(failure, BROKEN_INVARIANT))?;
+        environment.insert(
+            (reference, field.clone()),
+            value.checked_copy(ctx.bounds(), ctx.builder())?,
+        );
+    }
+    Ok(environment)
 }
 
 /// The history values `state` starts with: every object of a type with a
 /// history row holds the row's initial literal.
+///
+/// # Errors
+///
+/// The route's stop, carried as it is.
 #[implements("FR-138-AC-3")]
 pub fn initial_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     state: &ModelState,
-) -> HistoryValues {
+    ctx: &EvalContext<'_>,
+) -> Result<HistoryValues, Stop> {
     let empty = HistoryValues {
         entries: BTreeMap::new(),
     };
-    carried(refinement, concrete_system, &empty, state)
+    carried(refinement, concrete_system, &empty, state, ctx)
 }
 
 /// The values of `state`'s objects: those `kept` holds, and the initial
@@ -77,12 +89,13 @@ fn carried(
     system: &ModelSystem<'_>,
     kept: &HistoryValues,
     state: &ModelState,
-) -> HistoryValues {
+    ctx: &EvalContext<'_>,
+) -> Result<HistoryValues, Stop> {
     let mut entries = BTreeMap::new();
     for row in refinement.history_rows() {
         for (population, objects) in &state.populations {
             for (key, object) in objects.iter() {
-                if !system.type_conforms(&object.type_identity, row.object_type()) {
+                if !system.type_conforms(&object.type_identity, row.object_type(), ctx)? {
                     continue;
                 }
                 let at = ObjectKey {
@@ -92,13 +105,13 @@ fn carried(
                 let value = kept
                     .entries
                     .get(&(at.clone(), row.field().to_owned()))
-                    .cloned()
-                    .unwrap_or_else(|| row.initial().clone());
+                    .unwrap_or_else(|| row.initial())
+                    .checked_copy(ctx.bounds(), ctx.builder())?;
                 entries.insert((at.clone(), row.field().to_owned()), value);
             }
         }
     }
-    HistoryValues { entries }
+    Ok(HistoryValues { entries })
 }
 
 type Advanced = (HistoryValues, Outcomes);
@@ -124,13 +137,10 @@ pub(super) fn has_update(
 ///
 /// # Errors
 ///
-/// [`MappingFailure::Fault`] at once for an internal fault. An update that is
-/// undefined, refused or incomplete is in [`Advanced::outcomes`], not an
-/// error: the step stays a step of the behaviour (AX-3).
-#[allow(
-    clippy::result_large_err,
-    reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
-)]
+/// [`MappingFailure::Fault`] at once for an internal fault, and the route's
+/// stop, carried as it is. An update that is undefined, refused or
+/// incomplete is in [`Advanced::outcomes`], not an error: the step stays a
+/// step of the behaviour (AX-3).
 #[implements("FR-138-AC-8", "FR-138-AC-10")]
 pub(super) fn advance(
     refinement: &dyn RefinementRead,
@@ -138,8 +148,9 @@ pub(super) fn advance(
     history: &HistoryValues,
     (pre, post): (&ModelState, &ModelSimState),
     step: Option<(&ModelTransition, &ResolvedStep)>,
-) -> Result<Advanced, MappingFailure> {
-    let mut values = carried(refinement, system, history, post.state());
+    ctx: &mut EvalContext<'_>,
+) -> Result<Advanced, MapError> {
+    let mut values = carried(refinement, system, history, post.state(), ctx)?;
     let mut outcomes = Outcomes::default();
     let mut failed: BTreeSet<(ObjectKey, String)> = BTreeSet::new();
     let Some((transition, resolved)) = step else {
@@ -156,28 +167,26 @@ pub(super) fn advance(
         .and_then(|objects| objects.get(receiver.key.as_str()))
         .map(|object| object.type_identity.clone())
     else {
-        return Err(MappingFailure::Fault(BROKEN_INVARIANT));
+        return Err(MappingFailure::Fault(BROKEN_INVARIANT).into());
     };
-    let fault = |stop: fsl_eval::simulation::ExpansionStop| MappingFailure::Fault(stop.cause);
-    let observed_pre = system
-        .observe_with_history(
-            pre,
-            history_environment(history, system, pre).map_err(MappingFailure::Fault)?,
-        )
-        .map_err(fault)?;
-    let observed_post = system
-        .observe_with_history(
-            post.state(),
-            history_environment(&values, system, post.state()).map_err(MappingFailure::Fault)?,
-        )
-        .map_err(fault)?;
-    let mut bindings = vec![Value::Reference(resolved.receiver.clone())];
-    bindings.extend(resolved.arguments.iter().cloned());
+    let observed_pre =
+        system.observe_with_history(pre, history_environment(history, system, pre, ctx)?, ctx)?;
+    let observed_post = system.observe_with_history(
+        post.state(),
+        history_environment(&values, system, post.state(), ctx)?,
+        ctx,
+    )?;
+    let mut bindings = Vec::new();
+    reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
+    bindings.push(Value::Reference(resolved.receiver.clone()));
+    for argument in &resolved.arguments {
+        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+    }
     // Every update reads the values the step started from; the writes land
     // together.
     let mut written = Vec::new();
     for row in refinement.history_rows() {
-        if !system.type_conforms(&receiver_type, row.object_type()) {
+        if !system.type_conforms(&receiver_type, row.object_type(), ctx)? {
             continue;
         }
         let Some(update) = row
@@ -191,12 +200,10 @@ pub(super) fn advance(
             field: row.field().to_owned(),
             operation: update.operation().clone(),
         };
-        let reading = update
-            .read(system, (&observed_pre, &observed_post), &bindings)
-            .map_err(fault)?;
+        let reading = update.read(system, (&observed_pre, &observed_post), &bindings, ctx)?;
         match reading {
             RowReading::Value(value) => {
-                if row.declared().admits(&value) {
+                if row.declared().admits(&value, ctx.bounds(), ctx.builder())? {
                     written.push((row.field(), value));
                 } else {
                     failed.insert((receiver.clone(), row.field().to_owned()));

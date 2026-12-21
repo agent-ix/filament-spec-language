@@ -47,7 +47,7 @@ pub enum DependencySelectionsCause {
 pub enum ClauseIdentityMismatch {
     /// The clause's `state`/`state_clause` node.
     #[error(
-        "the envelope names clause node {envelope} but the package recompiles it as {recompiled}"
+        "the envelope names clause node {envelope:?} but the package recompiles it as {recompiled:?}"
     )]
     Node {
         /// The envelope's clause node.
@@ -75,7 +75,7 @@ pub enum FrameIdentityMismatch {
     /// The envelope's `clause_node`, which for a frame packet is the
     /// payload's frame node.
     #[error(
-        "the envelope names clause node {envelope} but its payload names frame node {payload}"
+        "the envelope names clause node {envelope:?} but its payload names frame node {payload:?}"
     )]
     EnvelopeFrame {
         /// The envelope's clause node.
@@ -94,7 +94,7 @@ pub enum FrameIdentityMismatch {
     },
     /// The operation's `state`/`operation_anchor` node.
     #[error(
-        "the payload names anchor node {payload} but the package recompiles it as {recompiled}"
+        "the payload names anchor node {payload:?} but the package recompiles it as {recompiled:?}"
     )]
     Anchor {
         /// The payload's anchor node.
@@ -104,7 +104,7 @@ pub enum FrameIdentityMismatch {
     },
     /// The operation's `state`/`frame` node.
     #[error(
-        "the payload names frame node {payload} but the package recompiles it as {recompiled}"
+        "the payload names frame node {payload:?} but the package recompiles it as {recompiled:?}"
     )]
     Frame {
         /// The payload's frame node.
@@ -127,7 +127,7 @@ pub enum FrameIdentityMismatch {
 #[derive(Clone, Debug, thiserror::Error)]
 pub enum ScalarIdentityMismatch {
     /// The claim's scalar node is no node of the recompiled package.
-    #[error("the claim names scalar node {node} but package {package} holds no such node")]
+    #[error("the claim names scalar node {node:?} but package {package} holds no such node")]
     Node {
         /// The claim's scalar node.
         node: NodeKey,
@@ -137,7 +137,7 @@ pub enum ScalarIdentityMismatch {
     /// The claim's scalar node is no node of the body of the function the
     /// request selects as the enclosing function.
     #[error(
-        "scalar node {node} is not in the body of function {function} of package {package}",
+        "scalar node {node:?} is not in the body of function {function} of package {package}",
         function = .function.render_dotted()
     )]
     Function {
@@ -162,7 +162,7 @@ pub enum ScalarIdentityMismatch {
     #[error("the claim's obligation preimage cannot be encoded: {0}")]
     Encoding(IdentityEncodeError),
     /// The claim's occurrence key is no occurrence of the scalar node.
-    #[error("scalar node {node} has no occurrence {occurrence:?}")]
+    #[error("scalar node {node:?} has no occurrence {occurrence:?}")]
     Occurrence {
         /// The claim's scalar node.
         node: NodeKey,
@@ -171,7 +171,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// The claim names a different number of operands than the node applies
     /// its operator to.
-    #[error("the claim names {claimed} operands but scalar node {node} has {found} arguments")]
+    #[error("the claim names {claimed} operands but scalar node {node:?} has {found} arguments")]
     OperandCount {
         /// The claim's scalar node.
         node: NodeKey,
@@ -181,7 +181,7 @@ pub enum ScalarIdentityMismatch {
         found: usize,
     },
     /// A `GraphChild` operand is not the node's child at its position.
-    #[error("operand {position} of scalar node {node} is claimed to be {claimed} but is {}", found.as_ref().map_or_else(|| "no node reference".to_owned(), ToString::to_string))]
+    #[error("operand {position} of scalar node {node:?} is claimed to be {claimed:?} but is {}", found.as_ref().map_or_else(|| "no node reference".to_owned(), |found| format!("{found:?}")))]
     OperandChild {
         /// The claim's scalar node.
         node: NodeKey,
@@ -195,7 +195,7 @@ pub enum ScalarIdentityMismatch {
     /// An `InlineLiteral` operand is not an inline integer literal of the
     /// node at its position.
     #[error(
-        "operand {position} of scalar node {node} is claimed to be an inline literal but is not"
+        "operand {position} of scalar node {node:?} is claimed to be an inline literal but is not"
     )]
     NotInlineLiteral {
         /// The claim's scalar node.
@@ -205,7 +205,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// An `InlineLiteral` operand's value or singleton range is not the
     /// literal's.
-    #[error("operand {position} of scalar node {node} is the inline literal {found}, not the claimed value and singleton range")]
+    #[error("operand {position} of scalar node {node:?} is the inline literal {found}, not the claimed value and singleton range")]
     LiteralValue {
         /// The claim's scalar node.
         node: NodeKey,
@@ -216,7 +216,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// The claim's scalar node is not an application of the claim's
     /// operator.
-    #[error("scalar node {node} of package {package} is no {operator:?} application")]
+    #[error("scalar node {node:?} of package {package} is no {operator:?} application")]
     Operator {
         /// The claim's scalar node.
         node: NodeKey,
@@ -227,7 +227,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// FR-358: the claimed node is not an application of the claimed
     /// equality operator.
-    #[error("scalar node {node} of package {package} is no {operator:?} equality application")]
+    #[error("scalar node {node:?} of package {package} is no {operator:?} equality application")]
     Equality {
         /// The claim's node.
         node: NodeKey,
@@ -238,7 +238,7 @@ pub enum ScalarIdentityMismatch {
     },
     /// FR-358: an operand of the claimed equality is neither a parameter
     /// reference nor a literal.
-    #[error("operand {position} of scalar node {node} of package {package} is neither a parameter nor a literal")]
+    #[error("operand {position} of scalar node {node:?} of package {package} is neither a parameter nor a literal")]
     Operand {
         /// The claim's node.
         node: NodeKey,
@@ -254,27 +254,27 @@ pub enum ScalarIdentityMismatch {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ParityBoundRefusal {
     /// A request `DeclaredDomain` is keyed at no derived position.
-    #[error("the declared domain at {key} is no position of the claim's operands")]
+    #[error("the declared domain at {key:?} is no position of the claim's operands")]
     DeclaredUnknownKey {
         /// The declared domain's key.
         key: DomainKey,
     },
     /// A request `DeclaredDomain` is over a position with an authored bound:
     /// ADR-014 B-4 replaces only an unbounded domain.
-    #[error("the declared domain at {key} is over a position with an authored bound")]
+    #[error("the declared domain at {key:?} is over a position with an authored bound")]
     DeclaredOverAuthored {
         /// The declared domain's key.
         key: DomainKey,
     },
     /// Two request `DeclaredDomain`s share a key.
-    #[error("two declared domains share the key {key}")]
+    #[error("two declared domains share the key {key:?}")]
     DeclaredDuplicate {
         /// The shared key.
         key: DomainKey,
     },
     /// A request `DeclaredDomain`'s kind differs from its position's.
     #[error(
-        "the declared domain at {key} is a {supplied:?} bound, and the position takes {expected:?}"
+        "the declared domain at {key:?} is a {supplied:?} bound, and the position takes {expected:?}"
     )]
     DeclaredKind {
         /// The declared domain's key.
@@ -285,13 +285,13 @@ pub enum ParityBoundRefusal {
         supplied: FiniteBoundKind,
     },
     /// A harness bound is keyed at no derived position.
-    #[error("the harness bound at {key} is no position of the claim's operands")]
+    #[error("the harness bound at {key:?} is no position of the claim's operands")]
     HarnessUnknownKey {
         /// The harness bound's key.
         key: DomainKey,
     },
     /// Two harness bounds share a key.
-    #[error("two harness bounds share the key {key}")]
+    #[error("two harness bounds share the key {key:?}")]
     HarnessDuplicate {
         /// The shared key.
         key: DomainKey,
@@ -299,7 +299,7 @@ pub enum ParityBoundRefusal {
     /// A harness bound's kind differs from its position's, or the position
     /// takes no bound kind at all.
     #[error(
-        "the harness bound at {key} is a {supplied:?} bound, and the position takes {expected:?}"
+        "the harness bound at {key:?} is a {supplied:?} bound, and the position takes {expected:?}"
     )]
     HarnessKind {
         /// The harness bound's key.
@@ -313,7 +313,7 @@ pub enum ParityBoundRefusal {
     /// A `Variants` harness bound names a variant the declared enum does not
     /// admit.
     #[error(
-        "the harness bound at {key} names variant {variant:?}, which the declared enum does not admit"
+        "the harness bound at {key:?} names variant {variant:?}, which the declared enum does not admit"
     )]
     HarnessUnknownVariant {
         /// The harness bound's key.
@@ -383,6 +383,9 @@ impl ObjectEnvironmentFailure {
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) => Code::from_code(record.catalog.code()).unwrap_or(Code::RuntimeInvariant),
             Self::Admission(AdmissionFailure::Fault(_)) => Code::RuntimeInvariant,
+            Self::Admission(AdmissionFailure::Stopped(stop)) => {
+                fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).0
+            }
             Self::Reference {
                 resolution: Unresolved::Dangling,
                 ..
@@ -401,6 +404,9 @@ impl ObjectEnvironmentFailure {
                 AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),
             ) => Some(record.catalog.cause()),
             Self::Admission(AdmissionFailure::Fault(_)) => None,
+            Self::Admission(AdmissionFailure::Stopped(stop)) => {
+                Some(fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop).1)
+            }
             Self::Reference {
                 resolution: Unresolved::Dangling,
                 ..

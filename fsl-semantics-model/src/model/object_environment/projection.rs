@@ -3,7 +3,9 @@
 
 use std::mem::size_of;
 
-use filament_exact::{CollectionKind, IntegerDecimalBudget};
+use filament_exact::{
+    length_amount, Bounds, CollectionKind, Needed, PhysicalStop, Stop, StorageBudget, StorageLease,
+};
 use filament_semantic_value::admission::PathStep;
 
 use super::{
@@ -11,14 +13,13 @@ use super::{
     ReferenceOrigins,
 };
 
-/// Why original reference occurrences could not be copied. Caller admission
-/// keeps its original typed work/storage/cancellation cause when Denied is
-/// returned; this operation creates neither a budget nor a replacement cause.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+/// Why original reference occurrences could not be copied.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReferenceOriginProjectionError {
-    /// The caller refused work or storage before the denied operation.
-    #[error("reference-origin copying denied by caller admission")]
-    Denied,
+    /// The caller's bounds or storage owner stopped the copy: cancellation,
+    /// a deadline or the storage bound.
+    #[error("reference-origin copying stopped: {0:?}")]
+    Stopped(Stop),
     /// A native output/path/text reservation failed after caller admission.
     #[error("reference-origin storage allocation failed: {requested} bytes")]
     Allocation {
@@ -48,6 +49,57 @@ pub enum ReferenceOriginProjectionError {
     },
 }
 
+impl From<Stop> for ReferenceOriginProjectionError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// The caller's bounds and one storage lease that grows with every byte an
+/// origin copy admits before allocating it. The lease is released when the
+/// copy returns, so the storage bound limits the copy's peak workspace.
+pub(crate) struct OriginAdmission<'a> {
+    bounds: &'a Bounds,
+    lease: StorageLease,
+}
+
+impl<'a> OriginAdmission<'a> {
+    /// Admission under `bounds`, charging `storage`.
+    ///
+    /// # Errors
+    /// The storage owner's stop.
+    pub(crate) fn new(bounds: &'a Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        Ok(Self {
+            bounds,
+            lease: storage.reserve(0)?,
+        })
+    }
+
+    /// Poll the caller's cancellation and deadline before one more step.
+    ///
+    /// # Errors
+    /// The cancellation stop.
+    pub(crate) fn poll(&self) -> Result<(), Stop> {
+        self.bounds.poll()
+    }
+
+    /// Admit `bytes` more live storage before the allocation that needs them.
+    ///
+    /// # Errors
+    /// Cancellation, or the storage owner's bound.
+    pub(crate) fn reserve(&mut self, bytes: usize) -> Result<(), Stop> {
+        self.bounds.poll()?;
+        let total = self
+            .lease
+            .bytes()
+            .checked_add(length_amount(bytes))
+            .ok_or(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            }))?;
+        self.lease.resize(total)
+    }
+}
+
 impl ReferenceOrigins {
     /// Move caller-owned exact occurrences into the existing native builder,
     /// admitting every NEW prefix/index entry, duplicated field String and
@@ -65,40 +117,31 @@ impl ReferenceOrigins {
     /// or representational size overflow. No partially built origins escape.
     pub fn try_from_occurrences_with(
         references: Vec<ReferenceOccurrence>,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ReferenceOriginProjectionError> {
-        items(budget, references.len())?;
+        let budget = &mut OriginAdmission::new(bounds, storage)?;
+        budget.poll()?;
         let mut builder = ReferenceOriginBuilder::default();
         for occurrence in references {
             let mut prefix = builder.root();
-            items(budget, occurrence.path.len())?;
+            budget.poll()?;
             for step in occurrence.path {
                 prefix = builder.try_enter_with(prefix, step, budget)?;
             }
-            // Scalar-key tree comparison/insert is bounded by two complete
-            // linear scans. Admit it before even checking the existing key.
-            let work_units = u64::try_from(builder.references.len())
-                .ok()
-                .and_then(|n| n.checked_add(1))
-                .and_then(|n| n.checked_mul(2))
-                .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-            work(budget, work_units)?;
+            budget.poll()?;
             if !builder.references.contains_key(&prefix) {
-                budget
-                    .reserve(256)
-                    .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+                budget.reserve(256)?;
             }
             // Transfer the already owned raw NodeKey handle. No new Arc
             // reference is cloned here, so the raw reference is not billed twice.
             builder.reference(prefix, occurrence.population);
         }
-        work(budget, 1)?;
+        budget.poll()?;
         if !builder.references.is_empty() {
             // The immutable payload entry and the returned strong reference.
             // finish uses the ORIGINAL owner's native Arc constructor.
-            budget
-                .reserve(256 + 8)
-                .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+            budget.reserve(256 + 8)?;
         }
         Ok(builder.finish())
     }
@@ -122,9 +165,11 @@ impl ReferenceOrigins {
     /// or invalid private ancestry. No partially copied list is returned.
     pub fn try_selected_occurrences(
         &self,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Vec<ReferenceOccurrence>, ReferenceOriginProjectionError> {
-        work(budget, 1)?;
+        let budget = &mut OriginAdmission::new(bounds, storage)?;
+        budget.poll()?;
         if let Some(collection) = self.blocked {
             return Err(ReferenceOriginProjectionError::Unavailable {
                 collection,
@@ -138,7 +183,7 @@ impl ReferenceOrigins {
 
         // Check actual affected subtrees before allocating any output. An
         // unavailable sibling outside this selection has no bearing on it.
-        items(budget, backing.unavailable.len())?;
+        budget.poll()?;
         for (&prefix, &collection) in &backing.unavailable {
             if relative_depth(backing, self.prefix, prefix, budget)?.is_some() {
                 return Err(ReferenceOriginProjectionError::Unavailable { collection, prefix });
@@ -146,7 +191,7 @@ impl ReferenceOrigins {
         }
 
         let mut count = 0_usize;
-        items(budget, backing.references.len())?;
+        budget.poll()?;
         for &prefix in backing.references.keys() {
             if relative_depth(backing, self.prefix, prefix, budget)?.is_some() {
                 count = count
@@ -155,7 +200,7 @@ impl ReferenceOrigins {
             }
         }
         let mut references = reserve::<ReferenceOccurrence>(budget, count)?;
-        items(budget, backing.references.len())?;
+        budget.poll()?;
         for (&prefix, population) in &backing.references {
             let Some(depth) = relative_depth(backing, self.prefix, prefix, budget)? else {
                 continue;
@@ -163,9 +208,7 @@ impl ReferenceOrigins {
             let path = copy_path(backing, self.prefix, prefix, depth, budget)?;
             // Native NodeKey::clone is shallow. The source/retention owner
             // already funds its payload; this output owes its new reference.
-            budget
-                .reserve(8)
-                .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+            budget.reserve(8)?;
             references.push(ReferenceOccurrence {
                 path,
                 population: population.clone(),
@@ -180,26 +223,9 @@ impl ReferenceOriginBuilder {
         &mut self,
         parent: ReferenceOriginPrefix,
         step: PathStep,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
+        budget: &mut OriginAdmission<'_>,
     ) -> Result<ReferenceOriginPrefix, ReferenceOriginProjectionError> {
-        let text_units = match &step {
-            PathStep::Field(name) => name.len().checked_add(1),
-            PathStep::OptionValue | PathStep::Index(_) => Some(1),
-        }
-        .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-        // At most eight outer/inner key lookups/inserts below; each tree has
-        // <=prefix_count+1 comparisons in a linear upper bound. A field-key
-        // comparison visits <=new_name.len()+1 bytes. No native map operation
-        // runs before this work admission, including the reuse lookup.
-        let units = self
-            .prefixes
-            .len()
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(text_units))
-            .and_then(|n| n.checked_mul(8))
-            .and_then(|n| u64::try_from(n).ok())
-            .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-        work(budget, units)?;
+        budget.poll()?;
         if let Some(prefix) = self.child(parent, &step) {
             return Ok(prefix);
         }
@@ -211,9 +237,7 @@ impl ReferenceOriginBuilder {
         let requested = next
             .checked_mul(size_of::<OriginPrefix>())
             .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-        budget
-            .reserve(size_of::<OriginPrefix>())
-            .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+        budget.reserve(size_of::<OriginPrefix>())?;
         self.prefixes
             .try_reserve_exact(1)
             .map_err(|_| ReferenceOriginProjectionError::Allocation { requested })?;
@@ -221,13 +245,9 @@ impl ReferenceOriginBuilder {
         match &step {
             PathStep::Field(name) => {
                 if !self.fields.contains_key(&parent) {
-                    budget
-                        .reserve(256)
-                        .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+                    budget.reserve(256)?;
                 }
-                budget
-                    .reserve(256)
-                    .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+                budget.reserve(256)?;
                 let indexed = copy_text(name, budget)?;
                 self.fields
                     .entry(parent)
@@ -235,20 +255,14 @@ impl ReferenceOriginBuilder {
                     .insert(indexed, prefix);
             }
             PathStep::OptionValue => {
-                budget
-                    .reserve(256)
-                    .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+                budget.reserve(256)?;
                 self.options.insert(parent, prefix);
             }
             PathStep::Index(index) => {
                 if !self.indices.contains_key(&parent) {
-                    budget
-                        .reserve(256)
-                        .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+                    budget.reserve(256)?;
                 }
-                budget
-                    .reserve(256)
-                    .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+                budget.reserve(256)?;
                 self.indices
                     .entry(parent)
                     .or_default()
@@ -263,9 +277,9 @@ impl ReferenceOriginBuilder {
 fn validate(
     backing: &ReferenceOriginBuilder,
     prefix: ReferenceOriginPrefix,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut OriginAdmission<'_>,
 ) -> Result<(), ReferenceOriginProjectionError> {
-    work(budget, 1)?;
+    budget.poll()?;
     if prefix.0 != 0 {
         let Some(node) = backing.prefixes.get(prefix.0 - 1) else {
             return Err(ReferenceOriginProjectionError::InvalidPrefix { prefix });
@@ -281,11 +295,11 @@ fn relative_depth(
     backing: &ReferenceOriginBuilder,
     selected: ReferenceOriginPrefix,
     mut prefix: ReferenceOriginPrefix,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut OriginAdmission<'_>,
 ) -> Result<Option<usize>, ReferenceOriginProjectionError> {
     let mut depth = 0_usize;
     loop {
-        work(budget, 1)?;
+        budget.poll()?;
         if prefix == selected {
             return Ok(Some(depth));
         }
@@ -310,11 +324,11 @@ fn copy_path(
     selected: ReferenceOriginPrefix,
     mut prefix: ReferenceOriginPrefix,
     depth: usize,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut OriginAdmission<'_>,
 ) -> Result<Vec<PathStep>, ReferenceOriginProjectionError> {
     let mut path = reserve::<PathStep>(budget, depth)?;
     while prefix != selected {
-        work(budget, 1)?;
+        budget.poll()?;
         // relative_depth proved this exact immutable chain before allocation.
         let Some(index) = prefix.0.checked_sub(1) else {
             return Err(ReferenceOriginProjectionError::InvalidPrefix { prefix });
@@ -330,19 +344,17 @@ fn copy_path(
         path.push(step);
         prefix = node.parent;
     }
-    items(budget, path.len())?;
+    budget.poll()?;
     path.reverse();
     Ok(path)
 }
 
 pub(super) fn copy_text(
     text: &str,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut OriginAdmission<'_>,
 ) -> Result<String, ReferenceOriginProjectionError> {
-    items(budget, text.len())?;
-    budget
-        .reserve(text.len())
-        .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+    budget.poll()?;
+    budget.reserve(text.len())?;
     let mut copied = String::new();
     copied.try_reserve_exact(text.len()).map_err(|_| {
         ReferenceOriginProjectionError::Allocation {
@@ -354,7 +366,7 @@ pub(super) fn copy_text(
 }
 
 fn reserve<T>(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
+    budget: &mut OriginAdmission<'_>,
     len: usize,
 ) -> Result<Vec<T>, ReferenceOriginProjectionError> {
     let requested = len
@@ -362,9 +374,7 @@ fn reserve<T>(
         .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
     let mut values = Vec::new();
     if len != 0 {
-        budget
-            .reserve(requested)
-            .map_err(|_| ReferenceOriginProjectionError::Denied)?;
+        budget.reserve(requested)?;
         values
             .try_reserve_exact(len)
             .map_err(|_| ReferenceOriginProjectionError::Allocation { requested })?;
@@ -372,95 +382,30 @@ fn reserve<T>(
     Ok(values)
 }
 
-pub(super) fn items(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    len: usize,
-) -> Result<(), ReferenceOriginProjectionError> {
-    let units = u64::try_from(len)
-        .ok()
-        .and_then(|n| n.checked_add(1))
-        .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-    work(budget, units)
-}
-
-fn work(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    units: u64,
-) -> Result<(), ReferenceOriginProjectionError> {
-    budget
-        .work(units)
-        .map_err(|_| ReferenceOriginProjectionError::Denied)
-}
 #[cfg(test)]
 mod tests {
-    use filament_exact::{
-        Cancel, CancelCause, Charge, ChargePoint, Integer, LimitKind, NodeKey, PathSegment,
-        Reservation, ReservationDenied, ScalarLimits,
-    };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use fsl_foundation::diagnostic::LimitExceeded;
-    use fsl_foundation::Setting;
+    use filament_exact::{CancelCause, NodeKey, PathSegment, StorageClass};
+    use fsl_semantics_value::test_context::{context, node_key};
     use ix_trace_rs::trace;
 
     use super::*;
 
-    // Borrow the actual owner. The first original cause stays here when the
-    // shared native budget trait returns its payload-free Denied marker.
-    struct Admission<'owner> {
-        owner: &'owner DiagnosticBudget,
-        denied: Option<BudgetStop>,
+    /// Test bounds and a workspace owner of `bound` live bytes.
+    fn owner(bound: u64) -> (Bounds, StorageBudget) {
+        let (bounds, _) = context();
+        (bounds, StorageBudget::new(StorageClass::Workspace, bound))
     }
 
-    impl Admission<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            match result {
-                Ok(()) => Ok(()),
-                Err(stop) => {
-                    if self.denied.is_none() {
-                        self.denied = Some(stop);
-                    }
-                    Err(ReservationDenied)
-                }
-            }
-        }
-    }
-
-    impl Reservation for Admission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture reservation size")),
-            )
-        }
-    }
-
-    impl IntegerDecimalBudget for Admission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
-        }
-    }
-
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 1_000_000,
-        }
+    fn workspace_limit(bound: u64, requested: u64) -> ReferenceOriginProjectionError {
+        ReferenceOriginProjectionError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound,
+            requested: Needed::Exact(requested),
+        }))
     }
 
     fn population(name: &str) -> NodeKey {
-        NodeKey::new(
+        node_key(
             "native-origin-copy",
             vec![PathSegment::Text(name.into())],
             2,
@@ -490,14 +435,10 @@ mod tests {
         let a = builder.enter(builder.root(), PathStep::Field("a".into()));
         builder.reference(a, second.clone());
         let original = builder.finish();
-        let owner = DiagnosticBudget::new(100_000, limits(100_000), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(100_000);
         let all = original
-            .try_selected_occurrences(&mut budget)
-            .expect("funded exact facts");
+            .try_selected_occurrences(&bounds, &storage)
+            .expect("admitted exact facts");
         assert_eq!(
             all,
             vec![
@@ -519,11 +460,11 @@ mod tests {
         assert_eq!(
             all[0].population.package().as_ptr(),
             first.package().as_ptr(),
-            "population output is a funded shallow reference to the actual key"
+            "population output is a shallow reference to the actual key"
         );
         let selected = original.select(&PathStep::Field("z".into()));
         let copied = selected
-            .try_selected_occurrences(&mut budget)
+            .try_selected_occurrences(&bounds, &storage)
             .expect("relative facts");
         assert_eq!(
             copied,
@@ -534,10 +475,11 @@ mod tests {
         );
         assert!(original
             .select(&PathStep::Field("missing".into()))
-            .try_selected_occurrences(&mut budget)
+            .try_selected_occurrences(&bounds, &storage)
             .expect("empty supplied metadata")
             .is_empty());
         assert_eq!(original.occurrence_count(), 2);
+        assert_eq!(storage.live(), 0, "the copy's workspace is released");
     }
 
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
@@ -550,28 +492,20 @@ mod tests {
         let blocked = builder.enter(builder.root(), PathStep::Field("blocked".into()));
         builder.unavailable(blocked, CollectionKind::Set);
         let original = builder.finish();
-        let owner = DiagnosticBudget::new(100_000, limits(4096), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
-        let before = owner.usage().retained_bytes;
+        // No storage at all: the marker is found before any output allocation.
+        let (bounds, empty) = owner(0);
         assert_eq!(
-            original.try_selected_occurrences(&mut budget),
+            original.try_selected_occurrences(&bounds, &empty),
             Err(ReferenceOriginProjectionError::Unavailable {
                 collection: CollectionKind::Set,
                 prefix: blocked
             })
         );
-        assert_eq!(
-            owner.usage().retained_bytes,
-            before,
-            "no partial list/path allocation after discovering the native marker"
-        );
+        let (bounds, storage) = owner(100_000);
         assert_eq!(
             original
                 .select(&PathStep::Field("known".into()))
-                .try_selected_occurrences(&mut budget)
+                .try_selected_occurrences(&bounds, &storage)
                 .expect("unrelated lazy subtree"),
             vec![ReferenceOccurrence {
                 path: Vec::new(),
@@ -580,7 +514,7 @@ mod tests {
         );
         let blocked_view = original.select(&PathStep::Field("blocked".into()));
         assert_eq!(
-            blocked_view.try_selected_occurrences(&mut budget),
+            blocked_view.try_selected_occurrences(&bounds, &storage),
             Err(ReferenceOriginProjectionError::Unavailable {
                 collection: CollectionKind::Set,
                 prefix: blocked
@@ -594,85 +528,47 @@ mod tests {
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn scalar_copy_has_exact_zero_and_list_reference_bounds() {
+    fn scalar_copy_has_exact_list_reference_storage_bound() {
         let key = population("scalar");
         let original = scalar(&key);
         // Exactly one output record and one new shallow native-key reference;
         // the scalar occurrence has no relative path or owned text to copy.
-        let exact = u64::try_from(size_of::<ReferenceOccurrence>()).expect("record size") + 8;
+        let record = u64::try_from(size_of::<ReferenceOccurrence>()).expect("record size");
+        let exact = record + 8;
         for bound in [0, exact - 1, exact, exact + 1] {
-            let request = Cancel::new();
-            let _request_polls = request.count_charges();
-            let owner = DiagnosticBudget::new(bound, limits(64), &request);
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
-            let result = original.try_selected_occurrences(&mut budget);
+            let (bounds, storage) = owner(bound);
+            let result = original.try_selected_occurrences(&bounds, &storage);
             if bound >= exact {
                 assert_eq!(
-                    result.expect("exact funded output"),
+                    result.expect("exact admitted output"),
                     vec![ReferenceOccurrence {
                         path: Vec::new(),
                         population: key.clone()
                     }]
                 );
-                assert_eq!(owner.usage().retained_bytes, exact);
-                assert_eq!(budget.denied, None);
             } else {
-                assert_eq!(result, Err(ReferenceOriginProjectionError::Denied));
-                assert_eq!(
-                    budget.denied,
-                    Some(BudgetStop::Limit(LimitExceeded::new(
-                        Setting::AnalysisRetainedBytes,
-                        bound,
-                        if bound == 0 {
-                            (exact - 8).into()
-                        } else {
-                            exact.into()
-                        },
-                    )))
-                );
+                let requested = if bound < record { record } else { exact };
+                assert_eq!(result, Err(workspace_limit(bound, requested)));
             }
-            assert_eq!(request.charges(), 0);
+            assert_eq!(storage.live(), 0);
             assert_eq!(original.population(), Some(&key));
         }
     }
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn owner_denials_and_invalid_foreign_prefixes_do_not_become_guessed_paths() {
+    fn cancellation_and_invalid_foreign_prefixes_do_not_become_guessed_paths() {
         let key = population("scalar");
         let original = scalar(&key);
-        let owner = DiagnosticBudget::new(4096, limits(0), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(4096);
+        bounds.cancel().cancel(CancelCause::Requested);
         assert_eq!(
-            original.try_selected_occurrences(&mut budget),
-            Err(ReferenceOriginProjectionError::Denied)
+            original.try_selected_occurrences(&bounds, &storage),
+            Err(ReferenceOriginProjectionError::Stopped(Stop::Cancelled {
+                cause: CancelCause::Requested
+            }))
         );
-        assert!(
-            matches!(budget.denied, Some(BudgetStop::Accounting(record)) if record.limit_kind == LimitKind::WorkUnits && record.limit == 0 && record.consumed == 0)
-        );
-        assert_eq!(owner.usage().retained_bytes, 0);
-
-        let request = Cancel::new();
-        request.cancel(CancelCause::Requested);
-        let owner = DiagnosticBudget::new(4096, limits(64), &request);
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
-        assert_eq!(
-            original.try_selected_occurrences(&mut budget),
-            Err(ReferenceOriginProjectionError::Denied)
-        );
-        assert_eq!(
-            budget.denied,
-            Some(BudgetStop::Cancelled(CancelCause::Requested))
-        );
+        assert_eq!(storage.live(), 0);
 
         let mut other = ReferenceOriginBuilder::default();
         let foreign = other.enter(other.root(), PathStep::OptionValue);
@@ -680,16 +576,12 @@ mod tests {
         let actual = malformed.enter(foreign, PathStep::OptionValue);
         malformed.reference(actual, key);
         let malformed = malformed.finish();
-        let owner = DiagnosticBudget::new(4096, limits(64), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(4096);
         assert_eq!(
-            malformed.try_selected_occurrences(&mut budget),
+            malformed.try_selected_occurrences(&bounds, &storage),
             Err(ReferenceOriginProjectionError::InvalidPrefix { prefix: actual })
         );
-        assert_eq!(owner.usage().retained_bytes, 0);
+        assert_eq!(storage.live(), 0);
     }
 
     #[trace("FR-226-AC-13")]
@@ -717,14 +609,10 @@ mod tests {
             },
         ];
         let ordinary = ReferenceOrigins::from_occurrences(supplied.clone());
-        let owner = DiagnosticBudget::new(100_000, limits(100_000), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(100_000);
         let constructed =
-            ReferenceOrigins::try_from_occurrences_with(supplied.clone(), &mut budget)
-                .expect("budgeted original native builder");
+            ReferenceOrigins::try_from_occurrences_with(supplied.clone(), &bounds, &storage)
+                .expect("admitted original native builder");
         assert_eq!(
             constructed.prefix_count(),
             4,
@@ -733,7 +621,7 @@ mod tests {
         assert_eq!(constructed.prefix_count(), ordinary.prefix_count());
         assert_eq!(
             constructed
-                .try_selected_occurrences(&mut budget)
+                .try_selected_occurrences(&bounds, &storage)
                 .expect("exact constructed facts"),
             supplied
         );
@@ -745,60 +633,41 @@ mod tests {
             ]),
             Some(&second)
         );
-        assert_eq!(budget.denied, None);
     }
 
     #[trace("FR-226-AC-13")]
     #[test]
-    fn new_scalar_backing_is_funded_before_native_entry_and_arc_creation() {
+    fn new_scalar_backing_is_admitted_before_native_entry_and_arc_creation() {
         // One new map entry256, immutable backing256 and output Arc8. The
-        // already owned raw native-key handle MOVES; it is not cloned/billed.
+        // already owned raw native-key handle MOVES; it is not cloned.
         let exact = 256 + 256 + 8;
         let key = population("scalar");
         for bound in [0, exact - 1, exact, exact + 1] {
-            let owner = DiagnosticBudget::new(bound, limits(64), &Cancel::new());
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
+            let (bounds, storage) = owner(bound);
             let result = ReferenceOrigins::try_from_occurrences_with(
                 vec![ReferenceOccurrence {
                     path: Vec::new(),
                     population: key.clone(),
                 }],
-                &mut budget,
+                &bounds,
+                &storage,
             );
             if bound >= exact {
                 assert_eq!(
-                    result.expect("exact funded backing").population(),
+                    result.expect("exact admitted backing").population(),
                     Some(&key)
                 );
-                assert_eq!(owner.usage().retained_bytes, exact);
             } else {
-                assert!(matches!(
-                    result,
-                    Err(ReferenceOriginProjectionError::Denied)
-                ));
-                assert_eq!(
-                    budget.denied,
-                    Some(BudgetStop::Limit(LimitExceeded::new(
-                        Setting::AnalysisRetainedBytes,
-                        bound,
-                        if bound == 0 { 256 } else { u128::from(exact) },
-                    )))
-                );
+                let requested = if bound < 256 { 256 } else { exact };
+                assert_eq!(result.err(), Some(workspace_limit(bound, requested)));
             }
+            assert_eq!(storage.live(), 0);
         }
-        let owner = DiagnosticBudget::new(0, limits(64), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(0);
         assert!(
-            ReferenceOrigins::try_from_occurrences_with(Vec::new(), &mut budget)
+            ReferenceOrigins::try_from_occurrences_with(Vec::new(), &bounds, &storage)
                 .expect("no backing allocation owed")
                 .is_empty()
         );
-        assert_eq!(owner.usage().retained_bytes, 0);
     }
 }

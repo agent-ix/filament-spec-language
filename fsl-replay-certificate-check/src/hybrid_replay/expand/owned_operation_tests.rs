@@ -6,8 +6,37 @@ use super::{
     ResultKind, TermLocus, ValueRange,
 };
 use filament_exact::Rational;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use std::fmt;
+
+fn q(value: i64) -> Rational {
+    fixture_rational(i128::from(value), 1)
+}
+
+fn copy_range(range: &ValueRange) -> ValueRange {
+    ValueRange {
+        lower: range.lower.as_ref().map(|value| value.fixture_copy()),
+        upper: range.upper.as_ref().map(|value| value.fixture_copy()),
+    }
+}
+
+fn copy_result(result: &ResultKind) -> ResultKind {
+    match result {
+        ResultKind::Boolean => ResultKind::Boolean,
+        ResultKind::Number(range) => ResultKind::Number(Box::new(copy_range(range))),
+    }
+}
+
+fn recursive_call_copy(call: &RecursiveCall) -> RecursiveCall {
+    RecursiveCall {
+        function: call.function,
+        arguments: call.arguments.iter().map(recursive_copy).collect(),
+        measured: call.measured.clone(),
+        result: copy_result(&call.result),
+        locus: call.locus.clone(),
+    }
+}
 
 #[derive(Debug)]
 #[allow(
@@ -57,7 +86,7 @@ fn old_call(call: &RecursiveCall) -> prior::RecursiveCall {
         function: call.function,
         arguments: call.arguments.iter().map(derived).collect(),
         measured: call.measured.clone(),
-        result: call.result.clone(),
+        result: copy_result(&call.result),
         locus: call.locus.clone(),
     }
 }
@@ -69,7 +98,7 @@ fn derived(node: &Exp) -> Derived {
         Exp::Activation(index) => Derived::Activation(*index),
         Exp::Capture(index) => Derived::Capture(*index),
         Exp::Parameter(index) => Derived::Parameter(*index),
-        Exp::Number(value) => Derived::Number(value.clone()),
+        Exp::Number(value) => Derived::Number(value.fixture_copy()),
         Exp::Boolean(value) => Derived::Boolean(*value),
         Exp::Negate(value) => Derived::Negate(child(value)),
         Exp::Not(value) => Derived::Not(child(value)),
@@ -91,7 +120,7 @@ fn derived(node: &Exp) -> Derived {
             locus,
         } => Derived::Ranged {
             value: child(value),
-            range: range.clone(),
+            range: copy_range(range),
             role: *role,
             locus: locus.clone(),
         },
@@ -106,7 +135,7 @@ fn recursive_copy(node: &Exp) -> Exp {
         Exp::Activation(index) => Exp::Activation(*index),
         Exp::Capture(index) => Exp::Capture(*index),
         Exp::Parameter(index) => Exp::Parameter(*index),
-        Exp::Number(value) => Exp::Number(value.clone()),
+        Exp::Number(value) => Exp::Number(value.fixture_copy()),
         Exp::Boolean(value) => Exp::Boolean(*value),
         Exp::Negate(value) => Exp::Negate(child(value)),
         Exp::Not(value) => Exp::Not(child(value)),
@@ -128,7 +157,7 @@ fn recursive_copy(node: &Exp) -> Exp {
             locus,
         } => Exp::Ranged {
             value: child(value),
-            range: range.clone(),
+            range: Box::new(copy_range(range)),
             role: *role,
             locus: locus.clone(),
         },
@@ -136,7 +165,7 @@ fn recursive_copy(node: &Exp) -> Exp {
             function: call.function,
             arguments: call.arguments.iter().map(recursive_copy).collect(),
             measured: call.measured.clone(),
-            result: call.result.clone(),
+            result: copy_result(&call.result),
             locus: call.locus.clone(),
         }),
     }
@@ -154,10 +183,10 @@ fn call(arguments: Vec<Exp>) -> RecursiveCall {
         function: CheckedFunctionRef::new(17),
         arguments,
         measured: vec![false, true],
-        result: ResultKind::Number(ValueRange {
-            lower: Some(Rational::from_integer((-17_i64).into())),
+        result: ResultKind::Number(Box::new(ValueRange {
+            lower: Some(q(-17)),
             upper: None,
-        }),
+        })),
         locus: locus(),
     }
 }
@@ -181,10 +210,10 @@ fn mixed(depth: usize) -> Exp {
             10 => Exp::Conditional(leaf(), leaf(), child, locus()),
             11 => Exp::Ranged {
                 value: child,
-                range: ValueRange {
+                range: Box::new(ValueRange {
                     lower: None,
-                    upper: Some(Rational::from_integer(31_i64.into())),
-                },
+                    upper: Some(q(31)),
+                }),
                 role: RangeRole::Result {
                     function: CheckedFunctionRef::new(255),
                 },
@@ -248,7 +277,7 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         Exp::Activation(17),
         Exp::Capture(255),
         Exp::Parameter(31),
-        Exp::Number(Rational::from_integer((-17_i64).into())),
+        Exp::Number(q(-17)),
         Exp::Boolean(false),
         Exp::Recursive(call(vec![])),
         Exp::Recursive(RecursiveCall {
@@ -259,10 +288,10 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         }),
         Exp::Ranged {
             value: Box::new(Exp::Boolean(true)),
-            range: ValueRange {
+            range: Box::new(ValueRange {
                 lower: None,
                 upper: None,
-            },
+            }),
             role: RangeRole::Parameter {
                 function: CheckedFunctionRef::new(17),
                 parameter: 31,
@@ -273,7 +302,7 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
     for node in samples {
         let expected = derived(&node);
         assert_eq!(
-            format!("{:?}", derived(&node.clone())),
+            format!("{:?}", derived(&node)),
             format!("{:?}", derived(&recursive_copy(&node)))
         );
         assert_eq!(format!("{node:?}"), format!("{expected:?}"));
@@ -286,7 +315,7 @@ fn expanded_owned_operations_match_the_prior_shallow_forms() {
         if let Exp::Recursive(call) = &node {
             let expected = old_call(call);
             assert_eq!(
-                format!("{:?}", old_call(&call.clone())),
+                format!("{:?}", old_call(&recursive_call_copy(call))),
                 format!("{expected:?}")
             );
             assert_eq!(format!("{call:?}"), format!("{expected:?}"));
@@ -308,13 +337,13 @@ fn expanded_and_recursive_call_deep_clone_on_a_small_stack() {
         .spawn(|| {
             const DEPTH: usize = 100_000;
             let mut original = mixed(DEPTH);
-            let mut copy = original.clone();
+            let mut copy = recursive_copy(&original);
             assert_eq!(*target(&mut original, DEPTH), 17);
             assert_eq!(*target(&mut copy, DEPTH), 17);
             *target(&mut copy, DEPTH) = 18;
             assert_eq!(*target(&mut original, DEPTH), 17);
             let mut original_call = call(vec![copy]);
-            let mut copy_call = original_call.clone();
+            let mut copy_call = recursive_call_copy(&original_call);
             assert_eq!(*target(&mut copy_call.arguments[0], DEPTH), 18);
             *target(&mut copy_call.arguments[0], DEPTH) = 19;
             assert_eq!(*target(&mut original_call.arguments[0], DEPTH), 18);

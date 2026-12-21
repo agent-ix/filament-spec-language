@@ -3,7 +3,6 @@
 //! refuted as an undefined evaluation (ADR-020 RE-5, ADR-018 UE-6), and a
 //! refused one leaves the refinement undecided (FR-142-AC-9).
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -14,7 +13,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::refinement_fixture::{cas_refines_counter, Variant, World, UNLIMITED};
+use crate::refinement_fixture::{cas_refines_counter, Variant, World};
 
 /// The position both refuted fixtures report: position 4 of the counter pair's
 /// refinement run, where each guard first has no value.
@@ -45,7 +44,7 @@ fn outcome_in(world: &World) -> SafetyOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -54,7 +53,7 @@ fn outcome_in(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the refinement is checked")
     .safety
@@ -76,14 +75,14 @@ fn refuted_with(contracts: &str) -> (u64, String) {
         counterexample.kind
     );
     let Some(RefinementFailure::UndefinedContract { position, clause }) =
-        counterexample.refinement.clone()
+        &counterexample.refinement
     else {
         panic!(
             "the failure is an undefined contract: {:?}",
             counterexample.refinement
         );
     };
-    (position, clause)
+    (*position, clause.clone())
 }
 
 #[trace("TC-554", "FR-142-AC-9")]
@@ -155,35 +154,35 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
          post PeekPost using v on Impl::Counter::peek { self.value = pre(self.value) }\n";
     let world = world_with(Q, contracts);
     let outcome = outcome_in(&world);
-    let concrete = world.concrete_request(UNLIMITED);
+    let concrete = world.concrete_request();
     let initials = vec![world.abstract_initial()];
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 1_000_000,
+            projected_nodes: 1_000_000,
         },
     );
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let request = fsl_replay::RefinementReplayRequest {
-        cancel: &cancel,
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
             concrete: fsl_analyze::analyze::checked_subject(&concrete, Vec::new())
                 .expect("the concrete input names its package"),
             refinement: RefinementRead::name(&world.refinement()).to_owned(),
-            abstract_initial: initials.clone().into(),
+            abstract_initial: initials.into(),
         },
         limits: ModelCheckLimits::default(),
         retained: None,
     };
-    let record = settle_refinement_safety(outcome, &request, &mut output_owner)
+    let record = settle_refinement_safety(outcome, &request, &mut output_owner, &mut exec)
         .expect("the fixture native construction succeeds");
     let replayed = replay_refinement_trace(
         &request,
         record
             .counterexample()
             .expect("the refuted item retains its witness"),
+        &mut exec,
     )
     .expect("the retained witness independently replays");
     assert!(matches!(

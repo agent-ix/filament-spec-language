@@ -187,7 +187,7 @@ fn the_catalog_lowers_to_nodes_of_the_package_graph() {
     let used = keyed.node_keys();
     assert!(!used.is_empty());
     for key in &used {
-        assert!(nodes.contains(key), "{key} is a graph node");
+        assert!(nodes.contains(key), "{key:?} is a graph node");
     }
     // The inherited class shares the subtype's node and record; the
     // ancestor's own class has another node.

@@ -14,8 +14,10 @@ Verify FR-335-AC-6: a quantifier over a concrete value of an unbounded collectio
 
 ## Test Procedure
 
-Call `p` of FR-335-AC-6 on each concrete set and on a short meter. Test: `fsl-eval/tests/it/evaluation_rulings.rs`.
+Call `p` of FR-335-AC-6 on each concrete set with sufficient finite caller-owned value and search bounds. Test: `fsl-eval/tests/it/evaluation_rulings.rs`.
 
 ## Expected Results
 
-The results, visit charges and `Incomplete` outcome match FR-335-AC-6.
+The completed results match FR-335-AC-6, including stopping quantifier
+evaluation at its first decisive occurrence; no evaluator usage total or
+charge log is compared.

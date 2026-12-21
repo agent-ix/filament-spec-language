@@ -12,6 +12,7 @@ use fsl_replay::{
     compile_package, CompileUnit, OutcomeDiagnostic, OutcomeDocument, OutcomeLocus, ReplayLimits,
     ReplayRefusal, StageLimits,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -45,6 +46,7 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
     let identity = SourceIdentity::new("agent-ix", "test:diagnostic-golden-check");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let fault = |failure| refusal_or_fault(failure).unwrap_or_else(|fault| panic!("{fault:?}"));
     let parsed = parse(
         &ParseRequest {
@@ -62,7 +64,8 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::default(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(fault)
     .expect("the unit has no model requirements")
@@ -74,7 +77,8 @@ fn checked_document(text: &str) -> (OutcomeDocument, String) {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     );
     let document = OutcomeDocument::from_check(&result);
@@ -97,19 +101,27 @@ fn json(document: &OutcomeDocument) -> Value {
 }
 
 fn compile_diagnostic(text: &str, packages: &[&[u8]]) -> OutcomeDiagnostic {
-    let failure = compile_package(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: SourceIdentity::new("agent-ix", "test:diagnostic-golden-compile"),
-            package_name: "diagnostics".to_owned(),
-            path: "diagnostics.native",
-            bytes: text.as_bytes(),
-        },
-        &fsl_model_intake::package_input(packages.iter().copied())
+    let fixture = FixtureContext::new();
+    let failure = compile_package(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: SourceIdentity::new("agent-ix", "test:diagnostic-golden-compile"),
+                package_name: "diagnostics".to_owned(),
+                path: "diagnostics.native",
+                bytes: text.as_bytes(),
+            },
+            &fsl_model_intake::package_input(
+                packages.iter().copied(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
             .expect("fixture model packages admit"),
-        &DependencyInput::default(),
-        StageLimits::default(),
-        ReplayLimits::default(),
-    ))
+            &DependencyInput::default(),
+            StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect_err("the targeted declaration refuses emission");
     let ReplayRefusal::Recompile { refusal, .. } = failure else {
         panic!("the source reaches the compiler: {failure:?}");
@@ -189,24 +201,30 @@ fn selecting_a_clock_keeps_the_temporal_declaration_emittable() {
             sequence_authority: "example-sequence".into(),
         },
     );
-    compile_package(fsl_replay::CompileRequest {
-        temporal_selections: &[selection],
-        ..fsl_replay::CompileRequest::new(
-            CompileUnit {
-                source,
-                package_name: "diagnostics".to_owned(),
-                path: "diagnostics.native",
-                bytes: text.as_bytes(),
-            },
-            &fsl_model_intake::package_input([
-                crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-            ])
-            .expect("fixture model packages admit"),
-            &DependencyInput::default(),
-            StageLimits::default(),
-            ReplayLimits::default(),
-        )
-    })
+    let fixture = FixtureContext::new();
+    compile_package(
+        fsl_replay::CompileRequest {
+            temporal_selections: &[selection],
+            ..fsl_replay::CompileRequest::new(
+                CompileUnit {
+                    source,
+                    package_name: "diagnostics".to_owned(),
+                    path: "diagnostics.native",
+                    bytes: text.as_bytes(),
+                },
+                &fsl_model_intake::package_input(
+                    [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture model packages admit"),
+                &DependencyInput::default(),
+                StageLimits::default(),
+                ReplayLimits::default(),
+            )
+        },
+        &fixture.exec(),
+    )
     .expect("the configured temporal declaration emits");
 }
 

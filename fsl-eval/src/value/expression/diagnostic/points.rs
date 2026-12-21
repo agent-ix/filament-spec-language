@@ -6,13 +6,13 @@ use ix_trace_rs::implements;
 use std::cell::{Cell, RefCell};
 
 use filament_checked::CheckedGraph;
-use filament_exact::{Charge, ChargePoint, Integer, NodeKey, Origin};
+use filament_exact::{NodeKey, Origin};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::DiagnosticBudget;
 use fsl_foundation::diagnostic::DiagnosticFrameError;
-use fsl_package_read::BareWorld;
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
+use fsl_package_read::BareWorld;
 
 /// Original native location and occurrence products for one admitted context.
 ///
@@ -60,7 +60,7 @@ pub(crate) struct PreparedDiagnosticSelection<'table, 'authority> {
 impl PreparedDiagnosticSelection<'_, '_> {
     /// Restore the original selected row ONLY to the captured native table.
     /// Success moves only this ephemeral selection: no row refill, cause or
-    /// point clone, location lookup, allocation, work charge or token poll.
+    /// point clone, location lookup, allocation or token poll.
     /// A foreign owner leaves the table cleared and retains its native fault.
     #[implements("FR-226-AC-13")]
     pub(crate) fn restore(self, owner: &DiagnosticBudget) -> Result<(), DiagnosticFrameError> {
@@ -82,14 +82,14 @@ impl<'a> PreparedDiagnosticPoints<'a> {
             prepared.include_source(graph)?;
             let mut cursor = 0;
             loop {
-                work(budget, 1)?;
+                poll(budget)?;
                 let Some(graph) = prepared.sources.get(cursor).copied() else {
                     break;
                 };
-                work(budget, 1)?;
+                poll(budget)?;
                 let mut imports = graph.scope().imported_graphs();
                 loop {
-                    work(budget, 1)?;
+                    poll(budget)?;
                     let Some(imported) = imports.next() else {
                         break;
                     };
@@ -119,7 +119,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
 
     fn include_source(&mut self, graph: &'a CheckedGraph) -> Result<(), DiagnosticFrameError> {
         for held in &self.sources {
-            work(self.budget, 1)?;
+            poll(self.budget)?;
             if held.shares_checked_owner_with(graph) {
                 return Ok(());
             }
@@ -156,16 +156,11 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         occurrence: Option<(&'a NodeKey, &'a Origin)>,
     ) -> Result<usize, DiagnosticFrameError> {
         for (index, row) in self.rows.iter().enumerate() {
-            work(self.budget, 1)?;
+            poll(self.budget)?;
             if matches!(row.scope, Scope::Source(original) if original.shares_checked_owner_with(graph))
+                && row.location == location
             {
-                fsl_semantics::model::footprint::admit_location_match_with_work(
-                    row.location,
-                    &mut |units| work(self.budget, units),
-                )?;
-                if row.location == location {
-                    return Ok(index);
-                }
+                return Ok(index);
             }
         }
         self.push(Scope::Source(graph), location, occurrence)
@@ -188,7 +183,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         occurrence: Option<(&'a NodeKey, &'a Origin)>,
     ) -> Result<usize, DiagnosticFrameError> {
         let budget = self.budget;
-        work(budget, 1)?;
+        poll(budget)?;
         let rows = &mut self.rows;
         let count = rows
             .len()
@@ -230,7 +225,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
     ) -> Result<bool, DiagnosticFrameError> {
         self.check_budget(budget)?;
         for original in &self.sources {
-            work(budget, 1)?;
+            poll(budget)?;
             if original.shares_checked_owner_with(graph) {
                 return Ok(true);
             }
@@ -244,7 +239,8 @@ impl<'a> PreparedDiagnosticPoints<'a> {
     }
 
     /// Visit every original row in index order, including rows with no occurrence.
-    /// Charge each visit to the table's owner and return callback errors separately.
+    /// Observe the table owner's cancellation at each visit and return callback
+    /// errors separately.
     #[implements("FR-226-AC-13")]
     pub(crate) fn try_for_each_occurrence<E>(
         &self,
@@ -253,7 +249,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
     ) -> Result<Result<(), E>, DiagnosticFrameError> {
         self.check_budget(budget)?;
         for (index, row) in self.rows.iter().enumerate() {
-            work(budget, 1)?;
+            poll(budget)?;
             if let Err(error) = visit(index, row.occurrence) {
                 return Ok(Err(error));
             }
@@ -278,10 +274,10 @@ impl<'a> PreparedDiagnosticPoints<'a> {
                 "source-body-belongs-to-the-original-root-or-admitted-import",
             ));
         }
-        if !graph.authenticates_checked_body_with_work(body, &mut |units| work(budget, units))? {
+        if !graph.authenticates_checked_body_with_work(body, &mut |_| poll(budget))? {
             return Err(fault("source-body-was-checked-by-the-original-graph"));
         }
-        body.try_for_each_location_with_work(&mut |units| work(budget, units), &mut |location| {
+        body.try_for_each_location_with_work(&mut |_| poll(budget), &mut |location| {
             self.require_row(Scope::Source(graph), location, budget)
         })
     }
@@ -308,7 +304,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         self.check_budget(budget)?;
         let mut index = 0;
         loop {
-            work(budget, 1)?;
+            poll(budget)?;
             if projection.kind(index).is_none() {
                 return Ok(());
             }
@@ -336,7 +332,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         budget: &DiagnosticBudget,
     ) -> Result<(), DiagnosticFrameError> {
         for row in &self.rows {
-            work(budget, 1)?;
+            poll(budget)?;
             let same_scope = match (row.scope, scope) {
                 (Scope::Source(original), Scope::Source(graph)) => {
                     original.shares_checked_owner_with(graph)
@@ -347,14 +343,8 @@ impl<'a> PreparedDiagnosticPoints<'a> {
                 (Scope::Source(_), Scope::Package(_, _))
                 | (Scope::Package(_, _), Scope::Source(_)) => false,
             };
-            if same_scope {
-                fsl_semantics::model::footprint::admit_location_match_with_work(
-                    row.location,
-                    &mut |units| work(budget, units),
-                )?;
-                if row.location == location {
-                    return Ok(());
-                }
+            if same_scope && row.location == location {
+                return Ok(());
             }
         }
         Err(fault("every-native-body-location-has-a-prepared-point-row"))
@@ -367,18 +357,11 @@ impl<'a> PreparedDiagnosticPoints<'a> {
         self.clear_invocation();
         self.check_budget(budget)?;
         for row in &self.rows {
-            work(budget, 1)?;
+            poll(budget)?;
             let missing = row.ready.borrow().is_none();
             if missing {
                 *row.ready.borrow_mut() = Some(copy_point(row, budget)?);
             }
-            // Admit the original native equality algorithm for the worst case
-            // of matching this row. This original owner helper never builds a
-            // path or invokes ExpressionLocation::Ord.
-            fsl_semantics::model::footprint::admit_location_match_with_work(
-                row.location,
-                &mut |units| work(budget, units),
-            )?;
         }
         self.lookup_admitted.set(true);
         Ok(())
@@ -393,7 +376,7 @@ impl<'a> PreparedDiagnosticPoints<'a> {
     }
 
     /// Move the genuine native point selected by this invocation. This performs
-    /// no cloning, allocation, budget charge or cancellation poll after a stop.
+    /// no cloning, allocation, retention or cancellation poll after a stop.
     /// A port must call `before_invocation` before driving the native machine.
     pub fn take_source(
         &self,
@@ -492,17 +475,17 @@ fn copy_point(
 }
 
 fn text_copy(budget: &DiagnosticBudget, text: &str) -> Result<(), DiagnosticFrameError> {
-    for _ in text.bytes() {
-        work(budget, 1)?;
-    }
     let bytes = u64::try_from(text.len()).map_err(|_| DiagnosticFrameError::SizeOverflow)?;
     budget.retain(bytes).map_err(DiagnosticFrameError::Budget)
 }
 
-fn work(budget: &DiagnosticBudget, units: u64) -> Result<(), DiagnosticFrameError> {
+/// Observe cancellation of the diagnostic owner, once per visited row or
+/// graph. The owner counts no work, so a visit costs only this poll.
+fn poll(budget: &DiagnosticBudget) -> Result<(), DiagnosticFrameError> {
     budget
-        .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(units)))
-        .map_err(DiagnosticFrameError::Budget)
+        .bounds()
+        .poll()
+        .map_err(|stop| DiagnosticFrameError::Budget(stop.into()))
 }
 
 fn fault(invariant: &'static str) -> DiagnosticFrameError {

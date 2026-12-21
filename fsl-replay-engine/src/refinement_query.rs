@@ -15,7 +15,7 @@
 //! refinement's rows as written.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{NodeKey, ScalarLimits};
+use filament_exact::NodeKey;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
@@ -35,9 +35,7 @@ use fsl_eval::smt::SmtEncodingRefusal;
 use fsl_replay_base::limits::CertificateCheckLimits;
 use fsl_replay_certificate_check::certificate::closure::CertificateRejection;
 use fsl_replay_certificate_check::certificate::smt::{RefinementSmtCertificate, SmtProofCheck};
-use fsl_replay_certificate_check::certificate::subject::{
-    CheckedSubject, SubjectBinding, SubjectPackage, SubjectRunLimits,
-};
+use fsl_replay_certificate_check::certificate::subject::{SubjectBinding, SubjectRunLimits};
 
 mod handoff;
 pub use handoff::RefinementHandoffRefusal;
@@ -82,8 +80,6 @@ pub struct RefinementQuerySubject<'a> {
     pub normalization: ModelNormalizationLimits,
     /// FR-106's document limits.
     pub observation: ObservationLimits,
-    /// The evaluation meter budget; each clause evaluation gets a fresh meter.
-    pub meter: ScalarLimits,
     /// The ceiling on the canonical bytes of each package emission the
     /// item's analysis makes (`emit.output_bytes`, FR-264 Behavior 5).
     pub emit: fsl_package_base::EmitLimits,
@@ -113,8 +109,7 @@ impl RefinementUniverse {
 impl<'a> RefinementQuerySubject<'a> {
     /// A subject over the provisions `packages` and `snapshots`, starting at
     /// `initial`, simulating `universes`, with at most `max_candidates` per
-    /// expansion, the evaluation budget `meter` and the emission ceiling
-    /// `emit`. The normalization and
+    /// expansion and the emission ceiling `emit`. The normalization and
     /// observation limits are their defaults and there are no proof bounds;
     /// set the public fields to change them.
     pub fn new(
@@ -123,7 +118,6 @@ impl<'a> RefinementQuerySubject<'a> {
         initial: Vec<DocumentRef>,
         universes: Vec<RefinementUniverse>,
         max_candidates: u64,
-        meter: ScalarLimits,
         emit: fsl_package_base::EmitLimits,
     ) -> Self {
         Self {
@@ -134,7 +128,6 @@ impl<'a> RefinementQuerySubject<'a> {
             max_candidates,
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            meter,
             emit,
             proof_bounds: Vec::new(),
         }
@@ -142,16 +135,12 @@ impl<'a> RefinementQuerySubject<'a> {
 }
 
 impl RefinementQuerySubject<'_> {
-    /// The checked subject this facade subject stands for over `package`:
-    /// the one builder path from the facade into the checker.
-    pub(crate) fn checked<'p>(&'p self, package: &'p CheckedPackage) -> CheckedSubject<'p> {
-        CheckedSubject {
-            reference_budget: None,
-            package: SubjectPackage::Source {
-                package,
-                read: None,
-            },
-            binding: SubjectBinding {
+    /// The binding and run limits this facade subject stands for: the one
+    /// builder path from the facade into the checker, which reads no proof
+    /// bound of the subject.
+    pub(crate) fn checked(&self) -> (SubjectBinding<'_>, SubjectRunLimits) {
+        (
+            SubjectBinding {
                 universe_selectors: Vec::new(),
                 packages: self.packages,
                 snapshots: self.snapshots,
@@ -165,17 +154,15 @@ impl RefinementQuerySubject<'_> {
                     })
                     .collect(),
             },
-            limits: SubjectRunLimits {
+            SubjectRunLimits {
                 normalization: self.normalization,
                 observation: self.observation,
                 expansion: ExpansionLimits {
                     max_candidates: self.max_candidates,
                 },
-                meter: self.meter,
                 emit: self.emit,
             },
-            proof_bounds: self.proof_bounds.clone(),
-        }
+        )
     }
 }
 
@@ -263,13 +250,13 @@ impl<'a> RefinementQueryRequest<'a> {
         &self,
         certificate: &RefinementSmtCertificate,
         limits: &CertificateCheckLimits,
-        cancel: &filament_exact::Cancel,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<SmtProofCheck, CertificateRejection> {
         fsl_replay_certificate_check::certificate::smt::check_refinement_smt_proof(
             &self.smt_request(),
             certificate,
             limits,
-            cancel,
+            ctx,
         )
     }
 
@@ -279,15 +266,15 @@ impl<'a> RefinementQueryRequest<'a> {
         &self,
     ) -> fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest<'_> {
         let package = self.closure.checked_package();
-        let concrete = self.concrete.checked(package);
-        let abstract_ = self.abstract_.checked(package);
+        let (concrete, concrete_limits) = self.concrete.checked();
+        let (abstract_, abstract_limits) = self.abstract_.checked();
         fsl_replay_certificate_check::certificate::smt::RefinementSmtRequest {
             package,
             refinement: self.refinement.clone(),
-            concrete: concrete.binding,
-            concrete_limits: concrete.limits,
-            abstract_: abstract_.binding,
-            abstract_limits: abstract_.limits,
+            concrete,
+            concrete_limits,
+            abstract_,
+            abstract_limits,
         }
     }
 }
@@ -326,6 +313,7 @@ impl From<RefinementQueryKind> for smt::RefinementQueryKind {
 pub fn encode_refinement_query(
     request: &RefinementQueryRequest<'_>,
     kind: RefinementQueryKind,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let package = request.closure.checked_package();
     let concrete = query_subject(package, &request.concrete);
@@ -338,6 +326,7 @@ pub fn encode_refinement_query(
             abstract_: &abstract_,
         },
         kind.into(),
+        ctx,
     )
 }
 
@@ -367,7 +356,6 @@ fn query_subject<'a>(
                 expansion: ExpansionLimits {
                     max_candidates: subject.max_candidates,
                 },
-                meter: subject.meter,
                 emit: subject.emit,
             },
         },

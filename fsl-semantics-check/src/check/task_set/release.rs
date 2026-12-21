@@ -25,6 +25,7 @@ pub(in crate::check) fn check_releases(
     declarations: &[TaskSetDeclaration],
     input: &ProbabilisticInput<'_>,
     model: &mut TaskSetsDraft,
+    exact: crate::check::exact_ops::Exact<'_>,
 ) -> Vec<(usize, TemporalCause)> {
     let mut causes = Vec::new();
     for (position, declaration) in declarations.iter().enumerate() {
@@ -69,9 +70,14 @@ pub(in crate::check) fn check_releases(
             }
         }
         let operation =
-            match input.operation(&form.operation, None, input.seen_by_task_set(position)) {
-                Ok((operation, _)) => operation,
-                Err(fault) => {
+            match input.operation(&form.operation, None, input.seen_by_task_set(position), exact) {
+                // A stop ends the check: no later declaration is read.
+                Err(stop) => {
+                    causes.push((position, TemporalCause::Stopped(stop)));
+                    return causes;
+                }
+                Ok(Ok((operation, _))) => operation,
+                Ok(Err(fault)) => {
                     causes.push((
                         position,
                         match fault {

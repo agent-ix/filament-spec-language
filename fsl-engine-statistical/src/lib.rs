@@ -55,5 +55,4 @@ macro_rules! test_support_public {
 pub mod statistical;
 
 #[cfg(test)]
-#[path = "../../fsl-analyze/src/test_ids.rs"]
 mod test_ids;

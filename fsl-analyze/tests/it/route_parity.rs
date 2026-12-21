@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The two intakes of one compiled unit feed the same model engine.
 
-use crate::counter::{self, CounterStarts, CONTRACT, UNLIMITED};
+use crate::route::TestRoot;
+use crate::counter::{self, CounterStarts, CONTRACT};
 use crate::shared_world::ModelDocuments;
 use fsl_eval::simulation::model::{ModelCheckInput, ModelSystem, PackageModelInput};
 use fsl_eval::simulation::TransitionSystem;
@@ -9,6 +10,7 @@ use fsl_package::{
     AnalysisView, BarePackage, BareSupply, CheckedPackage, EmitLimits, V2ReadLimits,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -19,19 +21,16 @@ fn occurrence(
     let selected = package.claim_name(name).expect("the original claim");
     filament_semantic_value::provenance::OccurrenceKey::new(
         package
-            .node_key(&selected.declaration)
+            .node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+            .expect("the claim identity fits fixture bounds")
             .expect("the original claim identity"),
-        filament_exact::Origin::new(
-            filament_exact::Role::new(selected.occurrence.role.as_wire()),
-            selected.occurrence.ordinal,
-        ),
+        fixture_origin(selected.occurrence.role.as_wire(), selected.occurrence.ordinal),
     )
 }
 
 fn output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -54,13 +53,15 @@ fn with_package(
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("original identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("original equality witness");
     let package = BarePackage::new(&admitted)
@@ -69,7 +70,8 @@ fn with_package(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
         .expect("the original supply admits");
     run(&package);
@@ -82,44 +84,52 @@ fn both_builders_reach_the_same_operation_identity_and_location() {
     let (source, _) = counter::package_with_clauses(&document, CONTRACT, &[]);
     let mut documents = ModelDocuments::new(document);
     let start = documents.start("start", &[("c", 0)]);
-    let subject = counter::subject(&source, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = counter::subject(&source, &documents, vec![start], &["c"]);
     with_package(&source, &documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &documents.packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the package builder reads the same unit");
         let source_input = ModelCheckInput::source(&source);
         let package_input = owned.input();
         assert_eq!(source_input.operations, package_input.operations);
         assert_eq!(source_input.state_clauses, package_input.state_clauses);
-        let location = source_input.evaluator.state_clause_location("Inc");
+        let location = source_input
+            .evaluator
+            .state_clause_location("Inc", fixture_bounds(), fixture_storage())
+            .expect("source location fits fixture bounds");
         assert!(
             location.is_some(),
             "the source operation has a real location"
         );
         assert_eq!(
             location,
-            package_input.evaluator.state_clause_location("Inc")
+            package_input
+                .evaluator
+                .state_clause_location("Inc", fixture_bounds(), fixture_storage())
+                .expect("package location fits fixture bounds")
         );
         let mut request = subject.simulation.clone();
         request.input = package_input;
         let systems = [
-            ModelSystem::new(subject.simulation.clone()).expect("source model"),
-            ModelSystem::new(request).expect("package model"),
+            ModelSystem::new(subject.simulation.clone(), &mut TestRoot::new().exec()).expect("source model"),
+            ModelSystem::new(request, &mut TestRoot::new().exec()).expect("package model"),
         ];
         let steps = systems.map(|system| {
-            let initial = system.try_initial().expect("initial domain");
+            let initial = system.try_initial(&mut TestRoot::new().exec()).expect("initial domain");
             assert_eq!(initial.len(), 1);
-            let expansion = system.successors(&initial[0]).expect("same engine expands");
+            let expansion = system.successors(&initial[0], &mut TestRoot::new().exec()).expect("same engine expands");
             assert_eq!(expansion.successors.len(), 1, "inc moves 0 to 1");
             expansion
                 .successors
                 .into_iter()
                 .map(|(operation, state)| {
                     let key = system
-                        .state_key(&state, Default::default())
+                        .state_key(&state, Default::default(), &TestRoot::new().exec())
                         .expect("canonical successor identity")
                         .0;
                     (operation, key)
@@ -146,15 +156,17 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
     );
     let subject = world.subject();
     with_package(&world.package, &world.documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("both selected model tables read");
         let occurrence = occurrence(package, "Equal");
         let clause = owned
-            .hyper_clause(&occurrence, 100_000)
+            .hyper_clause(&occurrence, 100_000, fixture_bounds(), fixture_storage())
             .expect("existing hyper view");
         let mut request = subject.simulation.clone();
         request.input = owned.input();
@@ -177,9 +189,9 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
                 .as_ref()
                 .expect("the package alias has its own snapshot provision");
             let source =
-                ModelSystem::for_hyper_alias(source_request, &world.extra.clause, alias.as_str())
+                ModelSystem::for_hyper_alias(source_request, &world.extra.clause, alias.as_str(), &mut TestRoot::new().exec())
                     .expect("source canonical identity scopes");
-            let package = ModelSystem::for_hyper_alias(package_request, &clause, alias.as_str())
+            let package = ModelSystem::for_hyper_alias(package_request, &clause, alias.as_str(), &mut TestRoot::new().exec())
                 .expect("package canonical identity scopes");
             assert_eq!(source.populations().len(), 1);
             assert_eq!(source.populations()[0].key, package.populations()[0].key);
@@ -187,7 +199,7 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
             assert_eq!(source.input().operations, package.input().operations);
         }
         for request in [subject.simulation.clone(), request] {
-            let failure = match ModelSystem::for_alias(request, "test/absent") {
+            let failure = match ModelSystem::for_alias(request, "test/absent", &mut TestRoot::new().exec()) {
                 Ok(_) => panic!("an unselected identity must not broaden to all models"),
                 Err(failure) => failure,
             };
@@ -204,7 +216,6 @@ fn selected_alias_scopes_both_routes_to_one_model_and_rejects_unknown_identity()
 #[test]
 fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
     use crate::hyper_world::{Vault, World};
-    use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_single_existential, SingleExistentialRequest};
     use fsl_eval::hyper::CheckedHyperLetters;
     use fsl_eval::model_subject::ModelSubject;
@@ -217,33 +228,38 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
         "hyper Possible using inf over behaviours () exists trace b of V { eventually holds(true) }",
     );
     let subject = world.subject();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("two selected models admit");
         let occurrence = occurrence(package, "Possible");
         let package_clause = owned
-            .hyper_clause(&occurrence, 100_000)
+            .hyper_clause(&occurrence, 100_000, fixture_bounds(), fixture_storage())
             .expect("admitted HP-5 clause");
         let mut witnessed = Vec::new();
         for (clause, input) in [
-            (&world.extra.clause, ModelCheckInput::source(&world.package)),
+            (&*world.extra.clause, ModelCheckInput::source(&world.package)),
             (&package_clause, owned.input()),
         ] {
             let mut simulation = subject.simulation.clone();
             simulation.input = input;
             let alias = clause.identity().aliases().first().expect("the HP-5 alias");
             assert_eq!(alias.as_str(), "V");
-            let system = ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str())
+            let system = ModelSystem::for_hyper_alias(simulation.clone(), clause, alias.as_str(), &mut exec)
                 .expect("the authored alias resolves");
             assert_eq!(system.model(), Some("test/vault"));
             let letters = CheckedHyperLetters::for_evaluator(
                 simulation.input.evaluator,
                 clause,
                 vec![&system],
+                &exec,
             )
             .expect("letters from the selected model");
             let limits = ModelCheckLimits {
@@ -265,10 +281,8 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                     limits,
                     max_depth: None,
                     seed: Some(0),
-                    meter: UNLIMITED,
                 },
-                &mut output,
-                &Cancel::new(),
+                &mut exec,
             )
             .expect("the real HP-5 engine admits both routes");
             assert_eq!(run.instances.len(), 1);
@@ -277,7 +291,6 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                 panic!("true has a complete witness: {:?}", instance.outcome);
             };
             assert_eq!(lassos.len(), 1);
-            witnessed.push(lassos.clone());
             let check = fsl_replay::ProductClosureRequest {
                 subject: fsl_replay::CheckedProductSubject {
                     subjects: vec![fsl_replay::checked_subject(&simulation, Vec::new())
@@ -285,7 +298,6 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                     claim: clause.occurrence().expect("original occurrence").clone(),
                     position_limit: 100_000,
                 },
-                meter: UNLIMITED,
             };
             let method = fsl_replay::StateGraphMethod {
                 limits,
@@ -298,10 +310,15 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                 instance,
                 &method,
                 &mut output,
-                &Cancel::new(),
+                &mut exec,
             )
             .expect("the checker derives its own selected model and accepts the witness");
             assert_eq!(settled.record.label(), ResultLabel::Proved);
+            let source = settled.into_source().expect("the proved witness retains its source");
+            let ExistentialOutcome::Witnessed { lassos } = source.outcome else {
+                panic!("the proof retains its witnessed outcome");
+            };
+            witnessed.push(lassos);
         }
         assert_eq!(witnessed[0], witnessed[1]);
     });
@@ -311,7 +328,6 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
 #[test]
 fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
     use crate::hyper_world::{Vault, World};
-    use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_hyper, HyperCheckRequest, ModelCheckRefusal};
     use fsl_eval::hyper::{CheckedHyperLetters, CheckedStepMatch};
     use fsl_eval::model_subject::ModelSubject;
@@ -323,18 +339,22 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
         "hyper Equal using inf over behaviours (v: V::Vault, w: N::Vault) forall trace a of V forall trace b of N { always holds(v.h @ a = w.h @ b) }",
     );
     let subject = world.subject();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     with_package(&world.package, &world.documents, |package| {
-        let owned = PackageModelInput::of(
+        let owned = PackageModelInput::of_bounded(
             package,
             &world.documents.packages,
             ModelNormalizationLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("both models admit");
         let package_clause = owned
-            .hyper_clause(&occurrence(package, "Equal"), 100_000)
+            .hyper_clause(&occurrence(package, "Equal"), 100_000, fixture_bounds(), fixture_storage())
             .expect("admitted universal clause");
         for (clause, input) in [
-            (&world.extra.clause, ModelCheckInput::source(&world.package)),
+            (&*world.extra.clause, ModelCheckInput::source(&world.package)),
             (&package_clause, owned.input()),
         ] {
             let mut simulation = subject.simulation.clone();
@@ -347,6 +367,7 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                         simulation.clone(),
                         clause,
                         quantifier.model_alias(),
+                        &mut exec,
                     )
                     .expect("original sibling populations admit")
                 })
@@ -355,6 +376,7 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                 simulation.input.evaluator,
                 clause,
                 systems.iter().collect(),
+                &exec,
             )
             .expect("original admitted letters");
             let matcher = CheckedStepMatch::for_evaluator(simulation.input.evaluator, clause);
@@ -399,11 +421,10 @@ fn direct_hyper_engine_keeps_known_siblings_but_refuses_foreign_populations() {
                         fingerprint: None,
                         spill_memory_ceiling_bytes: None,
                         max_depth: None,
-                        meter: UNLIMITED,
                         reductions: Default::default(),
                         retained: None,
                     },
-                    &Cancel::new(),
+                    &mut exec,
                 );
                 if let Some(foreign) = foreign {
                     let Err(ModelCheckRefusal::Admission(failure)) = result else {

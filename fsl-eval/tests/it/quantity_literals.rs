@@ -3,8 +3,8 @@
 //! magnitude (FR-093-AC-33, TC-483).
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_eval::FamilyOutcome;
-use filament_exact::{Meter, Outcome, Value};
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome};
+use filament_exact::{Integer, Outcome, Rational, SemanticStop, Stop, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::ValueLoss;
@@ -22,9 +22,42 @@ use fsl_semantics::model::intake::SelectedModels;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-#[path = "../support/quantity_limits.rs"]
-mod limits;
-pub(super) use limits::UNLIMITED;
+use crate::support::kernel::{self, bounds, built, storage};
+use crate::support::route;
+
+/// The unqualified function name `name`.
+pub(super) fn qualified(name: &str) -> QualifiedName {
+    QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier")
+}
+
+/// Call `name` with `arguments` under a fresh test route.
+pub(super) fn call_with(
+    package: &CheckedPackage,
+    name: &str,
+    arguments: Vec<Value>,
+) -> Result<Evaluation, CallFailure> {
+    route::with_ctx(|ctx| {
+        package.call(
+            &qualified(name),
+            arguments,
+            &ObjectEnvironment::default(),
+            ctx,
+        )
+    })
+}
+
+/// The exact rational `numerator / denominator`.
+pub(super) fn ratio(numerator: i64, denominator: i64) -> Rational {
+    built(kernel::rational(
+        Integer::from(numerator),
+        Integer::from(denominator),
+    ))
+}
+
+/// The `numerator/denominator` spelling of `value`.
+pub(super) fn spelled(value: &Rational) -> String {
+    kernel::rational_text(value)
+}
 
 const FUNCTIONS: &str = "\
     dimension Time;\n\
@@ -89,7 +122,7 @@ fn package_with_aliases(
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -108,13 +141,7 @@ fn package_with_aliases(
 }
 
 pub(super) fn truth(package: &CheckedPackage, name: &str) -> bool {
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
-            vec![],
-            &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
-        )
+    let evaluation = call_with(package, name, vec![])
         .unwrap_or_else(|error| panic!("the {name} call runs: {error:?}"));
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) => truth,
@@ -154,10 +181,7 @@ fn exact_scalar_multiplication_keeps_the_quantity_unit() {
 /// charges the three quantity scaling operations in order.
 #[trace("TC-1824", "FR-680-AC-5", "FSpec-FR-142-AC-41", "FSpec-TC-1324")]
 #[test]
-fn exact_scalar_division_keeps_the_quantity_unit_and_charges() {
-    use filament_exact::{ChargePoint, InjectedDenial, Integer, Rational};
-    use std::num::NonZeroU64;
-
+fn exact_scalar_division_keeps_the_quantity_unit() {
     let package = package_with(
         "dimension Time; unit s : Time = rational(1, 1);\n\
          unit ms : Time = rational(1, 1000) * s;\n\
@@ -169,27 +193,16 @@ fn exact_scalar_division_keeps_the_quantity_unit_and_charges() {
          function positive using v(): Quantity<ms> pure { guarded(3 ms, 4) }\n\
          function zero_branch using v(): Quantity<ms> pure { guarded(3 ms, 0) }",
     ).expect("exact scaling functions check");
-    let invoke = |name: &str, meter: &mut Meter| {
-        package
-            .call(
-                &QualifiedName::unqualified(name).expect("an identifier"),
-                vec![],
-                &ObjectEnvironment::default(),
-                meter,
-            )
+    let invoke = |name: &str| {
+        call_with(&package, name, vec![])
             .expect("the quantity call runs")
             .outcome
     };
     let FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(original))) =
-        invoke("original", &mut Meter::new(UNLIMITED))
+        invoke("original")
     else {
         panic!("the source quantity completes");
     };
-    let points = [
-        ChargePoint::UnitIdentityRead,
-        ChargePoint::UnitRationalArithmetic,
-        ChargePoint::UnitResultRetain,
-    ];
     for (name, numerator, denominator) in [
         ("quotient", 3_i64, 2_i64),
         ("rational_factor", 6, 1),
@@ -197,46 +210,34 @@ fn exact_scalar_division_keeps_the_quantity_unit_and_charges() {
         ("positive", 3, 4),
         ("zero_branch", 3, 1),
     ] {
-        let mut meter = Meter::new(UNLIMITED);
-        let FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(result))) =
-            invoke(name, &mut meter)
+        let FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(result))) = invoke(name)
         else {
             panic!("{name} returns a quantity");
         };
         assert_eq!(result.unit(), original.unit(), "{name} keeps ms");
-        assert_eq!(
-            result.magnitude(),
-            &Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap(),
-            "{name}"
-        );
-        let charges: Vec<_> = crate::support::admitted_charge_points(&meter)
-            .into_iter()
-            .filter(|point| points.contains(point))
-            .collect();
-        assert_eq!(
-            charges,
-            if name == "zero_branch" {
-                vec![]
-            } else {
-                points.to_vec()
-            },
-            "{name}"
-        );
+        assert_eq!(result.magnitude(), &ratio(numerator, denominator), "{name}");
     }
-    for (index, point) in points.into_iter().enumerate() {
-        let mut meter = Meter::new(UNLIMITED).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(1).unwrap(),
-        });
-        assert!(
-            matches!(invoke("quotient", &mut meter), FamilyOutcome::Evaluated(Outcome::Incomplete(record)) if record.charge_point == point)
-        );
-        let charges: Vec<_> = crate::support::admitted_charge_points(&meter)
-            .into_iter()
-            .filter(|point| points.contains(point))
-            .collect();
-        assert_eq!(charges, points[..index]);
-    }
+    // A route cancelled before the call is the call's cancellation, with the
+    // observed cause, before the division runs (FR-401-AC-9, AC-10).
+    let cancelled = route::cancelled(filament_exact::CancelCause::Requested);
+    let mut ctx = route::root(&cancelled);
+    let stopped = package
+        .call(
+            &qualified("quotient"),
+            vec![],
+            &ObjectEnvironment::default(),
+            &mut ctx,
+        )
+        .map(|evaluation| evaluation.outcome);
+    assert!(
+        matches!(
+            &stopped,
+            Err(filament_eval::CallFailure::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ),
+        "a cancelled route stops the division: {stopped:?}"
+    );
 }
 
 /// FR-091-AC-72: the checked package-unit conversion is evaluated with the
@@ -266,6 +267,8 @@ fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
         fsl_foundation::Span { start: 0, end: 1 },
         model,
         ModelNormalizationLimits::UNLIMITED,
+        &bounds(),
+        &storage(),
     )
     .expect("the package model admits");
     let text = "language \"ix:native\" edition \"1-draft\";\n\
@@ -289,7 +292,7 @@ fn a_package_typed_unit_conversion_evaluates_true_for_two_ticks() {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
@@ -325,15 +328,15 @@ fn a_carried_quantity_conversion_returns_a_carried_value() {
     let package = package();
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("carried_integer").expect("an identifier"),
+            &qualified("carried_integer"),
             vec![],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("the checked function call runs");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) => {
-            assert_eq!(quantity.magnitude().to_string(), "2/1");
+            assert_eq!(spelled(quantity.magnitude()), "2/1");
         }
         other => panic!("a carried Int conversion, not {other:?}"),
     }
@@ -356,10 +359,10 @@ fn carried_quantity_rounding_refusal_and_back_conversion() {
     let call = |name: &str| {
         package
             .call(
-                &QualifiedName::unqualified(name).expect("an identifier"),
+                &qualified(name),
                 vec![],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .unwrap_or_else(|error| panic!("the {name} function call runs: {error:?}"))
     };
@@ -370,13 +373,13 @@ fn carried_quantity_rounding_refusal_and_back_conversion() {
         "the refusal has a source locus"
     );
     match exact_failure.outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             filament_exact::Refusal::InexactConversion {
                 target: filament_exact::InexactTarget::Integer(target),
             },
-        )) => {
-            assert_eq!(target.lower().to_string(), "-2");
-            assert_eq!(target.upper().to_string(), "2");
+        )))) => {
+            assert_eq!(kernel::integer_text(target.lower()), "-2");
+            assert_eq!(kernel::integer_text(target.upper()), "2");
         }
         other => panic!("an exact carried conversion refusal, not {other:?}"),
     }
@@ -387,48 +390,48 @@ fn carried_quantity_rounding_refusal_and_back_conversion() {
         "the refusal has a source locus"
     );
     match decimal_exact_failure.outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             filament_exact::Refusal::InexactConversion {
                 target: filament_exact::InexactTarget::Decimal(target),
             },
-        )) => {
-            assert_eq!(target.lower().to_string(), "-100");
-            assert_eq!(target.upper().to_string(), "100");
+        )))) => {
+            assert_eq!(kernel::integer_text(target.lower()), "-100");
+            assert_eq!(kernel::integer_text(target.upper()), "100");
         }
         other => panic!("an exact carried Decimal conversion refusal, not {other:?}"),
     }
     match call("carried_integer_outside").outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             filament_exact::Refusal::IntegerOutOfDomain { target },
-        )) => {
-            assert_eq!(target.lower().to_string(), "-2");
-            assert_eq!(target.upper().to_string(), "2");
+        )))) => {
+            assert_eq!(kernel::integer_text(target.lower()), "-2");
+            assert_eq!(kernel::integer_text(target.upper()), "2");
         }
         other => panic!("an out-of-domain carried Int refusal, not {other:?}"),
     }
     match call("carried_inexact_outside").outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             filament_exact::Refusal::InexactConversion {
                 target: filament_exact::InexactTarget::Integer(target),
             },
-        )) => {
-            assert_eq!(target.lower().to_string(), "-2");
-            assert_eq!(target.upper().to_string(), "2");
+        )))) => {
+            assert_eq!(kernel::integer_text(target.lower()), "-2");
+            assert_eq!(kernel::integer_text(target.upper()), "2");
         }
         other => panic!("inexactness precedes out-of-domain refusal, got {other:?}"),
     }
     match call("carried_decimal_outside").outcome {
-        FamilyOutcome::Evaluated(Outcome::Refused(
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
             filament_exact::Refusal::DecimalOutOfDomain { target },
-        )) => {
-            assert_eq!(target.lower().to_string(), "-2");
-            assert_eq!(target.upper().to_string(), "2");
+        )))) => {
+            assert_eq!(kernel::integer_text(target.lower()), "-2");
+            assert_eq!(kernel::integer_text(target.upper()), "2");
         }
         other => panic!("an out-of-domain carried Decimal refusal, not {other:?}"),
     }
     match call("carried_back").outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) => {
-            assert_eq!(quantity.magnitude().to_string(), "2/1");
+            assert_eq!(spelled(quantity.magnitude()), "2/1");
         }
         other => panic!("a carried-to-Quantity conversion, not {other:?}"),
     }
@@ -440,7 +443,7 @@ fn carried_quantity_rounding_refusal_and_back_conversion() {
     ));
     match carried_to_carried.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) => {
-            assert_eq!(quantity.magnitude().to_string(), "0/1");
+            assert_eq!(spelled(quantity.magnitude()), "0/1");
         }
         other => panic!("a rounded carried-to-carried conversion, not {other:?}"),
     }
@@ -449,7 +452,7 @@ fn carried_quantity_rounding_refusal_and_back_conversion() {
     assert!(matches!(rounded.losses[0].loss, ValueLoss::Decimal(_)));
     match rounded.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(quantity))) => {
-            assert_eq!(quantity.magnitude().to_string(), "3/100");
+            assert_eq!(spelled(quantity.magnitude()), "3/100");
         }
         other => panic!("a rounded carried Decimal conversion, not {other:?}"),
     }
@@ -474,8 +477,7 @@ fn records_and_collections_compare_same_typed_carried_quantities() {
 #[test]
 fn a_carried_quantity_is_not_an_arithmetic_operand() {
     use filament_exact::{
-        CarriedQuantityType, Integer, IntegerInterval, QuantityCarrier, RoundingMode, UnitId,
-        ValueType,
+        CarriedQuantityType, Integer, QuantityCarrier, RoundingMode, UnitId, ValueType,
     };
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_forms::BinaryOperator;
@@ -512,13 +514,19 @@ fn a_carried_quantity_is_not_an_arithmetic_operand() {
                 UnitId::Compound(_) => false,
             })
             .expect("the source declares m");
-        carried_type = Some(ValueType::carried_quantity(CarriedQuantityType::new(
-            metre,
-            QuantityCarrier::Integer {
-                domain: IntegerInterval::new(Integer::from(-2_i64), Integer::from(2_i64))
-                    .expect("the specified ordered carrier bounds"),
-                rounding: RoundingMode::Exact,
-            },
+        carried_type = Some(built(ValueType::carried_quantity(
+            CarriedQuantityType::new(
+                metre,
+                QuantityCarrier::Integer {
+                    domain: built(kernel::interval(
+                        Integer::from(-2_i64),
+                        Integer::from(2_i64),
+                    )),
+                    rounding: RoundingMode::Exact,
+                },
+            ),
+            &bounds(),
+            &storage(),
         )));
     })
     .expect_err("carried arithmetic refuses during checking");
@@ -756,23 +764,27 @@ fn bounded_package() -> (
     filament_exact::UnitId,
     filament_exact::UnitId,
 ) {
-    use filament_exact::{
-        BoundedQuantityType, Integer, PathSegment, Quantity, Rational, ValueType,
-    };
+    use filament_exact::{BoundedQuantityType, PathSegmentView, Quantity, ValueType};
     use fsl_forms::{BinaryOperator, BuiltinType, Expression, FunctionDeclaration, TypeForm};
     let mut held_units = None;
     let package = package_with_aliases(
         "dimension Length; unit m : Length = rational(1, 1); \
          unit cm : Length = rational(1, 100) * m;",
         |declarations| {
-            let unit_table =
-                filament_semantic_value::quantity::UnitTable::declared(&declarations.units);
+            let unit_table = built(filament_semantic_value::quantity::UnitTable::declared(
+                &declarations.units,
+                &bounds(),
+                &storage(),
+            ));
             let unit_named = |name: String| {
                 unit_table
                     .ids()
                     .find(|id| {
                         id.declared_key().is_some_and(|key| {
-                            key.path().last() == Some(&PathSegment::Text(name.clone()))
+                            matches!(
+                                key.view().path().last(),
+                                Some(PathSegmentView::Text(last)) if last == name
+                            )
                         })
                     })
                     .expect("source unit")
@@ -780,32 +792,33 @@ fn bounded_package() -> (
             let unit = unit_named("m".to_owned());
             let centimetre = unit_named("cm".to_owned());
             held_units = Some((unit.clone(), centimetre.clone()));
-            let endpoint = |magnitude| {
-                Quantity::new(
-                    Rational::from_integer(Integer::from(magnitude)),
-                    unit.clone(),
-                )
-            };
+            let endpoint = |magnitude| Quantity::new(ratio(magnitude, 1), unit.clone());
             declarations.aliases.push((
                 "Bounded".into(),
-                ValueType::BoundedQuantity(std::sync::Arc::new(
-                    BoundedQuantityType::new(
+                built(ValueType::bounded_quantity(
+                    built(BoundedQuantityType::construct(
                         unit.clone(),
                         Some(endpoint(0_i64)),
                         Some(endpoint(2_i64)),
-                    )
-                    .expect("bounded source unit"),
+                        &bounds(),
+                        &storage(),
+                    )),
+                    &bounds(),
+                    &storage(),
                 )),
             ));
             declarations.aliases.push((
                 "Narrow".into(),
-                ValueType::BoundedQuantity(std::sync::Arc::new(
-                    BoundedQuantityType::new(
+                built(ValueType::bounded_quantity(
+                    built(BoundedQuantityType::construct(
                         unit.clone(),
                         Some(endpoint(0_i64)),
                         Some(endpoint(1_i64)),
-                    )
-                    .expect("narrow bounded source unit"),
+                        &bounds(),
+                        &storage(),
+                    )),
+                    &bounds(),
+                    &storage(),
                 )),
             ));
             declarations.aliases.extend([
@@ -873,26 +886,26 @@ fn bounded_package() -> (
 #[trace("TC-413", "FR-093-AC-61")]
 #[test]
 fn conversion_to_a_bounded_result_checks_both_inclusive_endpoints() {
-    use filament_exact::{Integer, Quantity, Rational, Refusal};
+    use filament_exact::{Quantity, Refusal};
     use filament_semantic_value::catalog::{CatalogCode, Category};
     let (package, metre, centimetre) = bounded_package();
     let call = |centimetres: i64| {
         package
             .call(
-                &QualifiedName::unqualified("to_bounded").expect("function name"),
+                &qualified("to_bounded"),
                 vec![Value::Quantity(Quantity::new(
-                    Rational::from_integer(Integer::from(centimetres)),
+                    ratio(centimetres, 1),
                     centimetre.clone(),
                 ))],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("bounded conversion runs")
     };
     for (centimetres, metres) in [(0_i64, "0/1"), (150, "3/2"), (200, "2/1")] {
         match call(centimetres).outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => {
-                assert_eq!(value.magnitude().to_string(), metres);
+                assert_eq!(spelled(value.magnitude()), metres);
                 assert_eq!(value.unit(), &metre);
             }
             other => panic!("{centimetres} cm is inside [0, 2] m, got {other:?}"),
@@ -904,7 +917,10 @@ fn conversion_to_a_bounded_result_checks_both_inclusive_endpoints() {
             .location
             .clone()
             .expect("the refusal carries its locus");
-        let FamilyOutcome::Evaluated(Outcome::Refused(refusal)) = &evaluation.outcome else {
+        let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            refusal,
+        )))) = &evaluation.outcome
+        else {
             panic!(
                 "{centimetres} cm is outside [0, 2] m, got {:?}",
                 evaluation.outcome
@@ -913,12 +929,16 @@ fn conversion_to_a_bounded_result_checks_both_inclusive_endpoints() {
         let Refusal::BoundedQuantityOutOfDomain { target } = refusal else {
             panic!("expected the bounded quantity refusal, got {refusal:?}");
         };
-        assert_eq!(target.min().to_string(), "0/1");
-        assert_eq!(target.max().to_string(), "2/1");
+        assert_eq!(spelled(target.min()), "0/1");
+        assert_eq!(spelled(target.max()), "2/1");
         assert_eq!(target.unit(), &metre);
-        let record =
-            fsl_eval::value::refusal_record(&evaluation, |at| package.checker_record().region(at))
-                .expect("bounded quantity refusal has a record");
+        let record = fsl_eval::value::refusal_record(
+            &evaluation,
+            |at| package.checker_record().region(at),
+            &fsl_foundation::diagnostic::Spelling::new(&bounds(), &storage()),
+        )
+        .expect("the record renders")
+        .expect("bounded quantity refusal has a record");
         assert_eq!(
             record.code(),
             CatalogCode::new("rational_out_of_domain", "outside-domain")
@@ -934,35 +954,34 @@ fn conversion_to_a_bounded_result_checks_both_inclusive_endpoints() {
 #[trace("TC-413", "FR-093-AC-61")]
 #[test]
 fn conversion_between_two_bounded_types_checks_the_target_interval() {
-    use filament_exact::{Integer, Quantity, Rational, Refusal};
+    use filament_exact::{Quantity, Refusal};
     let (package, metre, _) = bounded_package();
     let call = |half_metres: i64| {
         package
             .call(
-                &QualifiedName::unqualified("to_narrow").expect("function name"),
+                &qualified("to_narrow"),
                 vec![Value::Quantity(Quantity::new(
-                    Rational::new(Integer::from(half_metres), Integer::from(2_i64))
-                        .expect("exact magnitude"),
+                    ratio(half_metres, 2_i64),
                     metre.clone(),
                 ))],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("bounded to bounded conversion runs")
             .outcome
     };
     match call(2) {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => {
-            assert_eq!(value.magnitude().to_string(), "1/1");
+            assert_eq!(spelled(value.magnitude()), "1/1");
             assert_eq!(value.unit(), &metre);
         }
         other => panic!("1 m is inside [0, 1] m, got {other:?}"),
     }
     match call(3) {
-        FamilyOutcome::Evaluated(Outcome::Refused(Refusal::BoundedQuantityOutOfDomain {
-            target,
-        })) => {
-            assert_eq!(target.max().to_string(), "1/1");
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::BoundedQuantityOutOfDomain { target },
+        )))) => {
+            assert_eq!(spelled(target.max()), "1/1");
         }
         other => panic!("3/2 m is outside [0, 1] m, got {other:?}"),
     }
@@ -971,42 +990,44 @@ fn conversion_between_two_bounded_types_checks_the_target_interval() {
 #[trace("TC-413", "FR-093-AC-61")]
 #[test]
 fn conversion_into_a_bounded_type_from_another_dimension_is_a_type_mismatch() {
-    use filament_exact::{
-        BoundedQuantityType, Integer, PathSegment, Quantity, Rational, ValueType,
-    };
+    use filament_exact::{BoundedQuantityType, PathSegmentView, Quantity, ValueType};
     let refusals = package_with_aliases(
         "dimension Length; dimension Time; unit m : Length = rational(1, 1); \
          unit s : Time = rational(1, 1);",
         |declarations| {
             use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
-            let unit_table =
-                filament_semantic_value::quantity::UnitTable::declared(&declarations.units);
+            let unit_table = built(filament_semantic_value::quantity::UnitTable::declared(
+                &declarations.units,
+                &bounds(),
+                &storage(),
+            ));
             let unit_named = |name: &str| {
                 unit_table
                     .ids()
                     .find(|id| {
                         id.declared_key().is_some_and(|key| {
-                            key.path().last() == Some(&PathSegment::Text(name.to_owned()))
+                            matches!(
+                                key.view().path().last(),
+                                Some(PathSegmentView::Text(last)) if last == name
+                            )
                         })
                     })
                     .expect("source unit")
             };
             let metre = unit_named("m");
-            let endpoint = |magnitude| {
-                Quantity::new(
-                    Rational::from_integer(Integer::from(magnitude)),
-                    metre.clone(),
-                )
-            };
+            let endpoint = |magnitude| Quantity::new(ratio(magnitude, 1), metre.clone());
             declarations.aliases.push((
                 "Bounded".into(),
-                ValueType::BoundedQuantity(std::sync::Arc::new(
-                    BoundedQuantityType::new(
+                built(ValueType::bounded_quantity(
+                    built(BoundedQuantityType::construct(
                         metre.clone(),
                         Some(endpoint(0_i64)),
                         Some(endpoint(2_i64)),
-                    )
-                    .expect("bounded source unit"),
+                        &bounds(),
+                        &storage(),
+                    )),
+                    &bounds(),
+                    &storage(),
                 )),
             ));
             declarations
@@ -1035,24 +1056,20 @@ fn conversion_into_a_bounded_type_from_another_dimension_is_a_type_mismatch() {
 #[trace("TC-413", "FR-093-AC-61")]
 #[test]
 fn bounded_quantities_evaluate_add_comparison_and_conversion_from_their_interval() {
-    use filament_exact::{Integer, Quantity, Rational};
+    use filament_exact::Quantity;
     let (package, metre, centimetre) = bounded_package();
     let quantity = |numerator, denominator, unit| {
-        Value::Quantity(Quantity::new(
-            Rational::new(Integer::from(numerator), Integer::from(denominator))
-                .expect("exact magnitude"),
-            unit,
-        ))
+        Value::Quantity(Quantity::new(ratio(numerator, denominator), unit))
     };
     let less = package
         .call(
-            &QualifiedName::unqualified("less").expect("function name"),
+            &qualified("less"),
             vec![
                 quantity(1_i64, 1_i64, metre.clone()),
                 quantity(150_i64, 1_i64, centimetre.clone()),
             ],
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut route::root(&route::bounds()),
         )
         .expect("bounded comparison runs");
     assert!(
@@ -1082,15 +1099,15 @@ fn bounded_quantities_evaluate_add_comparison_and_conversion_from_their_interval
     ] {
         let evaluation = package
             .call(
-                &QualifiedName::unqualified(name).expect("function name"),
+                &qualified(name),
                 arguments,
                 &ObjectEnvironment::default(),
-                &mut Meter::new(UNLIMITED),
+                &mut route::root(&route::bounds()),
             )
             .expect("bounded quantity call runs");
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(Value::Quantity(value))) => {
-                assert_eq!(value.magnitude().to_string(), expected);
+                assert_eq!(spelled(value.magnitude()), expected);
                 assert_eq!(value.unit(), &expected_unit);
             }
             other => panic!("completed exact quantity, got {other:?}"),

@@ -33,7 +33,7 @@ pub(crate) fn obligation(world: &Refining) -> ItemObligation<serde_json::Value> 
     let unrecorded = || {
         filament_semantic_value::provenance::OccurrenceKey::new(
             crate::fixture_ids::node_key([0]),
-            filament_exact::Origin::new(filament_exact::Role::new("declaration"), 0),
+            fsl_replay_base::test_support::fixture_origin("declaration", 0),
         )
     };
     ItemObligation {
@@ -86,13 +86,19 @@ pub(crate) fn free_delay_world(abstract_guard: &str) -> Refining {
 }
 
 /// FR-245's request for checking a certificate of `world`'s one refinement.
-pub(crate) fn certificate_request(world: &Refining) -> ZoneCertificateRequest<'_> {
+pub(crate) fn certificate_request<'a>(
+    world: &'a Refining,
+    provision: &'a fsl_package_base::PackageProvision,
+    abstract_package: fsl_replay::AbstractPackageProvision,
+) -> ZoneCertificateRequest<'a> {
     let concrete = world.concrete_request();
-    let (provision, abstract_package) = refinement_provisions(world);
     ZoneCertificateRequest {
-        identity: fsl_eval::simulation::model::ModelSystem::new(concrete.clone())
-            .expect("the original concrete timed model admits")
-            .identity_limits(),
+        identity: fsl_eval::simulation::model::ModelSystem::new(
+            concrete.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the original concrete timed model admits")
+        .identity_limits(),
         subject: fsl_replay::checked_subject(&concrete, Vec::new())
             .expect("the zone subject names its package"),
         package_provision: Ok(Some(provision)),
@@ -127,6 +133,8 @@ pub(crate) fn refinement_provisions(
     let identity = fsl_semantics::library::LibraryName::new(emission.package().name())
         .expect("the abstract package has a library identity");
     let mut admitted = fsl_package::AdmittedPackages::default();
+    let join_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, join_storage) = limits.read_limits().execution_resources(join_bounds.cancel());
     fsl_package::test_support::read_import_view(
         emission.package(),
         emission.artifact_identity().clone(),
@@ -135,15 +143,26 @@ pub(crate) fn refinement_provisions(
         &mut admitted,
         limits.read_limits(),
         &provision.closure,
+        join_bounds,
+        &join_storage,
     )
     .expect("the abstract package import view reads back");
     let admitted_package = admitted
         .package(&identity)
         .expect("the abstract package is admitted");
-    let mut join_budget = limits.read_limits().native_join_budget();
-    let identities = fsl_package::identity_rows(emission, admitted_package, &mut join_budget)
+    let identities = fsl_package::identity_rows(
+        emission,
+        admitted_package,
+        join_bounds,
+        &join_storage,
+    )
         .expect("the abstract package identity rows read");
-    let equality = fsl_package::equality_witness(emission, admitted_package, &mut join_budget)
+    let equality = fsl_package::equality_witness(
+        emission,
+        admitted_package,
+        join_bounds,
+        &join_storage,
+    )
         .expect("the abstract package equality rows read");
     let supply = fsl_replay::AbstractModelJoinSupply {
         identities,

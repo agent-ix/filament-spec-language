@@ -16,13 +16,14 @@
 //! is enabled, and a later `first` at `t'` in [`t`, 1) leaves the same trap.
 
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{Cancel, Integer, Rational, ValueType};
+use filament_exact::{Rational, ValueType};
 use fsl_eval::simulation::model::{TimedSystem, DEFAULT_MAX_CLOCKS};
 use fsl_replay::{
     check_state_graph_certificate, CertificateCheckLimits, CertifiedItem,
     StateGraphCertificateDecision, StateGraphCertificateForm, ZoneCertificateRequest,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 
 use ix_trace_rs::trace;
@@ -33,8 +34,22 @@ const CLAIMS: &str = "always possible Done using v over (c: M::Call) { c.phase >
     possible ReachThree using v over (c: M::Call) { c.phase = 3 }\n";
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero rational denominator")
+    fixture_rational(numerator, denominator)
+}
+
+pub(super) fn fixture_declared_type(
+    object: &filament_exact::EffectiveId,
+) -> filament_exact::EffectiveId {
+    let owner = object
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.original().clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn world() -> crate::timed_world::World {
@@ -112,7 +127,9 @@ struct Settled {
 fn settle(claim_name: &str) -> Settled {
     let world = world();
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", DEFAULT_MAX_CLOCKS)
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let timed = TimedSystem::with_max_clocks(&system, "M", DEFAULT_MAX_CLOCKS, &exec)
         .expect("the fixture admits the timed model");
     let claim = world
         .package
@@ -127,18 +144,28 @@ fn settle(claim_name: &str) -> Settled {
         .clone();
     let parameter = claim.over().expect("the claim binds its call object");
     let instance = system
-        .instances(&ValueType::Reference(parameter.object().clone()))
+        .instances(
+            &ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the fixture's call instance")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .written_reference(parameter.object().clone(), &instance)
+        .written_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the call reference fits")
         .expect("the written call reference");
     let graph = fsl_engine_zone::zone_check::explore_timed_state_graph(
         &timed,
         fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the timed state graph is explored");
     let decision = fsl_engine_zone::zone_check::decide_timed_state_graph(
@@ -147,7 +174,7 @@ fn settle(claim_name: &str) -> Settled {
         claim,
         Some(&over),
         fsl_engine_zone::zone_check::ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the timed state graph claim is decided");
     let (refuted, honest_nodes) = match decision {
@@ -173,6 +200,7 @@ fn settle(claim_name: &str) -> Settled {
             obligation.clone(),
             form,
             ef_nodes,
+            &exec,
         )
         .expect("the typed zone certificate is built");
         check_state_graph_certificate(
@@ -180,7 +208,7 @@ fn settle(claim_name: &str) -> Settled {
                 identity: world.system().identity_limits(),
                 subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                     .expect("the zone subject names its package"),
-                package_provision: Ok(Some(crate::timed_world::package_provision(
+                package_provision: Ok(Some(&crate::timed_world::package_provision(
                     &world.package,
                     world.request().limits.emit,
                 ))),
@@ -192,12 +220,12 @@ fn settle(claim_name: &str) -> Settled {
                 },
             },
             &obligation,
-            &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+            &fsl_replay::read_stored_certificate(&certificate, &exec).expect("a matrix"),
             CertificateCheckLimits::default(),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .map(|checked| checked.into_observations())
-        .unwrap_or_else(|_| panic!("the check entry decides the certificate"))
+        .unwrap_or_else(|error| panic!("the check entry did not decide the certificate: {error:?}"))
     };
     // The forgery: every reachable node is claimed to reach phase 2.
     let every_node: Vec<usize> = (0..graph.nodes.len()).collect();

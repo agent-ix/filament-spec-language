@@ -37,6 +37,9 @@ mod external_oracle_timed;
 mod fixture_ids;
 #[path = "support/letters.rs"]
 mod letters;
+#[path = "support/route.rs"]
+#[allow(dead_code, reason = "shared integration fixture helpers span multiple test binaries")]
+mod route;
 #[path = "it/litmus.rs"]
 mod litmus;
 #[path = "it/long_run_certificate.rs"]

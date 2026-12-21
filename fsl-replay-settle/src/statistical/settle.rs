@@ -9,28 +9,29 @@
 //! outcome with no terminal record. No record carries an FR-242 truth or an
 //! FR-243 basis: the record has neither.
 
+use filament_exact::Stop;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::model::ClauseOutcome;
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_foundation::exec::Exec;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
 
+use crate::settling::{settled_record, SettledEvidence};
+use crate::TerminalRecord;
 use fsl_replay_base::limits::statistical_limits::StatisticalLimit;
 use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
+use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
+use fsl_replay_base::proof_result::{
+    InconclusiveCause, StatisticalRequestRefusal, TerminalValue, UnavailabilityCause,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::statistical::vocabulary::{
     OnEachRead, StatisticalOutcome, StatisticalRefusal, StatisticalStop, StatisticalUnsupported,
 };
-use fsl_replay_base::model_check::limits::meter_bound;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use crate::settling::{settled_record, SettledEvidence};
-use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{
-    InconclusiveCause, StatisticalRequestRefusal, TerminalValue,
-    UnavailabilityCause,
-};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
+use fsl_semantics::model::observation::AdmissionFailure;
 
 pub(crate) use fsl_replay_base::statistical::settle::vocabulary;
 use vocabulary::UnsettledRefusal;
@@ -83,6 +84,7 @@ pub fn statistical_terminal_record(
 pub fn settle_statistical(
     outcome: StatisticalOutcome,
     subject: SubjectLimits<'_>,
+    exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     Ok(match outcome {
         // FSpec FR-410 requires an `estimate` value of the verdict and of
@@ -131,7 +133,7 @@ pub fn settle_statistical(
             StatisticalStop::FamilyIncompleteShared(cause) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::SharedFamilySemanticIncomplete(cause)),
             ),
-            StatisticalStop::Expansion(stop) => expansion_stop(&stop, subject)?,
+            StatisticalStop::Expansion(stop) => expansion_stop(stop, subject, exec)?,
             StatisticalStop::IdleTailUndecided(stop) => statistical_record_of(
                 TerminalValue::Incomplete(IncompleteCause::IdleTailUndecided(stop)),
             ),
@@ -173,11 +175,12 @@ pub fn settle_statistical(
 /// `runtime_invariant`/`established-invariant-broken` for an internal
 /// failure and the stop's own cause otherwise.
 fn expansion_stop(
-    stop: &ExpansionStop,
+    stop: ExpansionStop,
     subject: SubjectLimits<'_>,
+    exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    if stop.allocation_requested.is_some() {
-        return Err(UnsettledRefusal::NativeConstruction(*stop));
+    if stop.allocation_requested.is_some() || stop.kernel_stop().is_some() {
+        return native_construction(stop, exec);
     }
     let reached = |limit, value| {
         statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -187,9 +190,10 @@ fn expansion_stop(
         }))
     };
     Ok(match stop.limit {
-        Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
-            ModelCheckLimit::EvaluationMeter { counter },
-            meter_bound(subject.meter, counter),
+        // A value or storage limit with no kernel stop beside it names no
+        // configured budget.
+        Some(ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_)) => statistical_record_of(
+            TerminalValue::Incomplete(IncompleteCause::ResourceExhausted),
         ),
         Some(ExpansionLimit::MaxCandidates) => reached(
             ModelCheckLimit::MaxCandidates,
@@ -198,6 +202,41 @@ fn expansion_stop(
         None if stop.is_internal_failure() => statistical_record_failed(BROKEN),
         None => statistical_record_failed(stop.cause),
     })
+}
+
+/// Settle a portable stop while retaining its native payload on refusal.
+fn kernel_stopped(exec: &Exec<'_>, stop: Stop) -> Result<StatisticalRecord, Stop> {
+    let cause = match stop {
+        Stop::Cancelled { cause } => IncompleteCause::Cancelled { source: cause },
+        other => IncompleteCause::Stopped {
+            stop: exec
+                .stop_record(other)
+                .map_err(|fsl_foundation::stop_record::NotAStop(stop)| stop)?,
+        },
+    };
+    Ok(statistical_record_of(TerminalValue::Incomplete(cause)))
+}
+
+fn native_construction(
+    stop: ExpansionStop,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    match stop.kernel_stop() {
+        Some(kernel) => kernel_stopped(exec, kernel.clone())
+            .map_err(|_| UnsettledRefusal::NativeConstruction(stop)),
+        None => Err(UnsettledRefusal::NativeConstruction(stop)),
+    }
+}
+
+fn admission_refused(
+    failure: AdmissionFailure,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    match failure {
+        AdmissionFailure::Stopped(stop) => kernel_stopped(exec, stop)
+            .map_err(|stop| UnsettledRefusal::NativeConstruction(stop.into())),
+        _ => Err(UnsettledRefusal::Admission),
+    }
 }
 
 /// FR-192: settle `refusal`, a request EN-4 refused with no outcome.
@@ -209,6 +248,7 @@ fn expansion_stop(
 #[implements("FR-192-AC-1", "FR-192-AC-7", "FR-875-AC-5")]
 pub fn settle_statistical_refusal(
     refusal: StatisticalRefusal,
+    exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
     let request = |refusal| {
         statistical_record_of(TerminalValue::Unsupported(
@@ -216,9 +256,7 @@ pub fn settle_statistical_refusal(
         ))
     };
     Ok(match refusal {
-        StatisticalRefusal::NativeConstruction(stop) => {
-            return Err(UnsettledRefusal::NativeConstruction(stop))
-        }
+        StatisticalRefusal::NativeConstruction(stop) => native_construction(stop, exec)?,
         StatisticalRefusal::NotStatistical { method, form } => {
             return Err(UnsettledRefusal::NotStatistical(NotStatisticalRequest {
                 method,
@@ -226,10 +264,10 @@ pub fn settle_statistical_refusal(
             }))
         }
         StatisticalRefusal::RequiresBound(_) => return Err(UnsettledRefusal::RequiresBound),
-        StatisticalRefusal::Admission(_) => return Err(UnsettledRefusal::Admission),
+        StatisticalRefusal::Admission(failure) => admission_refused(*failure, exec)?,
         StatisticalRefusal::Symmetry(_) => return Err(UnsettledRefusal::Symmetry),
-        StatisticalRefusal::PredicateRefused(outcome) => predicate_refused(outcome)?,
-        StatisticalRefusal::PredicateShared(outcome) => predicate_shared(outcome)?,
+        StatisticalRefusal::PredicateRefused(outcome) => predicate_refused(outcome, exec)?,
+        StatisticalRefusal::PredicateShared(outcome) => predicate_shared(outcome, exec)?,
         StatisticalRefusal::GeneratorMismatch { .. } => {
             request(StatisticalRequestRefusal::GeneratorMismatch)
         }
@@ -240,7 +278,7 @@ pub fn settle_statistical_refusal(
         StatisticalRefusal::FractionForEvent => {
             request(StatisticalRequestRefusal::FractionForEvent)
         }
-        StatisticalRefusal::OnEach(read) => settle_on_each(*read)?,
+        StatisticalRefusal::OnEach(read) => settle_on_each(*read, exec)?,
         StatisticalRefusal::EveryScheduler => request(StatisticalRequestRefusal::EveryScheduler),
         StatisticalRefusal::ExactOnlyForm => request(StatisticalRequestRefusal::ExactOnlyForm),
         StatisticalRefusal::MissingConfidence => {
@@ -263,7 +301,10 @@ pub fn settle_statistical_refusal(
 /// FR-875 "Profile boundary": the record of an `on each` claim requested with
 /// statistical evidence.
 #[implements("FR-875-AC-1", "FR-875-AC-5")]
-fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusal> {
+fn settle_on_each(
+    read: OnEachRead,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
     use ExactProbabilityGraphError as Graph;
     use ProbabilityDocumentError as Document;
     let not_yet = || StatisticalRecord {
@@ -283,13 +324,18 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
             statistical_record_of(TerminalValue::Inconclusive(InconclusiveCause::NoInstance))
         }
         OnEachRead::Unimplemented => not_yet(),
-        OnEachRead::Admission(_) => return Err(UnsettledRefusal::Admission),
+        OnEachRead::Admission(failure) => admission_refused(*failure, exec)?,
         OnEachRead::Cancelled(cause)
         | OnEachRead::Document(
             Document::Cancelled(cause) | Document::Graph(Graph::Cancelled(cause)),
         ) => cancelled(cause),
+        OnEachRead::Document(Document::Stopped(stop)) => {
+            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::Stopped { stop }))
+        }
+        OnEachRead::Document(Document::Kernel(stop)) => kernel_stopped(exec, *stop)
+            .map_err(|stop| UnsettledRefusal::NativeConstruction(stop.into()))?,
         OnEachRead::Document(Document::Graph(Graph::NativeConstruction(stop))) => {
-            return Err(UnsettledRefusal::NativeConstruction(stop))
+            native_construction(stop, exec)?
         }
         OnEachRead::Document(Document::Graph(Graph::RequiresBound)) => {
             return Err(UnsettledRefusal::RequiresBound)
@@ -313,18 +359,20 @@ fn settle_on_each(read: OnEachRead) -> Result<StatisticalRecord, UnsettledRefusa
     })
 }
 
-/// FR-192's `PredicateRefused` rows, settled as EN-5 settles it (FR-203): a
-/// kernel refusal other than `CheckedInvariant`, or a family refusal, is
-/// `failed` with the refusal's own code and cause; an exhausted accounting
-/// counter is `incomplete` naming the counter and its configured bound
-/// (FR-255 Behavior 9); every other outcome is a broken invariant.
+/// Settle FR-192's `PredicateRefused` rows by EN-5's rules (FR-203).
+/// Ordinary refusals keep their catalog diagnostics. Cancellation, bounded
+/// execution stops and family incompletes settle incomplete with their
+/// available causes. Allocation failures return the native outcome.
 #[implements("FR-192-AC-7", "FR-090-AC-27")]
-fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, UnsettledRefusal> {
-    if let Some(record) = predicate_record(&outcome) {
+fn predicate_refused(
+    outcome: ClauseOutcome,
+    exec: &Exec<'_>,
+) -> Result<StatisticalRecord, UnsettledRefusal> {
+    if let Some(record) = predicate_record(&outcome, exec) {
         return Ok(record);
     }
     match outcome {
-        outcome @ ClauseOutcome::Allocation { .. } => {
+        outcome @ (ClauseOutcome::Allocation { .. } | ClauseOutcome::KernelStopped(_)) => {
             Err(UnsettledRefusal::PredicateRefused(outcome))
         }
         ClauseOutcome::FamilyIncomplete(cause) => Ok(statistical_record_of(
@@ -338,13 +386,15 @@ fn predicate_refused(outcome: ClauseOutcome) -> Result<StatisticalRecord, Unsett
 #[implements("FR-192-AC-7", "FR-090-AC-27", "FSpec-FR-331-AC-87")]
 fn predicate_shared(
     outcome: std::sync::Arc<ClauseOutcome>,
+    exec: &Exec<'_>,
 ) -> Result<StatisticalRecord, UnsettledRefusal> {
-    if let Some(record) = predicate_record(outcome.as_ref()) {
+    if let Some(record) = predicate_record(outcome.as_ref(), exec) {
         return Ok(record);
     }
     if matches!(outcome.as_ref(), ClauseOutcome::FamilyIncomplete(_)) {
-        let retained = fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
-            .map_err(UnsettledRefusal::PredicateShared)?;
+        let retained =
+            fsl_replay_base::result::terminal_data::RetainedClauseSemanticIncomplete::new(outcome)
+                .map_err(UnsettledRefusal::PredicateShared)?;
         return Ok(statistical_record_of(TerminalValue::Incomplete(
             IncompleteCause::RetainedFamilySemanticIncomplete(retained),
         )));
@@ -354,7 +404,7 @@ fn predicate_shared(
 
 /// Classification needs no payload copy; the two native cases retain custody above.
 #[implements("FR-192-AC-7")]
-fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
+fn predicate_record(outcome: &ClauseOutcome, exec: &Exec<'_>) -> Option<StatisticalRecord> {
     Some(match outcome {
         ClauseOutcome::Allocation { .. } | ClauseOutcome::FamilyIncomplete(_) => return None,
         ClauseOutcome::KernelRefused(refusal) => match (refusal.code(), refusal.cause()) {
@@ -364,15 +414,7 @@ fn predicate_record(outcome: &ClauseOutcome) -> Option<StatisticalRecord> {
         ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => {
             statistical_record_failed(*code)
         }
-        ClauseOutcome::Incomplete(incomplete) => {
-            statistical_record_of(TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::EvaluationMeter {
-                    counter: incomplete.limit_kind,
-                },
-                value: incomplete.limit,
-                required: None,
-            }))
-        }
+        ClauseOutcome::KernelStopped(stop) => return kernel_stopped(exec, stop.clone()).ok(),
         ClauseOutcome::KernelUndefined(_)
         | ClauseOutcome::FamilyUndefined(_)
         | ClauseOutcome::NotBoolean => statistical_record_failed(BROKEN),
@@ -390,19 +432,11 @@ mod tests {
     #[trace("FR-192-AC-1", "FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn byte_read_proof_remains_nonmeasurement() {
         use fsl_replay_base::proof_result::{Certification, ProofBasis};
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
-
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 4096,
-        });
-        owner.admit_work(2).unwrap();
         let value = TerminalValue::Proved {
             basis: ProofBasis::BoundedComplete { depth: 3 },
             certification: Certification::Certified,
         }
         .cap_certification_from_bytes();
-        let prefix = (owner.work_units(), owner.output_bytes());
         let record = statistical_record_of(value);
         assert_eq!(record.measured(), None);
         assert_eq!(record.category(), Category::Success);
@@ -410,7 +444,5 @@ mod tests {
             record.value.certification(),
             Some(Certification::Uncertified)
         );
-        assert_eq!((owner.work_units(), owner.output_bytes()), prefix);
     }
-
 }

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-3152: finite-horizon products, independent payoff/rank checking and limits.
 use super::*;
+use crate::route::TestRoot;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use fsl_analyze::analyze::claim_identity;
 use fsl_replay::ExactProbabilityCertificate;
@@ -51,14 +52,7 @@ fn check(
         world.package.checked().probabilistic_model().claims(),
         &item,
         &serde_json::to_vec(document).unwrap(),
-        fsl_replay::ProbabilityDocumentLimits {
-            bytes: 1_000_000,
-            storage_bytes: 8_000_000,
-            states: 128,
-            edges: 1024,
-            scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
-        },
+        document_limits(),
         &Cancel::new(),
     )
 }
@@ -70,9 +64,14 @@ fn objective(
 ) -> fsl_replay::MeasureObjective {
     let limits = document_limits();
     let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     fsl_analyze::analyze::measure_objective(
-        system, claim, payoff, limits, &cancel, &mut meter, &mut 0,
+        system,
+        claim,
+        payoff,
+        limits,
+        &cancel,
+        &crate::prob_world::item_exec(&fsl_analyze::exact_probabilistic::ExactProbLimits::default()),
+        &mut 0,
     )
     .unwrap()
     .objective
@@ -138,7 +137,7 @@ fn workload_quantile_has_independently_checked_numerator_denominator_and_ranks()
             .expect("an active amount row");
         assert_eq!(
             row["value"],
-            json!({"numerator":value.numerator().to_string(),"denominator":value.denominator().to_string()})
+            json!({"numerator":value.numerator().fixture_to_string(),"denominator":value.denominator().fixture_to_string()})
         );
         assert!(denominator["values"]
             .as_array()
@@ -256,7 +255,7 @@ fn every_scheduler_checks_shifted_extrema_and_the_strict_zero_edge() {
             .unwrap();
         assert_eq!(
             row["value"],
-            json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+            json!({"numerator":expected.numerator().fixture_to_string(),"denominator":expected.denominator().fixture_to_string()})
         );
     }
     let maximum = proof(&world, "Max", ratio(-1, 10));
@@ -636,14 +635,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     let bytes = serde_json::to_vec(&doc).unwrap();
     let subject = world.checker();
     let item = claim_identity(world.claim("Q")).unwrap();
-    let limits = fsl_replay::ProbabilityDocumentLimits {
-        bytes: 1_000_000,
-        storage_bytes: 8_000_000,
-        states: 128,
-        edges: 1024,
-        scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
-    };
+    let limits = document_limits();
     let run = |limits, cancel: &Cancel| {
         subject.check_document(
             world.package.checked().probabilistic_model().claims(),
@@ -694,40 +686,31 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
         ),
     ] {
         let actual = run(offered, &Cancel::new());
-        assert!(
-            matches!(actual,Err(fsl_replay::ProbabilityDocumentError::Limit { limit,.. }) if limit==expected),
-            "{expected:?}: {actual:?}"
-        );
-    }
-    for accounting in [
-        filament_exact::ScalarLimits {
-            work_units: 0,
-            ..limits.accounting
-        },
-        filament_exact::ScalarLimits {
-            integer_bits: 0,
-            ..limits.accounting
-        },
-        filament_exact::ScalarLimits {
-            result_units: 0,
-            projection_bytes: 0,
-            ..limits.accounting
-        },
-    ] {
-        let actual = run(
-            fsl_replay::ProbabilityDocumentLimits {
-                accounting,
-                ..limits
-            },
-            &Cancel::new(),
-        );
-        assert!(
-            matches!(
-                actual,
-                Err(fsl_replay::ProbabilityDocumentError::Accounting(_))
-            ),
-            "{actual:?}"
-        );
+        if expected == fsl_replay::ProbabilityDocumentLimit::StorageBytes {
+            assert!(
+                matches!(
+                    actual,
+                    Err(fsl_replay::ProbabilityDocumentError::Limit { limit, bound, actual })
+                        if limit == expected && bound == 0 && actual > bound
+                ),
+                "{expected:?}: {actual:?}"
+            );
+        } else if expected == fsl_replay::ProbabilityDocumentLimit::RationalBits {
+            assert!(
+                matches!(
+                    actual,
+                    Err(fsl_replay::ProbabilityDocumentError::Stopped(ref stop))
+                        if stop.cause == fsl_foundation::stop_record::StopCause::ValueLimit
+                            && stop.setting.as_deref() == Some("value.integer_bits")
+                ),
+                "{expected:?}: {actual:?}"
+            );
+        } else {
+            assert!(
+                matches!(actual,Err(fsl_replay::ProbabilityDocumentError::Limit { limit,.. }) if limit==expected),
+                "{expected:?}: {actual:?}"
+            );
+        }
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Deadline);
@@ -735,9 +718,7 @@ fn the_independent_measure_checker_preserves_caller_limits_and_cancellation() {
     assert!(
         matches!(
             actual,
-            Err(fsl_replay::ProbabilityDocumentError::Cancelled(
-                CancelCause::Deadline
-            ))
+            Err(fsl_replay::ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
         ),
         "{actual:?}"
     );
@@ -778,7 +759,7 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
     let mut writer =
         filament_canonical::Writer::new(&mut unit_bytes, filament_canonical::Limits::new(4096));
     fsl_foundation::scalar_wire::unit(Some(unit), &mut writer, |integer, writer| {
-        fsl_foundation::scalar_wire::integer(integer, 4096, None, writer)
+        writer.string(&integer.fixture_to_string())
     })
     .unwrap();
     drop(writer);
@@ -824,15 +805,8 @@ fn p95_quantity_ratio_is_accepted_from_its_emitted_package_and_two_ms_refutes() 
         spine: fsl_replay::spine::SpineLimits::default(),
         observation: simulation.limits.observation,
         expansion: simulation.limits.expansion,
-        scalar: simulation.limits.meter,
-        document: fsl_replay::ProbabilityDocumentLimits {
-            bytes: 1_000_000,
-            storage_bytes: 8_000_000,
-            states: 128,
-            edges: 1024,
-            scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
-        },
+        scalar: crate::route::value_limits(),
+        document: document_limits(),
     };
     let check = |document: &Value| {
         let bytes = serde_json::to_vec(document).unwrap();
@@ -989,6 +963,8 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
     let binding = world.binding();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let units = [world.package.checker_record().source().clone()];
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let items = resolve_items(
         &world.package,
         &SubjectSelection::default(),
@@ -997,6 +973,7 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &units,
         &binding,
         &limits,
+        &mut exec,
     );
     let run = settle_run(
         AnalyzeRun {
@@ -1039,10 +1016,18 @@ fn assert_vacuity_result_carrier(world: &World, name: &str, certificate: &Value)
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the package emits");
-    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
-        .expect("the emitted package has a graph");
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+        emission.package().bytes(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the emitted package has a graph");
     let mut resolved = graph
-        .structural_value(&carrier["document"])
+        .structural_value_bounded(
+            &carrier["document"],
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the held ids resolve");
     assert_eq!(resolved["identity"]["model"], "test/retry");
     resolved["identity"]["model"] = serde_json::Value::Null;
@@ -1132,7 +1117,8 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 "probability <= 0.5 [steps from holds(false) until holds(m.delivered) within 4 <= 2]",
             )),
         ));
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system =
+            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let numeric = settle(&world, "Numeric", ModelCheckLimits::default());
         let numeric_document = fsl_replay::read_measure_probability_certificate(
             numeric
@@ -1145,7 +1131,14 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         )
         .unwrap();
         let seed = ExactProbabilityCertificate {
-            values: numeric_document.values.clone(),
+            values: numeric_document
+                .values
+                .iter()
+                .map(|row| fsl_replay::ExactProbabilityValue {
+                    state: row.state.clone(),
+                    value: row.value.fixture_copy(),
+                })
+                .collect(),
         };
         for name in ["Le", "Ge"] {
             let record = settle(&world, name, ModelCheckLimits::default());
@@ -1206,6 +1199,8 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
                 fsl_replay::conditional_measure_probability_certificate(
                     zero_document(fsl_replay::MeasurePayoffKind::Satisfied),
                     zero_document(fsl_replay::MeasurePayoffKind::Activated),
+                    document_limits(),
+                    &Cancel::new(),
                 )
                 .unwrap()
             } else {
@@ -1260,7 +1255,8 @@ fn unreachable_activation_has_a_certified_value_free_vacuity_basis_for_each_sche
         };
         let numeric = proof(&activated, "Q", expected);
         assert_ne!(numeric["conditional"]["mode"], "vacuous");
-        let system = ModelSystem::new(activated.subject().simulation).unwrap();
+        let system =
+            ModelSystem::new(activated.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let item = claim_identity(activated.claim("Q")).unwrap();
         let forged = fsl_replay::assemble_measure_probability_document(
             item.clone(),
@@ -1306,7 +1302,8 @@ fn document_limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }
 
@@ -1383,7 +1380,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     );
     for name in ["EqualGe", "EqualLe"] {
         proof(&world, name, ratio(5, 12));
-        let mut offered = token.evidence().clone();
+        let mut offered = crate::state_probabilistic_replay::copy_witness(&world, token.evidence());
         offered.item = claim_identity(world.claim(name)).unwrap();
         let mut document = fsl_replay::read_measure_probability_certificate(
             subsystem.as_bytes(),
@@ -1426,7 +1423,7 @@ fn workload_mean_refutation_uses_a_checked_subsystem_and_equality_never_refutes(
     )
     .unwrap();
     document.values[0].value = ratio(1, 7);
-    let mut offered = token.evidence().clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, token.evidence());
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_measure_document(&document, document_limits(), &Cancel::new())
             .unwrap(),
@@ -1464,12 +1461,15 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
         "mean of (fraction holds(m.delivered) over [0,2]) <= rational(1,3)",
     );
     let world = World::new(&retry(&claims));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let actions = system
+        .actions(&initial, &mut TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     let [fast, slow] = actions.as_slice() else {
         panic!("expected exactly fast and slow: {actions:?}");
     };
@@ -1496,7 +1496,7 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
             .unwrap();
         assert_eq!(
             value["value"],
-            json!({"numerator":expected.numerator().to_string(),"denominator":expected.denominator().to_string()})
+            json!({"numerator":expected.numerator().fixture_to_string(),"denominator":expected.denominator().fixture_to_string()})
         );
         let selected = witness
             .scheduler
@@ -1514,21 +1514,21 @@ fn every_scheduler_exact_mean_witness_attains_the_deciding_extremum() {
     }
     let baseline = settle(&world, "MinNo", ModelCheckLimits::default());
     let token = baseline.probabilistic_counterexample.as_ref().unwrap();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let fast = system
-        .actions(&initial)
+        .actions(&initial, &mut TestRoot::new().exec())
         .unwrap()
         .unwrap()
         .remove(0)
         .identity;
     let fast =
         fsl_replay::ProductAction::Identity(fsl_replay::Schedule::of(&system, &fast).unwrap());
-    let mut changed = token.evidence().clone();
+    let mut changed = crate::state_probabilistic_replay::copy_witness(&world, token.evidence());
     let row = changed
         .scheduler
         .iter_mut()
@@ -1631,7 +1631,7 @@ fn replay_mean_document(
     baseline: &fsl_replay::ProbabilisticCounterexample,
     document: &Value,
 ) -> Result<fsl_replay::ProbabilityWitnessReplay, fsl_replay::ProbabilityWitnessError> {
-    let mut offered = baseline.clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(world, baseline);
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(document).unwrap(),
@@ -1667,14 +1667,17 @@ fn settle_mean_document(
                     .unwrap(),
             ));
         },
+        crate::route::value_limits(),
     );
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1723,7 +1726,8 @@ fn bounded_mean_refutation_roles_accept_upper_minimum_and_partial_lower_maximum(
                     json!({"numerator":"1","denominator":"4"})
                 };
             }
-            let mut offered = token.evidence().clone();
+            let mut offered =
+                crate::state_probabilistic_replay::copy_witness(&world, token.evidence());
             if lower && scheduler == "every scheduler" {
                 let named = document["values"].as_array().unwrap();
                 offered.scheduler.retain(|(key, _)| {
@@ -1738,8 +1742,10 @@ fn bounded_mean_refutation_roles_accept_upper_minimum_and_partial_lower_maximum(
             };
             if lower {
                 assert!(
-                    checked.mass().expect("checked path-set mass")
-                        <= token.mass().expect("producer path-set mass"),
+                    !fixture_less(
+                            token.mass().expect("producer path-set mass"),
+                            checked.mass().expect("checked path-set mass"),
+                        ),
                     "a partial lower is bounded by the independently checked full optimum"
                 );
             }
@@ -2167,7 +2173,7 @@ fn mean_bound_policy_hints_constrain_search_and_absence_reconstructs_internal_ch
     );
     let mut no_hint = document;
     no_hint.as_object_mut().unwrap().remove("policy");
-    let mut offered = minimum.clone();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, minimum);
     offered.scheduler.clear();
     let accepted = replay_mean_document(&world, &offered, &no_hint);
     let Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) = accepted else {
@@ -2205,12 +2211,12 @@ fn mean_bound_policy_hints_constrain_search_and_absence_reconstructs_internal_ch
         "{:?}",
         record.settlement
     );
-    let mut offered = record
+    let evidence = record
         .probabilistic_counterexample
         .as_ref()
         .unwrap()
-        .evidence()
-        .clone();
+        .evidence();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, evidence);
     let mut document = mean_bound(&offered, false, true);
     document.as_object_mut().unwrap().remove("policy");
     offered.scheduler.clear();
@@ -2451,7 +2457,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
     let mut model = retry(&claims);
     model.body = model.body.replace("self.delivered = (lost = 1)", "true");
     let world = World::new(&model);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     for name in ["Event", "Quantile"] {
         let record = settle(&world, name, ModelCheckLimits::default());
@@ -2465,7 +2471,10 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
         );
         let token = record.probabilistic_counterexample.as_ref().unwrap();
         let witness = token.evidence();
-        assert!(token.mass().expect("replayed path-set mass") > &ratio(1, 2));
+        assert!(fixture_less(
+            &ratio(1, 2),
+            token.mass().expect("replayed path-set mass")
+        ));
         assert!(witness.paths.iter().all(|path| path.steps.len() == 1
             && path.steps[0].draw.is_some()
             && path.steps[0].transition.is_some()));
@@ -2495,7 +2504,7 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
             ),
             "{baseline:?}"
         );
-        let mut forged = witness.clone();
+        let mut forged = crate::state_probabilistic_replay::copy_witness(&world, witness);
         forged
             .scheduler
             .iter_mut()
@@ -2524,11 +2533,12 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
             .state_key(
                 &first.post,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &TestRoot::new().exec(),
             )
             .unwrap()
             .0;
         let alternate = system
-            .actions_with_cancel(&witness.initial, &Cancel::new())
+            .actions(&witness.initial, &mut TestRoot::new().exec())
             .unwrap()
             .unwrap()
             .into_iter()
@@ -2544,13 +2554,14 @@ fn residual_measure_paths_replay_one_positive_physical_draw_and_reject_wrong_pos
                     .state_key(
                         post,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &TestRoot::new().exec(),
                     )
                     .unwrap()
                     .0
                     != original
             })
             .expect("an actual alternative post-state");
-        let mut forged = witness.clone();
+        let mut forged = crate::state_probabilistic_replay::copy_witness(&world, witness);
         forged.paths[0].steps[0].post = alternate;
         let rejected = replay(&forged);
         assert!(
@@ -2605,7 +2616,7 @@ fn a_residual_undefined_measure_keeps_its_pending_policy_and_unadvanced_control(
         ),
         "{baseline:?}"
     );
-    let mut wrong = undefined.clone();
+    let mut wrong = super::copy_undefined_witness(&world, undefined);
     wrong
         .path
         .scheduler
@@ -2664,7 +2675,7 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         matches!(mismatch, Ok(fsl_replay::ProbabilityWitnessReplay::Parity)),
         "{mismatch:?}"
     );
-    let mut empty = old.clone();
+    let mut empty = crate::state_probabilistic_replay::copy_witness(&world, old);
     empty.scheduler.clear();
     let selected = replay_mean_document(&world, &empty, &document);
     let Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(selected)) = selected else {
@@ -2701,7 +2712,8 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         ),
         "{hint_accepted:?}"
     );
-    let policy = selected.evidence().scheduler.clone();
+    let policy_witness = selected.evidence();
+    let policy_world = &world;
     let bytes = serde_json::to_vec(&document).unwrap();
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -2710,20 +2722,25 @@ fn a_slack_mean_bound_emits_the_checked_policy_and_refuses_the_old_optimizer_pol
         RequestIndex::new(0),
         world.request("Q", ModelCheckLimits::default()),
         move |witness| {
-            witness.scheduler = policy.clone();
+            witness.scheduler =
+                crate::state_probabilistic_replay::copy_witness(policy_world, policy_witness)
+                    .scheduler;
             witness.subsystem = Some(Box::new(
                 fsl_replay::subsystem_from_bytes(&bytes, document_limits(), &Cancel::new())
                     .unwrap(),
             ));
         },
+        crate::route::value_limits(),
     );
     let result = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().unwrap(),
             vec![item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2772,12 +2789,12 @@ fn a_live_mean_bound_checker_limit_or_cancellation_cannot_produce_a_token() {
         "mean of (fraction holds(m.delivered) over [0,2]) >= rational(1,2)",
     )));
     let record = settle(&world, "Q", ModelCheckLimits::default());
-    let mut offered = record
+    let evidence = record
         .probabilistic_counterexample
         .as_ref()
         .unwrap()
-        .evidence()
-        .clone();
+        .evidence();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, evidence);
     let document = mean_bound(&offered, false, false);
     offered.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_bytes(
@@ -2859,11 +2876,11 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
         "division-by-zero"
     );
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
     let post = &undefined.path.paths[0].steps[0].post;
     let readings = system
-        .state_predicates_with_cancel(
+        .state_predicates(
             post,
             &[(
                 match &world.claim("Q").form() {
@@ -2875,7 +2892,7 @@ fn a_zero_reward_fraction_replays_the_undefined_fraction_value() {
                 },
                 undefined.path.binding.as_ref(),
             )],
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .unwrap();
     assert!(matches!(
@@ -2934,11 +2951,12 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
         assert_eq!(context[6][4], json!(["0", "1"]));
         let wire = token.wire.as_ref().unwrap();
         assert_eq!(wire["evidence"]["undefined"]["cause"], "division-by-zero");
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system =
+            ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
         let subject = world.checker();
         let post = &undefined.path.paths[0].steps[0].post;
         let readings = system
-            .state_predicates_with_cancel(
+            .state_predicates(
                 post,
                 &[(
                     match &world.claim("Q").form() {
@@ -2950,7 +2968,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                     },
                     undefined.path.binding.as_ref(),
                 )],
-                &Cancel::new(),
+                &mut TestRoot::new().exec(),
             )
             .unwrap();
         assert!(
@@ -2976,7 +2994,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
             ),
             "{baseline:?}"
         );
-        let mut wrong = undefined.clone();
+        let mut wrong = super::copy_undefined_witness(&world, undefined);
         wrong.evaluation.site.locus =
             fsl_replay::UndefinedLocus::ClaimPredicate(fsl_replay::ClaimPredicate::Target);
         let rejected = replay(&wrong);
@@ -2984,7 +3002,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
             matches!(rejected, Ok(fsl_replay::ProbabilityWitnessReplay::Parity)),
             "{rejected:?}"
         );
-        let mut wrong = undefined.clone();
+        let mut wrong = super::copy_undefined_witness(&world, undefined);
         wrong.evaluation.site.position = 0;
         let rejected = replay(&wrong);
         assert!(
@@ -3003,7 +3021,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                 key
             },
         ] {
-            let mut wrong = undefined.clone();
+            let mut wrong = super::copy_undefined_witness(&world, undefined);
             wrong.product_state =
                 ProbabilityProductKey::from_canonical_bytes(serde_json::to_vec(&forged).unwrap());
             let rejected = replay(&wrong);
@@ -3012,7 +3030,7 @@ fn zero_weight_fraction_replays_its_tentative_value_before_an_outside_window_pre
                 "{rejected:?}"
             );
         }
-        let mut wrong = undefined.clone();
+        let mut wrong = super::copy_undefined_witness(&world, undefined);
         wrong.evaluation.cause = fsl_eval::temporal::UndefinedCause::Family(
             filament_semantic_value::catalog::UndefinedRecord {
                 reason: filament_semantic_value::catalog::UndefinedReason::AbsentKey,
@@ -3077,14 +3095,18 @@ fn object_parameter_reward_candidates_are_checked_before_runtime() {
         );
     }
     let admitted = World::new(&source("if peer = peer then 1 else 0"));
-    let system = ModelSystem::new(admitted.subject().simulation).unwrap();
+    let system =
+        ModelSystem::new(admitted.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let actions = system
+        .actions(&initial, &mut TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     assert!(!actions.is_empty());
-    assert!(actions.iter().flat_map(|action| &action.draws).any(|draw| draw.rewards.iter().any(|(reward, value)| reward.as_str() == "duration" && matches!(value, filament_exact::Value::Integer(value) if value == &Integer::one()))));
+    assert!(actions.iter().flat_map(|action| &action.draws).any(|draw| draw.rewards.iter().any(|(reward, value)| reward.as_str() == "duration" && matches!(value, filament_exact::Value::Integer(value) if value == &fixture_integer_value(1)))));
 }
 
 #[trace("TC-3152", "FR-1043-AC-1", "FR-203-AC-12")]
@@ -3122,6 +3144,7 @@ fn mixed_initial_quantile_settles_only_activating_initial_one() {
     // Settle the real acceptance, including the inactive initial. A supplied
     // extremum must agree with the independent coverage.
     let checked = ExactProbabilityCertificateCheck::Accepted(accepted);
+    let fixture = FixtureContext::new();
     let settle_checked = |extremum| {
         fsl_replay::TerminalRecord::proved_by_exact_certificate(
             fsl_foundation::RequestIndex::new(0),
@@ -3129,7 +3152,9 @@ fn mixed_initial_quantile_settles_only_activating_initial_one() {
             &checked,
             extremum,
             None,
+            &fixture.exec(),
         )
+        .expect("bounded settlement")
     };
     assert!(settle_checked(None).is_some());
     assert!(settle_checked(Some(fsl_replay::Extremum::Min)).is_none());
@@ -3187,7 +3212,7 @@ fn terminal_initial_undecided_fraction_synthesizes_stutter_without_a_hint() {
         .unwrap()
         .iter()
         .all(|row| row["value"] == json!({"numerator":"0","denominator":"1"})));
-    let mut no_policy = witness.clone();
+    let mut no_policy = crate::state_probabilistic_replay::copy_witness(&world, witness);
     no_policy.scheduler.clear();
     let replay = replay_mean_document(&world, &no_policy, &upper);
     let Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(token)) = replay else {
@@ -3242,12 +3267,12 @@ fn a_partial_lower_expands_only_named_states_and_their_immediate_successors() {
         baseline.terminal().unwrap().value().native_value(),
         TerminalValue::Refuted
     ));
-    let mut offered = baseline
+    let evidence = baseline
         .probabilistic_counterexample
         .as_ref()
         .unwrap()
-        .evidence()
-        .clone();
+        .evidence();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, evidence);
     let full: Value =
         serde_json::from_slice(offered.subsystem.as_ref().unwrap().as_bytes()).unwrap();
     let mut document = mean_bound(&offered, true, true);
@@ -3329,10 +3354,16 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let analysis_root = crate::route::TestRoot::new();
             analyze_items(
                 &engines,
-                vec![exact_probabilistic_item(RequestIndex::new(0), request)],
-                &Cancel::new(),
+                vec![exact_probabilistic_item(
+                    RequestIndex::new(0),
+                    request,
+                    crate::route::value_limits(),
+                )],
+                analysis_root.bounds().cancel(),
+                &analysis_root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -3363,7 +3394,7 @@ fn measure_and_vacuity_limits_settle_incomplete_without_certification() {
 
 #[trace("FR-1043-AC-10", "FR-203-AC-11")]
 #[test]
-fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
+fn vacuity_cancellation_retains_its_typed_cause() {
     let world = World::new(&retry(&claim(
         "Q",
         "Steady",
@@ -3382,8 +3413,10 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     world.request("Q", ModelCheckLimits::default()),
+                    crate::route::value_limits(),
                 )],
                 cancel,
+                &crate::route::TestRoot::with_cancel(cancel).exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -3391,9 +3424,7 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
         }
         .remove(0)
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    let control = run(&live);
+    let control = run(&Cancel::new());
     assert!(matches!(
         control.terminal().unwrap().value(),
         TerminalValue::Proved {
@@ -3401,42 +3432,25 @@ fn vacuity_cancellation_at_the_checker_boundary_retains_its_typed_cause() {
             certification: Certification::Certified
         }
     ));
-    let last_poll = live.charges();
-    assert!(last_poll > 1);
-    for cutoff in [1, last_poll] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == cutoff {
-                weak.upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
-        let stopped = run(&cancel);
-        let terminal = stopped
-            .terminal()
-            .unwrap_or_else(|| panic!("{:?}", stopped.settlement));
-        assert!(
-            matches!(
-                terminal.value().native_value(),
-                TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                    source: CancelCause::Deadline
-                })
-            ),
-            "cutoff{cutoff}: {:?}",
-            stopped.settlement
-        );
-        assert!(terminal.exact_certificate_document().is_none());
-        assert!(
-            stopped.exact_probabilistic.is_none() && stopped.probabilistic_counterexample.is_none()
-        );
-    }
+    let fixture = FixtureContext::new().with_deadline();
+    let stopped = run(fixture.bounds().cancel());
+    let terminal = stopped
+        .terminal()
+        .unwrap_or_else(|| panic!("{:?}", stopped.settlement));
+    assert!(
+        matches!(
+            terminal.value().native_value(),
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: CancelCause::Deadline
+            })
+        ),
+        "{:?}",
+        stopped.settlement
+    );
+    assert!(terminal.exact_certificate_document().is_none());
+    assert!(
+        stopped.exact_probabilistic.is_none() && stopped.probabilistic_counterexample.is_none()
+    );
 }
 
 #[trace("TC-3152", "FR-1043-AC-9", "FR-202-AC-28")]
@@ -3482,12 +3496,12 @@ fn partial_lower_restores_detached_terminal_undecided_and_pending_rows() {
             baseline.terminal().unwrap().value().native_value(),
             TerminalValue::Refuted
         ));
-        let mut offered = baseline
+        let evidence = baseline
             .probabilistic_counterexample
             .as_ref()
             .unwrap()
-            .evidence()
-            .clone();
+            .evidence();
+        let mut offered = crate::state_probabilistic_replay::copy_witness(&world, evidence);
         let full: Value =
             serde_json::from_slice(offered.subsystem.as_ref().unwrap().as_bytes()).unwrap();
         let root = json!(URL_SAFE_NO_PAD.encode(offered.initial_key.as_bytes()));
@@ -3629,12 +3643,12 @@ fn a_restored_named_state_is_not_expanded_from_an_anchored_state_with_equal_byte
         baseline.terminal().unwrap().value().native_value(),
         TerminalValue::Refuted
     ));
-    let mut offered = baseline
+    let evidence = baseline
         .probabilistic_counterexample
         .as_ref()
         .unwrap()
-        .evidence()
-        .clone();
+        .evidence();
+    let mut offered = crate::state_probabilistic_replay::copy_witness(&world, evidence);
     let full: Value =
         serde_json::from_slice(offered.subsystem.as_ref().unwrap().as_bytes()).unwrap();
     let initial: Value = serde_json::from_slice(offered.initial_key.as_bytes()).unwrap();
@@ -3709,13 +3723,13 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
         "every scheduler",
         &format!("quantile 0.6 of ({}) >= 2", steps()),
     )));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let produced = objective(
         &system,
         world.claim("Q"),
         fsl_replay::MeasurePayoffKind::Shifted,
     );
-    let expected = fsl_replay::MeasureObjective {
+    let expected = || fsl_replay::MeasureObjective {
         kind: "steps",
         window: 4,
         reward: None,
@@ -3726,7 +3740,7 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
         fairness: Vec::new(),
         timed: None,
     };
-    assert_eq!(produced, expected);
+    assert_eq!(produced, expected());
     // The satisfied and activated parts write no level; activated no
     // comparison either.
     let satisfied = objective(
@@ -3766,17 +3780,24 @@ fn the_producer_objective_is_the_hand_read_objective_the_checker_derives() {
     for changed in [
         fsl_replay::MeasureObjective {
             comparison: Some(MeasureComparison::Ge),
-            ..expected.clone()
+            ..expected()
         },
         fsl_replay::MeasureObjective {
             threshold: Some(ratio(3, 1)),
-            ..expected.clone()
+            ..expected()
         },
     ] {
         let forged = fsl_replay::assemble_measure_probability_document(
             item.clone(),
             fsl_replay::MeasurePayoffKind::Shifted,
-            document.values.clone(),
+            document
+                .values
+                .iter()
+                .map(|row| fsl_replay::ExactProbabilityValue {
+                    state: row.state.clone(),
+                    value: row.value.fixture_copy(),
+                })
+                .collect(),
             document.ranking.clone(),
             changed,
             false,

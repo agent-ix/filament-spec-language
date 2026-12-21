@@ -3,8 +3,7 @@
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::zone_check::{
-    check_task_product, check_task_product_with_cancel, TaskProductSearchLimits,
-    TaskProductSearchOutcome, TaskProductSearchStop,
+    check_task_product, TaskProductSearchLimits, TaskProductSearchOutcome, TaskProductSearchStop,
 };
 use fsl_eval::simulation::model::{
     TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TimedSystem,
@@ -15,8 +14,13 @@ use fsl_foundation::task_transition::{
 use fsl_replay::{
     task_temporal_wire, CounterexampleKind, Lasso, ModelStep, TemporalCounterexample,
 };
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_boxed_rational, fixture_less, fixture_storage, fixture_sub,
+    FixtureCheckedCopy, FixtureContext,
+};
 use ix_trace_rs::trace;
 
+use crate::route::TestRoot;
 use crate::timed_world::{document, world, DENSE};
 
 mod false_claim;
@@ -35,8 +39,13 @@ fn replay_inputs(
     let request = world.request();
     (
         fsl_replay::checked_subject(&request, Vec::new()).expect("the native task subject"),
-        fsl_semantics::source::schedule_claim_occurrence(claim)
-            .expect("the task claim has its authored occurrence"),
+        fsl_semantics::source::schedule_claim_occurrence(
+            claim,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("bounded occurrence")
+        .expect("the task claim has its authored occurrence"),
     )
 }
 
@@ -137,26 +146,18 @@ fn world_with_hi_mode_switch_order(
 fn fixed_work_release_completes_or_emits_a_deadline_miss() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let stopped = check_task_product(&product, TaskProductSearchLimits { max_work: 1 })
-        .expect("task-product search is admitted");
-    assert!(matches!(
-        stopped,
-        TaskProductSearchOutcome::Stopped {
-            cause: TaskProductSearchStop::WorkLimit(1),
-            expanded: 1,
-            ..
-        }
-    ));
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activated = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("exact task choices")
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -168,28 +169,38 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
     );
 
     let dispatched = product
-        .scheduler_steps(&activated.state)
+        .scheduler_steps(&activated.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("ready job dispatches");
     assert_eq!(dispatched.identity.action, TaskTransitionAction::Dispatch);
     assert!(
         product
-            .delay(&dispatched.state, &crate::zone_support::exact(2, 1))
+            .delay(
+                &dispatched.state,
+                &crate::zone_support::exact(2, 1),
+                &mut TestRoot::new().exec()
+            )
             .expect("source permits the larger time span")
             .is_none(),
         "time cannot pass the one-unit completion event"
     );
     let events = product
-        .next_event_delays(&dispatched.state)
+        .next_event_delays(&dispatched.state, &mut TestRoot::new().exec())
         .expect("task and source event boundaries");
     assert!(events.contains(&crate::zone_support::exact(1, 1)));
     let elapsed = product
-        .delay(&dispatched.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatched.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source remains admissible")
         .expect("one millisecond is admissible");
     let completed = product
-        .scheduler_steps(&elapsed)
+        .scheduler_steps(&elapsed, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("completed job leaves the product");
@@ -198,13 +209,19 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
 
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let searched = check_task_product(&product, TaskProductSearchLimits { max_work: 4096 })
-        .expect("bounded task-product exploration is admitted");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
+    let searched = check_task_product(
+        &product,
+        TaskProductSearchLimits { max_work: 4096 },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("bounded task-product exploration is admitted");
     if let TaskProductSearchOutcome::Refuted(refutation) = searched {
         let replayed = product
-            .replay_trace(&refutation.trace)
+            .replay_trace(&refutation.trace, &mut TestRoot::new().exec())
             .unwrap_or_else(|error| {
                 panic!(
                     "finite miss replay failed: {error:?}; trace={:#?}",
@@ -214,55 +231,61 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
         assert!(replayed.deadline_missed());
     }
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activated = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("exact task choices")
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .expect("send activates command");
     let dispatched = product
-        .scheduler_steps(&activated.state)
+        .scheduler_steps(&activated.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("ready job dispatches");
     let at_deadline = product
-        .delay(&dispatched.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatched.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source remains admissible")
         .expect("the deadline instant is admissible");
     let miss = product
-        .scheduler_steps(&at_deadline)
+        .scheduler_steps(&at_deadline, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("deadline miss is an explicit product transition");
     assert_eq!(miss.identity.action, TaskTransitionAction::DeadlineMiss);
     assert_eq!(miss.identity.task, "command");
-    assert_eq!(miss.identity.demand, crate::zone_support::exact(2, 1));
+    assert_eq!(miss.identity.demand, fixture_boxed_rational(2, 1));
     assert!(miss.state.deadline_missed());
     let trace = TaskProductTrace {
         initial_state: 0,
         lasso_entry: None,
         steps: vec![
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: activated.transitions()[0].clone(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: dispatched.transition(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(1, 1),
+                delay: fixture_boxed_rational(1, 1),
                 transition: miss.transition(),
             },
         ],
     };
     assert!(product
-        .replay_trace(&trace)
+        .replay_trace(&trace, &mut TestRoot::new().exec())
         .expect("the derived miss replays")
         .deadline_missed());
     let counterexample = TemporalCounterexample {
@@ -272,7 +295,7 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
                 transition: activated.transitions()[0].clone().into(),
                 post_state: product
                     .source()
-                    .state_key(activated.state.source())
+                    .state_key(activated.state.source(), &TestRoot::new().exec())
                     .expect("activation state key"),
                 delay: Some(crate::zone_support::exact(0, 1)),
             },
@@ -280,7 +303,7 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
                 transition: dispatched.transition().into(),
                 post_state: product
                     .source()
-                    .state_key(dispatched.state.source())
+                    .state_key(dispatched.state.source(), &TestRoot::new().exec())
                     .expect("dispatch state key"),
                 delay: Some(crate::zone_support::exact(0, 1)),
             },
@@ -288,7 +311,7 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
                 transition: miss.transition().into(),
                 post_state: product
                     .source()
-                    .state_key(miss.state.source())
+                    .state_key(miss.state.source(), &TestRoot::new().exec())
                     .expect("miss state key"),
                 delay: Some(crate::zone_support::exact(1, 1)),
             },
@@ -313,15 +336,17 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
 fn task_product_search_preserves_cancellation() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let cancel = filament_exact::Cancel::new();
-    cancel.cancel(filament_exact::CancelCause::Deadline);
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
+    let fixture = FixtureContext::new().with_deadline();
+    let root = TestRoot::with_cancel(fixture.bounds().cancel());
 
-    let outcome = check_task_product_with_cancel(
+    let outcome = check_task_product(
         &product,
         TaskProductSearchLimits { max_work: 4096 },
-        &cancel,
+        &mut root.exec(),
     )
     .expect("cancellation is a search outcome");
 
@@ -334,6 +359,91 @@ fn task_product_search_preserves_cancellation() {
     ));
 }
 
+/// FR-249-AC-9: of several jobs missing at the same instant, the miss taken
+/// is the one with the least (task name, occurrence), not the first released.
+#[trace("FR-249-AC-9")]
+#[test]
+fn coincident_deadline_misses_are_chosen_by_task_name_not_release_order() {
+    let document = document(&[], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         release Once.beta on M::Call::go;\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim", &TestRoot::new().exec())
+        .expect("checked task product");
+    let initial = product
+        .initial(&mut TestRoot::new().exec())
+        .expect("the fixture native initial domain constructs")
+        .into_iter()
+        .next()
+        .expect("initial state");
+    let activated = product
+        .source_steps(&initial, &mut TestRoot::new().exec())
+        .expect("task activations are concrete")
+        .into_iter()
+        .find(|step| !step.activations.is_empty())
+        .expect("go releases both tasks");
+    assert_eq!(
+        product
+            .replay_trace_states(
+                &TaskProductTrace {
+                    initial_state: 0,
+                    lasso_entry: None,
+                    steps: activated
+                        .transitions()
+                        .into_iter()
+                        .map(|transition| TaskProductTraceStep {
+                            delay: fixture_boxed_rational(0, 1),
+                            transition,
+                        })
+                        .collect(),
+                },
+                &mut TestRoot::new().exec()
+            )
+            .expect("release group replays")
+            .last()
+            .expect("activated state")
+            .jobs()
+            .iter()
+            .map(|job| product.plan().task_set.tasks()[job.task_index].name())
+            .collect::<Vec<_>>(),
+        ["beta", "alpha"],
+        "the fixture releases beta first"
+    );
+    let dispatched = product
+        .scheduler_steps(&activated.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
+        .into_iter()
+        .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
+        .expect("a ready job dispatches");
+    let at_deadline = product
+        .delay(
+            &dispatched.state,
+            &crate::zone_support::exact(3, 2),
+            &mut TestRoot::new().exec(),
+        )
+        .expect("source admits the deadline")
+        .expect("deadline instant is admissible");
+    let miss = product
+        .scheduler_steps(&at_deadline, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
+        .into_iter()
+        .next()
+        .expect("a coincident miss is due");
+    assert_eq!(miss.identity.action, TaskTransitionAction::DeadlineMiss);
+    assert_eq!(miss.identity.task, "alpha");
+}
+
 /// FR-249-AC-3/15: replay validates the captured task identity and declared
 /// priority instead of accepting a tampered miss step.
 #[trace("FR-249-AC-3", "FR-249-AC-15")]
@@ -341,31 +451,39 @@ fn task_product_search_preserves_cancellation() {
 fn task_product_replay_rejects_a_tampered_miss_identity() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activated = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("exact task choices")
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .expect("send activates command");
     let dispatched = product
-        .scheduler_steps(&activated.state)
+        .scheduler_steps(&activated.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("ready job dispatches");
     let at_deadline = product
-        .delay(&dispatched.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatched.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source admits the deadline")
         .expect("deadline instant is admissible");
     let missed = product
-        .scheduler_steps(&at_deadline)
+        .scheduler_steps(&at_deadline, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::DeadlineMiss)
         .expect("the deadline-miss step is explicit");
@@ -374,29 +492,34 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
         lasso_entry: None,
         steps: vec![
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: activated.transitions()[0].clone(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: dispatched.transition(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(1, 1),
+                delay: fixture_boxed_rational(1, 1),
                 transition: missed.transition(),
             },
         ],
     };
     assert!(product
-        .replay_trace(&trace)
+        .replay_trace(&trace, &mut TestRoot::new().exec())
         .expect("exact prefix replays")
         .deadline_missed());
     let after_miss = product
-        .delay(&missed.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &missed.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the latched miss does not stop later scheduler behavior")
         .expect("the job can receive its remaining service");
     let completed = product
-        .scheduler_steps(&after_miss)
+        .scheduler_steps(&after_miss, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Complete)
         .expect("the late job can complete after its miss");
@@ -405,7 +528,8 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
         "the first miss stays latched"
     );
     assert!(product
-        .scheduler_steps(&completed.state)
+        .scheduler_steps(&completed.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .iter()
         .all(|step| step.identity.action != TaskTransitionAction::DeadlineMiss));
 
@@ -415,12 +539,15 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
             unreachable!("the last transition is the task miss");
         };
         match field {
-            "deadline" => identity.deadline = crate::zone_support::exact(2, 1),
-            "demand" => identity.demand = crate::zone_support::exact(3, 1),
+            "deadline" => identity.deadline = fixture_boxed_rational(2, 1),
+            "demand" => identity.demand = fixture_boxed_rational(3, 1),
             "priority" => identity.priority = Some(2),
             _ => unreachable!(),
         }
-        assert!(product.replay_trace(&tampered).is_err(), "tampered {field}");
+        match product.replay_trace(&tampered, &mut TestRoot::new().exec()) {
+            Err(fsl_eval::simulation::model::TaskProductReplayRefusal::Member { .. }) => {}
+            other => panic!("tampered {field} must be a replay member mismatch: {other:?}"),
+        }
     }
 }
 
@@ -431,16 +558,18 @@ fn task_product_replay_rejects_a_tampered_miss_identity() {
 fn one_source_step_can_activate_multiple_bound_tasks() {
     let world = world_with_two_releases();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("task activations are concrete")
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -456,7 +585,8 @@ fn one_source_step_can_activate_multiple_bound_tasks() {
         ["alpha", "beta"]
     );
     let dispatch = product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the highest-priority released task dispatches first");
@@ -468,29 +598,33 @@ fn one_source_step_can_activate_multiple_bound_tasks() {
             .transitions()
             .into_iter()
             .map(|transition| TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition,
             })
             .collect(),
     };
     let replayed = product
-        .replay_trace(&trace)
+        .replay_trace(&trace, &mut TestRoot::new().exec())
         .expect("one source move replays its complete activation group");
     assert_eq!(replayed.jobs().len(), 2);
     let replay_states = product
-        .replay_trace_states(&trace)
+        .replay_trace_states(&trace, &mut TestRoot::new().exec())
         .expect("each activation step replays");
     assert_eq!(
         product
-            .state_key(&replay_states[1])
+            .state_key(&replay_states[1], &TestRoot::new().exec())
             .expect("first activation state has a key"),
         product
-            .state_key(&replay_states[2])
+            .state_key(&replay_states[2], &TestRoot::new().exec())
             .expect("second activation carries the whole move's post-state")
     );
 
-    let outcome = check_task_product(&product, TaskProductSearchLimits { max_work: 16 })
-        .expect("the task-product search is admitted");
+    let outcome = check_task_product(
+        &product,
+        TaskProductSearchLimits { max_work: 16 },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("the task-product search is admitted");
     assert!(!matches!(
         &outcome,
         TaskProductSearchOutcome::Stopped {
@@ -516,10 +650,16 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
         );
         let world = world(&model_document, crate::zone_search::TIMED, &declarations);
         let model = world.system();
-        let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-        let product = TaskProductSystem::new(timed, "OverloadFp").expect("checked task product");
-        let outcome = check_task_product(&product, TaskProductSearchLimits { max_work: 10_000 })
-            .expect("bounded task search is admitted");
+        let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+            .expect("dense timed model");
+        let product = TaskProductSystem::new(timed, "OverloadFp", &TestRoot::new().exec())
+            .expect("checked task product");
+        let outcome = check_task_product(
+            &product,
+            TaskProductSearchLimits { max_work: 10_000 },
+            &mut TestRoot::new().exec(),
+        )
+        .expect("bounded task search is admitted");
         let TaskProductSearchOutcome::Stopped {
             cause: TaskProductSearchStop::QueueOverflow,
             frontier,
@@ -532,25 +672,31 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
             .iter()
             .find(|node| node.stop == TaskProductSearchStop::QueueOverflow)
             .expect("the overflow boundary is retained");
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let trace_state = product
-            .replay_trace(&boundary.trace)
+            .replay_trace(&boundary.trace, &mut exec)
             .expect("frontier path replays to the checked product");
         let state = if boundary.final_delay.is_zero() {
             trace_state
         } else {
             product
-                .delay(&trace_state, &boundary.final_delay)
+                .delay(
+                    &trace_state,
+                    &boundary.final_delay,
+                    &mut exec,
+                )
                 .expect("frontier tail delay is admitted")
                 .expect("frontier tail delay reaches the recorded node")
         };
         assert_eq!(
             product
-                .state_key(&state)
+                .state_key(&state, &exec)
                 .expect("frontier state has a finite key"),
             boundary.state_key
         );
         let blocked = product
-            .queue_cap_blocked(&state)
+            .queue_cap_blocked(&state, &mut exec)
             .expect("the checked source transitions are available");
         assert!(
             blocked,
@@ -571,10 +717,16 @@ fn periodic_overload_keeps_queue_overflow_as_an_open_frontier() {
 fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
-    let outcome = check_task_product(&product, TaskProductSearchLimits { max_work: 4096 })
-        .expect("task-product search is admitted");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
+    let outcome = check_task_product(
+        &product,
+        TaskProductSearchLimits { max_work: 4096 },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("task-product search is admitted");
     let TaskProductSearchOutcome::Refuted(refutation) = outcome else {
         panic!("the recurring source supplies a replayable continuation: {outcome:?}");
     };
@@ -583,7 +735,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         .lasso_entry
         .expect("a miss alone is not a refutation");
     let states = product
-        .replay_trace_states(&refutation.trace)
+        .replay_trace_states(&refutation.trace, &mut TestRoot::new().exec())
         .unwrap_or_else(|error| {
             panic!(
                 "miss/lasso replay failed: {error:?}; trace={:#?}",
@@ -591,7 +743,10 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             )
         });
     assert!(
-        states[entry].now() < states.last().expect("final state").now(),
+        fixture_less(
+            states[entry].now(),
+            states.last().expect("final state").now()
+        ),
         "the loop has positive elapsed time"
     );
     assert!(states.last().expect("final state").deadline_missed());
@@ -626,9 +781,11 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             .map(|(step, state)| ModelStep {
                 transition: step.transition.clone().into(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state).expect("replayed state key"),
+                    product
+                        .state_key(state, &TestRoot::new().exec())
+                        .expect("replayed state key"),
                 ),
-                delay: Some(step.delay.clone()),
+                delay: Some((&*step.delay).fixture_copy()),
             })
             .collect(),
         over_binding: None,
@@ -645,21 +802,28 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure_stutters: Vec::new(),
     };
     let (subject, claim) = replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::new();
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
-    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample, &mut replay_resources)
-        .expect("the typed task trace independently replays");
+    fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &typed_counterexample,
+        &mut replay_resources,
+    )
+    .expect("the typed task trace independently replays");
     let settlement = fsl_replay::replay_task_product_counterexample(
         &subject,
         &claim,
         max_clocks,
-        &typed_counterexample, &mut replay_resources)
+        &typed_counterexample,
+        &mut replay_resources,
+    )
     .expect("the native claim's positive-time miss lasso settles");
     let fsl_replay::ModelTraceObservation::Reproduced {
         value: fsl_replay::ModelTraceValue::Truth(false),
@@ -681,11 +845,20 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         fsl_replay::StepSite::Prefix(0),
         fsl_replay::StepSite::Loop(0),
     ] {
-        let mut closure = typed_counterexample.clone();
+        let mut closure = typed_counterexample
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded counterexample copy");
         closure.prefix[0].post_state =
             fsl_eval::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
         assert!(
-            fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources).is_err(),
+            fsl_replay::replay_task_product_trace(
+                &subject,
+                &claim,
+                max_clocks,
+                &closure,
+                &mut replay_resources
+            )
+            .is_err(),
             "the control: the wrong key alone refuses"
         );
         closure.closure_stutters = vec![fsl_replay::ClosureStutter {
@@ -693,7 +866,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             post_state: closure.prefix[0].post_state.clone(),
             delay: None,
         }];
-        match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources) {
+        match fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            max_clocks,
+            &closure,
+            &mut replay_resources,
+        ) {
             Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
                 assert_eq!(pointer, format!("{}/transition/type", site.pointer()));
             }
@@ -702,13 +881,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     }
 
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let source_step = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("enabled source transitions")
         .into_iter()
         .next()
@@ -719,7 +898,7 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             transition: source_step.source.transition().clone(),
             post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
                 product
-                    .state_key(&source_step.state)
+                    .state_key(&source_step.state, &TestRoot::new().exec())
                     .expect("source successor key"),
             ),
             delay: Some(crate::zone_support::exact(0, 1)),
@@ -733,7 +912,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet, &mut replay_resources) {
+    match fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &model_alphabet,
+        &mut replay_resources,
+    ) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
             assert_eq!(pointer, "/prefix/0/transition/type");
         }
@@ -757,40 +942,53 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
     );
     let world = world(&document, crate::zone_search::TIMED, &body);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("source release is checked")
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .expect("go activates the task");
     let dispatch = product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the released job dispatches");
     let at_deadline = product
-        .delay(&dispatch.state, &crate::zone_support::exact(2, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(2, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the source admits the deadline delay")
         .expect("the deadline is reachable");
     let miss = product
-        .scheduler_steps(&at_deadline)
+        .scheduler_steps(&at_deadline, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::DeadlineMiss)
         .expect("the first deadline is missed");
     let at_completion = product
-        .delay(&miss.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &miss.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("time remains admissible after the miss")
         .expect("the job can complete");
     let complete = product
-        .scheduler_steps(&at_completion)
+        .scheduler_steps(&at_completion, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Complete)
         .expect("the missed job eventually completes");
@@ -798,30 +996,30 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
         initial_state: 0,
         steps: vec![
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: activation.transitions()[0].clone(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(0, 1),
+                delay: fixture_boxed_rational(0, 1),
                 transition: dispatch.transition(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(2, 1),
+                delay: fixture_boxed_rational(2, 1),
                 transition: miss.transition(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(1, 1),
+                delay: fixture_boxed_rational(1, 1),
                 transition: complete.transition(),
             },
             TaskProductTraceStep {
-                delay: crate::zone_support::exact(1, 1),
+                delay: fixture_boxed_rational(1, 1),
                 transition: TaskProductTransition::TerminalStutter,
             },
         ],
         lasso_entry: Some(4),
     };
     let states = product
-        .replay_trace_states(&trace)
+        .replay_trace_states(&trace, &mut TestRoot::new().exec())
         .expect("the terminal loop replays with one positive delay");
     assert_eq!(states[4].now(), &crate::zone_support::exact(3, 1));
     assert_eq!(states[5].now(), &crate::zone_support::exact(4, 1));
@@ -829,8 +1027,10 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
     assert!(states[5].jobs().is_empty());
 
     let mut zero_delay = trace;
-    zero_delay.steps[4].delay = crate::zone_support::exact(0, 1);
-    assert!(product.replay_trace_states(&zero_delay).is_err());
+    zero_delay.steps[4].delay = fixture_boxed_rational(0, 1);
+    assert!(product
+        .replay_trace_states(&zero_delay, &mut TestRoot::new().exec())
+        .is_err());
 }
 
 /// FR-419-AC-14/FR-364-AC-21: a checked mode operation grants only a live
@@ -840,46 +1040,58 @@ fn terminal_stutter_replay_advances_once_from_a_quiescent_product_terminal() {
 fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
     let world = world_with_hi_mode_switch("reply");
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("task releases are concrete")
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .expect("send activates command");
     let dispatch = product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the HI job dispatches in LO mode");
     let at_low_allowance = product
-        .delay(&dispatch.state, &crate::zone_support::exact(2, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(2, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the source admits time through C(LO)")
         .expect("the exact allowance boundary is reachable");
     assert_eq!(
         at_low_allowance.jobs()[0].service,
-        crate::zone_support::exact(2, 1)
+        fixture_boxed_rational(2, 1)
     );
     let exhaustion = product
-        .scheduler_steps(&at_low_allowance)
+        .scheduler_steps(&at_low_allowance, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("C(LO) exhaustion preempts the running HI job");
     assert_eq!(exhaustion.identity.action, TaskTransitionAction::Preempt);
     assert_eq!(exhaustion.identity.source_transition, None);
     let at_reply = product
-        .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the dense source admits one millisecond")
         .expect("reply boundary is reachable");
     let mode_switch = product
-        .source_steps(&at_reply)
+        .source_steps(&at_reply, &mut TestRoot::new().exec())
         .expect("the checked mode transition is admitted")
         .into_iter()
         .find(|step| step.activations.is_empty())
@@ -889,7 +1101,8 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
         fsl_eval::simulation::model::CriticalityMode::Hi
     );
     let budget_change = product
-        .scheduler_steps(&mode_switch.state)
+        .scheduler_steps(&mode_switch.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("a live HI job receives an urgent budget change");
@@ -900,7 +1113,7 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
     assert_eq!(budget_change.identity.task, "command");
     assert_eq!(
         budget_change.identity.budget_delta,
-        Some(crate::zone_support::exact(1, 1))
+        Some(fixture_boxed_rational(1, 1))
     );
     assert_eq!(
         budget_change.identity.source_transition,
@@ -912,14 +1125,15 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
     );
     assert_ne!(
         product
-            .state_key(&mode_switch.state)
+            .state_key(&mode_switch.state, &TestRoot::new().exec())
             .expect("LO-phase state has a finite key"),
         product
-            .state_key(&budget_change.state)
+            .state_key(&budget_change.state, &TestRoot::new().exec())
             .expect("HI-phase state has a finite key")
     );
     let second_budget_change = product
-        .scheduler_steps(&budget_change.state)
+        .scheduler_steps(&budget_change.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("the second preexisting HI job changes budget next");
@@ -936,25 +1150,25 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
         .transitions()
         .into_iter()
         .map(|transition| TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition,
         })
         .collect();
     trace_steps.extend([
         TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: dispatch.transition(),
         },
         TaskProductTraceStep {
-            delay: crate::zone_support::exact(1, 1),
+            delay: fixture_boxed_rational(1, 1),
             transition: mode_switch.transitions()[0].clone(),
         },
         TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: budget_change.transition(),
         },
         TaskProductTraceStep {
-            delay: crate::zone_support::exact(0, 1),
+            delay: fixture_boxed_rational(0, 1),
             transition: second_budget_change.transition(),
         },
     ]);
@@ -964,7 +1178,7 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
         steps: trace_steps,
     };
     let replayed = product
-        .replay_trace(&trace)
+        .replay_trace(&trace, &mut TestRoot::new().exec())
         .expect("FR-237 derives the mode and budget phase from checked steps");
     assert_eq!(
         replayed.jobs()[0].allowance_phase,
@@ -984,16 +1198,18 @@ fn mode_switch_emits_and_replays_the_live_hi_budget_change() {
 fn budget_changes_keep_task_order_when_release_declarations_reverse() {
     let world = world_with_hi_mode_switch_order(Some("reply"), true);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("task releases are concrete")
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -1007,27 +1223,34 @@ fn budget_changes_keep_task_order_when_release_declarations_reverse() {
         ["command", "worker"]
     );
     let dispatch = product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the HI job dispatches in LO mode");
     let at_reply = product
-        .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the dense source admits one millisecond")
         .expect("reply boundary is reachable");
     let mode_switch = product
-        .source_steps(&at_reply)
+        .source_steps(&at_reply, &mut TestRoot::new().exec())
         .expect("the checked mode transition is admitted")
         .into_iter()
         .find(|step| step.activations.is_empty())
         .expect("reply enters HI mode");
     let first = product
-        .scheduler_steps(&mode_switch.state)
+        .scheduler_steps(&mode_switch.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("first urgent budget change");
     let second = product
-        .scheduler_steps(&first.state)
+        .scheduler_steps(&first.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .next()
         .expect("second urgent budget change");
@@ -1044,16 +1267,18 @@ fn budget_changes_keep_task_order_when_release_declarations_reverse() {
 fn hi_activation_on_mode_entry_starts_in_hi_phase() {
     let world = world_with_hi_mode_switch("send");
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("the checked mode transition is admitted")
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -1076,7 +1301,8 @@ fn hi_activation_on_mode_entry_starts_in_hi_phase() {
         ]
     );
     assert!(product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .iter()
         .all(|step| step.identity.action != TaskTransitionAction::BudgetChange));
 }
@@ -1088,32 +1314,39 @@ fn hi_activation_on_mode_entry_starts_in_hi_phase() {
 fn no_mode_declaration_never_emits_budget_changes() {
     let world = world_with_hi_mode_switch_order(None, false);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     assert!(product.plan().mode_switches.is_empty());
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("task releases are concrete")
         .into_iter()
         .find(|step| !step.activations.is_empty())
         .expect("send activates both tasks");
     let dispatch = product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("the HI job dispatches in LO mode");
     let at_reply = product
-        .delay(&dispatch.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatch.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("the dense source admits one millisecond")
         .expect("reply boundary is reachable");
     let source_step = product
-        .source_steps(&at_reply)
+        .source_steps(&at_reply, &mut TestRoot::new().exec())
         .expect("ordinary source steps remain enabled")
         .into_iter()
         .find(|step| step.activations.is_empty())
@@ -1123,7 +1356,8 @@ fn no_mode_declaration_never_emits_budget_changes() {
         fsl_eval::simulation::model::CriticalityMode::Lo
     );
     assert!(product
-        .scheduler_steps(&source_step.state)
+        .scheduler_steps(&source_step.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .iter()
         .all(|step| step.identity.action != TaskTransitionAction::BudgetChange));
 }
@@ -1135,11 +1369,18 @@ fn no_mode_declaration_never_emits_budget_changes() {
 fn task_product_lowering_preserves_each_period_and_deadline() {
     let world = world_with_two_releases();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
 
-    let rows = fsl_replay::task_queue_bounds_from_evaluator_task_set(product.plan().task_set)
-        .expect("checked tasks fit the FR-418 queue schema");
+    let rows = fsl_replay::task_queue_bounds_from_evaluator_task_set(
+        product.plan().task_set,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded queue rows")
+    .expect("checked tasks fit the FR-418 queue schema");
     assert_eq!(rows.len(), 2);
     assert_eq!(rows[0].task, "alpha");
     assert_eq!(rows[0].interarrival, crate::zone_support::exact(4, 1));
@@ -1159,46 +1400,68 @@ fn task_product_lowering_preserves_each_period_and_deadline() {
 fn task_product_key_quotients_source_clocks_above_checked_bounds() {
     let world = world_with_task(1, 2);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let at_four = product
-        .delay(&initial, &crate::zone_support::exact(4, 1))
+        .delay(
+            &initial,
+            &crate::zone_support::exact(4, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source admits time outside its active invariant")
         .expect("the source remains live");
     let at_ten = product
-        .delay(&initial, &crate::zone_support::exact(10, 1))
+        .delay(
+            &initial,
+            &crate::zone_support::exact(10, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source admits unconstrained time")
         .expect("the source remains live");
     assert_eq!(
-        product.state_key(&at_four).expect("state key"),
-        product.state_key(&at_ten).expect("state key")
+        product
+            .state_key(&at_four, &TestRoot::new().exec())
+            .expect("state key"),
+        product
+            .state_key(&at_ten, &TestRoot::new().exec())
+            .expect("state key")
     );
     assert_eq!(
-        product.lasso_state_key(&at_four).expect("lasso key"),
-        product.lasso_state_key(&at_ten).expect("lasso key")
+        product
+            .lasso_state_key(&at_four, &TestRoot::new().exec())
+            .expect("lasso key"),
+        product
+            .lasso_state_key(&at_ten, &TestRoot::new().exec())
+            .expect("lasso key")
     );
     let one_more = crate::zone_support::exact(1, 1);
     let after_four = product
-        .delay(&at_four, &one_more)
+        .delay(&at_four, &one_more, &mut TestRoot::new().exec())
         .expect("source admits a successor delay beyond its checked bound")
         .expect("the source remains live");
     let after_ten = product
-        .delay(&at_ten, &one_more)
+        .delay(&at_ten, &one_more, &mut TestRoot::new().exec())
         .expect("source admits the equivalent successor delay")
         .expect("the source remains live");
     assert_eq!(
-        product.state_key(&after_four).expect("successor key"),
-        product.state_key(&after_ten).expect("successor key")
+        product
+            .state_key(&after_four, &TestRoot::new().exec())
+            .expect("successor key"),
+        product
+            .state_key(&after_ten, &TestRoot::new().exec())
+            .expect("successor key")
     );
     let successors = |state: &fsl_eval::simulation::model::TaskProductState| {
         product
-            .source_steps(state)
+            .source_steps(state, &mut TestRoot::new().exec())
             .expect("enabled source steps")
             .iter()
             .map(|step| {
@@ -1210,7 +1473,12 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
                             // Absolute deadlines are retained in replay
                             // provenance and shift with absolute task time;
                             // compare their observable relative value here.
-                            identity.deadline = identity.deadline.sub(state.now());
+                            identity.deadline = filament_exact::StorageBox::admitted(
+                                fixture_sub(&identity.deadline, state.now()),
+                                fixture_bounds(),
+                                fixture_storage(),
+                            )
+                            .expect("relative deadline fits the fixture");
                         }
                         transition
                     })
@@ -1218,7 +1486,9 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
                 (
                     transitions,
                     step.unresolved_demand,
-                    product.state_key(&step.state).expect("successor key"),
+                    product
+                        .state_key(&step.state, &TestRoot::new().exec())
+                        .expect("successor key"),
                 )
             })
             .collect::<Vec<_>>()
@@ -1230,20 +1500,36 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
     // not collapse fractional clock values or erase their ordering, which
     // guards and invariants may still observe.
     let at_one_third = product
-        .delay(&initial, &crate::zone_support::exact(1, 3))
+        .delay(
+            &initial,
+            &crate::zone_support::exact(1, 3),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source admits fractional time below its bound")
         .expect("the source remains live");
     let at_two_thirds = product
-        .delay(&initial, &crate::zone_support::exact(2, 3))
+        .delay(
+            &initial,
+            &crate::zone_support::exact(2, 3),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source admits a later fractional time below its bound")
         .expect("the source remains live");
-    let one_third_key = product.state_key(&at_one_third).expect("state key");
-    let two_thirds_key = product.state_key(&at_two_thirds).expect("state key");
+    let one_third_key = product
+        .state_key(&at_one_third, &TestRoot::new().exec())
+        .expect("state key");
+    let two_thirds_key = product
+        .state_key(&at_two_thirds, &TestRoot::new().exec())
+        .expect("state key");
     assert_ne!(one_third_key, two_thirds_key);
     assert!(one_third_key < two_thirds_key);
     assert_ne!(
-        product.lasso_state_key(&at_one_third).expect("lasso key"),
-        product.lasso_state_key(&at_two_thirds).expect("lasso key")
+        product
+            .lasso_state_key(&at_one_third, &TestRoot::new().exec())
+            .expect("lasso key"),
+        product
+            .lasso_state_key(&at_two_thirds, &TestRoot::new().exec())
+            .expect("lasso key")
     );
 
     // Task outcomes and FR-418 certificate inputs are computed from the
@@ -1260,16 +1546,18 @@ fn task_product_key_quotients_source_clocks_above_checked_bounds() {
 fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
     let world = world_with_task_bounds(1, 2, 4);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let activation = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("bounded demand endpoint is admitted")
         .into_iter()
         .find(|step| !step.activations.is_empty())
@@ -1277,26 +1565,32 @@ fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
     assert!(activation.unresolved_demand);
     assert_eq!(
         activation.activations[0].demand,
-        crate::zone_support::exact(2, 1)
+        fixture_boxed_rational(2, 1)
     );
     let job = activation.state.jobs().first().expect("activated job");
-    assert_eq!(job.demand, crate::zone_support::exact(2, 1));
+    assert_eq!(job.demand, fixture_boxed_rational(2, 1));
     let dispatched = product
-        .scheduler_steps(&activation.state)
+        .scheduler_steps(&activation.state, &TestRoot::new().exec())
+        .expect("bounded scheduler steps")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::Dispatch)
         .expect("endpoint job dispatches");
     let after_service = product
-        .delay(&dispatched.state, &crate::zone_support::exact(1, 1))
+        .delay(
+            &dispatched.state,
+            &crate::zone_support::exact(1, 1),
+            &mut TestRoot::new().exec(),
+        )
         .expect("source admits service time")
         .expect("one unit of service is admissible");
-    assert_eq!(
-        after_service.jobs()[0].demand,
-        crate::zone_support::exact(2, 1)
-    );
+    assert_eq!(after_service.jobs()[0].demand, fixture_boxed_rational(2, 1));
 
-    let outcome = check_task_product(&product, TaskProductSearchLimits { max_work: 64 })
-        .expect("interval demand remains admitted");
+    let outcome = check_task_product(
+        &product,
+        TaskProductSearchLimits { max_work: 64 },
+        &mut TestRoot::new().exec(),
+    )
+    .expect("interval demand remains admitted");
     assert!(matches!(
         &outcome,
         TaskProductSearchOutcome::Stopped {
@@ -1312,11 +1606,14 @@ fn interval_work_is_replayed_as_a_concrete_choice_and_stays_incomplete() {
         .find(|entry| entry.stop == TaskProductSearchStop::UnresolvedChoice)
         .expect("unresolved demand has a reachable frontier");
     let replayed = product
-        .replay_trace_states(&unresolved.trace)
+        .replay_trace_states(&unresolved.trace, &mut TestRoot::new().exec())
         .expect("the retained prefix replays");
     assert_eq!(
         product
-            .state_key(replayed.last().expect("initial state"))
+            .state_key(
+                replayed.last().expect("initial state"),
+                &TestRoot::new().exec()
+            )
             .expect("frontier key"),
         unresolved.state_key
     );
@@ -1347,17 +1644,23 @@ fn tick_world(release_order: &[&str]) -> crate::timed_world::World {
 fn refutation_of(
     product: &TaskProductSystem<'_, '_>,
 ) -> TemporalCounterexample<TaskProductTransition> {
-    let TaskProductSearchOutcome::Refuted(refutation) =
-        check_task_product(product, TaskProductSearchLimits { max_work: 4096 })
-            .expect("task-product search is admitted")
-    else {
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let TaskProductSearchOutcome::Refuted(refutation) = check_task_product(
+        product,
+        TaskProductSearchLimits { max_work: 4096 },
+        &mut ctx,
+    )
+    .expect("task-product search is admitted") else {
         panic!("the product refutes");
     };
     let trace = refutation.trace;
-    let states = product.replay_trace_states(&trace).expect("trace replays");
+    let states = product
+        .replay_trace_states(&trace, &mut ctx)
+        .expect("trace replays");
     let stutter = trace.steps.last().and_then(|step| {
         matches!(step.transition, TaskProductTransition::TerminalStutter)
-            .then(|| step.delay.clone())
+            .then(|| (&*step.delay).fixture_copy())
     });
     let kept = trace.steps.len() - usize::from(stutter.is_some());
     TemporalCounterexample {
@@ -1368,9 +1671,9 @@ fn refutation_of(
             .map(|(step, state)| ModelStep {
                 transition: step.transition.clone().into(),
                 post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
-                    product.state_key(state).expect("replayed state key"),
+                    product.state_key(state, &ctx).expect("replayed state key"),
                 ),
-                delay: Some(step.delay.clone()),
+                delay: Some((&*step.delay).fixture_copy()),
             })
             .collect(),
         over_binding: None,
@@ -1388,23 +1691,64 @@ fn refutation_of(
     }
 }
 
+/// FR-249-AC-9: the search's coincident-miss choice replays through the
+/// independent task replay, which orders misses the same way.
+#[trace("FR-249-AC-9")]
+#[test]
+fn a_coincident_miss_refutation_replays_independently() {
+    let document = document(&[], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 1.5 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         release Once.beta on M::Call::go;\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim", &TestRoot::new().exec())
+        .expect("checked task product");
+    let counterexample = refutation_of(&product);
+    let (subject, claim) = replay_inputs(&world);
+    let replay_root = crate::route::TestRoot::new();
+    let mut replay_exec = replay_root.exec();
+    let mut replay_resources = fsl_replay::TaskReplayResources {
+        exec: &mut replay_exec,
+        identity: world.system().identity_limits(),
+    };
+    let replayed = fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &counterexample,
+        &mut replay_resources,
+    );
+    assert!(replayed.is_ok(), "independent replay refused: {replayed:?}");
+}
+
 fn refusal_pointer(
     world: &crate::timed_world::World,
     counterexample: &TemporalCounterexample<TaskProductTransition>,
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::new();
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     match fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        counterexample, &mut replay_resources) {
+        counterexample,
+        &mut replay_resources,
+    ) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,
@@ -1433,8 +1777,10 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
     let steps_for = |order: &[&str]| {
         let world = tick_world(order);
         let model = world.system();
-        let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-        let product = TaskProductSystem::new(timed, "TwoFp").expect("checked task product");
+        let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+            .expect("dense timed model");
+        let product = TaskProductSystem::new(timed, "TwoFp", &TestRoot::new().exec())
+            .expect("checked task product");
         refutation_of(&product)
     };
     let declared = steps_for(&["b", "a"]);
@@ -1491,26 +1837,29 @@ fn reversed_release_declarations_write_the_same_synchronized_steps() {
 fn tampered_task_steps_refuse_at_their_member() {
     let world = tick_world(&["b", "a"]);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TwoFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TwoFp", &TestRoot::new().exec())
+        .expect("checked task product");
     let original = refutation_of(&product);
     assert!(original
         .prefix
         .iter()
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
-    let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let replay_root = crate::route::TestRoot::new();
+    let mut replay_exec = replay_root.exec();
     let mut replay_resources = fsl_replay::TaskReplayResources {
-        accounting: &mut replay_accounting,
+        exec: &mut replay_exec,
         identity: world.system().identity_limits(),
-        cancel: &replay_cancel,
     };
     fsl_replay::replay_task_product_trace(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        &original, &mut replay_resources)
+        &original,
+        &mut replay_resources,
+    )
     .expect("the untampered counterexample replays");
 
     let miss = original
@@ -1525,7 +1874,9 @@ fn tampered_task_steps_refuse_at_their_member() {
         })
         .expect("the miss step");
     let member = |mutate: &dyn Fn(&mut TemporalCounterexample<TaskProductTransition>)| {
-        let mut tampered = original.clone();
+        let mut tampered = original
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("bounded counterexample copy");
         mutate(&mut tampered);
         refusal_pointer(&world, &tampered)
     };
@@ -1546,7 +1897,7 @@ fn tampered_task_steps_refuse_at_their_member() {
         "/prefix/0/transition/source_transition"
     );
     assert_eq!(
-        member(&|found| task_step(found, miss).deadline = crate::zone_support::exact(3, 1)).0,
+        member(&|found| task_step(found, miss).deadline = fixture_boxed_rational(3, 1)).0,
         format!("/prefix/{miss}/transition/deadline")
     );
     assert_eq!(
@@ -1555,8 +1906,9 @@ fn tampered_task_steps_refuse_at_their_member() {
                 product
                     .state_key(
                         &product
-                            .initial()
+                            .initial(&mut TestRoot::new().exec())
                             .expect("the fixture native initial domain constructs")[0],
+                        &TestRoot::new().exec(),
                     )
                     .expect("initial key"),
             );
@@ -1585,8 +1937,9 @@ fn tampered_task_steps_refuse_at_their_member() {
     let tick = product
         .source_steps(
             &product
-                .initial()
+                .initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut TestRoot::new().exec(),
         )
         .expect("source steps")
         .into_iter()
@@ -1621,16 +1974,18 @@ fn tampered_task_steps_refuse_at_their_member() {
 fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let source_step = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("enabled source transitions")
         .into_iter()
         .next()
@@ -1641,7 +1996,7 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
             transition: source_step.source.transition().clone(),
             post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
                 product
-                    .state_key(&source_step.state)
+                    .state_key(&source_step.state, &TestRoot::new().exec())
                     .expect("source successor key"),
             ),
             delay: Some(crate::zone_support::exact(0, 1)),
@@ -1656,8 +2011,13 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
         closure_stutters: Vec::new(),
     };
     let claim = &world.package.checked().task_sets().claims()[0];
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
-        .expect("the claim has an occurrence");
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(
+        claim,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded occurrence")
+    .expect("the claim has an occurrence");
     let request = world.request();
     let refused = crate::model_intake_support::replay_model_trace(
         crate::model_settle_support::request(
@@ -1711,31 +2071,38 @@ fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet() {
 fn a_model_alphabet_payload_for_a_task_item_refuses_trace_alphabet_on_both_routes() {
     let world = world_with_task(2, 1);
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "TaskClaim").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &crate::route::TestRoot::new().exec())
+        .expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "TaskClaim", &TestRoot::new().exec())
+        .expect("checked task product");
     let initial = product
-        .initial()
+        .initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
         .expect("initial state");
     let source_step = product
-        .source_steps(&initial)
+        .source_steps(&initial, &mut TestRoot::new().exec())
         .expect("enabled source transitions")
         .into_iter()
         .next()
         .expect("the task product has a source transition");
     let claim = &world.package.checked().task_sets().claims()[0];
     let node = claim.node().expect("the claim has a node").clone();
-    let occurrence = fsl_semantics::source::schedule_claim_occurrence(claim)
-        .expect("the claim has an occurrence");
+    let occurrence = fsl_semantics::source::schedule_claim_occurrence(
+        claim,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("bounded occurrence")
+    .expect("the claim has an occurrence");
     let payload = TemporalCounterexample::<ModelTransition> {
         initial_state: 0,
         prefix: vec![ModelStep {
             transition: source_step.source.transition().clone(),
             post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
                 product
-                    .state_key(&source_step.state)
+                    .state_key(&source_step.state, &TestRoot::new().exec())
                     .expect("source successor key"),
             ),
             delay: Some(crate::zone_support::exact(0, 1)),

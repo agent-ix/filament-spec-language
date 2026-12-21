@@ -43,7 +43,7 @@ pub mod model_check {
     /// Native task-product counterexample settlement.
     pub mod task_settle {
         pub use fsl_replay_settle::model_check::task_settle::{
-            settle_task_counterexample, TaskTerminalRefusal,
+            settle_task_counterexample, TaskCounterexample, TaskTerminalRefusal,
         };
     }
 }
@@ -66,7 +66,7 @@ pub mod hybrid {
 /// Interface-mismatch settlement for source and admitted package declarations.
 pub mod mismatch {
     pub use fsl_replay_settle::settle::mismatch::{
-        settle_package_declared_mismatch, settle_package_interface_mismatch,
+        settle_package_declared_mismatch, settle_package_interface_mismatch_bounded,
         settle_source_declared_mismatch, settle_source_interface_mismatch,
         MismatchSettlementRefusal, PackageMismatchRefusal,
     };

@@ -483,6 +483,7 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
     let exact = RunLimits {
         request_bytes: bytes.len(),
         dependent_bytes: text.len(),
+        ..RunLimits::default()
     };
     let result = command::run(&fsl_command::command::RunRequest {
         limits: exact,
@@ -541,6 +542,7 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
 fn checked(body: &str) -> workflow::CheckedUnit {
     let source = SourceIdentity::new("agent-ix", "family-contract");
     let text = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{body}\n");
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let limits = SpineLimits::default();
     let parsed = workflow::parse(
         &ParseRequest {
@@ -549,7 +551,7 @@ fn checked(body: &str) -> workflow::CheckedUnit {
             bytes: text.as_bytes(),
         },
         limits.source,
-        &Cancel::new(),
+        context.bounds().cancel(),
     )
     .expect("family source parses")
     .into_value();
@@ -557,7 +559,8 @@ fn checked(body: &str) -> workflow::CheckedUnit {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &Cancel::new(),
+        context.bounds(),
+        context.storage(),
     )
     .expect("no models required")
     .into_value();
@@ -568,7 +571,8 @@ fn checked(body: &str) -> workflow::CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &Cancel::new(),
+            context.bounds(),
+            context.storage(),
         ),
     )
     .expect("family body checks")
@@ -604,16 +608,21 @@ fn checked_boolean_connectives_request_nothing_and_scalar_addition_requests_its_
     assert_eq!(application.operation.identity(), "filament.op.integer.add");
     assert_eq!(
         site.origin(),
-        &filament_exact::Origin::new(filament_exact::Role::new("expression"), 0)
+        &fsl_replay_base::test_support::fixture_origin("expression", 0)
     );
     assert_eq!(record.requirements().kind(), Capability::ValueValidity);
     assert_eq!(record.owner(), Some("addPair"));
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let closed_sum = filament_exact::IntegerInterval::construct(
+        fsl_replay_base::test_support::fixture_integer_value(0),
+        fsl_replay_base::test_support::fixture_integer_value(18),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("closed sum interval");
     assert_eq!(
         record.result_bound().value_type(),
-        &filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 18_i64.into())
-                .expect("closed sum interval"),
-        )
+        &filament_exact::ValueType::Int(closed_sum)
     );
     assert_eq!(record.extent_roots().len(), 2);
     let context = record

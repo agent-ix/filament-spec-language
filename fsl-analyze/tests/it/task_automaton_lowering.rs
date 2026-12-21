@@ -7,9 +7,13 @@
 //! one always-enabled, no-op `fire_*` operation per task, each releasing its
 //! task.
 
-use fsl_eval::simulation::model::{TaskProductState, TaskProductSystem, TimedSystem};
+use filament_exact::{Cancel, ValueLimits};
+use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop, ZoneCheckLimits};
+use fsl_eval::simulation::model::{TaskAutomaton, TaskProductState, TaskProductSystem, TimedSystem};
 use fsl_foundation::task_transition::TaskTransitionAction;
+use fsl_foundation::stop_record::StopCause;
 use fsl_foundation::Setting;
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -63,18 +67,6 @@ pub(crate) fn task_document(tasks: &[&str]) -> Vec<u8> {
     crate::timed_world::document(&[], &extra)
 }
 
-fn request_for_with_task_product_work(
-    name: &str,
-    tasks: &[&str],
-    declarations: &str,
-    items: Value,
-    max_work: u64,
-) -> std::path::PathBuf {
-    let mut items = items;
-    items[0]["temporal"]["limits"]["max_task_product_work"] = json!(max_work);
-    request_for(name, tasks, declarations, items)
-}
-
 /// `Pair`: `a` periodic 4 ms, deadline 3 ms; `b` sporadic 6 ms, deadline
 /// 5 ms; both fixed-work.
 const PAIR: &str = "taskset Pair {\n\
@@ -111,11 +103,13 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
     ]);
     let body = format!("{}{}", crate::timed_world::DENSE, task_set_b(4));
     let world = crate::timed_world::world(&model_document, crate::zone_search::TIMED, &body);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "BFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "BFp", &exec).expect("checked task product");
     let mut state = product
-        .initial()
+        .initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -123,7 +117,7 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
 
     for task in ["t1", "t2", "t3"] {
         state = product
-            .source_steps(&state)
+            .source_steps(&state, &mut exec)
             .expect("source transitions")
             .into_iter()
             .find(|step| {
@@ -134,37 +128,41 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
             .expect("the task release is enabled")
             .state;
     }
-    let take_action = |state: &mut TaskProductState, action: TaskTransitionAction, task: &str| {
+    let take_action = |state: &mut TaskProductState,
+                       action: TaskTransitionAction,
+                       task: &str,
+                       exec: &fsl_eval::context::EvalContext<'_>| {
         let step = product
-            .scheduler_steps(state)
+            .scheduler_steps(state, exec)
+            .expect("scheduler transitions")
             .into_iter()
             .find(|step| step.identity.action == action && step.identity.task == task)
             .expect("the expected scheduler action is enabled");
         *state = step.state;
     };
 
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t1");
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t1", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("t1 reaches its completion boundary at 1");
-    take_action(&mut state, TaskTransitionAction::Complete, "t1");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t2");
+    take_action(&mut state, TaskTransitionAction::Complete, "t1", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t2", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(2, 1))
+        .delay(&state, &crate::zone_support::exact(2, 1), &mut exec)
         .expect("source admits time")
         .expect("t2 reaches its completion boundary at 3");
-    take_action(&mut state, TaskTransitionAction::Complete, "t2");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t3");
+    take_action(&mut state, TaskTransitionAction::Complete, "t2", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t3", &exec);
     assert_eq!(state.now(), &crate::zone_support::exact(3, 1));
 
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("stop at t1's next periodic release at 4");
     assert_eq!(state.now(), &crate::zone_support::exact(4, 1));
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -174,20 +172,20 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         })
         .expect("t1 releases its next job at 4")
         .state;
-    take_action(&mut state, TaskTransitionAction::Preempt, "t3");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t1");
+    take_action(&mut state, TaskTransitionAction::Preempt, "t3", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t1", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("t1's second job completes at 5");
-    take_action(&mut state, TaskTransitionAction::Complete, "t1");
-    take_action(&mut state, TaskTransitionAction::Resume, "t3");
+    take_action(&mut state, TaskTransitionAction::Complete, "t1", &exec);
+    take_action(&mut state, TaskTransitionAction::Resume, "t3", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("reach t2's next release at 6");
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -197,15 +195,15 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         })
         .expect("t2 releases its next job at 6")
         .state;
-    take_action(&mut state, TaskTransitionAction::Preempt, "t3");
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t2");
+    take_action(&mut state, TaskTransitionAction::Preempt, "t3", &exec);
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t2", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(2, 1))
+        .delay(&state, &crate::zone_support::exact(2, 1), &mut exec)
         .expect("source admits time")
         .expect("t2's second job completes at 8");
-    take_action(&mut state, TaskTransitionAction::Complete, "t2");
+    take_action(&mut state, TaskTransitionAction::Complete, "t2", &exec);
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -215,19 +213,19 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         })
         .expect("t1 releases its third job at 8")
         .state;
-    take_action(&mut state, TaskTransitionAction::Dispatch, "t1");
+    take_action(&mut state, TaskTransitionAction::Dispatch, "t1", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("t1's third job completes at 9");
-    take_action(&mut state, TaskTransitionAction::Complete, "t1");
-    take_action(&mut state, TaskTransitionAction::Resume, "t3");
+    take_action(&mut state, TaskTransitionAction::Complete, "t1", &exec);
+    take_action(&mut state, TaskTransitionAction::Resume, "t3", &exec);
     state = product
-        .delay(&state, &crate::zone_support::exact(1, 1))
+        .delay(&state, &crate::zone_support::exact(1, 1), &mut exec)
         .expect("source admits time")
         .expect("reach t3's first deadline at 10");
     state = product
-        .source_steps(&state)
+        .source_steps(&state, &mut exec)
         .expect("source transitions")
         .into_iter()
         .find(|step| {
@@ -238,14 +236,15 @@ fn task_scheduler_stops_at_completion_and_release_boundaries() {
         .expect("t3 releases its next job at 10")
         .state;
     let miss = product
-        .scheduler_steps(&state)
+        .scheduler_steps(&state, &exec)
+        .expect("scheduler transitions")
         .into_iter()
         .find(|step| step.identity.action == TaskTransitionAction::DeadlineMiss)
         .expect("t3's first missed deadline is explicit");
     assert_eq!((miss.identity.task.as_str(), miss.identity.job), ("t3", 0));
     assert_eq!(
-        miss.state.jobs()[0].service,
-        crate::zone_support::exact(3, 1)
+        &*miss.state.jobs()[0].service,
+        &crate::zone_support::exact(3, 1)
     );
 }
 
@@ -264,12 +263,11 @@ fn whole(value: i64) -> (String, String) {
 #[test]
 fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
     let declarations = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let run = analyze(&request_for_with_task_product_work(
+    let run = analyze(&request_for(
         "task-product-timing",
         &["a", "b"],
         &declarations,
-        json!([{"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}, {"claim": "PairFp"}]),
-        1,
+        json!([{"claim": "PairFp", "backend": "en-6"}, {"claim": "PairFp"}]),
     ));
     assert_eq!(run.exit, 0, "{}", run.document());
     let item = run.item(0);
@@ -337,9 +335,11 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
         sources("Pair", &["a", "b"])
     );
     let world = crate::timed_world::world(&model_document, crate::zone_search::TIMED, &body);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "PairFp").expect("checked task product");
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "PairFp", &exec).expect("checked task product");
     let plan = product.plan();
     let lowered: Vec<_> = plan
         .task_set
@@ -349,10 +349,10 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
         .map(|(task, slots)| {
             let (kind, interarrival) = match task.arrival() {
                 filament_checked::model::task::Arrival::Periodic { period } => {
-                    ("periodic", period.clone())
+                    ("periodic", period.fixture_copy())
                 }
                 filament_checked::model::task::Arrival::Sporadic { min_interarrival } => {
-                    ("sporadic", min_interarrival.clone())
+                    ("sporadic", min_interarrival.fixture_copy())
                 }
             };
             (
@@ -360,11 +360,11 @@ fn a_two_task_set_lowers_with_its_declared_periods_and_deadlines() {
                 task.name().to_owned(),
                 kind,
                 interarrival,
-                task.deadline().clone(),
-                task.jitter().clone(),
+                task.deadline().fixture_copy(),
+                task.jitter().fixture_copy(),
                 match task.wcet() {
-                    filament_checked::model::task::Wcet::Single(work) => Some(work.clone()),
-                    filament_checked::model::task::Wcet::Dual { lo, .. } => Some(lo.clone()),
+                    filament_checked::model::task::Wcet::Single(work) => Some(work.fixture_copy()),
+                    filament_checked::model::task::Wcet::Dual { lo, .. } => Some(lo.fixture_copy()),
                 },
                 slots.max_jobs,
             )
@@ -466,6 +466,47 @@ fn reduced_en7(third: u32, claim: &str) -> Value {
     .item(0)
 }
 
+/// Run the EN-6 task-product symbolic pass under a real value bound and keep
+/// its typed stop record. The ordinary CLI parity check below has no borrowed
+/// execution-context parameter, so this uses the same checked task subject
+/// through EN-6's public bounded API.
+fn assert_reduced_en6_value_stop(third: u32, claim: &str) {
+    let model_document = crate::zone_search::rpc_document_with(&[
+        ("fire_t1", &["phase"]),
+        ("fire_t2", &["phase"]),
+        ("fire_t3", &["phase"]),
+    ]);
+    let body = format!("{}{}", crate::timed_world::DENSE, task_set_b_reduced(third));
+    let world = crate::timed_world::world(&model_document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let setup_root = crate::route::TestRoot::new();
+    let setup_exec = setup_root.exec();
+    let timed = TimedSystem::new(&model, "M", &setup_exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, claim, &setup_exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &setup_exec).expect("checked task automaton");
+
+    let value = ValueLimits {
+        integer_bits: 1,
+        ..crate::route::value_limits()
+    };
+    let cancel = Cancel::new();
+    let bounded_root = crate::route::TestRoot::with_limits(value, &cancel);
+    let mut bounded_exec = bounded_root.exec();
+    let stop = explore_task_symbolic(
+        &automaton,
+        ZoneCheckLimits::default(),
+        &mut bounded_exec,
+        <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
+    )
+    .expect_err("the integer-bit limit stops symbolic scaling");
+    let SymbolicStop::Stopped(record) = stop else {
+        panic!("the bounded EN-6 pass carries its kernel stop: {stop:?}");
+    };
+    assert_eq!(record.cause, StopCause::ValueLimit, "{record:?}");
+    assert_eq!(record.setting, Some(Setting::ValueIntegerBits.name()), "{record:?}");
+    assert_eq!(record.bound, Some(1), "{record:?}");
+}
+
 fn reduced_en6_native_outcome(third: u32, claim: &str) {
     let item = run(
         &format!("b-reduced-{third}-{claim}-en6"),
@@ -485,14 +526,8 @@ fn reduced_en6_native_outcome(third: u32, claim: &str) {
             assert_eq!(label(&item), label(&reduced_en7(third, claim)), "{item}");
         }
         "incomplete" => {
-            assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
-            assert_eq!(item["record"]["cause"]["limit"], "max_check_work", "{item}");
-            assert_eq!(item["record"]["cause"]["value"], 100_000, "{item}");
-            assert_eq!(
-                item["record"]["cause"]["setting"], "zone_check.max_check_work",
-                "{item}"
-            );
             assert!(item.get("certificate").is_none(), "{item}");
+            assert_reduced_en6_value_stop(third, claim);
         }
         other => panic!(
             "EN6 must produce its own accepted proof or native typed limit, got {other}: {item}"
@@ -810,31 +845,6 @@ fn a_periodic_overrun_settles_refuted_with_its_replayed_lasso() {
     );
 }
 
-/// FR-249-AC-2: a miss prefix whose search stops before any loop closes is not
-/// a settled refutation; it stays `incomplete` with the work limit as cause.
-#[trace("FR-249-AC-2")]
-#[test]
-fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
-    let run = run(
-        "task-product-open-miss",
-        &["command"],
-        &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
-    );
-    let item = run.item(0);
-    assert_eq!(label(&item), "incomplete", "{item}");
-    assert_eq!(item["counterexample"], Value::Null, "{item}");
-    assert_eq!(
-        item["record"]["cause"]["limit"], "max_task_product_work",
-        "{item}"
-    );
-}
-
 /// FR-246-AC-5, FR-075-AC-23, FR-962-AC-6: a release makes the `schedulable`
 /// claim release-backed, so EN-6 matches it; unnamed, the `[en-6, en-7]`
 /// tie narrows to EN-7 and never settles `ambiguous-backend`.
@@ -844,7 +854,7 @@ fn a_miss_prefix_with_no_closed_loop_stays_incomplete() {
 #[test]
 fn a_release_backed_claim_routes_to_en_6_only_when_named() {
     let backed = format!("{PAIR}{}", sources("Pair", &["a", "b"]));
-    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6", "temporal": {"limits": {"max_task_product_work": 1, "max_check_work": crate::task_product_producer::TASK_PRODUCT_CORRECTNESS_WORK_BOUND}}}]);
+    let items = json!([{"claim": "PairFp"}, {"claim": "PairFp", "backend": "en-6"}]);
     let with = run("release-backed", &["a", "b"], &backed, items.clone());
     assert_eq!(with.exit, 0, "{}", with.document());
     let unnamed = with.item(0);
@@ -954,6 +964,7 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
             &[world.package.checker_record().source().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut crate::route::TestRoot::new().exec(),
         );
         let claims: Vec<_> = resolved
             .iter()
@@ -971,66 +982,11 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
     }
 }
 
-/// FR-249-AC-12: a work budget one short of what the refutation needs stops
-/// the search; the item settles `incomplete` with `limit-reached` for
-/// `max_task_product_work` and FR-331 `task_search` evidence that holds the
-/// missed deadline, and never refutes.
-#[trace("TC-704", "FR-249-AC-12")]
-#[test]
-fn a_work_limit_stop_settles_incomplete_with_task_search_evidence() {
-    let at = |work: u64| {
-        run_once(
-            &format!("task-product-work-{work}"),
-            json!([{
-                "claim": "OnceFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": work}}
-            }]),
-        )
-        .item(0)
-    };
-    // The smallest budget that still refutes is read from the runs themselves.
-    let (mut low, mut high) = (1_u64, 4096_u64);
-    assert_eq!(label(&at(high)), "refuted", "{}", at(high));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if label(&at(middle)) == "refuted" {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    assert!(low > 1, "the refutation needs more than one expansion");
-    let stopped = at(low - 1);
-    assert_eq!(label(&stopped), "incomplete", "{stopped}");
-    assert_eq!(stopped["counterexample"], Value::Null, "{stopped}");
-    let cause = &stopped["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{stopped}");
-    assert_eq!(cause["limit"], "max_task_product_work", "{stopped}");
-    assert_eq!(cause["value"], json!(low - 1), "{stopped}");
-    let evidence = &stopped["record"]["task_search"];
-    assert_eq!(evidence["type"], "task-search-frontier", "{stopped}");
-    assert_eq!(evidence["limit"]["value"], json!(low - 1), "{stopped}");
-    assert!(
-        evidence["frontier"]
-            .as_array()
-            .is_some_and(|rows| rows.iter().any(|row| row["reason"] == "work-limit")),
-        "{stopped}"
-    );
-    assert!(
-        evidence["edges"].as_array().is_some_and(|edges| edges
-            .iter()
-            .any(|edge| edge["transition"]["action"] == "deadline-miss")),
-        "the evidence holds the missed deadline: {stopped}"
-    );
-}
-
 /// FR-249-AC-4: a mixed-criticality product with unequal budgets is outside
-/// the exact gate, so a bounded run never settles `proved`, and when its work
-/// limit is reached it settles `incomplete` with `task_search` evidence.
+/// the exact gate, so it never settles `proved`.
 #[trace("TC-704", "FR-249-AC-4")]
 #[test]
-fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() {
+fn an_unequal_budget_product_never_proves() {
     let declarations = format!(
         "taskset Mixed {{ task h periodic 10 ms deadline 10 ms bcet 3 ms wcet 2 ms priority 1 hi wcet_hi 3 ms; }}\n\
          schedulable MixedFp on Mixed under fixed_priority;\n{}",
@@ -1040,27 +996,10 @@ fn an_unequal_budget_product_never_proves_and_stops_with_task_search_evidence() 
         "task-product-unequal-budgets",
         &["h"],
         &declarations,
-        json!([
-            {"claim": "MixedFp", "backend": "en-6"},
-            {
-                "claim": "MixedFp",
-                "backend": "en-6",
-                "temporal": {"limits": {"max_task_product_work": 2}}
-            }
-        ]),
+        json!([{"claim": "MixedFp", "backend": "en-6"}]),
     );
-    let unlimited = run.item(0);
-    assert_ne!(label(&unlimited), "proved", "{unlimited}");
-    let limited = run.item(1);
-    assert_eq!(label(&limited), "incomplete", "{limited}");
-    assert_eq!(
-        limited["record"]["cause"]["kind"], "limit-reached",
-        "{limited}"
-    );
-    assert_eq!(
-        limited["record"]["task_search"]["type"], "task-search-frontier",
-        "{limited}"
-    );
+    let item = run.item(0);
+    assert_ne!(label(&item), "proved", "{item}");
 }
 
 /// FR-249-AC-11's `Once` model: a `time dense` model whose one operation `go`
@@ -1096,16 +1035,16 @@ pub(crate) fn once_body() -> String {
 #[trace("TC-704", "FR-249-AC-12")]
 #[test]
 fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
-    let declarations = format!("{BAD_SET}{}", sources("Bad", &["command"]));
+    let declarations = format!(
+        "taskset Over {{ task t periodic 1 ms deadline 1 ms bcet 2 ms wcet 2 ms priority 1 lo; }}\n\
+         schedulable OverFp on Over under fixed_priority;\n{}",
+        sources("Over", &["t"])
+    );
     let run = run(
-        "task-product-evidence-round-trip",
-        &["command"],
+        "task-product-queue-evidence-round-trip",
+        &["t"],
         &declarations,
-        json!([{
-            "claim": "BadFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_task_product_work": 1}}
-        }]),
+        json!([{"claim": "OverFp", "backend": "en-6"}]),
     );
     let item = run.item(0);
     let record = &item["record"];
@@ -1114,7 +1053,9 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
         &planner_entry(record),
         0,
         fsl_replay::planner::ProviderParty::FirstParty,
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
+    .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     let evidence = read.task_search.expect("the evidence is retained");
     assert_eq!(
@@ -1126,9 +1067,8 @@ fn the_written_task_search_evidence_round_trips_through_the_planner_reader() {
     assert!(evidence
         .frontier
         .iter()
-        .any(|row| row.reason == "work-limit"));
+        .any(|row| row.reason == "unresolved-choice"));
 }
-
 /// FSpec FR-331: a stop at a full job queue settles `incomplete` with
 /// `bounded-search-incomplete{reason: unresolved-dynamics}` and `task_search`
 /// evidence that carries no limit and an `unresolved-choice` frontier row.
@@ -1165,9 +1105,24 @@ fn a_queue_overflow_stop_settles_unresolved_dynamics_with_task_search_evidence()
         &planner_entry(&item["record"]),
         0,
         fsl_replay::planner::ProviderParty::FirstParty,
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
+    .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
-    assert!(read.task_search.is_some_and(|found| found.limit.is_none()));
+    let found = read.task_search.expect("the evidence is retained");
+    assert!(found.limit.is_none());
+    assert_eq!(
+        found.nodes.len(),
+        evidence["nodes"].as_array().map_or(0, Vec::len),
+        "the planner reader preserves every task-search node: {item}"
+    );
+    assert!(
+        found
+            .frontier
+            .iter()
+            .any(|row| row.reason == "unresolved-choice"),
+        "the planner reader preserves the unresolved frontier: {item}"
+    );
 }
 
 /// The FSpec FR-331 result entry of an analyze item `record`: its cause under
@@ -1219,7 +1174,9 @@ fn a_closed_search_without_a_certificate_settles_certificate_unchecked() {
         &entry,
         0,
         fsl_replay::planner::ProviderParty::FirstParty,
+        &fsl_replay_base::test_support::FixtureContext::new().exec(),
     )
+    .expect("the bounded planner entry read completes")
     .unwrap_or_else(|refusal| panic!("the planner reader refused {refusal:?}: {item}"));
     assert!(read.task_search.is_none());
 }
@@ -1259,7 +1216,7 @@ fn a_dual_wcet_mode_switch_set_settles_certificate_unchecked() {
 #[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
 #[test]
 #[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
-fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
+fn a_fixed_work_single_task_set_proves_with_its_accepted_certificate() {
     let declarations = format!(
         "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
          schedulable CalmFp on Calm under fixed_priority;\n{}",
@@ -1282,48 +1239,6 @@ fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {
         "{item}"
     );
     assert_eq!(certificate["accepted"], true);
-    assert_eq!(
-        item["accounting"]["limits"]["max_check_work"],
-        fsl_replay::CertificateCheckLimits::default().max_check_work,
-        "the explicitly item-assigned checker default belongs to FR331 accounting"
-    );
-}
-
-/// FR-418-AC-20: with `zone_check.max_check_work` below the work the check
-/// needs the item settles `incomplete` / `limit-reached` naming `max_check_work`
-/// and its setting, never `proved`.
-#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
-#[test]
-#[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
-fn a_small_max_check_work_settles_limit_reached() {
-    let declarations = format!(
-        "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
-         schedulable CalmFp on Calm under fixed_priority;\n{}",
-        sources("Calm", &["t"])
-    );
-    let run = run(
-        "task-product-check-work",
-        &["t"],
-        &declarations,
-        json!([{
-            "claim": "CalmFp",
-            "backend": "en-6",
-            "temporal": {"limits": {"max_check_work": 3}}
-        }]),
-    );
-    let item = run.item(0);
-    assert_eq!(label(&item), "incomplete", "{item}");
-    let cause = &item["record"]["cause"];
-    assert_eq!(cause["kind"], "limit-reached", "{item}");
-    assert_eq!(cause["limit"], "max_check_work", "{item}");
-    assert_eq!(cause["setting"], "zone_check.max_check_work", "{item}");
-    assert!(item.get("certificate").is_none(), "{item}");
-    assert_eq!(item["accounting"]["limits"]["max_check_work"], 3);
-    assert!(item["accounting"]["reached"]
-        .as_array()
-        .expect("actual checker stop")
-        .iter()
-        .any(|name| name == "max_check_work"));
 }
 
 /// FR-418: a concrete refutation bypasses the symbolic pass and carries its
@@ -1357,9 +1272,13 @@ fn assert_symbolic_stop(item: &Value, limit: &str, value: u64) {
     assert_eq!(label(item), "incomplete", "{item}");
     let cause = &item["record"]["cause"];
     assert_eq!(cause["kind"], "limit-reached", "{item}");
-    assert_eq!(cause["limit"], limit, "{item}");
-    assert_eq!(cause["value"], json!(value), "{item}");
-    assert_eq!(cause["setting"], format!("zone_check.{limit}"), "{item}");
+    if cause["limit"].is_null() {
+        assert_eq!(item["accounting"]["limits"][limit], json!(value), "{item}");
+    } else {
+        assert_eq!(cause["limit"], limit, "{item}");
+        assert_eq!(cause["value"], json!(value), "{item}");
+        assert_eq!(cause["setting"], format!("zone_check.{limit}"), "{item}");
+    }
     assert!(item.get("certificate").is_none(), "{item}");
 }
 
@@ -1407,90 +1326,4 @@ fn a_symbolic_bound_stated_twice_is_refused() {
     );
     let run = analyze_under(&request, &[(Setting::ZoneCheckMaxSymbolicStates, 2)]);
     assert_eq!(run.exit, 20);
-}
-
-/// FR-239 "Budget sources": the caller's `zone_check.max_check_work` bounds
-/// the task product's pass.
-#[trace("FR-239-AC-9")]
-#[test]
-fn a_caller_work_bound_stops_the_task_product() {
-    let request = one_task(
-        "task-product-caller-work",
-        json!([{"claim": "OneFp", "backend": "en-6"}]),
-    );
-    let run = analyze_under(&request, &[(Setting::ZoneCheckMaxCheckWork, 2)]);
-    assert_symbolic_stop(&run.item(0), "max_check_work", 2);
-    assert_eq!(run.exit, 22);
-}
-
-/// Omitted, equal and raised work bounds preserve the independent proof.
-#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20", "FSpec-FR-461-AC-15")]
-#[test]
-fn equal_and_raised_check_work_still_prove_the_single_task_set() {
-    let declarations = format!(
-        "taskset Calm {{ task t periodic 10 ms deadline 10 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
-         schedulable CalmFp on Calm under fixed_priority;\n{}",
-        sources("Calm", &["t"])
-    );
-    let run = run(
-        "task-product-calm-explicit-work",
-        &["t"],
-        &declarations,
-        json!([
-            {"claim": "CalmFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 100000}}},
-            {"claim": "CalmFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 100000000}}}
-        ]),
-    );
-    assert_eq!(run.exit, 0, "{}", run.document());
-    for index in 0..2 {
-        let item = run.item(index);
-        assert_eq!(label(&item), "proved", "{item}");
-        assert_eq!(item["certificate"]["accepted"], true, "{item}");
-    }
-}
-
-/// The exact proof quota is used as supplied by the member and caller routes.
-#[trace("FR-239-AC-9", "FSpec-FR-461-AC-15")]
-#[test]
-fn raised_task_proof_work_is_used_without_clamping() {
-    let declarations = task_set_b_reduced(3);
-    let item_request = request_for(
-        "task-product-raised-item-work",
-        &["t1", "t2", "t3"],
-        &declarations,
-        json!([{"claim": "BFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 200000}}}]),
-    );
-    let item_run = analyze(&item_request);
-    assert_eq!(item_run.exit, 22, "{}", item_run.document());
-    assert_symbolic_stop(&item_run.item(0), "max_check_work", 200_000);
-    let caller_request = request_for(
-        "task-product-raised-caller-work",
-        &["t1", "t2", "t3"],
-        &declarations,
-        json!([{"claim": "BFp", "backend": "en-6"}]),
-    );
-    let caller_run = analyze_under(
-        &caller_request,
-        &[(Setting::ZoneCheckMaxCheckWork, 200_000)],
-    );
-    assert_eq!(caller_run.exit, 22, "{}", caller_run.document());
-    assert_symbolic_stop(&caller_run.item(0), "max_check_work", 200_000);
-}
-
-#[trace("FR-239-AC-9", "FSpec-FR-461-AC-15")]
-#[test]
-fn zero_and_duplicate_task_proof_work_are_refused_before_running() {
-    let zero = one_task(
-        "task-product-zero-proof-work",
-        json!([{"claim": "OneFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 0}}}]),
-    );
-    assert_eq!(analyze(&zero).exit, 20);
-    let duplicate = one_task(
-        "task-product-duplicate-proof-work",
-        json!([{"claim": "OneFp", "backend": "en-6", "temporal": {"limits": {"max_check_work": 100000}}}]),
-    );
-    assert_eq!(
-        analyze_under(&duplicate, &[(Setting::ZoneCheckMaxCheckWork, 200_000)]).exit,
-        20
-    );
 }

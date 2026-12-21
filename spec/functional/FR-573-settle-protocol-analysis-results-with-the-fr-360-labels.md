@@ -57,15 +57,15 @@ and exact refusal without a capability to publish them on another owner.
 The artifact's construction and mutation are closed, and its settlement
 readback comes from the actual issued terminal rather than caller data.
 
-After native completion, the operation captures the original verdict-phase
-cancellation decision before publication charges. A captured trip produces
-one cancelled terminal and no artifact or discarded publication charge.
-Earlier propagated native errors keep their original precedence. Accounting
-retains the captured configured state and transition limits and the actual
-completed outcome's reached limit/value, in that order, even when cancellation
-removes its artifact. Evaluation-meter accounting remains on its native path;
-the first accounting error is retained. Later folding respects this captured
-decision and finishes accounting once.
+After native completion, the operation observes cancellation directly at the
+defined publication checkpoint. A captured trip produces one cancelled
+terminal and no artifact. Earlier propagated native errors keep their
+original precedence. The result retains the configured state and transition
+limits and any reached model limit, even when cancellation removes its
+artifact. Finite deadlines and caller value/storage bounds apply on the
+analysis path; a caller-bound stop carries the common stop record. Later
+folding respects the captured cancellation decision and finishes settlement
+once.
 
 The settlement map is:
 
@@ -76,7 +76,7 @@ The settlement map is:
 | Projection counterexample, or either realizability refutation form | `refuted` | `decisive-counterexample` | Settles only after the counterexample replays (below); carries the FR-574 record. |
 | Search reached `max_depth` or `max_history` without a counterexample, absent role-knowledge or environment premise, a cut that decided the result, or an unforced refutation | `inconclusive` | `unsettled` | Never `proved`. |
 | A construct of FR-575 | `unsupported` | `unavailable` | Names the located cause. |
-| A run limit stopped the analysis before it completed its method | `failed`, execution `resource-incomplete` | `unavailable` | No witness or counterexample; states the limit and the value used (PA-14). |
+| A model limit, deadline, or caller value/storage bound stopped the analysis before it completed its method | `failed`, execution `resource-incomplete` | `unavailable` | No witness or counterexample; states the model limit or carries the common stop record (PA-14). |
 | An engine failure | `failed`, execution `failed` | `unavailable` | |
 
 - The replay arm re-walks the counterexample's stated paths or moves against
@@ -131,9 +131,10 @@ The settlement map is:
   this map, and carries the result: its FR-572 key and the witness or the
   counterexample with its FR-574 record. A refusal before analysis (an
   absent key member or root, an unknown profile or role, a premise holding a
-  fact) is `declined` `invalid-input` and carries no result; a run limit or
-  the evaluation meter that stops the analysis is the result's own `failed`
-  outcome, `resource-incomplete`, naming the limit or counter and its value;
+  fact) is `declined` `invalid-input` and carries no result; a model limit,
+  deadline or caller value/storage bound that stops the analysis is the
+  result's own `failed` outcome, `resource-incomplete`, naming the model
+  limit or carrying the common stop record;
   any other engine failure is `failed` and carries no result.
 - The FR-331 terminal value of each row: `proved` with basis `exhaustive`,
   `uncertified`; `refuted`; `inconclusive` with cause `bound-reached` and
@@ -160,7 +161,7 @@ changed by this requirement.
 | FR-573-AC-2 | A projection counterexample and each of the two realizability refutation forms settle `refuted`, `decisive-counterexample`, execution `completed`, truth `violated`, only after the counterexample replays through its arm: `ReplaySource::ProtocolAnalysis` for a projection, the arena walk for realizability. | Test (TC-1413) |
 | FR-573-AC-3 | A counterexample whose replay disagrees with the checked graph (a step that is not an admitted successor, or a walk that does not end in the stated divergence) settles `inconclusive`, never `refuted`. | Test (TC-1413) |
 | FR-573-AC-4 | A search that completes its method up to `max_depth` or `max_history` without a counterexample settles `inconclusive`, execution `completed`, truth `pending`, basis `unsettled`; the same holds for an absent realizability premise and for a result that depended on a cut. | Test (TC-1413) |
-| FR-573-AC-5 | A run stopped by `max_states`, `max_transitions` or the evaluation meter settles `failed`, execution `resource-incomplete`, truth `unavailable`, with no witness or counterexample and a record naming the limit and the value used. | Test (TC-1413) |
+| FR-573-AC-5 | A run stopped by `max_states`, `max_transitions`, the finite default deadline, or a caller value/storage bound settles `failed`, execution `resource-incomplete`, truth `unavailable`, with no witness or counterexample and either a record naming the model limit and value or the common stop record. | Test (TC-1413) |
 | FR-573-AC-6 | A FR-575 construct settles `unsupported`, execution `unsupported`, truth `unavailable`, basis `unavailable`. | Test (TC-1413) |
 | FR-573-AC-7 | No `proved` result of either kind settles `Certified` or `Trusted`. | Test (TC-1413) |
 

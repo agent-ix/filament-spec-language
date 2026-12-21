@@ -11,7 +11,10 @@ use filament_semantic_value::node_table::{
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{NodeKey, Stop, StorageBox, ValueType};
+use filament_semantic_value::catalog::InternalFault;
+
+use crate::check::exact_ops::Exact;
 use filament_semantic_value::memory::MemoryModelName;
 
 use super::protocol::MemoryStep;
@@ -65,7 +68,7 @@ pub(super) type CatalogKey = (String, &'static str);
 pub struct RefinementCatalogClass {
     class: String,
     node: Option<RefinementCatalogNode>,
-    binder_types: Vec<ValueType>,
+    binder_types: StorageBox<Vec<ValueType>>,
     /// Exact checked binder type identities for dependency-owned protocol
     /// classes, when imported from the owner graph's protocol binder table.
     binder_type_nodes: Option<Vec<NodeKey>>,
@@ -90,7 +93,7 @@ impl RefinementCatalogClass {
 
     /// The checked parameter or node-binder types, in declaration order.
     pub fn binder_types(&self) -> &[ValueType] {
-        &self.binder_types
+        self.binder_types.as_slice()
     }
 
     /// The owner graph's exact binder type identities for an imported class.
@@ -130,7 +133,7 @@ impl RefinementCatalogClass {
     pub(super) fn declared(
         class: String,
         node: RefinementCatalogNode,
-        binder_types: Vec<ValueType>,
+        binder_types: StorageBox<Vec<ValueType>>,
     ) -> Self {
         Self {
             class,
@@ -145,11 +148,16 @@ impl RefinementCatalogClass {
     /// The `memory <kind>` class of `memory_model`, carrying its typed step
     /// kind (and, for `drain`, its store-buffer flush) by construction
     /// rather than by class spelling.
-    pub(super) fn memory(kind: CheckedMemoryStepKind, memory_model: MemoryModelName) -> Self {
+    /// `none` is the empty binder record a memory class has.
+    pub(super) fn memory(
+        kind: CheckedMemoryStepKind,
+        memory_model: MemoryModelName,
+        none: StorageBox<Vec<ValueType>>,
+    ) -> Self {
         Self {
             class: format!("memory {}", kind.label()),
             node: None,
-            binder_types: Vec::new(),
+            binder_types: none,
             binder_type_nodes: None,
             memory_model: Some(memory_model),
             memory_step: Some(kind),
@@ -320,6 +328,46 @@ fn canonical(mut classes: Vec<RefinementCatalogClass>) -> Vec<RefinementCatalogC
     classes
 }
 
+/// Why a class catalog could not be built.
+#[derive(Debug)]
+pub(crate) enum CatalogFailure {
+    /// A broken checker invariant.
+    Fault(InternalFault),
+    /// The kernel stop of an operation the catalog ran.
+    Stopped(Stop),
+}
+
+impl From<InternalFault> for CatalogFailure {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<Stop> for CatalogFailure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// FR-432's attempt record of `operation` on `owner`: the owner's reference
+/// type, each parameter's type, then the result type when one is declared,
+/// copied under `exact`.
+pub(super) fn attempt_record(
+    owner: &filament_exact::EffectiveId,
+    operation: &filament_checked::model::operation::OperationDeclaration,
+    exact: Exact<'_>,
+) -> Result<Vec<ValueType>, Stop> {
+    let (bounds, storage) = (exact.bounds(), exact.storage());
+    let mut record = vec![ValueType::Reference(owner.clone())];
+    for (_, value_type) in operation.parameters() {
+        record.push(value_type.checked_copy(bounds, storage)?);
+    }
+    if let Some(result) = operation.result() {
+        record.push(result.checked_copy(bounds, storage)?);
+    }
+    Ok(record)
+}
+
 /// Add the selected model's operation classes: one per effective operation
 /// of each operation owner (object type, state machine or process), named
 /// `<Owner>::<operation>` and keyed by the owner's declaration, so an
@@ -334,7 +382,8 @@ pub(super) fn add_model_operations(
     model: &super::super::lowering::AdmittedModel,
     operations: &filament_checked::model::operation::OperationTable,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-) -> Result<(), filament_semantic_value::catalog::InternalFault> {
+    exact: Exact<'_>,
+) -> Result<(), CatalogFailure> {
     let fault = |invariant: &'static str| {
         filament_semantic_value::catalog::InternalFault::new(
             "check.refinement-class-catalog",
@@ -342,40 +391,34 @@ pub(super) fn add_model_operations(
         )
     };
     if model.alias() != Some(alias) {
-        return Err(fault("selected-model-alias-matches-catalog-subject"));
+        return Err(fault("selected-model-alias-matches-catalog-subject").into());
     }
     for (owner_key, owner) in model.operation_owners() {
         if types.object_type(owner.clone()).is_none() {
-            return Err(fault("selected-model-object-has-checked-type"));
+            return Err(fault("selected-model-object-has-checked-type").into());
         }
         if owner_key.package != model.selection().identity {
-            return Err(fault("operation-owner-belongs-to-selected-model"));
+            return Err(fault("operation-owner-belongs-to-selected-model").into());
         }
         let Some(owner_name) =
             crate::model::intake::type_identity_segment(&owner_key.package, &owner_key.node)
         else {
             return Err(fault(
                 "selected-model-object-has-alias-free-identity-segment",
-            ));
+            )
+            .into());
         };
-        for (_, operation) in operations.effective(types, owner.clone()) {
+        let effective =
+            operations.effective(types, owner.clone(), exact.bounds(), exact.storage())?;
+        for (_, operation) in effective {
             let class = format!("{owner_name}::{}", operation.name());
-            let binder_types = std::iter::once(ValueType::Reference(owner.clone()))
-                .chain(
-                    operation
-                        .parameters()
-                        .iter()
-                        .map(|(_, value_type)| value_type.clone()),
-                )
-                .chain(operation.result().cloned())
-                .collect();
             let entry = RefinementCatalogClass::declared(
                 class,
                 RefinementCatalogNode::Operation(owner_key.clone()),
-                binder_types,
+                exact.retain(attempt_record(&owner, operation, exact)?)?,
             );
             if classes.insert(entry.catalog_key(), entry).is_some() {
-                return Err(fault("selected-model-operation-classes-are-unique"));
+                return Err(fault("selected-model-operation-classes-are-unique").into());
             }
         }
     }
@@ -393,11 +436,12 @@ pub(super) struct CatalogBuildInput<'a> {
     pub(super) declarations: &'a crate::check::state_clause::ClauseDeclarations<'a>,
     pub(super) protocols: &'a [super::ProtocolView<'a>],
     pub(super) has_abstract_protocol: bool,
+    pub(super) exact: Exact<'a>,
 }
 
 pub(super) fn build(
     input: CatalogBuildInput<'_>,
-) -> Result<Option<RefinementClassCatalog>, filament_semantic_value::catalog::InternalFault> {
+) -> Result<Option<RefinementClassCatalog>, CatalogFailure> {
     let CatalogBuildInput {
         concrete_alias,
         concrete_model,
@@ -407,6 +451,7 @@ pub(super) fn build(
         declarations,
         protocols,
         has_abstract_protocol,
+        exact,
     } = input;
     if !has_abstract_protocol && protocols.is_empty() {
         return Ok(None);
@@ -420,6 +465,7 @@ pub(super) fn build(
         concrete_model,
         declarations.scope.operations(),
         declarations.scope.types(),
+        exact,
     )?;
     if !has_abstract_protocol {
         add_model_operations(
@@ -428,6 +474,7 @@ pub(super) fn build(
             abstract_model,
             declarations.scope.operations(),
             declarations.scope.types(),
+            exact,
         )?;
     }
 
@@ -442,20 +489,25 @@ pub(super) fn build(
             .iter()
             .find(|binder| binder.kind == fsl_forms::BinderKind::Input)
         else {
-            return Err(filament_semantic_value::catalog::InternalFault::new(
+            return Err(InternalFault::new(
                 "check.refinement-class-catalog",
                 "checked-protocol-has-over-parameter",
-            ));
+            )
+            .into());
         };
         let over = crate::check::type_form::resolve_form(
-            &declarations.scope.for_declaration(&view.form.name.name),
+            &declarations
+                .scope
+                .for_declaration(&view.form.name.name, exact),
             &over.value_type,
         )
-        .map_err(|_| {
-            filament_semantic_value::catalog::InternalFault::new(
+        .map_err(|error| match error.fault {
+            crate::check::type_form::TypeFormFault::Stopped(stop) => CatalogFailure::Stopped(stop),
+            _ => InternalFault::new(
                 "check.refinement-class-catalog",
                 "checked-protocol-over-type-resolves",
             )
+            .into(),
         })?;
         let ValueType::Reference(context) = &over else {
             continue;
@@ -466,20 +518,21 @@ pub(super) fn build(
         {
             continue;
         }
-        let classes = super::ProtocolClasses::of(view.form, checked, view.attempts, types);
-        for class in classes.catalog_classes()? {
+        let classes = super::ProtocolClasses::of(view.form, checked, view.attempts, types, exact)?;
+        for class in classes.catalog_classes(exact)? {
             insert(&mut concrete, class)?;
         }
     }
 
     if has_abstract_protocol {
         let Some(classes) = abstract_classes else {
-            return Err(filament_semantic_value::catalog::InternalFault::new(
+            return Err(InternalFault::new(
                 "check.refinement-class-catalog",
                 "selected-abstract-protocol-has-checked-class-table",
-            ));
+            )
+            .into());
         };
-        for class in classes.catalog_classes()? {
+        for class in classes.catalog_classes(exact)? {
             insert(&mut abstract_side, class)?;
         }
     }

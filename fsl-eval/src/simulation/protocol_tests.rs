@@ -14,32 +14,38 @@ mod tests {
     fn loop_proof_values_preserve_the_semantic_incomplete_snapshot() {
         use fsl_foundation::semantic_incomplete::IncompleteFields;
 
-        fn project_owned(
-            mut snapshot: crate::semantic_incomplete::SemanticIncomplete,
-        ) -> crate::semantic_incomplete::SemanticIncomplete {
+        fn assert_projects_empty(snapshot: &crate::semantic_incomplete::SemanticIncomplete) {
             assert!(matches!(snapshot.fields, IncompleteFields::Unprojected));
-            assert!(snapshot.source.is_some(), "the original cause is retained");
-            snapshot
-                .project_fields(&mut |_| Ok::<(), std::convert::Infallible>(()))
-                .expect("the owner funds the cause's projection");
-            assert!(matches!(snapshot.fields, IncompleteFields::Projected(None)));
+            let source = snapshot.source.as_deref().expect("the original cause is retained");
+            let (bounds, storage) = crate::test_support::context();
+            let fields = filament_semantic_value::catalog::projection::incomplete_fields(
+                source,
+                &bounds,
+                &storage,
+                &mut |_| Ok::<(), std::convert::Infallible>(()),
+            )
+            .expect("the owner funds the cause's projection")
+            .expect("the family supports field projection");
+            assert!(fields.is_none());
             assert!(snapshot.source_value_path().is_none());
-            snapshot
         }
 
         let cause = filament_semantic_value::incomplete::UnavailableObservation::new(7);
-        let result = loop_value_outcome(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
-            Box::new(cause),
-        )));
+        let result = crate::simulation::test_route::with_ctx(|ctx| {
+            loop_value_outcome(
+                FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(cause))),
+                ctx,
+            )
+        })
+        .expect("the original family outcome is retained under the route storage owner");
         let Err(ProtocolLoopProofFailure::FamilyIncomplete(actual)) = result else {
             panic!("the shared source/package conversion preserves the family incomplete")
         };
-        let actual = std::sync::Arc::into_inner(actual).expect("the failure owns its snapshot");
         assert_eq!(actual.code, "unavailable_observation");
         assert_eq!(actual.cause, "missing-required-valuation");
         assert_eq!(actual.occurrence_index, Some(7));
         assert!(actual.value_path.is_none());
-        let actual = project_owned(actual);
+        assert_projects_empty(&actual);
 
         let value = value_outcome(filament_eval::Evaluation {
             outcome: FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(Box::new(
@@ -47,7 +53,7 @@ mod tests {
             ))),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         })
         .expect("a semantic incomplete is not an expansion stop")
@@ -58,8 +64,7 @@ mod tests {
         assert_eq!(value.code, actual.code);
         assert_eq!(value.cause, actual.cause);
         assert_eq!(value.occurrence_index, actual.occurrence_index);
-        let value = project_owned(*value);
-        assert_eq!(value.fields, actual.fields);
+        assert_projects_empty(&value);
     }
 
     /// The same root fault is reported within budget and never constructed
@@ -72,13 +77,15 @@ mod tests {
         let run = |limit| {
             let mut admitted = BTreeMap::new();
             let mut settled = 0;
-            let result = [0, 0, 1, 2].into_iter().try_for_each(|root| {
-                admit_initial_root(&mut admitted, vec![root], limit, || {
-                    settled += 1;
-                    if root == 1 {
-                        return Err(fault.clone());
-                    }
-                    Ok(())
+            let result = crate::simulation::test_route::with_ctx(|ctx| {
+                [0, 0, 1, 2].into_iter().try_for_each(|root| {
+                    admit_initial_root(&mut admitted, vec![root], limit, ctx, |_| {
+                        settled += 1;
+                        if root == 1 {
+                            return Err(fault.clone());
+                        }
+                        Ok(())
+                    })
                 })
             });
             (result, settled)
@@ -94,14 +101,21 @@ mod tests {
     /// Trace:
     #[test]
     fn generated_reference_binders_do_not_acquire_the_over_population() {
+        let (bounds, storage) = crate::test_support::context();
         let over_binder = fsl_package::checked_node_id_of(&crate::test_ids::node_key(b"over"));
         let payload_binder =
             fsl_package::checked_node_id_of(&crate::test_ids::node_key(b"payload"));
-        let reference = ObjectReference::new(
-            crate::test_ids::universe_id(b"shared"),
-            crate::test_ids::effective_id(b"Call"),
-            filament_exact::ObjectId::new("call-1").expect("object key"),
-        );
+        let reference = || {
+            ObjectReference::construct(
+                crate::test_ids::universe_id(b"shared"),
+                crate::test_ids::effective_id(b"Call"),
+                filament_exact::ObjectId::construct("call-1".to_owned(), &bounds, &storage)
+                    .expect("object key"),
+                &bounds,
+                &storage,
+            )
+            .expect("a small reference")
+        };
         let over = ModelInstance {
             population: filament_checked::key::DeclarationKey {
                 package: "fixture".to_owned(),
@@ -109,38 +123,41 @@ mod tests {
             },
             key: "call-1".to_owned(),
         };
-        let root = Value::Reference(reference.clone());
-        let declared = package_binder_value(Some(root.clone()), &over_binder, &over_binder, &over)
-            .expect("declared over packages");
+        let packaged = |value: Value, binder| {
+            crate::simulation::test_route::with_ctx(|ctx| {
+                package_binder_value(Some(value), binder, &over_binder, &over, ctx)
+            })
+        };
+        let declared =
+            packaged(Value::Reference(reference()), &over_binder).expect("declared over packages");
         assert_eq!(declared.references.len(), 1);
         assert!(declared.references[0].path.is_empty());
         assert_eq!(
             declared.references[0].population,
-            fsl_semantics::model::key::population_node_key(&over.population)
+            fsl_semantics::model::key::population_node_key(&over.population, &bounds, &storage)
                 .expect("population identity")
         );
         // The identical reference under a different binder is still ordinary
         // data; equal type, universe and key confer no population authority.
-        let generated = package_binder_value(Some(root), &payload_binder, &over_binder, &over)
+        let generated = packaged(Value::Reference(reference()), &payload_binder)
             .expect("generated reference remains packageable");
         assert!(generated.references.is_empty());
         let crate::value::SuppliedValue::Value(Value::Reference(actual)) = generated.value else {
             panic!("the generated reference must remain available")
         };
-        assert_eq!(actual, reference);
+        assert_eq!(actual, reference());
 
-        let nested = filament_exact::OptionValue::present(
-            ValueType::Reference(reference.object_type().clone()),
-            Value::Reference(reference.clone()),
-        )
-        .expect("typed option");
-        let packaged = package_binder_value(Some(nested), &over_binder, &over_binder, &over)
-            .expect("nested reference remains packageable");
+        let nested = crate::test_support::option(
+            ValueType::Reference(crate::test_ids::effective_id(b"Call")),
+            Some(Value::Reference(reference())),
+        );
+        let packaged =
+            packaged(nested, &over_binder).expect("nested reference remains packageable");
         assert!(packaged.references.is_empty());
         let crate::value::SuppliedValue::Value(Value::Option(actual)) = packaged.value else {
             panic!("the nested reference must remain available")
         };
-        assert!(matches!(actual.payload(), Some(Value::Reference(held)) if *held == reference));
+        assert!(matches!(actual.payload(), Some(Value::Reference(held)) if *held == reference()));
     }
 
     /// The envelope's directly written result, bytes or refusal, against

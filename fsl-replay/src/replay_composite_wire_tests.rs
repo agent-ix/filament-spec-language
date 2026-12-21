@@ -1,33 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Executor accounting and the complete settlement wire row.
+//! Executor value bounds and the complete settlement wire row.
 
 use crate::replay_composite::{fixture, int};
 use crate::replay_jobs::replay;
 use crate::settle::replay_result_function_json;
 use crate::ReplayLimits;
-use filament_exact::Integer;
 use filament_semantic_value::catalog::Category;
+use filament_exact::Needed;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopUnit};
 use ix_trace_rs::trace;
-/// TC-921: after the one input node is admitted, the same
-/// accounting entry denies the function's next evaluation charge as an
-/// incomplete no-value result with the literal work-unit limit.
-#[trace("TC-921")]
+/// TC-921: after the one input node is admitted, the value limit the
+/// request names stops the function's evaluation as an incomplete no-value
+/// result carrying the stop's cause, bound and setting.
+#[trace("TC-921", "FR-263-AC-5")]
 #[test]
-fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
-    let fixture = fixture(
-        "function p using v(x: Int[0, 9]): Boolean pure { \
-         x < 5 and x >= 0 and x != 8 }",
-    );
+fn tc_921_a_value_limit_stops_execution_without_a_value() {
+    let fixture = fixture("function p using v(x: Integer): Boolean pure { x + x < 3 }");
     let mut wire = fixture.input("p", int(3));
-    wire.accounting_limits.work_units = 10_000;
+    wire.value_limits.integer_bits = 10_000;
+    // The argument and literal 3 fit two bits; the sum 6 needs three.
     wire.stage_limits
-        .insert("accounting.work_units".to_owned(), 1);
+        .insert("value.integer_bits".to_owned(), 2);
     let request = fsl_replay_certificate_check::request::decoder::decode(
-        wire.clone(),
+        wire.fixture_copy(),
         ReplayLimits::default(),
     )
     .expect("decodes");
-    assert_eq!(request.accounting_limits().work_units, 1);
+    assert_eq!(request.value_limits().integer_bits, 2);
     let result = replay(wire, ReplayLimits::default()).expect("the request is admitted");
 
     assert!(
@@ -39,36 +38,32 @@ fn tc_921_an_accounting_stage_limit_stops_execution_without_a_value() {
         result.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    let limit = result
-        .limit()
-        .expect("evaluation records its denied charge");
-    assert_eq!(limit.limit_kind, filament_exact::LimitKind::WorkUnits);
-    assert_eq!(limit.limit, 1);
-    assert_eq!(limit.consumed, 1);
-    assert_eq!(limit.next_charge, Integer::from(1_i64));
+    let stop = result.stop().expect("evaluation records its stop");
+    assert_eq!(stop.cause, StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.integer_bits"));
+    assert_eq!(stop.bound, Some(2));
     assert_eq!(
-        limit.charge_point,
-        filament_exact::ChargePoint::OrderingOperands
+        stop.needed,
+        Some(StopNeeded {
+            amount: Needed::Exact(3),
+            unit: StopUnit::Bits,
+        })
     );
 
+    let wire_limits = fsl_foundation::identity_text::WireLimits::new(
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    );
     let wire: serde_json::Value = serde_json::from_str(
-        &replay_result_function_json(&result, None).expect("the incomplete result serializes"),
+        &replay_result_function_json(&result, None, &wire_limits)
+            .expect("the incomplete result serializes"),
     )
     .expect("the result is JSON");
     assert_eq!(wire["arm"], "input");
     assert_eq!(wire["category"], "incomplete");
     assert_eq!(wire["value"], serde_json::Value::Null);
-    assert_eq!(
-        wire["limit"],
-        serde_json::json!({
-            "kind": "work_units",
-            "bound": "1",
-            "counter": "2",
-            "field": "work_units",
-            "setting": "accounting.work_units",
-            "consumed": "1",
-            "next_charge": "1",
-            "charge_point": "ordering.operands"
-        })
-    );
+    assert_eq!(wire["limit"]["kind"], "value-limit");
+    assert_eq!(wire["limit"]["bound"], "2");
+    assert_eq!(wire["limit"]["setting"], "value.integer_bits");
+    assert_eq!(wire["limit"]["field"], "value.integer_bits");
 }

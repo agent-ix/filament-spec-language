@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use fsl_foundation::budget::OutputAdmissionLimits;
 use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::Source;
@@ -24,10 +24,13 @@ pub struct PositionCheckOptions {
     pub package_name: String,
     /// The effective caller's stage limits.
     pub limits: SpineLimits,
-    /// The caller's effective accounting work allowance for the answer.
-    pub output_work_units: u64,
-    /// The same handle used while preparing these inputs.
-    pub cancel: Cancel,
+    /// The caller's projected-node limit for the answer.
+    pub output_limits: OutputAdmissionLimits,
+    /// The same value bounds and cancellation handle used while preparing
+    /// these inputs.
+    pub bounds: Bounds,
+    /// The live storage owner S3 draws on.
+    pub storage: StorageBudget,
     /// The exact caller-admitted integer division law, if supplied.
     pub integer_division: Option<AdmittedIntegerDivision>,
     /// The caller's accepted execution points, if supplied.
@@ -70,11 +73,8 @@ impl PreparedPositionInputs {
     ) -> Self {
         Self {
             source: parsed.source().clone(),
-            cancel: options.cancel.clone(),
-            limits: OutputAdmissionLimits {
-                work_units: options.output_work_units,
-                output_bytes: options.limits.package.output_bytes,
-            },
+            cancel: options.bounds.cancel().clone(),
+            limits: options.output_limits,
             preparation: Preparation::Unit(Box::new(PreparedUnit {
                 parsed,
                 models,
@@ -150,7 +150,8 @@ impl PreparedPositionInputs {
             &prepared.models,
             &prepared.dependencies,
             prepared.options.limits,
-            &self.cancel,
+            &prepared.options.bounds,
+            &prepared.options.storage,
         );
         options.integer_division = prepared.options.integer_division;
         options.temporal_selections = &prepared.options.temporal_selections;

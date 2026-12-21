@@ -4,6 +4,7 @@
 //! a `recommend` keep the model state, and the `recommend` step carries its
 //! recommendation record.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
@@ -26,20 +27,6 @@ use serde_json::{json, Value};
 #[path = "../../../fsl-semantics/tests/support/tc1070.rs"]
 #[allow(dead_code, clippy::duplicate_mod)]
 mod tc1070;
-
-const METER: filament_exact::ScalarLimits = filament_exact::ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
@@ -94,12 +81,18 @@ fn fixture_with_document(
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&document).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
-        .expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let package = CheckedPackage::link(
@@ -109,6 +102,8 @@ fn fixture_with_document(
             unit,
             models,
             Vec::new(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
         )
         .expect("unit assembled")
         .check(
@@ -187,11 +182,11 @@ fn reachable_with_document(
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let checked = package
         .checked()
         .protocol("Watch")
@@ -217,11 +212,13 @@ fn reachable_with_document(
         memory: fsl_eval::simulation::protocol::ResolvedMemory::resolve(checked, &[])
             .expect("sc memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc)
+    let bounds = route::bounds();
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&bounds))
         .expect("protocol subject built")
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite protocol reachability")
 }
@@ -413,12 +410,18 @@ fn an_observed_attempt_refuses_before_the_first_step() {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("unit forms built");
     let domain_bytes = serde_json::to_vec(&tc1070::document()).expect("domain serializes");
-    let packages = fsl_model_intake::package_input([domain_bytes.as_slice()])
-        .expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain_bytes.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let models = admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let declarations = PackageDeclarations::assemble(
@@ -427,6 +430,8 @@ fn an_observed_attempt_refuses_before_the_first_step() {
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("unit assembled");
     let refusals = declarations

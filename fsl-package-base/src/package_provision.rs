@@ -8,7 +8,6 @@ use crate::ClosureProvision;
 /// independent package read. The checker binds complete bytes to its own
 /// checked package by the emitted package name and artifact identity before
 /// the reader admits them.
-#[derive(Clone)]
 pub struct PackageProvision {
     /// The producer's complete, graph-only or refused emission result.
     pub emission: AnalysisEmission,

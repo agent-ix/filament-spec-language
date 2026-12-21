@@ -2,13 +2,15 @@
 #[cfg(test)]
 mod witness_pricing_tests {
     use super::*;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+    use fsl_replay_base::test_support::prelude::fixture_rational;
 
     fn key(name: &str) -> ProbabilityProductKey {
         ProbabilityProductKey::from_canonical_bytes(name.as_bytes().to_vec())
     }
 
     fn part(numerator: i64, denominator: i64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+        fixture_rational(numerator, denominator)
     }
 
     fn edge(target: &str, numerator: i64, denominator: i64) -> ProbabilityEdge {
@@ -45,6 +47,10 @@ mod witness_pricing_tests {
         strict: bool,
         sequences: &[Vec<ProbabilityProductKey>],
     ) -> Option<(Vec<usize>, Rational)> {
+        let cancel = Cancel::new();
+        let limits = super::super::tests::limits();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         let violating = violating.iter().map(|name| key(name)).collect();
         let activated = activated.iter().map(|name| key(name)).collect();
         let payoff = Payoff::Elapsed {
@@ -60,7 +66,10 @@ mod witness_pricing_tests {
             sequences,
             &mut |_, _| Ok(false),
             4096,
-            &Cancel::new(),
+            Checking {
+                cancel: &cancel,
+                meter: &meter,
+            },
         )
         .expect("the graph prices")
     }
@@ -131,6 +140,10 @@ mod witness_pricing_tests {
         threshold: Rational,
         sequences: &[Vec<ProbabilityProductKey>],
     ) -> Option<(Vec<usize>, Rational)> {
+        let cancel = Cancel::new();
+        let limits = super::super::tests::limits();
+        let bounds = ProbabilityBounds::new(&limits, &cancel);
+        let meter = ProbabilityCheck::start(&bounds);
         price_witness_paths(
             graph,
             &BTreeMap::new(),
@@ -139,7 +152,8 @@ mod witness_pricing_tests {
             sequences,
             &mut |_, _| Ok(false),
             4096,
-            &Cancel::new(),
+            &cancel,
+            &meter,
         )
         .expect("the graph prices")
     }

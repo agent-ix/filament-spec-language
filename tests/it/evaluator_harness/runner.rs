@@ -1,38 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-402 "The harness": the std reference and the `no_std` interpreter as
-//! `CaseEvaluator`s over the same admitted input, each run on its own 512 KiB
-//! thread with a fresh meter at the case's limits and the same session limits.
-//! The std evaluator is never the second side: the `no_std` side runs
-//! `filament_eval::interp`.
+//! `CaseEvaluator`s over the same admitted input. Each evaluator owns its
+//! bounded route context for one case and passes only the resulting evaluation
+//! to the compared-record writer.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::Arc;
-use std::thread;
 
 use filament_eval::interp::clause::{ClauseForm, ClauseRequest, Regime};
 use filament_eval::interp::env::ClosureEnvironment;
-use filament_eval::interp::input::InterpInput;
 use filament_eval::interp::view::UnitView;
 use filament_eval::interp::FunctionClosure;
-use filament_eval::{CallFailure, Evaluation, Registry, SessionLimits};
 use filament_eval_corpus::{
     AdmissionRefusal, Bundle, CaseAdmission, CaseEvaluator, CaseKey, CaseRecord, ComparedRecord,
     LoadRefusal, NoRecord, Report,
 };
-use filament_exact::Meter;
+use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, Value};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use filament_semantic_value::object_closure::ObjectClosure;
+use fsl_eval::context::{EvalContext, StorageSettings};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::Expression;
 use fsl_foundation::QualifiedName;
-use fsl_package::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
 use super::admission::{Admitted, StdAdmission};
 
-/// The stack FR-402 gives each run.
-const STACK_BYTES: usize = 512 * 1024;
+const RUNNER_STORAGE_BYTES: u64 = 256 * 1024 * 1024;
 
 /// Every admitted case of a run, by bundle and `case_id`.
 pub(crate) struct AdmittedSet {
@@ -93,35 +87,6 @@ pub(crate) fn run_bundles(
     ))
 }
 
-/// Run `work` on a thread with the FR-402 stack, as no record when it panics.
-fn on_small_stack<T: Send>(work: impl FnOnce() -> T + Send) -> Result<T, NoRecord> {
-    thread::scope(|scope| {
-        let handle = thread::Builder::new()
-            .stack_size(STACK_BYTES)
-            .spawn_scoped(scope, work)
-            .map_err(|error| NoRecord {
-                reason: format!("thread did not start: {error}"),
-            })?;
-        handle.join().map_err(|_| NoRecord {
-            reason: "the run panicked".to_owned(),
-        })
-    })
-}
-
-fn record(
-    run: &Result<Evaluation, CallFailure>,
-    meter: &Meter,
-) -> Result<ComparedRecord, NoRecord> {
-    ComparedRecord::build(run, meter).map_err(|unencodable| NoRecord {
-        reason: format!("unencodable_value: {unencodable}"),
-    })
-}
-
-/// The `Meter` of a run: a fresh one at the case's limits, no shared handle.
-fn fresh_meter(admitted: &Admitted) -> Meter {
-    Meter::new(admitted.limits())
-}
-
 /// The std reference: `CheckedPackageEvaluation::call`.
 pub(crate) struct StdSide<'a> {
     admitted: &'a AdmittedSet,
@@ -137,49 +102,23 @@ impl<'a> StdSide<'a> {
 impl CaseEvaluator for StdSide<'_> {
     fn evaluate(&self, key: CaseKey<'_>, _case: &CaseRecord) -> Result<ComparedRecord, NoRecord> {
         let admitted = self.admitted.get(key)?;
-        on_small_stack(|| {
-            let mut meter = fresh_meter(admitted);
-            let name = QualifiedName::unqualified(admitted.name()).map_err(|_| NoRecord {
-                reason: "the function name is no identifier".to_owned(),
-            })?;
-            let run = admitted.package().call(
-                &name,
-                admitted.arguments().to_vec(),
-                &ObjectEnvironment::default(),
-                &mut meter,
-            );
-            record(&run, &meter)
-        })?
-    }
-}
-
-/// The units of `root`'s closure: `root` first, then its dependency closure.
-fn unit_views(root: &CheckedPackage) -> Vec<UnitView<'_>> {
-    let mut views = Vec::new();
-    let mut pending = vec![root];
-    let mut seen: BTreeSet<*const CheckedPackage> = BTreeSet::new();
-    while let Some(package) = pending.pop() {
-        if !seen.insert(std::ptr::from_ref(package)) {
-            continue;
-        }
-        let graph = package.checker_record();
-        views.push(UnitView {
-            functions: graph.checked().functions(),
-            scope: graph.checked().scope(),
-            dispatch: graph.checked().dispatch_tables(),
-        });
-        pending.extend(
-            package
-                .dependencies()
-                .values()
-                .map(|dependency| &**dependency),
+        let bounds = Bounds::new(admitted.limits(), Cancel::new());
+        let mut context = route_context(&bounds);
+        let arguments = copy_arguments(admitted, context.bounds(), context.builder())?;
+        let function =
+            QualifiedName::unqualified(admitted.name(), context.bounds(), context.builder())
+                .map_err(|error| NoRecord {
+                    reason: format!("the admitted function name remains bounded: {error:?}"),
+                })?;
+        let result = CheckedPackageEvaluation::call(
+            admitted.package(),
+            &function,
+            arguments,
+            &ObjectEnvironment::default(),
+            &mut context,
         );
+        compared_record(&result, &bounds)
     }
-    views
-}
-
-fn environment() -> ClosureEnvironment {
-    ClosureEnvironment::with_unresolved_references(ObjectClosure::default())
 }
 
 /// The `no_std` interpreter's value entry over the same admitted case.
@@ -190,30 +129,198 @@ pub(crate) struct NoStdSide<'a> {
 impl CaseEvaluator for NoStdSide<'_> {
     fn evaluate(&self, key: CaseKey<'_>, _case: &CaseRecord) -> Result<ComparedRecord, NoRecord> {
         let admitted = self.admitted.get(key)?;
-        on_small_stack(|| {
-            let mut meter = fresh_meter(admitted);
-            let environment = environment();
-            let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> =
-                Registry::new(FunctionClosure::new(unit_views(admitted.package())));
-            let run = registry
-                .begin_call(
-                    admitted.identity().clone(),
-                    admitted.arguments().to_vec(),
-                    SessionLimits::default(),
-                    &environment,
-                    &mut meter,
-                )
-                .and_then(filament_eval::Session::run);
-            record(&run, &meter)
-        })?
+        let bounds = Bounds::new(admitted.limits(), Cancel::new());
+        let mut context = route_context(&bounds);
+        let arguments = copy_arguments(admitted, context.bounds(), context.builder())?;
+        let result = run_no_std_entry(admitted, Entry::Value, arguments, &mut context)?;
+        compared_record(&result, &bounds)
     }
+}
+
+/// A fresh evaluator-owned route context with the case's value limits and
+/// the fixture storage ceilings used by the corpus harness.
+fn route_context(bounds: &Bounds) -> EvalContext<'_> {
+    EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits {
+            pending_bytes: RUNNER_STORAGE_BYTES,
+            builder_bytes: RUNNER_STORAGE_BYTES,
+        },
+        StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}
+
+/// Copy the admitted arguments under the exact limits this evaluator will
+/// enforce for the case.
+fn copy_arguments(
+    admitted: &Admitted,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<Value>, NoRecord> {
+    admitted
+        .arguments()
+        .iter()
+        .map(|argument| {
+            argument
+                .checked_copy(bounds, storage)
+                .map_err(|stop| NoRecord {
+                    reason: format!("an admitted argument remains bounded: {stop:?}"),
+                })
+        })
+        .collect()
+}
+
+/// Serialize one bounded evaluation using its caller's value limits and a
+/// finite workspace dedicated to the compared-record representation.
+fn compared_record(
+    result: &Result<filament_eval::Evaluation, filament_eval::CallFailure>,
+    bounds: &Bounds,
+) -> Result<ComparedRecord, NoRecord> {
+    let storage = StorageBudget::new(StorageClass::Builder, RUNNER_STORAGE_BYTES);
+    ComparedRecord::build(result, bounds, &storage).map_err(|error| NoRecord {
+        reason: format!("the bounded evaluator result is recordable: {error:?}"),
+    })
+}
+
+/// The checked closure over one admitted package.
+fn function_closure(admitted: &Admitted) -> FunctionClosure<'_, ClosureEnvironment> {
+    let checked = admitted.package().checked();
+    FunctionClosure::new(vec![UnitView {
+        functions: checked.functions(),
+        scope: checked.scope(),
+        dispatch: checked.dispatch_tables(),
+    }])
+}
+
+/// Run the no-std value entry or either clause regime in an owned context.
+fn run_no_std_entry(
+    admitted: &Admitted,
+    entry: Entry,
+    arguments: Vec<Value>,
+    context: &mut EvalContext<'_>,
+) -> Result<Result<filament_eval::Evaluation, filament_eval::CallFailure>, NoRecord> {
+    let mut registry = filament_eval::Registry::new(function_closure(admitted));
+    let environment = ClosureEnvironment::default();
+    let result = match entry {
+        Entry::Reference => {
+            return Err(NoRecord {
+                reason: "the reference entry uses the standard evaluator".to_owned(),
+            });
+        }
+        Entry::Value => registry
+            .begin_call(
+                admitted.identity().clone(),
+                arguments,
+                filament_eval::SessionLimits::default(),
+                &environment,
+                context.exec_mut(),
+            )
+            .and_then(filament_eval::Session::run),
+        Entry::Clause(regime) => {
+            let expression =
+                checked_call_expression(admitted, context.bounds(), context.builder())?;
+            let request = ClauseRequest::new(ClauseForm::Expression(expression), regime);
+            registry
+                .begin_clause(
+                    request,
+                    arguments,
+                    filament_eval::SessionLimits::default(),
+                    &environment,
+                    context.exec_mut(),
+                )
+                .and_then(filament_eval::Session::run)
+        }
+    };
+    Ok(result)
+}
+
+/// Check and own the application expression `f(p0, .., pn)` for the clause
+/// entry, copying checked terms under the same context bounds as evaluation.
+fn checked_call_expression(
+    admitted: &Admitted,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Arc<filament_checked::model::expression::CheckedExpression>, NoRecord> {
+    let package = admitted.package();
+    let callable = package
+        .checked()
+        .functions()
+        .callable(admitted.name())
+        .ok_or_else(|| NoRecord {
+            reason: "the admitted function remains callable by name".to_owned(),
+        })?;
+    let names = (0..callable.parameters().len())
+        .map(|index| format!("p{index}"))
+        .collect::<Vec<_>>();
+    let parameters = names
+        .iter()
+        .zip(callable.parameters())
+        .map(|(name, (_, value_type))| {
+            value_type
+                .checked_copy(bounds, storage)
+                .map(|value_type| (name.clone(), value_type))
+                .map_err(|stop| NoRecord {
+                    reason: format!("the checked parameter remains bounded: {stop:?}"),
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let call = Expression::call(
+        admitted.name().to_owned(),
+        names.into_iter().map(Expression::name).collect(),
+    );
+    let record = package
+        .checker_record()
+        .check_expression(
+            parameters,
+            &call,
+            Some(callable.result()),
+            CheckMode::Linked,
+            CheckingLimits::default(),
+        )
+        .map_err(|error| NoRecord {
+            reason: format!("the admitted call expression checks: {error:?}"),
+        })?;
+    let term = record.term();
+    let parameters = term
+        .parameters()
+        .iter()
+        .map(|(name, value_type)| {
+            value_type
+                .checked_copy(bounds, storage)
+                .map(|value_type| (name.clone(), value_type))
+                .map_err(|stop| NoRecord {
+                    reason: format!("the checked expression parameter remains bounded: {stop:?}"),
+                })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let body = term
+        .body()
+        .checked_copy(bounds, storage)
+        .map_err(|stop| NoRecord {
+            reason: format!("the checked call body remains bounded: {stop:?}"),
+        })?;
+    let formed_units = term
+        .formed_units()
+        .checked_copy(bounds, storage)
+        .map_err(|stop| NoRecord {
+            reason: format!("the checked call units remain bounded: {stop:?}"),
+        })?;
+    Ok(Arc::new(filament_checked::construct::checked_expression(
+        parameters,
+        body,
+        term.slots(),
+        formed_units,
+    )))
 }
 
 /// The three entries FR-406-AC-2 compares over the case's expression
 /// `f(p0..pn)`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Entry {
-    /// The std reference: `CheckedPackageEvaluation::evaluate`.
+    /// The std reference entry.
     Reference,
     /// The `no_std` value entry: `begin_expression`.
     Value,
@@ -221,81 +328,31 @@ pub(crate) enum Entry {
     Clause(Regime),
 }
 
-/// The checked expression `f(p0..pn)` of an admitted case, its parameters typed
-/// as `f`'s declared parameters.
-fn application(
-    admitted: &Admitted,
-) -> Result<filament_checked::model::expression::ExpressionRecord, NoRecord> {
-    let graph = admitted.package().checker_record();
-    let callable = graph
-        .checked()
-        .functions()
-        .callable(admitted.name())
-        .ok_or_else(|| NoRecord {
-            reason: "the function is not callable".to_owned(),
-        })?;
-    let parameters: Vec<(String, filament_exact::ValueType)> = callable
-        .parameters()
-        .iter()
-        .enumerate()
-        .map(|(position, (_, value_type))| (format!("p{position}"), value_type.clone()))
-        .collect();
-    let arguments = parameters
-        .iter()
-        .map(|(name, _)| Expression::name(name.clone()))
-        .collect();
-    graph
-        .check_expression(
-            parameters,
-            &Expression::call(admitted.name().to_owned(), arguments),
-            None,
-            CheckMode::Linked,
-            CheckingLimits::default(),
-        )
-        .map_err(|refusal| NoRecord {
-            reason: format!("the application expression did not check: {refusal:?}"),
-        })
-}
-
 /// One run of `entry` over the admitted case's application expression.
 pub(crate) fn run_entry(admitted: &Admitted, entry: Entry) -> Result<ComparedRecord, NoRecord> {
-    on_small_stack(|| {
-        let expression = application(admitted)?;
-        let mut meter = fresh_meter(admitted);
-        let arguments = admitted.arguments().to_vec();
-        let run = match entry {
-            Entry::Reference => admitted.package().evaluate(
-                &expression,
+    let bounds = Bounds::new(admitted.limits(), Cancel::new());
+    let mut context = route_context(&bounds);
+    let arguments = copy_arguments(admitted, context.bounds(), context.builder())?;
+    let result = match entry {
+        Entry::Reference => {
+            let function =
+                QualifiedName::unqualified(admitted.name(), context.bounds(), context.builder())
+                    .map_err(|error| NoRecord {
+                        reason: format!("the admitted function name remains bounded: {error:?}"),
+                    })?;
+            CheckedPackageEvaluation::call(
+                admitted.package(),
+                &function,
                 arguments,
                 &ObjectEnvironment::default(),
-                &mut meter,
-            ),
-            Entry::Value | Entry::Clause(_) => {
-                let environment = environment();
-                let mut registry: Registry<FunctionClosure<'_, ClosureEnvironment>> =
-                    Registry::new(FunctionClosure::new(unit_views(admitted.package())));
-                let checked = Arc::new(expression.term().clone());
-                let session = match entry {
-                    Entry::Clause(regime) => registry.begin_clause(
-                        ClauseRequest::new(ClauseForm::Expression(checked), regime),
-                        arguments,
-                        SessionLimits::default(),
-                        &environment,
-                        &mut meter,
-                    ),
-                    _ => registry.begin_expression(
-                        InterpInput::Checked(checked),
-                        arguments,
-                        SessionLimits::default(),
-                        &environment,
-                        &mut meter,
-                    ),
-                };
-                session.and_then(filament_eval::Session::run)
-            }
-        };
-        record(&run, &meter)
-    })?
+                &mut context,
+            )
+        }
+        Entry::Value | Entry::Clause(_) => {
+            run_no_std_entry(admitted, entry, arguments, &mut context)?
+        }
+    };
+    compared_record(&result, &bounds)
 }
 
 /// A case's `Value` of the first integer result, for the hand-derived tables.

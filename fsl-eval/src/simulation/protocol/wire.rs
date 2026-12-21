@@ -3,6 +3,7 @@
 //! FR-426, FR-429, FR-430, FR-438): each is the member's typed canonical
 //! form, written through the one canonical writer.
 
+use crate::context::EvalContext;
 use filament_exact::{ObjectReference, Value, ValueType};
 use serde_json::Value as Json;
 
@@ -11,6 +12,7 @@ use super::fairness::ProtocolFairness;
 use super::identity::{BlockedThread, ProtocolTransition, SendRecord, WaitCause};
 use super::over_value;
 use crate::model_subject::ModelInstance;
+use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::model::encode::Enc;
 use crate::simulation::model::{ModelSimulationRequest, ModelSystem};
 use crate::simulation::Location;
@@ -85,31 +87,63 @@ pub fn blocked_json(blocked: &BlockedThread) -> Option<Json> {
 /// The reference the protocol clause `protocol`'s `over` parameter is bound
 /// to under `over`, over the model `simulation` describes (FSpec FR-433's
 /// `subject.over`), or `None` when the model refuses it.
+///
+/// # Errors
+/// The stop of admitting the model or binding `over` under `ctx`.
 #[implements("FR-125-AC-9")]
 pub fn over_reference(
     simulation: ModelSimulationRequest<'_>,
     protocol: &str,
     over: &ModelInstance,
-) -> Option<ObjectReference> {
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<ObjectReference>, ExpansionStop> {
+    use fsl_semantics::model::observation::AdmissionFailure;
     let input = simulation.input.clone();
     let evaluator = input.evaluator;
-    let model = ModelSystem::new(simulation).ok()?;
+    let model = match ModelSystem::new(simulation, ctx) {
+        Ok(model) => model,
+        Err(AdmissionFailure::Stopped(stop)) => return Err(ExpansionStop::from_stop(stop)),
+        Err(_) => return Ok(None),
+    };
     if let Some(protocol) = evaluator.protocol(protocol) {
-        return match over_value(&model, protocol, over).ok()? {
-            Value::Reference(reference) => Some(reference),
-            _ => None,
+        return match over_value(&model, protocol, over, ctx) {
+            Ok(Value::Reference(reference)) => Ok(Some(reference)),
+            Err(super::ProtocolRefusal::InitialStop(stop)) => Err(stop),
+            Ok(_) | Err(_) => Ok(None),
         };
     }
-    input.evaluator.package_protocol(protocol)?;
-    let program = super::PackageProtocolProgram::new(&input, protocol, &[]).ok()?;
-    let ValueType::Reference(object_type) = &program.over_type else {
-        return None;
-    };
-    let instances = model.instances(&program.over_type).ok()?;
-    if !instances.contains(over) {
-        return None;
+    if input.evaluator.package_protocol(protocol).is_none() {
+        return Ok(None);
     }
-    model.written_reference(object_type.clone(), over).ok()
+    let program = match super::PackageProtocolProgram::new(&input, protocol, &[], ctx) {
+        Ok(program) => program,
+        Err(super::PackageProgramRefusal::Stopped(stop)) => {
+            return Err(ExpansionStop::from_stop(stop));
+        }
+        Err(_) => return Ok(None),
+    };
+    let ValueType::Reference(object_type) = &program.over_type else {
+        return Ok(None);
+    };
+    let instances = match model.instances(&program.over_type, ctx.bounds(), ctx.builder()) {
+        Ok(instances) => instances,
+        Err(
+            crate::simulation::NotSimulated::Stopped(stop)
+            | crate::simulation::NotSimulated::Extent(
+                fsl_semantics::family::ClassifyFailure::Stopped(stop),
+            ),
+        ) => {
+            return Err(ExpansionStop::from_stop(stop));
+        }
+        Err(_) => return Ok(None),
+    };
+    if !instances.contains(over) {
+        return Ok(None);
+    }
+    Ok(model
+        .written_reference(object_type.clone(), over, ctx.bounds(), ctx.builder())
+        .map_err(ExpansionStop::from_stop)?
+        .ok())
 }
 
 /// A native transition identity through its original borrowed codec and controls.
@@ -120,15 +154,9 @@ pub fn over_reference(
 pub fn transition_bytes_with_budget(
     transition: &ProtocolTransition,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
-    let scope = super::ProtocolKeyScope {
-        budget: std::cell::RefCell::new(budget),
-        cancel,
-        identity,
-        refused: std::cell::RefCell::new(None),
-    };
+    let scope = super::ProtocolKeyScope::new(identity, ctx);
     scope.canonical(|writer| {
         super::ProtocolWireEncode::encode_protocol_wire_into(transition, writer, &mut |reason| {
             scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
@@ -144,15 +172,9 @@ pub fn transition_bytes_with_budget(
 pub fn send_record_bytes_with_budget(
     record: &SendRecord,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-    cancel: &filament_exact::Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<u8>, crate::simulation::model::ModelKeyError> {
-    let scope = super::ProtocolKeyScope {
-        budget: std::cell::RefCell::new(budget),
-        cancel,
-        identity,
-        refused: std::cell::RefCell::new(None),
-    };
+    let scope = super::ProtocolKeyScope::new(identity, ctx);
     scope.canonical(|writer| {
         super::ProtocolWireEncode::encode_protocol_wire_into(record, writer, &mut |reason| {
             scope.fail(crate::simulation::model::ModelKeyError::Unsupported(reason))
@@ -168,26 +190,19 @@ impl<M: super::MemoryModel> super::ProtocolSystem<'_, M> {
         &self,
         transition: &ProtocolTransition,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn crate::simulation::model::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<Vec<u8>>, crate::simulation::model::ModelKeyError> {
         let Some(value) = transition.binder_record() else {
             return Ok(None);
         };
-        let scope = super::ProtocolKeyScope {
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            identity,
-            refused: std::cell::RefCell::new(None),
-        };
+        let scope = super::ProtocolKeyScope::new(identity, ctx);
         scope
             .canonical(|writer| {
                 crate::simulation::model::encode::write_value_into(
                     value,
                     self.model.typing(),
                     identity,
-                    &mut super::ProtocolModelBudget(&scope),
-                    cancel,
+                    ctx,
                     writer,
                 )
                 .map_err(|error| scope.fail(error))

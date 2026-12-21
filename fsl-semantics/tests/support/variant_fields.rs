@@ -24,7 +24,8 @@ use serde_json::{json, Value};
     reason = "a test binary also loads the K2 builder directly"
 )]
 mod base;
-pub(crate) use base::{id, PACKAGE};
+pub(crate) use base::id;
+pub(crate) const PACKAGE: &str = base::PACKAGE;
 
 /// A variant type's source position, which the reader requires of every
 /// case.

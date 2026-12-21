@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-898: evaluate a checked finite-hyperproperty over its request population.
 
-use filament_exact::{FieldValue, Meter, OptionValue, Value, ValueType};
+use filament_exact::{FieldValue, OptionValue, Value, ValueType};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::hyper::{
     evaluate_finite_hyper, FiniteHyperOutcome, FinitePopulationError, FiniteQuantifier,
     FiniteTrace, FiniteTraceClosure, FiniteTracePopulation, FiniteTupleOutcome,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_eval::context::EvalContext;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::{FiniteHyperReplayFailure, FiniteHyperReplayRequest, PopulationDocument};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -19,7 +20,7 @@ use crate::analyze::{AnalyzeLimits, ClaimItem, FiniteHyperItem};
 use fsl_semantics::model::observation::{admit_record_sample, PathStep};
 use ix_trace_rs::implements;
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 struct FiniteRecord {
     values: Vec<Value>,
     source: Json,
@@ -39,8 +40,8 @@ impl PartialEq for FiniteRecord {
 pub(super) fn item<'a>(
     analysis: &'a RunInput<'a>,
     binding: &SubjectBinding<'a>,
-    item: &ClaimItem,
-    form: &FiniteHyperItem,
+    item: &'a ClaimItem,
+    form: &'a FiniteHyperItem,
     limits: &AnalyzeLimits,
 ) -> AnalyzeItem<'a> {
     let package = analysis.package;
@@ -60,6 +61,8 @@ pub(super) fn item<'a>(
         fsl_route::Mode::Bounded,
         crate::model_check::manifest::BACKEND_ID,
         move |cancel| {
+            let root = limits.route_root(cancel);
+            let mut exec = root.exec();
             let Some(reference) = request.options.traces.as_ref() else {
                 return invalid_population(
                     None,
@@ -97,7 +100,14 @@ pub(super) fn item<'a>(
                     "finite trace population header is invalid".to_owned(),
                 );
             }
-            let expression = package.checker_record().finite_hyper_expression(form.clause.name());
+            let expression = match package.checker_record().finite_hyper_expression(
+                form.clause.name(),
+                exec.bounds(),
+                exec.builder(),
+            ) {
+                Ok(expression) => expression,
+                Err(stop) => return stop_refusal(&exec, stop),
+            };
             let Some(expression) = expression else {
                 return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
                     "runtime_invariant",
@@ -106,18 +116,6 @@ pub(super) fn item<'a>(
             };
             let types = package.checked().scope().types();
             let enums = package.checked().scope().enums();
-            let supplied_run = match filament_semantic_value::supplied_stop::SuppliedRun::new(
-                filament_semantic_value::supplied_stop::SuppliedLimits::default(),
-                filament_exact::Cancel::new(),
-            ) {
-                Ok(run) => std::sync::Mutex::new(run),
-                Err(_) => {
-                    return EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )))
-                }
-            };
             let record_fields: Vec<_> = expression
                 .term()
                 .parameters()
@@ -169,7 +167,7 @@ pub(super) fn item<'a>(
                         &ValueType::Composite(form.clause.record().clone()),
                         types,
                         enums,
-                        &supplied_run,
+                        exec.route(),
                     ) {
                         Ok(value) => value,
                         Err(fsl_replay::spine::CanonicalValueReadError::Defect(defect)) => {
@@ -211,9 +209,15 @@ pub(super) fn item<'a>(
                         }
                     };
                     let admitted =
-                        match admit_record_sample(types, form.clause.record(), &encoded_fields) {
+                        match admit_record_sample(
+                            types,
+                            form.clause.record(),
+                            &encoded_fields,
+                            exec.bounds(),
+                            exec.builder(),
+                        ) {
                             Ok(value) => value,
-                            Err(error) => {
+                            Err(fsl_semantics::model::observation::RecordFailure::Record(error)) => {
                                 let pointer = admission_pointer(
                                     &format!("{state_pointer}/fields"),
                                     &error.path,
@@ -227,6 +231,9 @@ pub(super) fn item<'a>(
                                         )
                                     });
                                 return invalid_at(pointer, message);
+                            }
+                            Err(fsl_semantics::model::observation::RecordFailure::Stopped(stop)) => {
+                                return stop_refusal(&exec, stop);
                             }
                         };
                     let Value::Composite(admitted) = admitted else {
@@ -251,10 +258,24 @@ pub(super) fn item<'a>(
                         .enumerate()
                     {
                         match slot {
-                            FieldValue::Present(value) => values.push(value.clone()),
+                            FieldValue::Present(value) => match value.checked_copy(exec.bounds(), exec.builder()) {
+                                Ok(value) => values.push(value),
+                                Err(stop) => return stop_refusal(&exec, stop),
+                            },
                             FieldValue::Absent | FieldValue::Null => match field_type {
                                 ValueType::Option(payload) => {
-                                    values.push(OptionValue::none((**payload).clone()));
+                                    match payload.checked_copy(exec.bounds(), exec.builder()) {
+                                        Ok(payload) => match OptionValue::construct(
+                                            payload,
+                                            None,
+                                            exec.bounds(),
+                                            exec.builder(),
+                                        ) {
+                                            filament_exact::Outcome::Completed(value) => values.push(value),
+                                            filament_exact::Outcome::Stopped(stop) => return stop_refusal(&exec, stop),
+                                        },
+                                        Err(stop) => return stop_refusal(&exec, stop),
+                                    }
                                 }
                                 _ => {
                                     let Some((_, field_name)) =
@@ -319,8 +340,7 @@ pub(super) fn item<'a>(
                 }
             };
             let quantifiers = finite_quantifiers(&form);
-            let mut meter = Meter::new(limits.subject.meter);
-            let mut meter_stop = None;
+            let mut stop_cause = None;
             let evaluated =
                 evaluate_finite_hyper(&population, form.clause.bound(), &quantifiers, |selected| {
                     let max_positions = selected
@@ -336,21 +356,50 @@ pub(super) fn item<'a>(
                                 aligned = false;
                                 break;
                             };
-                            arguments.extend(record.values.iter().cloned());
+                            for value in &record.values {
+                                match value.checked_copy(exec.bounds(), exec.builder()) {
+                                    Ok(value) => arguments.push(value),
+                                    Err(stop) => {
+                                        stop_cause = Some(stop_cause_from_kernel(&exec, stop));
+                                        return FiniteTupleOutcome::Incomplete;
+                                    }
+                                }
+                            }
                         }
                         if !aligned {
                             return FiniteTupleOutcome::Incomplete;
                         }
-                        let Some(evaluation) = package
-                            .evaluate(
-                                &expression,
-                                arguments,
-                                &ObjectEnvironment::default(),
-                                &mut meter,
-                            )
-                            .ok()
-                        else {
-                            return FiniteTupleOutcome::Incomplete;
+                        let evaluation = match package.evaluate(
+                            &expression,
+                            arguments,
+                            &ObjectEnvironment::default(),
+                            &mut exec,
+                        ) {
+                            Ok(evaluation) => evaluation,
+                            Err(failure) => {
+                                let cause = match failure {
+                                    filament_eval::CallFailure::Cancelled(source) => {
+                                        fsl_replay::IncompleteCause::Cancelled { source }
+                                    }
+                                    filament_eval::CallFailure::Supplied(stop) => {
+                                        match stop.cause {
+                                            filament_semantic_value::supplied_stop::SuppliedCause::Cancelled(source) => {
+                                                fsl_replay::IncompleteCause::Cancelled { source }
+                                            }
+                                            _ => fsl_replay::IncompleteCause::ResourceExhausted,
+                                        }
+                                    }
+                                    filament_eval::CallFailure::Storage { .. } => {
+                                        fsl_replay::IncompleteCause::ResourceExhausted
+                                    }
+                                    _ => match exec.poll() {
+                                        Ok(()) => fsl_replay::IncompleteCause::ResourceExhausted,
+                                        Err(record) => crate::analyze::stop_cause(&record),
+                                    },
+                                };
+                                stop_cause = Some(cause);
+                                return FiniteTupleOutcome::Incomplete;
+                            }
                         };
                         match evaluation.outcome {
                             filament_eval::FamilyOutcome::Evaluated(
@@ -362,18 +411,6 @@ pub(super) fn item<'a>(
                                 return FiniteTupleOutcome::False {
                                     position: position as u64,
                                 };
-                            }
-                            filament_eval::FamilyOutcome::Evaluated(
-                                filament_exact::Outcome::Incomplete(incomplete),
-                            ) => {
-                                meter_stop = Some(fsl_replay::IncompleteCause::LimitReached {
-                                    limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                        counter: incomplete.limit_kind,
-                                    },
-                                    value: incomplete.limit,
-                                    required: None,
-                                });
-                                return FiniteTupleOutcome::Incomplete;
                             }
                             _ => return FiniteTupleOutcome::Incomplete,
                         }
@@ -390,7 +427,7 @@ pub(super) fn item<'a>(
                 }
                 FiniteHyperOutcome::Inconclusive => {
                     EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
-                        terminal: match meter_stop {
+                        terminal: match stop_cause {
                             Some(cause) => fsl_replay::TerminalRecord::incomplete(
                                 request_index,
                                 backend,
@@ -415,38 +452,23 @@ pub(super) fn item<'a>(
                         claim: request.claim.clone(),
                         binding: binding.clone(),
                         traces: reference.clone(),
-                        accounting: limits.subject.meter,
+                        accounting: limits.value,
                         cancel,
                     };
                     let reproduced = match fsl_replay::reproduce_finite_hyper_refutation(
                         &replay_request,
                         &false_tuples,
+                        &mut exec,
                     ) {
                         Ok(Some(reproduced)) => reproduced,
-                        Err(FiniteHyperReplayFailure::Accounting(incomplete)) => {
-                            return EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
-                                terminal: fsl_replay::TerminalRecord::incomplete(
-                                    request_index,
-                                    backend,
-                                    fsl_replay::IncompleteCause::LimitReached {
-                                        limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                                            counter: incomplete.limit_kind,
-                                        },
-                                        value: incomplete.limit,
-                                        required: None,
-                                    },
-                                ),
-                                counterexample: None,
-                            }));
-                        }
                         Err(FiniteHyperReplayFailure::Refused(
-                            fsl_replay::ReplayRefusal::Cancelled(source),
+                            fsl_replay::ReplayRefusal::Stopped(record),
                         )) => {
                             return EngineReport::FiniteHyper(Box::new(FiniteHyperReport {
                                 terminal: fsl_replay::TerminalRecord::incomplete(
                                     request_index,
                                     backend,
-                                    fsl_replay::IncompleteCause::Cancelled { source },
+                                    crate::analyze::stop_cause(&record),
                                 ),
                                 counterexample: None,
                             }));
@@ -479,6 +501,25 @@ pub(super) fn item<'a>(
     .at_claim(package, fsl_route::request::ItemKind::Formula, &item.claim)
 }
 
+fn stop_refusal(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> EngineReport {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record))),
+        Err(_) => EngineReport::Refused(Refusal::Failed(CatalogCode::new(
+            "runtime_invariant",
+            "established-invariant-broken",
+        ))),
+    }
+}
+
+fn stop_cause_from_kernel(
+    exec: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> fsl_replay::IncompleteCause {
+    exec.portable_stop(stop, None)
+        .map(|record| crate::analyze::stop_cause(&record))
+        .unwrap_or(fsl_replay::IncompleteCause::ResourceExhausted)
+}
+
 fn population_header_is_valid(document: &PopulationDocument, expected_record_type: String) -> bool {
     document.format == fsl_foundation::wire_format::WireFormat::TracePopulation.as_str()
         && matches!(document.closure.as_str(), "closed" | "open")
@@ -509,6 +550,25 @@ fn canonical_read_refusal(refusal: fsl_replay::spine::RunRefusal) -> Refusal {
     if let Some(source) = refusal.cancel_cause() {
         return Refusal::Incomplete(IncompleteCause::Cancelled { source });
     }
+    let refusal = match refusal {
+        fsl_replay::spine::RunRefusal::Stopped(stop) => {
+            return Refusal::Incomplete(IncompleteCause::Stopped { stop });
+        }
+        fsl_replay::spine::RunRefusal::KernelStop(stop) => {
+            if let Some(requested) =
+                fsl_replay_base::shared_wire::diagnostic::stop_allocation_bytes(&stop)
+            {
+                return Refusal::Allocation {
+                    requested,
+                    location: None,
+                };
+            }
+            return Refusal::ReplayMaterialization(Box::new(
+                fsl_replay::ReplayRefusal::ValueMaterialization(stop),
+            ));
+        }
+        other => other,
+    };
 
     let category = refusal.category();
     let code = refusal.code();

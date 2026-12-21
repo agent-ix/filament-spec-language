@@ -1,4 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+fn fixture_node_key(
+    package: &str,
+    path: Vec<filament_exact::PathSegment>,
+    ordinal: u64,
+) -> filament_exact::NodeKey {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    filament_exact::NodeKey::construct(
+        package.to_owned(),
+        path,
+        ordinal,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture node key is admitted")
+}
+
+fn fixture_node_key_text(key: &filament_exact::NodeKey) -> String {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    fsl_foundation::node_wire::node_key_to_text(key, fixture.bounds(), fixture.storage())
+        .expect("fixture node key text is admitted")
+        .as_str()
+        .to_owned()
+}
+
+fn fixture_witness_line(
+    witness: &serde_json::Value,
+    sources: &RenderSources,
+) -> Option<String> {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
+    let wire = fsl_foundation::identity_text::WireLimits::new(
+        fixture.bounds(),
+        fixture.storage(),
+    );
+    witness_line(witness, sources, &wire).expect("fixture witness text is bounded")
+}
+
 #[test]
 #[trace("FR-865-AC-2")]
 fn text_witness_renders_shop_paid_short_operands_in_source_order() {
@@ -16,28 +52,25 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             })
             .expect("fixture span is valid")
     };
-    let receiver = filament_exact::NodeKey::new(
+    let receiver = fixture_node_key(
         "paid-short",
         vec![filament_exact::PathSegment::Text("receiver".to_owned())],
         0,
-    )
-    .expect("receiver key is valid");
-    let int_type = filament_exact::NodeKey::new(
+    );
+    let int_type = fixture_node_key(
         "paid-short",
         vec![filament_exact::PathSegment::Text("scalar_type".to_owned())],
         0,
-    )
-    .expect("type key is valid");
-    let record_type = filament_exact::NodeKey::new(
+    );
+    let record_type = fixture_node_key(
         "paid-short",
         vec![filament_exact::PathSegment::Text(
             "composite_type".to_owned(),
         )],
         0,
-    )
-    .expect("record key is valid");
+    );
     let field = |name: &str| {
-        filament_exact::NodeKey::new(
+        fixture_node_key(
             "paid-short",
             vec![
                 filament_exact::PathSegment::Text("expression".to_owned()),
@@ -53,11 +86,10 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             ],
             0,
         )
-        .expect("field key is valid")
     };
     let charged = field("charged");
     let total = field("total");
-    let comparison = filament_exact::NodeKey::new(
+    let comparison = fixture_node_key(
         "paid-short",
         vec![
             filament_exact::PathSegment::Text("expression".to_owned()),
@@ -69,12 +101,11 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             filament_exact::PathSegment::Node(int_type.clone()),
         ],
         0,
-    )
-    .expect("comparison key is valid");
+    );
     let occurrence = |node| {
         OccurrenceKey::new(
             node,
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), 0),
+            fsl_replay::test_support::fixture_origin("expression", 0),
         )
     };
     let source_map = PackageSourceMap::from_entries([
@@ -92,8 +123,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     };
     let witness = serde_json::json!({
         "deciding_comparison": {
-            "node_id": fsl_foundation::node_wire::node_key_to_text(&comparison)
-                .expect("comparison encodes"),
+            "node_id": fixture_node_key_text(&comparison),
             "role": "expression",
             "ordinal": 0
         },
@@ -104,11 +134,11 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     });
 
     assert_eq!(
-        witness_line(&witness, &sources).as_deref(),
+        fixture_witness_line(&witness, &sources).as_deref(),
         Some("  witness: self.charged = 4000, self.total = 4200")
     );
 
-    let literal_comparison = filament_exact::NodeKey::new(
+    let literal_comparison = fixture_node_key(
         "paid-short",
         vec![
             filament_exact::PathSegment::Text("expression".to_owned()),
@@ -119,12 +149,10 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             filament_exact::PathSegment::Text("filament.op.integer.eq".to_owned()),
         ],
         0,
-    )
-    .expect("literal comparison key is valid");
+    );
     let literal_witness = serde_json::json!({
         "deciding_comparison": {
-            "node_id": fsl_foundation::node_wire::node_key_to_text(&literal_comparison)
-                .expect("literal comparison encodes")
+            "node_id": fixture_node_key_text(&literal_comparison)
         },
         "operands": [
             {"kind": "integer", "decimal": "4000"},
@@ -132,7 +160,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
         ]
     });
     assert_eq!(
-        witness_line(&literal_witness, &sources).as_deref(),
+        fixture_witness_line(&literal_witness, &sources).as_deref(),
         Some("  witness: self.charged = 4000, operand 2 = 7")
     );
 
@@ -146,13 +174,13 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
             .collect::<Vec<_>>()
     });
     assert_eq!(
-            witness_line(&many_operands, &RenderSources::from_sources([])).as_deref(),
+            fixture_witness_line(&many_operands, &RenderSources::from_sources([])).as_deref(),
             Some("  witness: operand 1 = 0, operand 2 = 1, operand 3 = 2, operand 4 = 3, operand 5 = 4, operand 6 = 5, operand 7 = 6, operand 8 = 7, ... (2 more)")
         );
 
     let without_map = RenderSources::from_sources(Vec::new());
     assert_eq!(
-        witness_line(&witness, &without_map).as_deref(),
+        fixture_witness_line(&witness, &without_map).as_deref(),
         Some("  witness: operand 1 = 4000, operand 2 = 4200")
     );
 
@@ -164,7 +192,7 @@ fn text_witness_renders_shop_paid_short_operands_in_source_order() {
         source_map: Some(Arc::new(partial_map)),
     };
     assert_eq!(
-        witness_line(&witness, &partial_sources).as_deref(),
+        fixture_witness_line(&witness, &partial_sources).as_deref(),
         Some("  witness: self.charged = 4000, operand 2 = 4200")
     );
 }
@@ -191,7 +219,7 @@ fn witness_fixture(
         SourceRegion::new(source.reference().clone(), start, end).expect("region is ordered")
     };
     let key = |path: Vec<filament_exact::PathSegment>, ordinal| {
-        filament_exact::NodeKey::new("fixture", path, ordinal).expect("fixture key is valid")
+        fixture_node_key("fixture", path, ordinal)
     };
     let text_segment = |text: &str| filament_exact::PathSegment::Text(text.to_owned());
     let children: Vec<_> = (0..child_count)
@@ -214,7 +242,7 @@ fn witness_fixture(
     let occurrence = |node: filament_exact::NodeKey, ordinal| {
         OccurrenceKey::new(
             node,
-            filament_exact::Origin::new(filament_exact::Role::new("expression"), ordinal),
+            fsl_replay::test_support::fixture_origin("expression", ordinal),
         )
     };
     let mut map_entries: Vec<(OccurrenceKey, Vec<SourceRegion>)> = entries
@@ -232,8 +260,7 @@ fn witness_fixture(
     let map = PackageSourceMap::from_entries(map_entries).expect("fixture map is valid");
     let witness = serde_json::json!({
         "deciding_comparison": {
-            "node_id": fsl_foundation::node_wire::node_key_to_text(&comparison)
-                .expect("comparison encodes"),
+            "node_id": fixture_node_key_text(&comparison),
             "role": "expression",
             "ordinal": 0
         },
@@ -251,7 +278,7 @@ fn witness_fixture(
 }
 
 fn line_of(fixture: &WitnessFixture) -> Option<String> {
-    witness_line(&fixture.witness, &fixture.sources)
+    fixture_witness_line(&fixture.witness, &fixture.sources)
 }
 
 /// Provenance: QSL-2871.
@@ -325,7 +352,7 @@ fn witness_without_operands_prints_no_line() {
         serde_json::json!({"operands": null, "deciding_comparison": null}),
         serde_json::json!({"operands": []}),
     ] {
-        assert_eq!(witness_line(&witness, &sources), None);
+        assert_eq!(fixture_witness_line(&witness, &sources), None);
     }
 }
 
@@ -385,6 +412,7 @@ fn witness_unreadable_regions_fall_back_without_panicking() {
 #[test]
 #[trace("FR-865-AC-2")]
 fn json_outcome_render_does_not_consult_optional_witness_source_map() {
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let document = OutcomeDocument::settled(
         fsl_replay::Operation::Monitor,
         Some(fsl_replay::OutcomeStage::S6a),
@@ -399,7 +427,8 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
         RenderForm::Json,
         &RenderSources::from_sources([]),
         RenderLimits::default(),
-        &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the JSON document renders");
     let with_map = render_outcome(
@@ -409,7 +438,8 @@ fn json_outcome_render_does_not_consult_optional_witness_source_map() {
             fsl_foundation::source::provenance::PackageSourceMap::default(),
         )),
         RenderLimits::default(),
-        &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the JSON document renders with retained source correspondence");
 
@@ -436,12 +466,18 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
     .expect("non-semantic outcome serializes");
     let incomplete = OutcomeDocument::from_call(
         &mut CallOutcome::Incomplete(CallIncomplete {
-            record: filament_exact::Incomplete {
-                limit_kind: filament_exact::LimitKind::WorkUnits,
-                limit: 0,
-                consumed: 0,
-                next_charge: filament_exact::Integer::from(1_u64),
-                charge_point: filament_exact::ChargePoint::FunctionCall,
+            stop: fsl_foundation::stop_record::StopRecord {
+                cause: fsl_foundation::stop_record::StopCause::ValueLimit,
+                setting: Some("value.integer_bits"),
+                bound: Some(0),
+                needed: Some(fsl_foundation::stop_record::StopNeeded {
+                    amount: filament_exact::Needed::Exact(1),
+                    unit: fsl_foundation::stop_record::StopUnit::Bits,
+                }),
+                location: None,
+                call_stack: Vec::new(),
+                position: None,
+                steps: None,
             },
             location: None,
         }),
@@ -459,7 +495,7 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
         "{incomplete_text}"
     );
     assert!(
-        incomplete_text.contains("accounting.work_units"),
+        incomplete_text.contains("value.integer_bits"),
         "{incomplete_text}"
     );
 
@@ -475,8 +511,8 @@ fn text_outcome_renders_execute_results_and_indeterminate_exit_code() {
 fn replay_text_faults_on_missing_results_and_row_labels() {
     use fsl_replay::{Operation, OutcomeDocument, OutcomeStage};
 
+    let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
     let limits = RenderLimits::default();
-    let cancel = Cancel::new();
     let render = |result| {
         let document =
             OutcomeDocument::new(Operation::Replay, Some(OutcomeStage::S8), Category::Success)
@@ -486,7 +522,8 @@ fn replay_text_faults_on_missing_results_and_row_labels() {
             RenderForm::Text,
             &RenderSources::from_sources([]),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         )
     };
 

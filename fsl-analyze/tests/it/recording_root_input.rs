@@ -5,6 +5,7 @@ use filament_checked::key::DeclarationKey;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{RuntimeValuePath, ValuePathSubject};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -17,19 +18,22 @@ pub(crate) fn caller_root(
     instance: &ModelInstance,
     observation: fsl_replay::ObservationIdentity,
 ) -> Value {
+    let fixture = FixtureContext::new();
     let declared = system
         .reference_model()
         .type_identity(object_type)
         .expect("the original checked model declares the selected object type");
     let object = system
-        .written_reference(declared, instance)
+        .written_reference(declared, instance, fixture.bounds(), fixture.storage())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .expect("the original model admits the selected object");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
+    let output_storage =
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 16_777_216);
     let mut path = fsl_replay::runtime_value_path_json(
         &RuntimeValuePath {
             observation,
@@ -37,8 +41,9 @@ pub(crate) fn caller_root(
             steps: Vec::new(),
         },
         Some(&mut output_owner),
+        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), &output_storage),
     )
-    .expect("the admitted fixture path has a wire representation");
+    .unwrap_or_else(|stop| std::panic::panic_any(stop));
     path.as_object_mut()
         .expect("the existing runtime path writer emits an object")
         .remove("root")
@@ -311,7 +316,7 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
                     workflow_bindings: None,
                 },
                 budget,
-                cancel,
+                &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::PreparationOutput(0),
                     form: "recording-publication-original-oracle",
@@ -382,7 +387,6 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
             let run = crate::analyze_cli_support::analyze_under(
                 &path,
                 &[
-                    (fsl_foundation::Setting::I2WorkUnits, 1_000_000_000),
                     (fsl_foundation::Setting::I2NativeJoinStorage, 1_000_000_000),
                     (fsl_foundation::Setting::I2ReadStorageBytes, 1_000_000_000),
                 ],

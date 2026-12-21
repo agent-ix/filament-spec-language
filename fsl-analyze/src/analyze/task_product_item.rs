@@ -33,7 +33,8 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::{Budget, OutputAdmission};
+use fsl_eval::context::EvalContext;
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
@@ -46,6 +47,7 @@ use super::timed_item::{certificate_limits, with_stated, zone_limits};
 use super::{AnalyzeItem, EngineReport, Refusal};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::ZoneCertificateScope;
+use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
 
 #[cfg(test)]
 mod clock_order;
@@ -86,9 +88,9 @@ pub enum ProofVerdict {
     /// A limit or a cancel stopped the pass.
     Stopped(fsl_replay::IncompleteCause),
     /// The original pass stop retained with its terminal settlement.
-    StoppedShared(std::sync::Arc<fsl_replay::IncompleteCause>),
+    StoppedShared(SharedOutput<fsl_replay::IncompleteCause>),
     /// The original checker stop retained with its terminal settlement.
-    CheckedStoppedShared(std::sync::Arc<fsl_replay::IncompleteCause>),
+    CheckedStoppedShared(SharedOutput<fsl_replay::IncompleteCause>),
     /// The original checker rejection and its admitted shared locus.
     CheckedRejectedShared {
         /// The failed checker rule.
@@ -109,8 +111,8 @@ impl TaskProof {
     pub(super) fn into_settlement(
         self,
         outcome: &crate::zone_check::TaskProductSearchOutcome,
-        owner: &mut OutputAdmission,
-    ) -> Result<(Self, Option<fsl_replay::TerminalValue>), (Box<Self>, OutputAdmissionFailure)>
+        ctx: &EvalContext<'_>,
+    ) -> Result<(Self, Option<fsl_replay::TerminalValue>), (Box<Self>, filament_exact::Stop)>
     {
         use fsl_replay::{TerminalValue, ZoneCertificateVerdict};
         let closed = matches!(
@@ -120,32 +122,16 @@ impl TaskProof {
                 ..
             }
         );
-        let bytes = match &self.verdict {
-            ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(_)) => Some(shared_stop_bytes()),
-            ProofVerdict::Stopped(_) if closed => Some(shared_stop_bytes()),
-            ProofVerdict::CheckedStoppedShared(_) => Some(std::mem::size_of::<
-                std::sync::Arc<fsl_replay::IncompleteCause>,
-            >()),
-            ProofVerdict::StoppedShared(_) if closed => Some(std::mem::size_of::<
-                std::sync::Arc<fsl_replay::IncompleteCause>,
-            >()),
-            ProofVerdict::Checked(
-                ZoneCertificateVerdict::Accepted | ZoneCertificateVerdict::Rejected(_),
-            )
-            | ProofVerdict::Stopped(_)
-            | ProofVerdict::StoppedShared(_)
-            | ProofVerdict::CheckedRejectedShared { .. }
-            | ProofVerdict::Uncertified
-            | ProofVerdict::Fault => None,
-        };
-        if let Some(bytes) = bytes {
-            if let Err(failure) = owner
-                .admit_work(1)
-                .and_then(|()| owner.admit_output_materialization(bytes))
-            {
-                return Err((Box::new(self), failure));
+        let needs_storage = matches!(&self.verdict, ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(_)))
+            || (closed && matches!(&self.verdict, ProofVerdict::Stopped(_)));
+        let storage = if needs_storage {
+            match RetainedOutput::<fsl_replay::IncompleteCause>::reserve(ctx.bounds(), ctx.builder()) {
+                Ok(storage) => Some(storage),
+                Err(stop) => return Err((Box::new(self), stop)),
             }
-        }
+        } else {
+            None
+        };
         let Self {
             verdict,
             certificate,
@@ -161,7 +147,9 @@ impl TaskProof {
             ),
             ProofVerdict::Checked(ZoneCertificateVerdict::Rejected(rejection)) => {
                 let rule = rejection.rule;
-                let at = match fsl_replay::SharedCertificateLocus::try_new(rejection.at, owner) {
+                let at = match fsl_replay::SharedCertificateLocus::try_new(
+                    rejection.at, ctx.bounds(), ctx.builder(),
+                ) {
                     Ok(at) => at,
                     Err((at, failure)) => {
                         return Err((
@@ -200,12 +188,12 @@ impl TaskProof {
                 )
             }
             ProofVerdict::Checked(ZoneCertificateVerdict::Stopped(cause)) => {
-                let cause = std::sync::Arc::new(cause);
+                let cause = RetainedOutput::from_reserved(cause, storage.expect("checked stop reserved"));
                 let value = TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause));
                 (ProofVerdict::CheckedStoppedShared(cause), Some(value))
             }
             ProofVerdict::Stopped(cause) if closed => {
-                let cause = std::sync::Arc::new(cause);
+                let cause = RetainedOutput::from_reserved(cause, storage.expect("closed stop reserved"));
                 let value = TerminalValue::IncompleteShared(std::sync::Arc::clone(&cause));
                 (ProofVerdict::StoppedShared(cause), Some(value))
             }
@@ -234,25 +222,12 @@ impl TaskProof {
     }
 }
 
-fn shared_stop_bytes() -> usize {
-    std::alloc::Layout::new::<(
-        std::sync::atomic::AtomicUsize,
-        std::sync::atomic::AtomicUsize,
-    )>()
-    .extend(std::alloc::Layout::new::<fsl_replay::IncompleteCause>())
-    .expect("the shared counters and fixed cause cell fit address space")
-    .0
-    .pad_to_align()
-    .size()
-        + 2 * std::mem::size_of::<std::sync::Arc<fsl_replay::IncompleteCause>>()
-}
-
 /// The bounded task-product result retained for FR-621 settlement.
 #[derive(Debug)]
 pub struct TaskProductReport {
     pub(crate) native_refutation: Option<fsl_replay::TerminalRecord>,
     pub(crate) readmission_entered: bool,
-    pub(crate) readmission_stop: Option<Box<filament_exact::Incomplete>>,
+    pub(crate) readmission_stop: Option<Box<fsl_foundation::stop_record::StopRecord>>,
     /// The symbolic proof attempt, made if the concrete search did not refute
     /// and was not cancelled.
     pub proof: Option<TaskProof>,
@@ -302,23 +277,13 @@ pub(super) fn prepared_item<'a>(
     cancel: &filament_exact::Cancel,
 ) -> Option<AnalyzeItem<'a>> {
     let selected = {
-        let (shared, _) = simulation.input.reference_budget()?;
-        let mut budget = match shared.lock() {
-            Ok(budget) => budget,
-            Err(_) => {
-                return Some(AnalyzeItem::new_with_output_admission(
-                    index,
-                    Capability::Schedulability,
-                    Some(DeclarationFamily::RealTime),
-                    Mode::Bounded,
-                    crate::zone_check::manifest::BACKEND_ID,
-                    move |_, _, _, _, _| Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
-                ))
-            }
-        };
+        simulation.input.reference_budget()?;
+        // The selection runs under the request's bounds and cancel.
+        let root = limits.route_root(cancel);
+        let exec = root.exec();
         let mut context = fsl_package::input_preparation::InputPreparation::new(
-            Some(&mut *budget),
-            cancel,
+            exec.bounds(),
+            exec.builder(),
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "task-product-selection",
@@ -372,6 +337,8 @@ pub(super) fn prepared_item_selected<'a>(
         crate::zone_check::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_admission| {
             let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
+            let root = limits.route_root(cancel);
+            let mut exec = root.exec();
             let report = (|| {
                 let simulation = simulation.clone();
                 let Some(replay_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
@@ -379,14 +346,15 @@ pub(super) fn prepared_item_selected<'a>(
                     return EngineReport::Refused(Refusal::Failed(BROKEN));
                 };
                 let certificate_simulation = simulation.clone();
-                let system = match fsl_eval::simulation::model::ModelSystem::new(simulation) {
-                    Ok(system) => system,
-                    Err(failure) => {
-                        return EngineReport::Refused(super::items::admission(&failure))
-                    }
-                };
+                let system =
+                    match fsl_eval::simulation::model::ModelSystem::new(simulation, &mut exec) {
+                        Ok(system) => system,
+                        Err(failure) => {
+                            return EngineReport::Refused(super::items::admission(&failure))
+                        }
+                    };
                 let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
-                    &system, model, package,
+                    &system, model, package, &exec,
                 ) {
                     Ok(timed) => timed,
                     Err(refusal) => {
@@ -394,9 +362,12 @@ pub(super) fn prepared_item_selected<'a>(
                     }
                 };
                 let product = match fsl_eval::simulation::model::TaskProductSystem::from_selection(
-                    timed, selected,
+                    timed, selected, &exec,
                 ) {
                     Ok(product) => product,
+                    Err(fsl_eval::simulation::model::TaskProductPlanRefusal::Stopped(
+                        fsl_eval::simulation::model::ModelKeyError::Stopped(stop),
+                    )) => return EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
                 };
                 // The concrete search first: `max_task_product_work` bounds it and
@@ -413,10 +384,10 @@ pub(super) fn prepared_item_selected<'a>(
                         search_limits.max_work,
                     )
                 });
-                let mut outcome = match crate::zone_check::check_task_product_with_cancel(
+                let mut outcome = match crate::zone_check::check_task_product(
                     &product,
                     search_limits,
-                    cancel,
+                    &mut exec,
                 ) {
                     Ok(outcome) => outcome,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -452,6 +423,7 @@ pub(super) fn prepared_item_selected<'a>(
                         },
                         bounds,
                         cancel,
+                        &mut exec,
                         &mut accounting,
                     ),
                 };
@@ -486,16 +458,13 @@ pub(super) fn prepared_item_selected<'a>(
                 }
                 let candidate = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                        task_counterexample(&product, &refutation.trace, &claim)
+                        task_counterexample(&product, &refutation.trace, &claim, &mut exec)
                     }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
                 };
-                let mut replay_accounting = filament_exact::Meter::new(replay_subject.limits.meter)
-                    .with_cancel(cancel.clone());
                 let mut replay_resources = fsl_replay::TaskReplayResources {
-                    accounting: &mut replay_accounting,
+                    exec: &mut exec,
                     identity: product.source().system().identity_limits(),
-                    cancel,
                 };
                 let mut report = match readmitted_report(
                     index,
@@ -516,7 +485,7 @@ pub(super) fn prepared_item_selected<'a>(
                         frontier,
                         ..
                     } if !frontier.is_empty() => {
-                        task_search_evidence(&product, frontier, Some(*work))
+                        task_search_evidence(&product, frontier, Some(*work), &mut exec)
                     }
                     // Unresolved dynamics carries no claimed limit (FSpec FR-331).
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
@@ -525,15 +494,20 @@ pub(super) fn prepared_item_selected<'a>(
                             | crate::zone_check::TaskProductSearchStop::QueueOverflow,
                         frontier,
                         ..
-                    } if !frontier.is_empty() => task_search_evidence(&product, frontier, None),
+                    } if !frontier.is_empty() => {
+                        task_search_evidence(&product, frontier, None, &mut exec)
+                    }
                     _ => None,
                 };
                 let counterexample = &report.counterexample;
                 let mut backend_counterexample = None;
                 let mut backend_task_search = None;
                 let mut backend_certificate = None;
-                let output =
-                    super::reference_output::with_system_context(&system, cancel, |scope| {
+                let output = super::reference_output::with_system_context(
+                    &system,
+                    exec.bounds(),
+                    exec.builder(),
+                    |scope| {
                         backend_counterexample = counterexample
                             .as_ref()
                             .map(|wire| {
@@ -570,12 +544,13 @@ pub(super) fn prepared_item_selected<'a>(
                                 backend_certificate = Some(scope.retain_zone_certificate(
                                     certificate,
                                     identity,
-                                    Some(product.source()),
+                                    Some((product.source(), &exec)),
                                 )?);
                             }
                         }
                         Ok::<_, fsl_replay::ReferenceOutputError>(())
-                    });
+                    },
+                );
                 match output {
                     Ok(Some(Ok(()))) | Ok(None) => {}
                     Ok(Some(Err(cause))) | Err(cause) => {
@@ -594,7 +569,7 @@ pub(super) fn prepared_item_selected<'a>(
                     let value = if report.counterexample.is_none() {
                         match report.proof.take() {
                             Some(proof) => {
-                                match proof.into_settlement(&report.outcome, output_admission) {
+                                match proof.into_settlement(&report.outcome, &exec) {
                                     Ok((proof, value)) => {
                                         report.proof = Some(proof);
                                         value
@@ -628,6 +603,7 @@ fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
+    exec: &mut EvalContext<'_>,
 ) -> Option<(
     fsl_replay::TemporalCounterexample<TaskProductTransition>,
     serde_json::Value,
@@ -638,10 +614,12 @@ fn task_counterexample(
     // settles a violation only with FR-364's replay-checked divergent
     // continuation (lasso or terminal stutter). Keep a bare prefix incomplete.
     trace.lasso_entry?;
-    let states = product.replay_trace_states(trace).ok()?;
+    let states = product.replay_trace_states(trace, exec).ok()?;
+    let exec: &EvalContext<'_> = exec;
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
-        matches!(&step.transition, TaskProductTransition::TerminalStutter)
-            .then(|| step.delay.clone())
+        matches!(&step.transition, TaskProductTransition::TerminalStutter).then(|| {
+            step.delay.checked_copy(exec.bounds(), exec.builder()).ok()
+        })?
     });
     let prefix_steps = if terminal_stutter_delay.is_some() {
         trace.steps.get(..trace.steps.len().checked_sub(1)?)?
@@ -654,12 +632,12 @@ fn task_counterexample(
         .map(|(index, step)| {
             let state = states.get(index + 1)?;
             let post_state = fsl_eval::simulation::StateKey::from_canonical_bytes(
-                product.state_key(state).ok()?,
+                product.state_key(state, exec).ok()?,
             );
             Some(ModelStep {
                 transition: step.transition.clone(),
                 post_state,
-                delay: Some(step.delay.clone()),
+                delay: Some(step.delay.checked_copy(exec.bounds(), exec.builder()).ok()?),
             })
         })
         .collect::<Option<Vec<ModelStep<TaskProductTransition>>>>()?;
@@ -699,7 +677,7 @@ fn readmit_task_counterexample(
         fsl_replay::TemporalCounterexample<TaskProductTransition>,
         serde_json::Value,
     )>,
-    resources: &mut fsl_replay::TaskReplayResources<'_>,
+    resources: &mut fsl_replay::TaskReplayResources<'_, '_>,
     output: &mut OutputAdmission,
 ) -> Result<
     Option<(
@@ -726,12 +704,13 @@ fn readmit_task_counterexample(
                 match fsl_replay::settle::model_check::task_settle::settle_task_counterexample(
                     index,
                     fsl_foundation::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
-                    subject,
-                    claim,
-                    product.source().max_clocks(),
-                    payload,
+                    fsl_replay::settle::model_check::task_settle::TaskCounterexample {
+                        subject,
+                        claim,
+                        max_clocks: product.source().max_clocks(),
+                        payload,
+                    },
                     resources,
-                    output,
                 ) {
                     Ok(Some(terminal)) => {
                         native_terminal = Some(terminal);
@@ -752,10 +731,10 @@ fn readmit_task_counterexample(
             fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::Replay(error) => {
                 Refusal::TaskReplay(Box::new(error))
             }
-            fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::OutputAdmission(
+            fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::Stopped(
                 failure,
             ) => Refusal::ReplayMaterialization(Box::new(
-                fsl_replay::ReplayRefusal::OutputAdmission(failure),
+                fsl_replay::ReplayRefusal::ValueMaterialization(failure),
             )),
         });
     }
@@ -784,13 +763,27 @@ const DEFAULT_MAX_WORK: u64 = 100_000;
 )]
 fn readmission_result<T>(
     result: Result<Option<T>, Refusal>,
-) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {
+) -> Result<
+    (
+        Option<T>,
+        Option<Box<fsl_foundation::stop_record::StopRecord>>,
+    ),
+    Refusal,
+> {
+    use fsl_foundation::stop_record::StopCause;
     match result {
         Ok(value) => Ok((value, None)),
         Err(Refusal::TaskReplay(error)) => match *error {
             fsl_replay::outcome::TaskProductTraceReplayRefusal::Resources(
-                fsl_replay::TaskReplayResourceRefusal::Accounting(stop),
-            ) => Ok((None, Some(stop))),
+                fsl_replay::TaskReplayResourceRefusal::Stopped(stop),
+            ) => match stop.cause {
+                // An interruption is an incomplete item, never a bound stop
+                // with readmission evidence.
+                StopCause::Deadline | StopCause::Cancelled => {
+                    Err(Refusal::Incomplete(crate::analyze::stop_cause(&stop)))
+                }
+                _ => Ok((None, Some(stop))),
+            },
             other => Err(Refusal::TaskReplay(Box::new(other))),
         },
         Err(other) => Err(other),
@@ -813,7 +806,7 @@ fn readmitted_report(
         fsl_replay::TemporalCounterexample<TaskProductTransition>,
         serde_json::Value,
     )>,
-    resources: &mut fsl_replay::TaskReplayResources<'_>,
+    resources: &mut fsl_replay::TaskReplayResources<'_, '_>,
     outcome: crate::zone_check::TaskProductSearchOutcome,
     output: &mut OutputAdmission,
 ) -> Result<TaskProductReport, Refusal> {
@@ -857,6 +850,7 @@ fn task_search_evidence(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     frontier: &[crate::zone_check::TaskProductSearchFrontier],
     limit: Option<u64>,
+    exec: &mut EvalContext<'_>,
 ) -> Option<serde_json::Value> {
     use crate::zone_check::TaskProductSearchStop as Stop;
     use serde_json::json;
@@ -868,23 +862,47 @@ fn task_search_evidence(
         expanded: bool,
     }
     let mut nodes: Vec<Node> = Vec::new();
-    #[allow(
-        clippy::mutable_key_type,
-        reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
-    )]
-    let mut lookup = std::collections::BTreeMap::new();
+    let mut lookup = std::collections::HashMap::new();
+    // Rationals have bounded equality but intentionally have no Rust `Ord`;
+    // compare the retained values directly instead of building an ordered key.
     let mut add = |state: &fsl_eval::simulation::model::TaskProductState,
                    depth: u64,
-                   expanded: bool|
+                   expanded: bool,
+                   exec: &EvalContext<'_>|
      -> Option<usize> {
-        let key =
-            fsl_eval::simulation::StateKey::from_canonical_bytes(product.state_key(state).ok()?);
-        let clocks = clock_values(product, state);
+        let key = fsl_eval::simulation::StateKey::from_canonical_bytes(
+            product.state_key(state, exec).ok()?,
+        );
+        let clocks = clock_values(product, state, exec).ok()?;
+        let clock_key = clocks
+            .iter()
+            .map(|value| {
+                let numerator = value
+                    .numerator()
+                    .to_decimal_text(exec.bounds(), exec.builder())
+                    .ok()?
+                    .as_str()
+                    .to_owned();
+                let denominator = value
+                    .denominator()
+                    .to_decimal_text(exec.bounds(), exec.builder())
+                    .ok()?
+                    .as_str()
+                    .to_owned();
+                Some((numerator, denominator))
+            })
+            .collect::<Option<Vec<_>>>()?;
         // A node is a state at one path length, either expanded or an open
         // leaf, so an edge always runs from depth d to depth d + 1 and an
-        // open leaf is never also an expanded node.
+        // open leaf is never also an expanded node. Kernel rationals have no
+        // `Clone`, so the lookup key holds its own valuation.
         let at = *lookup
-            .entry((key.as_bytes().to_vec(), clocks.clone(), depth, expanded))
+            .entry((
+                key.as_bytes().to_vec(),
+                clock_key,
+                depth,
+                expanded,
+            ))
             .or_insert(nodes.len());
         if at == nodes.len() {
             nodes.push(Node {
@@ -899,13 +917,13 @@ fn task_search_evidence(
     let mut edges = Vec::new();
     let mut open_nodes = std::collections::BTreeMap::new();
     for open in frontier {
-        let states = product.replay_trace_states(&open.trace).ok()?;
+        let states = product.replay_trace_states(&open.trace, exec).ok()?;
         let total = open.trace.steps.len();
-        let mut previous = add(states.first()?, 0, total != 0)?;
+        let mut previous = add(states.first()?, 0, total != 0, exec)?;
         for (index, step) in open.trace.steps.iter().enumerate() {
             let depth = u64::try_from(index + 1).ok()?;
             // The path ends at the open node, which is not expanded.
-            let next = add(states.get(index + 1)?, depth, index + 1 < total)?;
+            let next = add(states.get(index + 1)?, depth, index + 1 < total, exec)?;
             let transition: TaskProductTransition = step.transition.clone();
             let transition = fsl_replay::task_product_transition_wire(&transition).ok()?;
             let edge = json!({"node": previous, "transition": transition, "target": next});
@@ -928,11 +946,13 @@ fn task_search_evidence(
         }
         open_nodes.entry(node).or_insert((reason, dimensions));
     }
-    let constants: Vec<_> = nodes
+    let constants = nodes
         .iter()
-        .flat_map(|node| node.clocks.iter().cloned())
-        .collect();
-    let scaled = crate::zone_check::scale_constants(&constants);
+        .flat_map(|node| node.clocks.iter())
+        .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
+        .collect::<Result<Vec<_>, _>>()
+        .ok()?;
+    let scaled = crate::zone_check::scale_constants(&constants, exec.route()).ok()?;
     let mut cursor = 0;
     let mut written = Vec::with_capacity(nodes.len());
     for node in &nodes {
@@ -944,18 +964,23 @@ fn task_search_evidence(
                 index
                     .checked_sub(1)
                     .and_then(|clock| values.get(clock))
-                    .cloned()
+                    .map(ToOwned::to_owned)
                     .unwrap_or_default()
             };
-            fsl_replay::shared_wire::DbmBound(Some((
-                filament_exact::Integer::from_big(at(row) - at(column)),
-                false,
-            )))
-            .value()
+            let spelling = (at(row) - at(column)).to_string();
+            let integer = fsl_foundation::identity_text::WireLimits::new(
+                exec.bounds(),
+                exec.builder(),
+            )
+            .parse_integer(&spelling)
+            .ok()??;
+            fsl_replay::shared_wire::DbmBound(Some((integer, false)))
+                .value(exec.bounds(), exec.builder())
+                .ok()
         };
         let zone: Vec<Vec<serde_json::Value>> = (0..=width)
-            .map(|row| (0..=width).map(|column| bound(row, column)).collect())
-            .collect();
+            .map(|row| (0..=width).map(|column| bound(row, column)).collect::<Option<Vec<_>>>())
+            .collect::<Option<Vec<_>>>()?;
         written.push(json!({
             "state": fsl_replay::state_key_wire(&node.key).ok()?,
             "depth": node.depth,
@@ -987,24 +1012,50 @@ fn task_search_evidence(
 
 /// The exact clock valuation of a task-product state: the source clock
 /// places, then each task slot's service and time since nominal activation.
+///
+/// # Errors
+///
+/// The kernel stop of copying or subtracting a valuation under `exec`.
 fn clock_values(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     state: &fsl_eval::simulation::model::TaskProductState,
-) -> Vec<filament_exact::Rational> {
-    let zero = filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-    let mut clocks = state.source().clocks().values().to_vec();
+    exec: &EvalContext<'_>,
+) -> Result<Vec<filament_exact::Rational>, filament_exact::Stop> {
+    use filament_exact::{Integer, Outcome, Rational, RationalArithmetic};
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let zero = || Rational::from_parts(&Integer::zero(), &Integer::one(), bounds, storage);
+    let mut clocks = state
+        .source()
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| value.checked_copy(bounds, storage))
+        .collect::<Result<Vec<_>, _>>()?;
     for (index, task) in product.plan().tasks.iter().enumerate() {
         for slot in 0..task.max_jobs {
             let live = state
                 .jobs()
                 .iter()
                 .find(|job| job.task_index == index && job.slot == slot);
-            clocks.push(live.map_or_else(|| zero.clone(), |job| job.service.clone()));
-            clocks
-                .push(live.map_or_else(|| zero.clone(), |job| state.now().sub(&job.activated_at)));
+            clocks.push(match live {
+                Some(job) => job.service.checked_copy(bounds, storage)?,
+                None => zero()?,
+            });
+            clocks.push(match live {
+                Some(job) => match filament_exact::evaluate_rational_arithmetic(
+                    RationalArithmetic::Subtract(state.now(), &job.activated_at),
+                    None,
+                    bounds,
+                    storage,
+                ) {
+                    Outcome::Completed(value) => value,
+                    Outcome::Stopped(stop) => return Err(stop),
+                },
+                None => zero()?,
+            });
         }
     }
-    clocks
+    Ok(clocks)
 }
 
 /// EN-6's bounds for the task product: the caller's settings, with each
@@ -1020,22 +1071,6 @@ fn bounds(engines: super::EngineBounds, options: &super::ItemOptions) -> super::
         bounds.set(Setting::ZoneCheckMaxCheckWork, work);
     }
     bounds
-}
-
-/// The incomplete cause of a stopped symbolic pass, or `None` for a stop the
-/// pass cannot produce.
-fn stopped(stop: &BudgetStop) -> Option<fsl_replay::IncompleteCause> {
-    match stop {
-        BudgetStop::Limit(limit) => Some(fsl_replay::IncompleteCause::LimitReached {
-            limit: fsl_replay::ModelCheckLimit::from_setting(limit.setting())?,
-            value: limit.configured_bound(),
-            required: None,
-        }),
-        BudgetStop::Cancelled(source) => {
-            Some(fsl_replay::IncompleteCause::Cancelled { source: *source })
-        }
-        BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => None,
-    }
 }
 
 struct TaskProofClaim<'a> {
@@ -1059,6 +1094,7 @@ fn prove<'a>(
     selected: TaskProofClaim<'_>,
     bounds: super::EngineBounds,
     cancel: &filament_exact::Cancel,
+    exec: &mut EvalContext<'_>,
     accounting: &mut Result<ItemAccounting, AccountingError>,
 ) -> TaskProof {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
@@ -1081,19 +1117,66 @@ fn prove<'a>(
             product.source().max_clocks().get(),
         )
     });
-    let budget = Budget::from_settings(&bounds, simulation.limits.meter, cancel);
-    let automaton = fsl_eval::simulation::model::TaskAutomaton::new(product);
+    let budget = Budget::from_settings(&bounds, cancel);
+    let automaton = match fsl_eval::simulation::model::TaskAutomaton::new(product, exec) {
+        Ok(automaton) => automaton,
+        Err(stop) => {
+            return TaskProof {
+                verdict: match exec.portable_stop(stop, None) {
+                    Ok(record) => ProofVerdict::Stopped(crate::analyze::stop_cause(&record)),
+                    Err(_) => ProofVerdict::Fault,
+                },
+                certificate: None,
+                native_certificate: None,
+            }
+        }
+    };
     let source = match crate::zone_check::no_release_task_product_certificate(
         product,
         claim.clone(),
         zone_limits,
-        cancel,
+        exec,
     ) {
         Ok(certificate) => certificate,
-        Err(crate::zone_check::ZoneCheckRefusal::Stopped(cause)) => {
+        Err(crate::zone_check::ZoneCheckRefusal::Stopped(stop)) => {
             return TaskProof {
-                verdict: fsl_replay::settle::zone_check::stop_cause(cause, cancel)
-                    .map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
+                verdict: ProofVerdict::Stopped(match stop {
+                    crate::zone_check::ZoneStop::Cancelled => {
+                        fsl_replay::IncompleteCause::Cancelled {
+                            source: cancel
+                                .cause()
+                                .unwrap_or(filament_exact::CancelCause::Requested),
+                        }
+                    }
+                    crate::zone_check::ZoneStop::LimitReached(limit) => {
+                        let (limit, value) = match limit {
+                            crate::zone_check::ZoneCheckLimit::MaxSymbolicStates(value) =>
+                                (fsl_replay::ModelCheckLimit::ZoneMaxSymbolicStates, value),
+                            crate::zone_check::ZoneCheckLimit::MaxSymbolicTransitions(value) => (
+                                fsl_replay::ModelCheckLimit::ZoneMaxSymbolicTransitions,
+                                value,
+                            ),
+                            crate::zone_check::ZoneCheckLimit::MaxAutomatonStates(value) => (
+                                fsl_replay::ModelCheckLimit::ZoneMaxAutomatonStates,
+                                value,
+                            ),
+                            crate::zone_check::ZoneCheckLimit::MaxZoneBytes(value) => {
+                                (fsl_replay::ModelCheckLimit::ZoneMaxZoneBytes, value)
+                            }
+                            crate::zone_check::ZoneCheckLimit::MaxCheckWork(value) => {
+                                (fsl_replay::ModelCheckLimit::ZoneMaxCheckWork, value)
+                            }
+                            crate::zone_check::ZoneCheckLimit::MaxClocks(value) => {
+                                (fsl_replay::ModelCheckLimit::MaxClocks, value)
+                            }
+                        };
+                        fsl_replay::IncompleteCause::LimitReached {
+                            limit,
+                            value,
+                            required: None,
+                        }
+                    }
+                }),
                 certificate: None,
                 native_certificate: None,
             }
@@ -1119,7 +1202,8 @@ fn prove<'a>(
         });
         let graph = match crate::zone_check::explore_task_symbolic(
             &automaton,
-            &budget,
+            zone_limits,
+            exec,
             same_task_template_identity,
         ) {
             Ok(graph) => graph,
@@ -1130,16 +1214,16 @@ fn prove<'a>(
                     native_certificate: None,
                 }
             }
-            Err(SymbolicStop::Budget(stop)) => {
+            Err(SymbolicStop::Stopped(stop)) => {
                 return TaskProof {
-                    verdict: stopped(&stop).map_or(ProofVerdict::Fault, ProofVerdict::Stopped),
+                    verdict: ProofVerdict::Stopped(crate::analyze::stop_cause(&stop)),
                     certificate: None,
                     native_certificate: None,
                 }
             }
             Err(SymbolicStop::Refused(_) | SymbolicStop::Fault(_)) => return fault(),
         };
-        match crate::zone_check::task_product_certificate(&automaton, &graph, claim.clone()) {
+        match crate::zone_check::task_product_certificate(&automaton, &graph, claim.clone(), exec) {
             Ok(built) => built,
             Err(
                 TaskCertificateRefusal::Missed
@@ -1153,6 +1237,18 @@ fn prove<'a>(
                 }
             }
             Err(TaskCertificateRefusal::Shape) => return fault(),
+            Err(TaskCertificateRefusal::Stopped(stop)) => {
+                return TaskProof {
+                    verdict: match exec.portable_stop(stop, None) {
+                        Ok(record) => {
+                            ProofVerdict::Stopped(crate::analyze::stop_cause(&record))
+                        }
+                        Err(_) => ProofVerdict::Fault,
+                    },
+                    certificate: None,
+                    native_certificate: None,
+                }
+            }
         }
     };
     let Ok(identity) = fsl_replay::certificate_identity_wire(claim, model) else {
@@ -1165,6 +1261,7 @@ fn prove<'a>(
         identity,
         claim,
         product.source(),
+        exec,
     );
     let Some((wire, read)) = transported else {
         return fault();
@@ -1175,23 +1272,29 @@ fn prove<'a>(
     accounting::update(accounting, |record| {
         accounting::zone_checker(record, limits)
     });
-    let certificate = match super::items::zone_certificate_with_provision(
-        fsl_replay::ZoneCertificateRequest {
-            identity: product.source().system().identity_limits(),
-            subject,
-            package_provision: Ok(None),
-            model,
-            max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-            item: fsl_replay::CertifiedItem::Schedulability {
-                claim: checked_claim,
-            },
+    let certificate_request = fsl_replay::ZoneCertificateRequest {
+        identity: product.source().system().identity_limits(),
+        subject,
+        package_provision: Ok(None),
+        model,
+        max_clocks: fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        item: fsl_replay::CertifiedItem::Schedulability {
+            claim: checked_claim,
         },
+    };
+    let package_provision = match super::items::zone_certificate_with_provision(
+        &certificate_request.subject,
         cancel,
     ) {
-        Ok(certificate) => certificate,
+        Ok(provision) => provision,
         Err(_) => return fault(),
     };
-    let verdict = fsl_replay::check_zone_certificate(certificate, claim, &read, limits, cancel);
+    let certificate_request = fsl_replay::ZoneCertificateRequest {
+        package_provision: Ok(package_provision.as_ref()),
+        ..certificate_request
+    };
+    let verdict =
+        fsl_replay::check_zone_certificate(certificate_request, claim, &read, limits, exec);
     TaskProof {
         verdict: match verdict {
             Ok(verdict) => ProofVerdict::Checked(verdict),

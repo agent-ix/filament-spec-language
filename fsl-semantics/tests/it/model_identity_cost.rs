@@ -12,7 +12,7 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use fsl_semantics::model::accounting::{ModelNormalizationLimits, NormalizationLimitKind};
 use fsl_semantics::model::domain_package::{DomainPackage, DomainPackageRecord, ObjectTypeRecord};
 use fsl_semantics::model::domain_package_fixture::DomainPackageRefFixture as _;
-use fsl_semantics::model::normalize::{normalize_with_meter, NormalizeOutcome};
+use fsl_semantics::model::normalize::NormalizeOutcome;
 use ix_trace_rs::trace;
 
 /// One object type and its direct supertypes, by node name.
@@ -105,7 +105,7 @@ struct Counters {
 
 fn counters(nodes: &[Node]) -> Counters {
     let (outcome, meter) =
-        normalize_with_meter(&package(nodes), ModelNormalizationLimits::default());
+        crate::kernel::normalize_with_meter(&package(nodes), ModelNormalizationLimits::default());
     match outcome {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("the shape completes at the defaults, got {other:?}"),

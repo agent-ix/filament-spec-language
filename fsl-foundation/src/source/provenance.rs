@@ -26,7 +26,10 @@ use core::mem::replace;
 use hashbrown::HashMap;
 use ix_trace_rs::implements;
 
-use filament_exact::{Location, NodeKey, Origin};
+use filament_exact::{
+    Bounds, Location, NodeKey, NodeKeyView, NodePathIter, Origin, PathSegmentView, PhysicalStop,
+    Stop, StorageBudget,
+};
 use filament_semantic_value::provenance::OccurrenceKey;
 
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, NodeKeyDebug};
@@ -51,10 +54,10 @@ pub enum InvalidProvenance {
     },
     /// A source-map entry names no region (FR-322: every occurrence maps to
     /// one or more regions).
-    #[error("occurrence {0} names no source region")]
+    #[error("occurrence {0:?} names no source region")]
     NoRegion(OccurrenceKey),
     /// Two source-map entries name the same occurrence key.
-    #[error("occurrence {0} is mapped twice")]
+    #[error("occurrence {0:?} is mapped twice")]
     DuplicateOccurrence(OccurrenceKey),
 }
 
@@ -239,11 +242,11 @@ pub fn occurrence_key(location: &Location) -> OccurrenceKey {
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum UnresolvedOccurrence {
     /// The package maps no occurrence of the tag's node.
-    #[error("the package names no node {0}")]
+    #[error("the package names no node {0:?}")]
     UnknownNode(NodeKey),
     /// The package maps the tag's node, but not at the tag's role and
     /// ordinal.
-    #[error("the package maps no occurrence {0}")]
+    #[error("the package maps no occurrence {0:?}")]
     UnknownOccurrence(OccurrenceKey),
 }
 
@@ -270,11 +273,7 @@ impl DebugWith for PackageSourceMap {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
                 let mut map = f.debug_map();
                 let mut nodes: Vec<_> = self.0.entries.iter().collect();
-                nodes.sort_unstable_by(|(left, _), (right, _)| {
-                    filament_semantic_value::node_table::structural_hash(left)
-                        .cmp(&filament_semantic_value::node_table::structural_hash(right))
-                        .then_with(|| left.cmp(right))
-                });
+                nodes.sort_unstable_by_key(|(key, _)| *key);
                 for (_, occurrences) in nodes {
                     for (key, regions) in occurrences.values() {
                         let at = (
@@ -401,6 +400,30 @@ impl PackageSourceMap {
             .map(|(key, regions)| (key, &**regions))
     }
 
+    /// Look up one occurrence through a borrowed structural node view.
+    ///
+    /// This is the allocation-bounded counterpart to [`Self::regions`]. The
+    /// structural key is compared iteratively, and the traversal stack is
+    /// charged to `storage` before it grows.
+    #[implements("FR-095-AC-3")]
+    pub fn regions_by_view(
+        &self,
+        node: NodeKeyView<'_>,
+        origin: &Origin,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<&[SourceRegion]>, Stop> {
+        for (candidate, occurrences) in &self.entries {
+            bounds.poll()?;
+            if node_key_view_eq(candidate.view(), node, bounds, storage)? {
+                return Ok(occurrences
+                    .get(origin)
+                    .map(|(_, regions)| &**regions));
+            }
+        }
+        Ok(None)
+    }
+
     /// ADR-013 O-12: the regions a checked location tag names. Refuses a
     /// tag whose node the package does not map, and one whose node it maps
     /// at no such role and ordinal.
@@ -417,11 +440,75 @@ impl PackageSourceMap {
     }
 }
 
+struct NodeViewFrame<'a> {
+    left: NodePathIter<'a>,
+    right: NodePathIter<'a>,
+}
+
+fn node_key_view_eq(
+    left: NodeKeyView<'_>,
+    right: NodeKeyView<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    if left.package() != right.package() || left.ordinal() != right.ordinal() {
+        return Ok(false);
+    }
+
+    let mut frames = Vec::<NodeViewFrame<'_>>::new();
+    let mut lease = storage.reserve(0)?;
+    push_node_view_frame(&mut frames, &mut lease, left, right)?;
+    while let Some(frame) = frames.last_mut() {
+        bounds.poll()?;
+        match (frame.left.next(), frame.right.next()) {
+            (None, None) => {
+                frames.pop();
+            }
+            (Some(PathSegmentView::Text(left)), Some(PathSegmentView::Text(right)))
+                if left == right => {}
+            (Some(PathSegmentView::Node(left)), Some(PathSegmentView::Node(right))) => {
+                if left.package() != right.package() || left.ordinal() != right.ordinal() {
+                    return Ok(false);
+                }
+                push_node_view_frame(&mut frames, &mut lease, left, right)?;
+            }
+            _ => return Ok(false),
+        }
+    }
+    Ok(true)
+}
+
+fn push_node_view_frame<'a>(
+    frames: &mut Vec<NodeViewFrame<'a>>,
+    lease: &mut filament_exact::StorageLease,
+    left: NodeKeyView<'a>,
+    right: NodeKeyView<'a>,
+) -> Result<(), Stop> {
+    let requested = frames
+        .len()
+        .checked_add(1)
+        .and_then(|len| len.checked_mul(core::mem::size_of::<NodeViewFrame<'a>>()))
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Unrepresentable,
+        }))?;
+    lease.resize(filament_exact::length_amount(requested))?;
+    frames.try_reserve_exact(1).map_err(|_| {
+        Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: requested,
+        })
+    })?;
+    frames.push(NodeViewFrame {
+        left: left.path(),
+        right: right.path(),
+    });
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use alloc::string::ToString;
     use alloc::{vec, vec::Vec};
-    use filament_exact::{PathSegment, Role};
+    use filament_exact::PathSegment;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -435,12 +522,12 @@ mod tests {
     }
 
     fn node(value: u8) -> NodeKey {
-        NodeKey::new("test", vec![PathSegment::Text(value.to_string())], 0)
+        crate::test_context::node_key("test", vec![PathSegment::Text(value.to_string())], 0)
             .expect("test node has a valid structural identity")
     }
 
     fn key(node: u8, role: &str, ordinal: u64) -> OccurrenceKey {
-        OccurrenceKey::new(self::node(node), Origin::new(Role::new(role), ordinal))
+        OccurrenceKey::new(self::node(node), crate::test_context::origin(role, ordinal))
     }
 
     /// A region's equality is lexical over (authority, identity, start,
@@ -490,21 +577,21 @@ mod tests {
         assert_eq!(key(1, "expression", 0), key(1, "expression", 0));
         assert_ne!(key(1, "expression", 0), key(2, "expression", 0));
         let same_path_other_package =
-            NodeKey::new("other", vec![PathSegment::Text("1".into())], 0).unwrap();
+            crate::test_context::node_key("other", vec![PathSegment::Text("1".into())], 0).unwrap();
         assert_ne!(
             key(1, "expression", 0),
             OccurrenceKey::new(
                 same_path_other_package,
-                Origin::new(Role::new("expression"), 0)
+                crate::test_context::origin("expression", 0)
             )
         );
         let same_path_other_ordinal =
-            NodeKey::new("test", vec![PathSegment::Text("1".into())], 1).unwrap();
+            crate::test_context::node_key("test", vec![PathSegment::Text("1".into())], 1).unwrap();
         assert_ne!(
             key(1, "expression", 0),
             OccurrenceKey::new(
                 same_path_other_ordinal,
-                Origin::new(Role::new("expression"), 0)
+                crate::test_context::origin("expression", 0)
             )
         );
         assert_ne!(key(1, "expression", 0), key(1, "type", 0));
@@ -563,7 +650,10 @@ mod tests {
     fn a_location_resolves_or_refuses_by_cause() {
         let map = map();
         let location = |node: u8, role: &str, ordinal| {
-            Location::new(self::node(node), Origin::new(Role::new(role), ordinal))
+            crate::test_context::location(
+                self::node(node),
+                crate::test_context::origin(role, ordinal),
+            )
         };
         assert_eq!(
             map.resolve(&location(2, "type", 0)),
@@ -618,14 +708,16 @@ mod tests {
     /// A source map of `depth` occurrences whose nodes nest one in the next
     /// (a sum's operand chain), and the byte count of its debug output.
     fn chain_debug(depth: u64) -> (PackageSourceMap, usize) {
-        let mut node = NodeKey::new("pkg", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+        let mut node =
+            crate::test_context::node_key("pkg", vec![PathSegment::Text("leaf".into())], 0)
+                .unwrap();
         let mut entries = Vec::new();
         for level in 0..depth {
             entries.push((
-                OccurrenceKey::new(node.clone(), Origin::new(Role::new("operand"), level)),
+                OccurrenceKey::new(node.clone(), crate::test_context::origin("operand", level)),
                 vec![region("a", level, level + 1)],
             ));
-            node = NodeKey::new(
+            node = crate::test_context::node_key(
                 "pkg",
                 vec![PathSegment::Text("add".into()), PathSegment::Node(node)],
                 level,
@@ -680,14 +772,14 @@ mod tests {
             alloc::format!("{map:?}"),
             alloc::format!(
                 "WithNodes {{ value: PackageSourceMap {{ entries: {{\
-                 (#0, Role(\"operand\"), 2): {}, \
-                 (#2, Role(\"operand\"), 0): {}, \
-                 (#1, Role(\"operand\"), 1): {}}} }}, \
-                 nodes: {{#0: pkg:[\"add\",#1,]:1, #1: pkg:[\"add\",#2,]:0, \
-                 #2: pkg:[\"leaf\",]:0}} }}",
+                 (#2, Role(\"operand\"), 2): {}, \
+                 (#1, Role(\"operand\"), 1): {}, \
+                 (#0, Role(\"operand\"), 0): {}}} }}, \
+                 nodes: {{#0: pkg:[\"leaf\",]:0, #1: pkg:[\"add\",#0,]:0, \
+                 #2: pkg:[\"add\",#1,]:1}} }}",
                 region(2),
-                region(0),
-                region(1)
+                region(1),
+                region(0)
             )
         );
     }

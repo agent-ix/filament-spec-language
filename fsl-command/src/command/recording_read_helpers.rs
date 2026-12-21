@@ -14,6 +14,8 @@ fn recording_read_native_prefix(
         | AnalyzeReadError::Limit { .. }
         | AnalyzeReadError::NativeJoin(_)
         | AnalyzeReadError::ReplayLimit
+        | AnalyzeReadError::Stopped(_)
+        | AnalyzeReadError::ReplayStopped(_)
         | AnalyzeReadError::Context(_)
         | AnalyzeReadError::Unsupported(_)
         | AnalyzeReadError::Json(_)
@@ -41,6 +43,37 @@ pub(super) fn recording_read_details(
     use AnalyzeReadError as Read;
     let mut details = Map::new();
     match error {
+        Read::Stopped(stop) => details = kernel_stop_details(stop),
+        Read::ReplayStopped(stop) => match stop {
+            fsl_replay_base::outcome::Stop::Cancelled(cause) => {
+                details = kernel_stop_details(&filament_exact::Stop::Cancelled { cause: *cause });
+            }
+            fsl_replay_base::outcome::Stop::Limit(limit) => {
+                details = package_read_limit_details(limit, None);
+            }
+            fsl_replay_base::outcome::Stop::Stopped(record) => {
+                if let Some(setting) = record.setting {
+                    details.insert("setting".to_owned(), json!(setting));
+                }
+                if let Some(bound) = record.bound {
+                    details.insert("bound".to_owned(), json!(bound.to_string()));
+                }
+                if let Some(needed) = record.needed {
+                    let amount = match needed.amount {
+                        filament_exact::Needed::Exact(amount) => {
+                            json!({"kind": "exact", "amount": amount.to_string()})
+                        }
+                        filament_exact::Needed::AtLeast(amount) => {
+                            json!({"kind": "at-least", "amount": amount.to_string()})
+                        }
+                        filament_exact::Needed::Unrepresentable => {
+                            json!({"kind": "unrepresentable"})
+                        }
+                    };
+                    details.insert("needed".to_owned(), amount);
+                }
+            }
+        },
         Read::NativePrefix(native) => {
             details = recording_native_prefix_details(native);
         }
@@ -148,6 +181,61 @@ pub(super) fn recording_read_details(
     details
 }
 
+fn write_stop_amount(
+    header: &mut fsl_replay::outcome::RecordingHeaderStorage,
+    field: &str,
+    amount: filament_exact::Needed,
+) -> bool {
+    use filament_exact::Needed;
+    match amount {
+        Needed::Exact(amount) => header.set_u128(field, u128::from(amount)),
+        Needed::AtLeast(amount) => {
+            header.set_u128(field, u128::from(amount))
+                & header.set_static("detail", "needed at least")
+        }
+        Needed::Unrepresentable => header.set_static(field, "unrepresentable"),
+    }
+}
+
+fn write_kernel_stop(
+    header: &mut fsl_replay::outcome::RecordingHeaderStorage,
+    stop: &filament_exact::Stop,
+) -> bool {
+    use filament_exact::{PhysicalStop, Stop};
+    match stop {
+        Stop::Cancelled { cause } => header.set_static("source", cancel_cause_name(*cause)),
+        Stop::ValueLimit {
+            limit,
+            bound,
+            needed,
+        } => {
+            header.set_static(
+                "setting",
+                fsl_foundation::stop_record::limit_setting(*limit),
+            ) & header.set_u128("bound", u128::from(*bound))
+                & write_stop_amount(header, "actual", *needed)
+        }
+        Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class,
+            bound,
+            requested,
+        }) => {
+            header.set_static(
+                "setting",
+                fsl_eval::simulation::ExpansionLimit::Storage(*class).limit_name(),
+            ) & header.set_u128("bound", u128::from(*bound))
+                & write_stop_amount(header, "actual", *requested)
+        }
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => {
+            header.set_numeric("requested", *requested_bytes as u128)
+        }
+        Stop::Physical(PhysicalStop::Capacity { requested }) => {
+            write_stop_amount(header, "requested", *requested)
+        }
+        Stop::Semantic(_) => true,
+    }
+}
+
 #[implements("FR-621-AC-42")]
 pub(super) fn finish_recording_acquisition_headers(
     error: &AnalyzeReadError,
@@ -173,13 +261,11 @@ pub(super) fn finish_recording_acquisition_headers(
                 };
                 use fsl_foundation::diagnostic::EncodingRefusal;
                 use fsl_replay::NativeProtocolPrefixRefusal as Prefix;
-                if let Some((setting, amount, consumed, bound, locus)) =
+                if let Some((setting, amount, locus)) =
                     RecordingRefusal::native_prefix_limit(native)
                 {
                     valid &= header.set_static("kind", setting.kind().catalog_cause());
-                    valid &= header.set_u128("bound", bound);
                     valid &= header.set_u128("actual", amount);
-                    valid &= header.set_u128("consumed", consumed);
                     valid &= header.set_static("setting", setting.name());
                     if let Some(locus) = locus {
                         valid &= header.set_static("native_form", locus.form);
@@ -229,16 +315,15 @@ pub(super) fn finish_recording_acquisition_headers(
                                 _ => {}
                             }
                         }
-                        Prefix::Cancelled(source)
-                        | Prefix::Key(Key::Cancelled(source))
-                        | Prefix::Expansion(Expansion::Key(Key::Cancelled(source))) => {
-                            valid &= header.set_str(
-                                "source",
-                                match source {
-                                    filament_exact::CancelCause::Requested => "requested",
-                                    filament_exact::CancelCause::Deadline => "deadline",
-                                },
-                            );
+                        Prefix::Stopped { stop, locus } => {
+                            valid &= write_kernel_stop(header, stop);
+                            if let Some(locus) = locus {
+                                valid &= header.set_static("native_form", locus.form);
+                            }
+                        }
+                        Prefix::Key(Key::Stopped(stop))
+                        | Prefix::Expansion(Expansion::Key(Key::Stopped(stop))) => {
+                            valid &= write_kernel_stop(header, stop);
                         }
                         Prefix::Key(Key::Encoding(EncodingRefusal::Allocation { requested }))
                         | Prefix::Expansion(Expansion::Key(Key::Encoding(
@@ -296,6 +381,29 @@ pub(super) fn finish_recording_acquisition_headers(
                 valid &= header.set_u128("value", u128::from(*limit));
             }
             Read::ReplayLimit => valid &= header.set_static("resource", "replay-cases"),
+            Read::Stopped(stop) => valid &= write_kernel_stop(header, stop),
+            Read::ReplayStopped(stop) => match stop {
+                fsl_replay_base::outcome::Stop::Cancelled(cause) => {
+                    valid &= header.set_static("source", cancel_cause_name(*cause));
+                }
+                fsl_replay_base::outcome::Stop::Limit(limit) => {
+                    valid &= header.set_static("kind", limit.kind().catalog_cause());
+                    valid &= header.set_u128("bound", u128::from(limit.configured_bound()));
+                    valid &= header.set_u128("actual", limit.actual());
+                    valid &= header.set_static("setting", limit.setting().name());
+                }
+                fsl_replay_base::outcome::Stop::Stopped(record) => {
+                    if let Some(setting) = record.setting {
+                        valid &= header.set_static("setting", setting);
+                    }
+                    if let Some(bound) = record.bound {
+                        valid &= header.set_u128("bound", u128::from(bound));
+                    }
+                    if let Some(needed) = record.needed {
+                        valid &= write_stop_amount(header, "actual", needed.amount);
+                    }
+                }
+            },
             Read::RecordingPreparation(failure) => {
                 valid &= header.set_numeric("item_index", failure.request_index().get() as u128)
             }

@@ -1,15 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Compile-route probes for the QSL-3457 route-by-size matrix.
 
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+use std::path::{Path, PathBuf};
 
 use filament_exact::Cancel;
 use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, RequestOverrides, RunLimits};
-use fsl_foundation::{Setting, SettingName};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -26,58 +23,14 @@ const NESTED: usize = 1_000;
 #[derive(Default)]
 struct ProbeStats {
     node_id_slots: usize,
-    read_work: usize,
-    write: fsl_package::test_support::WriteIndexDiagnostics,
-    document: fsl_package::test_support::DocumentNodeDiagnostics,
-    retained: fsl_package::test_support::S4RetainedCounts,
-    phases: fsl_package::test_support::S4PhaseTimes,
-    starts: Vec<(fsl_package::test_support::S4Phase, Instant)>,
 }
 
 impl ProbeStats {
     fn record(&mut self, event: fsl_package::test_support::EmitProbeEvent<'_>) {
-        use fsl_package::test_support::{EmitProbeEvent as E, S4Phase as P};
+        use fsl_package::test_support::EmitProbeEvent as E;
         match event {
             E::NodeIdSlotVisited => self.node_id_slots += 1,
-            E::ReadIndexWork(units) => self.read_work = self.read_work.saturating_add(units),
-            E::WriteIndexDiagnostics(value) => self.write = value,
-            E::DocumentNodeDiagnostics(value) => self.document = value,
-            E::RetainedCounts(value) => self.retained = value,
-            E::PhaseStarted(phase) => self.starts.push((phase, Instant::now())),
-            E::PhaseFinished(phase) => {
-                if let Some(at) = self
-                    .starts
-                    .iter()
-                    .rposition(|(started, _)| *started == phase)
-                {
-                    let (_, started) = self.starts.remove(at);
-                    let elapsed = started.elapsed().as_micros();
-                    let target = match phase {
-                        P::PreLockGraphTemporal => &mut self.phases.pre_lock_graph_temporal_us,
-                        P::Lock => &mut self.phases.lock_us,
-                        P::Inspection => &mut self.phases.inspection_us,
-                        P::Index => &mut self.phases.index_us,
-                        P::ProducerTemporalClaimTerm => {
-                            &mut self.phases.producer_temporal_claim_term_us
-                        }
-                        P::SourceRequirementOperand => {
-                            &mut self.phases.source_requirement_operand_us
-                        }
-                        P::FinalEncode => &mut self.phases.final_encode_us,
-                        P::RetainedPostEncode => &mut self.phases.retained_post_encode_us,
-                        P::RetainedSummary => &mut self.phases.retained_summary_us,
-                        P::RetainedDisposition => &mut self.phases.retained_disposition_us,
-                        P::RetainedEmissionAssembly => {
-                            &mut self.phases.retained_emission_assembly_us
-                        }
-                        P::RetainedIdentitySelection => {
-                            &mut self.phases.retained_identity_selection_us
-                        }
-                    };
-                    *target = target.saturating_add(elapsed);
-                }
-            }
-            E::TypedGraph(_, _) | E::OperandNodeBuffer(_) => {}
+            _ => {}
         }
     }
 }
@@ -295,7 +248,7 @@ fn analyze_package_read_refuses_naming_the_callers_i2_input_bytes() {
     let path = analyze_request(directory.path(), &analyze_source(""));
     let mut limits = analyze_size_limits();
     limits
-        .set(SettingName::Stage(Setting::I2InputBytes), 1_000)
+        .set(Setting::I2InputBytes, 1_000)
         .expect("analyze exposes i2.input_bytes");
     let request_bytes = usize::try_from(std::fs::metadata(&path).expect("request metadata").len())
         .expect("request size fits usize");
@@ -616,7 +569,6 @@ fn compile_at_setting(
     let mut limits = std::collections::BTreeMap::from([
         (Setting::S1Tokens, 1_000_000),
         (Setting::S1Nodes, 1_000_000),
-        (Setting::S1WorkUnits, 1_000_000),
         (Setting::EmitOutputBytes, 1_073_741_824),
     ]);
     limits.insert(setting, bound);
@@ -905,7 +857,6 @@ fn compile_admits_one_hundred_thousand_sequence_values_when_model_limit_is_raise
     let source_limits = std::collections::BTreeMap::from([
         (Setting::S1Tokens, 2_000_000),
         (Setting::S1Nodes, 2_000_000),
-        (Setting::S1WorkUnits, 2_000_000),
     ]);
     let source_overrides = RequestOverrides {
         limits: Some(&source_limits),
@@ -949,9 +900,7 @@ fn compile_admits_one_hundred_thousand_sequence_values_when_model_limit_is_raise
         (Setting::ModelSequenceMaximum, 100_000),
         (Setting::S1Tokens, 2_000_000),
         (Setting::S1Nodes, 2_000_000),
-        (Setting::S1WorkUnits, 2_000_000),
         (Setting::S3Nodes, 2_000_000),
-        (Setting::S3WorkUnits, 2_000_000),
         (Setting::EmitOutputBytes, 1_073_741_824),
     ]);
     let overrides = RequestOverrides {
@@ -1001,9 +950,7 @@ fn compile_has_bounded_operand_rewrite_candidates_at_ten_thousand() {
         (Setting::ModelSequenceMaximum, (N + 1) as u64),
         (Setting::S1Tokens, 2_000_000),
         (Setting::S1Nodes, 2_000_000),
-        (Setting::S1WorkUnits, 2_000_000),
         (Setting::S3Nodes, 2_000_000),
-        (Setting::S3WorkUnits, 2_000_000),
         (Setting::EmitOutputBytes, 1_073_741_824),
     ]);
     let overrides = RequestOverrides {
@@ -1032,168 +979,5 @@ fn compile_has_bounded_operand_rewrite_candidates_at_ten_thousand() {
     assert!(
         slot_visits <= 60_000,
         "10,000-value operand rewrite visited {slot_visits} ID slots; expected at most 60,000"
-    );
-}
-
-/// The accepted ordered 12,000-value compile keeps both compile index rewrites
-/// within their combined work bound and preserves bytes against the repeated
-/// replacement reference. The inverse checked-package rewrite retains its
-/// separate AC-10 check.
-#[trace("TC-3242", "FR-869-AC-10", "FR-869-AC-11")]
-#[test]
-fn compile_has_bounded_combined_index_rewrite_work_at_twelve_thousand() {
-    const N: usize = 12_000;
-    let directory = tempfile::tempdir().expect("collection workspace");
-    let values = (0..N)
-        .map(|value| value.to_string())
-        .collect::<Vec<_>>()
-        .join(",");
-    let source = format!(
-        "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.value.complete/v1\";\n\
-         model M = \"example/config-version\";\n\
-         function allValues using v(): Sequence<Integer>[0, {N}] pure {{ sequence[{values}] }}\n"
-    );
-    let mut model: Value = serde_json::from_slice(include_bytes!(
-        "../../../examples/config-version/model.semantic-ir.json"
-    ))
-    .expect("the semantic model fixture is JSON");
-    let config_version = model["types"]
-        .as_array_mut()
-        .expect("model types")
-        .iter_mut()
-        .find(|ty| ty["identity"] == "ix://example/config-version/ConfigVersion")
-        .expect("ConfigVersion type");
-    config_version["fields"][0]["multiplicity"] = json!({
-        "lower": 0, "upper": N, "ordered": true, "unique": false
-    });
-    let path = compile_request_with_semantic_model(directory.path(), &source, &model);
-    let limits = std::collections::BTreeMap::from([
-        (Setting::ModelSequenceMaximum, (N + 1) as u64),
-        (Setting::S1Tokens, 2_000_000),
-        (Setting::S1Nodes, 2_000_000),
-        (Setting::S1WorkUnits, 2_000_000),
-        (Setting::S3Nodes, 2_000_000),
-        (Setting::S3WorkUnits, 2_000_000),
-        (Setting::EmitOutputBytes, 1_073_741_824),
-    ]);
-    let overrides = RequestOverrides {
-        limits: Some(&limits),
-        ..RequestOverrides::default()
-    };
-
-    const MAX_WORK_UNITS: usize = N * 48;
-    let mut repeated_stats = ProbeStats::default();
-    let mut repeated_observer =
-        |event: fsl_package::test_support::EmitProbeEvent<'_>| repeated_stats.record(event);
-    let mut repeated_probe = fsl_package::test_support::EmissionProbe::new(&mut repeated_observer);
-    repeated_probe.force_repeated_compile_index_rewrites();
-    repeated_probe.force_repeated_read_index_rewrite();
-    let repeated_outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
-        overrides,
-        probe: Some(&std::cell::RefCell::new(repeated_probe)),
-        ..fsl_command::command::CompileRequest::new(&path)
-    })
-    .expect("the 12,000-value sequence compiles with repeated reference rewrites");
-    assert!(!repeated_outcome.package_bytes().is_empty());
-    let repeated_read_work = repeated_stats.read_work;
-    let repeated_package_bytes = repeated_outcome.package_bytes().to_vec();
-    let repeated_write_index = repeated_stats.write;
-    let repeated_document_node = repeated_stats.document;
-    assert!(
-        repeated_read_work > MAX_WORK_UNITS,
-        "repeated read-index replacement used only {repeated_read_work} instrumented work units; expected it to exceed {MAX_WORK_UNITS}"
-    );
-    let repeated_compile_work = repeated_write_index.repeated_scan_work_units
-        + repeated_document_node.repeated_scan_work_units;
-    assert!(
-        repeated_compile_work > N * 213,
-        "forced repeated compile rewrites used {repeated_compile_work} work units; expected more than {}",
-        N * 213
-    );
-    eprintln!(
-        "QSL3570_AC11_REFERENCE values={N} write_index_units={} document_nodes_units={} combined_units={} package_bytes={}",
-        repeated_write_index.repeated_scan_work_units,
-        repeated_document_node.repeated_scan_work_units,
-        repeated_compile_work,
-        repeated_package_bytes.len(),
-    );
-
-    let mut stats = ProbeStats::default();
-    let mut observer = |event: fsl_package::test_support::EmitProbeEvent<'_>| stats.record(event);
-    let probe = fsl_package::test_support::EmissionProbe::new(&mut observer);
-    let outcome = command::compile(&fsl_command::command::CompileRequest {
-        limits: Some(RunLimits::default()),
-        overrides,
-        probe: Some(&std::cell::RefCell::new(probe)),
-        ..fsl_command::command::CompileRequest::new(&path)
-    })
-    .expect("the 12,000-value sequence compiles with the raised independent limits");
-    assert!(!outcome.package_bytes().is_empty());
-    assert_eq!(outcome.package_bytes(), repeated_package_bytes);
-    let write_index = stats.write;
-    let document_rewrite = stats.document;
-    let one_pass_work = write_index.linear_work_units + document_rewrite.linear_work_units;
-    let repeated_default_work =
-        write_index.repeated_scan_work_units + document_rewrite.repeated_scan_work_units;
-    eprintln!(
-        "QSL3570_AC11 values={N} write_index_linear={} document_nodes_linear={} combined_linear={} write_index_repeated={} document_nodes_repeated={} combined_repeated={} reference_bytes={} result_bytes={}",
-        write_index.linear_work_units,
-        document_rewrite.linear_work_units,
-        one_pass_work,
-        write_index.repeated_scan_work_units,
-        document_rewrite.repeated_scan_work_units,
-        repeated_default_work,
-        repeated_package_bytes.len(),
-        outcome.package_bytes().len(),
-    );
-    assert!(
-        one_pass_work <= N * 213,
-        "12,000-value combined one-pass rewrite used {one_pass_work} work units; expected at most {}",
-        N * 213
-    );
-    assert_eq!(
-        repeated_default_work, 0,
-        "default compile path still performs {repeated_default_work} units of repeated rewrite scans"
-    );
-
-    eprintln!(
-        "QSL3570_WRITE_INDEX_WORK values={N} linear_work_units={} repeated_scan_work_units={} one_pass_id_slots={} changed_ids={} structural_key_lookups={}",
-        write_index.linear_work_units,
-        write_index.repeated_scan_work_units,
-        write_index.one_pass_id_slots,
-        write_index.changed_ids,
-        write_index.structural_key_lookups,
-    );
-    eprintln!(
-        "QSL3570_DOCUMENT_NODE_WORK values={N} linear_work_units={} repeated_scan_work_units={} one_pass_id_slots={} changed_ids={} operand_row_lookups={} combined_linear_work_units={} combined_repeated_scan_work_units={}",
-        document_rewrite.linear_work_units,
-        document_rewrite.repeated_scan_work_units,
-        document_rewrite.one_pass_id_slots,
-        document_rewrite.changed_ids,
-        document_rewrite.operand_row_lookups,
-        write_index.linear_work_units + document_rewrite.linear_work_units,
-        write_index.repeated_scan_work_units + document_rewrite.repeated_scan_work_units,
-    );
-    let retained = stats.phases;
-    let retained_counts = stats.retained;
-    eprintln!(
-        "QSL3570_RETAINED_PHASE values={N} retained_summary_us={} disposition_us={} emission_assembly_us={} identity_selection_us={} graph_nodes={} exact_declarations={} exact_fields={} keep_nodes={} document_nodes={}",
-        retained.retained_summary_us,
-        retained.retained_disposition_us,
-        retained.retained_emission_assembly_us,
-        retained.retained_identity_selection_us,
-        retained_counts.graph_node_count,
-        retained_counts.exact_declaration_count,
-        retained_counts.exact_field_count,
-        retained_counts.keep_nodes,
-        retained_counts.document_node_count,
-    );
-
-    let work_units = stats.read_work;
-    assert!(
-        work_units <= MAX_WORK_UNITS,
-        "12,000-value read-index rewrite used {work_units} work units; expected at most 48 per value"
     );
 }

@@ -13,6 +13,7 @@ use crate::tl_lowering_result::{
 use filament_checked::model::temporal::{
     BinaryTemporal, CheckedInterval, FormulaNode, FormulaNodeId, TemporalProfile, UnaryTemporal,
 };
+use filament_exact::{Bounds, StorageBudget};
 use fsl_package::checked_views::{
     DirectionPresence as TlDirectionPresence, IntervalExtent as TlIntervalExtent,
 };
@@ -351,12 +352,16 @@ pub fn lower_valuation(
     correspondence: Option<TlTarget>,
     mapping: &AtomMapping,
     form: TraceForm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     lowering_record(
         &TlSubject::of_valuation(valuation),
         correspondence,
         mapping,
         form,
+        bounds,
+        storage,
     )
 }
 
@@ -366,6 +371,8 @@ pub(crate) fn lowering_record(
     named: Option<TlTarget>,
     mapping: &AtomMapping,
     form: TraceForm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> std::result::Result<TlRecord, TlLoweringError> {
     let nodes = subject.nodes;
     let (mut future, mut past) = (TlDirectionPresence::Absent, TlDirectionPresence::Absent);
@@ -465,7 +472,7 @@ pub(crate) fn lowering_record(
     let labels = match (subject.labels, subject.native) {
         (Some(labels), _) => labels.clone(),
         (None, NativeValuation::Source(valuation)) => {
-            canonical::source_labels(valuation).map_err(TlLoweringError::Atom)?
+            canonical::source_labels(valuation, bounds, storage).map_err(TlLoweringError::Atom)?
         }
         (None, NativeValuation::Package { .. }) => return Err(TlLoweringError::NoAtomLabels),
     };
@@ -556,6 +563,10 @@ pub struct LowerPackageClauseRequest<'a, 'package> {
     pub mapping: &'a AtomMapping,
     /// Trace form used for cross-evaluation.
     pub form: TraceForm,
+    /// The bounded value context for package reads and canonical printing.
+    pub bounds: &'a Bounds,
+    /// The route's storage owner for package reads and canonical printing.
+    pub storage: &'a StorageBudget,
 }
 
 /// Convert a checked package's selected temporal clause and lower it using
@@ -573,6 +584,8 @@ pub fn lower_package_clause(
         named,
         mapping,
         form,
+        bounds,
+        storage,
     } = request;
     use fsl_package::checked_views::{temporal_subject, FormulaOperation};
 
@@ -584,7 +597,8 @@ pub fn lower_package_clause(
         .iter()
         .find(|row| row.name.as_ref() == name)
         .ok_or_else(|| fault("a selected temporal clause name exists"))?;
-    let view = temporal_subject(package, &row.declaration)
+    let view = temporal_subject(package, &row.declaration, bounds, storage)
+        .map_err(|stop| TlLoweringError::Atom(stop.into()))?
         .map_err(|_| fault("a named clause reads as a temporal clause"))?;
     let graph = view.formula_graph();
     // Equal terms share one node (FR-337), so a node is one arena entry at
@@ -613,7 +627,7 @@ pub fn lower_package_clause(
                 .map(|arena| FormulaNodeId::from_arena_index(*arena))
                 .ok_or_else(|| fault("a formula operand is in range"))
         };
-        let interval = package_interval(entry.interval.as_ref())?;
+        let interval = package_interval(entry.interval.as_ref(), bounds, storage)?;
         let unary = |operator, interval| -> Result<FormulaNode, TlLoweringError> {
             Ok(FormulaNode::Unary {
                 operator,
@@ -652,20 +666,29 @@ pub fn lower_package_clause(
         });
     }
     let key = view
-        .declaration_key()
+        .declaration_key(bounds, storage)
+        .map_err(|stop| TlLoweringError::Atom(stop.into()))?
         .ok_or_else(|| fault("an admitted clause node has a structural key"))?;
-    let declared = bare.declared_composites();
+    let declared = bare
+        .declared_composites(bounds, storage)
+        .map_err(|stop| TlLoweringError::Atom(stop.into()))?;
     let mut labels = BTreeMap::new();
     for (arena, position) in first_uses.iter().enumerate() {
         if !matches!(nodes.get(arena), Some(FormulaNode::Holds)) {
             continue;
         }
         let term = bare
-            .project_holds_for_print(&key, *position)
+            .project_holds_for_print(&key, *position, bounds, storage)
             .map_err(|failure| fault(&format!("an atom has a reader projection: {failure:?}")))?;
-        let rows = canonical::CanonicalRows::from_projection(term.projection(), &declared)
+        let rows = canonical::CanonicalRows::from_projection(
+            term.projection(),
+            &declared,
+            bounds,
+            storage,
+        )
+        .map_err(TlLoweringError::Atom)?;
+        let label = canonical::package_label(&term, &rows, bounds, storage)
             .map_err(TlLoweringError::Atom)?;
-        let label = canonical::package_label(&term, &rows).map_err(TlLoweringError::Atom)?;
         labels.insert(FormulaNodeId::from_arena_index(arena), label);
     }
     let subject = TlSubject::package(
@@ -677,11 +700,13 @@ pub fn lower_package_clause(
         positions,
         behaviours,
     );
-    lowering_record(&subject, named, mapping, form)
+    lowering_record(&subject, named, mapping, form, bounds, storage)
 }
 
 fn package_interval(
     interval: Option<&fsl_package::CheckedOperationInterval>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> std::result::Result<Option<CheckedInterval>, TlLoweringError> {
     use filament_semantic_value::bound::{TemporalInterval, TemporalUpper, TimedInterval};
     use fsl_package::{CheckedIntervalEnd, CheckedOperationInterval};
@@ -715,20 +740,34 @@ fn package_interval(
             upper_end,
         } => {
             let rational = |bound: &fsl_package::CheckedOperationRational| {
-                filament_exact::Rational::new(bound.numerator.clone(), bound.denominator.clone())
-                    .map_err(|_| fault("an admitted time bound is a rational"))
+                filament_exact::Rational::from_parts(
+                    &bound.numerator,
+                    &bound.denominator,
+                    bounds,
+                    storage,
+                )
+                .map_err(|stop| TlLoweringError::Atom(stop.into()))
             };
             let lower_closed = *lower_end == CheckedIntervalEnd::Closed;
             let timed = match upper {
-                None => TimedInterval::unbounded(rational(lower)?, lower_closed),
+                None => TimedInterval::unbounded(rational(lower)?, lower_closed, bounds),
                 Some(upper) => TimedInterval::new(
                     rational(lower)?,
                     lower_closed,
                     rational(upper)?,
                     *upper_end == CheckedIntervalEnd::Closed,
+                    bounds,
+                    storage,
                 ),
             };
-            CheckedInterval::Timed(timed.map_err(|_| fault("an admitted timed interval is valid"))?)
+            CheckedInterval::Timed(timed.map_err(|error| match error {
+                filament_semantic_value::bound::TimedIntervalError::Stopped(stop) => {
+                    TlLoweringError::Atom(stop.into())
+                }
+                filament_semantic_value::bound::TimedIntervalError::Invalid(_) => {
+                    fault("an admitted timed interval is valid")
+                }
+            })?)
         }
     }))
 }

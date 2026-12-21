@@ -7,7 +7,7 @@
 //! the concrete object's most-specific type, and each visible field is the
 //! value of its row, evaluated by the one clause evaluator over the concrete
 //! state's synthesized observation with `self` bound to the concrete object
-//! and a fresh meter per evaluation. A reference value maps to the reference
+//! under the route's bounds. A reference value maps to the reference
 //! with the same key, and a whole-population reference row maps element by
 //! element.
 //!
@@ -18,8 +18,10 @@
 //! outranks every row outcome; of the row outcomes the first undefined one
 //! outranks the first undetermined one (FSpec FR-377 "Failure precedence").
 
+pub(crate) use fsl_replay_base::model_check::counterexample::{
+    MappingRowRef, ObjectKey, StepArgument,
+};
 pub use fsl_replay_base::proof_result::refinement_values::{EvalFailure, MappingUndetermined};
-pub(crate) use fsl_replay_base::model_check::counterexample::{MappingRowRef, ObjectKey, StepArgument};
 use std::collections::BTreeMap;
 
 use super::read::vocabulary::{
@@ -27,11 +29,16 @@ use super::read::vocabulary::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_exact::{
-    EffectiveId, FieldValue, ObjectReference, UnionMember, UnionValue, Value, ValueType,
+    EffectiveId, FieldValue, ObjectReference, Stop, StorageBox, UnionMember, UnionValue, Value,
+    ValueType,
 };
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::CompositeShape;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, RowReading, StateObservation};
+use fsl_eval::simulation::ExpansionStop;
+use fsl_eval::value::stop::into_stop;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::{ModelState, StateField, StateObject};
 use ix_trace_rs::implements;
 
@@ -39,6 +46,13 @@ use crate::refinement::history::HistoryValues;
 
 use fsl_replay_base::refinement::map::vocabulary;
 pub use vocabulary::{HiddenSlot, Lifting, MappedState, MappingFailure};
+
+#[cfg(test)]
+fn option_type(payload: ValueType) -> ValueType {
+    let root = crate::exec_fixture::Root::new();
+    let ctx = root.ctx();
+    ValueType::option(payload, ctx.bounds(), ctx.builder()).expect("the option type is admitted")
+}
 
 /// `invalid_runtime_input`/`wrong-role-mapping`: a system over another model
 /// than the refinement's.
@@ -80,6 +94,98 @@ impl Outcomes {
     }
 }
 
+/// A mapping read that gave no value: a mapping failure FR-140 reports, or
+/// the route's stop, carried as it is and never turned into a failure.
+#[derive(Debug)]
+pub enum MapError {
+    /// The FR-140 failure.
+    Failed(Box<MappingFailure>),
+    /// The route stopped.
+    Stopped(ExpansionStop),
+}
+
+impl From<MappingFailure> for MapError {
+    fn from(failure: MappingFailure) -> Self {
+        Self::Failed(Box::new(failure))
+    }
+}
+
+impl From<ExpansionStop> for MapError {
+    #[implements("FR-140-AC-14")]
+    fn from(stop: ExpansionStop) -> Self {
+        if stop.is_internal_failure() {
+            MappingFailure::Fault(stop.cause).into()
+        } else {
+            Self::Stopped(stop)
+        }
+    }
+}
+
+impl From<Stop> for MapError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(ExpansionStop::from_stop(stop))
+    }
+}
+
+impl MapError {
+    /// `result` with its failure inside and its stop outside.
+    pub fn split<T>(result: Result<T, Self>) -> Result<Result<T, MappingFailure>, ExpansionStop> {
+        match result {
+            Ok(value) => Ok(Ok(value)),
+            Err(Self::Failed(failure)) => Ok(Err(*failure)),
+            Err(Self::Stopped(stop)) => Err(stop),
+        }
+    }
+
+    /// An admission failure of a system read: its stop is carried, and any
+    /// other failure is the broken invariant `fault`.
+    pub fn admission(failure: AdmissionFailure, fault: CatalogCode) -> Self {
+        match failure {
+            AdmissionFailure::Stopped(stop) => stop.into(),
+            _ => MappingFailure::Fault(fault).into(),
+        }
+    }
+}
+
+/// A lift that gave no value: the FR-140 lifting outcome, or the route's
+/// stop, carried as it is.
+#[derive(Debug)]
+pub enum LiftError {
+    /// The lifting outcome.
+    Lifting(Lifting),
+    /// The route stopped.
+    Stopped(ExpansionStop),
+}
+
+impl From<Lifting> for LiftError {
+    fn from(lifting: Lifting) -> Self {
+        Self::Lifting(lifting)
+    }
+}
+
+impl From<Stop> for LiftError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(ExpansionStop::from_stop(stop))
+    }
+}
+
+impl From<ExpansionStop> for LiftError {
+    fn from(stop: ExpansionStop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// Room for `additional` more items in `items`, reserved before they grow.
+///
+/// # Errors
+///
+/// The allocation failure, as the original physical stop.
+pub(super) fn reserve<T>(items: &mut Vec<T>, additional: usize) -> Result<(), ExpansionStop> {
+    items
+        .try_reserve(additional)
+        .map_err(|_| ExpansionStop::allocation(additional.saturating_mul(std::mem::size_of::<T>())))
+}
+
 /// FR-140: `map(state)`, the abstract state that the concrete `state` of
 /// `concrete_system` maps to under `refinement`, built in `abstract_system`'s
 /// state model. A function of its inputs only.
@@ -108,8 +214,28 @@ pub fn map_state(
     abstract_system: &ModelSystem<'_>,
     state: &ModelState,
     history: &HistoryValues,
-) -> Result<MappedState, MappingFailure> {
-    check_systems(refinement, concrete_system, abstract_system)?;
+    ctx: &mut EvalContext<'_>,
+) -> Result<Result<MappedState, MappingFailure>, ExpansionStop> {
+    if let Err(failure) = check_systems(refinement, concrete_system, abstract_system) {
+        return Ok(Err(failure));
+    }
+    MapError::split(map_checked(
+        refinement,
+        (concrete_system, abstract_system),
+        state,
+        history,
+        ctx,
+    ))
+}
+
+/// [`map_state`] once both systems are known to be over their models.
+fn map_checked(
+    refinement: &dyn RefinementRead,
+    (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
+    state: &ModelState,
+    history: &HistoryValues,
+    ctx: &mut EvalContext<'_>,
+) -> Result<MappedState, MapError> {
     let populations = ordered_populations(refinement.populations().collect());
     let mut visible = ModelState {
         populations: BTreeMap::new(),
@@ -135,62 +261,57 @@ pub fn map_state(
             // abstract type the abstract population admits (ADR-020 RM-2,
             // RM-3): a concrete type that two abstract populations map is the
             // source of one abstract object in each.
-            let admits = |candidate: &&dyn ObjectMapping| {
-                abstract_system
-                    .populations()
-                    .iter()
-                    .find(|population| &population.key == row.abstract_population())
-                    .is_none_or(|population| {
-                        population.member_types.iter().any(|member| {
-                            abstract_system.type_conforms(candidate.abstract_type(), member)
-                        })
-                    })
-            };
+            let mut admitted: Vec<&dyn ObjectMapping> = Vec::new();
+            for candidate in refinement
+                .objects()
+                .filter(|candidate| candidate.concrete_type() == &object.type_identity)
+            {
+                if admits(abstract_system, row.abstract_population(), candidate, ctx)? {
+                    reserve(&mut admitted, 1)?;
+                    admitted.push(candidate);
+                }
+            }
             // Among the admitted rows one no other row is more specific than:
             // an admitted row whose abstract type is a proper subtype of
             // another's outranks it, whatever the source order (FR-140-AC-18);
             // rows no one outranks keep source order.
-            let admitted: Vec<&dyn ObjectMapping> = refinement
-                .objects()
-                .filter(|candidate| candidate.concrete_type() == &object.type_identity)
-                .filter(admits)
-                .collect();
-            let outranks = |sub: &dyn ObjectMapping, sup: &dyn ObjectMapping| {
-                abstract_system.type_conforms(sub.abstract_type(), sup.abstract_type())
-                    && !abstract_system.type_conforms(sup.abstract_type(), sub.abstract_type())
-            };
-            let Some(object_row) = admitted
-                .iter()
-                .copied()
-                .find(|row| !admitted.iter().any(|other| outranks(*other, *row)))
-                .or_else(|| admitted.first().copied())
-            else {
+            let mut chosen = None;
+            'rows: for candidate in &admitted {
+                for other in &admitted {
+                    if outranks(abstract_system, *other, *candidate, ctx)? {
+                        continue 'rows;
+                    }
+                }
+                chosen = Some(*candidate);
+                break;
+            }
+            let Some(object_row) = chosen.or_else(|| admitted.first().copied()) else {
                 outcomes.record(unmapped(&object.type_identity, at));
                 continue;
             };
             let observation = match &observed {
                 Some(observation) => observation,
-                None => observed.insert(
-                    concrete_system
-                        .observe_with_history(
-                            state,
-                            crate::refinement::history::environment(
-                                history,
-                                concrete_system,
-                                state,
-                            )
-                            .map_err(MappingFailure::Fault)?,
-                        )
-                        .map_err(|stop| MappingFailure::Fault(stop.cause))?,
-                ),
+                None => {
+                    let environment = crate::refinement::history::environment(
+                        history,
+                        concrete_system,
+                        state,
+                        ctx,
+                    )?;
+                    observed.insert(concrete_system.observe_with_history(
+                        state,
+                        environment,
+                        ctx,
+                    )?)
+                }
             };
             if let Some(mapped) = map_object(
                 refinement,
-                concrete_system,
-                abstract_system,
+                (concrete_system, abstract_system),
                 observation,
                 (object_row, &at),
                 &mut outcomes,
+                ctx,
             )? {
                 for field in object_row.hidden() {
                     hidden.push(HiddenSlot {
@@ -210,10 +331,46 @@ pub fn map_state(
         );
     }
     if let Some(failure) = outcomes.first() {
-        return Err(failure);
+        return Err(failure.into());
     }
     hidden.sort();
     Ok(MappedState { visible, hidden })
+}
+
+/// Whether the abstract population `population` admits `candidate`'s
+/// abstract type; a population the abstract system does not list admits it.
+fn admits(
+    abstract_system: &ModelSystem<'_>,
+    population: &DeclarationKey,
+    candidate: &dyn ObjectMapping,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    let Some(population) = abstract_system
+        .populations()
+        .iter()
+        .find(|listed| &listed.key == population)
+    else {
+        return Ok(true);
+    };
+    for member in &population.member_types {
+        if abstract_system.type_conforms(candidate.abstract_type(), member, ctx)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// Whether `sub`'s abstract type is a proper subtype of `sup`'s.
+fn outranks(
+    abstract_system: &ModelSystem<'_>,
+    sub: &dyn ObjectMapping,
+    sup: &dyn ObjectMapping,
+    ctx: &EvalContext<'_>,
+) -> Result<bool, Stop> {
+    Ok(
+        abstract_system.type_conforms(sub.abstract_type(), sup.abstract_type(), ctx)?
+            && !abstract_system.type_conforms(sup.abstract_type(), sub.abstract_type(), ctx)?,
+    )
 }
 
 /// The model-node digest order FR-140 uses for the population rows it reads.
@@ -313,22 +470,18 @@ fn unmapped(concrete_type: &DeclarationKey, at: ObjectKey) -> MappingFailure {
 /// # Errors
 ///
 /// [`MappingFailure::Fault`] at once for an internal fault.
-#[allow(
-    clippy::result_large_err,
-    reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
-)]
 #[implements("FR-140-AC-3", "FR-140-AC-5", "FR-140-AC-13")]
 fn map_object(
     refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
+    (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
     observed: &StateObservation,
     (object_row, at): (&dyn ObjectMapping, &ObjectKey),
     outcomes: &mut Outcomes,
-) -> Result<Option<StateObject>, MappingFailure> {
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<StateObject>, MapError> {
     let receiver = concrete_system
-        .object_reference(object_row.concrete_type(), &at.key)
-        .map_err(|_| MappingFailure::Fault(BROKEN_INVARIANT))?;
+        .object_reference(object_row.concrete_type(), &at.key, ctx)
+        .map_err(|failure| MapError::admission(failure, BROKEN_INVARIANT))?;
     let declared = abstract_system
         .fields_of(object_row.abstract_type())
         .ok_or(MappingFailure::Fault(BROKEN_INVARIANT))?;
@@ -339,20 +492,23 @@ fn map_object(
                 .iter()
                 .find(|field| &field.key == row.field())
                 .map(|field| (row, field))
-                .ok_or(MappingFailure::Fault(BROKEN_INVARIANT))
+                .ok_or_else(|| MapError::from(MappingFailure::Fault(BROKEN_INVARIANT)))
         })
-        .collect::<Result<_, _>>()?;
+        .collect::<Result<_, MapError>>()?;
     rows.sort_by(|left, right| left.1.name.as_bytes().cmp(right.1.name.as_bytes()));
     let mut fields = BTreeMap::new();
     let mut mapped = true;
     for (row, field) in rows {
+        let mut bindings = Vec::new();
+        reserve(&mut bindings, 1)?;
+        bindings.push(Value::Reference(receiver.clone()));
         let reading = super::read::read_expression(
             row.expression(),
             concrete_system,
             observed,
-            vec![Value::Reference(receiver.clone())],
-        )
-        .map_err(|stop| MappingFailure::Fault(stop.cause))?;
+            bindings,
+            ctx,
+        )?;
         let value = match reading {
             RowReading::Value(value) => value,
             RowReading::Undefined(cause) => {
@@ -375,12 +531,21 @@ fn map_object(
                 continue;
             }
         };
-        match lift_field(refinement, concrete_system, abstract_system, field, value) {
+        match lift_field(
+            refinement,
+            (concrete_system, abstract_system),
+            field,
+            value,
+            ctx,
+        ) {
             Ok(Some(lifted)) => {
-                fields.insert(row.field().clone(), lifted);
+                fields.insert(
+                    row.field().clone(),
+                    StorageBox::admitted(lifted, ctx.bounds(), ctx.builder())?,
+                );
             }
             Ok(None) => {}
-            Err(Lifting::Unmapped(concrete_type)) => {
+            Err(LiftError::Lifting(Lifting::Unmapped(concrete_type))) => {
                 outcomes.record(undetermined(
                     object_row,
                     row,
@@ -389,7 +554,10 @@ fn map_object(
                 ));
                 mapped = false;
             }
-            Err(Lifting::Fault) => return Err(MappingFailure::Fault(BROKEN_INVARIANT)),
+            Err(LiftError::Lifting(Lifting::Fault)) => {
+                return Err(MappingFailure::Fault(BROKEN_INVARIANT).into())
+            }
+            Err(LiftError::Stopped(stop)) => return Err(stop.into()),
         }
     }
     Ok(mapped.then(|| StateObject {
@@ -429,12 +597,12 @@ fn undetermined(
 /// element by element at every depth.
 fn lift_field(
     refinement: &dyn RefinementRead,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
+    (concrete_system, abstract_system): (&ModelSystem<'_>, &ModelSystem<'_>),
     field: &StateField,
     value: Value,
-) -> Result<Option<Value>, Lifting> {
-    let Some(value) = unwrap_optional(field, value) else {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, LiftError> {
+    let Some(value) = unwrap_optional(field, value, ctx)? else {
         return Ok(None);
     };
     lift_nested_with_composites(
@@ -445,12 +613,13 @@ fn lift_field(
                 abstract_system,
                 reference,
                 declared,
+                ctx,
             )
         },
         &field.value_type,
         value,
-        concrete_system,
-        abstract_system,
+        (concrete_system, abstract_system),
+        ctx,
     )
     .map(Some)
 }
@@ -466,39 +635,41 @@ fn lift_field(
 /// the abstract object type the declared type names for the reference, when
 /// it names one.
 type ReferenceLifter<'a> =
-    dyn FnMut(&ObjectReference, Option<&EffectiveId>) -> Result<ObjectReference, Lifting> + 'a;
+    dyn FnMut(&ObjectReference, Option<&EffectiveId>) -> Result<ObjectReference, LiftError> + 'a;
 
 fn lift_nested(
     reference: &mut ReferenceLifter<'_>,
     declared: &ValueType,
     value: Value,
-) -> Result<Value, Lifting> {
-    lift_nested_inner(reference, declared, value, None)
+    ctx: &EvalContext<'_>,
+) -> Result<Value, LiftError> {
+    lift_nested_inner(reference, declared, value, None, ctx)
 }
 
-fn lift_nested_with_composites(
+fn lift_nested_with_composites<'a>(
     reference: &mut ReferenceLifter<'_>,
-    declared: &ValueType,
+    declared: &'a ValueType,
     value: Value,
-    concrete_system: &ModelSystem<'_>,
-    abstract_system: &ModelSystem<'_>,
-) -> Result<Value, Lifting> {
-    lift_nested_inner(
-        reference,
-        declared,
-        value,
-        Some((concrete_system, abstract_system)),
-    )
+    systems: CompositeSystems<'a>,
+    ctx: &EvalContext<'_>,
+) -> Result<Value, LiftError> {
+    lift_nested_inner(reference, declared, value, Some(systems), ctx)
 }
 
 type CompositeSystems<'a> = (&'a ModelSystem<'a>, &'a ModelSystem<'a>);
+
+/// `value` taken out of the funded [`Outcome`] of a kernel constructor.
+fn built(outcome: filament_exact::Outcome<Value>) -> Result<Value, LiftError> {
+    Ok(into_stop(outcome)?)
+}
 
 fn lift_nested_inner<'a>(
     reference: &mut ReferenceLifter<'_>,
     declared: &'a ValueType,
     value: Value,
     systems: Option<CompositeSystems<'a>>,
-) -> Result<Value, Lifting> {
+    ctx: &EvalContext<'_>,
+) -> Result<Value, LiftError> {
     /// One step of the lift, on an explicit heap stack so a value of any
     /// depth runs on a small native stack. A `Lift` task pushes the lifted
     /// value onto the results; every other task folds the values its
@@ -522,7 +693,11 @@ fn lift_nested_inner<'a>(
         results.split_off(at)
     }
 
-    let mut tasks = vec![Task::Lift(value, declared)];
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let copy = |held: &Value| held.checked_copy(bounds, storage);
+    let mut tasks = Vec::new();
+    reserve(&mut tasks, 1)?;
+    tasks.push(Task::Lift(value, declared));
     let mut results: Vec<Value> = Vec::new();
     while let Some(task) = tasks.pop() {
         match task {
@@ -532,59 +707,72 @@ fn lift_nested_inner<'a>(
                         ValueType::Reference(target) => Some(target),
                         _ => None,
                     };
-                    results.push(reference(&found, target).map(Value::Reference)?);
+                    let lifted = reference(&found, target)?;
+                    reserve(&mut results, 1)?;
+                    results.push(Value::Reference(lifted));
                 }
                 (Value::Option(option), ValueType::Option(payload_type)) => {
                     match option.payload() {
-                        None => results.push(filament_exact::OptionValue::from_admitted(
-                            (**payload_type).clone(),
-                            None,
-                        )),
+                        None => {
+                            let empty = built(filament_exact::OptionValue::construct_admitted(
+                                payload_type.payload().checked_copy(bounds, storage)?,
+                                None,
+                                bounds,
+                                storage,
+                            ))?;
+                            reserve(&mut results, 1)?;
+                            results.push(empty);
+                        }
                         Some(payload) => {
-                            let payload_type: &'a ValueType = payload_type;
+                            let payload_type: &'a ValueType = payload_type.payload();
+                            reserve(&mut tasks, 2)?;
                             tasks.push(Task::Option(declared));
-                            tasks.push(Task::Lift(payload.clone(), payload_type));
+                            tasks.push(Task::Lift(copy(payload)?, payload_type));
                         }
                     }
                 }
                 (Value::Collection(collection), ValueType::Collection(declared_collection)) => {
                     let elements = collection.elements();
                     let element_type: &'a ValueType = declared_collection.element();
+                    reserve(&mut tasks, elements.len().saturating_add(1))?;
                     tasks.push(Task::Collection(declared, elements.len()));
-                    tasks.extend(
-                        elements
-                            .iter()
-                            .rev()
-                            .map(|element| Task::Lift(element.clone(), element_type)),
-                    );
+                    for element in elements.iter().rev() {
+                        tasks.push(Task::Lift(copy(element)?, element_type));
+                    }
                 }
                 (Value::Map(map), ValueType::Map(declared_map)) => {
                     let entries = map.entries();
                     let (key_type, value_type): (&'a ValueType, &'a ValueType) =
                         (declared_map.key(), declared_map.values());
+                    reserve(
+                        &mut tasks,
+                        entries.len().saturating_mul(2).saturating_add(1),
+                    )?;
                     tasks.push(Task::Map(declared, entries.len()));
                     for (key, value) in entries.iter().rev() {
-                        tasks.push(Task::Lift(value.clone(), value_type));
-                        tasks.push(Task::Lift(key.clone(), key_type));
+                        tasks.push(Task::Lift(copy(value)?, value_type));
+                        tasks.push(Task::Lift(copy(key)?, key_type));
                     }
                 }
                 (Value::Composite(value), ValueType::Composite(declared)) => {
                     let Some((concrete_system, abstract_system)) = systems else {
-                        return Err(Lifting::Fault);
+                        return Err(Lifting::Fault.into());
                     };
                     let actual_shape = concrete_system
-                        .composite_shape(value.declaration())
+                        .composite_shape(value.declaration(), ctx)?
                         .ok_or(Lifting::Fault)?;
                     let target_shape = abstract_system
-                        .composite_shape(declared)
+                        .composite_shape(declared, ctx)?
                         .ok_or(Lifting::Fault)?;
                     match (actual_shape, target_shape) {
                         (CompositeShape::Record(actual), CompositeShape::Record(target)) => {
                             if actual.len() != target.len() || value.slots().len() != actual.len() {
-                                return Err(Lifting::Fault);
+                                return Err(Lifting::Fault.into());
                             }
-                            let mut plans = Vec::with_capacity(target.len());
+                            let mut plans = Vec::new();
+                            reserve(&mut plans, target.len())?;
                             let mut lifts = Vec::new();
+                            reserve(&mut lifts, target.len())?;
                             for field in target {
                                 let (index, _) = actual
                                     .iter()
@@ -595,7 +783,7 @@ fn lift_nested_inner<'a>(
                                 match slot {
                                     FieldValue::Present(held) => {
                                         plans.push(Plan::Lifted);
-                                        lifts.push(Task::Lift(held.clone(), field.value_type()));
+                                        lifts.push(Task::Lift(copy(held)?, field.value_type()));
                                     }
                                     FieldValue::Absent
                                         if field.presence()
@@ -609,48 +797,51 @@ fn lift_nested_inner<'a>(
                                     {
                                         plans.push(Plan::Kept(FieldValue::Null));
                                     }
-                                    _ => return Err(Lifting::Fault),
+                                    _ => return Err(Lifting::Fault.into()),
                                 }
                             }
+                            reserve(&mut tasks, lifts.len().saturating_add(1))?;
                             tasks.push(Task::Record(declared.clone(), plans));
                             tasks.extend(lifts.into_iter().rev());
                         }
                         (CompositeShape::Tuple(actual), CompositeShape::Tuple(target)) => {
                             if actual.len() != target.len() || value.slots().len() != actual.len() {
-                                return Err(Lifting::Fault);
+                                return Err(Lifting::Fault.into());
                             }
-                            let mut lifts = Vec::with_capacity(target.len());
+                            let mut lifts = Vec::new();
+                            reserve(&mut lifts, target.len())?;
                             for (slot, ty) in value.slots().iter().zip(target) {
                                 match slot {
                                     FieldValue::Present(held) => {
-                                        lifts.push(Task::Lift(held.clone(), ty));
+                                        lifts.push(Task::Lift(copy(held)?, ty));
                                     }
                                     FieldValue::Absent | FieldValue::Null => {
-                                        return Err(Lifting::Fault);
+                                        return Err(Lifting::Fault.into());
                                     }
                                 }
                             }
+                            reserve(&mut tasks, lifts.len().saturating_add(1))?;
                             tasks.push(Task::Tuple(declared.clone(), lifts.len()));
                             tasks.extend(lifts.into_iter().rev());
                         }
-                        _ => return Err(Lifting::Fault),
+                        _ => return Err(Lifting::Fault.into()),
                     }
                 }
                 (Value::Union(value), ValueType::Composite(declared)) => {
                     let Some((concrete_system, abstract_system)) = systems else {
-                        return Err(Lifting::Fault);
+                        return Err(Lifting::Fault.into());
                     };
                     let CompositeShape::Union(actual) = concrete_system
-                        .composite_shape(value.declaration())
+                        .composite_shape(value.declaration(), ctx)?
                         .ok_or(Lifting::Fault)?
                     else {
-                        return Err(Lifting::Fault);
+                        return Err(Lifting::Fault.into());
                     };
                     let CompositeShape::Union(target) = abstract_system
-                        .composite_shape(declared)
+                        .composite_shape(declared, ctx)?
                         .ok_or(Lifting::Fault)?
                     else {
-                        return Err(Lifting::Fault);
+                        return Err(Lifting::Fault.into());
                     };
                     let identifier = value.member().identifier();
                     let source = actual
@@ -664,61 +855,69 @@ fn lift_nested_inner<'a>(
                     if source.positions().len() != value.payload().len()
                         || member.positions().len() != source.positions().len()
                     {
-                        return Err(Lifting::Fault);
+                        return Err(Lifting::Fault.into());
                     }
+                    reserve(&mut tasks, value.payload().len().saturating_add(1))?;
                     tasks.push(Task::Union(
                         declared.clone(),
                         identifier.to_owned(),
                         value.payload().len(),
                     ));
-                    tasks.extend(
-                        value
-                            .payload()
-                            .iter()
-                            .zip(member.positions())
-                            .rev()
-                            .map(|(held, ty)| Task::Lift(held.clone(), ty)),
-                    );
+                    for (held, ty) in value.payload().iter().zip(member.positions()).rev() {
+                        tasks.push(Task::Lift(copy(held)?, ty));
+                    }
                 }
                 (Value::Option(_) | Value::Collection(_) | Value::Map(_), _) => {
-                    return Err(Lifting::Fault);
+                    return Err(Lifting::Fault.into());
                 }
-                (plain, _) => results.push(plain),
+                (plain, _) => {
+                    reserve(&mut results, 1)?;
+                    results.push(plain);
+                }
             },
             Task::Option(declared) => {
                 let payload = results.pop().ok_or(Lifting::Fault)?;
                 let ValueType::Option(payload_type) = declared else {
-                    return Err(Lifting::Fault);
+                    return Err(Lifting::Fault.into());
                 };
-                results.push(filament_exact::OptionValue::from_admitted(
-                    (**payload_type).clone(),
+                let lifted = built(filament_exact::OptionValue::construct_admitted(
+                    payload_type.payload().checked_copy(bounds, storage)?,
                     Some(payload),
-                ));
+                    bounds,
+                    storage,
+                ))?;
+                results.push(lifted);
             }
             Task::Collection(declared, count) => {
                 let elements = take(&mut results, count);
                 let ValueType::Collection(declared) = declared else {
-                    return Err(Lifting::Fault);
+                    return Err(Lifting::Fault.into());
                 };
-                results.push(filament_exact::from_admitted(
-                    (**declared).clone(),
-                    elements,
-                ));
+                let lifted = built(filament_exact::form_collection(
+                    declared, elements, bounds, storage,
+                ))?;
+                reserve(&mut results, 1)?;
+                results.push(lifted);
             }
             Task::Map(declared, count) => {
-                let lifted = take(&mut results, count * 2);
-                let mut entries = Vec::with_capacity(count);
+                let lifted = take(&mut results, count.saturating_mul(2));
+                let mut entries = Vec::new();
+                reserve(&mut entries, count)?;
                 let mut lifted = lifted.into_iter();
                 while let (Some(key), Some(value)) = (lifted.next(), lifted.next()) {
                     entries.push((key, value));
                 }
                 let ValueType::Map(declared) = declared else {
-                    return Err(Lifting::Fault);
+                    return Err(Lifting::Fault.into());
                 };
-                results.push(
-                    filament_exact::from_admitted_map((**declared).clone(), entries)
-                        .map_err(|_| Lifting::Fault)?,
-                );
+                let map = filament_exact::from_admitted_map(
+                    declared.checked_copy(bounds, storage)?,
+                    entries,
+                    bounds,
+                    storage,
+                )?;
+                reserve(&mut results, 1)?;
+                results.push(map);
             }
             Task::Record(declared, plans) => {
                 let mut lifted = take(
@@ -729,47 +928,66 @@ fn lift_nested_inner<'a>(
                         .count(),
                 )
                 .into_iter();
-                let mut slots = Vec::with_capacity(plans.len());
+                let mut slots = Vec::new();
+                reserve(&mut slots, plans.len())?;
                 for plan in plans {
                     slots.push(match plan {
                         Plan::Lifted => FieldValue::Present(lifted.next().ok_or(Lifting::Fault)?),
                         Plan::Kept(slot) => slot,
                     });
                 }
-                results.push(filament_exact::from_admitted_slots(
+                let record = built(filament_exact::from_admitted_slots(
                     declared,
                     slots.into_boxed_slice(),
-                ));
+                    bounds,
+                    storage,
+                ))?;
+                reserve(&mut results, 1)?;
+                results.push(record);
             }
             Task::Tuple(declared, count) => {
-                let slots: Vec<FieldValue> = take(&mut results, count)
-                    .into_iter()
-                    .map(FieldValue::Present)
-                    .collect();
-                results.push(filament_exact::from_admitted_slots(
+                let held = take(&mut results, count);
+                let mut slots = Vec::new();
+                reserve(&mut slots, held.len())?;
+                slots.extend(held.into_iter().map(FieldValue::Present));
+                let tuple = built(filament_exact::from_admitted_slots(
                     declared,
                     slots.into_boxed_slice(),
-                ));
+                    bounds,
+                    storage,
+                ))?;
+                reserve(&mut results, 1)?;
+                results.push(tuple);
             }
             Task::Union(declared, identifier, count) => {
                 let payload = take(&mut results, count);
-                let member = UnionMember::from_admitted(declared, &identifier)
-                    .map_err(|_| Lifting::Fault)?;
-                results.push(UnionValue::from_admitted(member, payload));
+                let member = UnionMember::construct(declared, identifier, bounds, storage)?;
+                let union = built(UnionValue::construct_admitted(
+                    member, payload, bounds, storage,
+                ))?;
+                reserve(&mut results, 1)?;
+                results.push(union);
             }
         }
     }
-    results.pop().ok_or(Lifting::Fault)
+    Ok(results.pop().ok_or(Lifting::Fault)?)
 }
 
 /// What `field` takes from the row value `value` before lifting: a field
 /// declared `T?` takes `v` from `Some(v)` and stays unset (`None`) for
 /// `none`; any other field takes the value unchanged, so a field declared
 /// `Option<T>` keeps an explicit `none`.
-fn unwrap_optional(field: &StateField, value: Value) -> Option<Value> {
+fn unwrap_optional(
+    field: &StateField,
+    value: Value,
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, Stop> {
     match value {
-        Value::Option(option) if field.optional => option.payload().cloned(),
-        other => Some(other),
+        Value::Option(option) if field.optional => option
+            .payload()
+            .map(|payload| payload.checked_copy(ctx.bounds(), ctx.builder()))
+            .transpose(),
+        other => Ok(Some(other)),
     }
 }
 
@@ -779,7 +997,8 @@ fn lift_reference(
     abstract_system: &ModelSystem<'_>,
     reference: &ObjectReference,
     declared: Option<&EffectiveId>,
-) -> Result<ObjectReference, Lifting> {
+    ctx: &EvalContext<'_>,
+) -> Result<ObjectReference, LiftError> {
     let concrete_type = concrete_system
         .type_key_of(reference)
         .ok_or(Lifting::Fault)?;
@@ -789,15 +1008,18 @@ fn lift_reference(
         .map(|row| (row, abstract_system.type_identity(row.abstract_type())))
         .collect();
     let row = match choose_row(&candidates, declared, &|sub, sup| {
-        abstract_system.identity_conforms(sub, sup)
-    }) {
+        abstract_system.identity_conforms(sub, sup, ctx)
+    })? {
         Ok(row) => row,
-        Err(RowChoice::NoRow) => return Err(Lifting::Unmapped(concrete_type.clone())),
-        Err(RowChoice::Ambiguous) => return Err(Lifting::Fault),
+        Err(RowChoice::NoRow) => return Err(Lifting::Unmapped(concrete_type.clone()).into()),
+        Err(RowChoice::Ambiguous) => return Err(Lifting::Fault.into()),
     };
     abstract_system
-        .object_reference(row.abstract_type(), reference.object().as_str())
-        .map_err(|_| Lifting::Fault)
+        .object_reference(row.abstract_type(), reference.object().as_str(), ctx)
+        .map_err(|failure| match failure {
+            AdmissionFailure::Stopped(stop) => stop.into(),
+            _ => Lifting::Fault.into(),
+        })
 }
 
 /// Why no object row lifts a reference.
@@ -815,36 +1037,47 @@ enum RowChoice {
 /// several, the row whose abstract type conforms to the `declared` type and
 /// is the most specific such (it conforms to every other conforming one); no
 /// conforming candidate, no most specific one, or no declared type is
-/// [`RowChoice::Ambiguous`].
+/// [`RowChoice::Ambiguous`]. A stop of `conforms` is the outer error.
 fn choose_row<T: Copy>(
     candidates: &[(T, Option<EffectiveId>)],
     declared: Option<&EffectiveId>,
-    conforms: &dyn Fn(&EffectiveId, &EffectiveId) -> bool,
-) -> Result<T, RowChoice> {
+    conforms: &dyn Fn(&EffectiveId, &EffectiveId) -> Result<bool, Stop>,
+) -> Result<Result<T, RowChoice>, Stop> {
     match candidates {
-        [] => return Err(RowChoice::NoRow),
-        [(only, _)] => return Ok(*only),
+        [] => return Ok(Err(RowChoice::NoRow)),
+        [(only, _)] => return Ok(Ok(*only)),
         _ => {}
     }
-    let declared = declared.ok_or(RowChoice::Ambiguous)?;
-    let conforming: Vec<_> = candidates
-        .iter()
-        .filter_map(|(row, identity)| {
-            identity
-                .as_ref()
-                .filter(|identity| conforms(identity, declared))
-                .map(|identity| (*row, identity))
-        })
-        .collect();
-    conforming
-        .iter()
-        .find(|(_, identity)| {
-            conforming
-                .iter()
-                .all(|(_, other)| conforms(identity, other))
-        })
-        .map(|(row, _)| *row)
-        .ok_or(RowChoice::Ambiguous)
+    let Some(declared) = declared else {
+        return Ok(Err(RowChoice::Ambiguous));
+    };
+    let mut conforming = Vec::new();
+    for (row, identity) in candidates {
+        if let Some(identity) = identity {
+            if conforms(identity, declared)? {
+                conforming
+                    .try_reserve(1)
+                    .map_err(|_| allocation_stop::<(T, &EffectiveId)>())?;
+                conforming.push((*row, identity));
+            }
+        }
+    }
+    'rows: for (row, identity) in &conforming {
+        for (_, other) in &conforming {
+            if !conforms(identity, other)? {
+                continue 'rows;
+            }
+        }
+        return Ok(Ok(*row));
+    }
+    Ok(Err(RowChoice::Ambiguous))
+}
+
+/// The kernel stop of a refused allocation of one `T`.
+fn allocation_stop<T>() -> Stop {
+    Stop::Physical(filament_exact::PhysicalStop::Allocation {
+        requested_bytes: std::mem::size_of::<T>(),
+    })
 }
 
 /// `value` as the abstract model reads it: a reference maps to the abstract
@@ -859,84 +1092,121 @@ fn choose_row<T: Copy>(
 /// abstract type is the value's own type with each reference type replaced by
 /// the abstract type of the one object row that maps it, and a type several
 /// rows map is a fault.
+///
+/// # Errors
+///
+/// The route's stop, carried as it is; the lifting outcome is inside.
 pub(super) fn lift_value(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     abstract_system: &ModelSystem<'_>,
     declared: Option<&ValueType>,
     value: Value,
-) -> Result<Value, Lifting> {
+    ctx: &EvalContext<'_>,
+) -> Result<Result<Value, Lifting>, ExpansionStop> {
     let mut reference = |found: &ObjectReference, target: Option<&EffectiveId>| {
-        lift_reference(refinement, concrete_system, abstract_system, found, target)
+        lift_reference(
+            refinement,
+            concrete_system,
+            abstract_system,
+            found,
+            target,
+            ctx,
+        )
     };
-    if let Some(declared) = declared {
-        return lift_nested(&mut reference, declared, value);
+    let lifted = match declared {
+        Some(declared) => lift_nested(&mut reference, declared, value, ctx),
+        None => lift_own(
+            &mut reference,
+            &mut |concrete| {
+                let mut rows = refinement.objects().filter(|row| {
+                    concrete_system.type_identity(row.concrete_type()).as_ref() == Some(concrete)
+                });
+                // A type several rows name has no abstract type without a
+                // declared one.
+                let (Some(row), None) = (rows.next(), rows.next()) else {
+                    return Err(Lifting::Fault.into());
+                };
+                Ok(abstract_system
+                    .type_identity(row.abstract_type())
+                    .ok_or(Lifting::Fault)?)
+            },
+            value,
+            ctx,
+        ),
+    };
+    match lifted {
+        Ok(value) => Ok(Ok(value)),
+        Err(LiftError::Lifting(lifting)) => Ok(Err(lifting)),
+        Err(LiftError::Stopped(stop)) => Err(stop),
     }
-    lift_own(
-        &mut reference,
-        &mut |concrete| {
-            let mut rows = refinement.objects().filter(|row| {
-                concrete_system.type_identity(row.concrete_type()).as_ref() == Some(concrete)
-            });
-            // A type several rows name has no abstract type without a
-            // declared one.
-            let (Some(row), None) = (rows.next(), rows.next()) else {
-                return Err(Lifting::Fault);
-            };
-            abstract_system
-                .type_identity(row.abstract_type())
-                .ok_or(Lifting::Fault)
-        },
-        value,
-    )
 }
 
 /// `value` with each nested reference lifted by `reference`, read as the
 /// type its own type becomes when `types` lifts each reference type.
 fn lift_own(
     reference: &mut ReferenceLifter<'_>,
-    types: &mut dyn FnMut(&EffectiveId) -> Result<EffectiveId, Lifting>,
+    types: &mut dyn FnMut(&EffectiveId) -> Result<EffectiveId, LiftError>,
     value: Value,
-) -> Result<Value, Lifting> {
-    let Some(own) = type_of(&value) else {
+    ctx: &EvalContext<'_>,
+) -> Result<Value, LiftError> {
+    let Some(own) = type_of(&value, ctx)? else {
         return Ok(value);
     };
-    match lift_type(types, &own) {
-        Ok(declared) => lift_nested(reference, &declared, value),
+    match lift_type(types, &own, ctx) {
+        Ok(declared) => lift_nested(reference, &declared, value, ctx),
+        Err(LiftError::Stopped(stop)) => Err(LiftError::Stopped(stop)),
         // A type no row maps is named by the reference that holds it.
-        Err(fault) => lift_nested(reference, &own, value).and(Err(fault)),
+        Err(fault) => lift_nested(reference, &own, value, ctx).and(Err(fault)),
     }
 }
 
 /// The type of an option, collection, map or reference `value`; `None` for
 /// any other value.
-fn type_of(value: &Value) -> Option<ValueType> {
-    match value {
-        Value::Reference(reference) => Some(ValueType::Reference(reference.object_type().clone())),
-        Value::Option(option) => Some(ValueType::option(option.payload_type().clone())),
-        Value::Collection(collection) => {
-            Some(ValueType::collection(collection.collection_type().clone()))
-        }
-        Value::Map(map) => Some(ValueType::Map(std::sync::Arc::new(map.map_type().clone()))),
-        _ => None,
-    }
+fn type_of(value: &Value, ctx: &EvalContext<'_>) -> Result<Option<ValueType>, Stop> {
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    Ok(Some(match value {
+        Value::Reference(reference) => ValueType::Reference(reference.object_type().clone()),
+        Value::Option(option) => ValueType::option(
+            option.payload_type().checked_copy(bounds, storage)?,
+            bounds,
+            storage,
+        )?,
+        Value::Collection(collection) => ValueType::collection(
+            collection.collection_type().checked_copy(bounds, storage)?,
+            bounds,
+            storage,
+        )?,
+        Value::Map(map) => ValueType::map(
+            map.map_type().checked_copy(bounds, storage)?,
+            bounds,
+            storage,
+        )?,
+        _ => return Ok(None),
+    }))
 }
 
 /// `value_type` with each reference type replaced by `lift`'s result, at
 /// every depth of an option, collection or map.
 fn lift_type(
-    lift: &mut dyn FnMut(&EffectiveId) -> Result<EffectiveId, Lifting>,
+    lift: &mut dyn FnMut(&EffectiveId) -> Result<EffectiveId, LiftError>,
     value_type: &ValueType,
-) -> Result<ValueType, Lifting> {
+    ctx: &EvalContext<'_>,
+) -> Result<ValueType, LiftError> {
     /// The type is rebuilt from an explicit heap stack, so a type of any
     /// depth runs on a small native stack.
     enum Task<'a> {
         Lift(&'a ValueType),
         Rebuild(&'a ValueType),
     }
-    let mut tasks = vec![Task::Lift(value_type)];
+    let (bounds, storage) = (ctx.bounds(), ctx.builder());
+    let mut tasks = Vec::new();
+    reserve(&mut tasks, 1)?;
+    tasks.push(Task::Lift(value_type));
     let mut results: Vec<ValueType> = Vec::new();
     while let Some(task) = tasks.pop() {
+        reserve(&mut tasks, 3)?;
+        reserve(&mut results, 1)?;
         match task {
             Task::Lift(value_type) => match value_type {
                 ValueType::Reference(object) => {
@@ -944,7 +1214,7 @@ fn lift_type(
                 }
                 ValueType::Option(payload) => {
                     tasks.push(Task::Rebuild(value_type));
-                    tasks.push(Task::Lift(payload));
+                    tasks.push(Task::Lift(payload.payload()));
                 }
                 ValueType::Collection(collection) => {
                     tasks.push(Task::Rebuild(value_type));
@@ -955,34 +1225,37 @@ fn lift_type(
                     tasks.push(Task::Lift(map.values()));
                     tasks.push(Task::Lift(map.key()));
                 }
-                other => results.push(other.clone()),
+                other => results.push(other.checked_copy(bounds, storage)?),
             },
             Task::Rebuild(value_type) => match value_type {
                 ValueType::Option(_) => {
                     let payload = results.pop().ok_or(Lifting::Fault)?;
-                    results.push(ValueType::option(payload));
+                    results.push(ValueType::option(payload, bounds, storage)?);
                 }
                 ValueType::Collection(collection) => {
                     let element = results.pop().ok_or(Lifting::Fault)?;
-                    results.push(ValueType::collection(filament_exact::CollectionType::new(
-                        collection.kind(),
-                        element,
-                        collection.bound(),
-                    )));
+                    results.push(ValueType::collection(
+                        filament_exact::CollectionType::new(
+                            collection.kind(),
+                            element,
+                            collection.bound(),
+                        ),
+                        bounds,
+                        storage,
+                    )?);
                 }
                 ValueType::Map(map) => {
                     let values = results.pop().ok_or(Lifting::Fault)?;
                     let key = results.pop().ok_or(Lifting::Fault)?;
-                    results.push(ValueType::Map(std::sync::Arc::new(
-                        filament_exact::MapType::new(key, values, map.bound())
-                            .map_err(|_| Lifting::Fault)?,
-                    )));
+                    let map_type = filament_exact::MapType::new(key, values, map.bound())
+                        .map_err(|_| Lifting::Fault)?;
+                    results.push(ValueType::map(map_type, bounds, storage)?);
                 }
-                _ => return Err(Lifting::Fault),
+                _ => return Err(Lifting::Fault.into()),
             },
         }
     }
-    results.pop().ok_or(Lifting::Fault)
+    Ok(results.pop().ok_or(Lifting::Fault)?)
 }
 
 #[cfg(test)]
@@ -993,13 +1266,20 @@ mod tests {
     use super::*;
 
     fn field(optional: bool) -> StateField {
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
         StateField {
             key: DeclarationKey {
                 package: "p".to_owned(),
                 node: "head".to_owned(),
             },
             name: "head".to_owned(),
-            value_type: ValueType::Boolean,
+            value_type: filament_exact::StorageBox::admitted(
+                ValueType::Boolean,
+                exec.bounds(),
+                exec.storage().budget(),
+            )
+            .expect("the field type fits"),
             optional,
         }
     }
@@ -1012,20 +1292,41 @@ mod tests {
     #[trace("TC-1086")]
     #[test]
     fn an_optional_field_is_unset_for_none_and_takes_the_payload_of_some() {
-        let none = filament_exact::OptionValue::none(ValueType::Boolean);
-        let some = filament_exact::OptionValue::present(ValueType::Boolean, Value::Boolean(true))
-            .expect("a present option");
-        assert!(unwrap_optional(&field(true), none.clone()).is_none());
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let none = || {
+            filament_exact::OptionValue::construct(
+                ValueType::Boolean,
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .completed()
+            .expect("none is admitted")
+        };
+        let some = || {
+            filament_exact::OptionValue::construct(
+                ValueType::Boolean,
+                Some(Value::Boolean(true)),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .completed()
+            .expect("some is admitted")
+        };
+        assert!(unwrap_optional(&field(true), none(), &ctx)
+            .unwrap()
+            .is_none());
         assert!(matches!(
-            unwrap_optional(&field(true), some.clone()),
+            unwrap_optional(&field(true), some(), &ctx).unwrap(),
             Some(Value::Boolean(true))
         ));
         assert!(matches!(
-            unwrap_optional(&field(false), none),
+            unwrap_optional(&field(false), none(), &ctx).unwrap(),
             Some(Value::Option(_))
         ));
         assert!(matches!(
-            unwrap_optional(&field(false), some),
+            unwrap_optional(&field(false), some(), &ctx).unwrap(),
             Some(Value::Option(_))
         ));
     }
@@ -1131,10 +1432,17 @@ mod tests {
     }
 
     fn effective(name: &str) -> EffectiveId {
-        EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new("test", name.to_owned()),
+        let root = crate::exec_fixture::Root::new();
+        let exec = root.exec();
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let original = filament_exact::OriginalDeclarationKey::construct(
+            "test".to_owned(),
+            name.to_owned(),
+            bounds,
+            storage,
         )
+        .expect("an admitted declaration key");
+        EffectiveId::construct(None, original, bounds, storage).expect("an admitted identity")
     }
 
     /// The values' debug forms equal: `Value` has no equality of its own.
@@ -1143,32 +1451,40 @@ mod tests {
     }
 
     fn reference_to(type_name: &str, key: &str) -> ObjectReference {
-        let root = filament_exact::NodeKey::new(
-            "test",
+        let fixture = crate::exec_fixture::Root::new();
+        let exec = fixture.exec();
+        let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+        let root = filament_exact::NodeKey::construct(
+            "test".to_owned(),
             vec![filament_exact::PathSegment::Text("Root".to_owned())],
             0,
+            bounds,
+            storage,
         )
         .expect("a valid structural key");
-        ObjectReference::new(
-            filament_exact::UniverseId::new(root),
+        ObjectReference::construct(
+            filament_exact::UniverseId::construct(root, bounds, storage).expect("a universe"),
             effective(type_name),
-            filament_exact::ObjectId::new(key).expect("a key"),
+            filament_exact::ObjectId::construct(key.to_owned(), bounds, storage).expect("a key"),
+            bounds,
+            storage,
         )
+        .expect("an admitted reference")
     }
-
     /// Lifts `Ring` references to `Queue` references with the same key; a
     /// `Sub` reference is unmapped.
     fn ring_to_queue(
         found: &ObjectReference,
         _declared: Option<&EffectiveId>,
-    ) -> Result<ObjectReference, Lifting> {
+    ) -> Result<ObjectReference, LiftError> {
         if *found.object_type() == effective("Ring") {
             Ok(reference_to("Queue", found.object().as_str()))
         } else {
             Err(Lifting::Unmapped(DeclarationKey {
                 package: "test".to_owned(),
                 node: "Sub".to_owned(),
-            }))
+            })
+            .into())
         }
     }
 
@@ -1185,10 +1501,53 @@ mod tests {
     }
 
     fn option_of(reference: &str, type_name: &str) -> Value {
-        filament_exact::OptionValue::from_admitted(
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        filament_exact::OptionValue::construct(
             ValueType::Reference(effective(type_name)),
             Some(Value::Reference(reference_to(type_name, reference))),
+            ctx.bounds(),
+            ctx.builder(),
         )
+        .completed()
+        .expect("the option is admitted")
+    }
+
+    fn none_of(type_name: &str) -> Value {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        filament_exact::OptionValue::construct(
+            ValueType::Reference(effective(type_name)),
+            None,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .completed()
+        .expect("none is admitted")
+    }
+
+    fn collection_type(collection: filament_exact::CollectionType) -> ValueType {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        ValueType::collection(collection, ctx.bounds(), ctx.builder())
+            .expect("the collection type is admitted")
+    }
+
+    fn sequence_value(element_type: ValueType, values: Vec<Value>) -> Value {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let collection = sequence_of(element_type);
+        let elements = values
+            .into_iter()
+            .map(|value| {
+                Box::new(move |_: &filament_exact::Bounds| {
+                    filament_exact::Outcome::Completed(value)
+                }) as filament_exact::Deferred<'_>
+            })
+            .collect();
+        filament_exact::construct_collection(&collection, elements, ctx.bounds(), ctx.builder())
+            .completed()
+            .expect("the sequence is admitted")
     }
 
     /// FR-140-AC-16 (TC-1086 step 10): a `some` payload is lifted, a `none`
@@ -1196,23 +1555,21 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn an_option_payload_is_lifted_and_none_stays_none() {
-        let declared = ValueType::option(ValueType::Reference(effective("Queue")));
-        let lifted = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Ring"))
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
+        let declared = option_type(ValueType::Reference(effective("Queue")));
+        let lifted = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Ring"), &ctx)
             .expect("the payload lifts");
         same(&lifted, &option_of("a", "Queue"));
 
-        let none = filament_exact::OptionValue::none(ValueType::Reference(effective("Ring")));
-        let kept = lift_nested(&mut ring_to_queue, &declared, none).expect("none lifts");
-        same(
-            &kept,
-            &filament_exact::OptionValue::from_admitted(
-                ValueType::Reference(effective("Queue")),
-                None,
-            ),
-        );
+        let none = none_of("Ring");
+        let kept = lift_nested(&mut ring_to_queue, &declared, none, &ctx).expect("none lifts");
+        same(&kept, &none_of("Queue"));
 
-        let unmapped = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Sub"));
-        assert!(matches!(unmapped, Err(Lifting::Unmapped(found)) if found.node == "Sub"));
+        let unmapped = lift_nested(&mut ring_to_queue, &declared, option_of("a", "Sub"), &ctx);
+        assert!(
+            matches!(unmapped, Err(LiftError::Lifting(Lifting::Unmapped(found))) if found.node == "Sub")
+        );
     }
 
     /// FR-140-AC-16 (TC-1086 step 10): a map keeps its entry order and the
@@ -1221,6 +1578,8 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn a_map_lifts_its_values_and_reference_keys_and_keeps_its_order() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let map = |key: &str, value: &str, entries: &[(&str, &str)]| {
             let map_type = filament_exact::MapType::new(
                 ValueType::Reference(effective(key)),
@@ -1237,20 +1596,25 @@ mod tests {
                     )
                 })
                 .collect();
-            filament_exact::from_admitted_map(map_type, entries).expect("a map")
+            filament_exact::from_admitted_map(map_type, entries, ctx.bounds(), ctx.builder())
+                .expect("a map")
         };
-        let declared = ValueType::Map(std::sync::Arc::new(
+        let declared = ValueType::map(
             filament_exact::MapType::new(
                 ValueType::Reference(effective("Queue")),
                 ValueType::Reference(effective("Queue")),
                 bound(),
             )
             .expect("a leaf key"),
-        ));
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .expect("the map type is admitted");
         let lifted = lift_nested(
             &mut ring_to_queue,
             &declared,
             map("Ring", "Ring", &[("a", "b"), ("c", "a")]),
+            &ctx,
         )
         .expect("the map lifts");
         same(&lifted, &map("Queue", "Queue", &[("a", "b"), ("c", "a")]));
@@ -1259,14 +1623,22 @@ mod tests {
             &mut ring_to_queue,
             &declared,
             map("Ring", "Sub", &[("a", "b")]),
+            &ctx,
         );
-        assert!(matches!(value_unmapped, Err(Lifting::Unmapped(_))));
+        assert!(matches!(
+            value_unmapped,
+            Err(LiftError::Lifting(Lifting::Unmapped(_)))
+        ));
         let key_unmapped = lift_nested(
             &mut ring_to_queue,
             &declared,
             map("Sub", "Ring", &[("a", "b")]),
+            &ctx,
         );
-        assert!(matches!(key_unmapped, Err(Lifting::Unmapped(_))));
+        assert!(matches!(
+            key_unmapped,
+            Err(LiftError::Lifting(Lifting::Unmapped(_)))
+        ));
     }
 
     /// FR-135-AC-6 "at every depth" (TC-1086 step 10): a `Sequence<Option<
@@ -1274,22 +1646,22 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn a_reference_two_carriers_deep_is_lifted_in_order() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let sequence = |type_name: &str| {
-            filament_exact::from_admitted(
-                sequence_of(ValueType::option(ValueType::Reference(effective(
-                    type_name,
-                )))),
+            sequence_value(
+                option_type(ValueType::Reference(effective(type_name))),
                 vec![
                     option_of("b", type_name),
-                    filament_exact::OptionValue::none(ValueType::Reference(effective(type_name))),
+                    none_of(type_name),
                     option_of("a", type_name),
                 ],
             )
         };
-        let declared = ValueType::collection(sequence_of(ValueType::option(ValueType::Reference(
-            effective("Queue"),
-        ))));
-        let lifted = lift_nested(&mut ring_to_queue, &declared, sequence("Ring"))
+        let declared = collection_type(sequence_of(option_type(ValueType::Reference(effective(
+            "Queue",
+        )))));
+        let lifted = lift_nested(&mut ring_to_queue, &declared, sequence("Ring"), &ctx)
             .expect("the sequence lifts");
         same(&lifted, &sequence("Queue"));
     }
@@ -1301,11 +1673,11 @@ mod tests {
     #[trace("TC-546", "FR-141-AC-13")]
     #[test]
     fn an_argument_without_a_declared_type_is_lifted_by_its_own_type() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let sequence = |type_name: &str| {
-            filament_exact::from_admitted(
-                sequence_of(ValueType::option(ValueType::Reference(effective(
-                    type_name,
-                )))),
+            sequence_value(
+                option_type(ValueType::Reference(effective(type_name))),
                 vec![option_of("b", type_name), option_of("a", type_name)],
             )
         };
@@ -1313,16 +1685,19 @@ mod tests {
             if *concrete == effective("Ring") {
                 Ok(effective("Queue"))
             } else {
-                Err(Lifting::Fault)
+                Err(Lifting::Fault.into())
             }
         };
-        let lifted =
-            lift_own(&mut ring_to_queue, &mut types, sequence("Ring")).expect("the argument lifts");
+        let lifted = lift_own(&mut ring_to_queue, &mut types, sequence("Ring"), &ctx)
+            .expect("the argument lifts");
         same(&lifted, &sequence("Queue"));
-        let kept = lift_own(&mut ring_to_queue, &mut types, Value::Boolean(true));
+        let kept = lift_own(&mut ring_to_queue, &mut types, Value::Boolean(true), &ctx);
         assert!(matches!(kept, Ok(Value::Boolean(true))));
-        let unmapped = lift_own(&mut ring_to_queue, &mut types, sequence("Sub"));
-        assert!(matches!(unmapped, Err(Lifting::Unmapped(_))));
+        let unmapped = lift_own(&mut ring_to_queue, &mut types, sequence("Sub"), &ctx);
+        assert!(matches!(
+            unmapped,
+            Err(LiftError::Lifting(Lifting::Unmapped(_)))
+        ));
     }
 
     /// FR-140-AC-17 (TC-1086 step 11): of the object rows that name a concrete
@@ -1342,27 +1717,33 @@ mod tests {
         // `Cell` and `Queue` both specialize `Parent`, and `Special`
         // specializes `Cell`.
         let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
-            sub == sup
+            Ok(sub == sup
                 || (*sup == parent && (*sub == cell || *sub == queue || *sub == special))
-                || (*sub == special && *sup == cell)
+                || (*sub == special && *sup == cell))
         };
         let rows = [
             ("queue row", Some(queue.clone())),
             ("cell row", Some(cell.clone())),
         ];
-        assert_eq!(choose_row(&rows, Some(&cell), &conforms), Ok("cell row"));
-        assert_eq!(choose_row(&rows, Some(&queue), &conforms), Ok("queue row"));
+        assert_eq!(
+            choose_row(&rows, Some(&cell), &conforms),
+            Ok(Ok("cell row"))
+        );
+        assert_eq!(
+            choose_row(&rows, Some(&queue), &conforms),
+            Ok(Ok("queue row"))
+        );
         assert_eq!(
             choose_row(&rows, Some(&parent), &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
         assert_eq!(
             choose_row(&rows, Some(&other), &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
         assert_eq!(
             choose_row(&rows, None, &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
         // A supertype of exactly one candidate picks it.
         let supertype = [
@@ -1371,7 +1752,7 @@ mod tests {
         ];
         assert_eq!(
             choose_row(&supertype, Some(&cell), &conforms),
-            Ok("special row")
+            Ok(Ok("special row"))
         );
         // Of two conforming candidates the most specific wins.
         let nested = [
@@ -1380,14 +1761,17 @@ mod tests {
         ];
         assert_eq!(
             choose_row(&nested, Some(&parent), &conforms),
-            Ok("special row")
+            Ok(Ok("special row"))
         );
         let lone = [("queue row", Some(queue.clone()))];
-        assert_eq!(choose_row(&lone, Some(&other), &conforms), Ok("queue row"));
+        assert_eq!(
+            choose_row(&lone, Some(&other), &conforms),
+            Ok(Ok("queue row"))
+        );
         let none: [(&str, Option<EffectiveId>); 0] = [];
         assert_eq!(
             choose_row(&none, Some(&cell), &conforms),
-            Err(RowChoice::NoRow)
+            Ok(Err(RowChoice::NoRow))
         );
     }
 
@@ -1396,7 +1780,7 @@ mod tests {
     fn incomparable_conforming_rows_are_ambiguous() {
         let (queue, cell, parent) = (effective("Queue"), effective("Cell"), effective("Parent"));
         let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
-            sub == sup || (*sup == parent && (*sub == queue || *sub == cell))
+            Ok(sub == sup || (*sup == parent && (*sub == queue || *sub == cell)))
         };
         let rows = [
             ("queue row", Some(queue.clone())),
@@ -1405,7 +1789,7 @@ mod tests {
 
         assert_eq!(
             choose_row(&rows, Some(&parent), &conforms),
-            Err(RowChoice::Ambiguous)
+            Ok(Err(RowChoice::Ambiguous))
         );
     }
 
@@ -1414,6 +1798,8 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn two_keys_lifting_to_one_abstract_key_are_a_fault() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let map_type = |type_name: &str| {
             filament_exact::MapType::new(
                 ValueType::Reference(effective(type_name)),
@@ -1434,18 +1820,21 @@ mod tests {
                     Value::Boolean(false),
                 ),
             ],
+            ctx.bounds(),
+            ctx.builder(),
         )
         .expect("a map");
         let mut to_one_key =
-            |_: &ObjectReference, _: Option<&EffectiveId>| -> Result<ObjectReference, Lifting> {
+            |_: &ObjectReference, _: Option<&EffectiveId>| -> Result<ObjectReference, LiftError> {
                 Ok(reference_to("Queue", "k"))
             };
         let lifted = lift_nested(
             &mut to_one_key,
-            &ValueType::Map(std::sync::Arc::new(map_type("Queue"))),
+            &ValueType::map(map_type("Queue"), ctx.bounds(), ctx.builder()).expect("map type"),
             concrete,
+            &ctx,
         );
-        assert!(matches!(lifted, Err(Lifting::Fault)));
+        assert!(matches!(lifted, Err(LiftError::Lifting(Lifting::Fault))));
     }
 
     /// FR-140: a value whose shape is not the declared type's is a fault, as
@@ -1453,16 +1842,20 @@ mod tests {
     #[trace("TC-1086", "FR-140-AC-16")]
     #[test]
     fn a_value_of_another_shape_than_its_declared_type_is_a_fault() {
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let lifted = lift_nested(
             &mut ring_to_queue,
             &ValueType::Boolean,
             option_of("a", "Ring"),
+            &ctx,
         );
-        assert!(matches!(lifted, Err(Lifting::Fault)));
+        assert!(matches!(lifted, Err(LiftError::Lifting(Lifting::Fault))));
         let kept = lift_nested(
             &mut ring_to_queue,
             &ValueType::Boolean,
             Value::Boolean(true),
+            &ctx,
         );
         assert!(matches!(kept, Ok(Value::Boolean(true))));
     }
@@ -1479,17 +1872,17 @@ mod tests {
         let queue = effective("Queue");
         let cell = effective("Cell");
         let other = effective("Other");
-        let conforms = |sub: &EffectiveId, sup: &EffectiveId| sub == sup;
+        let conforms = |sub: &EffectiveId, sup: &EffectiveId| Ok(sub == sup);
         for rows in [
             [("queue", Some(queue.clone())), ("cell", Some(cell.clone()))],
             [("cell", Some(cell.clone())), ("queue", Some(queue.clone()))],
         ] {
             assert_eq!(
                 choose_row(&rows, Some(&other), &conforms),
-                Err(RowChoice::Ambiguous)
+                Ok(Err(RowChoice::Ambiguous))
             );
-            assert_eq!(choose_row(&rows, Some(&queue), &conforms), Ok("queue"));
-            assert_eq!(choose_row(&rows, Some(&cell), &conforms), Ok("cell"));
+            assert_eq!(choose_row(&rows, Some(&queue), &conforms), Ok(Ok("queue")));
+            assert_eq!(choose_row(&rows, Some(&cell), &conforms), Ok(Ok("cell")));
         }
     }
 }
@@ -1497,6 +1890,7 @@ mod tests {
 #[cfg(test)]
 mod deep_tests {
     use super::*;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     /// FR-356-AC-5: a type and a value nested 100,000 deep lift on a 512 KiB
@@ -1507,19 +1901,36 @@ mod deep_tests {
         std::thread::Builder::new()
             .stack_size(512 * 1024)
             .spawn(|| {
+                let fixture = FixtureContext::new();
+                let ctx = EvalContext::route_root(
+                    fixture.bounds(),
+                    filament_eval::StorageLimits::default(),
+                    fsl_eval::context::StorageSettings {
+                        builder: "fixture.builder",
+                        pending: "fixture.pending",
+                    },
+                );
                 let mut declared = ValueType::Boolean;
                 let mut value = Value::Boolean(true);
                 for _ in 0..100_000 {
-                    value =
-                        filament_exact::OptionValue::from_admitted(declared.clone(), Some(value));
-                    declared = ValueType::option(declared);
+                    value = filament_exact::OptionValue::construct_admitted(
+                        declared
+                            .checked_copy(ctx.bounds(), ctx.builder())
+                            .expect("the deep type copy is admitted"),
+                        Some(value),
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .completed()
+                    .expect("the deep option is admitted");
+                    declared = option_type(declared);
                 }
                 let mut lift = |id: &EffectiveId| Ok(id.clone());
-                let _lifted_type = lift_type(&mut lift, &declared).expect("the type lifts");
+                let _lifted_type = lift_type(&mut lift, &declared, &ctx).expect("the type lifts");
                 let mut reference =
                     |found: &ObjectReference, _: Option<&EffectiveId>| Ok(found.clone());
                 let _lifted =
-                    lift_nested(&mut reference, &declared, value).expect("the value lifts");
+                    lift_nested(&mut reference, &declared, value, &ctx).expect("the value lifts");
             })
             .expect("the thread starts")
             .join()

@@ -160,8 +160,10 @@ from its declaration profile or whose configuration alternative differs from
 that exact registered profile.
 
 The strict `/2` reader SHALL apply FR-042's canonical byte comparison, closed
-shape validation, complete inventory checks and charge-before-work limits to the
-new records without changing their existing accounting identity.
+shape validation, complete inventory checks, finite value-size bounds and
+owner-specific retained-byte limits to the new records. Retained bytes are
+reserved before retention and released when the corresponding record is
+dropped.
 
 The existing `protocol_artifact::read` SHALL remain a strict `/1` reader that
 rejects `/2` wire/media/schema selections and the added member.
@@ -260,7 +262,7 @@ selection (FR-383) until a decision names it.
 | FR-050-AC-2 | Missing, surplus, duplicate, reordered, foreign-owner and out-of-range bindings refuse independently; a definition/profile mismatch and every wrong clock alternative refuse without defaulting or shape-based selection. | Test (TC-138, TC-150) |
 | FR-050-AC-3 | Empty/oversized names, zero/negative/unreduced/overflowing periods, substituted epoch/unit/authority, and a substituted definition identity produce their exact typed causes without a partial package; the definition revision and artifact reference of the retired `/2` carrier have no checked-package successor (FR-513-AC-9). | Test (TC-138, TC-150) |
 | FR-050-AC-4 | **RETIRED in QSL-1808; historical only.** `/1` bytes are readable only by the strict `/1` reader; `/1` rejects `/2`, `/2` rejects `/1`, and neither reader upgrades, strips or invents a temporal selection. Disposition (ADR-011, ADR-033, FR-499): the criterion describes the deleted `/1` and `/2` readers' own format. Version separation is owned by the checked-package v2 reader, which refuses a contract version other than `filament.checked-package/v2` as `unknown_wire`/`unsupported-wire` at `/contract_version` (FR-096-AC-9, FR-054-AC-3). | Test (TC-138, TC-150) |
-| FR-050-AC-5 | Exact and one-short FR-042 limits cover added binding entries, strings, numbers and canonical bytes with the existing accounting identity; a sufficient retry starts fresh and reproduces the same bytes. | Test (TC-138, TC-150) |
+| FR-050-AC-5 | Exact and one-short FR-042 value-size and retained-byte limits cover added binding entries, strings, numbers and canonical bytes. An exceeded value bound stops with `value-limit`; an exceeded retained-byte bound stops with `storage-limit`, each naming its setting, bound and needed size. A sufficient retry reproduces the same bytes. | Test (TC-138, TC-150) |
 | FR-050-AC-6 | The v2-specific L5 evaluation entry points compare all authenticated clock fields before positions and retain them in results; checked `/2` counterparts additionally join the exact S3 source locus, declaration, profile and clock before evaluation and retain the same admitted definition/clock evidence. The existing `/1` entry points keep their signatures and historical unauthenticated scope and cannot establish native-to-temporal correspondence. | Test (TC-138, TC-150) |
 | FR-050-AC-7 | **RETIRED in QSL-840; historical only.** The three member filenames and the mutation format constant, joined to a directory written by `write_v2`, resolve that handoff's offer, selection and mutation manifest, and the decoded manifest repeats the same base-member and format identities, without an environment variable or consumer-owned duplicate vocabulary. | Test (TC-138, TC-150), retired |
 | FR-050-AC-8 | **RETIRED in QSL-840; historical only.** `protocol_artifact::handoff::write_v2(directory)` is FR-042-AC-15's `/2` counterpart: behind the same `handoff-writer` feature, it writes the complete authenticated handoff -- offer, `expected-v2.json` selection, sources, model source, the three clock inputs, every dependency's exact bytes, and the `mutations/` adverse corpus and manifest -- to a caller-chosen new directory, in-process, replaying every mutation to its expected refusal before writing. Two calls write byte-identical trees; an existing directory refuses without touching its contents. | Test (TC-138, TC-150), retired |

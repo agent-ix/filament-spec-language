@@ -2,8 +2,9 @@
 //! HP-5 settlement with independently checked closure and replayed lassos.
 
 use filament_checked::model::hyper::CheckedHyperClause;
-use filament_exact::{Cancel, ValueType};
-use fsl_eval::simulation::model::{ModelSystem, NoClaimInstances};
+use filament_exact::ValueType;
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::{LettersRefusal, ModelSystem, NoClaimInstances};
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_certificate_check::certificate::product::ProductInputs as _;
 use ix_trace_rs::implements;
@@ -23,6 +24,7 @@ use fsl_replay_base::proof_result::{Certification, InconclusiveCause, ProofBasis
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::model_check::counterexample::UndefinedLocus;
 use fsl_replay_certificate_check::certificate::product::{ProductClosureCheck, ProductClosureRefusal, ProductClosureRequest};
+use fsl_semantics::model::observation::AdmissionFailure;
 
 /// A settlement refusal, keeping producer-owned instance retention outside
 /// the checker refusal type.
@@ -87,9 +89,9 @@ pub fn settle_existential(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    settle_existential_from(request, instance, method, output_owner, cancel)
+    settle_existential_from(request, instance, method, output_owner, ctx)
 }
 
 /// Settle an HP-5 binding from admitted package bytes and package model facts.
@@ -113,9 +115,9 @@ pub fn settle_package_existential(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
-    settle_existential_from(request, instance, method, output_owner, cancel)
+    settle_existential_from(request, instance, method, output_owner, ctx)
 }
 
 #[derive(Clone, Copy)]
@@ -136,17 +138,13 @@ impl ExistentialRequest<'_, '_> {
         }
     }
 
-    fn meter(&self) -> filament_exact::ScalarLimits {
-        self.original.meter
-    }
-
     fn check_certificate(
         &self,
         certificate: &fsl_replay_base::model_check::outcome::ProductClosureCertificate,
         limits: &fsl_replay_base::limits::model_check_limits::ModelCheckLimits,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_replay_certificate_check::certificate::product::ProductClosureCheck, ProductClosureRefusal> {
-        fsl_replay_certificate_check::certificate::product::check_product_closure(self.original, certificate, limits, cancel)
+        fsl_replay_certificate_check::certificate::product::check_product_closure(self.original, certificate, limits, ctx)
     }
 
     fn contract_location(
@@ -162,13 +160,75 @@ impl ExistentialRequest<'_, '_> {
     }
 }
 
+/// A kernel stop raised settling under `ctx`, carried as the product check's
+/// stop: its portable record, or the original kernel stop when it is no route
+/// stop.
+pub(super) fn product_stop(ctx: &EvalContext<'_>, stop: filament_exact::Stop) -> ProductClosureRefusal {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => {
+            ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source: cause })
+        }
+        other => match ctx.portable_stop(other, None) {
+            Ok(stop) => ProductClosureRefusal::Stopped(IncompleteCause::Stopped { stop }),
+            Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+                ProductClosureRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+            }
+        },
+    }
+}
+
+fn closed_stop_row(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Result<Row, ProductClosureRefusal> {
+    match product_stop(ctx, stop) {
+        ProductClosureRefusal::Stopped(cause) => Ok(row_stopped_run(cause, None)),
+        refusal => Err(refusal),
+    }
+}
+
+/// Bounded copies of `items` as witness paths: the list is reserved before it
+/// grows and each path is copied under `ctx`'s bounds and builder storage.
+fn witness_paths<T>(
+    items: &[T],
+    ctx: &EvalContext<'_>,
+    copy: impl Fn(&T, &EvalContext<'_>) -> Result<(WitnessPath, WitnessSource), filament_exact::Stop>,
+) -> Result<Vec<(WitnessPath, WitnessSource)>, ProductClosureRefusal> {
+    let mut paths = Vec::new();
+    if paths.try_reserve_exact(items.len()).is_err() {
+        return Err(ProductClosureRefusal::NativeConstruction(
+            fsl_eval::simulation::ExpansionStop::allocation(
+                items
+                    .len()
+                    .saturating_mul(std::mem::size_of::<(WitnessPath, WitnessSource)>()),
+            ),
+        ));
+    }
+    for item in items {
+        ctx.bounds().poll().map_err(|stop| product_stop(ctx, stop))?;
+        paths.push(copy(item, ctx).map_err(|stop| product_stop(ctx, stop))?);
+    }
+    Ok(paths)
+}
+
+/// A bounded copy of a lasso witness as a witness path.
+fn lasso_path(
+    witness: &fsl_replay_base::model_check::state_graph::LassoWitness,
+    ctx: &EvalContext<'_>,
+) -> Result<(WitnessPath, WitnessSource), filament_exact::Stop> {
+    Ok((
+        WitnessPath::Lasso(witness.lasso.copy_within(ctx.bounds(), ctx.builder())?),
+        witness.source.clone(),
+    ))
+}
+
 #[implements("FR-1051-AC-4", "FR-181-AC-5", "FR-181-AC-12", "FR-940-AC-17")]
 fn settle_existential_from(
     original: &ProductClosureRequest<'_>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     // Closed finite outcomes use the existing finite evaluator. Graph evidence
     // always goes through the checker's own alias, including instance binding.
@@ -176,11 +236,11 @@ fn settle_existential_from(
         &instance.outcome,
         ExistentialOutcome::ClosedWitnessed { .. } | ExistentialOutcome::Trapped { .. }
     ) {
-        let clause = original.hyper_clause()?;
+        let clause = original.hyper_clause(ctx)?;
         if clause.profile()
             == filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
         {
-            let owned = original.model_subjects();
+            let owned = original.model_subjects(ctx)?;
             let [subject] = owned.as_slice() else {
                 return Err(ProductClosureRefusal::Input("HP-5-subject").into());
             };
@@ -190,25 +250,30 @@ fn settle_existential_from(
                 .first()
                 .ok_or(ProductClosureRefusal::Input("HP-5-subject"))?;
             let system =
-                ModelSystem::for_hyper_alias(subject.simulation.clone(), &clause, alias.as_str())
-                    .map_err(|_| ProductClosureRefusal::Input("HP-5-subject"))?;
+                ModelSystem::for_hyper_alias(subject.simulation.clone(), &clause, alias.as_str(), ctx)
+                    .map_err(|failure| match failure {
+                        AdmissionFailure::Stopped(stop) => product_stop(ctx, stop),
+                        _ => ProductClosureRefusal::Input("HP-5-subject"),
+                    })?;
             let (instance, over) =
-                bind_checked(instance, &clause, |ty| system.claim_instances(ty))?;
+                bind_checked(instance, &clause, |ty| {
+                    system.claim_instances(ty, ctx.bounds(), ctx.builder())
+                })?;
             let request = ExistentialRequest {
                 original,
                 clause: &clause,
             };
             return Ok(settle_closed(
-                request, &system, over, instance, method, cancel,
+                request, &system, over, instance, method, ctx,
             )?);
         }
     }
-    let checked = fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject::from_request(original)?;
+    let checked = fsl_replay_certificate_check::model_check::graph_hyper::ExistentialCheckSubject::from_request(original, ctx)?;
     let request = ExistentialRequest {
         original,
         clause: checked.clause(),
     };
-    settle_existential_read(request, &checked, instance, method, output_owner, cancel)
+    settle_existential_read(request, &checked, instance, method, output_owner, ctx)
 }
 
 #[implements("FR-181-AC-8")]
@@ -298,10 +363,10 @@ fn settle_existential_read(
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ExistentialRecord, ExistentialSettlementRefusal> {
     let clause = request.clause()?;
-    let (instance, over) = bind_checked(instance, clause, |ty| checked.claim_instances(ty))?;
+    let (instance, over) = bind_checked(instance, clause, |ty| checked.claim_instances(ty, ctx))?;
     let mut evidence = None;
     let mut undefined = None;
     let mut end = None;
@@ -316,9 +381,10 @@ fn settle_existential_read(
     let mut original = None;
     let mut replay = |candidate: GraphEvidence,
                       decided: Row,
-                      contract_name: Option<&str>|
+                      contract_name: Option<&str>,
+                      ctx: &mut EvalContext<'_>|
      -> Result<Row, ProductClosureRefusal> {
-        let replayed = checked.replay(contract_name, &candidate, &method.limits, cancel);
+        let replayed = checked.replay(contract_name, &candidate, &method.limits, ctx);
         Ok(match replayed {
             Ok(result) => match result.settlement {
                 GraphReplaySettlement::Reproduced => {
@@ -343,18 +409,10 @@ fn settle_existential_read(
             if proof.instance != binding {
                 return Err(ProductClosureRefusal::Input("HP-5-certificate-instance").into());
             }
-            let row = match request.check_certificate(proof, &method.limits, cancel)? {
+            let row = match request.check_certificate(proof, &method.limits, ctx)? {
                 ProductClosureCheck::Accepted => replay(
                     GraphEvidence::Witness {
-                        paths: lassos
-                            .iter()
-                            .map(|witness| {
-                                (
-                                    WitnessPath::Lasso(witness.lasso.clone()),
-                                    witness.source.clone(),
-                                )
-                            })
-                            .collect(),
+                        paths: witness_paths(lassos.as_slice(), ctx, lasso_path)?,
                         over: over.clone(),
                     },
                     row_proof(
@@ -368,10 +426,11 @@ fn settle_existential_read(
                         SettlementBasis::DecisiveWitness,
                     ),
                     None,
+                    ctx,
                 )?,
                 ProductClosureCheck::Rejected(rejection) => {
                     let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } = rejection;
-                    let at = match SharedCertificateLocus::try_new(at, output_owner) {
+                    let at = match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
                         Ok(at) => at,
                         Err((at, failure)) => {
                             return Err(ProductClosureRefusal::OutputAdmission {
@@ -407,15 +466,7 @@ fn settle_existential_read(
             end = Some(run_end);
             replay(
                 GraphEvidence::Witness {
-                    paths: lassos
-                        .iter()
-                        .map(|witness| {
-                            (
-                                WitnessPath::Lasso(witness.lasso.clone()),
-                                witness.source.clone(),
-                            )
-                        })
-                        .collect(),
+                    paths: witness_paths(lassos.as_slice(), ctx, lasso_path)?,
                     over: over.clone(),
                 },
                 row_inconclusive(InconclusiveCause::WellDefinednessUnchecked {
@@ -425,6 +476,7 @@ fn settle_existential_read(
                         .collect(),
                 }),
                 None,
+                ctx,
             )?
         }
         ExistentialOutcome::FingerprintComplete {
@@ -441,12 +493,15 @@ fn settle_existential_read(
         }
         ExistentialOutcome::Trapped { stem } => replay(
             GraphEvidence::Trap {
-                stem: stem.clone(),
+                stem: stem
+                    .copy_within(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| product_stop(ctx, stop))?,
                 closure: TrapClosure::Product,
                 over: over.clone(),
             },
             row_refuted(SettlementBasis::ClosedScope),
             None,
+            ctx,
         )?,
         ExistentialOutcome::Undefined {
             stem,
@@ -471,7 +526,9 @@ fn settle_existential_read(
             undefined = Some(found.clone());
             replay(
                 GraphEvidence::Undefined {
-                    stem: stem.clone(),
+                    stem: stem
+                    .copy_within(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| product_stop(ctx, stop))?,
                     undefined: found,
                     over: over.clone(),
                 },
@@ -480,6 +537,7 @@ fn settle_existential_read(
                     UndefinedLocus::Contract(name) => Some(name.as_str()),
                     _ => None,
                 },
+                ctx,
             )?
         }
         ExistentialOutcome::NoInitialState => row_inconclusive(InconclusiveCause::NoInitialState),
@@ -546,7 +604,7 @@ fn settle_closed(
     over: Vec<fsl_eval::model_subject::ModelInstance>,
     instance: ExistentialInstanceOutcome,
     method: &StateGraphMethod,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ExistentialRecord, ProductClosureRefusal> {
     use fsl_eval::hyper::{
         closed_executions, horizon, judge_closed_tuple, CheckedHyperLetters, CheckedStepMatch,
@@ -567,8 +625,12 @@ fn settle_closed(
         system.input().evaluator,
         evaluator_clause,
         vec![system],
+        ctx,
     )
-    .map_err(|_| ProductClosureRefusal::Input("HP-5-letters"))?;
+    .map_err(|failure| match failure {
+        LettersRefusal::Stopped(stop) => product_stop(ctx, stop),
+        _ => ProductClosureRefusal::Input("HP-5-letters"),
+    })?;
     let matcher = CheckedStepMatch::for_evaluator(system.input().evaluator, evaluator_clause);
     let depth =
         horizon(evaluator_clause.formula()).ok_or(ProductClosureRefusal::Input("HP-5-horizon"))?;
@@ -578,7 +640,7 @@ fn settle_closed(
         depth,
         method.limits.limits.max_states,
         &std::collections::BTreeSet::new(),
-        cancel,
+        ctx,
     ) {
         Err(ClosedStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
             requested,
@@ -591,12 +653,14 @@ fn settle_closed(
         // recomputation.
         Err(ClosedStop::Undefined { .. }) => row_failed(),
         Err(ClosedStop::Refused) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
-        // A state that cannot be expanded leaves the successor relation unknown.
         Err(ClosedStop::Expansion(stop)) => {
             if stop.allocation_requested.is_some() {
                 return Err(stop.into());
             }
-            row_inconclusive(InconclusiveCause::UndecidedSuccessor)
+            match stop.into_kernel_stop() {
+                Ok(stop) => closed_stop_row(ctx, stop)?,
+                Err(_) => row_inconclusive(InconclusiveCause::UndecidedSuccessor),
+            }
         }
         Err(ClosedStop::Executions { limit }) => row_stopped_run(
             IncompleteCause::ResourceExhausted,
@@ -605,29 +669,23 @@ fn settle_closed(
                 value: u64::try_from(limit).unwrap_or(u64::MAX),
             }),
         ),
-        Err(ClosedStop::Cancelled) => row_stopped_run(
-            match cancel.cause() {
-                Some(source) => IncompleteCause::Cancelled { source },
-                None => IncompleteCause::ResourceExhausted,
-            },
-            None,
-        ),
+        Err(ClosedStop::Cancelled(stop)) => closed_stop_row(ctx, stop)?,
         Ok(executions) => {
             let inputs = ClosedInputs {
                 clause: evaluator_clause,
                 instance: &binding,
                 letters: &letters,
                 matcher: &matcher,
-                meter: request.meter(),
-                cancel,
             };
-            let judged = |initial: usize, steps: Option<&[fsl_replay_base::model_check::counterexample::ModelStep]>| {
+            let judged = |initial: usize,
+                          steps: Option<&[fsl_replay_base::model_check::counterexample::ModelStep]>,
+                          ctx: &mut EvalContext<'_>| {
                 let mut found = false;
                 for execution in executions
                     .iter()
                     .filter(|candidate| candidate.initial == initial)
                 {
-                    match judge_closed_tuple(&inputs, &[execution]) {
+                    match judge_closed_tuple(&inputs, &[execution], ctx) {
                         ClosedVerdict::Holds => {
                             let same = steps.is_none_or(|steps| {
                                 steps.len() == execution.steps.len()
@@ -659,13 +717,17 @@ fn settle_closed(
                                 ));
                             }
                         },
+                        ClosedVerdict::Stopped { stop, .. } => return Err(product_stop(ctx, stop)),
+                        ClosedVerdict::Incomplete(stop) => {
+                            return Err(ProductClosureRefusal::Stopped(IncompleteCause::Stopped { stop }))
+                        }
                         _ => return Err(ProductClosureRefusal::Recompute("HP-5-closed-judgement")),
                     }
                 }
                 Ok(found)
             };
             let initial_count =
-                fsl_eval::simulation::TransitionSystem::try_initial(system)?.len();
+                fsl_eval::simulation::TransitionSystem::try_initial(system, ctx)?.len();
             match &instance.outcome {
                 ExistentialOutcome::ClosedWitnessed { paths } => {
                     if initial_count == 0 || paths.len() != initial_count
@@ -678,7 +740,7 @@ fn settle_closed(
                     let mut all = Ok(true);
                     for path in paths {
                         let initial = usize::try_from(path.initial).unwrap_or(usize::MAX);
-                        all = match judged(initial, Some(&path.steps)) {
+                        all = match judged(initial, Some(&path.steps), ctx) {
                             Ok(true) => all,
                             other => other,
                         };
@@ -689,12 +751,12 @@ fn settle_closed(
                     match all {
                         Ok(true) => {
                             evidence = Some(GraphEvidence::Witness {
-                                paths: paths
-                                    .iter()
-                                    .map(|path| {
-                                        (WitnessPath::Path(path.clone()), WitnessSource::Explored)
-                                    })
-                                    .collect(),
+                                paths: witness_paths(paths.as_slice(), ctx, |path, ctx| {
+                                    Ok((
+                                        WitnessPath::Path(path.copy_within(ctx.bounds(), ctx.builder())?),
+                                        WitnessSource::Explored,
+                                    ))
+                                })?,
                                 over: over.clone(),
                             });
                             // A possibility proof is its witnesses, as a
@@ -709,6 +771,7 @@ fn settle_closed(
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
                             return Err(refusal)
                         }
+                        Err(ProductClosureRefusal::Stopped(cause)) => row_stopped_run(cause, None),
                         Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
                         _ => row_failed(),
                     }
@@ -718,10 +781,12 @@ fn settle_closed(
                     if initial >= initial_count {
                         return Err(ProductClosureRefusal::Input("HP-5-trap-initial"));
                     }
-                    match judged(initial, None) {
+                    match judged(initial, None, ctx) {
                         Ok(false) => {
                             evidence = Some(GraphEvidence::Trap {
-                                stem: stem.clone(),
+                                stem: stem
+                    .copy_within(ctx.bounds(), ctx.builder())
+                    .map_err(|stop| product_stop(ctx, stop))?,
                                 closure: TrapClosure::Product,
                                 over: over.clone(),
                             });
@@ -731,6 +796,7 @@ fn settle_closed(
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
                             return Err(refusal)
                         }
+                        Err(ProductClosureRefusal::Stopped(cause)) => row_stopped_run(cause, None),
                         Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
                     }
                 }

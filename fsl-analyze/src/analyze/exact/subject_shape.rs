@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's own reading of whether a probabilistic subject's model
 //! graph is acyclic (FR-1051 P-5): its own breadth-first model graph, built
-//! under the item's work allowance and the certificate's storage, state,
+//! under the item's execution context and the certificate's storage, state,
 //! edge and scalar ceilings, and its own topological order. The checker
 //! reads the same question with its own code; neither calls the other.
 //!
@@ -11,29 +11,30 @@
 //! typed refusal: the exhausted ceiling, the key owner's refusal, the
 //! expansion stop or the cancellation cause.
 
+use crate::exact_probabilistic::ItemExec;
 use filament_exact::{Cancel, ObjectReference, Rational};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
 use fsl_replay::{
-    ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError,
-    ProbabilityDocumentLimit, ProbabilityKeyAdmission,
+    ExactProbLimits, ExactProbabilityGraphError, ProbabilityDocumentError, ProbabilityDocumentLimit,
 };
 
-use super::model_graph::{self, charge, tick, Built, Question, Reading, Scope};
+use super::model_graph::{self, charge, Built, Question, Reading, Scope};
 
 test_support_public!(pub(super),
 /// Whether `system`'s model graph from its one initial state is acyclic.
 ///
 /// # Errors
 /// The exhausted state, edge, storage or scalar ceiling; the key owner's or
-/// accounting refusal; an expansion or undecided-successor stop; or the
+/// stop refusal; an expansion or undecided-successor stop; or the
 /// cancellation cause.
 fn acyclic_model_graph(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
 ) -> Result<bool, ProbabilityDocumentError> {
-    acyclic_model_graph_with_identity(system, limits, cancel, IdentityLimits::default())
+    acyclic_model_graph_with_identity(system, limits, cancel, exec, IdentityLimits::default())
 }
 );
 
@@ -46,6 +47,7 @@ fn acyclic_model_graph_with_identity(
     system: &ModelSystem<'_>,
     limits: &ExactProbLimits,
     cancel: &Cancel,
+    exec: &ItemExec<'_>,
     identity: IdentityLimits,
 ) -> Result<bool, ProbabilityDocumentError> {
     let storage_bytes = limits.document.storage_bytes;
@@ -62,12 +64,11 @@ fn acyclic_model_graph_with_identity(
         identity,
         expand: None,
     };
-    // The item's system hands out meters under its one work allowance, so
-    // this reading spends what the item's build left (FR-203).
-    let mut meter = system.fresh_meter().with_cancel(cancel.clone());
     let mut storage = 0_u64;
+    let mut context = exec.ctx_mut();
     let mut scope = Scope {
-        meter: &mut meter,
+        item: exec,
+        exec: &mut context,
         storage: &mut storage,
     };
     let mut reading = RawKeys {
@@ -76,14 +77,14 @@ fn acyclic_model_graph_with_identity(
         storage_bytes,
         cancel,
     };
-    let graph = match model_graph::build(system, question, &mut reading, &mut scope, cancel) {
+    let graph = match model_graph::build(system, question, &mut reading, &mut scope) {
         Ok(graph) => graph,
         Err(Built::Refused(ProbabilityDocumentError::Unsupported)) => return Ok(false),
         Err(Built::Refused(error)) => return Err(error),
         Err(Built::Graph(error)) => return shape(error, &question),
     };
     for (key, node) in &graph.states {
-        tick(cancel, scope.meter)?;
+        model_graph::poll(cancel)?;
         charge(
             scope.storage,
             storage_bytes,
@@ -92,11 +93,11 @@ fn acyclic_model_graph_with_identity(
             ),
         )?;
         for edge in node.choices.iter().flatten() {
-            tick(cancel, scope.meter)?;
+            model_graph::poll(cancel)?;
             scalar(&edge.probability, limits.max_rational_bits)?;
         }
     }
-    match model_graph::topological_order(&graph, cancel) {
+    match model_graph::topological_order(&graph, exec) {
         Ok(_) => Ok(true),
         Err(ProbabilityDocumentError::Unsupported) => Ok(false),
         Err(error) => Err(error),
@@ -159,44 +160,37 @@ struct RawKeys<'a, 'm> {
 impl Reading for RawKeys<'_, '_> {
     fn key(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         state: &ModelSimState,
         _: Option<&ObjectReference>,
     ) -> Result<Vec<u8>, ProbabilityDocumentError> {
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
-            scope.storage,
-            self.storage_bytes,
-            self.cancel,
-        );
-        self.system
-            .state_key_bytes_with_budget(state, self.identity, &mut admission, self.cancel)
-            .map_err(|error: ModelKeyError| admission.refusal(error))
+        let key = self
+            .system
+            .state_key_bytes_with_budget(state, self.identity, scope.exec)
+            .map_err(|error: ModelKeyError| super::candidate::key_refusal(scope.exec, error))?;
+        // The label is retained in the graph: it counts against the reading's
+        // working storage.
+        self.reserve(scope, key.len())?;
+        Ok(key)
     }
 
     fn reserve(
         &mut self,
-        scope: &mut Scope<'_>,
+        scope: &mut Scope<'_, '_>,
         bytes: usize,
     ) -> Result<(), ProbabilityDocumentError> {
-        let mut admission = ProbabilityKeyAdmission::new(
-            scope.meter,
-            scope.storage,
-            self.storage_bytes,
-            self.cancel,
-        );
-        filament_exact::Reservation::reserve(&mut admission, bytes)
-            .map_err(|_| admission.refusal(ModelKeyError::Denied))
+        let mut admission = super::candidate::NativeProbabilityAdmission::new(scope.item);
+        admission.reserve(bytes).map_err(|_| admission.denied())
     }
 
     fn visit(
         &mut self,
-        scope: &mut Scope<'_>,
+        _: &mut Scope<'_, '_>,
         _: &[u8],
         _: &ModelSimState,
         _: Option<bool>,
         _: Option<&ObjectReference>,
     ) -> Result<(), ProbabilityDocumentError> {
-        tick(self.cancel, scope.meter)
+        model_graph::poll(self.cancel)
     }
 }

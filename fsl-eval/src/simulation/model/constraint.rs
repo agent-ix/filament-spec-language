@@ -5,13 +5,14 @@
 //! The constraint is a checked `at current` state clause of the package,
 //! named by the request. It holds at a state when it holds for every object
 //! whose most-specific type conforms to its context type, each evaluated
-//! through FR-107 in ascending reference-key order under a fresh meter, as
-//! an invariant is (FR-120 "Invariants").
+//! through FR-107 in ascending reference-key order under the route's
+//! context, as an invariant is (FR-120 "Invariants").
 
 use super::contracts::{invariant_observations, verdict, ClauseEvaluationVerdict};
-use super::walk::{exhausted, stop, walk_of};
+use super::walk::{stop, stopped, walk_of};
 use super::{ClauseInfo, ClauseOutcome, ModelSimState, ModelSystem, BROKEN};
-use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
+use crate::context::EvalContext;
+use crate::simulation::expansion::ExpansionStop;
 use crate::simulation::reduction::ConstraintValue;
 use filament_semantic_value::location::ExpressionLocation;
 use ix_trace_rs::implements;
@@ -20,9 +21,17 @@ impl ModelSystem<'_> {
     /// Where the body of the state clause `name` is, on either route: the
     /// locus of an undefined guard or state constraint (FR-170
     /// "Undefined"). `None` for a name with no clause.
+    ///
+    /// # Errors
+    /// The kernel stop of reading the clause's projection under `ctx`.
     #[implements("FR-168-AC-11", "FR-168-AC-13")]
-    pub fn state_clause_locus(&self, name: &str) -> Option<ExpressionLocation> {
-        self.evaluator().state_clause_location(name)
+    pub fn state_clause_locus(
+        &self,
+        name: &str,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ExpressionLocation>, filament_exact::Stop> {
+        self.evaluator()
+            .state_clause_location(name, ctx.bounds(), ctx.builder())
     }
 
     /// The checked state constraint named `name`, identified by its node
@@ -47,15 +56,16 @@ impl ModelSystem<'_> {
     ///
     /// # Errors
     ///
-    /// `resource_exhausted`/`insufficient-next-charge` naming the evaluation
-    /// meter when an evaluation runs out of it; a refused evaluation stops
-    /// with its refusal's code. A non-Boolean value, unknown clause, or call
+    /// The kernel stop of an evaluation that reaches a value limit or is
+    /// cancelled, with its observed cause; a refused evaluation stops with
+    /// its refusal's code. A non-Boolean value, unknown clause, or call
     /// fault stops with `runtime_invariant`/`established-invariant-broken`.
     #[implements("FR-158-AC-1", "FR-380-AC-7")]
     pub fn constraint_value(
         &self,
         state: &ModelSimState,
         name: &str,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
         let clause = self
             .clauses
@@ -63,7 +73,7 @@ impl ModelSystem<'_> {
             .iter()
             .find(|clause| clause.name == name)
             .ok_or_else(|| stop(BROKEN))?;
-        self.constraint_clause_value(state, clause)
+        self.constraint_clause_value(state, clause, ctx)
     }
 
     /// Evaluate the exact admitted current-state clause at `node`.
@@ -77,6 +87,7 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         node: &filament_exact::NodeKey,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
         let clause = self
             .clauses
@@ -84,7 +95,7 @@ impl ModelSystem<'_> {
             .iter()
             .find(|clause| &clause.identity == node)
             .ok_or_else(|| stop(BROKEN))?;
-        self.constraint_clause_value(state, clause)
+        self.constraint_clause_value(state, clause, ctx)
     }
 
     /// One evaluation relation for name and identity selection.
@@ -93,24 +104,35 @@ impl ModelSystem<'_> {
         &self,
         state: &ModelSimState,
         clause: &ClauseInfo,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ConstraintValue, ExpansionStop> {
-        let walk = walk_of(self, state, None)?;
+        let walk = walk_of(self, state, None, ctx)?;
         let mut order: Vec<usize> = (0..walk.rows.len()).collect();
         order.sort_by(|left, right| walk.rows[*left].reference.cmp(&walk.rows[*right].reference));
         let mut boundary = false;
         for row in order {
             let reference = &walk.rows[row].reference;
-            if !self
-                .types
-                .conforms(reference.object_type().clone(), clause.context.clone())
-            {
+            let conforms = {
+                let ctx = walk.ctx();
+                self.types.conforms(
+                    reference.object_type(),
+                    &clause.context,
+                    ctx.bounds(),
+                    ctx.builder(),
+                )?
+            };
+            if !conforms {
                 continue;
             }
             let observations = invariant_observations(&walk, clause, row);
-            let mut meter = self.evaluation_meter();
             let evaluation = self
                 .evaluator()
-                .evaluate_clause(&clause.qualified, &observations, self.types, &mut meter)
+                .evaluate_clause(
+                    &clause.qualified,
+                    &observations,
+                    self.types,
+                    &mut walk.ctx(),
+                )
                 .map_err(|_| stop(BROKEN))?;
             match verdict(
                 evaluation.evaluation.outcome,
@@ -129,9 +151,7 @@ impl ModelSystem<'_> {
                         });
                     }
                     return Err(match outcome {
-                        ClauseOutcome::Incomplete(incomplete) => {
-                            exhausted(ExpansionLimit::EvaluationMeter(incomplete.limit_kind))
-                        }
+                        ClauseOutcome::KernelStopped(kernel) => stopped(kernel),
                         ClauseOutcome::FamilyIncomplete(cause) => {
                             return Ok(ConstraintValue::FamilyIncomplete(Box::new(*cause)));
                         }
@@ -181,19 +201,28 @@ mod identity_tests {
                  constraint Restrict using v on M::ConfigVersion at current {{ true }}\n\
                  invariant SameBody using v on M::ConfigVersion at current {{ true }}\n"
             );
-            super::super::key_purpose_tests::fixture_with_source(source.as_bytes(), |source, package| {
-                for system in [source, package] {
-                    let states = system.initial_states().unwrap();
-                    let result = system.constraint_value(&states[0], "Restrict");
-                    if maximum == 0 {
-                        let refusal = result.expect_err("one object exceeds the authored maximum");
-                        assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
-                        assert_eq!(refusal.cause.cause(), "above-maximum");
-                    } else {
-                        assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
+            super::super::key_purpose_tests::fixture_with_source(
+                source.as_bytes(),
+                |source, package| {
+                    for system in [source, package] {
+                        let route_bounds = crate::simulation::test_route::bounds();
+                        let states = system
+                            .initial_states(&crate::simulation::test_route::root(&route_bounds))
+                            .unwrap();
+                        let result = super::super::key_purpose_tests::with_context(|ctx| {
+                            system.constraint_value(&states[0], "Restrict", ctx)
+                        });
+                        if maximum == 0 {
+                            let refusal =
+                                result.expect_err("one object exceeds the authored maximum");
+                            assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
+                            assert_eq!(refusal.cause.cause(), "above-maximum");
+                        } else {
+                            assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
+                        }
                     }
-                }
-            });
+                },
+            );
         }
     }
 
@@ -211,12 +240,20 @@ mod identity_tests {
                     for row in &mut system.clauses.invariants {
                         row.name = "Alias".to_owned();
                     }
-                    let state = system.initial_states().unwrap().first().unwrap();
-                    assert!(matches!(system.constraint_value(state, "Alias"), Ok(ConstraintValue::Holds)));
-                    assert!(matches!(system.constraint_value_at(state, &allow), Ok(ConstraintValue::Holds)));
-                    assert!(matches!(system.constraint_value_at(state, &deny), Ok(ConstraintValue::Boundary)));
-                    let foreign = filament_exact::NodeKey::new("foreign", vec![filament_exact::PathSegment::Text("Allow".to_owned())], 0).unwrap();
-                    assert!(system.constraint_value_at(state, &foreign).is_err());
+                    let route_bounds = crate::simulation::test_route::bounds();
+                    let initial_ctx = crate::simulation::test_route::root(&route_bounds);
+                    let state = system.initial_states(&initial_ctx).unwrap().first().unwrap();
+                    assert!(matches!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value(state, "Alias", ctx)), Ok(ConstraintValue::Holds)));
+                    assert!(matches!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value_at(state, &allow, ctx)), Ok(ConstraintValue::Holds)));
+                    assert!(matches!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value_at(state, &deny, ctx)), Ok(ConstraintValue::Boundary)));
+                    let foreign = crate::test_support::built(filament_exact::NodeKey::construct(
+                        "foreign".to_owned(),
+                        vec![filament_exact::PathSegment::Text("Allow".to_owned())],
+                        0,
+                        &route_bounds,
+                        &crate::test_support::context().1,
+                    ));
+                    assert!(super::super::key_purpose_tests::with_context(|ctx| system.constraint_value_at(state, &foreign, ctx)).is_err());
                 }
             },
         );

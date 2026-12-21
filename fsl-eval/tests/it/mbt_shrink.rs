@@ -41,16 +41,28 @@ fn a_seeded_counterexample_shrinks_to_the_shortest_failing_prefix() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1", "c2"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1", "c2"]);
     for seed in [1, 2, 3, 42] {
-        let generated =
-            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler(), seed, 0, 5)
-                .expect("the finite model produces a failing trace");
+        let generated = fsl_eval::simulation::model::sample_model(
+            &system,
+            10_000,
+            &sampler(),
+            seed,
+            0,
+            5,
+            &mut route::root(&route::bounds()),
+        )
+        .expect("the finite model produces a failing trace");
         assert!(violates_small(&generated));
         assert_eq!(generated.trace.steps.len(), 5);
 
-        let shrunk = shrink_model_trace(&system, &generated, violates_small)
-            .expect("the failure-preserving trace replays");
+        let shrunk = shrink_model_trace(
+            &system,
+            &generated,
+            |trace, _| violates_small(trace),
+            &mut route::root(&route::bounds()),
+        )
+        .expect("the failure-preserving trace replays");
 
         assert_eq!(shrunk.trace.steps.len(), 4, "four increments reach value 4");
         assert!(
@@ -61,12 +73,25 @@ fn a_seeded_counterexample_shrinks_to_the_shortest_failing_prefix() {
             &system,
             &shrunk.trace,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            |actual, recorded| system.findings_equal(actual, recorded),
+            |actual, recorded| system.findings_equal(
+                actual,
+                recorded,
+                &route::bounds(),
+                &route::builder(route::STORAGE_BYTES)
+            ),
+            &mut route::root(&route::bounds()),
         )
         .is_ok());
-        let shorter =
-            fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler(), seed, 0, 3)
-                .expect("the shorter candidate is generated");
+        let shorter = fsl_eval::simulation::model::sample_model(
+            &system,
+            10_000,
+            &sampler(),
+            seed,
+            0,
+            3,
+            &mut route::root(&route::bounds()),
+        )
+        .expect("the shorter candidate is generated");
         assert!(
             !violates_small(&shorter),
             "three increments do not reproduce the same Small failure"
@@ -93,13 +118,20 @@ fn shrinking_removes_an_interior_invocation_and_replays_the_failure() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1", "c2"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1", "c2"]);
     let noop = operation_text("noop");
     let generated = (0..1024)
         .find_map(|seed| {
-            let trace =
-                fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler(), seed, 0, 8)
-                    .expect("the finite model produces a trace");
+            let trace = fsl_eval::simulation::model::sample_model(
+                &system,
+                10_000,
+                &sampler(),
+                seed,
+                0,
+                8,
+                &mut route::root(&route::bounds()),
+            )
+            .expect("the finite model produces a trace");
             let violation_depth = first_small_violation_depth(&trace)?;
             let has_interior_noop = trace.trace.steps.iter().enumerate().any(|(index, step)| {
                 index > 0 && index < violation_depth && step.transition.operation() == noop
@@ -108,8 +140,13 @@ fn shrinking_removes_an_interior_invocation_and_replays_the_failure() {
         })
         .expect("the fixed seed range includes an interior no-op before the failure");
 
-    let shrunk = shrink_model_trace(&system, &generated, violates_small)
-        .expect("each accepted reduction replays natively");
+    let shrunk = shrink_model_trace(
+        &system,
+        &generated,
+        |trace, _| violates_small(trace),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("each accepted reduction replays natively");
 
     assert_eq!(shrunk.trace.steps.len(), 4, "four increments reach value 4");
     assert!(shrunk
@@ -139,19 +176,31 @@ fn shrinking_decreases_an_operation_argument_while_preserving_failure() {
         5,
     );
     let initial = world.start("s0", &[Obj("c1", 0, 0, None)]);
-    let system = system(&world, vec![initial], &["c1", "c2"], UNLIMITED);
+    let system = system(&world, vec![initial], &["c1", "c2"]);
     let generated = (0..128)
         .find_map(|seed| {
-            let trace =
-                fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler(), seed, 0, 1)
-                    .expect("the finite model produces a trace");
+            let trace = fsl_eval::simulation::model::sample_model(
+                &system,
+                10_000,
+                &sampler(),
+                seed,
+                0,
+                1,
+                &mut route::root(&route::bounds()),
+            )
+            .expect("the finite model produces a trace");
             let argument = trace.trace.steps.first()?.transition.arguments().first()?;
             (argument.contains(r#""value":"3""#) && violates_small(&trace)).then_some(trace)
         })
         .expect("the fixed seed range includes the value-3 counterexample");
 
-    let shrunk = shrink_model_trace(&system, &generated, violates_small)
-        .expect("each argument reduction replays natively");
+    let shrunk = shrink_model_trace(
+        &system,
+        &generated,
+        |trace, _| violates_small(trace),
+        &mut route::root(&route::bounds()),
+    )
+    .expect("each argument reduction replays natively");
 
     assert_eq!(shrunk.trace.steps.len(), 1);
     assert!(
@@ -162,9 +211,16 @@ fn shrinking_decreases_an_operation_argument_while_preserving_failure() {
 
     let lower = (0..128)
         .find_map(|seed| {
-            let trace =
-                fsl_eval::simulation::model::sample_model(&system, 10_000, &sampler(), seed, 0, 1)
-                    .expect("the finite model produces a trace");
+            let trace = fsl_eval::simulation::model::sample_model(
+                &system,
+                10_000,
+                &sampler(),
+                seed,
+                0,
+                1,
+                &mut route::root(&route::bounds()),
+            )
+            .expect("the finite model produces a trace");
             let is_one = trace
                 .trace
                 .steps

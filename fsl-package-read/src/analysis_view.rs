@@ -24,6 +24,7 @@ use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedPackageV2, ClaimNameRow, FunctionForm, ProtocolForm,
     StateForm, TemporalClauseName,
 };
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use fsl_semantics::library::LibraryName;
 
 use crate::checked_views::{self, TemporalSubjectView, ViewRefusal};
@@ -121,18 +122,10 @@ pub trait AnalysisView: sealed::Sealed {
     fn composition(
         &self,
         node: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::CompositionView<'_>, crate::CompositionViewRefusal> {
-        crate::composition_view::composition_view(self.package(), node)
-    }
-
-    /// Read a composition under the invocation's cumulative native budget.
-    /// Its metered member and reference accessors continue that same budget.
-    fn composition_with_budget(
-        &self,
-        node: &CheckedNodeId,
-        budget: &mut filament_contract_model::NativeJoinBudget,
-    ) -> Result<crate::CompositionView<'_>, crate::CompositionViewRefusal> {
-        crate::composition_view::composition_view_with_budget(self.package(), node, budget)
+        crate::composition_view::composition_view(self.package(), node, bounds, storage)
     }
 
     /// Resolve an explicitly selected occurrence against this owning package.
@@ -142,6 +135,8 @@ pub trait AnalysisView: sealed::Sealed {
         application: &CheckedNodeId,
         occurrence: &filament_contract_model::CheckedOccurrence,
         selected: Option<&fsl_foundation::source::provenance::SourceRegion>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         crate::occurrence_source::OccurrenceSource,
         crate::occurrence_source::OccurrenceSourceRefusal,
@@ -151,21 +146,24 @@ pub trait AnalysisView: sealed::Sealed {
             application,
             occurrence,
             selected,
+            bounds,
+            storage,
         )
     }
 
-    /// Validate a complete captured function-body visit with the bounded
-    /// lending cursor, returning its attribution and cumulative cursor work.
+    /// Validate a complete captured function-body visit with the lending
+    /// cursor under the caller's bounds and storage, returning its attribution.
     fn body_source(
         &self,
         coordinate: crate::occurrence_source::BodySourceCoordinate<'_>,
         selected: Option<&fsl_foundation::source::provenance::SourceRegion>,
-        work_limit: u64,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
-        (crate::occurrence_source::OccurrenceSource, u64),
-        crate::occurrence_source::OccurrenceSourceRefusal,
+        crate::occurrence_source::OccurrenceSource,
+        crate::occurrence_source::UseSourceRefusal,
     > {
-        crate::occurrence_source::body_source(self.package(), coordinate, selected, work_limit)
+        crate::occurrence_source::body_source(self.package(), coordinate, selected, bounds, storage)
     }
 
     /// Bounded independent path reconstruction is unavailable in the nominated
@@ -175,7 +173,8 @@ pub trait AnalysisView: sealed::Sealed {
     fn use_location_cursor<'p>(
         &'p self,
         _root: &filament_contract_model::CheckedUseLocationRoot,
-        _budget: &mut filament_contract_model::NativeJoinBudget,
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
     ) -> Result<
         filament_contract_model::CheckedUseLocations<'p>,
         crate::occurrence_source::UseSourceRefusal,
@@ -187,18 +186,19 @@ pub trait AnalysisView: sealed::Sealed {
         )
     }
 
-    /// Resolve one exact consuming root/visit under the invocation's original
-    /// native allowance. The admitted row selects its source region explicitly.
+    /// Resolve one exact consuming root/visit under the invocation's bounds
+    /// and storage. The admitted row selects its source region explicitly.
     #[implements("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-67")]
     fn use_source(
         &self,
         coordinate: crate::occurrence_source::UseSourceCoordinate<'_>,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<
         crate::occurrence_source::OccurrenceSource,
         crate::occurrence_source::UseSourceRefusal,
     > {
-        crate::occurrence_source::use_source(self.package(), coordinate, budget)
+        crate::occurrence_source::use_source(self.package(), coordinate, bounds, storage)
     }
 
     /// The model identities the package selects, ascending (FR-533).
@@ -284,12 +284,15 @@ pub trait AnalysisView: sealed::Sealed {
     ///
     /// # Errors
     ///
+    /// The caller's stop under `bounds` and `storage` outermost;
     /// [`ViewRefusal`] when the node is no readable temporal clause.
     fn temporal_subject(
         &self,
         clause: &CheckedNodeId,
-    ) -> Result<TemporalSubjectView<'_>, ViewRefusal> {
-        checked_views::temporal_subject(self.package(), clause)
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Result<TemporalSubjectView<'_>, ViewRefusal>, filament_exact::Stop> {
+        checked_views::temporal_subject(self.package(), clause, bounds, storage)
     }
 
     /// The declared name of each temporal clause occurrence: the package's
@@ -303,8 +306,10 @@ pub trait AnalysisView: sealed::Sealed {
     fn model_relation_form(
         &self,
         claim: &ClaimOccurrence,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::PackageModelRelationForm, crate::ModelRelationFormRefusal> {
-        crate::model_relation_form::model_relation_form(self.package(), claim)
+        crate::model_relation_form::model_relation_form(self.package(), claim, bounds, storage)
     }
 
     /// The admitted claim-name rows, in package order.
@@ -351,29 +356,63 @@ pub trait AnalysisView: sealed::Sealed {
 
     /// Parameter declarations and their domain nodes in signature order.
     /// This reads admitted references directly, without an evaluator supply.
+    ///
+    /// # Errors
+    ///
+    /// The caller's bounds or storage owner stopped keying a node.
     #[implements("FSpec-FR-347-AC-2")]
     fn value_parameter_nodes(
         &self,
         function: &ValueFunction,
-    ) -> Option<Vec<(filament_exact::NodeKey, filament_exact::NodeKey)>> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Vec<(NodeKey, NodeKey)>>, Stop> {
         let package = self.package();
         let graph = &package.resolved_graph().nodes;
-        let node = graph.iter().find(|node| node.node_id == function.node)?;
-        let (parameters, _) = crate::reader_protocol_projection::function_parts(&node.body)?;
-        let wire = crate::read::wire_graph(package).ok()?;
-        parameters
-            .iter()
-            .map(|term| {
-                let filament_contract_model::CheckedTerm::Reference { target } = term else {
-                    return None;
-                };
-                let parameter = graph.iter().find(|node| node.node_id == *target)?;
-                Some((
-                    wire.key(target).ok()?,
-                    wire.key(&parameter.semantic_type).ok()?,
-                ))
-            })
-            .collect()
+        let mut node = None;
+        for candidate in graph {
+            bounds.poll()?;
+            if candidate.node_id == function.node {
+                node = Some(candidate);
+                break;
+            }
+        }
+        let Some(node) = node else {
+            return Ok(None);
+        };
+        let Some((parameters, _)) = crate::reader_protocol_projection::function_parts(&node.body)
+        else {
+            return Ok(None);
+        };
+        let Some(wire) = keyed_graph(package, bounds, storage)? else {
+            return Ok(None);
+        };
+        let mut nodes = Vec::with_capacity(parameters.len());
+        for term in parameters {
+            bounds.poll()?;
+            let filament_contract_model::CheckedTerm::Reference { target } = term else {
+                return Ok(None);
+            };
+            let mut parameter = None;
+            for candidate in graph {
+                bounds.poll()?;
+                if candidate.node_id == *target {
+                    parameter = Some(candidate);
+                    break;
+                }
+            }
+            let Some(parameter) = parameter else {
+                return Ok(None);
+            };
+            let (Some(declaration), Some(domain)) = (
+                keyed(&wire, target, bounds, storage)?,
+                keyed(&wire, &parameter.semantic_type, bounds, storage)?,
+            ) else {
+                return Ok(None);
+            };
+            nodes.push((declaration, domain));
+        }
+        Ok(Some(nodes))
     }
 
     /// FR-940 "Claim names": the pure function or checked predicate
@@ -423,79 +462,140 @@ pub trait AnalysisView: sealed::Sealed {
     /// The function's body node, semantic type and occurrences. When a package
     /// declares induction and several declarations share a Boolean expression,
     /// retain the clause roles anchored at this declaration in the source map.
+    ///
+    /// # Errors
+    ///
+    /// The caller's bounds or storage owner stopped keying a node or building
+    /// an occurrence origin.
     #[implements("FR-940-AC-71", "FSpec-FR-347-AC-2")]
-    fn value_function_clause(&self, function: &ValueFunction) -> Option<crate::ReaderFunctionBody> {
+    fn value_function_clause(
+        &self,
+        function: &ValueFunction,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<crate::ReaderFunctionBody>, Stop> {
         use filament_contract_model::CheckedOccurrenceRole::{Claim, Declaration};
         let package = self.package();
         let graph = &package.resolved_graph().nodes;
-        let node = graph.iter().find(|node| node.node_id == function.node)?;
-        let (_, body) = crate::reader_protocol_projection::function_parts(&node.body)?;
-        let filament_contract_model::CheckedTerm::Reference { target } = body else {
-            return None;
+        let mut node = None;
+        for candidate in graph {
+            bounds.poll()?;
+            if candidate.node_id == function.node {
+                node = Some(candidate);
+                break;
+            }
+        }
+        let Some(node) = node else {
+            return Ok(None);
         };
-        let body_node = graph.iter().find(|node| node.node_id == *target)?;
-        let wire = crate::read::wire_graph(package).ok()?;
-        let key = wire.key(target).ok()?;
+        let Some((_, body)) = crate::reader_protocol_projection::function_parts(&node.body) else {
+            return Ok(None);
+        };
+        let filament_contract_model::CheckedTerm::Reference { target } = body else {
+            return Ok(None);
+        };
+        let mut body_node = None;
+        for candidate in graph {
+            bounds.poll()?;
+            if candidate.node_id == *target {
+                body_node = Some(candidate);
+                break;
+            }
+        }
+        let Some(body_node) = body_node else {
+            return Ok(None);
+        };
+        let Some(wire) = keyed_graph(package, bounds, storage)? else {
+            return Ok(None);
+        };
+        let Some(key) = keyed(&wire, target, bounds, storage)? else {
+            return Ok(None);
+        };
         let semantic_type = if body_node.semantic_type == body_node.node_id {
             None
         } else {
-            Some(wire.key(&body_node.semantic_type).ok()?)
+            let Some(semantic_type) = keyed(&wire, &body_node.semantic_type, bounds, storage)?
+            else {
+                return Ok(None);
+            };
+            Some(semantic_type)
         };
-        let shared = body_node
-            .occurrences
-            .iter()
-            .filter(|occurrence| occurrence.role == Declaration)
-            .nth(1)
-            .is_some();
-        let owned = if shared
-            && graph
-                .iter()
-                .any(|node| node.semantic_form.as_ref() == "induction")
-        {
-            let declaration = package.source_map().iter().find(|row| {
-                row.node_id == function.node
+        let mut declaration_count = 0;
+        for occurrence in &body_node.occurrences {
+            bounds.poll()?;
+            if occurrence.role == Declaration {
+                declaration_count += 1;
+                if declaration_count > 1 {
+                    break;
+                }
+            }
+        }
+        let mut has_induction = false;
+        if declaration_count > 1 {
+            for candidate in graph {
+                bounds.poll()?;
+                if candidate.semantic_form.as_ref() == "induction" {
+                    has_induction = true;
+                    break;
+                }
+            }
+        }
+        let owned = if declaration_count > 1 && has_induction {
+            let mut declaration = None;
+            for row in package.source_map() {
+                bounds.poll()?;
+                if row.node_id == function.node
                     && row.role == Declaration
                     && row.ordinal == function.declaration.ordinal
-            })?;
-            let roles: BTreeSet<_> = package
-                .source_map()
-                .iter()
-                .filter(|row| {
-                    row.node_id == *target
-                        && matches!(row.role, Claim | Declaration)
-                        && !row.regions.is_empty()
-                        && row.regions == declaration.regions
-                })
-                .map(|row| (row.role.as_wire(), row.ordinal))
-                .collect();
+                {
+                    declaration = Some(row);
+                    break;
+                }
+            }
+            let Some(declaration) = declaration else {
+                return Ok(None);
+            };
+            let mut roles = BTreeSet::new();
+            for row in package.source_map() {
+                bounds.poll()?;
+                if row.node_id == *target
+                    && matches!(row.role, Claim | Declaration)
+                    && !row.regions.is_empty()
+                    && row.regions == declaration.regions
+                {
+                    roles.insert((row.role.as_wire(), row.ordinal));
+                }
+            }
             Some(roles)
         } else {
             None
         };
-        let occurrences = body_node
-            .occurrences
-            .iter()
-            .filter(|occurrence| {
-                !matches!(occurrence.role, Claim | Declaration)
-                    || owned.as_ref().is_none_or(|roles| {
-                        roles.contains(&(occurrence.role.as_wire(), occurrence.ordinal))
-                    })
-            })
-            .map(|occurrence| {
-                filament_semantic_value::provenance::OccurrenceKey::new(
-                    key.clone(),
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new(occurrence.role.as_wire()),
-                        occurrence.ordinal,
-                    ),
-                )
-            })
-            .collect();
-        Some(crate::ReaderFunctionBody {
+        let mut occurrences = Vec::new();
+        for occurrence in &body_node.occurrences {
+            bounds.poll()?;
+            if matches!(occurrence.role, Claim | Declaration)
+                && owned.as_ref().is_some_and(|roles| {
+                    !roles.contains(&(occurrence.role.as_wire(), occurrence.ordinal))
+                })
+            {
+                continue;
+            }
+            let origin = crate::exact::origin(
+                occurrence.role.as_wire(),
+                occurrence.ordinal,
+                bounds,
+                storage,
+            )?;
+            occurrences.push(filament_semantic_value::provenance::OccurrenceKey::new(
+                key.clone(),
+                origin,
+            ));
+        }
+        Ok(Some(crate::ReaderFunctionBody {
             node: key,
             semantic_type,
             occurrences,
-        })
+        }))
     }
 
     /// The claim nodes whose name the package does not carry: each node
@@ -721,5 +821,34 @@ impl AnalysisView for BarePackage<'_> {
 
     fn identity(&self) -> &LibraryName {
         self.admitted_identity()
+    }
+}
+
+/// The package's wire graph, `None` when its identities do not decode; a
+/// stop of the caller's bounds propagates.
+fn keyed_graph(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<crate::wire_id::WireGraph>, Stop> {
+    match crate::read::wire_graph(package, bounds, storage) {
+        Ok(graph) => Ok(Some(graph)),
+        Err(crate::wire_id::WireIdError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(None),
+    }
+}
+
+/// The structural key of `id`, `None` when it decodes to none; a stop of
+/// the caller's bounds propagates.
+fn keyed(
+    graph: &crate::wire_id::WireGraph,
+    id: &CheckedNodeId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    match graph.key(id, bounds, storage) {
+        Ok(key) => Ok(Some(key)),
+        Err(crate::wire_id::WireIdError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(None),
     }
 }

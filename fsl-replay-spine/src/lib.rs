@@ -78,6 +78,7 @@ pub mod build_inventory;
 pub mod object_environment;
 pub mod object_reference_witness;
 pub mod replay_model_input;
+pub mod route;
 pub mod source_inventory;
 pub mod spine;
 pub mod spine_eval_api;

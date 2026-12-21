@@ -5,7 +5,7 @@
 //! rather than refused for being an `Integer`; nothing else does.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{ChargePoint, Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Integer, Outcome, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -16,19 +16,8 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::DefinitionRole;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, storage};
+use crate::support::route;
 
 /// The source text of `function f using v(parameters): Boolean pure { body }`
 /// beside `extra` declarations.
@@ -55,7 +44,7 @@ fn assemble(text: &str) -> PackageDeclarations {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed)
         .unwrap_or_else(|error| panic!("S2 builds {text}: {error:?}"));
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -94,28 +83,20 @@ fn int(value: i64) -> Value {
     Value::Integer(Integer::from(value))
 }
 
-/// `f(arguments)` as a Boolean, and the charge points the call admitted.
-fn run(package: &CheckedPackage, arguments: Vec<Value>) -> (bool, Vec<ChargePoint>) {
-    let mut meter = Meter::new(UNLIMITED);
+/// `f(arguments)` as a Boolean.
+fn truth(package: &CheckedPackage, arguments: Vec<Value>) -> bool {
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified("f", &bounds(), &storage()).expect("f is an identifier"),
             arguments,
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     match evaluation.outcome {
-        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => {
-            (value, crate::support::admitted_charge_points(&meter))
-        }
+        FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(value))) => value,
         other => panic!("a completed Boolean, not {other:?}"),
     }
-}
-
-/// `f(arguments)` as a Boolean.
-fn truth(package: &CheckedPackage, arguments: Vec<Value>) -> bool {
-    run(package, arguments).0
 }
 
 /// The `(code, cause)` of the one refusal of a unit that must not check.
@@ -162,34 +143,13 @@ fn refused_at(parameters: &str, body: &str) -> (usize, usize) {
 const TALLIES: &str = "earlier: Int[0, 3], later: Int[0, 3]";
 
 /// FR-149-AC-19: with the guard `earlier < 3` the sum's interval `[1, 3]`
-/// lies inside `Int[0, 3]`, so `later = earlier + 1` checks and evaluates,
-/// and the relation charges the guard's ordering schedule, the sum's own
-/// integer-arithmetic schedule and then the equality's one-pair schedule.
+/// lies inside `Int[0, 3]`, so `later = earlier + 1` checks and evaluates.
 #[trace("FSpec-TC-194", "FSpec-FR-149-AC-19")]
 #[test]
 fn a_guarded_sum_is_typed_by_the_int_it_is_compared_with() {
     let package = compile(TALLIES, "earlier < 3 and later = earlier + 1")
         .unwrap_or_else(|refusals| panic!("the relation checks: {refusals:?}"));
-    assert_eq!(
-        run(&package, vec![int(1), int(2)]),
-        (
-            true,
-            vec![
-                ChargePoint::FunctionCall,
-                ChargePoint::OrderingOperands,
-                ChargePoint::OrderingArithmetic,
-                ChargePoint::OrderingResultRetain,
-                ChargePoint::IntegerArithmeticOperands,
-                ChargePoint::IntegerArithmeticArithmetic,
-                ChargePoint::IntegerArithmeticResultRetain,
-                ChargePoint::EqualityPlanForm,
-                ChargePoint::EqualityPlan,
-                ChargePoint::EqualityPair,
-                ChargePoint::EqualityResultRetain,
-                ChargePoint::BooleanResultRetain,
-            ]
-        )
-    );
+    assert!(truth(&package, vec![int(1), int(2)]));
     assert!(!truth(&package, vec![int(1), int(3)]));
     assert!(!truth(&package, vec![int(3), int(3)]));
 }

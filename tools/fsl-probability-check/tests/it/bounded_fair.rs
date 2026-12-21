@@ -2,7 +2,7 @@
 //! Fair bounded proof bytes checked without analyzer linkage in a fresh process.
 use super::bounded::{
     alter_keys, check_kernel_document, document, key, mutate, replace_kernel_source_and_rebind,
-    request_with_accounting, run,
+    request_with_mode, run,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -10,17 +10,13 @@ use serde_json::{json, Value};
 
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
-const BOUNDED_FAIR_PRODUCER_WORK: u64 = 10_000_000;
 
 fn bounded_fair_proof(source: &str, snapshot: &[u8], domain: &[u8], kernel: bool) -> Value {
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = BOUNDED_FAIR_PRODUCER_WORK;
-    let (request, settlement) = request_with_accounting(
+    let (request, settlement) = request_with_mode(
         source,
         snapshot,
         ExactProbLimits::default(),
         domain,
-        accounting,
         kernel,
     );
     request.unwrap_or_else(|| panic!("bounded-fair source emits its document: {settlement:?}"))
@@ -41,7 +37,7 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     }
 }
 

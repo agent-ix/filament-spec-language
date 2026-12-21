@@ -236,7 +236,8 @@ unsupported condition.
   floating tail bounds, deciding only on a tail's upper bound, and report the
   outward Clopper–Pearson interval found by 64 bisection halvings. A test
   undecided by it SHALL carry the cause `IndifferenceRegion`. Each tail
-  evaluation SHALL charge its `N + 1` terms to the clause meter.
+  evaluation SHALL evaluate exactly its `N + 1` tail terms; this finite
+  algorithmic count belongs to the tail calculation.
 - A request naming the Clopper–Pearson method for a mean of a fraction or a
   long-run fraction SHALL be refused as `NotStatistical`, as FR-408 states.
 - EN-4 SHALL decide a mean of a fraction by the fixed-sample method over

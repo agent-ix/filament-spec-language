@@ -1,8 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-754: bounded candidate enumeration for value synthesis.
 
-use filament_exact::{Integer, IntegerInterval, NodeKey, Value as ExactValue, ValueType};
+use filament_exact::{
+    Integer, IntegerArithmetic, IntegerInterval, NodeKey, Outcome, Stop, Value as ExactValue,
+    ValueType,
+};
 use filament_semantic_value::{declaration::TypeEnvironment, enumeration::EnumMemberIndex};
+use fsl_eval::context::EvalContext;
+use fsl_eval::simulation::model::ModelKeyExpansionError;
+use fsl_foundation::stop_record::StopCause as RecordCause;
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -10,7 +16,6 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::time::{Duration, Instant};
 
 use super::overrides::{admit, effective_limits, refuse_request_clocks, RequestLimits, RunRoute};
 
@@ -19,11 +24,11 @@ const DEFAULT_MAX_WORK: u64 = 100_000_000;
 
 /// The two independent limits applied while enumerating a bounded candidate
 /// domain. Each candidate consumes one unit from each counter.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct SearchLimits {
     pub(super) max_candidates: Option<u64>,
     pub(super) max_work: Option<u64>,
-    deadline: Option<Instant>,
+    cancel: Option<filament_exact::Cancel>,
 }
 
 impl Default for SearchLimits {
@@ -31,15 +36,14 @@ impl Default for SearchLimits {
         Self {
             max_candidates: Some(DEFAULT_MAX_CANDIDATES),
             max_work: Some(DEFAULT_MAX_WORK),
-            deadline: None,
+            cancel: None,
         }
     }
 }
 
 impl SearchLimits {
-    fn deadline_passed(&self) -> bool {
-        self.deadline
-            .is_some_and(|deadline| Instant::now() >= deadline)
+    fn cancellation(&self) -> Option<filament_exact::CancelCause> {
+        self.cancel.as_ref().and_then(filament_exact::Cancel::cause)
     }
 
     /// The limit that stops the run once `work` units are spent, before any
@@ -48,11 +52,14 @@ impl SearchLimits {
         if let Some(maximum) = self.max_work.filter(|maximum| work >= *maximum) {
             return Some(StopCause::Work(maximum));
         }
-        self.deadline_passed().then_some(StopCause::Deadline)
+        None
     }
 
     /// The limit that stops the search before the next candidate is evaluated.
     fn stop_before(&self, visited: u64, work: u64) -> Option<StopCause> {
+        if let Some(cause) = self.cancellation() {
+            return Some(StopCause::Cancelled(cause));
+        }
         if let Some(maximum) = self.max_candidates.filter(|maximum| visited >= *maximum) {
             return Some(StopCause::Candidates(maximum));
         }
@@ -67,10 +74,15 @@ pub(super) enum StopCause {
     Candidates(u64),
     /// `synthesis.max_work` evaluations were spent.
     Work(u64),
-    /// The request deadline passed.
-    Deadline,
-    /// A counter of the request's `accounting` meter ran out.
-    Accounting { limit: &'static str, value: u64 },
+    /// The caller-owned route was cancelled.
+    Cancelled(filament_exact::CancelCause),
+    /// A value, storage or live-frame bound stopped an evaluation: the stop
+    /// record's cause, bound and the setting that raises it.
+    Bound {
+        limit: &'static str,
+        value: u64,
+        setting: &'static str,
+    },
 }
 
 impl StopCause {
@@ -91,10 +103,15 @@ impl StopCause {
                 "synthesis.max_candidates".to_owned(),
             ),
             Self::Work(value) => limit_reached("max_work", value, "synthesis.max_work".to_owned()),
-            Self::Deadline => serde_json::json!({"kind": "deadline"}),
-            Self::Accounting { limit, value } => {
-                limit_reached(limit, value, format!("accounting.{limit}"))
-            }
+            Self::Cancelled(cause) => serde_json::json!({
+                "kind": "cancelled",
+                "cause": super::cancel_cause_name(cause),
+            }),
+            Self::Bound {
+                limit,
+                value,
+                setting,
+            } => limit_reached(limit, value, setting.to_owned()),
         }
     }
 }
@@ -113,12 +130,49 @@ impl From<super::RunCause> for Halt {
     }
 }
 
-impl From<filament_exact::Incomplete> for Halt {
-    fn from(incomplete: filament_exact::Incomplete) -> Self {
-        Self::Stop(StopCause::Accounting {
-            limit: incomplete.limit_kind.as_str(),
-            value: incomplete.limit,
-        })
+/// Keep kernel Stops on the error path; only search caps produce incomplete
+/// synthesis outcomes.
+fn halt(ctx: &EvalContext<'_>, stop: Stop, at: Option<&filament_eval::StopRecord>) -> Halt {
+    use filament_exact::PhysicalStop;
+    match ctx.portable_stop(stop.clone(), at) {
+        Ok(_) => Halt::from(super::ctx_stop(ctx, stop)),
+        Err(fsl_foundation::stop_record::NotAStop(Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes,
+        }))) => Halt::from(super::RunCause::NativeConstruction {
+            requested: requested_bytes,
+            location: None,
+        }),
+        Err(fsl_foundation::stop_record::NotAStop(refused_stop)) => Halt::from(refused(
+            "/request/synthesis",
+            format!("checked synthesis expression did not complete: {refused_stop:?}"),
+        )),
+    }
+}
+
+fn cancellation_failure(
+    ctx: &EvalContext<'_>,
+    cause: filament_exact::CancelCause,
+) -> super::RunCause {
+    super::ctx_stop(ctx, Stop::Cancelled { cause })
+}
+
+/// What a candidate construction failure does to the run: a kernel stop as
+/// [`halt`]; any other construction failure refuses it.
+fn key_halt(ctx: &EvalContext<'_>, error: ModelKeyExpansionError) -> Halt {
+    use fsl_eval::simulation::model::ModelKeyError;
+    match error {
+        ModelKeyExpansionError::Key(ModelKeyError::Stopped(stop)) => halt(ctx, stop, None),
+        ModelKeyExpansionError::Expansion(stop) => match stop.into_kernel_stop() {
+            Ok(stop) => halt(ctx, stop, None),
+            Err(stop) => Halt::from(refused(
+                "/request/synthesis",
+                format!("record candidate construction: {stop:?}"),
+            )),
+        },
+        other => Halt::from(refused(
+            "/request/synthesis",
+            format!("record candidate construction: {other}"),
+        )),
     }
 }
 
@@ -355,24 +409,96 @@ pub(super) trait CandidateEvaluator {
     fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
 }
 
-/// The domain values in ascending order.
-fn ascending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let upper = domain.upper().clone();
-    std::iter::successors(Some(domain.lower().clone()), |value| {
-        Some(value.add(&Integer::one()))
-    })
-    .take_while(move |value| *value <= upper)
-    .map(ExactValue::Integer)
+/// The domain values in ascending order, copying and advancing each integer
+/// under the evaluation's bounds and storage owner.
+fn ascending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (first, upper) = {
+        let ctx = ctx.borrow();
+        (
+            domain
+                .lower()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+            domain
+                .upper()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+        )
+    };
+    let mut current = Some(first);
+    let mut pending_stop = None;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            return Some(Err(stop));
+        }
+        let value = current.take()?;
+        if value > upper {
+            return None;
+        }
+        if value < upper {
+            let one = Integer::one();
+            let ctx = ctx.borrow();
+            match filament_exact::evaluate_integer_arithmetic(
+                IntegerArithmetic::Add(&value, &one),
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Outcome::Completed(next) => current = Some(next),
+                Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
+            }
+        }
+        Some(Ok((ExactValue::Integer(value), None)))
+    })))
 }
 
-/// The domain values in descending order.
-fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
-    let lower = domain.lower().clone();
-    std::iter::successors(Some(domain.upper().clone()), |value| {
-        Some(value.sub(&Integer::one()))
-    })
-    .take_while(move |value| *value >= lower)
-    .map(ExactValue::Integer)
+/// The domain values in descending order, copying and advancing each integer
+/// under the evaluation's bounds and storage owner.
+fn descending<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+) -> Result<CandidateOrder<'a>, Halt> {
+    let (first, lower) = {
+        let ctx = ctx.borrow();
+        (
+            domain
+                .upper()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+            domain
+                .lower()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(|stop| halt(&ctx, stop, None))?,
+        )
+    };
+    let mut current = Some(first);
+    let mut pending_stop = None;
+    Ok(Box::new(std::iter::from_fn(move || {
+        if let Some(stop) = pending_stop.take() {
+            return Some(Err(stop));
+        }
+        let value = current.take()?;
+        if value < lower {
+            return None;
+        }
+        if value > lower {
+            let one = Integer::one();
+            let ctx = ctx.borrow();
+            match filament_exact::evaluate_integer_arithmetic(
+                IntegerArithmetic::Subtract(&value, &one),
+                None,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Outcome::Completed(next) => current = Some(next),
+                Outcome::Stopped(stop) => pending_stop = Some(halt(&ctx, stop, None)),
+            }
+        }
+        Some(Ok((ExactValue::Integer(value), None)))
+    })))
 }
 
 /// Visit `order` and evaluate each value once, stopping at the first value the
@@ -381,6 +507,64 @@ fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
 /// is evaluated.
 type Candidate = Result<(ExactValue, Option<Integer>), Halt>;
 type CandidateOrder<'a> = Box<dyn Iterator<Item = Candidate> + 'a>;
+
+fn integer_domain_order<'a>(
+    domain: &IntegerInterval,
+    ctx: &'a RefCell<EvalContext<'_>>,
+    ascending: bool,
+) -> CandidateOrder<'a> {
+    let (first, end) = {
+        let context = ctx.borrow();
+        let (first, end) = if ascending {
+            (domain.lower(), domain.upper())
+        } else {
+            (domain.upper(), domain.lower())
+        };
+        (
+            first
+                .checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None)),
+            end.checked_copy(context.bounds(), context.builder())
+                .map_err(|stop| halt(&context, stop, None)),
+        )
+    };
+    let first = match first {
+        Ok(value) => value,
+        Err(error) => return Box::new(std::iter::once(Err(error))),
+    };
+    let end = match end {
+        Ok(value) => value,
+        Err(error) => return Box::new(std::iter::once(Err(error))),
+    };
+    let step = Integer::one();
+    let mut next = Some(first);
+    Box::new(std::iter::from_fn(move || {
+        let value = next.take()?;
+        if (ascending && value > end) || (!ascending && value < end) {
+            return None;
+        }
+        if value == end {
+            return Some(Ok((ExactValue::Integer(value), None)));
+        }
+        let context = ctx.borrow();
+        next = match filament_exact::evaluate_integer_arithmetic(
+            if ascending {
+                filament_exact::IntegerArithmetic::Add(&value, &step)
+            } else {
+                filament_exact::IntegerArithmetic::Subtract(&value, &step)
+            },
+            None,
+            context.bounds(),
+            context.builder(),
+        ) {
+            filament_exact::Outcome::Completed(next) => Some(next),
+            filament_exact::Outcome::Stopped(stop) => {
+                return Some(Err(halt(&context, stop, None)));
+            }
+        };
+        Some(Ok((ExactValue::Integer(value), None)))
+    }))
+}
 
 fn search_domain(
     mut order: impl Iterator<Item = Candidate>,
@@ -401,7 +585,14 @@ fn search_domain(
         if let Some(cause) = stop.as_ref().filter(|_| order.size_hint().0 > 0) {
             return result(SearchDisposition::Incomplete(cause.clone()), visited);
         }
-        let Some(candidate) = order.next() else {
+        let candidate = order.next();
+        if let Some(cause) = limits.cancellation() {
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
+        }
+        let Some(candidate) = candidate else {
             break;
         };
         if let Some(cause) = stop {
@@ -412,18 +603,19 @@ fn search_domain(
             Err(Halt::Stop(cause)) => return result(SearchDisposition::Incomplete(cause), visited),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
-        if limits.deadline_passed() {
-            return result(SearchDisposition::Incomplete(StopCause::Deadline), visited);
-        }
         visited = visited.saturating_add(1);
-        let accepted = match satisfies(&candidate) {
+        let evaluated = satisfies(&candidate);
+        if let Some(cause) = limits.cancellation() {
+            return result(
+                SearchDisposition::Incomplete(StopCause::Cancelled(cause)),
+                visited,
+            );
+        }
+        let accepted = match evaluated {
             Ok(accepted) => accepted,
             Err(Halt::Stop(cause)) => return result(SearchDisposition::Incomplete(cause), visited),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
-        if limits.deadline_passed() {
-            return result(SearchDisposition::Incomplete(StopCause::Deadline), visited);
-        }
         if accepted {
             return result(SearchDisposition::Candidate(candidate, objective), visited);
         }
@@ -464,7 +656,14 @@ fn rank_by_objective(
                 work: done,
             });
         }
-        let Some(candidate) = domain.next() else {
+        let candidate = domain.next();
+        if let Some(cause) = limits.cancellation() {
+            return Ok(Ranking::Stopped {
+                cause: StopCause::Cancelled(cause),
+                work: done,
+            });
+        }
+        let Some(candidate) = candidate else {
             break;
         };
         if let Some(cause) = stop {
@@ -475,13 +674,14 @@ fn rank_by_objective(
             Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause, work: done }),
             Err(Halt::Refuse(refusal)) => return Err(*refusal),
         };
-        if limits.deadline_passed() {
+        let evaluated = evaluator.objective(&candidate);
+        if let Some(cause) = limits.cancellation() {
             return Ok(Ranking::Stopped {
-                cause: StopCause::Deadline,
-                work: done,
+                cause: StopCause::Cancelled(cause),
+                work: done.saturating_add(1),
             });
         }
-        match evaluator.objective(&candidate) {
+        match evaluated {
             Ok(filament_exact::Value::Integer(key)) => ranked.push(Ranked { candidate, key }),
             Ok(other) => {
                 return Err(not_routed(
@@ -508,7 +708,7 @@ fn rank_by_objective(
 }
 
 /// One value synthesis to run, whichever route read it.
-pub(super) struct ValueRun<'a> {
+pub(super) struct ValueRun<'a, 'b> {
     pub(super) package: &'a str,
     pub(super) declaration: &'a str,
     pub(super) node: Value,
@@ -516,23 +716,23 @@ pub(super) struct ValueRun<'a> {
     pub(super) types: &'a TypeEnvironment,
     pub(super) enum_members: &'a EnumMemberIndex,
     pub(super) record_field_orders: &'a dyn Fn() -> BTreeMap<NodeKey, Vec<String>>,
-    pub(super) meter: &'a RefCell<filament_exact::Meter>,
+    /// The search's execution context, shared with the searcher's
+    /// evaluations so the search has one step counter.
+    pub(super) ctx: &'a RefCell<EvalContext<'b>>,
     pub(super) limits: SearchLimits,
     pub(super) objective: Option<ObjectiveSpec<'a>>,
 }
 
-impl<'a> ValueRun<'a> {
+impl<'a> ValueRun<'a, '_> {
     fn candidates(&self) -> Result<CandidateOrder<'a>, Halt> {
         if let ValueType::Int(interval) = self.domain {
             return match &self.objective {
                 Some(objective)
                     if objective.is_candidate && objective.direction == Direction::Maximize =>
                 {
-                    Ok(Box::new(
-                        descending(interval).map(|value| Ok((value, None))),
-                    ))
+                    descending(interval, self.ctx)
                 }
-                _ => Ok(Box::new(ascending(interval).map(|value| Ok((value, None))))),
+                _ => ascending(interval, self.ctx),
             };
         }
         if !matches!(self.domain, ValueType::Composite(_)) {
@@ -551,17 +751,20 @@ impl<'a> ValueRun<'a> {
             self.types,
             &(self.record_field_orders)(),
             objective,
-            &mut self.meter.borrow_mut(),
-        )?
+            &self.ctx.borrow(),
+        )
+        .map_err(|error| key_halt(&self.ctx.borrow(), error))?
         .ok_or_else(|| {
             not_routed(
                 "/request/synthesis/declaration",
                 "record value synthesis currently supports bounded integer, Boolean, enum and bounded Text fields",
             )
         })?;
-        let meter = self.meter;
+        let ctx = self.ctx;
         let order = (0..domain.count()).map(move |index| {
-            let candidate = domain.candidate(index, &mut meter.borrow_mut())?;
+            let candidate = domain
+                .candidate(index, &ctx.borrow())
+                .map_err(|error| key_halt(&ctx.borrow(), error))?;
             candidate.ok_or_else(|| {
                 refused(
                     "/request/synthesis",
@@ -591,16 +794,16 @@ fn unchecked(
 /// exit code. Both the source and the package route end here, so one request
 /// has one outcome whichever route read it. On the source route `checker` is
 /// the emitted package's strict read; on the package route there is no other
-/// route, so it is a second strict read of the node with its own meter, a
+/// route, so it is a second strict read of the node with its own context, a
 /// re-read and re-evaluation check. A candidate is `validated` only when the
 /// two evaluations agree on it.
 #[implements("FSpec-FR-194-AC-4", "FSpec-FR-194-AC-5")]
 fn run_value_synthesis(
-    run: ValueRun<'_>,
+    run: ValueRun<'_, '_>,
     searcher: &mut impl CandidateEvaluator,
     checker: &mut impl CandidateEvaluator,
 ) -> super::Result<(SynthesisOutcomeDocument, u8)> {
-    let limits = run.limits;
+    let limits = run.limits.clone();
     let mut document = SynthesisOutcomeDocument::new(
         run.package,
         run.declaration,
@@ -611,10 +814,23 @@ fn run_value_synthesis(
         limits.max_work.unwrap_or(DEFAULT_MAX_WORK),
     );
     if let Some(cause) = limits.stop_before(0, 0) {
-        document.status = "incomplete".to_owned();
-        return Ok((document.with_cause(cause.into_value()), 22));
+        match cause {
+            StopCause::Cancelled(cause) => {
+                let ctx = run.ctx.borrow();
+                return Err(cancellation_failure(&ctx, cause));
+            }
+            cause => {
+                document.status = "incomplete".to_owned();
+                return Ok((document.with_cause(cause.into_value()), 22));
+            }
+        }
     }
-    let candidates = match run.candidates() {
+    let candidates = run.candidates();
+    if let Some(cause) = limits.cancellation() {
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
+    }
+    let candidates = match candidates {
         Ok(candidates) => candidates,
         Err(Halt::Stop(cause)) => {
             document.status = "incomplete".to_owned();
@@ -624,7 +840,7 @@ fn run_value_synthesis(
     };
     let (order, spent): (CandidateOrder<'_>, _) = match &run.objective {
         Some(objective) if objective.needs_ranking() => {
-            match rank_by_objective(candidates, objective.direction, limits, searcher)? {
+            match rank_by_objective(candidates, objective.direction, limits.clone(), searcher)? {
                 Ranking::Ordered(ranked) => {
                     let spent = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
                     let order = ranked
@@ -632,17 +848,23 @@ fn run_value_synthesis(
                         .map(|entry| Ok((entry.candidate, Some(entry.key))));
                     (Box::new(order), spent)
                 }
-                Ranking::Stopped { cause, work } => {
-                    document.explored.work = work;
-                    document.status = "incomplete".to_owned();
-                    document = document.with_cause(cause.into_value());
-                    return Ok((document, 22));
-                }
+                Ranking::Stopped { cause, work } => match cause {
+                    StopCause::Cancelled(cause) => {
+                        let ctx = run.ctx.borrow();
+                        return Err(cancellation_failure(&ctx, cause));
+                    }
+                    cause => {
+                        document.explored.work = work;
+                        document.status = "incomplete".to_owned();
+                        document = document.with_cause(cause.into_value());
+                        return Ok((document, 22));
+                    }
+                },
             }
         }
         _ => (candidates, 0),
     };
-    let result = search_domain(order, limits, spent, |candidate| {
+    let result = search_domain(order, limits.clone(), spent, |candidate| {
         match searcher.block(candidate)? {
             filament_exact::Value::Boolean(holds) => Ok(holds),
             other => Err(Halt::from(refused(
@@ -658,11 +880,17 @@ fn run_value_synthesis(
             document.status = "no-candidate".to_owned();
             return Ok((document, 10));
         }
-        SearchDisposition::Incomplete(cause) => {
-            document.status = "incomplete".to_owned();
-            document = document.with_cause(cause.into_value());
-            return Ok((document, 22));
-        }
+        SearchDisposition::Incomplete(cause) => match cause {
+            StopCause::Cancelled(cause) => {
+                let ctx = run.ctx.borrow();
+                return Err(cancellation_failure(&ctx, cause));
+            }
+            cause => {
+                document.status = "incomplete".to_owned();
+                document = document.with_cause(cause.into_value());
+                return Ok((document, 22));
+            }
+        },
         SearchDisposition::Candidate(value, ranked_key) => (value, ranked_key),
     };
     document.status = "candidate".to_owned();
@@ -696,22 +924,34 @@ fn run_value_synthesis(
         None => None,
     };
     if let (Some(objective), Some(key)) = (&run.objective, searched_objective) {
+        let ctx = run.ctx.borrow();
+        let rendered = integer_value(key, &ctx).map_err(|stop| super::ctx_stop(&ctx, stop))?;
         document = document.with_objective(serde_json::json!({
             "direction": objective.direction.as_str(),
             "expression": objective.text,
-            "value": integer_value(key),
+            "value": rendered,
         }));
     }
-    if limits.deadline_passed() {
-        return Ok(unchecked(document, StopCause::Deadline));
+    if let Some(cause) = limits.cancellation() {
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
-    let verdict = match check_candidate(checker, &value, searched_objective) {
-        Ok(verdict) => verdict,
-        Err(cause) => return Ok(unchecked(document, cause)),
+    let checked = {
+        let ctx = run.ctx.borrow();
+        check_candidate(checker, &value, searched_objective, &ctx)
     };
-    if limits.deadline_passed() {
-        return Ok(unchecked(document, StopCause::Deadline));
+    if let Some(cause) = limits.cancellation() {
+        let ctx = run.ctx.borrow();
+        return Err(cancellation_failure(&ctx, cause));
     }
+    let verdict = match checked {
+        Ok(verdict) => verdict,
+        Err(CheckCandidateStop::Search(cause)) => return Ok(unchecked(document, cause)),
+        Err(CheckCandidateStop::Kernel(stop)) => {
+            let ctx = run.ctx.borrow();
+            return Err(super::ctx_stop(&ctx, stop));
+        }
+    };
     match verdict {
         Verdict::Agrees => {
             document.check = Some("validated".to_owned());
@@ -736,6 +976,11 @@ enum Verdict {
     Disagrees(Value),
 }
 
+enum CheckCandidateStop {
+    Search(StopCause),
+    Kernel(filament_exact::Stop),
+}
+
 /// Evaluate the `satisfies` block, and the objective when the search ranked by
 /// one, on `candidate` through `checker` and compare with what the search
 /// found. A limit stopping the checker is the only `Err`: an undefined or
@@ -744,16 +989,18 @@ fn check_candidate(
     checker: &mut impl CandidateEvaluator,
     candidate: &ExactValue,
     searched_objective: Option<&Integer>,
-) -> Result<Verdict, StopCause> {
+    ctx: &EvalContext<'_>,
+) -> Result<Verdict, CheckCandidateStop> {
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
         Ok(value) => Ok(Ok(value)),
         Err(Halt::Stop(cause)) => Err(cause),
         Err(Halt::Refuse(refusal)) => Ok(Err(refusal)),
     };
-    let block = defined(checker.block(candidate))?;
+    let block = defined(checker.block(candidate)).map_err(CheckCandidateStop::Search)?;
     let objective = searched_objective
         .map(|_| defined(checker.objective(candidate)))
-        .transpose()?;
+        .transpose()
+        .map_err(CheckCandidateStop::Search)?;
     let holds = matches!(block, Ok(filament_exact::Value::Boolean(true)));
     let same_objective = match (searched_objective, &objective) {
         (None, _) => true,
@@ -763,27 +1010,36 @@ fn check_candidate(
     if holds && same_objective {
         return Ok(Verdict::Agrees);
     }
-    let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| match evaluated {
-        Ok(filament_exact::Value::Integer(value)) => integer_value(value),
-        Ok(filament_exact::Value::Boolean(holds)) => serde_json::json!(holds),
-        Ok(other) => serde_json::json!({"value": format!("{other:?}")}),
-        Err(fault) => serde_json::json!({"undefined": fault.to_string()}),
+    let seen = |evaluated: &Result<filament_exact::Value, Box<super::RunCause>>| -> Result<_, CheckCandidateStop> {
+        match evaluated {
+            Ok(filament_exact::Value::Integer(value)) => integer_value(value, ctx)
+                .map_err(CheckCandidateStop::Kernel),
+            Ok(filament_exact::Value::Boolean(holds)) => Ok(serde_json::json!(holds)),
+            Ok(other) => Ok(serde_json::json!({"value": format!("{other:?}")})),
+            Err(fault) => Ok(serde_json::json!({"undefined": fault.to_string()})),
+        }
     };
+    let searched = searched_objective
+        .map(|value| integer_value(value, ctx).map_err(CheckCandidateStop::Kernel))
+        .transpose()?;
+    let checked_block = seen(&block)?;
+    let checked_objective = objective.as_ref().map(seen).transpose()?;
     Ok(Verdict::Disagrees(serde_json::json!({
         "kind": "checker-disagrees",
         "search": {
             "satisfies": true,
-            "objective": searched_objective.map(integer_value),
+            "objective": searched,
         },
         "checker": {
-            "satisfies": seen(&block),
-            "objective": objective.as_ref().map(seen),
+            "satisfies": checked_block,
+            "objective": checked_objective,
         },
     })))
 }
 
-fn integer_value(value: &Integer) -> Value {
-    serde_json::json!({"type": "integer", "value": value.to_string()})
+fn integer_value(value: &Integer, ctx: &EvalContext<'_>) -> Result<Value, filament_exact::Stop> {
+    let text = crate::bounded::integer_text(value, ctx.bounds(), ctx.builder())?;
+    Ok(serde_json::json!({"type": "integer", "value": text.as_str()}))
 }
 
 /// The evaluator itself failed on a checked synthesis expression.
@@ -791,19 +1047,23 @@ fn integer_value(value: &Integer) -> Value {
 #[error("checked synthesis expression fault: {0:?}")]
 struct ExpressionFault(filament_semantic_value::catalog::InternalFault);
 
-/// One evaluation's value, or the limit or fault that stopped it.
+/// One evaluation's value, or the stop or fault that ended it.
 fn completed(
-    evaluation: Result<filament_eval::FamilyOutcome<filament_exact::Value>, ExpressionFault>,
+    ctx: &EvalContext<'_>,
+    evaluation: Result<filament_eval::Evaluation, ExpressionFault>,
 ) -> Result<filament_exact::Value, Halt> {
-    match evaluation {
-        Err(fault) => Err(Halt::from(refused("/request/synthesis", fault.to_string()))),
-        Ok(filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value))) => {
+    let evaluation = match evaluation {
+        Err(fault) => return Err(Halt::from(refused("/request/synthesis", fault.to_string()))),
+        Ok(evaluation) => evaluation,
+    };
+    match evaluation.outcome {
+        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(value)) => {
             Ok(value)
         }
-        Ok(filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(
-            incomplete,
-        ))) => Err(incomplete.into()),
-        Ok(outcome) => Err(Halt::from(refused(
+        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Stopped(stop)) => {
+            Err(halt(ctx, stop, evaluation.stop.as_deref()))
+        }
+        outcome => Err(Halt::from(refused(
             "/request/synthesis",
             format!("checked synthesis expression did not complete: {outcome:?}"),
         ))),
@@ -812,7 +1072,6 @@ fn completed(
 
 struct Selection {
     limits: SearchLimits,
-    accounting: super::wire::Accounting,
 }
 
 /// The `synthesis` member as the caller sent it. Only the declaration is
@@ -821,23 +1080,18 @@ struct Selection {
 /// (FSpec FR-805).
 struct Requested {
     declaration: Option<String>,
-    /// The `i2.work_units` bound a plan request states (FSpec FR-805-AC-13).
-    i2_work_units: Option<std::num::NonZeroU64>,
     member: Value,
-    started: Instant,
 }
 
 impl Requested {
-    fn read(member: Value, started: Instant) -> super::Result<Self> {
+    fn read(member: Value, ctx: &EvalContext<'_>) -> super::Result<Self> {
         let Some(object) = member.as_object() else {
             return Err(wrong_kind("/request/synthesis", "an object"));
         };
         let declaration = read_declaration(object)?;
-        let mut requested = Self {
+        let requested = Self {
             declaration,
-            i2_work_units: None,
             member,
-            started,
         };
         // Validate the closed union of request members before source intake.
         // The checked declaration, never the presence of a file member,
@@ -849,16 +1103,24 @@ impl Requested {
                 limits.remove("max_candidates");
             }
         }
-        let read = super::plan_request::PlanRequest::read(&early, "/request/synthesis").map_err(
-            |refusal| super::RunCause::SynthesisRequest {
-                last_stage: None,
-                reason: refusal.to_string(),
-                path: refusal.pointer,
-                code: Code::InvalidRuntimeInput,
-                cause: refusal.cause.name(),
-            },
-        )?;
-        requested.i2_work_units = read.i2_work_units;
+        super::plan_request::PlanRequest::read(
+            &early,
+            "/request/synthesis",
+            ctx.bounds(),
+            ctx.builder(),
+        )
+        .map_err(|error| match error {
+            super::plan_request::PlanRequestReadError::Refused(refusal) => {
+                super::RunCause::SynthesisRequest {
+                    last_stage: None,
+                    reason: refusal.to_string(),
+                    path: refusal.pointer,
+                    code: Code::InvalidRuntimeInput,
+                    cause: refusal.cause.name(),
+                }
+            }
+            super::plan_request::PlanRequestReadError::Stopped(stop) => super::ctx_stop(ctx, stop),
+        })?;
         Ok(requested)
     }
 
@@ -867,33 +1129,17 @@ impl Requested {
         self.member.get("initial").is_some()
     }
 
-    /// Apply the plan request's stated `i2.work_units` to the I2 reader
-    /// limits; absent, the limits keep their published default.
-    #[implements("FSpec-FR-805-AC-13")]
-    fn apply_i2_work_units(&self, spine: &mut fsl_replay::spine::SpineLimits) {
-        if let Some(work) = self.i2_work_units {
-            spine.imports = spine.imports.with_work(work.get());
-        }
-    }
-
-    /// The members of a value synthesis, with its deadline counted from the
-    /// start of the run.
-    fn value(&self) -> super::Result<Selection> {
-        let (mut selection, deadline_ms) = read_selection(self.member.clone())?;
-        selection.limits.deadline = deadline_ms.and_then(|milliseconds| {
-            self.started
-                .checked_add(Duration::from_millis(milliseconds))
-        });
+    /// The members of a value synthesis under the original route handle.
+    fn value(&self, cancel: &filament_exact::Cancel) -> super::Result<Selection> {
+        let (mut selection, _) = read_selection(self.member.clone())?;
+        selection.limits.cancel = Some(cancel.clone());
         Ok(selection)
     }
 }
 
-/// The accounting a value synthesis states for itself.
-fn value_limits(selection: &Selection) -> RequestLimits {
-    RequestLimits {
-        accounting: super::call_accounting(&selection.accounting),
-        observation: None,
-    }
+/// The execution context of one synthesis evaluation route over `bounds`.
+fn route_ctx(bounds: &filament_exact::Bounds) -> EvalContext<'_> {
+    fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
 }
 
 /// Run the native-run/1 synthesis selection when present.
@@ -908,9 +1154,9 @@ pub(super) fn run_bytes(
     run_limits: super::RunLimits,
     overrides: &super::RequestOverrides<'_>,
     settle: &super::settle::Settle<'_>,
+    deadline: &super::analyze::deadline::RouteDeadline<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<Option<super::RunResult>> {
-    let started = Instant::now();
     let mut document: Value = serde_json::from_slice(bytes).map_err(super::RunCause::Json)?;
     if document.get("format").and_then(Value::as_str)
         != Some(fsl_foundation::wire_format::WireFormat::RunRequest.as_str())
@@ -923,7 +1169,19 @@ pub(super) fn run_bytes(
     let Some(member) = body.remove("synthesis") else {
         return Ok(None);
     };
-    let requested = Requested::read(member, started)?;
+    let request_bounds = fsl_replay_spine::route::route_bounds(
+        <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+            fsl_replay_base::limits::default_value_limits(),
+            overrides
+                .limits
+                .into_iter()
+                .flatten()
+                .map(|(setting, bound)| (*setting, *bound)),
+        ),
+        settle.cancel,
+    );
+    let request_context = route_ctx(&request_bounds);
+    let requested = Requested::read(member, &request_context)?;
     let request_bytes = serde_json::to_vec(&document).map_err(super::RunCause::Output)?;
     // The synthesis member is removed above, so this reads the rest of the
     // request, refusing clocks given by both before any file is read.
@@ -941,6 +1199,7 @@ pub(super) fn run_bytes(
             run_limits.dependent_bytes,
             overrides,
             settle.cancel,
+            request_context,
             #[cfg(feature = "test-support")]
             plan_fault,
         )
@@ -948,7 +1207,6 @@ pub(super) fn run_bytes(
     }
     let mut spine =
         effective_limits(RunRoute::Synthesis, RequestLimits::default(), overrides)?.spine;
-    requested.apply_i2_work_units(&mut spine);
     exclusive_member(&request)?;
     if request.integer_division.is_some()
         || request.libraries.iter().any(|library| {
@@ -984,7 +1242,8 @@ pub(super) fn run_bytes(
         observations: usize::from(requested.has_initial()),
         extensions: 0,
     };
-    let mut intake = super::intake_with_bytes(directory, counts, run_limits.dependent_bytes)?;
+    let mut intake = super::intake_with_bytes(directory, counts, run_limits.dependent_bytes)?
+        .with_cancel(settle.cancel);
     let source = intake.source(&program.source, "/request/program/source")?;
     super::require_native_header(source.source())?;
     let model_sources = request
@@ -1028,9 +1287,12 @@ pub(super) fn run_bytes(
             limits: spine,
         },
         requested.declaration.as_deref(),
+        settle.cancel,
     )
     .map_err(|error| match error {
+        crate::package_inputs::Error::Stopped(stop) => super::RunCause::NativeStop(stop),
         crate::package_inputs::Error::Producer(producer) => match *producer {
+            fsl_replay::ReplayRefusal::Stopped(record) => super::stopped(record),
             fsl_replay::ReplayRefusal::Recompile { refusal, .. } => {
                 super::spine_run_failure(&source, library_sources.iter(), *refusal)
             }
@@ -1048,11 +1310,8 @@ pub(super) fn run_bytes(
     ) {
         admit(RunRoute::ValueSynthesis, overrides)?;
     }
-    let model_documents = super::package_input_from_selected_models(
-        intake.parser_context(),
-        &request.models,
-        &model_sources,
-    )?;
+    let model_documents =
+        super::package_input_from_selected_models(&intake, &request.models, &model_sources)?;
     let read_limits = spine.imports;
     let evidence =
         fsl_package::checked_package_evidence(&model_documents, &std::collections::BTreeMap::new())
@@ -1063,18 +1322,26 @@ pub(super) fn run_bytes(
                 )
             })?;
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let mut budget = read_limits.native_join_budget();
+    let read = super::package_read_exec(intake.bounds(), read_limits);
     let admitted = fsl_package::admit_checked_package_with_catalog(
         compiled.emitted.package().bytes(),
         &evidence,
         &definition_catalog,
         read_limits,
-        &mut budget,
+        read.bounds(),
+        read.storage().budget(),
     )
     .map_err(|failure| {
+        if let Some(stopped) = super::package_read_stopped(&failure, &read) {
+            return stopped;
+        }
+        if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
+            failure.reader_failure.as_deref()
+        {
+            return super::RunCause::NativeStop(stop.clone());
+        }
         if let Some(limit) = failure.limit {
-            // A reader limit is the stage-limit name the request may raise
-            // (`i2.work_units`, FSpec FR-805-AC-13), not a malformed request.
+            // A reader limit is the stage-limit name the request may raise, not a malformed request.
             return super::RunCause::PackageReadLimit {
                 message: format!("stage_limit_exceeded at /request/synthesis: {limit}"),
                 limit,
@@ -1111,7 +1378,8 @@ pub(super) fn run_bytes(
                 libraries: &library_sources,
                 spine,
                 settle,
-                started,
+                started: deadline.started(),
+                deadline_ms: deadline.milliseconds(),
             })?;
         return Ok(Some(result));
     }
@@ -1127,14 +1395,19 @@ pub(super) fn run_bytes(
         })
         .ok_or_else(|| missing_name("the declaration is not a checked synthesis"))?;
     if checked.plan().is_some() {
-        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(
+        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
             compiled.emitted.package().bytes(),
+            request_context.bounds(),
+            request_context.builder(),
         )
-        .map_err(|_| {
-            refused(
+        .map_err(|failure| match failure {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                super::ctx_stop(&request_context, stop)
+            }
+            fsl_package_base::wire_id::BoundedWireGraphError::Graph(_) => refused(
                 "/request/synthesis",
                 "the emitted hybrid package has no wire graph",
-            )
+            ),
         })?;
         let selected_name = claim.name.as_ref();
         let synthesis_node = graph
@@ -1163,7 +1436,7 @@ pub(super) fn run_bytes(
                 intake: &mut intake,
             },
             overrides,
-            requested.started,
+            deadline,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1177,14 +1450,13 @@ pub(super) fn run_bytes(
             sources: crate::Sources::from_sources(intake.sources.iter().cloned()),
         }));
     }
-    let selection = requested.value().map_err(after_package_read)?;
-    let accounting = effective_limits(
+    let selection = requested.value(settle.cancel).map_err(after_package_read)?;
+    let value = effective_limits(
         RunRoute::ValueSynthesis,
-        value_limits(&selection),
+        RequestLimits::default(),
         overrides,
     )?
-    .accounting
-    .0;
+    .value;
     if checked.slot_names().len() != 1 {
         return Err(refused(
             "/request/synthesis/declaration",
@@ -1193,10 +1465,20 @@ pub(super) fn run_bytes(
     }
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let emission = compiled.emitted.emission();
-    let identities = fsl_package::identity_rows(emission, &admitted, &mut budget)
-        .map_err(|failure| refused("/request/synthesis", format!("identity rows: {failure:?}")))?;
-    let equality = fsl_package::equality_witness(emission, &admitted, &mut budget)
-        .map_err(|failure| refused("/request/synthesis", format!("equality rows: {failure:?}")))?;
+    let (bounds, storage) = (request_context.bounds(), request_context.builder());
+    let identities = fsl_package::identity_rows(emission, &admitted, bounds, storage)
+        .map_err(|failure| match failure {
+            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                Ok(stop) => super::RunCause::NativeStop(stop),
+                Err(rows) => refused("/request/synthesis", format!("identity rows: {rows:?}")),
+            },
+            failure => refused("/request/synthesis", format!("identity rows: {failure:?}")),
+        })?;
+    let equality = fsl_package::equality_witness(emission, &admitted, bounds, storage)
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => super::RunCause::NativeStop(stop),
+            Err(failure) => refused("/request/synthesis", format!("equality rows: {failure:?}")),
+        })?;
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_canonical_bytes(emission.package().bytes())
         .with_supply(
@@ -1204,27 +1486,32 @@ pub(super) fn run_bytes(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
-        .map_err(|failure| {
-            refused(
+        .map_err(|failure| match failure.into_stop() {
+            Ok(stop) => super::RunCause::NativeStop(stop),
+            Err(failure) => refused(
                 "/request/synthesis",
                 format!("package admission: {failure:?}"),
-            )
+            ),
         })?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    let (check_world, check_projected) =
+        read_value_synthesis(&bare, &claim.declaration, &request_context)?;
     let objective = ObjectiveSpec::read(&check_projected)?;
-    let meter = RefCell::new(filament_exact::Meter::new(accounting));
-    let check_meter = RefCell::new(filament_exact::Meter::new(accounting));
+    // The search and the independent check are each a route root over the
+    // request's value limits and the run's cancellation handle.
+    let ctx = RefCell::new(request_context);
+    let check_ctx = &ctx;
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
         checked,
-        meter: &meter,
+        ctx: &ctx,
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
         projected: &check_projected,
-        meter: &check_meter,
+        ctx: &check_ctx,
     };
     let (outcome, exit_code) = run_value_synthesis(
         ValueRun {
@@ -1235,7 +1522,7 @@ pub(super) fn run_bytes(
             types: check_world.types(),
             enum_members: check_world.enum_members(),
             record_field_orders: &|| bare.model_record_field_orders(),
-            meter: &meter,
+            ctx: &ctx,
             limits: selection.limits,
             objective,
         },
@@ -1254,33 +1541,34 @@ pub(super) fn run_bytes(
 }
 
 /// The source route's evaluations over the checked package.
-struct SourceEvaluator<'a> {
+struct SourceEvaluator<'a, 'b> {
     package: &'a fsl_package::CheckedPackage,
     checked: &'a fsl_semantics::check::CheckedSynthesis,
-    meter: &'a RefCell<filament_exact::Meter>,
+    ctx: &'a RefCell<EvalContext<'b>>,
 }
 
-impl SourceEvaluator<'_> {
+impl SourceEvaluator<'_, '_> {
     fn evaluate(
         &mut self,
         body: &filament_checked::CheckedBody,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
-        completed(
-            fsl_eval::value::evaluate_protocol_slot(
-                self.package,
-                body,
-                vec![Some(candidate.clone())],
-                &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut self.meter.borrow_mut(),
-            )
-            .map(|evaluation| evaluation.outcome)
-            .map_err(ExpressionFault),
+        let candidate = candidate
+            .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+            .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?;
+        let evaluation = fsl_eval::value::evaluate_protocol_slot(
+            self.package,
+            body,
+            vec![Some(candidate)],
+            &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+            &mut self.ctx.borrow_mut(),
         )
+        .map_err(ExpressionFault);
+        completed(&self.ctx.borrow(), evaluation)
     }
 }
 
-impl CandidateEvaluator for SourceEvaluator<'_> {
+impl CandidateEvaluator for SourceEvaluator<'_, '_> {
     fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
         let body = self.checked.satisfies();
         self.evaluate(body, candidate)
@@ -1304,6 +1592,7 @@ fn run_package_synthesis(
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
     cancel: &filament_exact::Cancel,
+    mut ctx: EvalContext<'_>,
     #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     let route = if requested.has_initial() {
@@ -1324,8 +1613,7 @@ fn run_package_synthesis(
         .as_ref()
         .ok_or_else(|| refused("/request/package", "expected a package selection"))?;
     super::package_run::validate_request(request)?;
-    let mut spine = overrides.spine_limits();
-    requested.apply_i2_work_units(&mut spine);
+    let spine = overrides.spine_limits();
     let (admitted, mut intake) = super::package_run::admit_files_retaining_intake(
         directory,
         request,
@@ -1334,6 +1622,7 @@ fn run_package_synthesis(
         &[],
         &spine,
         None,
+        cancel,
     )?;
     let mut budget = admitted.budget;
     let identities = admitted.identities.unwrap_or_else(|| {
@@ -1346,7 +1635,7 @@ fn run_package_synthesis(
         )
     });
     let bare = fsl_package::BarePackage::new(&admitted.package)
-        .with_dependency_artifacts(&admitted.dependencies, &mut budget)
+        .with_dependency_artifacts(&admitted.dependencies, budget.bounds(), budget.storage())
         .and_then(|package| {
             package
                 .with_supply(
@@ -1354,7 +1643,8 @@ fn run_package_synthesis(
                         identities: &identities,
                         equality: admitted.equality.as_ref(),
                     },
-                    &mut budget,
+                    budget.bounds(),
+                    budget.storage(),
                 )
                 .map_err(fsl_package_base::DependencyJoinRefusal::from)
         })
@@ -1369,7 +1659,6 @@ fn run_package_synthesis(
             budget,
             &mut intake,
             overrides,
-            requested.started,
             cancel,
             #[cfg(feature = "test-support")]
             plan_fault,
@@ -1384,30 +1673,31 @@ fn run_package_synthesis(
             sources: crate::Sources::from_sources(admitted.models),
         });
     }
-    let selection = requested.value().map_err(after_package_read)?;
-    let accounting = effective_limits(
+    let selection = requested.value(cancel).map_err(after_package_read)?;
+    let value = effective_limits(
         RunRoute::PackageSynthesis,
-        value_limits(&selection),
+        RequestLimits::default(),
         overrides,
     )?
-    .accounting
-    .0;
-    let (world, projected) = read_value_synthesis(&bare, &claim.declaration)?;
-    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    .value;
+    let (world, projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
+    let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration, &ctx)?;
     let package_name = admitted.package.name().to_owned();
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
     let objective = ObjectiveSpec::read(&projected)?;
-    let meter = RefCell::new(filament_exact::Meter::new(accounting));
-    let check_meter = RefCell::new(filament_exact::Meter::new(accounting));
+    // The search and the re-read check are each a route root over the
+    // request's value limits and the run's cancellation handle.
+    let ctx = RefCell::new(ctx);
+    let check_ctx = &ctx;
     let mut searcher = PackageEvaluator {
         world: &world,
         projected: &projected,
-        meter: &meter,
+        ctx: &ctx,
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
         projected: &check_projected,
-        meter: &check_meter,
+        ctx: &check_ctx,
     };
     let (outcome, exit_code) = run_value_synthesis(
         ValueRun {
@@ -1418,7 +1708,7 @@ fn run_package_synthesis(
             types: world.types(),
             enum_members: world.enum_members(),
             record_field_orders: &|| bare.model_record_field_orders(),
-            meter: &meter,
+            ctx: &ctx,
             limits: selection.limits,
             objective,
         },
@@ -1440,54 +1730,63 @@ fn run_package_synthesis(
 fn read_value_synthesis(
     bare: &fsl_package::BarePackage<'_>,
     declaration: &filament_contract_model::CheckedNodeId,
+    ctx: &EvalContext<'_>,
 ) -> super::Result<(
     fsl_package::BareWorld,
     fsl_package::BareSynthesis<ValueType>,
 )> {
     let projected = bare
-        .project_value_synthesis(declaration)
+        .project_value_synthesis(declaration, ctx.bounds(), ctx.builder())
         .map_err(|failure| {
+            if let Some(stop) = failure.stop() {
+                return super::ctx_stop(ctx, stop.clone());
+            }
             refused(
                 "/request/synthesis",
                 format!("checked synthesis read: {failure:?}"),
             )
         })?;
-    let world = bare
-        .world()
-        .map_err(|failure| refused("/request/synthesis", format!("package world: {failure:?}")))?;
+    let world = bare.world(ctx.bounds(), ctx.builder()).map_err(|failure| {
+        if let Some(stop) = failure.stop() {
+            return super::ctx_stop(ctx, stop.clone());
+        }
+        refused("/request/synthesis", format!("package world: {failure:?}"))
+    })?;
     Ok((world, projected))
 }
 
 /// The package route's evaluations over the admitted package's world.
-struct PackageEvaluator<'a> {
+struct PackageEvaluator<'a, 'b> {
     world: &'a fsl_package::BareWorld,
     projected: &'a fsl_package::BareSynthesis<ValueType>,
-    meter: &'a RefCell<filament_exact::Meter>,
+    ctx: &'a RefCell<EvalContext<'b>>,
 }
 
-impl PackageEvaluator<'_> {
+impl PackageEvaluator<'_, '_> {
     fn evaluate(
         &mut self,
         expression: &fsl_package::ReaderProtocolProjection,
         candidate: &ExactValue,
     ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
-        let mut frame = vec![None; expression.frame_slots().max(slot.saturating_add(1))];
-        frame[slot] = Some(candidate.clone());
-        completed(
-            fsl_eval::bare::evaluate_bare_expression(
-                self.world,
-                expression,
-                frame,
-                &mut self.meter.borrow_mut(),
-            )
-            .map(|evaluation| evaluation.outcome)
-            .map_err(ExpressionFault),
-        )
+        let mut frame = std::iter::repeat_with(|| None)
+            .take(expression.frame_slots().max(slot.saturating_add(1)))
+            .collect::<Vec<_>>();
+        frame[slot] = Some(
+            candidate
+                .checked_copy(self.ctx.borrow().bounds(), self.ctx.borrow().builder())
+                .map_err(|stop| halt(&self.ctx.borrow(), stop, None))?,
+        );
+        let evaluation = {
+            let mut ctx = self.ctx.borrow_mut();
+            fsl_eval::bare::evaluate_bare_expression(self.world, expression, frame, &mut ctx)
+                .map_err(ExpressionFault)
+        };
+        completed(&self.ctx.borrow(), evaluation)
     }
 }
 
-impl CandidateEvaluator for PackageEvaluator<'_> {
+impl CandidateEvaluator for PackageEvaluator<'_, '_> {
     fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
         let projected = self.projected;
         self.evaluate(projected.satisfies(), candidate)
@@ -1521,7 +1820,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
     };
     if let Some(key) = object
         .keys()
-        .find(|key| !["declaration", "limits", "accounting", "deadline_ms"].contains(&key.as_str()))
+        .find(|key| !["declaration", "limits", "deadline_ms"].contains(&key.as_str()))
     {
         return Err(unknown_member(&format!("/request/synthesis/{key}")));
     }
@@ -1544,18 +1843,6 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
         )?);
         limits.max_work = Some(read_limit(object, "max_work", DEFAULT_MAX_WORK)?);
     }
-    let accounting = object
-        .get("accounting")
-        .cloned()
-        .map(serde_json::from_value)
-        .transpose()
-        .map_err(|error| {
-            invalid_value(
-                "/request/synthesis/accounting",
-                format!("invalid accounting object: {error}"),
-            )
-        })?
-        .unwrap_or_default();
     let deadline_ms = match object.get("deadline_ms") {
         None => None,
         Some(value) => Some(
@@ -1570,7 +1857,7 @@ fn read_selection(member: Value) -> super::Result<(Selection, Option<u64>)> {
                 })?,
         ),
     };
-    Ok((Selection { limits, accounting }, deadline_ms))
+    Ok((Selection { limits }, deadline_ms))
 }
 
 fn read_limit(
@@ -1792,11 +2079,12 @@ fn names_one_value_synthesis(
 #[cfg(test)]
 mod tests {
     use super::{
-        ascending, run_value_synthesis, search_domain, select_claim_rows, CandidateEvaluator,
-        Direction, Halt, ObjectiveSpec, SearchDisposition, SearchLimits, SearchResult, StopCause,
-        SynthesisOutcomeDocument, ValueRun,
+        ascending, halt, route_ctx, run_value_synthesis, search_domain, select_claim_rows,
+        CandidateEvaluator, Direction, Halt, ObjectiveSpec, RecordCause, SearchDisposition,
+        SearchLimits, SearchResult, StopCause, SynthesisOutcomeDocument, ValueRun,
     };
-    use filament_exact::{Integer, IntegerInterval, Value as ExactValue, ValueType};
+    use filament_exact::{Cancel, CancelCause, IntegerInterval, Value as ExactValue, ValueType};
+    use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
     use ix_trace_rs::trace;
     use serde_json::Value;
     use std::cell::RefCell;
@@ -1804,15 +2092,20 @@ mod tests {
     #[test]
     fn expression_fault_displays_the_fault_it_wraps() {
         let fault = filament_semantic_value::catalog::InternalFault::new("S3", "synthesis-fixture");
-        let shown = super::ExpressionFault(fault.clone()).to_string();
-        assert_eq!(
-            shown,
-            format!("checked synthesis expression fault: {fault:?}")
-        );
+        let expected = format!("checked synthesis expression fault: {fault:?}");
+        let shown = super::ExpressionFault(fault).to_string();
+        assert_eq!(shown, expected);
     }
 
     fn digit_domain() -> IntegerInterval {
-        IntegerInterval::new(Integer::from(0_i64), Integer::from(9_i64)).expect("digit range")
+        let fixture = FixtureContext::new();
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+            .expect("digit range")
     }
 
     fn claim_row(scope: &str) -> filament_contract_model::ClaimNameRow {
@@ -1863,7 +2156,8 @@ mod tests {
         limits: SearchLimits,
         satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        let order = ascending(&digit_domain()).map(|value| Ok((value, None)));
+        let order =
+            (0_i128..=9).map(|value| Ok((ExactValue::Integer(fixture_integer_value(value)), None)));
         search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 
@@ -1871,12 +2165,12 @@ mod tests {
     #[trace("TC-2104", "FR-754-AC-3")]
     fn visits_values_through_the_first_satisfying_integer() {
         let result = search(SearchLimits::default(), |value| {
-            Ok(matches!(value, ExactValue::Integer(value) if *value == Integer::from(7_i64)))
+            Ok(matches!(value, ExactValue::Integer(value) if *value == fixture_integer_value(7)))
         });
         assert!(matches!(
             result.disposition,
             SearchDisposition::Candidate(ExactValue::Integer(value), None)
-                if value == Integer::from(7_i64)
+                if value == fixture_integer_value(7)
         ));
         assert_eq!(result.visited, 8);
     }
@@ -1896,7 +2190,8 @@ mod tests {
             SearchLimits {
                 max_candidates: Some(3),
                 max_work: None,
-                deadline: None,
+                cancel: None,
+                ..SearchLimits::default()
             },
             |_| Ok(false),
         );
@@ -1912,42 +2207,43 @@ mod tests {
     #[test]
     #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-2")]
     fn elapsed_deadline_stops_before_the_first_candidate() {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
         let result = search(
             SearchLimits {
-                deadline: Some(std::time::Instant::now() - std::time::Duration::from_millis(1)),
+                cancel: Some(cancel),
                 ..SearchLimits::default()
             },
             |_| panic!("no candidate is evaluated after the deadline"),
         );
         assert!(matches!(
             result.disposition,
-            SearchDisposition::Incomplete(StopCause::Deadline)
+            SearchDisposition::Incomplete(StopCause::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(result.visited, 0);
-        assert_eq!(result.work, 0);
     }
 
-    /// FR-823: an evaluation that runs beyond the request deadline is counted
-    /// as consumed work, but cannot produce a candidate result.
+    /// FR-823: an evaluation that runs beyond the request deadline cannot
+    /// produce a candidate result.
     #[test]
     #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-2")]
-    fn deadline_expiring_during_evaluation_reports_consumed_work() {
+    fn deadline_expiring_during_evaluation_reports_incomplete() {
+        let cancel = Cancel::new();
         let result = search(
             SearchLimits {
-                deadline: Some(std::time::Instant::now() + std::time::Duration::from_millis(1)),
+                cancel: Some(cancel.clone()),
                 ..SearchLimits::default()
             },
             |_| {
-                std::thread::sleep(std::time::Duration::from_millis(10));
+                cancel.cancel(CancelCause::Deadline);
                 Ok(true)
             },
         );
         assert!(matches!(
             result.disposition,
-            SearchDisposition::Incomplete(StopCause::Deadline)
+            SearchDisposition::Incomplete(StopCause::Cancelled(CancelCause::Deadline))
         ));
         assert_eq!(result.visited, 1);
-        assert_eq!(result.work, 1);
     }
 
     /// An evaluator over small integers: the block and the objective are
@@ -1956,23 +2252,33 @@ mod tests {
     struct Fake {
         block: fn(i64) -> bool,
         objective: fn(i64) -> i64,
-        meter_stop_at: Option<i64>,
+        stop_at: Option<i64>,
+    }
+
+    /// The stop a value bound reached while evaluating a candidate reports.
+    fn value_bound_stop() -> StopCause {
+        StopCause::Bound {
+            limit: RecordCause::ValueLimit.as_str(),
+            value: 5,
+            setting: fsl_foundation::stop_record::limit_setting(
+                filament_exact::LimitKind::IntegerBits,
+            ),
+        }
     }
 
     fn number(candidate: &ExactValue) -> i64 {
         let ExactValue::Integer(candidate) = candidate else {
             panic!("expected an integer candidate");
         };
-        candidate.to_string().parse().expect("a small integer")
+        (0_i64..=9_i64)
+            .find(|value| *candidate == fixture_integer_value(i128::from(*value)))
+            .expect("a small integer")
     }
 
     impl CandidateEvaluator for Fake {
         fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
-            if self.meter_stop_at == Some(number(candidate)) {
-                return Err(Halt::Stop(StopCause::Accounting {
-                    limit: "work_units",
-                    value: 5,
-                }));
+            if self.stop_at == Some(number(candidate)) {
+                return Err(Halt::Stop(value_bound_stop()));
             }
             let block = self.block;
             Ok(filament_exact::Value::Boolean(block(number(candidate))))
@@ -1980,17 +2286,17 @@ mod tests {
 
         fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
             let objective = self.objective;
-            Ok(filament_exact::Value::Integer(Integer::from(objective(
-                number(candidate),
-            ))))
+            Ok(filament_exact::Value::Integer(fixture_integer_value(
+                i128::from(objective(number(candidate))),
+            )))
         }
     }
 
-    fn pick(block: fn(i64) -> bool, objective: fn(i64) -> i64, meter_stop_at: Option<i64>) -> Fake {
+    fn pick(block: fn(i64) -> bool, objective: fn(i64) -> i64, stop_at: Option<i64>) -> Fake {
         Fake {
             block,
             objective,
-            meter_stop_at,
+            stop_at,
         }
     }
 
@@ -2002,6 +2308,7 @@ mod tests {
         checker: &mut Fake,
     ) -> (Value, u8) {
         let domain = ValueType::Int(digit_domain());
+        let fixture = FixtureContext::new();
         let (document, exit) = run_value_synthesis(
             ValueRun {
                 package: "pkg",
@@ -2011,9 +2318,7 @@ mod tests {
                 types: &Default::default(),
                 enum_members: &Default::default(),
                 record_field_orders: &Default::default,
-                meter: &RefCell::new(filament_exact::Meter::new(
-                    fsl_replay::AccountingLimits::default().0,
-                )),
+                ctx: &RefCell::new(route_ctx(fixture.bounds())),
                 limits,
                 objective: direction.map(|(direction, is_candidate)| ObjectiveSpec {
                     direction,
@@ -2036,17 +2341,10 @@ mod tests {
         evaluator: &mut Fake,
     ) -> (Value, u8) {
         let mut checker = Fake {
-            meter_stop_at: None,
+            stop_at: None,
             ..*evaluator
         };
         run_checked(limits, direction, evaluator, &mut checker)
-    }
-
-    fn limited(max_work: u64) -> SearchLimits {
-        SearchLimits {
-            max_work: Some(max_work),
-            ..SearchLimits::default()
-        }
     }
 
     /// FSpec FR-194-AC-7: `minimize` takes the first satisfying value in
@@ -2064,7 +2362,6 @@ mod tests {
         assert_eq!(exit, 0);
         assert_eq!(minimum["candidate"]["value"], "3");
         assert_eq!(minimum["explored"]["visited"], 4);
-        assert_eq!(minimum["explored"]["work"], 4);
         assert_eq!(minimum["optimal"], true);
         assert_eq!(minimum["objective"]["value"]["value"], "3");
         let (maximum, exit) = run_pick(
@@ -2094,19 +2391,18 @@ mod tests {
             &mut evaluator,
         );
         assert_eq!(exit, 0);
-        // The order is 5, 4, 6, 3, 7: 7 is the fifth value and costs 4.
+        // The order is 5, 4, 6, 3, 7: 7 is the fifth value and has objective 4.
         assert_eq!(minimum["candidate"]["value"], "7");
         assert_eq!(minimum["explored"]["visited"], 5);
         assert_eq!(minimum["lineage"]["index"], 4);
         assert_eq!(minimum["objective"]["value"]["value"], "4");
-        assert_eq!(minimum["explored"]["work"], 15);
         let (maximum, exit) = run_pick(
             SearchLimits::default(),
             Some((Direction::Maximize, false)),
             &mut evaluator,
         );
         assert_eq!(exit, 0);
-        // The order is 0, 1, 9, 2, 8, ...: 9 is the third value and costs 16.
+        // The order is 0, 1, 9, 2, 8, ...: 9 is the third value and has objective 16.
         assert_eq!(maximum["candidate"]["value"], "9");
         assert_eq!(maximum["explored"]["visited"], 3);
         assert_eq!(maximum["objective"]["value"]["value"], "16");
@@ -2125,7 +2421,6 @@ mod tests {
             serde_json::json!({"type": "integer", "value": "7"})
         );
         assert_eq!(candidate["check"], "validated");
-        assert_eq!(candidate["explored"]["work"], 8);
         assert_eq!(candidate["lineage"]["index"], 7);
         assert_eq!(candidate["lineage"]["symmetry"], "identity");
         assert_eq!(candidate["optimal"], Value::Null);
@@ -2141,7 +2436,6 @@ mod tests {
         assert_eq!(exit, 22);
         assert_eq!(limited["status"], "incomplete");
         assert_eq!(limited["explored"]["visited"], 3);
-        assert_eq!(limited["explored"]["work"], 3);
         assert_eq!(
             limited["cause"],
             serde_json::json!({
@@ -2149,30 +2443,6 @@ mod tests {
                 "setting": "synthesis.max_candidates"
             })
         );
-    }
-
-    /// FSpec FR-823: the independent check runs under the request's
-    /// `accounting`, not under the search limits, so a work limit spent on the
-    /// last candidate still leaves it `validated`.
-    #[test]
-    #[trace("TC-2104", "FR-754-AC-3")]
-    #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-1")]
-    fn the_check_is_not_charged_to_the_search_work_limit() {
-        let mut evaluator = pick(|c| c == 7, |c| c, None);
-        let (outcome, exit) = run_pick(
-            limited(8),
-            Some((Direction::Minimize, true)),
-            &mut evaluator,
-        );
-        assert_eq!(exit, 0);
-        assert_eq!(outcome["status"], "candidate");
-        assert_eq!(outcome["check"], "validated");
-        assert_eq!(outcome["explored"]["work"], 8);
-        assert_eq!(outcome["objective"]["value"]["value"], "7");
-        let (stopped, exit) = run_pick(limited(7), None, &mut evaluator);
-        assert_eq!(exit, 22);
-        assert_eq!(stopped["status"], "incomplete");
-        assert_eq!(stopped["candidate"], Value::Null);
     }
 
     /// FSpec FR-823: a checker that disagrees with the search rejects the
@@ -2234,14 +2504,14 @@ mod tests {
         assert_eq!(outcome["check"], "unchecked");
         assert_eq!(outcome["optimal"], false);
         assert_eq!(outcome["objective"]["value"]["value"], "7");
-        assert_eq!(outcome["cause"]["setting"], "accounting.work_units");
+        assert_eq!(outcome["cause"]["setting"], "value.integer_bits");
     }
 
-    /// FSpec FR-823: a meter limit reached while evaluating a candidate is an
-    /// `incomplete` result naming the accounting counter, not a refusal.
+    /// FSpec FR-823: a value bound reached while evaluating a candidate is an
+    /// `incomplete` result naming the bound's setting, not a refusal.
     #[test]
     #[trace("FSpec-TC-2038", "FSpec-FR-823-AC-2")]
-    fn an_accounting_stop_reports_incomplete_with_its_counter() {
+    fn a_value_bound_stop_reports_incomplete_with_its_setting() {
         let (outcome, exit) = run_pick(
             SearchLimits::default(),
             None,
@@ -2254,10 +2524,61 @@ mod tests {
         assert_eq!(
             outcome["cause"],
             serde_json::json!({
-                "kind": "limit-reached", "limit": "work_units", "value": 5,
-                "setting": "accounting.work_units"
+                "kind": "limit-reached", "limit": "value-limit", "value": 5,
+                "setting": "value.integer_bits"
             })
         );
+    }
+
+    /// A kernel bound stop reaches the run as a stop naming its setting, and a
+    /// deadline as a cancellation: neither is a refusal.
+    #[test]
+    #[trace("FSpec-FR-823-AC-2")]
+    fn a_kernel_stop_halts_as_a_stop_never_a_refusal() {
+        let fixture = FixtureContext::new().with_limits(
+            <filament_exact::ValueLimits as fsl_replay_base::limits::ValueLimitsExt>::with_entries(
+                fsl_replay_base::limits::default_value_limits(),
+                [(fsl_foundation::Setting::ValueIntegerBits, 5)],
+            ),
+        );
+        let ctx = route_ctx(fixture.bounds());
+        let bound = filament_exact::Stop::ValueLimit {
+            limit: filament_exact::LimitKind::IntegerBits,
+            bound: 5,
+            needed: filament_exact::Needed::Exact(6),
+        };
+        let Halt::Refuse(cause) = halt(&ctx, bound, None) else {
+            panic!("a kernel bound stop remains on the refusal path");
+        };
+        let super::super::RunCause::SpineRun(refusal) = *cause else {
+            panic!("the kernel bound stop retains its spine refusal");
+        };
+        let fsl_replay::spine::RunRefusal::Stopped(record) = *refusal else {
+            panic!("the original kernel stop is retained as a stopped record");
+        };
+        assert_eq!(
+            (record.cause, record.setting, record.bound),
+            (
+                fsl_foundation::stop_record::StopCause::ValueLimit,
+                Some("value.integer_bits"),
+                Some(5),
+            )
+        );
+        assert_eq!(
+            record.needed.map(|needed| needed.amount),
+            Some(filament_exact::Needed::Exact(6))
+        );
+        let deadline = filament_exact::Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        };
+        let Halt::Refuse(cause) = halt(&ctx, deadline, None) else {
+            panic!("a deadline remains on the refusal path");
+        };
+        assert!(matches!(
+            *cause,
+            super::super::RunCause::SpineRun(ref refusal)
+                if matches!(refusal.as_ref(), fsl_replay::spine::RunRefusal::Cancelled(CancelCause::Deadline))
+        ));
     }
 
     #[test]
@@ -2265,25 +2586,19 @@ mod tests {
     #[trace("FSpec-FR-823-AC-1")]
     fn candidate_outcome_serializes_every_fr823_member() {
         let outcome = SynthesisOutcomeDocument::new(
-            "pkg",
-            "Pick",
-            "candidate",
-            8,
-            8,
-            10_000_000,
-            100_000_000,
+            "pkg", "Pick", "candidate", 8, 12, 10_000_000, 20_000_000,
         )
-        .with_candidate(
-            serde_json::json!({"type": "integer", "value": "7"}),
-            "validated",
-            None,
-        )
-        .with_lineage(
-            serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
-            7,
-            "identity",
-        )
-        .into_value();
+            .with_candidate(
+                serde_json::json!({"type": "integer", "value": "7"}),
+                "validated",
+                None,
+            )
+            .with_lineage(
+                serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
+                7,
+                "identity",
+            )
+            .into_value();
         assert_eq!(
             outcome
                 .as_object()
@@ -2308,9 +2623,13 @@ mod tests {
             ]
         );
         assert_eq!(outcome["format"], "filament.synthesis-outcome/v1");
+        assert_eq!(outcome["explored"], serde_json::json!({"visited": 8, "work": 12}));
         assert_eq!(
-            outcome["explored"],
-            serde_json::json!({"visited": 8, "work": 8})
+            outcome["limits"],
+            serde_json::json!({
+                "synthesis.max_candidates": 10_000_000,
+                "synthesis.max_work": 20_000_000
+            })
         );
         assert_eq!(outcome["lineage"]["symmetry"], "identity");
         assert_eq!(outcome["lineage"]["index"], 7);

@@ -46,7 +46,7 @@ production code (CG FR-015-AC-69 to AC-76, CG FR-028, CG ADR-003 Q1). The
 item is a **parity claim**, not a source predicate. It says that CG's
 generated shadow computes the language's composite equality (FSpec FR-149)
 at the claimed node: the equality verdict under the claimed operator, and
-the occurrence-pair count. Like FR-357's operator-parity claim, it is a
+the completed equality result. Like FR-357's operator-parity claim, it is a
 claim about generated code. Its counterexample is never a violation of a
 user property, so no result of this requirement settles `Refuted`.
 
@@ -99,14 +99,14 @@ With the request, both entries take a `CompositeParityClaim`:
 | `operator` | `EqualityOperator` (`Equal` or `NotEqual`) | The claimed operation |
 | `obligation_kind` | text | The CG `ObligationKind` wire string in the O-09 preimage |
 | `harness_bounds` | list of `ProofBound` | The bounds the harness ran, each keyed by its `DomainKey` (for an enum position, the variants it drew, as `FiniteBound::Variants`): a parameter node id and the child-index path into its type |
-| `limits` | `ScalarLimits` | The accounting limits the exact evaluation runs under, retained from the proving run |
+| `limits` | caller-owned value and search limits | The value-size and search bounds the exact evaluation runs under, retained from the proving run |
 
 `replay_composite_parity` also takes a `FalsifiedParity`:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `operands` | two `WitnessValue`s | The left and right operands, as CG's FR-025 leaf binding reconstructs them, in FR-070's forms |
-| `shadow` | `EqualityOutcome { equal: bool, pair_count: u64 }` | The retained shadow comparison at those operands: the verdict under `operator`, and the occurrence-pair count |
+| `shadow` | `EqualityOutcome { equal: bool }` | The retained shadow comparison verdict under `operator`; no evaluator visit count is carried |
 | `native` | `NativeParityObservation` | The driver's observation of the same proved generated artifact at those operands under the original limits: `Completed(EqualityOutcome)`, `Refused(Code)`, `Incomplete(NativeCause)` or `ExecutionFault(NativeCause)`. `NativeCause` is the driver's descriptor of why the run stopped, carried verbatim and counted by the envelope's encoded-size bound |
 | `refinement` | `Refinement` | The refinement evidence of the same harness (below) |
 
@@ -264,46 +264,45 @@ claim, so it comes before every row, `Disagreed` included.
 | Row | Condition | `CompositeParityResult` | `TerminalValue` |
 | --- | --- | --- | --- |
 | F-1 | `refinement` is `Disagreed` | `Disagreed` | `Failed`, whatever the operands' admission, `native` or the comparison would give |
-| F-2 | `native` is `Incomplete` or `ExecutionFault` | `GeneratedFault { native }`, keeping the native outcome and its `NativeCause` | `Failed`, a generated-artifact fault; checked before admission, so a CG artifact fault is never hidden |
+| F-2 | `native` is an `ExecutionFault`, or its `Incomplete` cause is deadline, cancellation or storage (not a comparable value/search stop) | `GeneratedFault { native }` for a fault; otherwise preserve the common `StopRecord` without comparison | `Failed` for a fault; `Incomplete` for the preserved stop |
 | F-3 | an operand fails admission | `RefusedInput(OperandRefusal)`, naming its index (0 or 1) and its code | `Inconclusive(ReplayRefused(code))` |
-| F-4 | admitting an operand reaches one of the request's accounting limits | `Incomplete { stage: IncompleteStage::Admission(Incomplete) }`, naming the counter, its configured value and the count reached | `Incomplete(ResourceExhausted)` |
-| F-5 | FSL's exact evaluation reaches a limit before an outcome | `Incomplete { stage: IncompleteStage::ExactEvaluation(Incomplete) }`, naming FSL's counter, its configured value and the count reached | `Incomplete(ResourceExhausted)` |
-| F-6 | `refinement` is `CeilingReached` | `Incomplete { stage: IncompleteStage::RefinementCeiling }` | `Incomplete(ResourceExhausted)` |
-| F-7 | otherwise: compare the exact outcome with `shadow` | `Diverged { exact, shadow, charges }` if the verdict or the pair count differs; `Agrees { agreement, charges }` if both agree | `Failed` for `Diverged`; `Inconclusive(ScalarAgrees)` for `Agrees` |
+| F-4 | admitting an operand reaches a value-size or storage bound | `Incomplete { stage: Admission, stop: StopRecord }`, naming the cause, setting, bound, needed amount and location | `Incomplete(ResourceExhausted)` |
+| F-5 | FSL's exact evaluation reaches a value or search limit before an outcome | `Incomplete { stage: ExactEvaluation, stop: StopRecord }`, with the common stop fields | `Incomplete(ResourceExhausted)` |
+| F-6 | `refinement` is `CeilingReached` | `Incomplete { stage: RefinementCeiling, stop: StopRecord }` | `Incomplete(ResourceExhausted)` |
+| F-7 | both results completed | `Diverged { exact, shadow }` if verdicts differ; `Agrees { agreement }` if they match | `Failed` for `Diverged`; `Inconclusive(ScalarAgrees)` for `Agrees` |
 
-- **Native fault (row F-2).** This is the rule FR-357's operator arm
-  applies, so one rule covers both parity arms, and FSL leaves no
-  precedence to CG. No admission and no exact evaluation run, so a native
-  fault is never hidden by an operand that fails admission or by an
-  accounting limit.
+- **Native stop or fault (row F-2).** A value-limit or search-limit stop is
+  replayed under the same caller bounds and compared by the common stop
+  fields. Deadline, cancellation and storage stops preserve their typed
+  outcome without parity comparison. An execution fault is never hidden by
+  an operand refusal.
 - **Admission (rows F-3 and F-4).** The entry SHALL admit each operand
   against its domain through FR-098's conversion and S6a admission, under the
-  request's accounting limits as FR-098 states. A parameter operand is
+  caller-owned value and storage bounds as FR-098 states. A parameter operand is
   admitted against its declared type. A literal operand is admitted when it
   equals the package's literal under the kernel's equality relation. A
   failing operand's code is `invalid_runtime_input` (row F-3), and nothing is
-  evaluated. An accounting limit reached while admitting is row F-4, whose
-  stage is `Admission`: no exact evaluation ran, so it never names
+  evaluated. A value or storage limit reached while admitting is row F-4,
+  whose stage is `Admission`: no exact evaluation ran, so it never names
   `ExactEvaluation`.
 - **Exact evaluation (rows F-5 and F-7).** The entry SHALL evaluate the
   kernel's equality relation (`plan_equality`) on the admitted operands
-  under `limits`. The exact outcome is the verdict under `operator`
-  (`NotEqual` negates `Equal`, with the same pair count) and the
-  occurrence-pair count, counted with no early exit after an unequal pair
-  (FSpec FR-149). The exact evaluation runs before row F-6 is checked, so
+  under the caller-owned value and search limits. The exact outcome is the
+  verdict under `operator` (`NotEqual` negates `Equal`). The occurrence-pair
+  visit count is stage-local and diagnostic only; it is not compared with the
+  generated observation (FSpec FR-149). The exact evaluation runs before row F-6 is checked, so
   an FSL limit is reported as FSL's stage even when the refinement also
   reached its ceiling.
-- **Limit stages stay distinct.** A native stop (row F-2) is
-  `GeneratedFault { native }`, settling `Failed`, with the driver's
-  `NativeCause`. An accounting limit of the request (row F-4) is
-  `IncompleteStage::Admission`. An FSL exact-evaluation limit (row F-5) is
-  `IncompleteStage::ExactEvaluation`, carrying FSL's `Incomplete` record. A
-  refinement ceiling (row F-6) is `IncompleteStage::RefinementCeiling`. Rows
-  F-4, F-5 and F-6 share the terminal value `Incomplete(ResourceExhausted)`.
+- **Limit stages stay distinct.** A native value or search stop is compared
+  only by the common stop fields; matching stops agree and differing stops
+  diverge. Deadline, cancellation and storage stops do not enter parity.
+  Admission (row F-4), exact evaluation (row F-5) and refinement (row F-6)
+  retain their own stage and common stop record, with terminal value
+  `Incomplete(ResourceExhausted)`.
   The report keeps the stage in its result, so a reader tells them apart
   without the terminal value.
-- **Compare (row F-7).** `Diverged` holds both outcomes and the evaluation's
-  charges. It is a CG defect, which settles the plain `Failed` and never
+- **Compare (row F-7).** `Diverged` holds both semantic outcomes without
+  usage totals. It is a CG defect, which settles the plain `Failed` and never
   `Refuted`; CG maps it to its own `CgDefect` (CG FR-029). `Agrees` means
   the counterexample does not reproduce.
 - `ScalarAgrees` SHALL widen to parity claims, keeping its name and its
@@ -372,8 +371,8 @@ request carries an `obligation_identity` that the replay carries unchanged.
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-358-AC-1 | Falsified (row F-7), at `E`, with `refinement: Exhausted`, operands `Q { x: 1, s: [2] }` and `Q { x: 1, s: [3] }`, and `native` `Completed` or `Refused`: the exact outcome is `{ equal: false, pair_count }`, counting every pair. A retained shadow `{ equal: true }` with that count, and one with the right verdict but a count one lower, each settle `Diverged`, which is `Failed`, category internal failure. A shadow equal to the exact outcome settles `Agrees`, which is `Inconclusive(ScalarAgrees)` holding a `CompositeEquality` claim and an `Equality` outcome, category inconclusive. At `N`, the exact verdict is the negation of `Equal`'s with the same pair count, and an agreeing shadow settles `Agrees`. No case settles `Refuted`. | Test (TC-907) |
-| FR-358-AC-2 | Falsified, rows F-2 to F-6, each with an agreeing shadow: `native` `Incomplete` and `ExecutionFault` each settle `GeneratedFault` holding that observation and its `NativeCause`, which is `Failed`, with no admission and no exact evaluation, even with an operand that fails admission, with request accounting limits too small to admit the operands, under exact-evaluation limits too small, and with `refinement: CeilingReached` (F-2 before every later row). A right operand at `N` other than the package's literal, and a left operand at `E` with `x: 12`, each settle `RefusedInput` (indexes 1 and 0), which is `Inconclusive(ReplayRefused(invalid_runtime_input))`, with nothing evaluated, even with `refinement: CeilingReached` (F-3). Request accounting limits too small to admit the operands settle `Incomplete { stage: Admission }` naming the counter, never `ExactEvaluation`, even with `refinement: CeilingReached` (F-4). Limits too small for the exact evaluation settle `Incomplete { stage: ExactEvaluation }` naming FSL's counter, even with `refinement: CeilingReached` (F-5 before F-6). `refinement: CeilingReached` with admitted operands, a `Completed` native and enough limits settles `Incomplete { stage: RefinementCeiling }`. All three stages are `Incomplete(ResourceExhausted)`, and the report keeps them distinct. | Test (TC-907) |
+| FR-358-AC-1 | Falsified (row F-7), at `E`, with `refinement: Exhausted`, operands `Q { x: 1, s: [2] }` and `Q { x: 1, s: [3] }`, and `native` `Completed` or `Refused`: the exact equality verdict is `false`. A retained shadow `{ equal: true }` diverges; a shadow `{ equal: false }` agrees and settles `Inconclusive(ScalarAgrees)` with a `CompositeEquality` claim and an `Equality` outcome. At `N`, the exact verdict is the negation of `Equal`'s and agreement depends only on that verdict. No case settles `Refuted`. | Test (TC-907) |
+| FR-358-AC-2 | Falsified across rows F-2 to F-6: an `ExecutionFault` settles `Failed`; deadline, cancellation and storage stops preserve their common `StopRecord` without comparison; a value/search stop is compared by cause, setting, bound, needed amount, location and position. A right operand at `N` other than the package literal and a left operand at `E` with `x: 12` settle `RefusedInput` with no evaluation (F-3). A value or storage stop during operand admission settles `Incomplete { stage: Admission, stop }`; a value, search or storage stop during exact evaluation settles `Incomplete { stage: ExactEvaluation, stop }`, each with the common stop shape and without partial results. A refinement ceiling with admitted operands and completed native output settles `Incomplete { stage: RefinementCeiling, stop }`. The report preserves which stage stopped and does not carry evaluator usage totals. | Test (TC-907) |
 | FR-358-AC-3 | Both entries refuse, with the obligation identity carried, before any evaluation or settlement row: an undeclared `function` replay target (`UnknownFunction`, `missing-name`); a `node` the package does not hold, a `node` outside `f`'s body, and `operator` `NotEqual` at `E` (each `ScalarIdentity`, `invalid-request`, with its own cause); an `occurrence` the node does not have in `f`'s body, and one of another function (each `ScalarIdentity::Occurrence`). At `d(a: Q, b: Q): Boolean { (a = b) and (a = b) }`, one node with two occurrences, each occurrence settles under its own identity. Every outcome of both entries carries the full claim (`report.claim()`), and a changed observation member makes it differ from the claim sent. A raised `ReplayLimits.input_bytes` admits an S1 limit that the default refuses (`LimitAboveReader`). Neither entry calls `fsl_replay::replay` or selects a `Boolean` function to call. | Test (TC-907) |
 | FR-358-AC-4 | Verified, at `E`, with `success_checks` 4, `refinement: Exhausted` and `B`: `Proved { basis: Checks { success_checks: 4 }, certification: Certified }`, category success (row V-4). The same holds with harness `[-1, 10]` on the first `x`. At `N`, the literal operand derives no position, and `B`'s left half covers. At `k`, with request `DeclaredDomain`s substituting cardinality 5 for each `s`, harness cardinality 5 and `[0, 9]` on each element give `Proved`. With `enum Color { Red, Green, Blue }` and `c(a: Color, b: Color): Boolean { a == b }`, harness bounds `Variants { Blue, Green, Red }` on each operand give `Proved { basis: Checks { success_checks: 4 }, certification: Certified }`. | Test (TC-907) |
 | FR-358-AC-5 | Verified, with `success_checks` 4, `Tested`, category success and never `Proved` (row V-5), for each of: `NotExhausted` (CG's `_sampled` and `_not_run`) with `B`; `Exhausted` at `c` with `Variants { Green, Red }` on `a` and every variant on `b` (a partial variant set); `Exhausted` with `B` over `t(a: R, b: R): Boolean { a == b }`, where `record R { x: Int[0, 9]; label: Text[0, 4]; }` and `B` covers each `x` (a text leaf's whole declared domain cannot be shown covered); `Exhausted` with cardinality 2 on one `s`; `[0, 8]` on one `x`; no harness bound on one `x`; an empty harness list at `E`; harness depth 3 at `h`, whose recursive position has no `DeclaredDomain`; and harness cardinality 5 at `k` with no `DeclaredDomain`. | Test (TC-907) |

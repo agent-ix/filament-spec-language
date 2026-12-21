@@ -4,11 +4,13 @@
 //! optional field also has a `Bool` presence constant
 //! `s<i>.<object>.<field>.present`.
 
-use filament_exact::{Integer, Value, ValueType};
+use filament_exact::{Integer, Stop, Value, ValueType};
 use ix_trace_rs::implements;
 use std::ops::Not;
+use std::rc::Rc;
 
 use super::script::{symbol, Script, Sort, Term};
+use crate::certificate::exact_ops::{self, Route};
 use fsl_eval::simulation::model::SymbolicSubject;
 use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
 
@@ -64,7 +66,7 @@ pub(super) enum FieldSort {
     /// `Bool`.
     Bool,
     /// `Int`, with the inclusive range its declared type admits.
-    Int(Option<(Integer, Integer)>),
+    Int(Option<(Rc<Integer>, Rc<Integer>)>),
 }
 
 /// The name of a value type that has no SMT sort.
@@ -72,20 +74,21 @@ pub(super) enum FieldSort {
 #[error("{0} has no SMT sort")]
 struct NoSort(&'static str);
 
-/// The sort `value_type` has, or the name of the type that has none.
-fn sort_of(value_type: &ValueType) -> Result<FieldSort, NoSort> {
-    match value_type {
+/// The sort `value_type` has, or the name of the type that has none; its
+/// range copied under `route`.
+fn sort_of(value_type: &ValueType, route: &dyn Route) -> Result<Result<FieldSort, NoSort>, Stop> {
+    Ok(match value_type {
         ValueType::Boolean => Ok(FieldSort::Bool),
         ValueType::Integer => Ok(FieldSort::Int(None)),
         ValueType::Int(interval) => Ok(FieldSort::Int(Some((
-            interval.lower().clone(),
-            interval.upper().clone(),
+            Rc::new(exact_ops::copy_integer(interval.lower(), route)?),
+            Rc::new(exact_ops::copy_integer(interval.upper(), route)?),
         )))),
         ValueType::Enum(shape) => {
             let count = shape.variants().count();
             Ok(FieldSort::Int(Some((
-                Integer::zero(),
-                Integer::from(count.saturating_sub(1)),
+                Rc::new(Integer::zero()),
+                Rc::new(Integer::from(count.saturating_sub(1))),
             ))))
         }
         ValueType::Rational(_) => Err(NoSort("a Rational")),
@@ -107,7 +110,7 @@ fn sort_of(value_type: &ValueType) -> Result<FieldSort, NoSort> {
         ValueType::Reference(_) => Err(NoSort("a Reference")),
         ValueType::ClockReference => Err(NoSort("a ClockReference")),
         ValueType::Population(_) => Err(NoSort("a Population")),
-    }
+    })
 }
 
 /// One field of one object.
@@ -165,14 +168,15 @@ pub(super) struct StateLayout {
     objects: Vec<ObjectLayout>,
 }
 
-/// The term a `Value` of a supported sort denotes.
-pub(crate) fn value_term(value: &Value) -> Option<Term> {
-    match value {
+/// The term a `Value` of a supported sort denotes, its integer copied under
+/// `route`.
+pub(crate) fn value_term(value: &Value, route: &dyn Route) -> Result<Option<Term>, Stop> {
+    Ok(match value {
         Value::Boolean(value) => Some(Term::literal(*value)),
-        Value::Integer(value) => Some(Term::Int(value.clone())),
+        Value::Integer(value) => Some(Term::Int(Rc::new(exact_ops::copy_integer(value, route)?))),
         Value::Enum(member) => Some(Term::int(i64::from(member.rank()))),
         _ => None,
-    }
+    })
 }
 
 impl StateLayout {
@@ -185,7 +189,10 @@ impl StateLayout {
     /// [`Refusal::ConstantName`] for a name that cannot be
     /// printed.
     #[implements("FR-315-AC-3")]
-    pub(crate) fn of(subject: &SymbolicSubject<'_>) -> Result<Self, SmtEncodingRefusal> {
+    pub(crate) fn of(
+        subject: &SymbolicSubject<'_>,
+        route: &dyn Route,
+    ) -> Result<Self, SmtEncodingRefusal> {
         // Names first, then sorts, in the order of FR-315's refusal table.
         for object in &subject.objects {
             for name in std::iter::once(&object.key).chain(object.fields.iter().map(|f| &f.name)) {
@@ -201,12 +208,13 @@ impl StateLayout {
         for object in &subject.objects {
             let mut fields = Vec::new();
             for field in &object.fields {
-                let sort =
-                    sort_of(&field.value_type).map_err(|NoSort(sort)| Refusal::FieldSort {
+                let sort = sort_of(&field.value_type, route)?.map_err(|NoSort(sort)| {
+                    Refusal::FieldSort {
                         object: object.key.clone(),
                         field: field.name.clone(),
                         sort,
-                    })?;
+                    }
+                })?;
                 fields.push(FieldLayout {
                     name: field.name.clone(),
                     optional: field.optional,
@@ -303,6 +311,7 @@ impl StateLayout {
         &self,
         copy: &StateCopy,
         subject: &SymbolicSubject<'_>,
+        route: &dyn Route,
     ) -> Result<Term, SmtEncodingRefusal> {
         let mut states: Vec<Term> = Vec::new();
         for state in &subject.initial {
@@ -314,7 +323,7 @@ impl StateLayout {
                     match value {
                         None => conjuncts.push(present.not()),
                         Some(value) => {
-                            let term = value_term(value).ok_or_else(|| {
+                            let term = value_term(value, route)?.ok_or_else(|| {
                                 super::admission::fault("an initial value of no SMT sort")
                             })?;
                             if field.optional {

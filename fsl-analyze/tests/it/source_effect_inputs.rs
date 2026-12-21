@@ -5,6 +5,7 @@ use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Run, Workspace, HANDOFF,
 };
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows, SourceModelFault};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -79,31 +80,38 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
         .remove("operation_effects")
         .is_some());
     let bytes = serde_json::to_vec(&wire).expect("package without optional effects");
-    let packages = fsl_model_intake::package_input([MODEL]).expect("Link model admits");
+    let packages = fsl_model_intake::package_input([MODEL], fixture_bounds(), fixture_storage())
+        .expect("Link model admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("omitting optional operation_effects preserves strict admission");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality rows admit"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
+                .expect("equality rows admit")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the unchanged handoff rows join");
     let fault = bare
-        .source_model()
+        .source_model(fixture_bounds(), fixture_storage())
         .expect_err("the strict source-model reader still requires the actual effect");
     assert!(
         matches!(&fault, SourceModelFault::MissingOperationEffect { operation, .. } if operation == "O::step"),

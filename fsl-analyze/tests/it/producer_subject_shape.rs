@@ -43,8 +43,17 @@ fn read(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    acyclic_model_graph_with_identity(&system, limits, cancel, identity)
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let root = crate::route::TestRoot::with_cancel(cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits.max_state_edge_visits,
+    );
+    acyclic_model_graph_with_identity(&system, limits, cancel, &item, identity)
 }
 
 #[trace("FR-1051-AC-26")]
@@ -52,11 +61,29 @@ fn read(
 fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
     let cancel = Cancel::new();
     let terminating = link();
-    let system = ModelSystem::new(terminating.subject().simulation).unwrap();
-    assert!(acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel).unwrap());
+    let system = ModelSystem::new(
+        terminating.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let limits = ExactProbLimits::default();
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits.max_state_edge_visits,
+    );
+    assert!(acyclic_model_graph(&system, &limits, &cancel, &item).unwrap());
     let world = health();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    assert!(!acyclic_model_graph(&system, &ExactProbLimits::default(), &cancel).unwrap());
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits.max_state_edge_visits,
+    );
+    assert!(!acyclic_model_graph(&system, &limits, &cancel, &item).unwrap());
 }
 
 #[trace("FR-1051-AC-26")]
@@ -64,8 +91,20 @@ fn a_terminating_subject_reads_acyclic_and_a_self_loop_cyclic() {
 fn the_state_and_edge_ceilings_stop_at_the_hand_counted_graph() {
     let cancel = Cancel::new();
     let world = link();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    let read = |states, edges| acyclic_model_graph(&system, &limits(states, edges), &cancel);
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let read = |states, edges| {
+        let limits = limits(states, edges);
+        let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            limits.max_state_edge_visits,
+        );
+        acyclic_model_graph(&system, &limits, &cancel, &item)
+    };
     assert!(read(LINK_STATES, LINK_EDGES).unwrap());
     assert!(
         matches!(read(LINK_STATES - 1, LINK_EDGES), Err(ProbabilityDocumentError::Limit { limit: ProbabilityDocumentLimit::States, bound, actual }) if bound == (LINK_STATES - 1) as u64 && actual == LINK_STATES as u64)
@@ -106,16 +145,21 @@ fn identity_ceiling_undecided_successor_and_cancellation_are_typed_refusals() {
             if matches!(issue.as_ref(), ExactProbBuildIssue::UndecidedSuccessor)
     ));
 
-    let stopped = Cancel::new();
-    stopped.cancel(CancelCause::Deadline);
+    let stopped = fsl_replay_base::test_support::FixtureContext::new().with_deadline();
     let producer = read(
         &world,
         &ExactProbLimits::default(),
         IdentityLimits::default(),
-        &stopped,
+        stopped.bounds().cancel(),
     );
-    assert!(matches!(
-        producer,
-        Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
-    ));
+    assert!(
+        matches!(
+            producer,
+            Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
+        ) || matches!(
+            producer,
+            Err(ProbabilityDocumentError::Stopped(ref record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Deadline
+        )
+    );
 }

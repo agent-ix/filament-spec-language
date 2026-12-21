@@ -7,7 +7,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::capability::Capability;
-use filament_exact::{Integer, IntegerInterval, NodeKey, ValueType};
+use filament_exact::{IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::build_unit;
@@ -15,6 +15,7 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::FiniteBound;
 use fsl_foundation::{BackendId, SourceIdentity};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::{
     items_from_requirements, ExtentClassification, RequestWriter, RequirementItem,
 };
@@ -75,6 +76,8 @@ pub(super) fn check(declarations: &str) -> SourceCheckedGraph {
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles")
     .check(
@@ -119,7 +122,16 @@ fn candidates(item: &RequirementItem) -> &[Candidate] {
 }
 
 fn int(lower: i64, upper: i64) -> ValueType {
-    ValueType::Int(IntegerInterval::new(Integer::from(lower), Integer::from(upper)).unwrap())
+    let fixture = FixtureContext::new();
+    ValueType::Int(
+        IntegerInterval::construct(
+            fixture_integer_value(i128::from(lower)),
+            fixture_integer_value(i128::from(upper)),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture integer interval admits"),
+    )
 }
 
 /// TC-449 step 1 (FR-075-AC-8), and TC-160 step 10's S4 read: RR-5's three
@@ -199,6 +211,7 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
     assert_eq!(item.unbounded(), [(n.clone(), DomainKind::Integer)]);
 
     let record = &records[item.occurrence()];
+    let fixture = FixtureContext::new();
     let mut follow_up = RequestWriter::new();
     let index = follow_up
         .bounded_item(
@@ -206,9 +219,15 @@ fn tc_449_an_unbounded_item_and_its_bounded_follow_up() {
             record.requirements(),
             BTreeMap::from([(
                 n,
-                FiniteBound::integer_range(Integer::from(0_i64), Integer::from(100_i64))
-                    .expect("a nonempty range"),
+                FiniteBound::integer_range(
+                    fixture_integer_value(0),
+                    fixture_integer_value(100),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("a nonempty range"),
             )]),
+            (fixture.bounds(), fixture.storage()),
         )
         .expect("one bound of the domain's kind");
     let written = follow_up.finish();
@@ -425,6 +444,8 @@ fn division_package(
         unit,
         Vec::new(),
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles");
     declarations.integer_division =

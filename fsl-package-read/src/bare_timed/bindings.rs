@@ -14,6 +14,8 @@ impl BarePackage<'_> {
         root: &TimedModelNodes,
         binders: &[CheckedNodeId],
         bounds: &[CheckedNodeId],
+        value_bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<BTreeMap<CheckedNodeId, ClockElementBinding>, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let selection = |failure| BareTimedModelFailure::Selection(Box::new(failure));
@@ -21,12 +23,21 @@ impl BarePackage<'_> {
         for binder in binders {
             if self.package().node_kind(binder)
                 != Some(CheckedNodeKind::Value(ValueForm::Parameter))
-                || self.protocol_parameter_type(binder).map_err(selection)? != ValueType::Integer
+                || self
+                    .protocol_parameter_type(binder, value_bounds, storage)
+                    .map_err(selection)?
+                    != ValueType::Integer
             {
                 return Err(bad());
             }
-            let key = self.node_key(binder).ok_or_else(bad)?;
-            let node = self.node_by_key(&key).map_err(selection)?.ok_or_else(bad)?;
+            let key = self
+                .node_key(binder, value_bounds, storage)
+                .map_err(BareTimedModelFailure::Stopped)?
+                .ok_or_else(bad)?;
+            let node = self
+                .node_by_key(&key, value_bounds, storage)
+                .map_err(selection)?
+                .ok_or_else(bad)?;
             let name = group_member(&node.body, "name")
                 .and_then(text)
                 .ok_or_else(bad)?;
@@ -94,6 +105,8 @@ impl BarePackage<'_> {
         &self,
         slots: &[CheckedNodeId],
         bindings: &BTreeMap<CheckedNodeId, ClockElementBinding>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(Vec<ClockSlotRef>, Option<ClockElementBinding>), BareSelectionFailure> {
         let mut selected_binding = None;
         let mut projected = Vec::with_capacity(slots.len());
@@ -109,7 +122,7 @@ impl BarePackage<'_> {
                 projected.push(binding.slot());
             } else {
                 let values = self
-                    .timed_slot_values(std::slice::from_ref(slot))?
+                    .timed_slot_values(std::slice::from_ref(slot), bounds, storage)?
                     .ok_or_else(|| fault("timed-slot-is-held-or-an-owned-binder"))?;
                 let [value] = values.as_slice() else {
                     return Err(fault("timed-slot-has-one-selector"));

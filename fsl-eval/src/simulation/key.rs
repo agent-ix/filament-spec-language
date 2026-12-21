@@ -3,8 +3,94 @@
 
 pub(crate) use fsl_eval_kernel::{canonical_bytes, canonical_state_key, plain_digest, state_key};
 pub use fsl_eval_kernel::{
-    IdentityMap, IdentitySet, StateKey, StateKeyMap, StateKeySet,
+    IdentityMap, IdentitySet, StateKey, StateKeyError, StateKeyMap, StateKeySet,
 };
+
+impl From<StateKeyError> for crate::simulation::NotSimulated {
+    /// An encoding refusal stays a key-encoding refusal; a kernel stop stays
+    /// a stop.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::KeyEncoding(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::simulation::protocol::ReachRefusal {
+    /// An encoding refusal stays one; a kernel stop ends the search as an
+    /// expansion stop.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
+            StateKeyError::Stopped(stop) => Self::Expansion(stop.into()),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::model_subject::AtomStop {
+    /// An encoding refusal stays one; a kernel stop is carried unchanged.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::simulation::model::TaskAutomatonRefusal {
+    /// An encoding refusal stays one; a kernel stop is carried unchanged.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Key(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::simulation::model::TaskProductStateKeyRefusal {
+    /// An encoding refusal stays one; a kernel stop is carried unchanged.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Source(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::simulation::model::ModelKeyError {
+    /// An encoding refusal stays one; a kernel stop is carried unchanged.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(stop),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::simulation::model::ModelBasedTestError {
+    /// An encoding refusal stays one; a kernel stop stays the run's stop.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Key(refusal),
+            StateKeyError::Stopped(stop) => Self::Stopped(Box::new(stop)),
+        }
+    }
+}
+
+impl From<StateKeyError> for crate::hyper::ClosedStop {
+    /// An encoding refusal stays one; a cancellation is carried unchanged and
+    /// any other kernel stop ends the enumeration as an expansion stop.
+    fn from(error: StateKeyError) -> Self {
+        match error {
+            StateKeyError::Encoding(refusal) => Self::Encoding(refusal),
+            StateKeyError::Stopped(stop @ filament_exact::Stop::Cancelled { .. }) => {
+                Self::Cancelled(stop)
+            }
+            StateKeyError::Stopped(stop) => Self::Expansion(stop.into()),
+        }
+    }
+}
 
 #[cfg(test)]
 mod model_tests {

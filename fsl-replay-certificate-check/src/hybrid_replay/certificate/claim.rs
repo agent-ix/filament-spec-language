@@ -8,8 +8,10 @@
 //! captures]`, so an activation variable and a capture read as ordinary
 //! variables of the extended box.
 
+use std::cmp::Ordering;
+
+use filament_exact::Rational;
 use fsl_replay_base::hybrid_replay::real::ExactRealExt as _;
-use filament_exact::{Integer, Rational};
 use fsl_semantics::check::{CheckedHybridClaim, CompareOp, HybridActivation};
 use ix_trace_rs::implements;
 
@@ -17,10 +19,12 @@ use super::super::counterexample::TermLocus;
 use super::super::exact::{signal_of, Converter, Formula};
 use super::super::expand::{result_kind, Exp, ResultKind};
 use super::super::interval::{Interval, Tri};
+use super::super::poly::one;
 use super::super::real::ExactReal;
 use super::super::signal::{partition, Piece, Signal, Span, Timeline};
-use super::super::UndefinedCause;
-use super::machine::{Bx, Def, Machine, Stop, Undefined};
+use super::super::trace::zero;
+use super::super::{HybridCheck, HybridReplayRefusal, UndefinedCause};
+use super::machine::{copy_box, Bx, Def, Machine, Stop, Undefined};
 
 pub(super) struct ClaimEval {
     pub(super) formula: Formula,
@@ -47,7 +51,6 @@ pub(super) enum CapStatus {
     Undefined(Undefined),
 }
 
-#[derive(Clone)]
 /// One reading of the claim's atoms over a box, holding at the instants
 /// `lo` to `hi` (no upper end: every later instant) of a segment.
 pub(super) struct Reading {
@@ -63,24 +66,30 @@ pub(super) struct Reading {
     pub(super) vals: Vec<(Tri, Def)>,
 }
 
-fn one() -> Rational {
-    Rational::from_integer(Integer::from(1_i64))
-}
-
-fn rewrite(exp: &Exp, n: usize, boolean: &[bool]) -> Exp {
-    exp.map_reads(&|read| match read {
-        Exp::Activation(i) => Some(Exp::Variable(n + i)),
-        Exp::Capture(j) => Some(if boolean.get(*j).copied().unwrap_or(false) {
-            Exp::Compare(
-                CompareOp::Eq,
-                Box::new(Exp::Variable(2 * n + j)),
-                Box::new(Exp::Number(one())),
-            )
-        } else {
-            Exp::Variable(2 * n + j)
-        }),
-        _ => None,
-    })
+fn rewrite(
+    exp: &Exp,
+    n: usize,
+    boolean: &[bool],
+    meter: &HybridCheck<'_>,
+) -> Result<Exp, HybridReplayRefusal> {
+    exp.map_reads(
+        &|read| {
+            Ok(match read {
+                Exp::Activation(i) => Some(Exp::Variable(n + i)),
+                Exp::Capture(j) => Some(if boolean.get(*j).copied().unwrap_or(false) {
+                    Exp::Compare(
+                        CompareOp::Eq,
+                        Box::new(Exp::Variable(2 * n + j)),
+                        Box::new(Exp::Number(one())),
+                    )
+                } else {
+                    Exp::Variable(2 * n + j)
+                }),
+                _ => None,
+            })
+        },
+        meter,
+    )
 }
 
 impl ClaimEval {
@@ -89,32 +98,34 @@ impl ClaimEval {
         claim: &CheckedHybridClaim,
         n: usize,
     ) -> Result<Self, Stop> {
-        let mut converter = Converter::new(&mut machine.expander, &mut machine.scratch);
+        let meter = machine.meter();
+        let mut converter = Converter::new(&mut machine.expander, meter);
         let (formula, _) = converter.convert(&claim.formula)?;
         let raw_atoms = converter.into_atoms();
-        let kinds: Vec<ResultKind> = claim
-            .captures
-            .iter()
-            .map(|capture| result_kind(&capture.ty).unwrap_or(ResultKind::Boolean))
-            .collect();
+        let mut kinds: Vec<ResultKind> = Vec::new();
+        meter.growth(&mut kinds, claim.captures.len())?;
+        for capture in &claim.captures {
+            kinds.push(result_kind(&capture.ty, meter)?.unwrap_or(ResultKind::Boolean));
+        }
         let boolean: Vec<bool> = kinds
             .iter()
             .map(|kind| matches!(kind, ResultKind::Boolean))
             .collect();
-        let atoms = raw_atoms
-            .iter()
-            .map(|atom| rewrite(atom, n, &boolean))
-            .collect();
+        let mut atoms = Vec::new();
+        meter.growth(&mut atoms, raw_atoms.len())?;
+        for atom in &raw_atoms {
+            atoms.push(rewrite(atom, n, &boolean, meter)?);
+        }
         let mut captures = Vec::new();
         for (capture, kind) in claim.captures.iter().zip(kinds) {
             let init = machine.expand(&capture.value)?;
-            captures.push((rewrite(&init, n, &boolean), kind));
+            captures.push((rewrite(&init, n, &boolean, meter)?, kind));
         }
         let (guard, each) = match &claim.activation {
             HybridActivation::Origin => (None, false),
             HybridActivation::Each { guard, .. } => {
                 let guard = match guard {
-                    Some(term) => Some(rewrite(&machine.expand(term)?, n, &boolean)),
+                    Some(term) => Some(rewrite(&machine.expand(term)?, n, &boolean, meter)?),
                     None => None,
                 };
                 (guard, true)
@@ -139,12 +150,13 @@ impl ClaimEval {
         activation: &Bx,
     ) -> Result<(Ctx, CapStatus), Stop> {
         let n = self.n;
-        let mut tail: Vec<Interval> = activation.clone();
-        tail.extend(std::iter::repeat_n(Interval::whole(), self.captures.len()));
+        let meter = machine.meter();
+        let mut tail: Vec<Interval> = copy_box(activation, meter)?;
+        meter.growth(&mut tail, self.captures.len())?;
+        tail.extend(std::iter::repeat_with(Interval::whole).take(self.captures.len()));
         let mut status = CapStatus::Ok;
         for (j, (init, kind)) in self.captures.iter().enumerate() {
-            let mut ext = state.clone();
-            ext.extend(tail.iter().cloned());
+            let ext = Self::ext(state, &tail, meter)?;
             match machine.defined(init, &ext)? {
                 Def::No(undefined) => return Ok((Ctx { tail }, CapStatus::Undefined(undefined))),
                 Def::Maybe => status = CapStatus::Maybe,
@@ -153,18 +165,24 @@ impl ClaimEval {
             match kind {
                 ResultKind::Boolean => {
                     tail[n + j] = match machine.tri(init, &ext)? {
-                        Tri::True => Interval::point(one()),
-                        Tri::False => Interval::point(Rational::from_integer(Integer::from(0_i64))),
+                        Tri::True => Interval::point(one(), meter)?,
+                        Tri::False => Interval::point(zero(), meter)?,
                         Tri::Unknown => Interval {
-                            lower: Some(Rational::from_integer(Integer::from(0_i64))),
+                            lower: Some(zero()),
                             upper: Some(one()),
                         },
                     };
                 }
                 ResultKind::Number(range) => {
                     let value = machine.num(init, &ext)?;
-                    let below = matches!((&range.lower, &value.upper), (Some(l), Some(u)) if u < l);
-                    let above = matches!((&range.upper, &value.lower), (Some(u), Some(l)) if l > u);
+                    let below = match (&range.lower, &value.upper) {
+                        (Some(l), Some(u)) => meter.compare(u, l)? == Ordering::Less,
+                        _ => false,
+                    };
+                    let above = match (&range.upper, &value.lower) {
+                        (Some(u), Some(l)) => meter.compare(l, u)? == Ordering::Greater,
+                        _ => false,
+                    };
                     if below || above {
                         return Ok((
                             Ctx { tail },
@@ -174,14 +192,17 @@ impl ClaimEval {
                             }),
                         ));
                     }
-                    let inside = range
-                        .lower
-                        .as_ref()
-                        .is_none_or(|l| value.lower.as_ref().is_some_and(|v| v >= l))
-                        && range
-                            .upper
-                            .as_ref()
-                            .is_none_or(|u| value.upper.as_ref().is_some_and(|v| v <= u));
+                    let low_inside = match (&range.lower, &value.lower) {
+                        (None, _) => true,
+                        (Some(l), Some(v)) => meter.compare(v, l)? != Ordering::Less,
+                        (Some(_), None) => false,
+                    };
+                    let high_inside = match (&range.upper, &value.upper) {
+                        (None, _) => true,
+                        (Some(u), Some(v)) => meter.compare(v, u)? != Ordering::Greater,
+                        (Some(_), None) => false,
+                    };
+                    let inside = low_inside && high_inside;
                     if !inside && matches!(status, CapStatus::Ok) {
                         status = CapStatus::Maybe;
                     }
@@ -192,10 +213,17 @@ impl ClaimEval {
         Ok((Ctx { tail }, status))
     }
 
-    pub(super) fn ext(state: &Bx, ctx: &Ctx) -> Bx {
-        let mut ext = state.clone();
-        ext.extend(ctx.tail.iter().cloned());
-        ext
+    pub(super) fn ext(
+        state: &Bx,
+        tail: &[Interval],
+        meter: &HybridCheck<'_>,
+    ) -> Result<Bx, HybridReplayRefusal> {
+        let mut ext = Vec::new();
+        meter.growth(&mut ext, state.len() + tail.len())?;
+        for interval in state.iter().chain(tail) {
+            ext.push(interval.copy(meter)?);
+        }
+        Ok(ext)
     }
 
     /// Every atom's reading over `state` in `ctx`.
@@ -205,11 +233,13 @@ impl ClaimEval {
         state: &Bx,
         ctx: &Ctx,
     ) -> Result<Vec<(Tri, Def)>, Stop> {
-        let ext = Self::ext(state, ctx);
-        self.atoms
-            .iter()
-            .map(|atom| machine.reading(atom, &ext))
-            .collect()
+        let ext = Self::ext(state, &ctx.tail, machine.meter())?;
+        let mut readings = Vec::new();
+        machine.meter().growth(&mut readings, self.atoms.len())?;
+        for atom in &self.atoms {
+            readings.push(machine.reading(atom, &ext)?);
+        }
+        Ok(readings)
     }
 
     /// The claim's value at the first position of segment `origin`'s start,
@@ -220,15 +250,21 @@ impl ClaimEval {
         include: &[usize],
         spans: &[Span],
         tail: Option<ExactReal>,
-    ) -> (Timeline, Vec<Signal>, Tri) {
+        meter: &HybridCheck<'_>,
+    ) -> Result<(Timeline, Vec<Signal>, Tri), HybridReplayRefusal> {
+        let mut copied = Vec::new();
+        meter.growth(&mut copied, spans.len())?;
+        for span in spans {
+            copied.push(span.copy(meter)?);
+        }
         let timeline = Timeline {
-            spans: spans.to_vec(),
+            spans: copied,
             tail,
         };
-        let signals = self.signals(readings, include, spans);
-        let signal = signal_of(&self.formula, &signals, &timeline);
-        let value = timeline.at_origin(&signal);
-        (timeline, signals, value)
+        let signals = self.signals(readings, include, spans, meter)?;
+        let signal = signal_of(&self.formula, &signals, &timeline, meter)?;
+        let value = timeline.at_origin(&signal, meter)?;
+        Ok((timeline, signals, value))
     }
 
     /// The signal of each atom: at every instant of a segment the meet of
@@ -239,83 +275,82 @@ impl ClaimEval {
         readings: &[Reading],
         include: &[usize],
         spans: &[Span],
-    ) -> Vec<Signal> {
-        (0..self.atoms.len())
-            .map(|atom| {
-                spans
+        meter: &HybridCheck<'_>,
+    ) -> Result<Vec<Signal>, HybridReplayRefusal> {
+        let mut signals = Vec::with_capacity(self.atoms.len());
+        for atom in 0..self.atoms.len() {
+            let mut signal = Vec::with_capacity(spans.len());
+            for (segment, span) in spans.iter().enumerate() {
+                let here: Vec<&Reading> = include
                     .iter()
-                    .enumerate()
-                    .map(|(segment, span)| {
-                        let here: Vec<&Reading> = include
-                            .iter()
-                            .map(|&i| &readings[i])
-                            .filter(|reading| reading.segment == segment)
-                            .collect();
-                        let mut points: Vec<ExactReal> = Vec::new();
-                        for reading in &here {
-                            points.push(reading.lo.clone().into());
-                            if let Some(hi) = &reading.hi {
-                                points.push(hi.clone().into());
-                            }
+                    .map(|&i| &readings[i])
+                    .filter(|reading| reading.segment == segment)
+                    .collect();
+                let mut points: Vec<ExactReal> = Vec::new();
+                for reading in &here {
+                    points.push(meter.copy(&reading.lo)?.into());
+                    if let Some(hi) = &reading.hi {
+                        points.push(meter.copy(hi)?.into());
+                    }
+                }
+                let mut pieces = Vec::new();
+                for (low, high, point) in partition(span, points, meter)? {
+                    let at: Rational = match (point, low.as_rational()) {
+                        (true, Some(exact)) => meter.copy(exact)?,
+                        _ => low.between(&high, meter)?,
+                    };
+                    let mut all: Vec<Tri> = Vec::new();
+                    for reading in &here {
+                        let from = meter.compare(&reading.lo, &at)? != Ordering::Greater;
+                        let until = match &reading.hi {
+                            None => true,
+                            Some(hi) => match meter.compare(&at, hi)? {
+                                Ordering::Less => true,
+                                Ordering::Equal => reading.hi_closed,
+                                Ordering::Greater => false,
+                            },
+                        };
+                        if from && until {
+                            all.push(reading.vals[atom].0);
                         }
-                        partition(span, points)
-                            .into_iter()
-                            .map(|(low, high, point)| {
-                                let at: Rational = if point {
-                                    low.as_rational()
-                                        .cloned()
-                                        .unwrap_or_else(|| low.between(&high))
-                                } else {
-                                    low.between(&high)
-                                };
-                                let mut values = here
-                                    .iter()
-                                    .filter(|reading| {
-                                        reading.lo <= at
-                                            && reading.hi.as_ref().is_none_or(|hi| {
-                                                if reading.hi_closed {
-                                                    at <= *hi
-                                                } else {
-                                                    at < *hi
-                                                }
-                                            })
-                                    })
-                                    .map(|reading| reading.vals[atom].0)
-                                    .peekable();
-                                let value = if values.peek().is_none() {
-                                    Tri::Unknown
-                                } else {
-                                    let all: Vec<Tri> = values.collect();
-                                    if all.iter().all(|v| *v == Tri::True) {
-                                        Tri::True
-                                    } else if all.iter().all(|v| *v == Tri::False) {
-                                        Tri::False
-                                    } else {
-                                        Tri::Unknown
-                                    }
-                                };
-                                Piece {
-                                    low,
-                                    high,
-                                    point,
-                                    value,
-                                }
-                            })
-                            .collect()
-                    })
-                    .collect()
-            })
-            .collect()
+                    }
+                    let value = if all.is_empty() {
+                        Tri::Unknown
+                    } else {
+                        if all.iter().all(|v| *v == Tri::True) {
+                            Tri::True
+                        } else if all.iter().all(|v| *v == Tri::False) {
+                            Tri::False
+                        } else {
+                            Tri::Unknown
+                        }
+                    };
+                    pieces.push(Piece {
+                        low,
+                        high,
+                        point,
+                        value,
+                    });
+                }
+                signal.push(pieces);
+            }
+            signals.push(signal);
+        }
+        Ok(signals)
     }
 }
 
 /// The span `[low, high]`.
-pub(super) fn span(low: &Rational, high: &Rational) -> Span {
-    Span {
-        low: low.clone().into(),
-        high: high.clone().into(),
+pub(super) fn span(
+    low: &Rational,
+    high: &Rational,
+    meter: &HybridCheck<'_>,
+) -> Result<Span, HybridReplayRefusal> {
+    Ok(Span {
+        low: meter.copy(low)?.into(),
+        high: meter.copy(high)?.into(),
         high_closed: true,
-    }
+    })
 }
 
 impl ClaimEval {
@@ -326,13 +361,19 @@ impl ClaimEval {
         include: &[usize],
         spans: &[Span],
         tail: Option<ExactReal>,
-    ) -> (Timeline, Signal) {
+        meter: &HybridCheck<'_>,
+    ) -> Result<(Timeline, Signal), HybridReplayRefusal> {
+        let mut copied = Vec::new();
+        meter.growth(&mut copied, spans.len())?;
+        for span in spans {
+            copied.push(span.copy(meter)?);
+        }
         let timeline = Timeline {
-            spans: spans.to_vec(),
+            spans: copied,
             tail,
         };
-        let signals = self.signals(readings, include, spans);
-        let signal = signal_of(&self.formula, &signals, &timeline);
-        (timeline, signal)
+        let signals = self.signals(readings, include, spans, meter)?;
+        let signal = signal_of(&self.formula, &signals, &timeline, meter)?;
+        Ok((timeline, signal))
     }
 }

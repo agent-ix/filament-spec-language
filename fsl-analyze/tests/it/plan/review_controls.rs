@@ -4,53 +4,53 @@
 use super::*;
 use fsl_analyze::plan::PackagePlanInput;
 use fsl_eval::simulation::model::PackageModelInput;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 fn with_package<T>(
     world: &World,
-    work: u64,
-    run: impl FnOnce(PackagePlanInput<'_>, Arc<Mutex<filament_contract_model::NativeJoinBudget>>) -> T,
+    run: impl FnOnce(PackagePlanInput<'_>) -> T,
 ) -> T {
     let emit = fsl_package::EmitLimits::fixture();
     let emission =
         fsl_package::emit(&world.package, &fsl_package::EmitRequest::original(emit)).unwrap();
-    let mut budget = filament_contract_model::NativeJoinBudget::new(work, u64::MAX)
-        .with_read_storage_limit(u64::MAX);
-    let admitted = fsl_package::admit_checked_package_with_budget(
+    let fixture = FixtureContext::new();
+    let evidence = fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
+        .expect("the selected package evidence admits");
+    let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
-        &world.documents.packages,
-        &BTreeMap::new(),
+        &evidence,
         fsl_package::V2ReadLimits::fixture(),
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
-    let identity_bytes = identities.to_bytes(&admitted).unwrap();
-    let equality_bytes = equality.to_bytes(&admitted).unwrap();
+    let identities = fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let identity_bytes = identities.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let equality_bytes = equality.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-    let cancel = Cancel::new();
     let model = PackageModelInput::of_item_inputs_cancellable(
         &bare,
         None,
         &[],
         &world.documents.packages,
         Default::default(),
-        &cancel,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let original = Arc::new(Mutex::new(budget));
+    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(fixture.bounds(), fixture.storage()));
     let model = model.with_reference_budget(
-        original.clone(),
+        original,
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
@@ -65,7 +65,6 @@ fn with_package<T>(
                 definition_catalog: &catalog,
             },
         },
-        original,
     )
 }
 
@@ -91,7 +90,12 @@ fn execute_owner(
 ) -> PlanOutcome {
     let _ = world;
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let cancel = Cancel::new();
+    let cancel = match &owner {
+        PlanPackage::Source(_) => Cancel::new(),
+        PlanPackage::Package(package) => package.model.input().reference_budget()
+            .expect("the original package execution").0
+            .bounds().cancel().clone(),
+    };
     let resolved = ResolvedPlan::admit(owner, document, &limits, &cancel).unwrap();
     execute_resolved_plan(&resolved, inputs, engines, negotiate, &limits, &cancel)
         .unwrap()
@@ -137,7 +141,7 @@ fn an_inapplicable_named_kind_never_negotiates_or_changes_the_selected_proof() {
         }
     }
     run(PlanPackage::Source(&world.package), &world, &document);
-    with_package(&world, u64::MAX, |owner, _| {
+    with_package(&world, |owner| {
         run(PlanPackage::Package(owner), &world, &document)
     });
 }
@@ -149,7 +153,8 @@ fn document_claim(
     world
         .package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the fixture occurrences fit")
         .find_map(|(key, origin, _)| {
             (node
                 .claim
@@ -261,7 +266,7 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
             &recording,
         );
         check(outcome, recording.calls.into_inner());
-        with_package(&world, u64::MAX, |owner, _| {
+        with_package(&world, |owner| {
             let recording = Recording::default();
             let outcome = execute_owner(
                 PlanPackage::Package(owner),
@@ -274,130 +279,4 @@ fn certification_changes_both_plan_routes_and_blocks_only_the_dependent() {
             check(outcome, recording.calls.into_inner());
         });
     }
-}
-
-#[test]
-#[trace("FR-753-AC-10", "FR-753-AC-11")]
-fn the_second_step_retains_the_original_typed_cumulative_denial() {
-    use filament_contract_model::{CheckedTraversalBudgetError, NativeJoinChargeKind};
-    use fsl_eval::simulation::model::{ModelBasedTestError, PendingPackageForm};
-    use fsl_package::input_preparation::InputPreparationStop;
-    let world = value_world_with("function Subject using v(): Boolean pure { 1 = 1 }\n");
-    let mut document = selected_plan(
-        &world,
-        &[
-            ("first_step", "model_based_test"),
-            ("second", "model_based_test"),
-        ],
-        &[],
-    );
-    for node in &mut document.nodes {
-        node.bound = Some("1".to_owned());
-    }
-    let run = |document: &VerificationPlan, work| {
-        with_package(&world, work, |owner, original| {
-            let outcome = execute_owner(
-                PlanPackage::Package(owner),
-                &world,
-                document,
-                &inputs(&world, document),
-                &Engines::fsl().unwrap(),
-                &Recording::default(),
-            );
-            let budget = original.lock().unwrap();
-            (
-                outcome,
-                budget.consumed(),
-                budget.first_unpaid(),
-                budget.first_unpaid_locus(),
-            )
-        })
-    };
-    let (complete, measured, _, _) = run(&document, u64::MAX);
-    assert!(
-        complete
-            .dispositions
-            .iter()
-            .all(|(_, disposition)| disposition.status == PlanStatus::Tested),
-        "{:?}",
-        complete
-            .dispositions
-            .iter()
-            .map(|(name, disposition)| (
-                name,
-                disposition.status,
-                match &disposition.result {
-                    Some(PlanResult::NotRun {
-                        code,
-                        cause,
-                        member,
-                        ..
-                    }) => format!("{code}/{cause}/{member}"),
-                    Some(PlanResult::PackageRefused {
-                        failure: Some(failure),
-                        ..
-                    }) => failure.to_string(),
-                    Some(PlanResult::ModelBasedTest(record)) => format!(
-                        "{:?}, cause {:?}, counts {:?}, discarded {:?}",
-                        record.evidence, record.cause, record.counts, record.discarded_by
-                    ),
-                    _ => "other result".to_owned(),
-                }
-            ))
-            .collect::<Vec<_>>()
-    );
-    let allowance = measured.work - 1;
-    for removed in [0, 1] {
-        let mut single = document.clone();
-        single.nodes.remove(removed);
-        let (outcome, paid, denied, _) = run(&single, allowance);
-        assert_eq!(outcome.dispositions[0].1.status, PlanStatus::Tested);
-        assert!(paid.work < allowance);
-        assert!(denied.is_none());
-    }
-    let (outcome, retained_paid, retained_denied, retained_locus) = run(&document, allowance);
-    assert_eq!(outcome.dispositions[0].1.status, PlanStatus::Tested);
-    assert_eq!(outcome.dispositions[1].1.status, PlanStatus::Incomplete);
-    let Some(PlanResult::PackageRefused {
-        request_index,
-        failure: Some(original),
-    }) = &outcome.dispositions[1].1.result
-    else {
-        panic!("the second step retains its typed preparation owner");
-    };
-    assert_eq!(request_index.get(), 1);
-    let fsl_analyze::analyze::document::PackageRunError::ModelTestPreparation(original) =
-        original.as_ref()
-    else {
-        panic!("the original tester preparation owns the stop: {original:?}");
-    };
-    let ModelBasedTestError::PackageValueInput { failure, .. } = original.as_ref() else {
-        panic!("the value target retains its actual native stop: {original:?}");
-    };
-    let PendingPackageForm::Preparation(original) = failure.as_ref() else {
-        panic!("no native denial may become an authority miss: {failure:?}");
-    };
-    let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-        bound,
-        paid,
-        denied,
-        locus,
-    })) = original.stop()
-    else {
-        panic!("the typed exhausted record survives unchanged");
-    };
-    assert_eq!(bound, allowance);
-    assert_eq!(paid, retained_paid);
-    assert_eq!(Some(denied), retained_denied);
-    assert_eq!(Some(locus), retained_locus);
-    assert_eq!(denied.kind, NativeJoinChargeKind::Work);
-    assert_eq!(paid.work, allowance);
-    assert_eq!(denied.amount, 1);
-    assert_eq!(paid.work + 1, measured.work);
-    assert!(u128::from(paid.work) + denied.amount > u128::from(allowance));
-    assert_eq!(
-        locus.source,
-        filament_contract_model::NativeJoinLocusSource::Package
-    );
-    assert_eq!(locus.form, "prepared-model-target");
 }

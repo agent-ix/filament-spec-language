@@ -2,6 +2,7 @@
 //! FR-163: HP-1 certificates checked independently of retained engine graphs.
 
 use filament_checked::model::hyper::CheckedModelRelation;
+use crate::route::TestRoot;
 use filament_exact::Cancel;
 use fsl_analyze::model_check::{
     check_model_relation, ModelRelationCheckRequest, ModelRelationOutcome,
@@ -16,6 +17,7 @@ use fsl_replay::{
     ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRelationBytes,
     ProductClosureRequest, ProofBasis, RunStats, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
@@ -47,7 +49,10 @@ impl Fixture {
     fn from_checked(
         (package, _, document): (
             CheckedPackage,
-            (CheckedModelRelation, fsl_semantics::source::RelationFacts),
+            (
+                crate::relation_claims_support::PackageOwnedRelation,
+                fsl_semantics::source::RelationFacts,
+            ),
             Vec<u8>,
         ),
     ) -> Self {
@@ -82,7 +87,7 @@ impl Fixture {
             .iter()
             .map(|_| fsl_eval::model_subject::ModelSubject {
                 simulation: subject.simulation.clone(),
-                proof_bounds: subject.proof_bounds.clone(),
+                proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
             })
             .collect()
     }
@@ -97,9 +102,8 @@ impl Fixture {
                 subjects: self.subjects(),
                 limits,
                 max_depth: None,
-                meter: UNLIMITED,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
         .expect("relation search admits");
         let ModelRelationOutcome::Holds { certificate, .. } = outcome else {
@@ -114,7 +118,7 @@ impl Fixture {
                 .subjects()
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                         .expect("the subject retains its checked owner")
                 })
                 .collect(),
@@ -134,11 +138,10 @@ impl Fixture {
         check_product_closure(
             &ProductClosureRequest {
                 subject: self.checked_subject(),
-                meter: UNLIMITED,
             },
             proof,
             &limits,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     }
 
@@ -170,19 +173,23 @@ impl Fixture {
             },
             &request,
             output_owner,
+            &mut TestRoot::with_limits(UNLIMITED, &cancel).exec(),
         )
         .expect("certificate settles")
     }
 
     fn initial_keys(&self) -> Vec<StateKey> {
         let subjects = self.subjects();
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         let system = ModelSystem::for_alias(
             subjects[0].simulation.clone(),
             &self.relation().aliases()[0],
+            &mut exec,
         )
         .expect("model admits");
         let mut keys: Vec<_> = system
-            .try_initial()
+            .try_initial(&mut exec)
             .expect("the fixture native initial domain constructs")
             .iter()
             .map(|state| {
@@ -190,6 +197,7 @@ impl Fixture {
                     .state_key(
                         state,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &exec,
                     )
                     .expect("state key")
                     .1
@@ -429,6 +437,8 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
+    let exec = root.exec();
 
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let limits = ModelCheckLimits {
@@ -457,9 +467,8 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
             subjects: fixture.subjects(),
             limits: tight,
             max_depth: None,
-            meter: UNLIMITED,
         },
-        &Cancel::new(),
+        &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
     )
     .expect("engine 63-tuple allowance");
     let ModelRelationOutcome::Stopped { count, stats, .. } = engine_stop else {
@@ -535,12 +544,14 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         fsl_foundation::RequestIndex::new(0),
         fsl_foundation::BackendId::new("en-1"),
         Box::new(record),
-        &mut output_admission,
+        root.bounds(),
+        exec.builder(),
     )
     .expect("terminal record");
     let wire = fsl_replay::outcome::OutcomeItem::wire_from_terminal_using(
         &terminal,
         &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
     )
     .expect("settled cause wire");
     let text = wire.to_string();
@@ -699,6 +710,8 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
+    let exec = root.exec();
     const NONDETERMINISTIC: &str =
         "post Step using v on V::Vault::step { self.l = i or self.l = 1 - i }\n";
     let true_text = "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { true }";
@@ -780,15 +793,12 @@ fn hp1_false_and_undefined_rejections_keep_complete_first_tuples() {
             record.value().native_value(),
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { .. })
         ));
-        output_admission
-            .admit_work(1)
-            .and_then(|()| output_admission.admit_output_materialization(std::mem::size_of_val(&record)))
-            .expect("the original fixture owner admits the retained native record");
         let (terminal, _original) = fsl_replay::TerminalRecord::of_hyper(
             fsl_foundation::RequestIndex::new(0),
             fsl_foundation::BackendId::new("en-1"),
             Box::new(record),
-            &mut output_admission,
+            root.bounds(),
+            exec.builder(),
         ).expect("the checked rejection retains its original cause for the writer");
         let cause = written_cause(terminal.into_value(), &mut output_admission);
         assert_eq!(
@@ -867,9 +877,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             subjects: fixture.subjects(),
             limits: ModelCheckLimits::default(),
             max_depth: None,
-            meter: UNLIMITED,
         },
-        &cancel,
+        &mut TestRoot::with_limits(UNLIMITED, &cancel).exec(),
     )
     .expect("result-sensitive engine run");
     let ModelRelationOutcome::Refuted { counterexample, .. } = outcome else {
@@ -891,6 +900,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
             cancel: &cancel,
         },
         &counterexample,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("nonleast result edge replays");
     assert!(matches!(
@@ -905,6 +915,8 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
 #[trace("FR-163-AC-12", "FR-179-AC-2")]
 #[test]
 fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged() {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let fixture = Fixture::from_checked(package_and_relation_with_document(
         step_with_result_document(),
         Vault::Custom(
@@ -914,14 +926,14 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     ));
     let subjects = fixture.subjects();
     let system =
-        ModelSystem::for_alias(subjects[0].simulation.clone(), "V").expect("result-bearing system");
+        ModelSystem::for_alias(subjects[0].simulation.clone(), "V", &mut exec).expect("result-bearing system");
     let state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let ordinary = system.successors(&state).expect("ordinary successors");
+    let ordinary = system.successors(&state, &mut exec).expect("ordinary successors");
     let all = system
-        .relation_successors(&state, &Cancel::new())
+        .relation_successors(&state, &mut exec)
         .expect("all result successors");
     assert_eq!(
         ordinary.successors.len(),
@@ -943,6 +955,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
                         .state_key(
                             candidate,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("post key")
                         .1
@@ -950,6 +963,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
                             .state_key(
                                 post,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &exec,
                             )
                             .expect("ordinary post key")
                             .1
@@ -967,7 +981,7 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     }
     assert_eq!(
         system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("ordinary after all-results expansion")
             .successors
             .len(),
@@ -975,10 +989,10 @@ fn hp1_result_expansion_keeps_all_results_and_ordinary_successors_stay_unchanged
     );
     let mut denied = subjects[0].simulation.clone();
     denied.limits.expansion.max_candidates = 2;
-    let denied = ModelSystem::for_alias(denied, "V").expect("bounded result system");
+    let denied = ModelSystem::for_alias(denied, "V", &mut exec).expect("bounded result system");
     assert!(
         matches!(
-            denied.relation_successors(&state, &Cancel::new()),
+            denied.relation_successors(&state, &mut exec),
             Err(fsl_eval::simulation::ExpansionStop {
                 allocation_requested: None,
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
@@ -1043,23 +1057,33 @@ fn hp1_checker_state_transition_and_cancellation_stops_never_certify() {
     }
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled_root = TestRoot::with_cancel(&cancel);
     let result = check_product_closure(
         &ProductClosureRequest {
             subject: fixture.checked_subject(),
-            meter: UNLIMITED,
         },
         &proof,
         &ModelCheckLimits::default(),
-        &cancel,
+        &mut cancelled_root.exec(),
     )
     .expect("cancellation result");
-    assert!(matches!(
-        result,
-        ProductClosureCheck::Stopped {
-            cause: IncompleteCause::Cancelled { .. },
-            tuple: None
-        }
-    ));
+    let ProductClosureCheck::Stopped {
+        cause: IncompleteCause::Stopped { stop },
+        tuple,
+    } = result
+    else {
+        panic!("cancellation must not certify the product closure");
+    };
+    assert_eq!(
+        stop.cause,
+        fsl_foundation::stop_record::StopCause::Cancelled
+    );
+    assert!(tuple.is_none(), "cancellation has no partially checked tuple");
+    assert_eq!(
+        cancelled_root.bounds().cancel().cause(),
+        Some(filament_exact::CancelCause::Requested),
+        "the stop retains the caller's cancellation provenance"
+    );
 }
 
 /// The source adapter and the source-free request enter the same EN-1 search.
@@ -1074,8 +1098,13 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
         "relation Det using v over (x: V::Vault::step, y: V::Vault::step) { 1 mod x.i >= y.i }",
     ] {
         let fixture = Fixture::new(Vault::Secure, text);
-        let relation = ModelRelationDescriptor::of_source(&fixture.package, fixture.relation())
-            .expect("the package owns the checked relation");
+        let relation = ModelRelationDescriptor::of_source(
+            &fixture.package,
+            fixture.relation(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the package owns the checked relation");
         assert_eq!(relation.aliases(), fixture.relation().aliases());
         let executions: Vec<_> = fixture
             .relation()
@@ -1093,9 +1122,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
                 subjects: fixture.subjects(),
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
         .expect("the original source request admits");
         let through_port = check_model_relation_input(
@@ -1107,9 +1135,8 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
                 subjects: fixture.subjects(),
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter: UNLIMITED,
             },
-            &Cancel::new(),
+            &mut TestRoot::with_limits(UNLIMITED, &Cancel::new()).exec(),
         )
         .expect("the descriptor request admits");
         assert_eq!(through_port, source);
@@ -1132,16 +1159,17 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
 
     let fixture = Fixture::new(Vault::Secure, DETERMINISTIC);
     let proof = fixture.proof(ModelCheckLimits::default());
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let request = ModelRelationClosureRequest {
         subject: fixture.checked_subject(),
-        meter: UNLIMITED,
     };
     for allowance in [64, 63, 64] {
         let limits = ModelCheckLimits {
             max_relation_tuples: allowance,
             ..ModelCheckLimits::default()
         };
-        let check = check_model_relation_closure(&request, &proof, &limits, &Cancel::new())
+        let check = check_model_relation_closure(&request, &proof, &limits, &mut exec)
             .expect("the independent checker reconstructs from original inputs");
         let adapted = fixture.check(&proof, limits).expect("source adapter");
         if allowance == 64 {
@@ -1180,7 +1208,7 @@ fn hp1_relation_port_preserves_certificate_rejection_and_fresh_budget() {
             &request,
             &tampered,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut exec
         ),
         Err(fsl_replay::ProductClosureRefusal::Input("execution-edges"))
     ));

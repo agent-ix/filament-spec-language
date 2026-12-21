@@ -6,8 +6,6 @@ use ix_trace_rs::implements;
 
 pub(crate) struct PlanStep<'a> {
     pub input: &'a PackageModelInput<'a>,
-    pub composition_budget:
-        &'a std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     pub bytes: &'a [u8],
     pub supply: fsl_replay::HandoffSupply<'a>,
     pub binding: &'a SubjectBinding<'a>,
@@ -39,7 +37,6 @@ pub(crate) fn settle_plan_step(
 ) -> Result<Option<TerminalRecord>, PackageRunError> {
     let PlanStep {
         input,
-        composition_budget,
         bytes,
         supply,
         binding,
@@ -92,7 +89,10 @@ pub(crate) fn settle_plan_step(
             stated_limits: Vec::new(),
         });
     }
+    let root = limits.route_root(cancel);
+    let mut exec = root.exec();
     let reads = ClaimReads {
+        exec: &exec,
         package: declaring,
         input: Some(input),
         package_bytes: bytes,
@@ -113,7 +113,6 @@ pub(crate) fn settle_plan_step(
         claim,
         node.claim.occurrence.role.clone(),
         &selection,
-        cancel,
     )? {
         Resolution::Claim(claim, route) => {
             let family = route
@@ -167,6 +166,7 @@ pub(crate) fn settle_plan_step(
     let operation_contract_type_aliases = BTreeMap::new();
     let work = WorkInputs {
         engines,
+        exec: &exec,
         admitted: Some(std::sync::Arc::new(
             crate::provider::AdmittedProviderPackage {
                 name: input.package().package().name().to_owned(),
@@ -189,21 +189,24 @@ pub(crate) fn settle_plan_step(
         family: &|_, _| Some(family),
         inputs: &BTreeMap::new(),
         operation_contract_type_aliases: &operation_contract_type_aliases,
-        composition_budget,
         invocation: None,
         source_observation: None,
         streamed: None,
     };
+    let analyzed_item = work.item(route, &negotiated, cancel);
+    drop(work);
+    drop(reads);
     let records = super::super::super::analyze_items_with_diagnostics(
         engines,
-        vec![work.item(route, &negotiated, cancel)],
+        vec![analyzed_item],
         cancel,
+        &exec,
         certification,
         limits.diagnostics,
         output_admission,
     )
     .map_err(AnalyzeDocumentError::from)?;
-    let (records, _, _) = super::super::super::split_records_over_retaining(records, None);
+    let (records, _, _) = super::super::super::split_records_over_retaining(records, None, &exec);
     records
         .into_iter()
         .next()
@@ -231,7 +234,7 @@ impl Route<'_> {
     }
 }
 
-impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
+impl<'r, 'a: 'r> ClaimReads<'_, 'r, 'a> {
     #[implements("FR-753-AC-9")]
     fn selected_claim(
         &self,
@@ -242,7 +245,6 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         claim: &OccurrenceKey,
         role: filament_contract_model::CheckedOccurrenceRole,
         selection: &ItemSelection,
-        cancel: &Cancel,
     ) -> Result<Resolution<Option<Route<'r>>>, PackageRunError> {
         let declaration = self
             .package
@@ -362,7 +364,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 selection,
             }
         };
-        self.resolve_named(selected, cancel)
+        self.resolve_named(selected)
     }
 }
 

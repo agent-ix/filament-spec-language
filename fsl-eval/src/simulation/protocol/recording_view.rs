@@ -131,7 +131,7 @@ impl<'view> RecordingCaptureView<'view> {
 
     /// The retained semantic value, absent when the native binder has no value.
     pub fn value(&self) -> Option<&'view Value> {
-        self.bound.value.as_ref()
+        self.bound.value.as_deref()
     }
 
     /// The original encoding, borrowed without rebuilding its value tree.
@@ -192,7 +192,7 @@ impl<'view> RecordingCompensationThreadView<'view> {
         self.compensating
             .attempt
             .as_ref()
-            .and_then(|bound| bound.value.as_ref())
+            .and_then(|bound| bound.value.as_deref())
     }
 
     /// The current attempt's original encoding, when retained.

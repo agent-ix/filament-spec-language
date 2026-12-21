@@ -1,115 +1,85 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real package-bound scalar carrier resource boundaries.
 
-use filament_exact::{Cancel, CancelCause, IntegerDecimalBudget, Reservation, ReservationDenied};
-#[cfg(test)]
+use super::{Admission, ReferenceResources};
+use filament_exact::{
+    Bounds, Cancel, CancelCause, Stop, StorageBudget, StorageClass, StorageLease, ValueLimits,
+};
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::trace;
-#[cfg(test)]
 use serde_json::{json, Value};
+use std::cell::RefCell;
 
-/// Finite original resource counters for scalar carrier fixtures.
-pub struct Budget {
-    /// Work remaining before the next callback denies.
-    pub work: u64,
-    /// Storage bytes remaining before reservation denies.
-    pub storage: usize,
-    /// Work admitted so far.
-    pub spent_work: u64,
-    /// Storage bytes admitted so far.
-    pub spent_storage: usize,
-    /// Optional original cancellation handle fired by a large work callback.
-    pub trip: Option<Cancel>,
+fn limits() -> ValueLimits {
+    ValueLimits {
+        integer_bits: 1 << 16,
+        decimal_digits: 1 << 16,
+        scale_expansion: 1 << 16,
+        text_input_bytes: 1 << 20,
+        text_scalars: 1 << 20,
+        normalized_scalars: 1 << 20,
+        unit_edges: 1 << 10,
+        value_occurrences: 1 << 20,
+    }
+}
+
+/// Finite route resources for scalar carrier fixtures.
+struct Budget {
+    bounds: Bounds,
+    storage: StorageBudget,
+    held: RefCell<Option<StorageLease>>,
 }
 
 impl Budget {
-    /// Start with the supplied finite work and storage allowances.
-    pub fn new(work: u64, storage: usize) -> Self {
+    fn new(storage: usize) -> Self {
+        Self::under(storage, Cancel::new())
+    }
+
+    fn under(storage: usize, cancel: Cancel) -> Self {
         Self {
-            work,
-            storage,
-            spent_work: 0,
-            spent_storage: 0,
-            trip: None,
+            bounds: Bounds::new(limits(), cancel),
+            storage: StorageBudget::new(StorageClass::Builder, storage as u64),
+            held: RefCell::new(None),
         }
     }
-}
 
-impl Reservation for Budget {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.storage = self.storage.checked_sub(bytes).ok_or(ReservationDenied)?;
-        self.spent_storage += bytes;
-        Ok(())
+    /// Bytes this budget's admission holds.
+    fn spent_storage(&self) -> u64 {
+        self.held.borrow().as_ref().map_or(0, StorageLease::bytes)
+    }
+
+    fn admission(&self) -> Admission<'_> {
+        Admission::new(&self.bounds, &self.storage, &self.held, None, None)
+    }
+
+    fn resources(&self) -> ReferenceResources<'_> {
+        ReferenceResources::new(&self.bounds, &self.storage)
     }
 }
 
-impl IntegerDecimalBudget for Budget {
-    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-        self.work = self.work.checked_sub(units).ok_or(ReservationDenied)?;
-        self.spent_work += units;
-        if units >= 4_000 {
-            if let Some(cancel) = &self.trip {
-                cancel.cancel(CancelCause::Deadline);
-            }
+/// The least byte allowance under which `succeeds` holds, found by search.
+fn least_storage(succeeds: impl Fn(usize) -> bool) -> usize {
+    let mut high = 1_usize;
+    while !succeeds(high) {
+        high *= 2;
+        assert!(high < 1 << 30, "no storage allowance admits the call");
+    }
+    let mut low = 0_usize;
+    while low + 1 < high {
+        let middle = low + (high - low) / 2;
+        if succeeds(middle) {
+            high = middle;
+        } else {
+            low = middle;
         }
-        Ok(())
     }
-}
-
-#[trace("FR-895-AC-58")]
-#[test]
-fn admitted_native_number_clone_charges_original_spelling_before_owned_copy() {
-    // Parsing creates this already-owned input before the measured clone boundary.
-    let number: serde_json::Number = "123456789012345678901234567890.125e+99".parse().unwrap();
-    let bytes = number.as_str().len();
-    let cancel = Cancel::new();
-    let mut exact = Budget::new(bytes as u64, bytes);
-    let actual = super::Admission::new(&mut exact, &cancel, None)
-        .json_number_clone(&number)
-        .unwrap();
-    assert_eq!(actual.as_str(), number.as_str());
-    assert_eq!((exact.work, exact.storage), (0, 0));
-    assert_eq!(
-        (exact.spent_work, exact.spent_storage),
-        (bytes as u64, bytes)
-    );
-
-    let mut work_short = Budget::new(bytes as u64 - 1, bytes);
-    assert!(matches!(
-        super::Admission::new(&mut work_short, &cancel, None).json_number_clone(&number),
-        Err(ModelKeyError::Denied)
-    ));
-    assert_eq!(work_short.spent_storage, 0);
-    let mut storage_short = Budget::new(bytes as u64, bytes - 1);
-    assert!(matches!(
-        super::Admission::new(&mut storage_short, &cancel, None).json_number_clone(&number),
-        Err(ModelKeyError::Denied)
-    ));
-    assert_eq!(storage_short.spent_work, bytes as u64);
-    assert_eq!(storage_short.spent_storage, 0);
-}
-
-#[trace("FR-895-AC-57", "FR-895-AC-58")]
-#[test]
-fn admitted_native_number_clone_preserves_deadline_before_storage() {
-    let text = format!("1{}", "0".repeat(4_000));
-    let number: serde_json::Number = text.parse().unwrap();
-    let cancel = Cancel::new();
-    let mut budget = Budget::new(10_000, 10_000);
-    budget.trip = Some(cancel.clone());
-    assert!(matches!(
-        super::Admission::new(&mut budget, &cancel, None).json_number_clone(&number),
-        Err(ModelKeyError::Cancelled(CancelCause::Deadline))
-    ));
-    assert_eq!(budget.spent_work, number.as_str().len() as u64);
-    assert_eq!(budget.spent_storage, 0);
+    high
 }
 
 #[trace("FR-895-AC-57", "FR-895-AC-58")]
 #[test]
 fn written_native_json_integer_boundaries_admit_exact_digits_before_construction() {
     use filament_canonical::{Limits, Node};
-    let cancel = Cancel::new();
     let limit = 1_i64 << 53;
     for integer in [-limit, -limit + 1, -1, 0, limit - 1, limit] {
         // The actual original integer writer, not an arbitrary text input,
@@ -121,32 +91,24 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
         };
         let text = integer.to_string();
         let digits = text.len();
-        let work = 1 + 2 * digits as u64;
-        let mut exact = Budget::new(work, digits);
-        let actual = super::Admission::new(&mut exact, &cancel, None)
-            .json_written_integer(number)
-            .unwrap();
+        let exact = Budget::new(digits);
+        let actual = exact.admission().json_written_integer(number).unwrap();
         assert_eq!(actual.as_str(), text);
         assert_eq!(
-            (exact.work, exact.storage),
-            (0, 0),
+            exact.spent_storage(),
+            digits as u64,
             "only actual owned digit bytes, no parser private growth tariff"
         );
-        let mut storage_short = Budget::new(work, digits - 1);
+        let storage_short = Budget::new(digits - 1);
         assert!(matches!(
-            super::Admission::new(&mut storage_short, &cancel, None).json_written_integer(number),
-            Err(ModelKeyError::Denied)
+            storage_short.admission().json_written_integer(number),
+            Err(ModelKeyError::Stopped(Stop::Physical(_)))
         ));
         assert_eq!(
-            storage_short.spent_storage, 0,
+            storage_short.spent_storage(),
+            0,
             "number construction follows its full digit reservation"
         );
-        let mut work_short = Budget::new(work - 1, digits);
-        assert!(matches!(
-            super::Admission::new(&mut work_short, &cancel, None).json_written_integer(number),
-            Err(ModelKeyError::Denied)
-        ));
-        assert_eq!(work_short.spent_storage, 0);
     }
     assert!(
         filament_canonical::to_vec(&(limit + 1), Limits::new(128)).is_err(),
@@ -157,15 +119,16 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
     let Node::Number(number) = document.root().node() else {
         panic!("number")
     };
-    let mut budget = Budget::new(1000, 1000);
+    let budget = Budget::new(1000);
     assert!(matches!(
-        super::Admission::new(&mut budget, &cancel, None).json_written_integer(number),
+        budget.admission().json_written_integer(number),
         Err(ModelKeyError::Unsupported(
             "native-written integral JSON number"
         ))
     ));
     assert_eq!(
-        budget.spent_storage, 0,
+        budget.spent_storage(),
+        0,
         "unsupported numeric source stops before number allocation"
     );
     for untrusted in ["9007199254740993", "1e2", "-0"] {
@@ -173,10 +136,10 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
         let Node::Number(number) = document.root().node() else {
             panic!("number")
         };
-        let mut budget = Budget::new(1000, 1000);
+        let budget = Budget::new(1000);
         assert!(
             matches!(
-                super::Admission::new(&mut budget, &cancel, None).json_written_integer(number),
+                budget.admission().json_written_integer(number),
                 Err(ModelKeyError::Unsupported(
                     "native-written integer spelling"
                 ))
@@ -186,7 +149,6 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
     }
 }
 
-#[cfg(test)]
 const RECORDING_HINT_IDENTITY: filament_semantic_value::identity_limits::IdentityLimits =
     filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: 1_000_000,
@@ -204,13 +166,11 @@ fn recording_number_hints_preserve_exact_original_families_and_safe_new_integer(
     let candidate = serialized.replace("\"new\":2", "\"new\":3");
     let document = filament_canonical::read(candidate.as_bytes(), u64::MAX)
         .expect("one original canonical document");
-    let cancel = Cancel::new();
-    let mut budget = Budget::new(1_000_000, 1_000_000);
+    let budget = Budget::new(1_000_000);
     let actual = super::materialize_recording_document_with_budget(
         &document,
         &original,
-        &mut budget,
-        &cancel,
+        budget.resources(),
         RECORDING_HINT_IDENTITY,
     )
     .unwrap_or_else(|error| panic!("exact original lexical number hints: {error:?}"));
@@ -236,7 +196,7 @@ fn recording_number_hints_preserve_exact_original_families_and_safe_new_integer(
     let authored = filament_canonical::read(text.as_bytes(), u64::MAX).unwrap();
     assert!(
         matches!(
-            super::materialize_recording_document_with_budget(&authored, &original, &mut budget, &cancel, RECORDING_HINT_IDENTITY),
+            super::materialize_recording_document_with_budget(&authored, &original, budget.resources(), RECORDING_HINT_IDENTITY),
             Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer == "/numbers/2"
         ),
         "raw -0 cannot borrow the original owner's normalized 0 token"
@@ -247,15 +207,13 @@ fn recording_number_hints_preserve_exact_original_families_and_safe_new_integer(
 #[trace("FR-895-AC-57", "FR-895-AC-58")]
 fn recording_number_hints_reject_lexical_changes_and_foreign_array_positions() {
     let original: Value = serde_json::from_str(r#"{"a/b~c":[1.50,2.50]}"#).unwrap();
-    let cancel = Cancel::new();
     for candidate in [r#"{"a/b~c":[1.50,2.500]}"#, r#"{"a/b~c":[2.50,1.50]}"#] {
         let document = filament_canonical::read(candidate.as_bytes(), u64::MAX).unwrap();
-        let mut budget = Budget::new(1_000_000, 1_000_000);
+        let budget = Budget::new(1_000_000);
         match super::materialize_recording_document_with_budget(
             &document,
             &original,
-            &mut budget,
-            &cancel,
+            budget.resources(),
             RECORDING_HINT_IDENTITY,
         ) {
             Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) => assert_eq!(
@@ -270,64 +228,75 @@ fn recording_number_hints_reject_lexical_changes_and_foreign_array_positions() {
         }
     }
     let rounded = filament_canonical::read(b"9007199254740993", u64::MAX).unwrap();
-    let mut budget = Budget::new(1_000_000, 1_000_000);
+    let budget = Budget::new(1_000_000);
     assert!(
-        matches!(super::materialize_recording_document_with_budget(&rounded, &json!(0), &mut budget, &cancel, RECORDING_HINT_IDENTITY),
+        matches!(super::materialize_recording_document_with_budget(&rounded, &json!(0), budget.resources(), RECORDING_HINT_IDENTITY),
         Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer.is_empty())
     );
 }
 
 #[test]
 #[trace("FR-895-AC-57", "FR-895-AC-58")]
-fn recording_number_hints_keep_exact_work_storage_and_cancellation() {
+fn recording_number_hints_keep_storage_and_cancellation_bounds() {
     let original: Value =
         serde_json::from_str(r#"{"value":[12345678901234567890.125e+30]}"#).unwrap();
     let document =
         filament_canonical::read(br#"{"value":[12345678901234567890.125e+30]}"#, u64::MAX).unwrap();
-    let cancel = Cancel::new();
-    let mut measure = Budget::new(1_000_000, 1_000_000);
+    let storage = least_storage(|bytes| {
+        let budget = Budget::new(bytes);
+        super::materialize_recording_document_with_budget(
+            &document,
+            &original,
+            budget.resources(),
+            RECORDING_HINT_IDENTITY,
+        )
+        .is_ok()
+    });
+    assert!(storage > 0);
+    let exact = Budget::new(storage);
     super::materialize_recording_document_with_budget(
         &document,
         &original,
-        &mut measure,
-        &cancel,
+        exact.resources(),
         RECORDING_HINT_IDENTITY,
     )
-    .unwrap_or_else(|_| panic!("measure original materializer"));
-    let (work, storage) = (measure.spent_work, measure.spent_storage);
-    let mut exact = Budget::new(work, storage);
-    super::materialize_recording_document_with_budget(
-        &document,
-        &original,
-        &mut exact,
-        &cancel,
-        RECORDING_HINT_IDENTITY,
-    )
-    .unwrap_or_else(|_| panic!("exact allowance has no duplicate ownership charge"));
-    assert_eq!((exact.work, exact.storage), (0, 0));
-    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
-        let mut short = Budget::new(work, storage);
-        assert!(matches!(
-            super::materialize_recording_document_with_budget(
-                &document,
-                &original,
-                &mut short,
-                &cancel,
-                RECORDING_HINT_IDENTITY
-            ),
-            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Denied))
-        ));
-    }
+    .unwrap_or_else(|_| panic!("exact storage allowance admits the original value"));
+    let storage_short = Budget::new(storage - 1);
+    assert!(matches!(
+        super::materialize_recording_document_with_budget(
+            &document,
+            &original,
+            storage_short.resources(),
+            RECORDING_HINT_IDENTITY,
+        ),
+        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(
+            Stop::Physical(_)
+        )))
+    ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
         let cancel = Cancel::new();
         cancel.cancel(cause);
-        let mut unspent = Budget::new(1_000_000, 1_000_000);
+        let unspent = Budget::under(1_000_000, cancel);
         assert!(
-            matches!(super::materialize_recording_document_with_budget(&document, &original, &mut unspent, &cancel, RECORDING_HINT_IDENTITY),
-            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Cancelled(actual))) if actual == cause)
+            matches!(super::materialize_recording_document_with_budget(&document, &original, unspent.resources(), RECORDING_HINT_IDENTITY),
+            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(Stop::Cancelled { cause: actual }))) if actual == cause)
         );
-        assert_eq!((unspent.spent_work, unspent.spent_storage), (0, 0));
+        assert_eq!(unspent.storage.live(), 0);
     }
+}
+
+fn materialize(
+    document: &filament_canonical::Document,
+    original: &Value,
+    storage: usize,
+) -> Result<Value, super::RecordingJsonBuildError> {
+    let budget = Budget::new(storage);
+    super::materialize_recording_document_with_budget(
+        document,
+        original,
+        budget.resources(),
+        RECORDING_HINT_IDENTITY,
+    )
 }
 
 #[test]
@@ -337,21 +306,13 @@ fn recording_number_hints_accept_actual_native_canonical_spelling_without_roundi
     // This is the exact owner NativeResult::to_bytes calls, not serde's spelling.
     let produced = fsl_foundation::canonical_json::encode_value(&original).unwrap();
     assert_eq!(produced, br#"{"a":1.5,"b":1e-7,"c":1}"#);
-    let cancel = Cancel::new();
     for candidate in [
         produced.as_slice(),
         br#"{"a":1.5,"b":1e-7,"c":2}"#.as_slice(),
     ] {
         let document = filament_canonical::read(candidate, u64::MAX).unwrap();
-        let mut budget = Budget::new(1_000_000, 1_000_000);
-        let actual = super::materialize_recording_document_with_budget(
-            &document,
-            &original,
-            &mut budget,
-            &cancel,
-            RECORDING_HINT_IDENTITY,
-        )
-        .unwrap_or_else(|error| panic!("original canonical scalar correspondence: {error:?}"));
+        let actual = materialize(&document, &original, 1_000_000)
+            .unwrap_or_else(|error| panic!("original canonical scalar correspondence: {error:?}"));
         assert_eq!(actual["a"].as_number().unwrap().as_str(), "1.50");
         assert_eq!(actual["b"].as_number().unwrap().as_str(), "0.0000001");
         assert_eq!(
@@ -364,54 +325,24 @@ fn recording_number_hints_accept_actual_native_canonical_spelling_without_roundi
         );
     }
     let document = filament_canonical::read(&produced, u64::MAX).unwrap();
-    let mut measured = Budget::new(1_000_000, 1_000_000);
-    super::materialize_recording_document_with_budget(
-        &document,
-        &original,
-        &mut measured,
-        &cancel,
-        RECORDING_HINT_IDENTITY,
-    )
-    .unwrap();
-    let (work, storage) = (measured.spent_work, measured.spent_storage);
-    let mut exact = Budget::new(work, storage);
-    super::materialize_recording_document_with_budget(
-        &document,
-        &original,
-        &mut exact,
-        &cancel,
-        RECORDING_HINT_IDENTITY,
-    )
-    .unwrap();
-    assert_eq!((exact.work, exact.storage), (0, 0));
-    for (work, storage) in [(work - 1, storage), (work, storage - 1)] {
-        let mut short = Budget::new(work, storage);
-        assert!(matches!(
-            super::materialize_recording_document_with_budget(
-                &document,
-                &original,
-                &mut short,
-                &cancel,
-                RECORDING_HINT_IDENTITY,
-            ),
-            Err(super::RecordingJsonBuildError::Key(ModelKeyError::Denied))
-        ));
-    }
+    let storage = least_storage(|bytes| materialize(&document, &original, bytes).is_ok());
+    assert!(storage > 0);
+    assert!(matches!(
+        materialize(&document, &original, storage - 1),
+        Err(super::RecordingJsonBuildError::Key(ModelKeyError::Stopped(
+            Stop::Physical(_)
+        )))
+    ));
     let unsafe_original: Value = serde_json::from_str(r#"{"a":9007199254740993}"#).unwrap();
     assert!(matches!(
         fsl_foundation::canonical_json::encode_value(&unsafe_original),
         Err(fsl_foundation::canonical_json::CanonicalJsonError::UnsafeInteger { .. })
     ));
     let rounded = filament_canonical::read(br#"{"a":9007199254740992}"#, u64::MAX).unwrap();
-    let mut budget = Budget::new(1_000_000, 1_000_000);
-    assert!(
-        matches!(super::materialize_recording_document_with_budget(&rounded, &unsafe_original, &mut budget, &cancel, RECORDING_HINT_IDENTITY),
-        Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer == "/a")
-    );
+    assert!(matches!(materialize(&rounded, &unsafe_original, 1_000_000),
+        Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer == "/a"));
     let unrelated =
         filament_canonical::read(br#"{"a":1.5,"b":1e-7,"c":2,"d":0.33}"#, u64::MAX).unwrap();
-    assert!(
-        matches!(super::materialize_recording_document_with_budget(&unrelated, &original, &mut budget, &cancel, RECORDING_HINT_IDENTITY),
-        Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer == "/d")
-    );
+    assert!(matches!(materialize(&unrelated, &original, 1_000_000),
+        Err(super::RecordingJsonBuildError::NumberHintMismatch { pointer }) if pointer == "/d"));
 }

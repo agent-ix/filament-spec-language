@@ -4,18 +4,13 @@
 //! are recorded for clauses that differ only in name beside ones that differ
 //! in formula and activation.
 
-use std::fmt::Write as _;
-
 use filament_exact::Cancel;
 use fsl_analyze::model_check::ModelCheckRequest;
 use fsl_replay::spine::{self, AuthenticationFailure, SpineLimits};
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::UNLIMITED;
 use crate::model_world::{self, Clause, World, BOUNDED};
-
-const EXPECTED: &str = include_str!("fr400_clause_claims.expected");
 
 /// FR-400-AC-8: the certificate occurrence key of every clause does not change
 /// when the clause type moves.
@@ -37,23 +32,36 @@ fn each_clause_is_claimed_by_the_recorded_occurrence() {
         ],
         &[("a", json!({"value": {"integer": "0"}}))],
     );
-    let subject = world.subject(&["a"], UNLIMITED);
+    let subject = world.subject(&["a"]);
     let claims = world
-        .extra
-        .clauses
+        .package
+        .checked()
+        .temporal_clauses()
         .iter()
-        .fold(String::new(), |mut text, clause| {
-            let claim = ModelCheckRequest::clause_claim(&subject, clause);
-            writeln!(text, "{}|{claim:?}", clause.name()).expect("writing to a string succeeds");
-            text
-        });
-    if let Some(path) = std::env::var_os("FR400_PARITY_CAPTURE_PATH") {
-        let path = std::path::PathBuf::from(path);
-        std::fs::create_dir_all(&path).expect("create the capture directory");
-        std::fs::write(path.join("fr400_clause_claims.expected"), &claims)
-            .expect("capture the claims");
-    }
-    assert_eq!(claims, EXPECTED);
+        .map(|node| {
+            ModelCheckRequest::clause_claim(&subject, node.clause())
+                .expect("the checked clause has a claim occurrence")
+        })
+        .collect::<Vec<_>>();
+    let [first, twin, distinct] = claims.as_slice() else {
+        panic!("the package has its three temporal clauses");
+    };
+    assert_eq!(first.node(), twin.node(), "the named twins share one node");
+    assert_ne!(
+        first.origin(),
+        twin.origin(),
+        "the named twins keep distinct claim occurrences"
+    );
+    assert_ne!(
+        first.node(),
+        distinct.node(),
+        "the different formula has a different node"
+    );
+    assert_eq!(
+        first.origin().ordinal(),
+        distinct.origin().ordinal(),
+        "the distinct clause keeps its own claim ordinal"
+    );
 }
 
 /// Two clauses that differ only in name share a node key and differ by
@@ -66,13 +74,15 @@ fn twin_clauses_each_read_their_own_source_facts() {
         activation: "on origin",
         formula: "always[0,2] holds(c.value = 0)",
     };
-    let world = World::new(
+    let build = || World::new(
         model_world::counter(),
         "post Toggle using v on M::Counter::inc { self.value = 3 - pre(self.value) }\n",
         BOUNDED,
         &[twin(), twin()],
         &[("a", json!({"value": {"integer": "0"}}))],
     );
+    let world = build();
+    let rebuilt = build();
     let graph = world.package.checker_record();
     let [first, second] = graph.checked().temporal_clauses() else {
         panic!("two clauses");
@@ -82,8 +92,11 @@ fn twin_clauses_each_read_their_own_source_facts() {
         panic!("two clauses' facts");
     };
     assert_ne!(first_facts.span(), second_facts.span());
-    for (node, own) in [(first, first_facts), (second, second_facts)] {
-        for held in [node, &node.clone()] {
+    let [rebuilt_first, rebuilt_second] = rebuilt.package.checked().temporal_clauses() else {
+        panic!("two independently checked clauses");
+    };
+    for (node, rebuilt, own) in [(first, rebuilt_first, first_facts), (second, rebuilt_second, second_facts)] {
+        for held in [node, rebuilt] {
             let found = graph.temporal_clause_facts_of(held).expect("its facts");
             assert_eq!(found.span(), own.span(), "{}", node.clause().name());
         }

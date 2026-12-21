@@ -195,7 +195,7 @@ fn the_aggregate_bindings_decide_the_node_identity() {
     let identity = |formula: &str| {
         let compiled = compile(&sampled(formula));
         let wire = &compiled.wire;
-        let [clause] = compiled.clauses.as_slice() else {
+        let [clause] = &compiled.clauses[..] else {
             panic!("one clause");
         };
         (
@@ -323,6 +323,7 @@ fn a_duration_window_outside_the_clock_unit_node_refuses() {
 #[trace("TC-1267", "FR-337-AC-15")]
 #[test]
 fn the_aggregate_spans_resolve_through_the_source_map() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let atom = "sum of e.v where holds(e.w = 0) over past[0,2] <= 15";
     let text = sampled(&format!("always[0,3] ({atom})"));
     let compiled = compile(&text);
@@ -331,7 +332,7 @@ fn the_aggregate_spans_resolve_through_the_source_map() {
     assert_eq!(bound(node, "threshold")["term"], "literal");
     assert_eq!(bound(node, "threshold")["value"], "15");
 
-    let packages = fsl_model_intake::package_input([document()]).unwrap();
+    let packages = crate::emit::tests::model_input([document()]).unwrap();
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("assembles");
     let regions = declarations.regions();
     let graph = declarations
@@ -344,7 +345,8 @@ fn the_aggregate_spans_resolve_through_the_source_map() {
     let located = |id: &Value| -> Vec<(u64, u64)> {
         let sought = node_key(wire, id);
         graph
-            .occurrences()
+            .occurrences(&bounds, &storage)
+            .expect("an uncancelled occurrence walk")
             .filter(|(key, origin, _)| key == &sought && origin.role().as_str() == "expression")
             .map(|(_, _, location)| {
                 let region = regions.region(location).expect("a region");
@@ -389,7 +391,7 @@ pub(super) fn emit_with_clock(
     timestamp_unit: &str,
 ) -> Result<Result<Value, EmitRefusal>, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let document = super::timed_source::package_units_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let assembled =
         || assemble_with_models(text.as_bytes(), &packages).expect("the unit assembles");
     let probe = assembled()

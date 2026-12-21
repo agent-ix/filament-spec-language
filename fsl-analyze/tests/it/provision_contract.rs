@@ -8,6 +8,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_exact::Cancel;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
@@ -324,7 +325,7 @@ fn the_unbounded_exact_member_retains_the_checker_owned_certificate() {
             states: 100,
             edges: 1000,
             scalar_bits: 128,
-            accounting: fsl_replay::AccountingLimits::default().0,
+            state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits,
         },
         &Cancel::new(),
     )
@@ -468,8 +469,12 @@ fn plain(claim: OccurrenceKey, kind: Capability, backend: &str) -> NegotiatedIte
 fn a_value_claim_returns_its_native_replayed_assignment() {
     let declaration = "function Goal using v(x: Int[0,3]): Boolean pure { x < 3 }";
     let (package, source) = crate::value_validity_support::package_with_source(declaration);
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("empty package input");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("empty package input");
     let snapshots = fsl_semantics::model::observation::DocumentProvision::default();
     let binding = fsl_analyze::analyze::SubjectBinding {
         universe_selectors: Vec::new(),
@@ -490,7 +495,8 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         .expect("the checked Boolean body");
     let mut claims = package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the checked occurrences fit")
         .filter(|(node, origin, _)| {
             *node == body
                 && origin.role().as_str() == fsl_package::CheckedOccurrenceRole::Claim.as_wire()
@@ -503,7 +509,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
         "one claim occurrence for this Boolean body"
     );
     let claim = OccurrenceKey::new(claim_node, claim_origin);
-    let target = fsl_replay::value_check::ValueTarget::select(&package, "Goal", &claim)
+    let target = fsl_replay::value_check::ValueTarget::select(&package, "Goal", &claim, fixture_bounds(), fixture_storage())
         .expect("the native selector accepts the producer's Boolean-body occurrence");
     let native_request = fsl_analyze::value_check::ValueRequest {
         target: fsl_analyze::value_check::NativeValueTarget::new(target),
@@ -513,7 +519,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     let native = fsl_analyze::value_check::check_value(
         &native_request,
         fsl_analyze::value_check::manifest::DEFAULT_MAX_CASES,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("native value check");
     assert!(
@@ -532,8 +538,10 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
             &package,
             &claim,
             Ok(native_request),
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -569,7 +577,9 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     };
     let engines = Engines::fsl().expect("the manifests register");
     let mut limited = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limited.subject.meter.work_units = 0;
+    let mut bounded_value = crate::counter::UNLIMITED;
+    bounded_value.value_occurrences = 0;
+    limited.value = bounded_value;
     let stopped = analyze(&package, &request, &engines, &limited, &Cancel::new())
         .expect("the bounded value request admits")
         .into_value();
@@ -586,23 +596,11 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     assert_same_record_headers(&stopped.records, &served.records);
     assert!(matches!(
         stopped.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { .. })
     ));
     assert!(matches!(
         served.records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 0,
-            required: None,
-        })
+        TerminalValue::Incomplete(IncompleteCause::Stopped { .. })
     ));
     assert!(stopped.counterexamples.is_empty());
     assert!(served.counterexamples.is_empty());
@@ -643,7 +641,7 @@ fn a_value_claim_returns_its_native_replayed_assignment() {
     let [filament_exact::Value::Integer(value)] = assignment.reproduced.assignment() else {
         panic!("one native integer assignment")
     };
-    assert_eq!(value, &filament_exact::Integer::from(3_i64));
+    assert_eq!(value, &fixture_integer_value(3));
 }
 
 #[trace("TC-761", "FR-280-AC-2")]
@@ -695,14 +693,14 @@ fn omitted_optional_statistical_settings_equal_the_explicit_defaults() {
     };
     form.max_witnesses = Some(fsl_analyze::statistical::DEFAULT_MAX_WITNESSES);
     form.timed_sampling = Some(fsl_replay::statistical::TimedSampling::default());
-    let mut omitted = explicit.clone();
+    let mut omitted = crate::analyze::routed_service_item(&world);
     let Some(ItemForm::Probabilistic(form)) = &mut omitted.item.form else {
         panic!("statistical form")
     };
     form.max_witnesses = None;
     form.timed_sampling = None;
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.subject.meter = prob_world::UNLIMITED;
+    limits.value = prob_world::UNLIMITED;
     let engines = Engines::fsl().expect("the manifests register");
     let serve = |item| {
         provider::run(
@@ -792,11 +790,7 @@ fn exact_refutation_retains_the_reproduced_path_set_through_both_entries() {
     assert!(matches!(served.records[0].value(), TerminalValue::Refuted));
     assert!(outcome.records[0].exact_certificate().is_none());
     let subject = world.checker();
-    let expected_mass = filament_exact::Rational::new(
-        filament_exact::Integer::from(1_i64),
-        filament_exact::Integer::from(25_i64),
-    )
-    .unwrap();
+    let expected_mass = fixture_rational(1, 25);
     for counterexamples in [&outcome.counterexamples, &served.counterexamples] {
         assert_eq!(counterexamples.len(), 1);
         assert_eq!(counterexamples[0].request_index, RequestIndex::new(0));
@@ -847,6 +841,8 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
             ExtentClassification::Unbounded {
                 finite_bound_available: true,
             },
+            fixture_bounds(),
+            fixture_storage(),
         )
     };
     assert_eq!(
@@ -855,9 +851,23 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
             .claim,
         claim
     );
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let wrong_role = filament_exact::Role::construct(
+        "claim".to_owned(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the fixture role fits");
+    let wrong_origin = filament_exact::Origin::construct(wrong_role, 99, fixture.bounds(), fixture.storage())
+        .expect("the fixture origin fits");
     let wrong = OccurrenceKey::new(
-        clause.identity().clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 99),
+        fsl_foundation::node_wire::node_key_from_view(
+            clause.identity().view(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the fixture clause identity fits"),
+        wrong_origin,
     );
     assert!(matches!(build(wrong), Err(ClaimRefusal::UnknownClaim)));
     let (other, _) = crate::value_validity_support::package_with_source(
@@ -865,14 +875,16 @@ fn claim_construction_resolves_the_complete_checked_occurrence() {
     );
     let (node, origin, _) = other
         .checker_record()
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the fixture occurrence table fits")
         .next()
         .expect("producer-owned occurrence");
     let absent = OccurrenceKey::new(node, origin);
     assert!(!world
         .package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("the checked occurrence table fits")
         .any(|(node, _, _)| node == *absent.node()));
     assert!(matches!(build(absent), Err(ClaimRefusal::UnknownClaim)));
 }
@@ -924,12 +936,22 @@ fn a_call_item_fault_is_settled_by_disposition() {
     }
     let node = &world.package.checked().temporal_clauses()[0];
     let call_item = CallItem {
-        claim: OccurrenceKey::generated(node.identity().clone()),
+        claim: OccurrenceKey::generated(
+            fsl_foundation::node_wire::node_key_from_view(
+                node.identity().view(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the generated call identity fits"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the generated occurrence fits"),
         request_index: RequestIndex::new(0),
         backend: None,
         options: std::collections::BTreeMap::new(),
     };
-    let resolved = resolve_call_items(&world.package, "sq", &[call_item], &registry);
+    let resolved = resolve_call_items(&world.package, "sq", &[call_item], &registry, &mut crate::route::TestRoot::new().exec());
     assert!(
         matches!(&resolved[..], [ResolvedItem::Settled { record, .. }]
             if matches!(record.value(), TerminalValue::Failed)),

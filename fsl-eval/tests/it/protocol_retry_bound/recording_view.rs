@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Recording views over the existing bounded source compensation fixture.
 
+use crate::support::route;
 use filament_canonical::{Encode, Limits};
 use filament_exact::Value;
 use fsl_eval::simulation::protocol::{ProtocolThreadDisposition, Status};
@@ -20,7 +21,7 @@ fn recording_view_distinguishes_absent_instances_from_known_empty_ones() {
     let fixture = fixture(1);
     let system = system(&fixture);
     let initial = system
-        .try_initial()
+        .try_initial(&mut route::root(&route::bounds()))
         .expect("the source fixture has initial states")
         .into_iter()
         .next()
@@ -54,6 +55,7 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     let fixture = fixture_for_template_with_event(1, None, "Refund", true);
     let system = system(&fixture);
     let (_, effects) = bounded_step_successors(&system, StepKind::Event)
+        .expect("the source fixture forward-effect walk completes")
         .expect("the source fixture reaches its forward effect");
     let (effect, registered) = effects.first().expect("the effect has a native successor");
     let occurrence = effect
@@ -77,7 +79,7 @@ fn recording_view_borrows_real_folded_registration_activation_and_captures() {
     );
 
     let triggers = system
-        .successors(registered)
+        .successors(registered, &mut route::root(&route::bounds()))
         .expect("the native registered state expands");
     let (trigger, activated) = triggers
         .successors
@@ -132,6 +134,7 @@ fn recording_view_retains_original_attempt_record_outcome_and_live_thread() {
     let fixture = fixture_for_template_with_event(1, None, "Refund", true);
     let system = system(&fixture);
     let (_, attempts) = bounded_step_successors(&system, StepKind::CFail)
+        .expect("the native fixture failed-attempt walk completes")
         .expect("the native fixture reaches a failed compensation attempt");
     let (attempt, state) = attempts
         .first()
@@ -179,8 +182,9 @@ fn recording_view_retains_original_attempt_record_outcome_and_live_thread() {
 fn recording_view_uses_boolean_cend_status_and_keeps_attempt_labels_separate() {
     let fixture = fixture_with_recovery_view(1, true);
     let system = system(&fixture);
-    let (prefix, completions) =
-        recovery_cend_successors(&system).expect("the genuine bounded source prefix reaches cend");
+    let (prefix, completions) = recovery_cend_successors(&system)
+        .expect("the genuine bounded source-prefix walk completes")
+        .expect("the genuine bounded source prefix reaches cend");
     let expected_attempt = prefix
         .iter()
         .rev()

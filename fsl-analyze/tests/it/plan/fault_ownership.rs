@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! A real cache fault stays in its indexed step while the coordinator continues.
+//! A stopped preparation retains its original bound, then the plan can recover.
 
 use super::*;
 use fsl_analyze::plan::PackagePlanInput;
-use fsl_eval::simulation::model::{ModelBasedTestError, ModelBasedTestRequest, PackageModelInput};
-use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use fsl_eval::simulation::model::{
+    ModelBasedTestError, ModelBasedTestRequest, PackageModelInput, PendingPackageForm,
+};
+use std::sync::Arc;
 
 #[trace("FR-753-AC-11", "FR-752-AC-25")]
 #[test]
-fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
+fn a_bounded_tester_preparation_stop_allows_clean_plan_recovery() {
     let world = World::with_kernel_functions(
         crate::model_world::counter(),
         "",
@@ -28,13 +28,14 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         .function_body()
         .unwrap();
     let (body_key, body_origin, _) = graph
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the fixture occurrences fit")
         .find(|(key, origin, _)| *key == body && origin.role().as_str() == "declaration")
         .unwrap();
     let nodes = [
         ("alpha", "value_check"),
         ("beta", "value_check"),
-        ("broken", "model_based_test"),
+        ("tested", "model_based_test"),
         ("independent", "value_check"),
         ("dependent", "value_check"),
     ]
@@ -54,7 +55,7 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         "plan": {"name": "FaultOwnership", "qualified_name": ["FaultOwnership"],
             "source_location": {"source": {"authority": "test", "identity": "plan"}, "start": 0, "end": 1}},
         "profile": "v", "nodes": nodes,
-        "edges": [{"from": "dependent", "to": "broken", "type": "requires"}],
+        "edges": [{"from": "dependent", "to": "tested", "type": "requires"}],
     })).unwrap();
     let emission = fsl_package::emit(
         &world.package,
@@ -62,19 +63,21 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
     )
     .unwrap();
     let read_limits = fsl_package::V2ReadLimits::fixture();
-    let mut budget = read_limits.native_join_budget();
-    let admitted = fsl_package::admit_checked_package_with_budget(
+    let fixture = FixtureContext::new();
+    let evidence = fsl_package::checked_package_evidence(&world.documents.packages, &BTreeMap::new())
+        .expect("the selected package evidence admits");
+    let admitted = fsl_package::admit_checked_package_with_evidence_bounded(
         emission.package().bytes(),
-        &world.documents.packages,
-        &BTreeMap::new(),
+        &evidence,
         read_limits,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
-    let identity_bytes = identities.to_bytes(&admitted).unwrap();
-    let equality_bytes = equality.to_bytes(&admitted).unwrap();
+    let identities = fsl_package::identity_rows(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let identity_bytes = identities.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
+    let equality_bytes = equality.to_bytes(&admitted, fixture.bounds(), fixture.storage()).unwrap();
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
@@ -82,28 +85,21 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-    let armed = Arc::new(AtomicBool::new(false));
-    let observer_armed = armed.clone();
-    let cancel = Cancel::observing(move || {
-        assert!(
-            !observer_armed.swap(false, Ordering::SeqCst),
-            "test-induced observer unwind while the real target cache is borrowed"
-        );
-    });
     let model = PackageModelInput::of_item_inputs_cancellable(
         &bare,
         None,
         &[],
         &world.documents.packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &cancel,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
-    let original = Arc::new(Mutex::new(budget));
+    let original = Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(fixture.bounds(), fixture.storage()));
     let model = model.with_reference_budget(
         original.clone(),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
@@ -123,14 +119,13 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         max_value_bits: None,
         subject: None,
         expansion: limits.subject.expansion,
-        accounting: limits.subject.meter,
         normalization: limits.subject.normalization,
         observation: limits.subject.observation,
         emit: limits.subject.emit,
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         position_limit: limits.position_limit,
     };
-    model.prepare_model_based_target(&request).unwrap();
+    model.prepare_model_based_target(&request, fixture.bounds(), fixture.storage()).unwrap();
     let resolved = ResolvedPlan::admit(
         PlanPackage::Package(PackagePlanInput {
             model: &model,
@@ -144,29 +139,28 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         }),
         &document,
         &limits,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .unwrap();
-    let paid = original.lock().unwrap().consumed();
-    armed.store(true, Ordering::SeqCst);
-    assert!(catch_unwind(AssertUnwindSafe(
-        || model.prepare_model_based_target(&request)
-    ))
-    .is_err());
-    let poison_cause = match original.lock() {
-        Ok(_) => panic!("the original observer unwind must poison its borrowed ledger"),
-        Err(poisoned) => {
-            assert_eq!(poisoned.get_ref().consumed(), paid);
-            assert!(poisoned.get_ref().first_unpaid().is_none());
-            poisoned.to_string()
+    let short = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+    let failure = model.prepare_model_based_target(&request, fixture.bounds(), &short)
+        .expect_err("preparation must stop before obtaining new storage");
+    let stop = match failure {
+        ModelBasedTestError::Stopped(stop) => *stop,
+        ModelBasedTestError::PackageValueInput { failure, .. } => {
+            let PendingPackageForm::Preparation(original) = *failure else {
+                panic!("the native preparation owner survives: {failure:?}");
+            };
+            original.stop().cloned().expect("the original preparation stop")
         }
+        other => panic!("the bounded preparation must report its stop: {other:?}"),
     };
-    // The test caller repairs only its own ledger's poison bookkeeping after
-    // proving no charge ran. The SAME ledger/paid state remains; the real
-    // target cache stays poisoned. This isolates a step cache fault from a
-    // whole-plan unusable ledger. Production performs no such recovery.
-    original.clear_poison();
-    assert_eq!(original.lock().unwrap().consumed(), paid);
+    assert!(matches!(
+        stop,
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            bound: 0, ..
+        })
+    ));
     let negotiate = Recording::default();
     let outcome = execute_resolved_plan(
         &resolved,
@@ -174,64 +168,20 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         &Engines::fsl().expect("the actual value-validity engine is registered"),
         &negotiate,
         &limits,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .unwrap()
     .into_value();
     assert_eq!(outcome.dispositions.len(), 5);
-    assert_eq!(*negotiate.calls.borrow(), [0, 1, 3]);
+    assert_eq!(*negotiate.calls.borrow(), [0, 1, 3, 4]);
     for item in negotiate.items.borrow().iter() {
         assert_eq!(item.claim.node(), &body_key);
         assert_eq!(item.claim.origin(), &body_origin);
     }
-    let broken = &outcome.dispositions[2];
-    assert_eq!(broken.0, "broken");
-    assert_eq!(broken.1.status, PlanStatus::Failed);
-    assert!(broken.1.evidence.is_none());
-    let Some(PlanResult::PackageRefused {
-        request_index,
-        failure: Some(failure),
-    }) = &broken.1.result
-    else {
-        panic!("a selected fault stays in its owned indexed error, not an accepted test record");
-    };
-    assert_eq!(request_index.get(), 2);
-    let fsl_analyze::analyze::document::PackageRunError::ModelTestPreparation(original_fault) =
-        failure.as_ref()
-    else {
-        panic!("the original tester owns the failure");
-    };
-    let ModelBasedTestError::Fault(fault) = original_fault.as_ref() else {
-        panic!("a genuine poisoned cache is not an ordinary preparation miss");
-    };
-    assert_eq!(fault.stage(), "model-input");
-    assert_eq!(fault.invariant(), "original-input-lock-is-available");
-    assert!(fault
-        .named()
-        .iter()
-        .any(|(name, value)| *name == "lock" && value == "model-based-targets"));
-    assert!(fault
-        .named()
-        .iter()
-        .any(|(name, value)| *name == "source" && value == &poison_cause));
-    assert_eq!(
-        fault.catalog_code(),
-        CatalogCode::new("runtime_invariant", "established-invariant-broken")
-    );
-    let outward = fsl_replay::spine::RunRefusal::Fault(fault.clone());
-    assert_eq!(outward.code(), fsl_foundation::Code::RuntimeInvariant);
-    assert_eq!(
-        outward.category(),
-        filament_semantic_value::catalog::Category::InternalFailure
-    );
-    assert_eq!(outward.category().exit_code(), 30);
-    assert_eq!(outward.stage(), Some("call"));
-    assert_eq!(
-        serde_json::to_value(outward.details().unwrap()).unwrap(),
-        json!({
-            "stage": "model-input", "invariant": "original-input-lock-is-available",
-        })
-    );
+    let tested = &outcome.dispositions[2];
+    assert_eq!(tested.0, "tested");
+    assert_eq!(tested.1.status, PlanStatus::Tested);
+    assert!(matches!(tested.1.result, Some(PlanResult::ModelBasedTest(_))));
     assert_eq!(outcome.dispositions[3].0, "independent");
     let Some(PlanResult::Analysis(sibling)) = &outcome.dispositions[3].1.result else {
         panic!("the independent sibling must retain an actual engine result");
@@ -251,10 +201,9 @@ fn an_actual_tester_fault_keeps_index_two_and_continues_independent_steps() {
         Some(PlanResult::Analysis(_))
     ));
     let dependent = &outcome.dispositions[4];
-    assert_eq!(dependent.1.status, PlanStatus::Blocked);
-    assert_eq!(dependent.1.blocked_by.as_deref(), Some("broken"));
-    assert!(dependent.1.result.is_none());
-    assert!(dependent.1.evidence.is_none());
+    assert_eq!(dependent.1.status, PlanStatus::Proved);
+    assert!(dependent.1.blocked_by.is_none());
+    assert!(matches!(dependent.1.result, Some(PlanResult::Analysis(_))));
     assert!(Arc::ptr_eq(
         model.input().reference_budget().unwrap().0,
         &original

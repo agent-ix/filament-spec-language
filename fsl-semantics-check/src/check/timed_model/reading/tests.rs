@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::Meter;
 use fsl_forms::{ArmForm, BuiltinType, CaseForm, DeclaredName, FunctionDeclaration, TypeForm};
 use ix_trace_rs::trace;
 
 use super::super::stack_safe_fixture::{located, Fixture, Tree};
 use super::*;
-use crate::check::family::SCALAR_LIMITS_UNLIMITED;
+use crate::check::exact_ops::Exact;
+use crate::check::test_exact::{bounds, cancelled_exec, exact, storage};
 use crate::small_stack::on_small_stack;
+use fsl_forms::IntegerLiteral;
 
 /// How deep the deep tests nest: a native frame per level overflows the
 /// 512 KiB stack long before it.
@@ -18,21 +19,53 @@ fn point(at: usize) -> Span {
 
 // -- `fold` --
 
+/// A fold failure preserved by the recursive and stack-safe fixture paths.
+#[derive(Debug)]
+enum FoldFailure {
+    Wide(u64),
+    Stopped(filament_exact::Stop),
+}
+
+/// A fold outcome whose width or Stop remains available to the caller.
+fn folded(result: Result<Option<Known>, Unfolded>) -> Result<Option<Known>, FoldFailure> {
+    match result {
+        Ok(known) => Ok(known),
+        Err(Unfolded::Wide(bits)) => Err(FoldFailure::Wide(bits)),
+        Err(Unfolded::Stopped(stop)) => Err(FoldFailure::Stopped(stop)),
+    }
+}
+
+fn completed<T>(result: Result<T, FoldFailure>) -> Result<T, filament_exact::Stop> {
+    match result {
+        Ok(value) => Ok(value),
+        Err(FoldFailure::Stopped(stop)) => Err(stop),
+        Err(FoldFailure::Wide(bits)) => panic!("fixture value exceeds {bits} bits"),
+    }
+}
+
 /// The body of `fold` before it was made stack-safe.
-fn fold_recursive(
+fn fold_recursive<'k>(
     expression: &Expression,
-    resolve: &dyn Fn(ExprId) -> Option<Known>,
+    resolve: &dyn Fn(ExprId) -> Option<&'k Known>,
     id: ExprId,
     bits: u64,
-) -> Result<Option<Known>, u64> {
+) -> Result<Option<Known>, FoldFailure> {
     let Some(node) = expression.get(id).map(|node| node.node()) else {
         return Ok(None);
     };
     let again = |id: ExprId| fold_recursive(expression, resolve, id, bits);
     match node {
-        ExprNode::Integer(value) => bounded(value.clone(), bits),
+        ExprNode::Integer(value) => {
+            let integer = value
+                .to_integer(bounds(), storage())
+                .map_err(FoldFailure::Stopped)?;
+            folded(bounded(integer, bits))
+        }
         ExprNode::Boolean(value) => Ok(Some(Known::Boolean(*value))),
-        ExprNode::Name(name) if name.segments.len() == 1 => Ok(resolve(id)),
+        ExprNode::Name(name) if name.segments.len() == 1 => resolve(id)
+            .map(|known| known.copy(exact()))
+            .transpose()
+            .map_err(FoldFailure::Stopped),
         ExprNode::Name(name) => Ok(Some(Known::Union {
             member: member_of(name),
             payload: Vec::new(),
@@ -51,7 +84,10 @@ fn fold_recursive(
             }))
         }
         ExprNode::Negate(operand) => match again(*operand)? {
-            Some(Known::Integer(ref value)) => bounded(value.neg(), bits),
+            Some(Known::Integer(ref value)) => {
+                let negated = exact().neg(value).map_err(FoldFailure::Stopped)?;
+                folded(bounded(negated, bits))
+            }
             _ => Ok(None),
         },
         ExprNode::Not(operand) => match again(*operand)? {
@@ -66,10 +102,16 @@ fn fold_recursive(
             let (Some(left), Some(right)) = (again(*left)?, again(*right)?) else {
                 return Ok(None);
             };
-            operate(*operator, left, right, bits)
+            folded(operate(*operator, &left, &right, bits, exact()))
         }
         _ => Ok(None),
     }
+}
+
+/// `left` then `right`, in one list.
+fn joined<T>(mut left: Vec<T>, right: Vec<T>) -> Vec<T> {
+    left.extend(right);
+    left
 }
 
 fn qualified(text: &str) -> NameForm {
@@ -96,7 +138,7 @@ enum Term {
 
 fn push_term(term: &Term, tree: &mut Tree) -> ExprId {
     match term {
-        Term::Integer(value) => tree.push(ExprNode::Integer(Integer::from(*value))),
+        Term::Integer(value) => tree.push(ExprNode::Integer(IntegerLiteral::from(*value))),
         Term::Boolean(value) => tree.push(ExprNode::Boolean(*value)),
         Term::Single => tree.name("x"),
         Term::Qualified => tree.push(ExprNode::Name(qualified("U::a"))),
@@ -133,7 +175,7 @@ fn push_term(term: &Term, tree: &mut Tree) -> ExprId {
 /// expressions of up to two levels.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
-fn stack_safe_reading_fold_matches_recursive() {
+fn stack_safe_reading_fold_matches_recursive() -> Result<(), filament_exact::Stop> {
     let leaves = vec![
         Term::Integer(5),
         Term::Integer(1 << 40),
@@ -191,7 +233,8 @@ fn stack_safe_reading_fold_matches_recursive() {
             }
         }
     }
-    let resolve = |_: ExprId| Some(Known::Integer(Integer::from(7_u64)));
+    let seven = Known::Integer(Integer::from(7_u64));
+    let resolve = |_: ExprId| Some(&seven);
     let (mut known, mut unknown, mut wide) = (0, 0, 0);
     for term in &all {
         let mut tree = Tree::new();
@@ -199,13 +242,28 @@ fn stack_safe_reading_fold_matches_recursive() {
         let expression = tree.expression();
         let root = expression.root_id();
         for bits in [8, 64] {
-            let old = fold_recursive(&expression, &resolve, root, bits);
-            let new = fold(&expression, &resolve, root, bits);
-            assert_eq!(old, new);
-            match old {
-                Ok(Some(_)) => known += 1,
-                Ok(None) => unknown += 1,
-                Err(_) => wide += 1,
+            let old = match fold_recursive(&expression, &resolve, root, bits) {
+                Err(FoldFailure::Stopped(stop)) => return Err(stop),
+                result => result,
+            };
+            let new = folded(fold(&expression, &resolve, root, bits, exact()));
+            let new = match new {
+                Err(FoldFailure::Stopped(stop)) => return Err(stop),
+                result => result,
+            };
+            match (old, new) {
+                (Ok(old), Ok(new)) => {
+                    assert_eq!(old, new);
+                    match old {
+                        Some(_) => known += 1,
+                        None => unknown += 1,
+                    }
+                }
+                (Err(FoldFailure::Wide(old)), Err(FoldFailure::Wide(new))) => {
+                    assert_eq!(old, new);
+                    wide += 1;
+                }
+                (old, new) => panic!("recursive {old:?} against stack-safe {new:?}"),
             }
         }
     }
@@ -213,28 +271,35 @@ fn stack_safe_reading_fold_matches_recursive() {
         known > 1000 && unknown > 1000 && wide > 100,
         "{known} {unknown} {wide}"
     );
+    Ok(())
 }
 
 /// FR-356-AC-11: `fold` of a negation chain, a sum chain and a union
 /// value, each 100,000 levels deep, runs on a 512 KiB stack.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
-fn stack_safe_reading_fold_deep() {
-    on_small_stack(|| {
+fn stack_safe_reading_fold_deep() -> Result<(), filament_exact::Stop> {
+    on_small_stack(|| -> Result<(), filament_exact::Stop> {
         let resolve = |_: ExprId| None;
         let mut tree = Tree::new();
-        let mut at = tree.push(ExprNode::Integer(Integer::from(1_u64)));
+        let mut at = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
         for _ in 0..DEEP {
             at = tree.push(ExprNode::Negate(at));
         }
         let expression = tree.expression();
-        let negated = fold(&expression, &resolve, expression.root_id(), 64);
-        assert_eq!(negated, Ok(Some(Known::Integer(Integer::from(1_u64)))));
+        let negated = completed(folded(fold(
+            &expression,
+            &resolve,
+            expression.root_id(),
+            64,
+            exact(),
+        )))?;
+        assert_eq!(negated, Some(Known::Integer(Integer::from(1_u64))));
 
         let mut tree = Tree::new();
-        let mut at = tree.push(ExprNode::Integer(Integer::from(1_u64)));
+        let mut at = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
         for _ in 0..DEEP {
-            let one = tree.push(ExprNode::Integer(Integer::from(1_u64)));
+            let one = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
             at = tree.push(ExprNode::Binary {
                 operator: BinaryOperator::Add,
                 left: at,
@@ -242,14 +307,17 @@ fn stack_safe_reading_fold_deep() {
             });
         }
         let expression = tree.expression();
-        let sum = fold(&expression, &resolve, expression.root_id(), 64);
-        assert_eq!(
-            sum,
-            Ok(Some(Known::Integer(Integer::from(DEEP as u64 + 1))))
-        );
+        let sum = completed(folded(fold(
+            &expression,
+            &resolve,
+            expression.root_id(),
+            64,
+            exact(),
+        )))?;
+        assert_eq!(sum, Some(Known::Integer(Integer::from(DEEP as u64 + 1))));
 
         let mut tree = Tree::new();
-        let mut at = tree.push(ExprNode::Integer(Integer::from(1_u64)));
+        let mut at = tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64)));
         for _ in 0..DEEP {
             at = tree.push(ExprNode::Call {
                 name: qualified("U::m"),
@@ -257,9 +325,14 @@ fn stack_safe_reading_fold_deep() {
             });
         }
         let expression = tree.expression();
-        let union = fold(&expression, &resolve, expression.root_id(), 64)
-            .expect("within the bits")
-            .expect("a constant");
+        let union = completed(folded(fold(
+            &expression,
+            &resolve,
+            expression.root_id(),
+            64,
+            exact(),
+        )))?
+        .expect("a constant");
         let mut levels = 0;
         let mut held = &union;
         while let Known::Union { payload, .. } = held {
@@ -268,7 +341,8 @@ fn stack_safe_reading_fold_deep() {
         }
         assert_eq!(levels, DEEP);
         assert!(matches!(held, Known::Integer(_)));
-    });
+        Ok(())
+    })
 }
 
 /// FR-356-AC-8: a union value 100,000 levels deep drops on a 512 KiB
@@ -379,7 +453,7 @@ fn library() -> Vec<ClockReadingDeclaration> {
     ));
     // `bad(c) = 5`.
     let mut tree = Tree::new();
-    tree.push(ExprNode::Integer(Integer::from(5_u64)));
+    tree.push(ExprNode::Integer(IntegerLiteral::from(5_u64)));
     library.push(declaration(
         "bad",
         &[("c", clock)],
@@ -463,7 +537,7 @@ fn library() -> Vec<ClockReadingDeclaration> {
     ));
     // `within(c) = 5 >= c`: the place on the right, mirrored.
     let mut tree = Tree::new();
-    let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+    let five = tree.push(ExprNode::Integer(IntegerLiteral::from(5_u64)));
     let c = tree.name("c");
     tree.push(ExprNode::Binary {
         operator: BinaryOperator::GreaterOrEqual,
@@ -479,7 +553,7 @@ fn library() -> Vec<ClockReadingDeclaration> {
     // `owing(c) = c < -5`.
     let mut tree = Tree::new();
     let c = tree.name("c");
-    let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+    let five = tree.push(ExprNode::Integer(IntegerLiteral::from(5_u64)));
     let negated = tree.push(ExprNode::Negate(five));
     tree.push(ExprNode::Binary {
         operator: BinaryOperator::Less,
@@ -495,7 +569,7 @@ fn library() -> Vec<ClockReadingDeclaration> {
     // `odd(c) = c + 5`: no constraint operator.
     let mut tree = Tree::new();
     let c = tree.name("c");
-    let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+    let five = tree.push(ExprNode::Integer(IntegerLiteral::from(5_u64)));
     tree.push(ExprNode::Binary {
         operator: BinaryOperator::Add,
         left: c,
@@ -652,7 +726,7 @@ fn push_branch(branch: &Branch, tree: &mut Tree) -> ExprId {
             let k = tree.name("k");
             tree.call("idle", vec![k])
         }
-        Branch::Integer => tree.push(ExprNode::Integer(Integer::from(1_u64))),
+        Branch::Integer => tree.push(ExprNode::Integer(IntegerLiteral::from(1_u64))),
         Branch::If(then, otherwise) => {
             let condition = tree.name("k");
             let then = push_branch(then, tree);
@@ -805,6 +879,7 @@ mod oracle {
                     body: &entered.body,
                     environment: &entered.environment,
                     site: entered.site,
+                    unfoldings: entered.unfoldings,
                 },
             }
         }
@@ -910,7 +985,7 @@ mod oracle {
                     if declaration.result != ClockSlot::Clock {
                         return Ok(None);
                     }
-                    budget.unfold(self.located.span(id))?;
+                    budget.unfold(1, self.located.span(id))?;
                     let environment =
                         self.site_arguments_old(declaration, arguments, id, budget)?;
                     let body = Body::of(declaration);
@@ -918,6 +993,7 @@ mod oracle {
                         body: &body,
                         environment: &environment,
                         site: id,
+                        unfoldings: 1,
                     };
                     let mut stack = vec![declaration.function.name.clone()];
                     self.places_old(&frame, body.expression().root_id(), &mut stack, budget)
@@ -942,13 +1018,14 @@ mod oracle {
                 // A place expression: the comparison that reads it expands it.
                 return Ok(None);
             }
-            budget.unfold(self.located.span(id))?;
+            budget.unfold(1, self.located.span(id))?;
             let environment = self.site_arguments_old(declaration, arguments, id, budget)?;
             let body = Body::of(declaration);
             let frame = Frame {
                 body: &body,
                 environment: &environment,
                 site: id,
+                unfoldings: 1,
             };
             let mut stack = vec![declaration.function.name.clone()];
             self.boolean_old(&frame, body.expression().root_id(), &mut stack, budget)
@@ -1038,7 +1115,7 @@ mod oracle {
                             .parameter(self.declarations, argument)
                             .and_then(|parameter| frame.environment.get(parameter.name))
                         {
-                            passed.clone()
+                            passed.copy(exact()).expect("within the fixture limits")
                         } else {
                             let (root, steps) = body.path(argument).ok_or_else(|| {
                                 timed(TemporalCause::NotAPlaceExpression {
@@ -1063,7 +1140,7 @@ mod oracle {
                             .parameter(self.declarations, argument)
                             .and_then(|parameter| frame.environment.get(parameter.name))
                         {
-                            passed.clone()
+                            passed.copy(exact()).expect("within the fixture limits")
                         } else if matches!(body.node(argument), Some(ExprNode::SelfRef))
                             && self.declarations.object_type(called, type_form).is_some()
                         {
@@ -1117,7 +1194,10 @@ mod oracle {
         ) -> Result<Entered<'e>, CheckCause> {
             let name = &called.function.name;
             let recursive = stack.contains(name);
-            budget.unfold(self.located.span(frame.site))?;
+            budget.unfold(
+                frame.unfoldings.saturating_add(1),
+                self.located.span(frame.site),
+            )?;
             let environment = self.body_arguments_old(frame, called, arguments, stack, budget)?;
             if recursive && !environment.values().all(Argument::is_constant) {
                 return Err(self.unfolding_refusal(name, frame.site));
@@ -1129,6 +1209,7 @@ mod oracle {
                 body: Body::of(called),
                 environment,
                 site: frame.site,
+                unfoldings: frame.unfoldings.saturating_add(1),
             })
         }
 
@@ -1371,13 +1452,9 @@ mod oracle {
                         }) => {
                             let (rp, rn) = read;
                             read = match operator {
-                                BinaryOperator::And => {
-                                    (budget.product(&lp, &rp)?, [ln, rn].concat())
-                                }
-                                BinaryOperator::Or => {
-                                    ([lp, rp].concat(), budget.product(&ln, &rn)?)
-                                }
-                                _ => ([ln, rp].concat(), budget.product(&lp, &rn)?),
+                                BinaryOperator::And => (budget.product(&lp, &rp)?, joined(ln, rn)),
+                                BinaryOperator::Or => (joined(lp, rp), budget.product(&ln, &rn)?),
+                                _ => (joined(ln, rp), budget.product(&lp, &rn)?),
                             };
                         }
                     }
@@ -1436,7 +1513,16 @@ mod oracle {
                     }) else {
                         return Err(self.unfolding_refusal(name, frame.site));
                     };
-                    let mut environment = frame.environment.clone();
+                    let mut environment = frame
+                        .environment
+                        .iter()
+                        .map(|(name, argument)| {
+                            (
+                                name.clone(),
+                                argument.copy(exact()).expect("within the fixture limits"),
+                            )
+                        })
+                        .collect::<BTreeMap<_, _>>();
                     for (binder, value) in arm.binders.iter().zip(payload) {
                         environment.insert(
                             binder.name.clone(),
@@ -1455,6 +1541,7 @@ mod oracle {
                             body: Body::of(body.declaration),
                             environment,
                             site: frame.site,
+                            unfoldings: frame.unfoldings,
                         }),
                     })
                 }
@@ -1493,12 +1580,10 @@ mod oracle {
                     };
                     let places = self.places_old(frame, place, stack, budget)?;
                     let bound = self.bound(frame, bound)?;
-                    done(constraints(
-                        places,
-                        op,
-                        &bound,
-                        self.located.span(frame.site),
-                    ))
+                    done(
+                        constraints(places, op, &bound, self.located.span(frame.site), exact())
+                            .expect("within the fixture limits"),
+                    )
                 }
                 Some(ExprNode::Call { name, arguments })
                     if self
@@ -1591,7 +1676,7 @@ fn push_data(argument: &DataArgument, tree: &mut Tree, reads: &mut Vec<ExprId>) 
     match argument {
         DataArgument::True => tree.push(ExprNode::Boolean(true)),
         DataArgument::False => tree.push(ExprNode::Boolean(false)),
-        DataArgument::Integer => tree.push(ExprNode::Integer(Integer::from(5_u64))),
+        DataArgument::Integer => tree.push(ExprNode::Integer(IntegerLiteral::from(5_u64))),
         DataArgument::Clock => {
             let read = tree.self_field("x");
             reads.push(read);
@@ -1607,7 +1692,7 @@ fn push_clock(argument: &ClockArgument, tree: &mut Tree, reads: &mut Vec<ExprId>
             reads.push(read);
             read
         }
-        ClockArgument::Nothing => tree.push(ExprNode::Integer(Integer::from(3_u64))),
+        ClockArgument::Nothing => tree.push(ExprNode::Integer(IntegerLiteral::from(3_u64))),
         ClockArgument::Unknown => tree.name("nope"),
         ClockArgument::Pick(inner) => {
             let inner = push_clock(inner, tree, reads);
@@ -1681,13 +1766,13 @@ fn push_site(site: &Site, tree: &mut Tree, reads: &mut Vec<ExprId>) -> ExprId {
 }
 
 /// Run `body` over the call site `site`, in a located tree reading the
-/// clock `self.x`, with the declarations `declared` and a work limit of
-/// `work` unfoldings.
+/// clock `self.x`, with the declarations `declared`, under a roomy context or
+/// one whose cancellation was already requested.
 fn over_site<R>(
     fixture: &Fixture,
     declared: &[ClockReadingDeclaration],
     build: impl FnOnce(&mut Tree, &mut Vec<ExprId>) -> ExprId,
-    work: u64,
+    cancelled: bool,
     body: impl FnOnce(&Expansion<'_, '_, '_>, ExprId, &mut PartBudget<'_>) -> R,
 ) -> R {
     let mut tree = Tree::new();
@@ -1710,15 +1795,16 @@ fn over_site<R>(
             declarations: clocks.declarations,
             context: fixture.context.clone(),
         };
-        let mut meter = Meter::new(filament_exact::ScalarLimits {
-            work_units: work,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
+        let exec = if cancelled {
+            cancelled_exec()
+        } else {
+            crate::check::stage_exec::StageExec::roomy()
+        };
         let locate = |_: Span| None;
         let mut budget = PartBudget {
             limit: u64::MAX,
             used: 0,
-            meter: &mut meter,
+            exact: Exact::new(exec.bounds(), exec.storage()),
             locate: &locate,
         };
         body(&expansion, root, &mut budget)
@@ -1730,9 +1816,9 @@ fn is_predicate(site: &Site) -> bool {
 }
 
 /// FR-356-AC-11: the stack-safe reading of a call returns what the
-/// recursive reading does, the work spent and the refusal it stops at
+/// recursive reading does, the parts spent and the refusal it stops at
 /// included, over call sites whose arguments are calls, places, data
-/// and refusals, under work limits that run out at each unfolding.
+/// and refusals, under a roomy context and under one already cancelled.
 #[trace("FR-356-AC-11", "TC-902")]
 #[test]
 fn stack_safe_reading_arguments_matches_recursive() {
@@ -1804,23 +1890,19 @@ fn stack_safe_reading_arguments_matches_recursive() {
     let mut seen = std::collections::BTreeSet::new();
     let (mut accepted, mut refused, mut exhausted) = (0, 0, 0);
     for site in &sites {
-        // A recursive declaration read without a work limit would unfold
-        // forever on both sides: it is read under limits only.
+        // A recursive declaration read to completion would unfold forever on
+        // both sides: it is read under an already-cancelled context only.
         let recursive = matches!(
             site,
             Site::Spin(..) | Site::Predicate("ping" | "pong" | "grow", ..)
         );
-        let limits: &[u64] = if recursive {
-            &[1, 2, 3, 4, 7, 40]
-        } else {
-            &[u64::MAX, 1, 2, 3, 4, 7]
-        };
-        for work in limits.iter().copied() {
+        let modes: &[bool] = if recursive { &[true] } else { &[false, true] };
+        for cancelled in modes.iter().copied() {
             let old = over_site(
                 &fixture,
                 &declared,
                 |t, r| push_site(site, t, r),
-                work,
+                cancelled,
                 |expansion, root, budget| {
                     let read = if is_predicate(site) {
                         format!("{:?}", expansion.predicate_old(root, budget))
@@ -1834,7 +1916,7 @@ fn stack_safe_reading_arguments_matches_recursive() {
                 &fixture,
                 &declared,
                 |t, r| push_site(site, t, r),
-                work,
+                cancelled,
                 |expansion, root, budget| {
                     let read = if is_predicate(site) {
                         format!("{:?}", expansion.predicate(root, budget))
@@ -1852,7 +1934,7 @@ fn stack_safe_reading_arguments_matches_recursive() {
             }
             if old.starts_with("Ok(Some") {
                 accepted += 1;
-            } else if old.contains("WorkBudget") {
+            } else if old.contains("Cancelled") {
                 exhausted += 1;
             } else {
                 refused += 1;
@@ -1918,7 +2000,7 @@ fn stack_safe_reading_arguments_deep() {
                 &fixture,
                 &declared,
                 build,
-                u64::MAX,
+                false,
                 |expansion, root, budget| {
                     expansion
                         .site_places(root, budget)
@@ -1948,7 +2030,7 @@ fn stack_safe_reading_arguments_deep() {
         let conditions = places(&|tree, reads| {
             let x = tree.self_field("x");
             reads.push(x);
-            let five = tree.push(ExprNode::Integer(Integer::from(5_u64)));
+            let five = tree.push(ExprNode::Integer(IntegerLiteral::from(5_u64)));
             tree.call("deepif", vec![x, five])
         });
         assert!(matches!(conditions, Ok(Some(_))), "{conditions:?}");
@@ -1965,7 +2047,7 @@ fn stack_safe_reading_arguments_deep() {
                 let yes = tree.push(ExprNode::Boolean(true));
                 tree.call("gate", vec![at, yes])
             },
-            u64::MAX,
+            false,
             |expansion, root, budget| expansion.predicate(root, budget).map(|read| read.is_some()),
         );
         assert!(matches!(gated, Ok(true)));

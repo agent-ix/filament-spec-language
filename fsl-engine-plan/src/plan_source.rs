@@ -7,11 +7,12 @@ use crate::plan_search::{
 };
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::automaton::{Letter, TimedClaim};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, PlanRegionFailure, ScheduledIdentity,
     SharedClauseOutcome, TimedSystem,
 };
-use fsl_eval::automaton::{Letter, TimedClaim};
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
 use ix_trace_rs::implements;
 
@@ -38,13 +39,19 @@ impl<S> Clone for PlanPrefix<'_, S> {
 /// Required operations at the producer's existing evaluation points.
 pub trait PlanOperations<R> {
     /// Original step retained in prefixes and certificates.
-    type Step: Clone + std::fmt::Debug;
+    type Step: std::fmt::Debug;
     /// Original stopped rule evaluation.
     type Stop: std::fmt::Debug + From<fsl_eval::automaton::PolicyStateError>;
     /// Validated original semantic-incomplete conjunction handle.
     type Retained: std::fmt::Debug;
     /// Canonical operation and argument order.
-    type StepKey: Ord + Clone;
+    type StepKey;
+    /// Make a route-bounded owned copy of one already admitted step.
+    ///
+    /// # Errors
+    /// The caller's stop when the copy cannot fit its route bounds or storage.
+    fn copy_step(&self, ctx: &EvalContext<'_>, step: &Self::Step)
+        -> Result<Self::Step, Self::Stop>;
     /// Read the objective direction.
     fn direction(&self, rules: &R) -> Direction;
     /// Read the admitted objective classification.
@@ -52,11 +59,32 @@ pub trait PlanOperations<R> {
     /// Whether equal nodes may merge prefixes.
     fn merges_prefixes(&self, rules: &R) -> bool;
     /// Order an original step.
-    fn step_key(&self, rules: &mut R, step: &Self::Step) -> Result<Self::StepKey, Self::Stop>;
+    fn step_key(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        step: &Self::Step,
+    ) -> Result<Self::StepKey, Self::Stop>;
+    /// Compare two canonical step keys under the route's exact-value bounds.
+    fn compare_step_keys(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        left: &Self::StepKey,
+        right: &Self::StepKey,
+    ) -> Result<std::cmp::Ordering, Self::Stop>;
+    /// Make a bounded copy of a canonical step key retained by the search.
+    fn copy_step_key(
+        &self,
+        rules: &R,
+        ctx: &EvalContext<'_>,
+        key: &Self::StepKey,
+    ) -> Result<Self::StepKey, Self::Stop>;
     /// Attach caller-specific data after expansion.
     fn prepare_step(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
@@ -67,12 +95,13 @@ pub trait PlanOperations<R> {
     fn prepare_replayed_step(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         step: &Self::Step,
         post: &ModelSimState,
         recorded: &Self::Step,
     ) -> Result<Option<Self::Step>, Self::Stop> {
-        let prepared = self.prepare_step(rules, prefix, step, post)?;
+        let prepared = self.prepare_step(rules, ctx, prefix, step, post)?;
         Ok(prepared.filter(|step| self.delay(step) == self.delay(recorded)))
     }
     /// Read the already admitted dense native time source.
@@ -80,7 +109,11 @@ pub trait PlanOperations<R> {
         None
     }
     /// Exact comparisons that separate the goal's continuous truth cells.
-    fn timed_goal_bounds(&self, _rules: &R) -> Result<Vec<(bool, Rational)>, Self::Stop> {
+    fn timed_goal_bounds(
+        &self,
+        _rules: &mut R,
+        _ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<(bool, Rational)>, Self::Stop> {
         Ok(Vec::new())
     }
     /// The original policy endpoints included in the producer's dense scale.
@@ -92,15 +125,20 @@ pub trait PlanOperations<R> {
         false
     }
     /// Number of original ordered instances for the dense policy.
-    fn dense_policy_instances(&self, _rules: &mut R, _policy: usize) -> Result<usize, Self::Stop> {
+    fn dense_policy_instances(
+        &self,
+        _rules: &mut R,
+        _ctx: &mut EvalContext<'_>,
+        _policy: usize,
+    ) -> Result<usize, Self::Stop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
     /// Read the dense producer negation and original letters for one instance.
     fn dense_policy_words<'r>(
         &self,
         _rules: &'r mut R,
-        _policy: usize,
-        _instance: usize,
+        _ctx: &mut EvalContext<'_>,
+        _instance: (usize, usize),
         _history: &[&ModelSimState],
         _state_limit: u64,
         _prefix: bool,
@@ -115,8 +153,18 @@ pub trait PlanOperations<R> {
         None
     }
     /// Attach a solver's exact dense delay under the original plan request.
-    fn with_delay(&self, step: &Self::Step, _delay: Rational) -> Self::Step {
-        step.clone()
+    fn with_delay(
+        &self,
+        ctx: &EvalContext<'_>,
+        step: &Self::Step,
+        delay: Rational,
+    ) -> Result<Self::Step, Self::Stop> {
+        Ok(self.set_delay(self.copy_step(ctx, step)?, delay))
+    }
+    /// Attach a delay to an owned copy. Integrations without a delay retain
+    /// the original step by default.
+    fn set_delay(&self, step: Self::Step, _delay: Rational) -> Self::Step {
+        step
     }
     /// Whether the original objective minimizes the dense elapsed time.
     fn minimizes_elapsed(&self, _rules: &R) -> bool {
@@ -128,26 +176,29 @@ pub trait PlanOperations<R> {
     fn objective_at_elapsed(
         &self,
         _rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         _plan: PlanPrefix<'_, Self::Step>,
         elapsed: &Rational,
     ) -> Result<Rational, Self::Stop> {
-        Ok(elapsed.clone())
+        Ok(fsl_eval::automaton::copy_policy_delay(elapsed, ctx)?)
     }
     /// Preserve a dense-region refusal in the caller's original stop union.
     fn timed_region_stop(
         &self,
         original: PlanRegionFailure,
+        ctx: &EvalContext<'_>,
     ) -> PlanStopCause<Self::Stop, Self::Retained> {
-        self.stop_cause(self.timed_read_stop(original))
+        self.stop_cause(self.timed_read_stop(original), ctx)
     }
     /// Move the original native region stop into this owner's evaluator stop.
     fn timed_read_stop(&self, original: PlanRegionFailure) -> Self::Stop;
     /// Read an exact objective bound and its attainment.
     fn objective_bound(
         &self,
-        rules: &R,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
-    ) -> Option<(Rational, bool)>;
+    ) -> Result<Option<(Rational, bool)>, Self::Stop>;
     /// Original operation order for the gated cursor.
     fn native_operations(
         &self,
@@ -163,19 +214,29 @@ pub trait PlanOperations<R> {
     /// Selected policy count in request order.
     fn policy_count(&self, rules: &R) -> usize;
     /// Check empty instances before exploration.
-    fn has_empty_policy_instance(&self, rules: &mut R) -> Result<bool, Self::Stop>;
+    fn has_empty_policy_instance(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<bool, Self::Stop>;
     /// Fund the policy vector before retaining monitors.
-    fn policy_states(&self, rules: &mut R) -> Result<Vec<Vec<u8>>, Self::Stop>;
+    fn policy_states(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<Vec<u8>>, Self::Stop>;
     /// Fund an independent monitor copy on the original ledger.
     fn copy_policy_states(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         monitors: &[Vec<u8>],
     ) -> Result<Vec<Vec<u8>>, Self::Stop>;
     /// Compare monitor bytes through their ledger.
     fn compare_policy_states(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         left: &[Vec<u8>],
         right: &[Vec<u8>],
     ) -> Result<std::cmp::Ordering, Self::Stop>;
@@ -183,6 +244,7 @@ pub trait PlanOperations<R> {
     fn push_policy_index(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         bucket: &mut Vec<usize>,
         node: usize,
     ) -> Result<(), Self::Stop>;
@@ -190,6 +252,7 @@ pub trait PlanOperations<R> {
     fn policy_start(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop>;
@@ -197,6 +260,7 @@ pub trait PlanOperations<R> {
     fn policy_advance(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         step: &Self::Step,
@@ -206,17 +270,24 @@ pub trait PlanOperations<R> {
     fn policy_accepts(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         policy: usize,
         monitor: &[u8],
         prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop>;
     /// Evaluate the goal over the original prefix.
-    fn goal(&self, rules: &mut R, prefix: PlanPrefix<'_, Self::Step>) -> Result<bool, Self::Stop>;
+    fn goal(
+        &self,
+        rules: &mut R,
+        ctx: &mut EvalContext<'_>,
+        prefix: PlanPrefix<'_, Self::Step>,
+    ) -> Result<bool, Self::Stop>;
     /// Read a typed step cost on the original session.
     fn step_cost_typed(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         index: usize,
     ) -> Result<Option<StepTotal>, Self::Stop>;
@@ -224,14 +295,16 @@ pub trait PlanOperations<R> {
     fn extend_step_sum(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &StepTotal,
         cost: &StepTotal,
     ) -> Result<Option<StepTotal>, Self::Stop>;
-    /// Add exact objective projections through the caller's meter.
+    /// Add exact objective projections under the request bounds.
     fn add_objective_values(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         left: &Rational,
         right: &Rational,
     ) -> Result<Option<Rational>, Self::Stop>;
@@ -239,12 +312,14 @@ pub trait PlanOperations<R> {
     fn objective_offset(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop>;
     /// Complete the objective from accumulated costs.
     fn step_sum_objective(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
         total: &Rational,
     ) -> Result<Option<Rational>, Self::Stop>;
@@ -252,18 +327,22 @@ pub trait PlanOperations<R> {
     fn objective(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<Option<Rational>, Self::Stop>;
     /// Preserve undefined and NaN distinctions.
     fn objective_evaluation(
         &self,
         rules: &mut R,
+        ctx: &mut EvalContext<'_>,
         prefix: PlanPrefix<'_, Self::Step>,
     ) -> Result<ObjectiveEvaluation, Self::Stop>;
-    /// Begin replay under the original owner's allowance.
-    fn begin_replay(&self, rules: &mut R);
-    /// Wrap an ordinary native invocation.
-    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step;
+    /// Wrap an ordinary native invocation under the route's live context.
+    fn wrap_transition(
+        &self,
+        invocation: ModelTransition,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Self::Step, Self::Stop>;
     /// Retain a completed invocation on the original session.
     fn retain_native_step(
         &self,
@@ -272,6 +351,7 @@ pub trait PlanOperations<R> {
         receiver: &ObjectReference,
         arguments: &[Value],
         system: &ModelSystem<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop>;
     /// Retain a representative draw and scheduled identity.
     fn retain_action_step(
@@ -279,6 +359,7 @@ pub trait PlanOperations<R> {
         action: &Action,
         draw: &Draw,
         system: &ModelSystem<'_>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self::Step, Self::Stop>;
     /// Borrow the original invocation.
     fn invocation<'s>(&self, step: &'s Self::Step) -> &'s ModelTransition;
@@ -293,7 +374,7 @@ pub trait PlanOperations<R> {
     /// Move an original step into neutral certificate data.
     fn certificate_step(&self, step: Self::Step) -> CertificateStep;
     /// Construct the original named accounting stop.
-    fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop;
+    fn accounting_stop(&self, record: fsl_foundation::stop_record::StopRecord) -> Self::Stop;
     /// Construct the original retained rule stop.
     fn retained_rule_stop(&self, source: Self::Retained) -> Self::Stop;
     /// Validate the original semantic variant, returning others intact.
@@ -302,5 +383,9 @@ pub trait PlanOperations<R> {
         source: SharedClauseOutcome,
     ) -> Result<Self::Retained, SharedClauseOutcome>;
     /// Translate the original rule stop into a producer outcome.
-    fn stop_cause(&self, stop: Self::Stop) -> PlanStopCause<Self::Stop, Self::Retained>;
+    fn stop_cause(
+        &self,
+        stop: Self::Stop,
+        ctx: &EvalContext<'_>,
+    ) -> PlanStopCause<Self::Stop, Self::Retained>;
 }

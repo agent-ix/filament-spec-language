@@ -6,7 +6,6 @@ use crate::zone_search::check;
 use crate::zone_search::Certificate;
 use crate::zone_search::Outcome;
 use crate::zone_search::SUBJECT;
-use filament_exact::Cancel;
 use fsl_analyze::zone_check::ZoneCheckLimits;
 use fsl_analyze::zone_check::ZoneCheckOutcome;
 use fsl_eval::simulation::model::TimedSystem;
@@ -82,9 +81,12 @@ pub(crate) fn summary(outcome: &Outcome) -> &'static str {
 /// [`claim`] over a timed subject of at most `max_clocks` live clocks.
 pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> Outcome {
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", max_clocks).expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", max_clocks, &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &exec).expect("letters");
     fsl_analyze::zone_check::check_timed_model(
         fsl_analyze::zone_check::ZoneCheckRequest {
             subject: &timed,
@@ -100,7 +102,7 @@ pub(crate) fn claim_within(world: &World, max_clocks: std::num::NonZeroU64) -> O
             limits: ZoneCheckLimits::default(),
             reductions: &fsl_route::reductions::Reductions::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("EN-6 takes the claim")
 }
@@ -114,12 +116,14 @@ pub(crate) fn verdict_within(
 ) -> ZoneCertificateVerdict {
     let certificate = &certificate.checked();
     let node = &world.package.checked().temporal_clauses()[0];
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     fsl_replay::check_zone_certificate(
         fsl_replay::ZoneCertificateRequest {
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -132,7 +136,7 @@ pub(crate) fn verdict_within(
         &certificate.obligation,
         certificate,
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the check runs")
 }

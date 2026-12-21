@@ -5,9 +5,11 @@ use ix_trace_rs::implements;
 
 use super::slot_admission;
 use filament_eval::CallFailure;
-use filament_exact::{Cancel, FieldValue, Value, ValueType};
+use filament_eval::Exec;
+use filament_exact::{FieldValue, Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::declaration::EnvironmentError;
 use filament_semantic_value::declaration::TypeEnvironment;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 
@@ -17,16 +19,16 @@ pub(super) fn admit_arguments(
     arguments: &[Value],
     objects: &ObjectEnvironment,
     types: &TypeEnvironment,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), CallFailure> {
-    if let Some(cause) = cancel.cause() {
+    if let Some(cause) = exec.bounds().cancel().cause() {
         return Err(CallFailure::Cancelled(cause));
     }
-    admit_argument_values(parameters, arguments, objects, types, cancel)?;
+    admit_argument_values(parameters, arguments, objects, types, exec)?;
     // FR-049-AC-2: the object environment is caller input too, admitted
-    // whole against the package's own declarations before any charge. A
+    // whole against the package's own declarations before any evaluation. A
     // cancellation during it names the position after the last argument.
-    slot_admission::admit_objects(objects, types, cancel, parameters.len())
+    slot_admission::admit_objects(objects, types, exec, parameters.len())
 }
 
 #[implements("FR-049-AC-2", "FR-049-AC-3")]
@@ -35,7 +37,7 @@ pub(super) fn admit_argument_values(
     arguments: &[Value],
     objects: &ObjectEnvironment,
     types: &TypeEnvironment,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> Result<(), CallFailure> {
     if parameters.len() != arguments.len() {
         return Err(InputRefusal::Arity {
@@ -62,16 +64,22 @@ pub(super) fn admit_argument_values(
                 return Err(InputRefusal::WrongValueKind { parameter }.into());
             }
         } else {
-            let member = types
-                .admits(value_type, argument)
-                .map_err(|failure| CallFailure::Storage { parameter, failure })?;
+            let member =
+                types
+                    .admits(value_type, argument, exec.bounds(), exec.builder())
+                    .map_err(|error| match error {
+                        EnvironmentError::Stopped(stop) => CallFailure::Storage { parameter, stop },
+                        EnvironmentError::Failure(failure) => CallFailure::Body(Box::new(
+                            filament_eval::BodyFailure::FsvEnvironment { failure },
+                        )),
+                    })?;
             if !member {
                 return Err(InputRefusal::WrongValueKind { parameter }.into());
             }
         }
         let mut pending = vec![argument];
         while let Some(value) = pending.pop() {
-            if let Some(cause) = cancel.cause() {
+            if let Some(cause) = exec.bounds().cancel().cause() {
                 return Err(CallFailure::Cancelled(cause));
             }
             match value {
@@ -91,7 +99,10 @@ pub(super) fn admit_argument_values(
                 }
                 Value::Collection(collection) => pending.extend(collection.elements()),
                 Value::Map(map) => {
-                    let Some(entries) = super::maps::ordered_entries(map) else {
+                    let Some(entries) =
+                        super::maps::ordered_entries(map, exec.bounds(), exec.builder())
+                            .map_err(|stop| CallFailure::Storage { parameter, stop })?
+                    else {
                         return Err(CallFailure::Fault(InternalFault::new(
                             "FR-650",
                             "admitted-map-key-has-canonical-order",

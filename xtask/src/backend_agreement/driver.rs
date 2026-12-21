@@ -99,12 +99,19 @@ impl Driver {
         else {
             return Err(refusal("driver did not return the one requested item"));
         };
+        let bounds = filament_exact::Bounds::new(item.limits.value, Cancel::new());
+        let context = agreement_context(&bounds, item.limits);
         let expected = item
             .claim
             .item
-            .request_item_wire(&item.claim.subject)
-            .map_err(|error| {
-                refusal(format!("cannot encode requested item identity: {error:?}"))
+            .request_item_wire(&item.claim.subject, context.bounds(), context.builder())
+            .map_err(|error| match error {
+                fsl_analyze::analyze::document::RequestItemWireError::Stopped(stop) => {
+                    Error::QualificationStopped(Box::new(stop))
+                }
+                error @ fsl_analyze::analyze::document::RequestItemWireError::Json(_) => {
+                    refusal(format!("cannot encode requested item identity: {error:?}"))
+                }
             })?;
         let echo = record
             .get("request")
@@ -250,27 +257,68 @@ fn recheck(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
 }
 
 fn declared_domain(item: &Item<'_>) -> Result<Option<Vec<super::DomainBound>>> {
-    let Ok(target) = ValueTarget::select(
+    use fsl_replay::value_check::ValueCheckSelection;
+    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(item.limits.value, cancel);
+    let context = agreement_context(&bounds, item.limits);
+    let stopped = |stop| Error::QualificationStopped(Box::new(stop));
+    let target = match ValueTarget::select(
         item.checked.package(),
         &item.claim.claim_name,
         &item.claim.item.claim,
-    ) else {
-        return Ok(None);
+        context.bounds(),
+        context.builder(),
+    ) {
+        Ok(target) => target,
+        Err(ValueCheckSelection::NoForm | ValueCheckSelection::MissingNode) => return Ok(None),
+        Err(ValueCheckSelection::Stopped(stop)) => return Err(stopped(stop)),
+        Err(ValueCheckSelection::Fault(fault)) => return Err(refusal(format!("{fault:?}"))),
     };
-    let mut bounds = Vec::new();
+    let mut domains = Vec::new();
     for parameter in target.parameters() {
         if let fsl_replay::value_check::ParameterDomain::Integers(Some(interval)) =
             parameter.domain()
         {
-            bounds.push(super::DomainBound {
-                parameter: fsl_foundation::node_wire::node_key_to_json(&parameter.wire())
-                    .map_err(|error| refusal(error.to_string()))?,
-                lower: interval.lower().to_string(),
-                upper: interval.upper().to_string(),
+            domains.push(super::DomainBound {
+                parameter: fsl_foundation::node_wire::node_key_to_json(
+                    &parameter.wire(),
+                    context.bounds(),
+                    context.builder(),
+                )
+                .map_err(stopped)?,
+                lower: interval
+                    .lower()
+                    .to_decimal_text(context.bounds(), context.builder())
+                    .map_err(stopped)?
+                    .as_str()
+                    .to_owned(),
+                upper: interval
+                    .upper()
+                    .to_decimal_text(context.bounds(), context.builder())
+                    .map_err(stopped)?
+                    .as_str()
+                    .to_owned(),
             });
         }
     }
-    Ok((!bounds.is_empty()).then_some(bounds))
+    Ok((!domains.is_empty()).then_some(domains))
+}
+
+pub(super) fn agreement_context<'a>(
+    bounds: &'a filament_exact::Bounds,
+    limits: &fsl_replay::CallerLimits,
+) -> fsl_eval::context::EvalContext<'a> {
+    fsl_eval::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: limits.engines.storage[3],
+            ..filament_eval::StorageLimits::default()
+        },
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
 }
 
 fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
@@ -278,12 +326,20 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         code: "evaluator_unsupported".to_owned(),
         cause: cause.to_owned(),
     };
+    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(item.limits.value, cancel);
+    let mut context = agreement_context(&bounds, item.limits);
     let target = match ValueTarget::select(
         item.checked.package(),
         &item.claim.claim_name,
         &item.claim.item.claim,
+        context.bounds(),
+        context.builder(),
     ) {
-        Ok(target) => target.with_limits(item.limits.accounting),
+        Ok(target) => target,
+        Err(fsl_replay::value_check::ValueCheckSelection::Stopped(stop)) => {
+            return recheck_kernel_stop(stop)
+        }
         Err(fsl_replay::value_check::ValueCheckSelection::Fault(fault)) => {
             return Recheck::Fault {
                 detail: format!("{fault:?}"),
@@ -298,50 +354,54 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
     else {
         return Recheck::Inconclusive;
     };
-    let assignments =
-        match fsl_replay::read_plugin_assignments(&json!({"counterexample": counterexample})) {
-            Ok(assignments) => assignments,
-            Err(_) => return refused("counterexample-not-assignments"),
-        };
-    let values = target
-        .parameters()
-        .iter()
-        .map(|parameter| {
-            let value = &assignments
-                .iter()
-                .find(|assignment| assignment.parameter == parameter.wire())?
-                .value;
-            match value {
-                fsl_replay::WitnessValue::Integer(value) => {
-                    Some(RuntimeValue::Integer((*value).into()))
-                }
-                fsl_replay::WitnessValue::ExactInteger(value) => {
-                    value.to_string().parse().ok().map(RuntimeValue::Integer)
-                }
-                fsl_replay::WitnessValue::Boolean(value) => Some(RuntimeValue::Boolean(*value)),
-                _ => None,
-            }
-        })
-        .collect::<Option<Vec<_>>>();
-    let Some(values) = values else {
-        return refused("witness-value-not-supported");
+    let assignments = match fsl_replay::read_assignment_counterexample(
+        counterexample,
+        context.bounds(),
+        context.builder(),
+    ) {
+        Ok(Ok(assignments)) => assignments,
+        Ok(Err(_)) => return refused("counterexample-not-assignments"),
+        Err(stop) => return recheck_kernel_stop(stop),
     };
-    let cancel = Cancel::new();
-    match target.evaluate(&values, &cancel) {
+    let mut values = Vec::new();
+    for parameter in target.parameters() {
+        let Some(assignment) = assignments
+            .iter()
+            .find(|entry| entry.parameter == parameter.wire())
+        else {
+            return refused("witness-value-not-supported");
+        };
+        let value = match &assignment.value {
+            fsl_replay::WitnessValue::Integer(value) => filament_exact::Integer::parse_canonical(
+                &value.to_string(),
+                context.bounds(),
+                context.builder(),
+            )
+            .map(RuntimeValue::Integer),
+            fsl_replay::WitnessValue::ExactInteger(value) => value
+                .checked_copy(context.bounds(), context.builder())
+                .map(RuntimeValue::Integer),
+            fsl_replay::WitnessValue::Boolean(value) => Ok(RuntimeValue::Boolean(*value)),
+            _ => return refused("witness-value-not-supported"),
+        };
+        match value {
+            Ok(value) => values.push(value),
+            Err(stop) => return recheck_kernel_stop(stop),
+        }
+    }
+    match target.evaluate(&values, &mut context) {
         Ok(ValueCheckVerdict::Violated(expected)) => {
-            match target.replay(&values, &expected, &cancel) {
-                Ok(Some(_)) => Recheck::ReproducedWithEvaluatedWitness,
-                Ok(None) => Recheck::Inconclusive,
+            match target.replay(&values, &expected, &mut context) {
+                Ok(Ok(Some(_))) => Recheck::ReproducedWithEvaluatedWitness,
+                Ok(Ok(None)) => Recheck::Inconclusive,
+                Ok(Err(stop)) => recheck_replay_stop(stop),
                 Err(fault) => Recheck::Fault {
                     detail: format!("{fault:?}"),
                 },
             }
         }
         Ok(ValueCheckVerdict::Holds | ValueCheckVerdict::NotDecisive) => Recheck::Inconclusive,
-        Ok(ValueCheckVerdict::Stopped(_)) => Recheck::Refused {
-            code: "resource_exhausted".to_owned(),
-            cause: "replay-accounting-limit".to_owned(),
-        },
+        Ok(ValueCheckVerdict::Stopped(stop)) => recheck_replay_stop(stop),
         // The reference evaluation ran past `value_check.max_cases`: a typed
         // exhaustion naming that setting, not an undecided replay.
         Ok(ValueCheckVerdict::CaseLimit) => Recheck::Refused {
@@ -354,6 +414,73 @@ fn recheck_value(item: &Item<'_>, record: &CandidateRecord) -> Recheck {
         Err(fault) => Recheck::Fault {
             detail: format!("{fault:?}"),
         },
+    }
+}
+
+pub(super) fn recheck_kernel_stop(stop: filament_exact::Stop) -> Recheck {
+    use filament_exact::{PhysicalStop, Stop};
+    let (code, cause) = match stop {
+        Stop::Cancelled { cause } => (
+            "cancelled",
+            fsl_foundation::stop_record::StopCause::from(cause).as_str(),
+        ),
+        Stop::ValueLimit { limit, .. } => (
+            "resource_exhausted",
+            fsl_foundation::stop_record::limit_setting(limit),
+        ),
+        Stop::Physical(PhysicalStop::WorkspaceLimit { class, .. }) => (
+            "resource_exhausted",
+            fsl_eval::simulation::ExpansionLimit::Storage(class).limit_name(),
+        ),
+        Stop::Physical(PhysicalStop::Allocation { .. }) => {
+            ("resource_exhausted", "allocation-failed")
+        }
+        Stop::Physical(PhysicalStop::Capacity { .. }) => {
+            ("resource_exhausted", "reservation-size-overflow")
+        }
+        Stop::Semantic(cause) => {
+            return Recheck::Fault {
+                detail: format!("{cause:?}"),
+            }
+        }
+    };
+    Recheck::Refused {
+        code: code.to_owned(),
+        cause: cause.to_owned(),
+    }
+}
+
+fn recheck_replay_stop(stop: fsl_replay::outcome::Stop) -> Recheck {
+    use fsl_replay::outcome::Stop;
+    let (code, cause) = match stop {
+        Stop::Cancelled(cause) => {
+            return recheck_kernel_stop(filament_exact::Stop::Cancelled { cause })
+        }
+        Stop::Limit(limit) => ("stage_limit_exceeded", limit.setting().name()),
+        Stop::Stopped(record) => return recheck_stop_record(&record),
+    };
+    Recheck::Refused {
+        code: code.to_owned(),
+        cause: cause.to_owned(),
+    }
+}
+
+pub(super) fn recheck_stop_record(record: &fsl_foundation::stop_record::StopRecord) -> Recheck {
+    use fsl_foundation::stop_record::StopCause;
+    let (code, cause) = match record.cause {
+        StopCause::Cancelled | StopCause::Deadline => ("cancelled", record.cause.as_str()),
+        StopCause::StorageLimit => (
+            "resource_exhausted",
+            record.setting.unwrap_or(record.cause.as_str()),
+        ),
+        cause => (
+            "stage_limit_exceeded",
+            record.setting.unwrap_or(cause.as_str()),
+        ),
+    };
+    Recheck::Refused {
+        code: code.to_owned(),
+        cause: cause.to_owned(),
     }
 }
 
@@ -506,13 +633,20 @@ fn compile(
             json!({"input":"expected one source file"}),
         )));
     };
-    let cancel = Cancel::new();
+    let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+    let mut context = agreement_context(&bounds, limits);
     let source_identity = SourceIdentity::new("agent-ix", &source.0.path);
     let compile_error = |error: spine::FrontEndFailure| {
-        let settlement = if matches!(error, fsl_foundation::diagnostic::StageFailure::Fault(_)) {
-            Settlement::ToolFailure
-        } else {
-            Settlement::NotCompiled
+        use fsl_foundation::diagnostic::StageFailure;
+        let settlement = match &error {
+            StageFailure::Cancelled(_)
+            | StageFailure::Stopped(_)
+            | StageFailure::Limit(_)
+            | StageFailure::LimitWithPayload(..) => Settlement::NotCompared,
+            StageFailure::Fault(_) => Settlement::ToolFailure,
+            StageFailure::Refused(_) | StageFailure::RefusedWithPayload(..) => {
+                Settlement::NotCompiled
+            }
         };
         let detail = match corpus::gate_front_end_failure(error) {
             Ok(actual) => actual,
@@ -527,7 +661,7 @@ fn compile(
             bytes: &source.2,
         },
         limits.spine.source,
-        &cancel,
+        bounds.cancel(),
     )
     .map_err(compile_error)?
     .into_value();
@@ -536,17 +670,32 @@ fn compile(
             .iter()
             .filter(|(input, _, _)| input.kind == InputKind::Model)
             .map(|(_, _, bytes)| bytes.as_slice()),
+        context.bounds(),
+        context.builder(),
     )
     .map_err(|error| {
-        Box::new(failed_vector(
-            vector,
-            Settlement::NotCompiled,
-            json!({"model":format!("{error:?}")}),
-        ))
+        use fsl_semantics::model::intake::ReadFailure;
+        let (settlement, detail) = match error {
+            ReadFailure::Refused(refusal) => (
+                Settlement::NotCompiled,
+                json!({"model":format!("{refusal:?}")}),
+            ),
+            ReadFailure::Stopped(stop) => (
+                Settlement::NotCompared,
+                json!({"model": recheck_kernel_stop(stop)}),
+            ),
+        };
+        Box::new(failed_vector(vector, settlement, detail))
     })?;
-    let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
-        .map_err(compile_error)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.spine.model,
+        context.bounds(),
+        context.builder(),
+    )
+    .map_err(compile_error)?
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -554,7 +703,8 @@ fn compile(
             &models,
             &DependencyInput::default(),
             limits.spine,
-            &cancel,
+            context.bounds(),
+            context.builder(),
         ),
     )
     .map_err(compile_error)?
@@ -576,6 +726,7 @@ fn compile(
         &[checked.source().reference().clone()],
         &binding,
         &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+        &mut context,
     );
     let (claims, unresolved) = retain_resolution(vector, resolved);
     let models = inputs.iter().filter(|(input,_,_)| input.kind == InputKind::Model).map(|(input,path,_)| json!({"format":"semantic-ir/2.0.0","source":{"file":path,"authority":"agent-ix","identity":input.path,"document":input.path,"formal_revision":1}})).collect::<Vec<_>>();
@@ -737,7 +888,11 @@ pub(super) fn execute_with_items(
                     }
                 }
             }
-            let mut settlement = super::compare(&mut candidates);
+            let bounds = filament_exact::Bounds::new(prepared.limits.value, Cancel::new());
+            let context = agreement_context(&bounds, &prepared.limits);
+            let mut settlement =
+                super::compare(&mut candidates, context.bounds(), context.builder())
+                    .map_err(|stop| Error::QualificationStopped(Box::new(stop)))?;
             if failure.is_some() && settlement != Settlement::Conflict {
                 settlement = Settlement::ToolFailure;
             }
@@ -763,6 +918,14 @@ mod tests {
         OverSelection, ProtocolSelection, ReferenceSelection, RoleSelection, TemporalSelection,
     };
     use ix_trace_rs::trace;
+
+    fn compare(candidates: &mut [CandidateRecord]) -> Settlement {
+        let limits = fsl_replay::CallerLimits::default();
+        let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
+        super::super::compare(candidates, context.bounds(), context.builder())
+            .expect("test comparison stays within default bounds")
+    }
 
     const REFUTED: &[u8] =
         include_bytes!("../../tests/fixtures/backend-agreement-native-refuted.json");
@@ -802,6 +965,8 @@ mod tests {
             kind: Some("value-validity".to_owned()),
             ..Default::default()
         }];
+        let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
         let mut resolved = resolve_items(
             compiled.checked.package(),
             &subject,
@@ -810,6 +975,7 @@ mod tests {
             &[compiled.checked.source().reference().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut context,
         );
         assert_eq!(resolved.len(), 1, "the native request names one claim");
         let Some(ResolvedItem::Claim(claim)) = resolved.pop() else {
@@ -859,7 +1025,10 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         limits: fsl_replay::CallerLimits,
         test: impl FnOnce(&Driver, &Item<'_>, Value),
     ) {
-        let cancel = Cancel::new();
+        let fixture_limits = fsl_replay::CallerLimits::default();
+        let bounds = filament_exact::Bounds::new(fixture_limits.value, Cancel::new());
+        let cancel = bounds.cancel();
+        let mut context = agreement_context(&bounds, &fixture_limits);
         let identity = SourceIdentity::new("agent-ix", "counter-step.native");
         let parsed = spine::parse(
             &ParseRequest {
@@ -868,14 +1037,21 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 bytes: COUNTER_SOURCE,
             },
             limits.spine.source,
-            &cancel,
+            cancel,
         )
         .unwrap()
         .into_value();
-        let packages = fsl_model_intake::package_input([COUNTER_PACKAGE]).unwrap();
-        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
-            .unwrap()
-            .into_value();
+        let packages =
+            fsl_model_intake::package_input([COUNTER_PACKAGE], &bounds, context.builder()).unwrap();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.spine.model,
+            &bounds,
+            context.builder(),
+        )
+        .unwrap()
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -883,7 +1059,8 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 &models,
                 &DependencyInput::default(),
                 limits.spine,
-                &cancel,
+                &bounds,
+                context.builder(),
             ),
         )
         .unwrap()
@@ -901,20 +1078,25 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             kind: Some("temporal-satisfaction".to_owned()),
             ..Default::default()
         }];
-        let mut resolved = resolve_items(
-            checked.package(),
-            &subject,
-            Some(&selection),
-            driver.registry(),
-            &[checked.source().reference().clone()],
-            &binding,
-            &AnalyzeLimits::published(DeadlineSupply::Unbounded),
-        );
-        assert_eq!(resolved.len(), 1, "the request names one clause");
-        let Some(ResolvedItem::Claim(claim)) = resolved.pop() else {
-            panic!("the clause resolves")
+        let mut resolve_claim = || {
+            let mut resolved = resolve_items(
+                checked.package(),
+                &subject,
+                Some(&selection),
+                driver.registry(),
+                &[checked.source().reference().clone()],
+                &binding,
+                &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+                &mut context,
+            );
+            assert_eq!(resolved.len(), 1, "the request names one clause");
+            let Some(ResolvedItem::Claim(claim)) = resolved.pop() else {
+                panic!("the clause resolves")
+            };
+            claim
         };
-        let Some(ItemForm::Temporal(form)) = &claim.item.form else {
+        let claim = resolve_claim();
+        let Some(ItemForm::Temporal(form)) = resolve_claim().item.form else {
             panic!("a clause resolves with its temporal form")
         };
         // The checker's own counterexample, as a backend writes it.
@@ -933,10 +1115,14 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 max_depth: form.max_depth,
                 max_candidates: form.max_candidates,
             },
-            form.proof_bounds.clone(),
+            form.proof_bounds
+                .iter()
+                .map(|bound| bound.checked_copy(&bounds, context.builder()))
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .expect("the fixture proof bounds fit the current context"),
         )
         .unwrap()
-        .configured(form.clone());
+        .configured(form);
         let mut engines = Engines::default();
         engines
             .with(fsl_analyze::analyze::Engine::model_check().unwrap())
@@ -945,19 +1131,19 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             fsl_foundation::budget::OutputAdmissionLimits {
                 // This output owner builds the fixture counterexample; the
                 // caller limit under test is applied later by Driver::replay.
-                work_units: fsl_replay::CallerLimits::default().accounting.0.work_units,
-                output_bytes: limits.spine.package.emit().output_bytes,
+                projected_nodes: fixture_limits.spine.package.emit().projected_nodes,
             },
         );
         let records = fsl_analyze::analyze::analyze_items(
             &engines,
             vec![clause.item(fsl_foundation::RequestIndex::new(0))],
-            &Cancel::new(),
+            cancel,
+            &context,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_owner,
         )
         .expect("the caller-funded model analysis settles");
-        let (_, found) = fsl_analyze::analyze::split_records(records, checked.package());
+        let (_, found) = fsl_analyze::analyze::split_records(records, checked.package(), &context);
         let wire = found[0]
             .wire
             .clone()
@@ -975,7 +1161,9 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
     }
 
     fn with_protocol_item(test: impl FnOnce(&Driver, &Item<'_>, Value)) {
-        let cancel = Cancel::new();
+        let limits = fsl_replay::CallerLimits::default();
+        let bounds = filament_exact::Bounds::new(limits.value, Cancel::new());
+        let mut context = agreement_context(&bounds, &limits);
         let identity = SourceIdentity::new("agent-ix", "protocol-counter.native");
         let parsed = spine::parse(
             &ParseRequest {
@@ -983,16 +1171,22 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 path: "protocol-counter.native",
                 bytes: PROTOCOL_COUNTER_SOURCE,
             },
-            fsl_replay::CallerLimits::default().spine.source,
-            &cancel,
+            limits.spine.source,
+            bounds.cancel(),
         )
         .unwrap()
         .into_value();
-        let limits = fsl_replay::CallerLimits::default();
-        let packages = fsl_model_intake::package_input([COUNTER_PACKAGE]).unwrap();
-        let models = spine::select(&parsed, &packages, limits.spine.model, &cancel)
-            .unwrap()
-            .into_value();
+        let packages =
+            fsl_model_intake::package_input([COUNTER_PACKAGE], &bounds, context.builder()).unwrap();
+        let models = spine::select(
+            &parsed,
+            &packages,
+            limits.spine.model,
+            &bounds,
+            context.builder(),
+        )
+        .unwrap()
+        .into_value();
         let checked = spine::check(
             &parsed,
             fsl_replay::spine::UnitCheckOptions::new(
@@ -1000,7 +1194,8 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 &models,
                 &DependencyInput::default(),
                 limits.spine,
-                &cancel,
+                &bounds,
+                context.builder(),
             ),
         )
         .unwrap()
@@ -1064,6 +1259,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             &[checked.source().reference().clone()],
             &binding,
             &AnalyzeLimits::published(DeadlineSupply::Unbounded),
+            &mut context,
         );
         assert_eq!(resolved.len(), 1, "the protocol request names one claim");
         let Some(ResolvedItem::Claim(claim)) = resolved.pop() else {
@@ -1108,11 +1304,12 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 expansion: fsl_eval::simulation::model::ExpansionLimits {
                     max_candidates: form.max_candidates,
                 },
-                meter: limits.accounting.0,
                 emit: limits.spine.package.emit(),
             },
         };
-        let system = fsl_eval::simulation::model::ModelSystem::new(simulation.clone()).unwrap();
+        let system =
+            fsl_eval::simulation::model::ModelSystem::new(simulation.clone(), &mut context)
+                .unwrap();
         let clause = checked
             .package()
             .checked()
@@ -1124,7 +1321,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             })
             .expect("the selected temporal clause is in the checked package");
         let letters = system
-            .clause_letters_with_identity(clause, system.identity_limits())
+            .clause_letters_with_identity(clause, system.identity_limits(), &context)
             .expect("the protocol formula has usable letters");
         let protocol = checked
             .package()
@@ -1139,7 +1336,12 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
         let protocol_subject = fsl_eval::model_subject::ProtocolSubject {
             model: fsl_eval::model_subject::ModelSubject {
                 simulation: simulation.clone(),
-                proof_bounds: form.proof_bounds.clone(),
+                proof_bounds: form
+                    .proof_bounds
+                    .iter()
+                    .map(|bound| bound.checked_copy(&bounds, context.builder()))
+                    .collect::<std::result::Result<Vec<_>, _>>()
+                    .expect("the fixture proof bounds fit the current context"),
             },
             protocol: protocol_binding.protocol.clone(),
             over: over.clone(),
@@ -1166,7 +1368,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 limits: form.limits,
                 ignore_memory_constraints: false,
             },
-            &cancel,
+            &mut context,
         )
         .expect("the protocol subject checks");
         let fsl_replay::ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
@@ -1176,8 +1378,10 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             simulation.clone(),
             &protocol_binding.protocol,
             &over,
+            &mut context,
         )
-        .expect("the protocol over reference resolves");
+        .expect("the protocol over reference resolves")
+        .expect("the fixture supplies the selected protocol object");
         let wire = fsl_replay::protocol_temporal_wire(
             &counterexample,
             &fsl_replay::outcome::ProtocolWire {
@@ -1242,7 +1446,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     "{wire}"
                 );
             }
-            assert_eq!(super::super::compare(&mut backends), Settlement::Agree);
+            assert_eq!(compare(&mut backends), Settlement::Agree);
         });
     }
 
@@ -1268,7 +1472,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     "{wire}"
                 );
             }
-            assert_eq!(super::super::compare(&mut honest), Settlement::Agree);
+            assert_eq!(compare(&mut honest), Settlement::Agree);
 
             let mut tampered = wire.clone();
             tampered["subject"]["capacities"]["Bound"] = json!("2");
@@ -1279,7 +1483,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             assert_eq!(honest.replay, Some(Recheck::ReproducedWithEvaluatedWitness));
             assert_eq!(forged.replay, Some(Recheck::Inconclusive));
             let mut pair = [honest, forged];
-            assert_eq!(super::super::compare(&mut pair), Settlement::Conflict);
+            assert_eq!(compare(&mut pair), Settlement::Conflict);
         });
     }
 
@@ -1312,16 +1516,16 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 forged.replay
             );
             let mut pair = [honest, forged];
-            assert_ne!(super::super::compare(&mut pair), Settlement::Agree);
+            assert_ne!(compare(&mut pair), Settlement::Agree);
         });
     }
 
     #[test]
     #[trace("TC-1193", "FR-448-AC-9")]
     #[implements("FR-448-AC-9")]
-    fn a_zero_accounting_limit_refuses_the_replay_and_the_item_is_not_compared() {
+    fn a_zero_value_limit_refuses_the_replay_and_the_item_is_not_compared() {
         let mut limits = fsl_replay::CallerLimits::default();
-        limits.accounting.0.work_units = 0;
+        limits.value.value_occurrences = 0;
         with_model_item(limits, |driver, item, wire| {
             let mut backends = ["en-1", "other"].map(|name| {
                 let mut candidate = refuted(name, wire.clone());
@@ -1335,10 +1539,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                     candidate.replay
                 );
             }
-            assert_eq!(
-                super::super::compare(&mut backends),
-                Settlement::NotCompared
-            );
+            assert_eq!(compare(&mut backends), Settlement::NotCompared);
         });
     }
 
@@ -1368,7 +1569,7 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
                 Some(Recheck::ReproducedWithEvaluatedWitness)
             );
             let mut agreeing = [refutation.clone(), refutation.clone()];
-            assert_eq!(super::super::compare(&mut agreeing), Settlement::Agree);
+            assert_eq!(compare(&mut agreeing), Settlement::Agree);
 
             let mut wrong_proof = refutation.clone();
             let record = wrong_proof.record.as_mut().unwrap();
@@ -1378,20 +1579,14 @@ temporal P using t0 over (c: M::Counter) clock "model-steps" on origin {
             record.as_object_mut().unwrap().remove("counterexample");
             wrong_proof.replay = None;
             let mut conflicting = [refutation, wrong_proof];
-            assert_eq!(
-                super::super::compare(&mut conflicting),
-                Settlement::Conflict
-            );
+            assert_eq!(compare(&mut conflicting), Settlement::Conflict);
 
             let unsupported = driver
                 .read_response(item, &BackendId::new("en-1"), UNSUPPORTED)
                 .unwrap();
             assert_eq!(unsupported.disposition, Negotiated::Unsupported);
             let mut uncomparable = [unsupported, conflicting[1].clone()];
-            assert_eq!(
-                super::super::compare(&mut uncomparable),
-                Settlement::NotCompared
-            );
+            assert_eq!(compare(&mut uncomparable), Settlement::NotCompared);
         });
     }
 

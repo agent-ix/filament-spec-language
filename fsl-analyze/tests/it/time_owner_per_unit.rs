@@ -7,15 +7,17 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::Cancel;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::diagnostic::Code;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_semantics::check::{AssemblyLimits, PackageDeclarations};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_units_with_cancel;
+use fsl_semantics::model::intake::admit_units;
 use fsl_semantics::model::key::object_type_node_key;
 use ix_trace_rs::trace;
 
 pub(super) fn declarations(sources: [&str; 2], documents: &[&[u8]]) -> PackageDeclarations {
     let context = fsl_cst::ParserContext::new();
-    let cancel = Cancel::new();
+    let fixture = FixtureContext::new();
+    let cancel = fixture.bounds().cancel();
     let units = [
         ("primary", "primary.native"),
         ("secondary", "secondary.native"),
@@ -39,16 +41,22 @@ pub(super) fn declarations(sources: [&str; 2], documents: &[&[u8]]) -> PackageDe
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect::<Vec<_>>();
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
-    let models = admit_units_with_cancel(
+    let packages = fsl_model_intake::package_input(
+        documents.iter().copied(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
+    let models = admit_units(
         &selections,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
     .with_parsed_operation_clauses(|text| {
-        fsl_forms::parse_clause_form(&context, text, fsl_cst::SyntaxLimits::default(), &cancel)
+        fsl_forms::parse_clause_form(&context, text, fsl_cst::SyntaxLimits::default(), cancel)
     })
     .unwrap();
     PackageDeclarations::assemble_units(
@@ -60,7 +68,8 @@ pub(super) fn declarations(sources: [&str; 2], documents: &[&[u8]]) -> PackageDe
         models,
         Vec::new(),
         AssemblyLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
     .with_unwritten_timed_members()
@@ -98,7 +107,10 @@ fn time_owner_uses_the_declaring_units_package_for_a_repeated_alias() {
             package: package.to_owned(),
             node: format!("ix://{package}/Call"),
         };
-        assert_eq!(declaration.model_node, object_type_node_key(&key).unwrap());
+        assert_eq!(
+            declaration.model_node,
+            object_type_node_key(&key, fixture_bounds(), fixture_storage()).unwrap()
+        );
     }
 
     // Only the primary package still has Call. Its node cannot satisfy the secondary reference.
@@ -139,20 +151,25 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
     };
     use fsl_eval::simulation::model::{ModelCheckInput, PopulationUniverse};
     use fsl_package::{AnalysisEmission, BarePackage, BareSupply};
-    use fsl_replay::HandoffSupply;
     use fsl_replay::spine::{
         admit_parsed_unit_list, check_units, parse, select_units, DependencyInput, ParseRequest,
         SpineLimits, UnitCheckOptions,
     };
+    use fsl_replay::HandoffSupply;
     use fsl_semantics::model::observation::{document_reference, DocumentProvision};
 
     let identity = timed_world::PACKAGE;
     let other = "test/first-time-owner";
     let selected_model = crate::zone_search::rpc_document();
     let other_model = timed_world::renamed_package(&timed_world::document(&["y"], &[]), other);
-    let sibling = timed_world::unit_text(other, crate::zone_search::TIMED, "time M dense unit ms;\n");
-    let packages = fsl_model_intake::package_input([other_model.as_slice(), selected_model.as_slice()])
-        .expect("both domain packages");
+    let sibling =
+        timed_world::unit_text(other, crate::zone_search::TIMED, "time M dense unit ms;\n");
+    let packages = fsl_model_intake::package_input(
+        [other_model.as_slice(), selected_model.as_slice()],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("both domain packages");
     let snapshot = crate::analyze_family_support::rpc_snapshot();
     let initial = document_reference(&snapshot).expect("the world names itself");
     let snapshots = DocumentProvision::from([(initial.clone(), snapshot)]);
@@ -199,23 +216,27 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             1,
         );
         let cancel = Cancel::new();
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let syntax = fsl_cst::SyntaxLimits::default();
-        let parsed = [("sibling", sibling.as_bytes()), ("selected", selected.as_bytes())]
-            .into_iter()
-            .map(|(name, bytes)| {
-                parse(
-                    &ParseRequest {
-                        source: &fsl_foundation::SourceIdentity::new("test", name),
-                        path: name,
-                        bytes,
-                    },
-                    syntax,
-                    &cancel,
-                )
-                .expect("the source unit parses")
-                .into_value()
-            })
-            .collect();
+        let parsed = [
+            ("sibling", sibling.as_bytes()),
+            ("selected", selected.as_bytes()),
+        ]
+        .into_iter()
+        .map(|(name, bytes)| {
+            parse(
+                &ParseRequest {
+                    source: &fsl_foundation::SourceIdentity::new("test", name),
+                    path: name,
+                    bytes,
+                },
+                syntax,
+                &cancel,
+            )
+            .expect("the source unit parses")
+            .into_value()
+        })
+        .collect();
         let dependencies = DependencyInput::default();
         let units = admit_parsed_unit_list(parsed, &dependencies).expect("the two source owners");
         let models = select_units(
@@ -223,7 +244,8 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             &packages,
             ModelNormalizationLimits::default(),
             syntax,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the two model selections admit")
         .into_value();
@@ -234,7 +256,8 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 &models,
                 &dependencies,
                 SpineLimits::default(),
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             ),
         )
         .expect("the native frontend checks the two linked timed units")
@@ -272,6 +295,7 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
             &units,
             &binding,
             &limits,
+            &mut fsl_replay_spine::route::route_ctx(fixture.bounds(), crate::route::storage()),
         );
         let settled = settle_run(
             AnalyzeRun {
@@ -314,10 +338,11 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
         let bytes = emission.package().bytes();
         let admitted = fsl_package::admit_checked_package(bytes, &packages, limits.read)
             .expect("strict reader admits both timed roots");
-        let mut budget = limits.read.native_join_budget();
-        let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+        let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+        let (_, witness_storage) = limits.read.execution_resources(witness_bounds.cancel());
+        let identities = fsl_package::identity_rows(&emission, &admitted, witness_bounds, &witness_storage)
             .expect("original identity witnesses");
-        let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+        let equality = fsl_package::equality_witness(&emission, &admitted, witness_bounds, &witness_storage)
             .expect("original equality witnesses");
         let bare = BarePackage::new(&admitted)
             .with_canonical_bytes(bytes)
@@ -326,7 +351,8 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                     identities: &identities,
                     equality: Some(&equality),
                 },
-                &mut budget,
+                witness_bounds,
+                &witness_storage,
             )
             .expect("original admitted witnesses join");
         assert_eq!(bare.canonical_bytes(), Some(bytes));
@@ -336,8 +362,14 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 package_bytes: bytes,
                 supply: HandoffSupply {
                     dependencies: &[],
-                    identities: &identities.to_bytes(&admitted).expect("identity bytes"),
-                    equality: Some(&equality.to_bytes(&admitted).expect("equality bytes")),
+                    identities: &identities
+                        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                        .expect("identity bytes"),
+                    equality: Some(
+                        &equality
+                            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+                            .expect("equality bytes"),
+                    ),
                     definition_catalog: &Default::default(),
                 },
                 subject: SubjectSelection::default(),
@@ -345,7 +377,6 @@ fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_ali
                 items: Some(&selections),
                 engines: &engines,
                 limits,
-                budget,
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,

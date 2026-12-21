@@ -27,7 +27,8 @@ fn induction_fixture(property: bool, base: bool) -> Fixture {
         .unwrap();
     let (_, origin, _) = package
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the fixture occurrences fit")
         .find(|(node, origin, _)| *node == body && origin.role().as_str() == "declaration")
         .expect("the selected property has a declaration occurrence");
     let claim = OccurrenceKey::new(body, origin);
@@ -78,21 +79,18 @@ impl ExternalProvider for InductionProvider {
             );
             answers.push(match index.get() {
                 0 => selection.proof_answer().unwrap(),
-                // Rebind the accounting index to defeat an index-only check.
+                // Return the proof selected for a different request index.
                 1 => request
                     .induction_selection(RequestIndex::new(0))
                     .unwrap()
                     .proof_answer()
-                    .unwrap()
-                    .with_accounting(
-                        AccountingRecord::new(index, AccountingSettlement::Result).unwrap(),
-                    ),
+                    .unwrap(),
                 2 => ProviderAnswer::new(index, item.kind(), ProviderVerdict::Proved).unwrap(),
                 3 => ProviderAnswer::new(
                     index,
                     item.kind(),
                     ProviderVerdict::Refuted {
-                        counterexample: vec![Value::Integer(Integer::zero())],
+                        counterexample: vec![Value::Integer(fixture_integer_value(0))],
                     },
                 )
                 .unwrap(),
@@ -120,15 +118,22 @@ impl ExternalProvider for InductionProvider {
                 }
                 9 => {
                     let scalar = request.scalar_query_selection(index).unwrap();
+                    let root = crate::route::TestRoot::with_cancel(cancel);
+                    let context = root.exec();
                     let Err(refusal) = provider::encode_scalar_smt_query(
                         &scalar,
                         &fsl_replay::SmtEncodingLimits::default(),
                         output,
-                        cancel,
+                        &context,
                     ) else {
                         panic!("an induction cannot be encoded as a division query")
                     };
-                    provider::scalar_smt_encoding_refusal_answer(&scalar, refusal, output)?
+                    provider::scalar_smt_encoding_refusal_answer(
+                        &scalar,
+                        refusal,
+                        &crate::route::TestRoot::with_cancel(cancel).exec(),
+                    )
+                    .expect("a fixture-bounded refusal answer fits")
                 }
                 _ => unreachable!(),
             });

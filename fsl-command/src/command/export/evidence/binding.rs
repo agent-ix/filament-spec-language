@@ -91,6 +91,7 @@ pub(super) fn bind(
     body: &Map<String, Value>,
     limits: RunLimits,
     overrides: &RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<Binding> {
     let obligation = member(body, "obligation");
     let profile = profile_of(member(body, "tool"));
@@ -131,10 +132,11 @@ pub(super) fn bind(
     }
     // The floor of a re-derivation is `any`, whatever the nested request says.
     export.floor = Floor::Any;
-    let assembled = match assemble_for_evidence(directory, bytes, &export, limits, overrides)? {
-        Rederived::Outcome(result) => return Ok(Binding::Unchanged(result)),
-        Rederived::Assembled(assembled) => *assembled,
-    };
+    let assembled =
+        match assemble_for_evidence(directory, bytes, &export, limits, overrides, cancel)? {
+            Rederived::Outcome(result) => return Ok(Binding::Unchanged(result)),
+            Rederived::Assembled(assembled) => *assembled,
+        };
     fsl_export::evidence::validate_binding(&assembled, obligation, body.get("package"))
         .map_err(super::settlement_error)?;
     Ok(Binding::Bound(Box::new(assembled)))

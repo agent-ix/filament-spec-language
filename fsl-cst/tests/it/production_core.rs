@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Executable core-production cases grounded in the shared complete-V1 grammar.
 
-use fsl_cst::{CompleteCause, CompleteCode, CstElement, CstNode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{
+    CompleteCause, CompleteCode, CstElement, CstNode, ParsedSource, Production, SyntaxLimits,
+};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

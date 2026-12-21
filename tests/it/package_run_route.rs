@@ -41,7 +41,7 @@ fn compile(directory: &Path, unit: &str, members: Value) {
     let mut request = json!({"models": [], "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "w60-unit",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     for (key, value) in members.as_object().into_iter().flatten() {
         request[key] = value.clone();
     }
@@ -433,7 +433,6 @@ fn step_profile_plan_tails_agree_between_source_and_strict_package_runs() {
                 let models = json!([{"format":"semantic-ir/2.0.0", "source":source("model.json")}]);
                 let synthesis = json!({
                     "declaration":"Reach", "initial":"initial.json", "policy":["Policy"],
-                    "i2":{"work_units":100_000_000_u64}
                 });
                 let from_source = run(
                     directory.path(),

@@ -15,11 +15,11 @@ use std::collections::BTreeMap;
 use super::{timed_fixture::Prepared, CheckedPackage, EmitLimits, V2ReadLimits};
 use crate::shared_world::{self, write_snapshot, ModelDocuments, OperationClauses, UnitSource};
 use filament_checked::key::DeclarationKey;
-use filament_exact::ScalarLimits;
-use filament_semantic_value::checking::CheckingLimits;
+use filament_exact::ValueLimits;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
+use fsl_replay_base::test_support::fixture_bounds;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
@@ -27,6 +27,36 @@ use serde_json::{json, Value as Json};
 
 pub(crate) const PACKAGE: &str = "test/timed";
 
+fn fixture_context() -> fsl_eval::context::EvalContext<'static> {
+    fsl_eval::context::EvalContext::route_root(
+        fixture_bounds(),
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    )
+}
+
+fn package_input_or_panic<T, E: std::fmt::Debug>(
+    result: Result<T, fsl_model_intake::ReadFailure<E>>,
+) -> T {
+    match result {
+        Ok(input) => input,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the timed fixture package input admits: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
+}
+
+fn link_or_stop(result: Result<CheckedPackage, fsl_package::EmitRefusal>) -> CheckedPackage {
+    match result {
+        Ok(package) => package,
+        Err(fsl_package::EmitRefusal::Stopped(stop)) => std::panic::panic_any(*stop),
+        Err(refusal) => panic!("timed fixture source owner links: {refusal:?}"),
+    }
+}
 pub(crate) fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
 }
@@ -371,15 +401,41 @@ pub(crate) fn try_refusals(
     profiles: &str,
     body: &str,
 ) -> Result<(), Vec<fsl_semantics::check::SemanticCheckRefusal>> {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let ctx = fixture_context();
+    let packages = package_input_or_panic(fsl_model_intake::package_input(
+        [document],
+        ctx.bounds(),
+        ctx.builder(),
+    ));
     let unit = unit_text(PACKAGE, profiles, body);
-    unit_declarations(&packages, &unit, true, "fr-239", "package")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .map(|_| ())
+    let declarations = unit_declarations(&packages, &unit, true, "fr-239", "package");
+    match Prepared::check(declarations, CheckMode::Linked, &ctx) {
+        Ok(_prepared) => Ok(()),
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals)) => {
+            if let Some(index) = refusals.iter().position(|refusal| {
+                matches!(
+                    refusal.cause.as_ref(),
+                    fsl_semantics::check::CheckCause::Stopped(_)
+                )
+            }) {
+                let refusal = refusals.swap_remove(index);
+                let fsl_semantics::check::CheckCause::Stopped(stop) = *refusal.cause else {
+                    unreachable!("the selected refusal carries a Stop")
+                };
+                std::panic::panic_any(stop);
+            }
+            Err(refusals)
+        }
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+            fsl_semantics::check::SourceUseRefusal::Budget(fsl_package::EmitRefusal::Stopped(stop)),
+        )) => std::panic::panic_any(*stop),
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal)) => {
+            panic!("the fixture source capture is admitted: {refusal:?}")
+        }
+        Err(fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+    }
 }
 
 /// [`world`] checked under a distinct source identity, for equal names in
@@ -638,7 +694,12 @@ fn world_built_in_with_protocol_selection_and_source(
     source_identity: &str,
     checked_package: &str,
 ) -> World {
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let ctx = fixture_context();
+    let packages = package_input_or_panic(fsl_model_intake::package_input(
+        documents.iter().copied(),
+        ctx.bounds(),
+        ctx.builder(),
+    ));
     let unit = unit_text(package, profiles, body);
     let declarations = unit_declarations(
         &packages,
@@ -647,14 +708,37 @@ fn world_built_in_with_protocol_selection_and_source(
         source_identity,
         checked_package,
     );
-    let prepared = Prepared::check(declarations, mode).unwrap_or_else(|failure| match failure {
-        fsl_semantics::check::SourcePreparedCheckRefusal::Check(refusals) => {
-            panic!("the unit checks: {refusals:?}")
-        }
-        fsl_semantics::check::SourcePreparedCheckRefusal::Source(refusal) => {
-            panic!("the explicit fixture capture allowance admits source: {refusal:?}")
-        }
-    });
+    let prepared = Prepared::check(declarations, mode, &ctx)
+        .unwrap_or_else(|failure| match failure {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals) => {
+                if let Some(index) = refusals.iter().position(|refusal| {
+                    matches!(
+                        refusal.cause.as_ref(),
+                        fsl_semantics::check::CheckCause::Stopped(_)
+                    )
+                }) {
+                    let refusal = refusals.swap_remove(index);
+                    let fsl_semantics::check::CheckCause::Stopped(stop) = *refusal.cause else {
+                        unreachable!("the selected refusal carries a Stop")
+                    };
+                    std::panic::panic_any(stop);
+                }
+                panic!("the unit checks: {refusals:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                fsl_semantics::check::SourceUseRefusal::Budget(
+                    fsl_package::EmitRefusal::Stopped(stop),
+                ),
+            ) => {
+                std::panic::panic_any(*stop)
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+        });
     let mut fields = json!({"phase": {"integer": "0"}, "inflight": {"boolean": false},
         "late": {"boolean": false}, "retried": {"boolean": false}});
     for (name, value) in extra.as_object().expect("extra fields") {
@@ -681,7 +765,7 @@ fn world_built_in_with_protocol_selection_and_source(
     };
     let initial = vec![documents.write("s0", package, vec![population])];
     World {
-        package: prepared.link().expect("the original prepared source owner"),
+        package: std::sync::Arc::new(link_or_stop(prepared.link())),
         documents,
         initial,
         extra: TimedExtra {
@@ -692,7 +776,7 @@ fn world_built_in_with_protocol_selection_and_source(
     }
 }
 
-pub(crate) const METER: ScalarLimits = ScalarLimits {
+pub(crate) const VALUE_LIMITS: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -701,9 +785,6 @@ pub(crate) const METER: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 impl World {
@@ -742,7 +823,8 @@ impl World {
 
     /// The reference of the object `key` of the world's `Call` type.
     pub(crate) fn reference(&self, key: &str) -> filament_exact::ObjectReference {
-        let (effective, universe) = fsl_semantics::model::observation::declared_type_universe_for(
+        let ctx = fixture_context();
+        let declared = fsl_semantics::model::observation::declared_type_universe_for(
             self.package.checked().model_selections(),
             &self.documents.packages,
             ModelNormalizationLimits::default(),
@@ -750,19 +832,37 @@ impl World {
                 package: self.extra.identity.clone(),
                 node: format!("ix://{}/Call", self.extra.identity),
             },
-        )
-        .expect("the universe derives")
-        .expect("Call is declared");
-        filament_exact::ObjectReference::new(
+            ctx.bounds(),
+            ctx.builder(),
+        );
+        let (effective, universe) = match declared {
+            Ok(Some(declared)) => declared,
+            Ok(None) => panic!("Call is declared"),
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(failure) => panic!("the timed fixture universe derives: {failure}"),
+        };
+        filament_exact::ObjectReference::construct(
             universe,
             effective,
-            filament_exact::ObjectId::new(key).expect("an id"),
+            filament_exact::ObjectId::construct(key.to_owned(), ctx.bounds(), ctx.builder())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+            ctx.bounds(),
+            ctx.builder(),
         )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
     }
 
     /// The model system over the world's universe.
     pub(crate) fn system(&self) -> ModelSystem<'_> {
-        ModelSystem::new(self.request()).expect("the system admits")
+        match ModelSystem::new(self.request(), &mut fixture_context()) {
+            Ok(system) => system,
+            Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                std::panic::panic_any(stop)
+            }
+            Err(failure) => panic!("timed fixture model admission succeeds: {failure}"),
+        }
     }
 
     /// FR-120's request of [`Self::system`].
@@ -785,7 +885,6 @@ impl World {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: METER,
                 emit: EmitLimits::fixture(),
             },
         }
@@ -863,7 +962,12 @@ fn refining_from_units(
     abstract_inflight: bool,
     secondary_source: bool,
 ) -> Result<Refining, Vec<(String, String, String)>> {
-    let packages = fsl_model_intake::package_input([abstract_document, concrete_document]).unwrap();
+    let ctx = fixture_context();
+    let packages = package_input_or_panic(fsl_model_intake::package_input(
+        [abstract_document, concrete_document],
+        ctx.bounds(),
+        ctx.builder(),
+    ));
     let abstract_package = serde_json::from_slice::<Json>(abstract_document).expect("JSON")
         ["package"]["identity"]
         .as_str()
@@ -915,34 +1019,66 @@ fn refining_from_units(
             .iter()
             .map(|(_, unit)| unit.selections().models.as_slice())
             .collect::<Vec<_>>();
-        let models = fsl_semantics::model::intake::admit_units_with_cancel(
-            &selections,
-            &packages,
-            ModelNormalizationLimits::default(),
-            &filament_exact::Cancel::new(),
-        )
-        .expect("both units select admitted models")
-        .with_parsed_operation_clauses(|text| {
-            fsl_forms::parse_clause_form(
-                &context,
-                text,
-                fsl_cst::SyntaxLimits::default(),
-                &filament_exact::Cancel::new(),
-            )
-        })
-        .expect("the model operations parse");
-        let declarations = fsl_semantics::check::PackageDeclarations::assemble_units(
-            "package".to_owned(),
-            units
-                .into_iter()
-                .map(|(parsed, unit)| (parsed.source().reference().clone(), unit))
-                .collect(),
-            models,
-            Vec::new(),
-            fsl_semantics::check::AssemblyLimits::default(),
-            &filament_exact::Cancel::new(),
-        )
-        .expect("the source units assemble");
+        let models = {
+            let ctx = fixture_context();
+            let admitted = fsl_semantics::model::intake::admit_units(
+                &selections,
+                &packages,
+                ModelNormalizationLimits::default(),
+                ctx.bounds(),
+                ctx.builder(),
+            );
+            let admitted = match admitted {
+                Ok(models) => models,
+                Err(fsl_semantics::model::intake::UnitIntakeRefusal {
+                    cause: fsl_semantics::model::intake::UnitIntakeCause::Stopped(stop),
+                    ..
+                }) => std::panic::panic_any(stop),
+                Err(refusal) => panic!("both units select admitted models: {refusal:?}"),
+            };
+            admitted
+                .with_parsed_operation_clauses(|text| {
+                    fsl_forms::parse_clause_form(
+                        &context,
+                        text,
+                        fsl_cst::SyntaxLimits::default(),
+                        &filament_exact::Cancel::new(),
+                    )
+                })
+                .expect("the model operations parse")
+        };
+        drop(selections);
+        let unit_inputs = units
+            .into_iter()
+            .map(|(parsed, unit)| (parsed.source().reference().clone(), unit))
+            .collect();
+        let declarations = {
+            let assembled = fsl_semantics::check::PackageDeclarations::assemble_units(
+                "package".to_owned(),
+                unit_inputs,
+                models,
+                Vec::new(),
+                fsl_semantics::check::AssemblyLimits::default(),
+                ctx.bounds(),
+                ctx.builder(),
+            );
+            match assembled {
+                Ok(declarations) => declarations,
+                Err(refusal) => {
+                    if let Some(stop) = refusal.errors().iter().find_map(|error| {
+                        match &error.cause {
+                            fsl_semantics::check::AssemblyCause::Stopped(stop) => {
+                                Some(stop.clone())
+                            }
+                            _ => None,
+                        }
+                    }) {
+                        std::panic::panic_any(stop);
+                    }
+                    panic!("the timed fixture source units assemble: {refusal:?}");
+                }
+            }
+        };
         declarations
     } else {
         shared_world::declarations(
@@ -962,12 +1098,36 @@ fn refining_from_units(
     .with_unwritten_timed_members()
     .with_unwritten_refinements();
     let regions = declarations.regions();
-    let graph = declarations
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
+    let ctx = fixture_context();
+    let prepared = Prepared::check(declarations, CheckMode::Linked, &ctx)
+        .map_err(|failure| match failure {
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Check(mut refusals) => {
+                if let Some(index) = refusals.iter().position(|refusal| {
+                    matches!(
+                        refusal.cause.as_ref(),
+                        fsl_semantics::check::CheckCause::Stopped(_)
+                    )
+                }) {
+                    let refusal = refusals.swap_remove(index);
+                    let fsl_semantics::check::CheckCause::Stopped(stop) = *refusal.cause else {
+                        unreachable!("the selected refusal carries a Stop")
+                    };
+                    std::panic::panic_any(stop);
+                }
+                refusals
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(
+                fsl_semantics::check::SourceUseRefusal::Budget(fsl_package::EmitRefusal::Stopped(
+                    stop,
+                )),
+            ) => std::panic::panic_any(*stop),
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Source(refusal) => {
+                panic!("the explicit fixture capture allowance admits source: {refusal:?}")
+            }
+            fsl_semantics::check::ContextSourcePreparedCheckRefusal::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+        })
         .map_err(|refusals| {
             refusals
                 .into_iter()
@@ -1013,7 +1173,7 @@ fn refining_from_units(
         None,
     );
     Ok(Refining {
-        package: CheckedPackage::link(graph),
+        package: link_or_stop(prepared.link()),
         packages,
         snapshots,
         concrete_initials: vec![concrete_initial],
@@ -1158,7 +1318,6 @@ impl Refining {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: METER,
                 emit: EmitLimits::fixture().with_read(V2ReadLimits::fixture()),
             },
         }

@@ -4,29 +4,18 @@
 //! that is not an option, it refuses; a `?` field takes no `absent` literal.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, Meter, OptionValue, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Integer, OptionValue, Outcome, Value, ValueType};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
+use fsl_semantics::check::SemanticCheckRefusal;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, storage};
+use crate::support::route;
 
 const RECORD: &str = "record P { a: Integer; b: Integer?; }\n\
                       record Q { a: Integer; v: Option<Integer>; }\n";
@@ -47,7 +36,7 @@ fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusa
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = PackageDeclarations::assemble(
+    let declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -65,24 +54,28 @@ fn compile(declarations: &str) -> Result<CheckedPackage, Vec<SemanticCheckRefusa
 }
 
 fn none() -> Value {
-    OptionValue::none(ValueType::Integer)
+    OptionValue::construct(ValueType::Integer, None, &bounds(), &storage())
+        .completed()
+        .expect("the none of Option<Integer> builds")
 }
 
 fn some(value: i64) -> Value {
-    OptionValue::present(ValueType::Integer, Value::Integer(Integer::from(value))).unwrap()
+    OptionValue::construct(
+        ValueType::Integer,
+        Some(Value::Integer(Integer::from(value))),
+        &bounds(),
+        &storage(),
+    )
+    .completed()
+    .expect("a present Option<Integer> builds")
 }
 
 /// The outcome of `name(arguments)`.
 fn call(package: &CheckedPackage, name: &str, arguments: Vec<Value>) -> Outcome<Value> {
-    let mut meter = Meter::new(UNLIMITED);
-    let evaluation = package
-        .call(
-            &QualifiedName::unqualified(name).expect("an identifier"),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
-        .expect("the call runs");
+    let name = QualifiedName::unqualified(name, &bounds(), &storage()).expect("an identifier");
+    let evaluation =
+        route::with_ctx(|ctx| package.call(&name, arguments, &ObjectEnvironment::default(), ctx))
+            .expect("the call runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
         panic!("a kernel outcome, not {:?}", evaluation.outcome);
     };

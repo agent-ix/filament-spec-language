@@ -20,13 +20,13 @@ pub(super) fn equivalent(
     let mut matched_right = driver::reserve(right.threads.len(), 1, owner)?;
     matched_right.resize(right.threads.len(), false);
     for (index, thread) in left.threads.iter().enumerate() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if !thread.alive {
             continue;
         }
         let mut target = None;
         for (at, candidate) in right.threads.iter().enumerate() {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if !candidate.alive || matched_right[at] {
                 continue;
             }
@@ -42,7 +42,7 @@ pub(super) fn equivalent(
         threads[index] = Some(target);
     }
     for (candidate, matched) in right.threads.iter().zip(&matched_right) {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if candidate.alive && !matched {
             return Ok(false);
         }
@@ -52,7 +52,7 @@ pub(super) fn equivalent(
     let mut used = driver::reserve(right.parallels.len(), 1, owner)?;
     used.resize(right.parallels.len(), false);
     for (index, parallel) in left.parallels.iter().enumerate() {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if !parallel.alive {
             continue;
         }
@@ -61,7 +61,7 @@ pub(super) fn equivalent(
         };
         let mut target = None;
         for (at, candidate) in right.parallels.iter().enumerate() {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if !candidate.alive || used[at] {
                 continue;
             }
@@ -84,7 +84,7 @@ pub(super) fn equivalent(
             return Ok(false);
         }
         for (child, candidate) in parallel.children.iter().zip(&candidate.children) {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             // Retired children cannot execute again. Their completed footprint
             // and transfer facts live in Summary, not this runtime index.
             match threads.get(child.0).copied().flatten() {
@@ -101,7 +101,7 @@ pub(super) fn equivalent(
         }
     }
     for (parallel, used) in right.parallels.iter().zip(&used) {
-        driver::work(owner, 1)?;
+        driver::work(owner)?;
         if parallel.alive && !used {
             return Ok(false);
         }
@@ -153,7 +153,7 @@ pub(super) fn equivalent(
             return Ok(false);
         }
         for (left, right) in left.captures.iter().zip(&right.captures) {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if !binding(*left, *right, &mut root)? {
                 return Ok(false);
             }
@@ -161,7 +161,7 @@ pub(super) fn equivalent(
         let mut left_bindings = left.bindings.entries(owner)?;
         let mut right_bindings = right.bindings.entries(owner)?;
         loop {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             match (left_bindings.next(), right_bindings.next()) {
                 (None, None) => break,
                 (Some((left_node, left)), Some((right_node, right))) => {
@@ -185,7 +185,7 @@ pub(super) fn equivalent(
     for (start, node, produced) in left.sends.entries() {
         let mut mapped_start = None;
         for (index, thread) in left.threads.iter().enumerate() {
-            driver::work(owner, 1)?;
+            driver::work(owner)?;
             if thread.alive && thread.start == *start {
                 let Some(mapped) = threads[index] else {
                     return Ok(false);
@@ -227,7 +227,7 @@ pub(super) fn equivalent(
         return Ok(false);
     }
     left.summary
-        .equivalent(&right.summary, &threads, &parallels, native, producers)
+        .equivalent(&right.summary, &threads, &parallels, native)
 }
 
 fn status_matches(left: Status, right: Status, parallels: &[Option<usize>]) -> bool {

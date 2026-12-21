@@ -3,7 +3,6 @@
 //! run names.
 
 use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use filament_exact::{LimitKind, ScalarLimits};
 use ix_trace_rs::implements;
 
 use crate::limits::model_check_limits::ModelCheckLimits;
@@ -53,20 +52,6 @@ impl ModelCheckLimit {
             Self::ExactProbMaxClocks => "max_clocks",
             Self::ExactProbMaxClockScale => "max_clock_scale",
             Self::ExactProbMaxClockCap => "max_clock_cap",
-            Self::EvaluationMeter { counter } => match counter {
-                LimitKind::IntegerBits => "integer_bits",
-                LimitKind::DecimalDigits => "decimal_digits",
-                LimitKind::ScaleExpansion => "scale_expansion",
-                LimitKind::TextInputBytes => "text_input_bytes",
-                LimitKind::TextScalars => "text_scalars",
-                LimitKind::NormalizedScalars => "normalized_scalars",
-                LimitKind::UnitEdges => "unit_edges",
-                LimitKind::ValueOccurrences => "value_occurrences",
-                LimitKind::WorkUnits => "work_units",
-                LimitKind::ResultUnits => "result_units",
-                LimitKind::ProjectionBytes => "projection_bytes",
-                LimitKind::LiveOccurrences => "live_occurrences",
-            },
             Self::MaxCandidates => "max_candidates",
             Self::SolverSteps => "max_solver_steps",
             Self::SmtMaxSolverSteps => "max_solver_steps",
@@ -96,6 +81,7 @@ impl ModelCheckLimit {
             Self::ZoneMaxZoneBytes => "max_zone_bytes",
             Self::ZoneMaxCheckWork => "max_check_work",
             Self::AnalysisRetainedBytes => "retained_bytes",
+            Self::StorageCheckerBytes => "checker_bytes",
             Self::TaskProductWork => "max_task_product_work",
             Self::MaxClocks => "max_clocks",
             Self::IdentityInputBytes => "input_bytes",
@@ -126,6 +112,7 @@ impl ModelCheckLimit {
             S::ZoneCheckMaxZoneBytes => Some(Self::ZoneMaxZoneBytes),
             S::ZoneCheckMaxCheckWork => Some(Self::ZoneMaxCheckWork),
             S::AnalysisRetainedBytes => Some(Self::AnalysisRetainedBytes),
+            S::StorageCheckerBytes => Some(Self::StorageCheckerBytes),
             S::I2InputBytes => Some(Self::I2InputBytes),
             S::I2Nodes => Some(Self::I2Nodes),
             S::I2Edges => Some(Self::I2Edges),
@@ -160,9 +147,6 @@ impl ModelCheckLimit {
             Self::ExactProbMaxClocks => "exact_prob.max_clocks",
             Self::ExactProbMaxClockScale => "exact_prob.max_clock_scale",
             Self::ExactProbMaxClockCap => "exact_prob.max_clock_cap",
-            Self::EvaluationMeter { counter } => {
-                crate::limits::AccountingLimits::setting_name(counter)
-            }
             Self::MaxCandidates => "expansion.max_candidates",
             Self::SolverSteps => "hybrid.max_solver_steps",
             Self::SmtMaxSolverSteps => "smt.max_solver_steps",
@@ -192,6 +176,7 @@ impl ModelCheckLimit {
             Self::ZoneMaxZoneBytes => "zone_check.max_zone_bytes",
             Self::ZoneMaxCheckWork => "zone_check.max_check_work",
             Self::AnalysisRetainedBytes => "analysis.retained_bytes",
+            Self::StorageCheckerBytes => "storage.checker_bytes",
             Self::TaskProductWork => "temporal.limits.max_task_product_work",
             Self::MaxClocks => "model_check.max_clocks",
             Self::IdentityInputBytes => "identity.input_bytes",
@@ -212,31 +197,11 @@ impl ModelCheckLimit {
     }
 }
 
-/// The configured bound for one evaluation counter.
-pub fn meter_bound(limits: &ScalarLimits, counter: LimitKind) -> u64 {
-    match counter {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::DecimalDigits => limits.decimal_digits,
-        LimitKind::ScaleExpansion => limits.scale_expansion,
-        LimitKind::TextInputBytes => limits.text_input_bytes,
-        LimitKind::TextScalars => limits.text_scalars,
-        LimitKind::NormalizedScalars => limits.normalized_scalars,
-        LimitKind::UnitEdges => limits.unit_edges,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        LimitKind::ResultUnits => limits.result_units,
-        LimitKind::ProjectionBytes => limits.projection_bytes,
-        // The live-occurrence cap is session-level and is not in ScalarLimits.
-        LimitKind::LiveOccurrences => 1_048_576,
-    }
-}
-
 impl ReachedLimit {
     /// Read a closed native limit/setting pair through the existing limit owner.
     /// The value remains the original configured allowance, including zero.
     #[implements("FR-630-AC-14")]
     pub fn from_wire(name: &str, setting: &str, value: u64) -> Option<Self> {
-        use filament_exact::LimitKind;
         [
             ModelCheckLimit::MaxStates,
             ModelCheckLimit::MaxTransitions,
@@ -281,6 +246,7 @@ impl ReachedLimit {
             ModelCheckLimit::ZoneMaxZoneBytes,
             ModelCheckLimit::ZoneMaxCheckWork,
             ModelCheckLimit::AnalysisRetainedBytes,
+            ModelCheckLimit::StorageCheckerBytes,
             ModelCheckLimit::TaskProductWork,
             ModelCheckLimit::MaxClocks,
             ModelCheckLimit::IdentityInputBytes,
@@ -309,42 +275,6 @@ impl ReachedLimit {
             ModelCheckLimit::Statistical(
                 crate::limits::statistical_limits::StatisticalLimit::MaxSampleSteps { value },
             ),
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::IntegerBits,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::DecimalDigits,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::ScaleExpansion,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::TextInputBytes,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::TextScalars,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::NormalizedScalars,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::UnitEdges,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::ValueOccurrences,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::WorkUnits,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::ResultUnits,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::ProjectionBytes,
-            },
-            ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::LiveOccurrences,
-            },
         ]
         .into_iter()
         .find(|limit| limit.as_str() == name && limit.setting() == setting)
@@ -357,7 +287,6 @@ mod tests {
     use crate::limits::model_check_limits::{ExactProbLimit, ExactProbLimits};
     use crate::limits::statistical_limits::StatisticalLimit;
     use crate::result::terminal_data::ModelCheckLimit;
-    use filament_exact::LimitKind;
     use ix_trace_rs::trace;
 
     #[test]
@@ -398,6 +327,11 @@ mod tests {
         assert_eq!(limits.max_rational_bits, 65_536);
         assert_eq!(limits.max_policy_iterations, 10_000);
         assert_eq!(limits.max_witness_paths, 1_024);
+        assert_eq!(limits.max_state_edge_visits, 1_000_000_000);
+        assert_eq!(
+            limits.value_of(ExactProbLimit::MaxStateEdgeVisits),
+            Some(limits.max_state_edge_visits)
+        );
         assert_eq!(
             limits.model.used().map(|(limit, _)| limit),
             [
@@ -439,21 +373,7 @@ mod tests {
 
     #[trace("TC-521", "FR-126-AC-19")]
     #[test]
-    fn evaluation_meter_stop_names_the_accounting_setting() {
-        assert_eq!(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits
-            }
-            .setting(),
-            "accounting.work_units"
-        );
-        assert_eq!(
-            ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::IntegerBits
-            }
-            .as_str(),
-            "integer_bits"
-        );
+    fn candidate_stop_names_the_expansion_setting() {
         assert_eq!(
             ModelCheckLimit::MaxCandidates.setting(),
             "expansion.max_candidates"
@@ -501,24 +421,6 @@ mod tests {
                 ("max_clock_scale", "exact_prob.max_clock_scale")
             }
             ModelCheckLimit::ExactProbMaxClockCap => ("max_clock_cap", "exact_prob.max_clock_cap"),
-            ModelCheckLimit::EvaluationMeter { counter } => match counter {
-                LimitKind::IntegerBits => ("integer_bits", "accounting.integer_bits"),
-                LimitKind::DecimalDigits => ("decimal_digits", "accounting.decimal_digits"),
-                LimitKind::ScaleExpansion => ("scale_expansion", "accounting.scale_expansion"),
-                LimitKind::TextInputBytes => ("text_input_bytes", "accounting.text_input_bytes"),
-                LimitKind::TextScalars => ("text_scalars", "accounting.text_scalars"),
-                LimitKind::NormalizedScalars => {
-                    ("normalized_scalars", "accounting.normalized_scalars")
-                }
-                LimitKind::UnitEdges => ("unit_edges", "accounting.unit_edges"),
-                LimitKind::ValueOccurrences => {
-                    ("value_occurrences", "accounting.value_occurrences")
-                }
-                LimitKind::WorkUnits => ("work_units", "accounting.work_units"),
-                LimitKind::ResultUnits => ("result_units", "accounting.result_units"),
-                LimitKind::ProjectionBytes => ("projection_bytes", "accounting.projection_bytes"),
-                LimitKind::LiveOccurrences => ("live_occurrences", "evaluation.live_occurrences"),
-            },
             ModelCheckLimit::MaxCandidates => ("max_candidates", "expansion.max_candidates"),
             ModelCheckLimit::ValueCheckMaxCases => ("max_cases", "value_check.max_cases"),
             ModelCheckLimit::ContractCheckMaxCases => ("max_cases", "contract_check.max_cases"),
@@ -609,6 +511,7 @@ mod tests {
             ModelCheckLimit::ZoneMaxZoneBytes => ("max_zone_bytes", "zone_check.max_zone_bytes"),
             ModelCheckLimit::ZoneMaxCheckWork => ("max_check_work", "zone_check.max_check_work"),
             ModelCheckLimit::AnalysisRetainedBytes => ("retained_bytes", "analysis.retained_bytes"),
+            ModelCheckLimit::StorageCheckerBytes => ("checker_bytes", "storage.checker_bytes"),
             ModelCheckLimit::TaskProductWork => (
                 "max_task_product_work",
                 "temporal.limits.max_task_product_work",
@@ -632,7 +535,7 @@ mod tests {
 
     /// Every limit, one instance per variant, meter and statistical budget.
     fn every_limit() -> Vec<ModelCheckLimit> {
-        let mut all = vec![
+        let all = vec![
             ModelCheckLimit::CompensationMaxDefinitions,
             ModelCheckLimit::CompensationMaxRegistrations,
             ModelCheckLimit::CompensationMaxOrderNodes,
@@ -695,6 +598,7 @@ mod tests {
             ModelCheckLimit::ZoneMaxZoneBytes,
             ModelCheckLimit::ZoneMaxCheckWork,
             ModelCheckLimit::AnalysisRetainedBytes,
+            ModelCheckLimit::StorageCheckerBytes,
             ModelCheckLimit::TaskProductWork,
             ModelCheckLimit::MaxClocks,
             ModelCheckLimit::IdentityInputBytes,
@@ -703,23 +607,6 @@ mod tests {
             ModelCheckLimit::CertificateMaxWorkingBytes,
             ModelCheckLimit::CertificateMaxRank,
         ];
-        all.extend(
-            [
-                LimitKind::IntegerBits,
-                LimitKind::DecimalDigits,
-                LimitKind::ScaleExpansion,
-                LimitKind::TextInputBytes,
-                LimitKind::TextScalars,
-                LimitKind::NormalizedScalars,
-                LimitKind::UnitEdges,
-                LimitKind::ValueOccurrences,
-                LimitKind::WorkUnits,
-                LimitKind::ResultUnits,
-                LimitKind::ProjectionBytes,
-                LimitKind::LiveOccurrences,
-            ]
-            .map(|counter| ModelCheckLimit::EvaluationMeter { counter }),
-        );
         all
     }
 

@@ -19,7 +19,8 @@ use filament_contract_model::{
     CheckedScalarOperandRange,
 };
 use filament_exact::NodeKey;
-use filament_exact::{Cancel, Integer, Value, ValueType};
+use filament_exact::{Integer, Value, ValueType};
+use fsl_foundation::exec::Exec;
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
@@ -30,7 +31,8 @@ use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;
 
 use super::call::{
-    admit_model_arguments, admit_unit_bounds, bind_arguments, convert_call_failure, select,
+    admit_model_arguments, admit_unit_bounds, bind_arguments, convert_call_failure, copy_arguments,
+    select, stop_refusal,
 };
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
 use crate::spine::call_site::value_identity::callable_parameter_keys;
@@ -281,7 +283,8 @@ use super::call::call_run as fault;
 /// given.
 ///
 /// `Err` is [`super::run`]'s own refusal for the call's admission, and its
-/// internal failure. `cancel` is polled as [`super::run`] polls it.
+/// internal failure. It runs under the caller's route context `exec`, as
+/// [`super::run`] does.
 #[implements("FR-367-AC-5")]
 pub fn bind_scalar_operands<W: super::SourceWriter>(
     admitted: &CheckedPackageV2,
@@ -290,7 +293,7 @@ pub fn bind_scalar_operands<W: super::SourceWriter>(
     call: &Call,
     occurrence: &ScalarOccurrence,
     environment: &ObjectEnvironment,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Result<BindOutcome, Box<RunRefusal>> {
     let graph = WireGraph::new(
         admitted
@@ -298,15 +301,20 @@ pub fn bind_scalar_operands<W: super::SourceWriter>(
             .nodes
             .iter()
             .map(|node| &node.node_id),
+        exec.bounds(),
+        exec.storage().budget(),
     )
-    .map_err(|_| fault("admitted-node-ids-rebuild-structural-keys"))?;
+    .map_err(|error| match error {
+        fsl_package_base::wire_id::WireIdError::Stopped(stop) => stop_refusal(exec, stop),
+        _ => fault("admitted-node-ids-rebuild-structural-keys"),
+    })?;
     let package = Package {
         admitted,
         graph: &graph,
         models,
         checked: checked.package(),
     };
-    match bind::<W>(&package, call, occurrence, environment, cancel) {
+    match bind::<W>(&package, call, occurrence, environment, exec) {
         Ok(bound) => Ok(BindOutcome::Bound(bound)),
         Err(Halt::Refused(refusal)) => Ok(BindOutcome::Refused(refusal)),
         Err(Halt::Run(refusal)) => Err(refusal),
@@ -334,11 +342,11 @@ fn bind<W: super::SourceWriter>(
     call: &Call,
     occurrence: &ScalarOccurrence,
     objects: &ObjectEnvironment,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Result<BoundScalarOperands, Halt> {
     let checked = package.checked;
-    let selected = select(checked, &call.function)?;
-    let arguments = bind_arguments(selected.parameters, &call.arguments)?;
+    let selected = select(checked, &call.function, exec)?;
+    let arguments = bind_arguments(selected.parameters, copy_arguments(&call.arguments, exec)?)?;
     let types = checked.checked().scope().types();
     admit_model_arguments(
         package.models.models(),
@@ -346,28 +354,22 @@ fn bind<W: super::SourceWriter>(
         selected.parameters,
         &arguments,
         objects,
+        exec,
     )?;
-    admit_unit_bounds(
-        &CompositeBounds::of(package.models.models().iter().map(|model| &model.view)),
-        types,
-        selected.parameters,
-        &arguments,
-        None,
-    )?;
-    admit_values(
-        selected.parameters,
-        &arguments,
-        call,
-        objects,
-        types,
-        cancel,
-    )?;
+    let composite = CompositeBounds::of(
+        package.models.models().iter().map(|model| &model.view),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|stop| stop_refusal(exec, stop))?;
+    admit_unit_bounds(&composite, types, selected.parameters, &arguments, None, exec)?;
+    admit_values(selected.parameters, &arguments, call, objects, types, exec)?;
     let (application, origin) = locate::<W>(checked, package.graph, call, occurrence)?;
     let operands = package
         .admitted
         .scalar_application_operands(&application, &origin)
         .map_err(BindRefusal::Operands)?;
-    let resolver = Resolver::new(package, call, selected.parameters, &arguments)?;
+    let resolver = Resolver::new(package, call, selected.parameters, &arguments, exec)?;
     let operands = resolver.bind(&operands)?;
     Ok(BoundScalarOperands {
         occurrence: occurrence.clone(),
@@ -382,21 +384,22 @@ fn admit_values(
     call: &Call,
     objects: &ObjectEnvironment,
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    cancel: &Cancel,
+    exec: &Exec,
 ) -> Result<(), Box<RunRefusal>> {
+    let cancel = exec.bounds().cancel();
     let cancelled = |cause| Box::new(RunRefusal::Cancelled(cause));
     if let Some(cause) = cancel.cause() {
         return Err(cancelled(cause));
     }
-    let mut run =
-        filament_semantic_value::supplied_stop::SuppliedRun::new(call.supplied, cancel.clone())
-            .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?;
-    fsl_eval::value::admit_arguments(parameters, arguments, objects, types, &mut run).map_err(
-        |failure| match failure {
-            filament_eval::CallFailure::Cancelled(cause) => cancelled(cause),
-            other => convert_call_failure(other),
-        },
-    )?;
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        call.supplied,
+        bounds.clone(),
+        storage.clone(),
+    )
+    .map_err(|stop| Box::new(RunRefusal::Supplied(stop)))?;
+    fsl_eval::value::admit_arguments(parameters, arguments, objects, types, &mut run, bounds, storage)
+        .map_err(|failure| convert_call_failure(failure, exec))?;
     match cancel.tripped() {
         Some(cause) => Err(cancelled(cause)),
         None => Ok(()),
@@ -405,15 +408,27 @@ fn admit_values(
 
 /// For each declared parameter, the index of its argument in
 /// [`Call::arguments`]. The join was admitted, so each parameter has one.
-fn supplied_positions(parameters: &[(String, ValueType)], call: &Call) -> Vec<usize> {
-    parameters
-        .iter()
-        .filter_map(|(name, _)| {
-            call.arguments
-                .iter()
-                .position(|argument| argument.parameter == *name)
-        })
-        .collect()
+fn supplied_positions(
+    parameters: &[(String, ValueType)],
+    call: &Call,
+    exec: &Exec,
+) -> Result<Vec<usize>, Box<RunRefusal>> {
+    let mut positions = Vec::new();
+    for (name, _) in parameters {
+        exec.bounds()
+            .poll()
+            .map_err(|stop| stop_refusal(exec, stop))?;
+        for (index, argument) in call.arguments.iter().enumerate() {
+            exec.bounds()
+                .poll()
+                .map_err(|stop| stop_refusal(exec, stop))?;
+            if argument.parameter == *name {
+                positions.push(index);
+                break;
+            }
+        }
+    }
+    Ok(positions)
 }
 
 /// Check `occurrence` as FR-357's operator entry checks a claim's scalar
@@ -474,10 +489,17 @@ fn locate<W: super::SourceWriter>(
     Ok((application, checked_origin))
 }
 
+/// A bound operand's value: an inline literal, or the admitted argument
+/// it reads, borrowed rather than copied.
+enum OperandValue<'a> {
+    Literal(i128),
+    Argument(&'a Integer),
+}
+
 /// A bound operand before the `i64` check.
-struct Resolved {
+struct Resolved<'a> {
     ordinal: u64,
-    value: Integer,
+    value: OperandValue<'a>,
     range: CheckedScalarOperandRange,
     source: OperandSource,
 }
@@ -496,6 +518,8 @@ struct Resolver<'a> {
     arguments: &'a [Value],
     /// Their indices in `Call.arguments`, in declared parameter order.
     supplied_at: Vec<usize>,
+    /// The route context an argument operand is spelled under.
+    exec: &'a Exec<'a>,
 }
 );
 
@@ -507,6 +531,7 @@ impl<'a> Resolver<'a> {
         call: &Call,
         parameters: &'a [(String, ValueType)],
         arguments: &'a [Value],
+        exec: &'a Exec<'a>,
     ) -> Result<Self, Box<RunRefusal>> {
         let checked = package.checked;
         let callable = checked
@@ -515,16 +540,15 @@ impl<'a> Resolver<'a> {
             .callable(&call.function)
             .ok_or_else(|| fault("selected-function-is-callable"))?;
         let parameter_nodes = callable_parameter_keys(checked, &callable)
-            .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?
-            .into_iter()
-            .collect();
+            .map_err(|fault| Box::new(RunRefusal::Fault(fault)))?;
         Ok(Self {
             ir: package.admitted,
             graph: package.graph,
             parameters,
             parameter_nodes,
             arguments,
-            supplied_at: supplied_positions(parameters, call),
+            supplied_at: supplied_positions(parameters, call, exec)?,
+            exec,
         })
     }
     );
@@ -533,32 +557,49 @@ impl<'a> Resolver<'a> {
     /// Resolve every operand's source in ordinal order, then check each
     /// value for `i64`, lowest ordinal first.
     fn bind(&self, operands: &[CheckedScalarOperand]) -> Result<Vec<BoundOperand>, Halt> {
-        let resolved = operands
-            .iter()
-            .map(|operand| self.resolve(operand))
-            .collect::<Result<Vec<_>, _>>()?;
-        resolved
-            .into_iter()
-            .map(|operand| {
-                let text = operand.value.to_string();
-                let value = text
-                    .parse::<i64>()
-                    .map_err(|_| BindRefusal::OperandNotNative {
+        let mut resolved = Vec::new();
+        for operand in operands {
+            self.exec
+                .bounds()
+                .poll()
+                .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
+            resolved.push(self.resolve(operand)?);
+        }
+        let mut bound = Vec::new();
+        for operand in resolved {
+            self.exec
+                .bounds()
+                .poll()
+                .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
+            let value = match operand.value {
+                OperandValue::Literal(value) => {
+                    i64::try_from(value).map_err(|_| BindRefusal::OperandNotNative {
                         ordinal: operand.ordinal,
-                        value: text,
-                    })?;
-                Ok(BoundOperand {
-                    ordinal: operand.ordinal,
-                    value,
-                    range: operand.range,
-                    source: operand.source,
-                })
-            })
-            .collect()
+                        value: value.to_string(),
+                    })?
+                }
+                OperandValue::Argument(value) => {
+                    let text = value
+                        .to_decimal_text(self.exec.bounds(), self.exec.storage().budget())
+                        .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
+                    text.parse::<i64>().map_err(|_| BindRefusal::OperandNotNative {
+                        ordinal: operand.ordinal,
+                        value: text.as_str().to_owned(),
+                    })?
+                }
+            };
+            bound.push(BoundOperand {
+                ordinal: operand.ordinal,
+                value,
+                range: operand.range,
+                source: operand.source,
+            });
+        }
+        Ok(bound)
     }
     );
 
-    fn resolve(&self, operand: &CheckedScalarOperand) -> Result<Resolved, Halt> {
+    fn resolve(&self, operand: &CheckedScalarOperand) -> Result<Resolved<'a>, Halt> {
         let ordinal = operand.ordinal;
         let resolved = |value, source| Resolved {
             ordinal,
@@ -569,7 +610,7 @@ impl<'a> Resolver<'a> {
         let id = match &operand.child {
             CheckedScalarOperandChild::InlineLiteral { .. } => {
                 return Ok(resolved(
-                    Integer::from(operand.range.lower),
+                    OperandValue::Literal(operand.range.lower),
                     OperandSource::InlineLiteral,
                 ));
             }
@@ -577,8 +618,13 @@ impl<'a> Resolver<'a> {
         };
         let node = self
             .graph
-            .key(id)
-            .map_err(|_| Halt::Run(fault("operand-child-id-is-a-wire-node-id")))?;
+            .key(id, self.exec.bounds(), self.exec.storage().budget())
+            .map_err(|error| match error {
+                fsl_package_base::wire_id::WireIdError::Stopped(stop) => {
+                    Halt::Run(stop_refusal(self.exec, stop))
+                }
+                _ => Halt::Run(fault("operand-child-id-is-a-wire-node-id")),
+            })?;
         let declaration = self
             .ir
             .parameter_declaration(id)
@@ -592,11 +638,18 @@ impl<'a> Resolver<'a> {
                 }
             })?;
         let level = declaration.level.to_string();
-        let Some(position) = self
-            .parameter_nodes
-            .iter()
-            .position(|node_id| *node_id == node)
-        else {
+        let mut position = None;
+        for (index, node_id) in self.parameter_nodes.iter().enumerate() {
+            self.exec
+                .bounds()
+                .poll()
+                .map_err(|stop| Halt::Run(stop_refusal(self.exec, stop)))?;
+            if *node_id == node {
+                position = Some(index);
+                break;
+            }
+        }
+        let Some(position) = position else {
             return Err(Halt::Refused(BindRefusal::OperandNotArgument {
                 ordinal,
                 parameter: declaration.name.to_string(),
@@ -616,7 +669,7 @@ impl<'a> Resolver<'a> {
             return Err(Halt::Run(fault("integer-operand-has-an-integer-argument")));
         };
         Ok(resolved(
-            value.clone(),
+            OperandValue::Argument(value),
             OperandSource::Argument {
                 argument: *argument,
                 parameter: name.clone(),

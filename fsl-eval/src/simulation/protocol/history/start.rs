@@ -55,7 +55,9 @@ pub(super) fn program(
     let epoch = producers.promote(Site::Start, None, ReferenceOrigins::default(), &prefix)?;
     let mut captures = super::driver::capacity(program.captures.len(), native.owner)?;
     for (index, capture) in program.captures.iter().enumerate() {
-        candidates.charge().map_err(Stop::Expansion)?;
+        candidates
+            .charge(&mut super::admission::diagnostic_context(native.owner))
+            .map_err(Stop::Expansion)?;
         let original = match &capture.initializer {
             CaptureInitializer::Source(body) => {
                 native.evaluate(Some(body), None, &prefix, producers)?
@@ -126,7 +128,9 @@ pub(super) fn enabled(
             let trigger = roots
                 .trigger
                 .ok_or_else(|| ProtocolRefusal::fault("an-each-guard-has-its-selected-trigger"))?;
-            candidates.charge().map_err(Stop::Expansion)?;
+            candidates
+                .charge(&mut super::admission::diagnostic_context(native.owner))
+                .map_err(Stop::Expansion)?;
             let result = match guard {
                 ActivationGuard::Source(body) => native.evaluate(
                     Some(body),
@@ -217,14 +221,14 @@ impl Started {
         if !path.steps.is_empty() {
             return Err(ProtocolRefusal::fault("a-start-enters-its-native-root-thread").into());
         }
-        super::driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
+        super::driver::work(owner)?;
         if configuration.lifecycle.contains_key(&path.instance) {
             return Err(
                 ProtocolRefusal::fault("a-new-instance-uses-its-original-free-ordinal").into(),
             );
         }
         owner.retain(3 * 256).map_err(ProjectionStop::Owned)?;
-        super::driver::work(owner, configuration.lifecycle.len().saturating_add(1))?;
+        super::driver::work(owner)?;
         owner.retain(256).map_err(ProjectionStop::Owned)?;
         super::witness::reserve_one(&mut configuration.threads, owner, 256)?;
         let index = super::driver::ThreadIndex(configuration.threads.len());

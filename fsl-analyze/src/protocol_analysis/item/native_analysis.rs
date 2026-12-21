@@ -3,7 +3,7 @@
 
 use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
 use fsl_engine_protocol::protocol_analysis::{RunBudget, RunLimit};
@@ -15,6 +15,7 @@ use fsl_replay::settle::protocol_analysis::{
 };
 use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
 use fsl_route::Mode;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 struct AnalyzerRoutePreparation;
@@ -82,15 +83,10 @@ fn accounting(
         });
     }
     if let Some(reached) = reached {
-        if !matches!(
-            reached.limit,
-            fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
-        ) {
-            crate::analyze::accounting::update(&mut accounting, |record| {
-                record.set_limit(reached.limit.as_str(), reached.value)?;
-                record.mark_reached(reached.limit.as_str())
-            });
-        }
+        crate::analyze::accounting::update(&mut accounting, |record| {
+            record.set_limit(reached.limit.as_str(), reached.value)?;
+            record.mark_reached(reached.limit.as_str())
+        });
     }
     accounting
 }
@@ -103,6 +99,7 @@ fn finished(
     artifact: Option<ProtocolAnalysisArtifact>,
     controls: (Option<RunBudget>, Option<RunLimit>),
     output: &mut OutputAdmission,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> EngineReport {
     crate::analyze::finish_protocol_analysis(
         index,
@@ -111,6 +108,7 @@ fn finished(
         artifact,
         accounting(index, controls),
         output,
+        ctx,
     )
 }
 
@@ -124,15 +122,18 @@ fn projection(
     output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let premises = fsl_replay::spine::protocol_premises_from_view(package, &request.protocol);
+    let root = crate::analyze::RouteRoot::new(fsl_foundation::default_value_limits(), cancel);
+    let exec = root.exec();
+    let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
     let (completed, budget) = fsl_engine_protocol::protocol_analysis::project::project_native(
-        package, request, premises, cancel, output,
+        package, request, premises, cancel, &wire,
     );
     let (result, controls) =
-        settle_protocol_projection(index, engine.id().clone(), completed, budget, output);
+        settle_protocol_projection(index, engine.id().clone(), completed, budget, &exec);
     let report = match result {
         Ok((terminal, artifact)) => {
             return Ok(finished(
-                index, engine, terminal, artifact, controls, output,
+                index, engine, terminal, artifact, controls, output, &exec,
             ))
         }
         Err((_observations, ProjectionRefusal::Retention(error))) => {
@@ -167,22 +168,24 @@ fn realizability<'p>(
     engine: &Engine,
     package: &'p CheckedPackageV2,
     request: &RealizabilityRequest<'p>,
-    cancel: &Cancel,
+    (value, cancel): (ValueLimits, &Cancel),
     output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    let root = crate::analyze::RouteRoot::new(value, cancel);
+    let mut exec = root.exec();
     let (completed, budget) = fsl_engine_protocol::protocol_analysis::realize::realize_native(
         package,
         request,
-        cancel,
         &AnalyzerRoutePreparation,
         output,
+        &mut exec,
     );
     let (result, controls) =
-        settle_protocol_realizability(index, engine.id().clone(), completed, budget, output);
+        settle_protocol_realizability(index, engine.id().clone(), completed, budget, &exec);
     let report = match result {
         Ok((terminal, artifact)) => {
             return Ok(finished(
-                index, engine, terminal, artifact, controls, output,
+                index, engine, terminal, artifact, controls, output, &exec,
             ))
         }
         Err((_observations, RealizabilityRefusal::Comparison(error))) => {
@@ -204,12 +207,24 @@ fn realizability<'p>(
         )) => invalid(refusal.cause()),
         Err((
             _observations,
+            RealizabilityRefusal::Stopped(stop)
+            | RealizabilityRefusal::Protocol(ProtocolRefusal::InitialStop(stop)),
+        )) => EngineReport::Refused(crate::analyze::items::native_construction(stop)),
+        Err((_observations, RealizabilityRefusal::Admission(failure)))
+            if matches!(*failure, AdmissionFailure::Stopped(_)) =>
+        {
+            let AdmissionFailure::Stopped(stop) = *failure else {
+                return Ok(invariant_report());
+            };
+            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+        }
+        Err((
+            _observations,
             RealizabilityRefusal::View(_)
             | RealizabilityRefusal::Premises(_)
             | RealizabilityRefusal::Admission(_)
             | RealizabilityRefusal::Protocol(_)
-            | RealizabilityRefusal::UnnamedNode(_)
-            | RealizabilityRefusal::Stopped(_),
+            | RealizabilityRefusal::UnnamedNode(_),
         )) => invariant_report(),
     };
     Ok(report.with_accounting(accounting(index, controls)))
@@ -253,11 +268,13 @@ pub(crate) fn projection_item_owned<'a>(
 }
 
 /// Analyze one native strategy search, retaining its original request and output owner.
+/// The search runs under the request's `value` limits and the item's cancel handle.
 #[implements("FR-276-AC-7")]
 pub fn realizability_item<'a>(
     index: RequestIndex,
     package: &'a CheckedPackageV2,
     request: RealizabilityRequest<'a>,
+    value: ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -266,7 +283,7 @@ pub fn realizability_item<'a>(
         Mode::Unbounded,
         BACKEND_ID,
         move |cancel, engine, _claim, _diagnostic, output| {
-            realizability(index, engine, package, &request, cancel, output)
+            realizability(index, engine, package, &request, (value, cancel), output)
         },
     )
 }
@@ -276,6 +293,7 @@ pub(crate) fn realizability_item_owned<'a>(
     index: RequestIndex,
     package: Box<CheckedPackageV2>,
     request: RealizabilityRequest<'a>,
+    value: ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -284,68 +302,7 @@ pub(crate) fn realizability_item_owned<'a>(
         Mode::Unbounded,
         BACKEND_ID,
         move |cancel, engine, _claim, _diagnostic, output| {
-            realizability(index, engine, &package, &request, cancel, output)
+            realizability(index, engine, &package, &request, (value, cancel), output)
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use fsl_replay::outcome::accounting::AccountingError;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-621-AC-37", "FR-621-AC-38")]
-    fn native_protocol_accounting_retains_exact_stops_and_first_error() {
-        let budget = RunBudget {
-            max_states: 17,
-            max_transitions: 23,
-        };
-        for (limit, value) in [
-            (fsl_replay::ModelCheckLimit::MaxStates, 17),
-            (fsl_replay::ModelCheckLimit::MaxTransitions, 23),
-        ] {
-            let held = accounting(
-                RequestIndex::new(3),
-                (Some(budget), Some(RunLimit { limit, value })),
-            )
-            .unwrap();
-            assert_eq!(held.configured_limit("max_states"), Some(17));
-            assert_eq!(held.configured_limit("max_transitions"), Some(23));
-            assert_eq!(held.configured_limit(limit.as_str()), Some(value));
-            assert_eq!(held.reached().unwrap(), [limit.as_str()]);
-        }
-        let meter = RunLimit {
-            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                counter: filament_exact::LimitKind::WorkUnits,
-            },
-            value: 31,
-        };
-        let held = accounting(RequestIndex::new(3), (Some(budget), Some(meter))).unwrap();
-        assert_eq!(held.configured_limit("max_states"), Some(17));
-        assert_eq!(held.configured_limit("max_transitions"), Some(23));
-        assert!(
-            held.reached().is_none(),
-            "evaluation meter remains in its own accounting domain"
-        );
-
-        let earlier = accounting(
-            RequestIndex::new(3),
-            (
-                Some(RunBudget {
-                    max_states: u64::MAX,
-                    max_transitions: 23,
-                }),
-                Some(RunLimit {
-                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
-                    value: 0,
-                }),
-            ),
-        );
-        assert!(
-            matches!(earlier, Err(AccountingError::UnsafeCount)),
-            "later reached/conflicting-limit work cannot replace the original count refusal"
-        );
-    }
 }

@@ -3,6 +3,7 @@
 
 use crate::fill::CellStarts as _;
 use fsl_package::AnalysisView;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -65,22 +66,31 @@ fn clause_fact_inventory_step_interval() {
     let package = package_run(&ws, &path);
     assert_pair("interval", &source, &package);
     let model = std::fs::read(ws.path("model.json")).expect("model document");
-    let models = fsl_model_intake::package_input([model.as_slice()]).expect("model intake");
+    let models = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("model intake");
     let bytes = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("actual checked bytes");
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
             .expect("strict package admission");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity bytes"),
         &admitted,
-        &mut budget,
+        bounds,
+        storage,
     )
     .expect("identity rows");
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality bytes"),
         &admitted,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("equality rows");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -89,29 +99,33 @@ fn clause_fact_inventory_step_interval() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .expect("authentic supply");
     let row = bare.claim_name("Claim").expect("actual clause");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&row.declaration)
+        bare.node_key(&row.declaration, fixture_bounds(), fixture_storage())
+            .expect("the structural clause key fits")
             .expect("structural clause key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
-    let unmetered = bare.temporal_clause_form(&claim);
-    let metered = bare.temporal_clause_form_for_use(&claim, &mut budget);
+    let public = bare.temporal_clause_form(&claim, bounds, storage);
+    let bounded = bare.temporal_clause_form_for_use(&claim, bounds, storage);
     assert!(
-        unmetered.is_ok() && metered.is_ok(),
-        "source-supported interval: unmetered={unmetered:?}; original-ledger={metered:?}"
+        public.is_ok() && bounded.is_ok(),
+        "source-supported interval: public={public:?}; bounded={bounded:?}"
     );
-    let public = unmetered.expect("the public form retains intervals");
-    let metered = metered.expect("the consuming-use form retains intervals");
-    let run = bare.temporal_clause_run_form(&claim).expect("run form");
-    let metered_run = bare
-        .temporal_clause_run_form_for_use(&claim, &mut budget)
+    let public = public.expect("the public form retains intervals");
+    let bounded = bounded.expect("the consuming-use form retains intervals");
+    let run = bare
+        .temporal_clause_run_form(&claim, fixture_bounds(), fixture_storage())
+        .expect("run form");
+    let bounded_run = bare
+        .temporal_clause_run_form_for_use(&claim, bounds, storage)
         .expect("consuming-use run form");
     assert_eq!(public.formula, run.formula);
-    assert_eq!(metered.formula, metered_run.formula);
+    assert_eq!(bounded.formula, bounded_run.formula);
     let Some(fsl_semantics::check::PackageFormulaNode::Unary {
         interval: Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)),
         ..
@@ -125,31 +139,36 @@ fn clause_fact_inventory_step_interval() {
         filament_semantic_value::bound::TemporalUpper::Finite(3)
     );
 
-    let mut denied = fsl_package::NativeJoinBudget::new(0, 0);
-    let locus = filament_contract_model::NativeJoinLocus {
-        source: filament_contract_model::NativeJoinLocusSource::AdapterRow(7),
-        form: "original-caller",
-    };
-    let first = denied
-        .accounted_charge(
-            filament_contract_model::NativeJoinChargeKind::Work,
-            1,
-            locus,
-        )
-        .expect_err("the caller's explicit zero allowance denies before reader entry");
+    let denied_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
     let error = bare
-        .temporal_clause_form_for_use(&claim, &mut denied)
-        .expect_err("the original denial is retained");
+        .temporal_clause_form_for_use(&claim, bounds, &denied_storage)
+        .expect_err("the original zero-storage owner refuses the clause read");
     let fsl_package::BareClauseFormRefusal::Use(
         fsl_package::occurrence_source::UseSourceRefusal::Native(error),
     ) = error
     else {
         panic!("the reader retains the original typed native refusal: {error:?}");
     };
-    assert_eq!(error.denied(), Some(first));
-    assert_eq!(error.locus(), Some(locus));
-    assert_eq!(denied.first_unpaid(), Some(first));
-    assert_eq!(denied.first_unpaid_locus(), Some(locus));
+    assert!(matches!(
+        error.stop(),
+        Some(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
+    assert_eq!(
+        error.locus().expect("the original reader locus").form,
+        "temporal_use_root"
+    );
+    let repeated = bare
+        .temporal_clause_run_form_for_use(&claim, bounds, &denied_storage)
+        .expect_err("the same original storage allowance refuses the run form");
+    let fsl_package::BareClauseFormRefusal::Use(
+        fsl_package::occurrence_source::UseSourceRefusal::Native(repeated),
+    ) = repeated
+    else {
+        panic!("the run form retains the original native refusal: {repeated:?}");
+    };
+    assert_eq!(repeated, error);
 }
 
 #[trace("FR-940-AC-39", "FR-940-AC-58")]
@@ -403,8 +422,8 @@ fn clause_fact_inventory_candidate_aggregate_model_subject() {
     );
 }
 
-fn aggregate_record_pair(name: &str, formula: &str, trace: Value, work: Option<u64>) -> (Run, Run) {
-    aggregate_record_reporting_pair(name, formula, trace, work, ReportingSource::Missing)
+fn aggregate_record_pair(name: &str, formula: &str, trace: Value) -> (Run, Run) {
+    aggregate_record_reporting_pair(name, formula, trace, ReportingSource::Missing)
 }
 
 enum ReportingSource {
@@ -418,12 +437,11 @@ fn aggregate_record_reporting_pair(
     name: &str,
     formula: &str,
     trace: Value,
-    work: Option<u64>,
     reporting: ReportingSource,
 ) -> (Run, Run) {
     let unit = format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nprofile e = \"filament.temporal.event-position.false-extension/v1\";\nrecord Reading {{ level: Int[0,9]; }}\ntemporal Count using e over (r: Reading) clock \"events\" on origin {{ {formula} }}\n");
     let clocks = json!({"events": {"kind": "event_position", "sequence_authority": "events"}});
-    run_pair_over(name, &unit, clocks, "Count", trace, work, reporting)
+    run_pair_over(name, &unit, clocks, "Count", trace, reporting)
 }
 
 fn run_pair_over(
@@ -432,15 +450,11 @@ fn run_pair_over(
     clocks: Value,
     clause: &str,
     trace: Value,
-    work: Option<u64>,
     reporting: ReportingSource,
 ) -> (Run, Run) {
     let ws = Workspace::new(&format!("clause-fact-aggregate-record-{name}"));
     ws.write("program.fsl", unit.as_bytes());
-    let mut request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": clocks, "clause": {"selection": {"temporal": {"name": clause, "trace": trace}}, "observations": {}}});
-    if let Some(work) = work {
-        request["clause"]["accounting"] = json!({"work_units": work});
-    }
+    let request = json!({"models": [], "program": {"source": {"file": "program.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}}, "clocks": clocks, "clause": {"selection": {"temporal": {"name": clause, "trace": trace}}, "observations": {}}});
     let run = |members: Value, file: &str| {
         let path = ws.write(
             file,
@@ -491,7 +505,7 @@ fn run_pair_over(
             ws.write("caller-source.fsl", unit.as_bytes());
             members["sources"] = json!([{"file": "caller-source.fsl", "authority": "test", "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}]);
         }
-        ReportingSource::Missing if trace.get("progressed").is_some() && work.is_none() => {
+        ReportingSource::Missing if trace.get("progressed").is_some() => {
             assert_package_only_progressed(&ws, &source, &trace);
         }
         ReportingSource::Missing => {}
@@ -513,23 +527,31 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
 
     assert!(!ws.path("program.fsl").exists());
     assert!(!ws.path(&format!("{HANDOFF}/sources")).exists());
-    let models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("no imported model packages");
+    let models = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no imported model packages");
     let bytes = std::fs::read(ws.path(&format!("{HANDOFF}/checked-package.json")))
         .expect("actual checked bytes");
     let admitted =
         fsl_package::admit_checked_package(&bytes, &models, fsl_package::V2ReadLimits::fixture())
             .expect("strict package admission");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        &mut budget,
+        bounds,
+        storage,
     )
     .expect("authentic identity rows");
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality"),
         &admitted,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("authentic equality rows");
     let bare = fsl_package::BarePackage::new(&admitted)
@@ -538,21 +560,27 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            bounds,
+            storage,
         )
         .expect("original supplied witnesses");
     let row = bare.claim_name("Count").expect("actual clause");
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&row.declaration)
+        bare.node_key(&row.declaration, fixture_bounds(), fixture_storage())
+            .expect("the structural clause key fits")
             .expect("structural clause key"),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
-    let world = bare.world().expect("package type environment");
+    let world = bare
+        .world(fixture_bounds(), fixture_storage())
+        .expect("package type environment");
     let (clause, _) = fsl_semantics::source::package_run_clause(
-        bare.temporal_clause_run_form_for_use(&claim, &mut budget)
+        bare.temporal_clause_run_form_for_use(&claim, bounds, storage)
             .expect("admitted aggregate form"),
         world.types(),
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("existing run-form conversion");
     let filament_exact::ValueType::Composite(record) = &clause.over().1 else {
@@ -567,6 +595,8 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 world.types(),
                 record,
                 &serde_json::to_vec(&position["sample"]).expect("sample bytes"),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the original record sample")
         })
@@ -583,9 +613,15 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
         })
         .collect();
     let evaluator_clause = &clause;
-    let mut meter = filament_exact::Meter::new(fsl_replay::AccountingLimits::default().0);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let window = fsl_eval::temporal::TimestampedTrace::admit_progressed(
-        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(&evaluator_clause),
+        &fsl_eval::temporal::evidence::ClauseFacts::of_checked(
+            &evaluator_clause,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("the checked clause facts fit the route bounds"),
         observations,
         fsl_eval::temporal::SampleProgress {
             watermark: 3,
@@ -594,11 +630,10 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
             execution: ProgressClosure::Open,
             lower_boundary: fsl_eval::temporal::LowerBoundary::AuthoritativeOrigin,
         },
-        &mut meter,
+        &mut exec,
     )
     .expect("original temporal profile")
     .expect("original progress");
-    let budget = std::sync::Mutex::new(budget);
     let evaluated = fsl_eval::temporal::evaluate_package_window_with_aggregates(
         fsl_eval::temporal::PackageFiniteWindowInput {
             evaluator: &bare,
@@ -612,14 +647,13 @@ fn assert_package_only_progressed(ws: &Workspace, source: &Run, trace: &Value) {
                 classes: &[],
                 silent_from: Some(u64::try_from(window.observed()).expect("observed length")),
             },
-            meter: &mut meter,
+            ctx: &mut exec,
         },
         &fsl_eval::temporal::PackageAggregateFacts {
             facts: clause.aggregates(),
         },
         Some(fsl_eval::temporal::PackageUseContext {
             claim: &claim,
-            budget: &budget,
         }),
     );
     assert!(evaluated.stopped.is_none(), "{:?}", evaluated.stopped);
@@ -675,11 +709,10 @@ fn clause_fact_inventory_aggregate_record_trace() {
                 name,
                 &formula,
                 trace,
-                None,
                 ReportingSource::WholeCallerDocument,
             )
         } else {
-            aggregate_record_pair(name, &formula, trace, None)
+            aggregate_record_pair(name, &formula, trace)
         };
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         if name == "missing-valuation" {
@@ -713,7 +746,7 @@ fn progressed_aggregate_evaluates_without_text_and_reports_the_original_missing_
     ] {
         let formula = format!("always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= {threshold})");
         let (source, package) =
-            aggregate_record_pair(name, &formula, progressed_samples(&[0, 2, 3]), None);
+            aggregate_record_pair(name, &formula, progressed_samples(&[0, 2, 3]));
         assert_eq!(source.exit, exit, "{}", source.document());
         assert_eq!(package.exit, 20, "{}", package.document());
         assert_eq!(
@@ -725,25 +758,6 @@ fn progressed_aggregate_evaluates_without_text_and_reports_the_original_missing_
             })
         );
     }
-}
-
-#[trace("FR-531-AC-78", "FR-850-AC-2")]
-#[test]
-fn progressed_aggregate_keeps_the_callers_zero_work_allowance() {
-    let (source, package) = aggregate_record_pair(
-        "progressed-zero-work",
-        "always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)",
-        progressed_samples(&[0, 2, 3]),
-        Some(0),
-    );
-    assert_eq!(source.exit, 22, "{}", source.document());
-    assert!(source.document().to_string().contains("work_units"));
-    assert_eq!(package.exit, source.exit, "{}", package.document());
-    assert_eq!(
-        package.document(),
-        source.document(),
-        "original progressed zero-work report"
-    );
 }
 
 #[trace("FR-531-AC-77", "FR-850-AC-2", "FR-194-AC-2")]
@@ -783,7 +797,6 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
             name,
             &format!("always[2,2] ({atom})"),
             finite_samples(&[1, 4, 2]),
-            None,
         );
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
@@ -794,7 +807,7 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
             "always[3,3] (fraction holds(r.level > 0) over past[0,3] {comparison} rational(3,4))"
         );
         let (source, package) =
-            aggregate_record_pair(name, &formula, finite_samples(&[1, 0, 1, 1]), None);
+            aggregate_record_pair(name, &formula, finite_samples(&[1, 0, 1, 1]));
         assert_eq!(source.exit, exit, "{name}: {}", source.document());
         assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
         assert_eq!(package.document(), source.document(), "{name}");
@@ -803,7 +816,6 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
         "capture",
         "capture initial: Int[0,9] = r.level; always[2,2] (sum of initial over past[0,2] = 3)",
         finite_samples(&[1, 4, 2]),
-        None,
     );
     assert_eq!(source.exit, 0, "{}", source.document());
     assert_eq!(package.exit, source.exit, "{}", package.document());
@@ -811,29 +823,6 @@ fn finite_aggregate_value_and_predicate_slots_keep_hand_values() {
         package.document(),
         source.document(),
         "captured aggregate value"
-    );
-}
-
-#[trace("FR-531-AC-77", "FR-850-AC-2")]
-#[test]
-fn finite_aggregate_keeps_the_callers_zero_work_allowance() {
-    let (source, package) = aggregate_record_pair(
-        "zero-work",
-        "always[0,2] (count where holds(r.level > 1) over past[0,2] min_count 0 <= 5)",
-        finite_samples(&[0, 2, 3]),
-        Some(0),
-    );
-    assert_eq!(source.exit, 22, "{}", source.document());
-    assert!(
-        source.document().to_string().contains("work_units"),
-        "{}",
-        source.document()
-    );
-    assert_eq!(package.exit, source.exit, "{}", package.document());
-    assert_eq!(
-        package.document(),
-        source.document(),
-        "original zero-work report"
     );
 }
 
@@ -1030,7 +1019,6 @@ fn duration_parity(cases: &[(&str, &str, Value, Option<i32>)]) {
             clocks.clone(),
             "P",
             trace,
-            None,
             ReportingSource::WholeCallerDocument,
         );
         if let Some(exit) = exit {
@@ -1084,7 +1072,6 @@ fn a_package_duration_window_outside_the_clock_unit_is_refused() {
         clocks,
         "P",
         duration_trace(300_000, 300_000, &[]),
-        None,
         ReportingSource::ClockUnitRewritten("s"),
     );
     assert_eq!(source.exit, 10, "{}", source.document());

@@ -18,6 +18,7 @@ use fsl_replay_spine::object_environment::{
     EnvironmentObject, EnvironmentPopulation, ObjectEnvironmentRef, ObjectEnvironmentRefusal,
 };
 use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_replay_base::witness::{DecodeRefusal, WitnessBinding, WitnessField, WitnessSlot, WitnessValueType};
 use fsl_semantics::model::observation::SnapshotValue;
 use fsl_replay_spine::object_reference_witness::{object_reference_witness, ObjectReferenceError};
@@ -54,7 +55,7 @@ struct Graph {
 
 fn graph() -> Graph {
     let package = domain_document();
-    let packages = fsl_model_intake::package_input([package.as_slice()]).unwrap();
+    let packages = super::bounded_package_input([package.as_slice()]);
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n{MODEL_PROFILE}\
          model M = {PACKAGE:?};\n\
@@ -95,11 +96,14 @@ impl Graph {
 
     fn universe_of(&self, object_type: &EffectiveId) -> UniverseId {
         let graph = self.compiled.package.checker_record();
+        let context = FixtureContext::new();
         population_universe_for(
             graph.checked().model_selections(),
             self.compiled.models.packages(),
             SpineLimits::default().model,
             object_type.clone(),
+            context.bounds(),
+            context.storage(),
         )
         .expect("the object type has a universe")
     }
@@ -195,7 +199,7 @@ impl Graph {
 
     fn witness(&self, function: &str, value: &WitnessValue) -> ReplayRequestWire {
         let parameter = self.parameter(function);
-        let text = value.to_value_text().unwrap();
+        let text = super::bounded_witness_text(&value);
         let transcript = format!(
             "<<<assertion|{function}|c|{}={text}>>>",
             fsl_replay_base::test_support::pn(&parameter)
@@ -378,8 +382,13 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     assert_eq!(named.identity(), &labels());
     assert_eq!(&read_object_environment(&named.to_value()).unwrap(), named);
     let again = fsl_replay_certificate_check::request::decoder::decode(
-        fsl_replay_certificate_check::request::decoder::to_wire(&request)
-            .expect("the request has an external replay target"),
+        fsl_replay_certificate_check::request::decoder::to_wire(
+            &request,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("the request converts under its bounds")
+        .expect("the request has an external replay target"),
         ReplayLimits::default(),
     )
     .unwrap();
@@ -389,7 +398,7 @@ fn tc_1042_row_01_the_member_constructs_and_round_trips() {
     assert_eq!(again.obligation_identity(), request.obligation_identity());
     assert_eq!(again.backend(), request.backend());
     assert_eq!(again.state_environment(), request.state_environment());
-    assert_eq!(again.accounting_limits(), request.accounting_limits());
+    assert_eq!(again.value_limits(), request.value_limits());
     assert_eq!(again.stage_limits(), request.stage_limits());
     assert_eq!(again.supplied_limits(), request.supplied_limits());
 }
@@ -435,8 +444,17 @@ fn quoted(text: &str) -> String {
     serde_json::to_string(text).expect("a string")
 }
 
-fn universe_lit(universe: &UniverseId) -> String {
-    quoted(&fsl_replay_base::id_text::universe_text(universe).expect("a universe spells"))
+fn universe_lit(universe: &UniverseId, context: &FixtureContext) -> String {
+    quoted(
+        &fsl_replay_base::id_text::universe_text(
+            universe,
+            &fsl_replay_base::id_text::WireLimits::new(
+                context.bounds(),
+                context.storage(),
+            ),
+        )
+        .expect("a universe spells"),
+    )
 }
 
 fn type_lit(object_type: &EffectiveId) -> String {
@@ -452,9 +470,7 @@ fn reference_text(universe: &str, object_type: &str, identity: &str) -> String {
 fn decode_entry(text: &str) -> Result<Vec<WitnessValue>, DecodeRefusal> {
     let parameter = fsl_replay_base::test_support::fixture_node(9);
     let transcript = format!("<<<assertion|f|c|{}={text}>>>", fsl_replay_base::test_support::pn(&parameter));
-    Witness::parse(transcript)
-        .unwrap()
-        .decode(&[WitnessBinding {
+    super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[WitnessBinding {
             parameter,
             value_type: WitnessValueType::Canonical,
         }])
@@ -464,11 +480,13 @@ fn decode_entry(text: &str) -> Result<Vec<WitnessValue>, DecodeRefusal> {
 #[trace("TC-1042", "FR-070-AC-16")]
 #[test]
 fn tc_1042_row_06_a_reference_entry_decodes() {
+    let context = FixtureContext::new();
     let (universe, object_type) = (
         fsl_replay_base::test_support::fixture_universe(0x11),
         fsl_replay_base::test_support::fixture_effective(0x22),
     );
-    let (universe_text, type_text) = (universe_lit(&universe), type_lit(&object_type));
+    let (universe_text, type_text) =
+        (universe_lit(&universe, &context), type_lit(&object_type));
     let decoded = decode_entry(&reference_text(&universe_text, &type_text, "61")).unwrap();
     assert_eq!(
         decoded,
@@ -493,7 +511,8 @@ fn tc_1042_row_06_a_reference_entry_decodes() {
 #[trace("TC-1042", "FR-070-AC-17")]
 #[test]
 fn tc_1042_row_07_a_malformed_reference_entry_is_refused() {
-    let universe = universe_lit(&fsl_replay_base::test_support::fixture_universe(0x11));
+    let context = FixtureContext::new();
+    let universe = universe_lit(&fsl_replay_base::test_support::fixture_universe(0x11), &context);
     let object_type = type_lit(&fsl_replay_base::test_support::fixture_effective(0x22));
     let texts = [
         reference_text(&quoted("not a universe"), &object_type, "61"),
@@ -1113,11 +1132,20 @@ fn a_written_environment_document_matches_fr106_and_round_trips_through_admissio
 fn an_admission_fault_stays_a_fault() {
     use crate::execute::object_environment::environment_refusal;
     use fsl_replay_base::proof_result::TerminalValue;
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let context = fsl_eval::context::EvalContext::route_root(
+        bounds,
+        filament_eval::StorageLimits::default(),
+        fsl_eval::context::StorageSettings {
+            builder: "storage.builder_bytes",
+            pending: "storage.pending_bytes",
+        },
+    );
     let fault = AdmissionFailure::Fault(filament_semantic_value::catalog::InternalFault::new(
         "test",
         "broken-invariant",
     ));
-    let refusal = environment_refusal(fault);
+    let refusal = environment_refusal(fault, &context);
     assert!(matches!(
         refusal,
         ReplayRefusal::Admission(AdmissionFailure::Fault(_))
@@ -1134,7 +1162,7 @@ fn an_admission_fault_stays_a_fault() {
         fields: BTreeMap::new(),
         path: Vec::new(),
         kernel: None,
-    })));
+    })), &context);
     assert!(matches!(refused, ReplayRefusal::ObjectEnvironment(_)));
 }
 
@@ -1176,12 +1204,15 @@ fn node_key() -> DeclarationKey {
 #[test]
 fn the_built_reference_witness_resolves_the_written_object() {
     let graph = graph();
+    let context = FixtureContext::new();
     let witness = object_reference_witness(
         graph.compiled.package.checked().model_selections(),
         &graph.packages,
         SpineLimits::default().model,
         &node_key(),
         "a",
+        context.bounds(),
+        context.storage(),
     )
     .expect("Node is declared");
     assert_eq!(witness, graph.node("a"));
@@ -1223,6 +1254,7 @@ fn the_built_reference_witness_resolves_the_written_object() {
 #[test]
 fn a_type_no_selected_model_declares_is_refused() {
     let graph = graph();
+    let context = FixtureContext::new();
     let missing = DeclarationKey {
         package: PACKAGE.to_owned(),
         node: identity("Missing"),
@@ -1233,6 +1265,8 @@ fn a_type_no_selected_model_declares_is_refused() {
         SpineLimits::default().model,
         &missing,
         "a",
+        context.bounds(),
+        context.storage(),
     );
     assert!(matches!(
         refusal,

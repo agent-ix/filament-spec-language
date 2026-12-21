@@ -2,12 +2,13 @@
 //! FR-255 "Lifecycle caller-limit coverage": the engine settings `analyze`
 //! accepts reach the items that read them.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::path::Path;
 
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{ClaimItem, DispositionDiagnostic, ItemForm};
 use fsl_foundation::{Setting, SettingLimits};
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::routing::RouteDisposition;
 use ix_trace_rs::trace;
 use serde_json::json;
@@ -17,28 +18,43 @@ use crate::analyze_cli_support::{
     package_selection, Fr290, Workspace,
 };
 
-/// [`Fr290`] that keeps the form of each item it negotiates.
-#[derive(Default)]
-struct Recording(RefCell<Vec<Option<ItemForm>>>);
+/// [`Fr290`] that observes the borrowed form during negotiation.
+struct Recording<F> {
+    inspect: F,
+    count: Cell<usize>,
+}
 
-impl Negotiate for Recording {
+fn ignore_item_form(_: &ItemForm) {}
+
+impl<F> Negotiate for Recording<F>
+where
+    F: for<'item> Fn(&'item ItemForm),
+{
     fn negotiate(
         &self,
         item: &ClaimItem,
         candidates: &fsl_route::CandidateOutcome,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
-        self.0.borrow_mut().push(item.form.clone());
+        self.count.set(self.count.get() + 1);
+        (self.inspect)(item.form.as_ref().expect("a negotiated form"));
         Fr290.negotiate(item, candidates)
     }
 }
 
-/// The forms the items of `request` are negotiated with under `settings`.
-fn negotiated_forms(request: &Path, settings: &[(Setting, u64)]) -> Vec<Option<ItemForm>> {
+/// Inspect the single form negotiated under the caller's settings.
+fn inspect_negotiated_form(
+    request: &Path,
+    settings: &[(Setting, u64)],
+    inspect: impl for<'item> Fn(&'item ItemForm),
+) {
     let mut caller = fsl_command::command::CommandLimits::analyze();
     for (setting, bound) in settings {
         assert!(caller.set_bound(*setting, *bound), "{setting}");
     }
-    let recording = Recording::default();
+    let recording = Recording {
+        inspect,
+        count: Cell::new(0),
+    };
     fsl_command::command::analyze_with_limits(
         request,
         fsl_command::command::RunLimits::default(),
@@ -47,7 +63,7 @@ fn negotiated_forms(request: &Path, settings: &[(Setting, u64)]) -> Vec<Option<I
         &filament_exact::Cancel::new(),
     )
     .expect("the request is accepted");
-    recording.0.into_inner()
+    assert_eq!(recording.count.get(), 1);
 }
 
 /// The ten `model_check.*` bounds carried by the negotiated temporal form.
@@ -57,7 +73,7 @@ fn negotiated_forms(request: &Path, settings: &[(Setting, u64)]) -> Vec<Option<I
 fn caller_model_check_bounds_reach_the_temporal_item() {
     let ws = Workspace::new("caller-model-check-bounds");
     let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
-    let forms = negotiated_forms(
+    inspect_negotiated_form(
         &request,
         &[
             (Setting::ModelCheckMaxStates, 101),
@@ -71,21 +87,23 @@ fn caller_model_check_bounds_reach_the_temporal_item() {
             (Setting::ModelCheckMaxStoreBuffer, 109),
             (Setting::ModelCheckMaxMessages, 110),
         ],
+        |form| {
+            let ItemForm::Temporal(form) = form else {
+                panic!("one temporal item");
+            };
+            assert_eq!(form.limits.limits.max_states, 101);
+            assert_eq!(form.limits.limits.max_transitions, 102);
+            assert_eq!(form.limits.max_automaton_states, 103);
+            assert_eq!(form.limits.witness_samples, 104);
+            assert_eq!(form.witness_samples, Some(104));
+            assert_eq!(form.limits.max_walk_steps, 105);
+            assert_eq!(form.limits.max_witness_set, 106);
+            assert_eq!(form.limits.max_relation_tuples, 107);
+            assert_eq!(form.max_live_instances, Some(108));
+            assert_eq!(form.max_store_buffer, Some(109));
+            assert_eq!(form.max_messages, Some(110));
+        },
     );
-    let [Some(ItemForm::Temporal(form))] = forms.as_slice() else {
-        panic!("one temporal item");
-    };
-    assert_eq!(form.limits.limits.max_states, 101);
-    assert_eq!(form.limits.limits.max_transitions, 102);
-    assert_eq!(form.limits.max_automaton_states, 103);
-    assert_eq!(form.limits.witness_samples, 104);
-    assert_eq!(form.witness_samples, Some(104));
-    assert_eq!(form.limits.max_walk_steps, 105);
-    assert_eq!(form.limits.max_witness_set, 106);
-    assert_eq!(form.limits.max_relation_tuples, 107);
-    assert_eq!(form.max_live_instances, Some(108));
-    assert_eq!(form.max_store_buffer, Some(109));
-    assert_eq!(form.max_messages, Some(110));
 }
 
 /// FR-255-AC-49 (TC-721): a caller's `model_check.max_states` stops the item,
@@ -225,7 +243,10 @@ fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
 }
 
 fn assert_unsupported_spill(path: &Path) {
-    let recording = Recording::default();
+    let recording = Recording {
+        inspect: ignore_item_form,
+        count: Cell::new(0),
+    };
     let mut caller = fsl_command::command::CommandLimits::analyze();
     let setting = Setting::ModelCheckSpillMemoryCeilingBytes;
     assert!(caller.set_bound(setting, 1));
@@ -240,7 +261,7 @@ fn assert_unsupported_spill(path: &Path) {
     };
     let document = error.value().unwrap();
     assert_eq!(error.category().exit_code(), 20, "{document}");
-    assert!(recording.0.into_inner().is_empty(), "{document}");
+    assert_eq!(recording.count.get(), 0, "{document}");
     assert_eq!(document["stage"], "request", "{document}");
     assert_eq!(document["code"], "invalid-request", "{document}");
     assert!(document.get("items").is_none(), "{document}");
@@ -400,15 +421,16 @@ fn caller_hybrid_bounds_reach_the_hybrid_item() {
         json!([{"claim": "Bounded", "backend": "hybrid-fixture"}]),
         json!({}),
     );
-    let forms = negotiated_forms(&request, &settings);
-    let [Some(ItemForm::Hybrid(form))] = forms.as_slice() else {
-        panic!("one hybrid item");
-    };
-    let seven = filament_exact::Rational::from_integer(filament_exact::Integer::from(7_u64));
-    assert_eq!(
-        form.limits,
-        fsl_replay::SolverBudget::from_request(Some(&seven), Some(9)).expect("a budget")
-    );
+    inspect_negotiated_form(&request, &settings, |form| {
+        let ItemForm::Hybrid(form) = form else {
+            panic!("one hybrid item");
+        };
+        let seven = fixture_rational(7, 1);
+        assert_eq!(
+            form.limits,
+            fsl_replay::SolverBudget::from_request(Some(&seven), Some(9)).expect("a budget")
+        );
+    });
 
     let ws = Workspace::new("caller-hybrid-twice");
     let request = crate::hybrid_requests::request(
@@ -432,7 +454,7 @@ fn caller_hybrid_bounds_reach_the_hybrid_item() {
 fn caller_smt_encoding_bounds_reach_the_temporal_item() {
     let ws = Workspace::new("caller-smt-encoding-bounds");
     let request = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
-    let forms = negotiated_forms(
+    inspect_negotiated_form(
         &request,
         &[
             (Setting::SmtEncodingMaxConstants, 201),
@@ -442,20 +464,22 @@ fn caller_smt_encoding_bounds_reach_the_temporal_item() {
             (Setting::SmtEncodingMaxCandidates, 205),
             (Setting::SmtEncodingMaxScriptBytes, 206),
         ],
-    );
-    let [Some(ItemForm::Temporal(form))] = forms.as_slice() else {
-        panic!("one temporal item");
-    };
-    assert_eq!(
-        form.smt_encoding,
-        Some(fsl_replay::SmtEncodingLimits {
-            max_constants: 201,
-            max_applications: 202,
-            max_monitor_atoms: 203,
-            max_monitor_states: 204,
-            max_candidates: 205,
-            max_script_bytes: 206,
-        })
+        |form| {
+            let ItemForm::Temporal(form) = form else {
+                panic!("one temporal item");
+            };
+            assert_eq!(
+                form.smt_encoding,
+                Some(fsl_replay::SmtEncodingLimits {
+                    max_constants: 201,
+                    max_applications: 202,
+                    max_monitor_atoms: 203,
+                    max_monitor_states: 204,
+                    max_candidates: 205,
+                    max_script_bytes: 206,
+                })
+            );
+        },
     );
 }
 
@@ -530,8 +554,9 @@ fn a_hybrid_bound_no_budget_holds_is_refused() {
             let document = run.document().to_string();
             assert!(document.contains(&setting.to_string()), "{document}");
         }
-        let forms = negotiated_forms(&request, &[(setting, LARGEST)]);
-        assert!(matches!(forms.as_slice(), [Some(ItemForm::Hybrid(_))]));
+        inspect_negotiated_form(&request, &[(setting, LARGEST)], |form| {
+            assert!(matches!(form, ItemForm::Hybrid(_)));
+        });
     }
 }
 

@@ -18,7 +18,7 @@ use filament_semantic_value::protocol::AccessOrdering;
 use fsl_forms::{JoinPolicy, ProtocolDeclarationForm};
 use fsl_foundation::Span;
 
-use crate::model::footprint::{FootprintRefusal, SymbolicFootprint, SymbolicLocation};
+use crate::model::footprint::{FootprintDerivationError, SymbolicFootprint, SymbolicLocation};
 use super::protocol_clause::{BoundAttempt, ProtocolDraft};
 use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
 use filament_checked::construct;
@@ -257,7 +257,7 @@ pub(crate) fn classify(
     protocol: &ProtocolDeclarationForm,
     checked: &ProtocolDraft,
     bound: &[BoundAttempt],
-    footprint_of: impl Fn(&BoundAttempt) -> Result<SymbolicFootprint, FootprintRefusal>,
+    footprint_of: impl Fn(&BoundAttempt) -> Result<SymbolicFootprint, FootprintDerivationError>,
 ) -> Result<Vec<CheckedAccess>, Vec<(Span, SemanticCheckRefusal)>> {
     let parent = parent_map(&checked.controls);
     let model_of: BTreeMap<ProtocolNodeId, MemoryModelName> = checked
@@ -314,13 +314,23 @@ pub(crate) fn classify(
         // An operation whose clauses read through a form with no footprint
         // rule leaves every kind possible here: EN-1 instantiates its
         // footprint, and refuses it there under a weak model.
-        let Ok(footprint) = footprint_of(binding) else {
-            accesses.push(construct::checked_access(
-                node,
-                None,
-                ordering.map(|ordering| ordering.value),
-            ));
-            continue;
+        let footprint = match footprint_of(binding) {
+            Ok(footprint) => footprint,
+            // A stop is the observed cause, never an access finding.
+            Err(FootprintDerivationError::Stopped(stop)) => {
+                return Err(vec![(
+                    name.span,
+                    super::stage_exec::stop_refusal(&Location::root(Origin::Expression), &stop),
+                )]);
+            }
+            Err(FootprintDerivationError::Refused(_)) => {
+                accesses.push(construct::checked_access(
+                    node,
+                    None,
+                    ordering.map(|ordering| ordering.value),
+                ));
+                continue;
+            }
         };
         let found = Accesses::of(&footprint);
         let possible = found.possible();

@@ -2,15 +2,17 @@
 // Private source-unit inputs shared by executor and facade integration tests.
 
 use crate::composition_fixture::{compose, ComposedUnit};
-use filament_exact::{Identifier, NodeKey, ScalarLimits};
+use filament_exact::{Identifier, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{QualifiedName, SourceIdentity};
 use fsl_replay_base::request::StateEnvironment;
 use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::test_support::scalar_limits;
 use fsl_replay_base::witness::{CanonicalAssignment, WitnessValue};
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_spine::spine::SpineLimits;
 use std::collections::BTreeMap;
+use std::sync::Arc;
 pub(crate) const PROFILE: &str = "profile v = \"filament.value.complete/v1\";\n";
 /// The proved unit: `small` is the predicate a counterexample refutes.
 ///
@@ -33,20 +35,6 @@ pub(crate) fn proved() -> String {
 
 pub(crate) const AUTHORITY: &str = "agent-ix";
 pub(crate) const IDENTITY: &str = "test:replay";
-
-pub(crate) const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 pub(crate) fn spine(
     source: &str,
@@ -106,10 +94,14 @@ pub(crate) fn declaration_key(compiled: &ComposedUnit, function: &QualifiedName)
 }
 
 pub(crate) fn name(segments: &[&str]) -> QualifiedName {
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     QualifiedName::new(
         segments
             .iter()
-            .map(|segment| Identifier::new(*segment).unwrap())
+            .map(|segment| {
+                Identifier::construct((*segment).to_owned(), fixture.bounds(), fixture.storage())
+                    .unwrap()
+            })
             .collect(),
     )
     .unwrap()
@@ -153,7 +145,7 @@ pub(crate) fn request(
             function.clone(),
             declaration_key(compiled, &function),
         ),
-        source,
+        source: Arc::new(source),
         invocation: Some(invocation),
         observation: Some(observation),
         source_invocation,
@@ -164,7 +156,7 @@ pub(crate) fn request(
         ),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![]),
-        accounting_limits: UNLIMITED,
+        value_limits: scalar_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,

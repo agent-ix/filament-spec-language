@@ -17,7 +17,9 @@
 //! qualification before evaluation").
 
 use filament_checked::node::NodeKind;
+use filament_exact::{PhysicalStop, Stop};
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::marker::PhantomData;
@@ -105,16 +107,18 @@ pub fn observed_reads<'n, N: ReadNode<'n>>(
     walk.reads
 }
 
-/// Original FR-104 observation propagation under the actual diagnostic
-/// owner. Returned nodes still borrow their original admitted source.
+/// FR-104 observation propagation under the derivation's admission.
+/// Returned nodes still borrow their admitted source.
 pub(crate) fn observed_reads_with_budget<'node, N: ReadNode<'node>>(
     root: N,
     clause: Observation,
     roots: usize,
-    budget: &mut dyn super::FootprintBudget,
+    admission: &super::FootprintAdmission<'_>,
 ) -> Result<Vec<(N, Observation)>, super::FootprintDerivationError> {
-    let admission = super::FootprintAdmission::new(budget);
-    let provision = PaidObservation(&admission);
+    let provision = PaidObservation {
+        admission,
+        stopped: RefCell::new(None),
+    };
     let mut walk = Walk {
         roots,
         provision: &provision,
@@ -127,8 +131,8 @@ pub(crate) fn observed_reads_with_budget<'node, N: ReadNode<'node>>(
     Ok(walk.reads)
 }
 
-/// Storage/work policy for the same original FR-104 walker. The ordinary
-/// policy owns no grant; the paid policy borrows the actual caller adapter.
+/// Storage/work policy for the one FR-104 walker. The ordinary policy owns
+/// no bounds; the paid policy borrows the derivation's admission.
 trait ObservationProvision {
     type Error;
     fn work(&self, units: usize) -> Result<(), Self::Error>;
@@ -203,33 +207,34 @@ impl ObservationProvision for LegacyObservation {
     }
 }
 
-struct PaidObservation<'admission, 'budget>(&'admission super::FootprintAdmission<'budget>);
+/// The paid policy: work steps poll cancellation and owned growth is reserved
+/// in the derivation's lease. The first stop the walk's growth hook met is
+/// kept here, because the walker reports only that a growth was denied.
+struct PaidObservation<'admission, 'a> {
+    admission: &'admission super::FootprintAdmission<'a>,
+    stopped: RefCell<Option<super::FootprintDerivationError>>,
+}
 impl ObservationProvision for PaidObservation<'_, '_> {
     type Error = super::FootprintDerivationError;
     fn work(&self, units: usize) -> Result<(), Self::Error> {
-        self.0.work(units)
+        self.admission.work(units)
     }
     fn push<T>(&self, list: &mut Vec<T>, value: T) -> Result<(), Self::Error> {
-        self.0.push(list, value)
+        self.admission.push(list, value)
     }
     fn frame(&self) -> Result<(), Self::Error> {
-        // FR255 logical fixed metadata entry per newly scheduled exit.
-        // This is independent of allocator capacity or the private Task enum.
-        self.0.reserve(256)
+        // The task list's growth is reserved by the walk's growth hook.
+        self.admission.work(1)
     }
     fn child<N>(
         &self,
         children: &mut filament_walk::Children<'_, Step<N>>,
         child: Step<N>,
     ) -> Result<(), Self::Error> {
-        self.0.work(1)?;
-        // Pending Step initialized slot plus the scheduled enter's fixed
-        // logical metadata entry, before either list can actually grow.
-        let bytes = std::mem::size_of::<Step<N>>()
-            .checked_add(256)
-            .ok_or(Self::Error::SizeOverflow)?;
-        self.0.reserve(bytes)?;
-        children.try_push(child).map_err(walk_refusal)
+        self.admission.work(1)?;
+        children
+            .try_push(child)
+            .map_err(|refusal| self.walk_refusal(refusal))
     }
     fn bind(
         &self,
@@ -237,18 +242,10 @@ impl ObservationProvision for PaidObservation<'_, '_> {
         slot: Slot,
         value: Option<Observation>,
     ) -> Result<(), Self::Error> {
-        let mut existing = false;
-        for candidate in binders.keys() {
-            self.0.work(1)?;
-            if *candidate == slot {
-                existing = true;
-                break;
-            }
-        }
-        // The following actual scalar ordering lookup is distinct work.
-        self.0.work(binders.len())?;
-        if !existing {
-            self.0.reserve(256)?;
+        self.admission.work(1)?;
+        if !binders.contains_key(&slot) {
+            self.admission
+                .reserve(std::mem::size_of::<(Slot, Option<Observation>)>())?;
         }
         binders.insert(slot, value);
         Ok(())
@@ -258,43 +255,48 @@ impl ObservationProvision for PaidObservation<'_, '_> {
         binders: &BTreeMap<Slot, Option<Observation>>,
         slot: Slot,
     ) -> Result<Option<Observation>, Self::Error> {
-        for (candidate, value) in binders {
-            self.0.work(1)?;
-            if *candidate == slot {
-                return Ok(*value);
-            }
-        }
-        Ok(None)
+        self.admission.work(1)?;
+        Ok(binders.get(&slot).copied().flatten())
     }
     fn run<W: filament_walk::Walk<Stop = Self::Error>>(
         &self,
         walker: &mut W,
         root: W::Node,
     ) -> Result<ControlFlow<Self::Error>, Self::Error> {
-        self.0.reserve(256)?;
-        let mut reservation = ObservationReservation { admission: self.0 };
-        filament_walk::walk_reserved(walker, root, &mut reservation).map_err(walk_refusal)
+        let mut reservation = ObservationReservation { provision: self };
+        filament_walk::walk_reserved(walker, root, &mut reservation)
+            .map_err(|refusal| self.walk_refusal(refusal))
     }
 }
 
-/// The toolkit reports full new allocator capacities here. Those are not
-/// FR255 initialized lengths and are not billed as diagnostic retained data.
-/// Logical pending/enter/exit entries were already admitted before naming;
-/// the real owner may still stop this allocator step through its work hook.
-/// Native allocator failure remains the toolkit's original typed refusal.
-struct ObservationReservation<'admission, 'budget> {
-    admission: &'admission super::FootprintAdmission<'budget>,
-}
-impl filament_walk::Reservation for ObservationReservation<'_, '_> {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), filament_walk::Denied> {
-        self.admission.work(1).map_err(|_| filament_walk::Denied)
+impl PaidObservation<'_, '_> {
+    /// The stop behind a denied growth, or the allocator's refusal.
+    fn walk_refusal(&self, refusal: filament_walk::Refusal) -> super::FootprintDerivationError {
+        let requested_bytes = match refusal {
+            filament_walk::Refusal::Denied { requested }
+            | filament_walk::Refusal::Allocation { requested } => requested,
+        };
+        match (refusal, self.stopped.borrow().as_ref()) {
+            (filament_walk::Refusal::Denied { .. }, Some(stopped)) => stopped.clone(),
+            _ => Stop::Physical(PhysicalStop::Allocation { requested_bytes }).into(),
+        }
     }
 }
-fn walk_refusal(original: filament_walk::Refusal) -> super::FootprintDerivationError {
-    match original {
-        filament_walk::Refusal::Denied { .. } => super::FootprintDerivationError::Denied,
-        filament_walk::Refusal::Allocation { requested } => {
-            super::FootprintDerivationError::Allocation { requested }
+
+/// The walk's growth hook: it polls cancellation and reserves each new list
+/// capacity in the derivation's lease before the walker allocates it.
+struct ObservationReservation<'provision, 'admission, 'a> {
+    provision: &'provision PaidObservation<'admission, 'a>,
+}
+impl filament_walk::Reservation for ObservationReservation<'_, '_, '_> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), filament_walk::Denied> {
+        let admission = self.provision.admission;
+        match admission.work(1).and_then(|()| admission.reserve(bytes)) {
+            Ok(()) => Ok(()),
+            Err(stopped) => {
+                self.provision.stopped.borrow_mut().get_or_insert(stopped);
+                Err(filament_walk::Denied)
+            }
         }
     }
 }

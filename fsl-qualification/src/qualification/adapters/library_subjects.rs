@@ -252,7 +252,7 @@ fn prove(
         .map_err(|error| Failure::decode("/limits", error.to_string()))?;
     let mut limits = CommandLimits::prove();
     for (setting, bound) in parsed {
-        if matches!(setting, fsl_foundation::SettingName::Stage(stage) if !limits.exposes(stage)) {
+        if !limits.exposes(setting) {
             continue;
         }
         limits

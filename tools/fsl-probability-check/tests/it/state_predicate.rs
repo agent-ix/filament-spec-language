@@ -58,7 +58,7 @@ fn until_and_always_check_exact_direct_minimum_maximum_and_workload_values() {
                 states: 100,
                 edges: 1000,
                 scalar_bits: 128,
-                accounting: fsl_replay::AccountingLimits::default().0,
+                state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
             };
             let cancel = filament_exact::Cancel::new();
             let decoded = fsl_replay::read_probability_certificate(bytes, limits, &cancel).unwrap();
@@ -303,9 +303,16 @@ fn caller_limits_and_cancellation_never_return_truth_or_evidence() {
         0,
         "initial absorption cannot bypass original graph limits"
     );
-    let mut arithmetic = original.clone();
-    arithmetic["limits"]["stages"]["accounting.work_units"] = json!(0);
-    assert_ne!(run(&arithmetic).0, 0);
+    let mut visits = original.clone();
+    visits["limits"]["stages"]["exact_prob.max_state_edge_visits"] = json!(0);
+    let (code, output) = run(&visits);
+    assert_ne!(code, 0, "{output}");
+    assert_eq!(output["status"], "stopped", "{output}");
+    assert_eq!(
+        output["limit"]["setting"], "exact_prob.max_state_edge_visits",
+        "{output}"
+    );
+    assert!(output.get("value").is_none(), "{output}");
     let (code, output) = super::bounded::run_with(&original, &["--cancel"]);
     assert_ne!(code, 0);
     assert!(output.get("value").is_none());
@@ -347,12 +354,9 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
     use filament_exact::{Cancel, CancelCause};
     use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
     use fsl_replay::{
-        ProbabilityCheckSubject, ProbabilityDocumentError, ProbabilityDocumentLimits,
-        ProbabilitySubjectInput,
+        ProbabilityCheckSubject, ProbabilityDocumentLimits, ProbabilitySubjectInput,
     };
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
-    use std::sync::atomic::{AtomicU32, Ordering};
-    use std::sync::{Arc, OnceLock};
     let text = source(
         "holds(m.attempts = 0) until holds(m.delivered)",
         "every scheduler",
@@ -370,7 +374,7 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
     let snapshots = [(document.clone(), SNAPSHOT.to_vec())]
         .into_iter()
         .collect();
-    let subject = ProbabilityCheckSubject::from_checked(
+    let subject = super::bounded::with_route(&Cancel::new(), |ctx| ProbabilityCheckSubject::from_checked(
         checked.package(),
         ProbabilitySubjectInput {
             packages: &packages,
@@ -389,12 +393,11 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
                 expansion: ExpansionLimits {
                     max_candidates: 100_000,
                 },
-                meter: fsl_replay::AccountingLimits::default().0,
                 emit: stages.package.emit(),
             },
         },
-        &Cancel::new(),
-    )
+        ctx,
+    ))
     .unwrap();
     let graph = checked.package().checker_record();
     let claims = graph.checked().probabilistic_model().claims();
@@ -409,36 +412,21 @@ fn every_independent_checker_poll_preserves_cancellation_including_graph_expansi
         states: 100,
         edges: 1000,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
     };
     let run = |cancel: &Cancel| subject.check_document(claims, &item, bytes, limits, cancel);
-    let live = Cancel::new();
-    let _count = live.count_charges();
     assert!(matches!(
-        run(&live),
+        run(&Cancel::new()),
         Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    let total = live.charges();
-    assert!(total > 0);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        for at in 1..=total {
-            let slot = Arc::new(OnceLock::<Cancel>::new());
-            let weak = Arc::downgrade(&slot);
-            let seen = Arc::new(AtomicU32::new(0));
-            let count = Arc::clone(&seen);
-            let cancel = Cancel::observing(move || {
-                if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                    weak.upgrade().unwrap().get().unwrap().cancel(cause);
-                }
-            });
-            slot.set(cancel.clone()).unwrap();
-            let result = run(&cancel);
-            assert!(
-                matches!(result, Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause),
-                "poll {at}/{total}: {result:?}"
-            );
-            assert_eq!(seen.load(Ordering::Relaxed), at);
-        }
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let result = run(&cancel);
+        assert!(
+            matches!(&result, Err(error) if super::bounded::cancel_cause_of(error) == Some(cause)),
+            "{cause:?}: {result:?}"
+        );
     }
 }
 

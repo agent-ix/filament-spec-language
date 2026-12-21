@@ -131,7 +131,7 @@ mod tests {
     #[test]
     #[trace("FR-356-AC-14")]
     fn predicate_and_clock_part_debug_preserve_all_derived_modes() {
-        let key = filament_exact::NodeKey::new(
+        let key = crate::check::test_exact::node_key_of(
             "predicate-format",
             vec![filament_exact::PathSegment::Text("claim".into())],
             0,
@@ -140,7 +140,7 @@ mod tests {
         let package = PredicateDraft::of_package(
             filament_semantic_value::provenance::OccurrenceKey::new(
                 key.clone(),
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
+                crate::check::test_exact::origin("claim", 0),
             ),
             key,
             17,

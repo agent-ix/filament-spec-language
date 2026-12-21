@@ -12,6 +12,8 @@ use fsl_eval::simulation::protocol::{
     load_buffering_shapes, package_load_buffering_shapes, PackageProtocolProgram, ProtocolRefusal,
 };
 use fsl_eval::simulation::{ExpansionStop, TransitionSystem};
+use fsl_eval::context::EvalContext;
+use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_replay_base::proof_result::RecordWarning;
 
 /// Whether the admitted protocol carries a channel bound.
@@ -45,9 +47,13 @@ pub fn activates_on_each(subject: &ProtocolCheckSubject<'_>) -> bool {
 #[doc(hidden)]
 pub fn load_buffering_warnings(
     subject: &ProtocolCheckSubject<'_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Vec<RecordWarning>, Option<ExpansionStop>> {
-    let subject = protocol_subject(subject);
-    let model = ModelSystem::new(subject.model.simulation.clone()).map_err(|_| None)?;
+    let subject = protocol_subject(subject, &*ctx).map_err(|stop| Some(ExpansionStop::from(stop)))?;
+    let model = ModelSystem::new(subject.model.simulation.clone(), ctx).map_err(|failure| match failure {
+        AdmissionFailure::Stopped(stop) => Some(ExpansionStop::from(stop)),
+        _ => None,
+    })?;
     let input = &subject.model.simulation.input;
     let definition = input.protocol_definition(&subject.protocol).ok_or(None)?;
     let shapes = match definition {
@@ -57,10 +63,12 @@ pub fn load_buffering_warnings(
             &subject.memory,
             &subject.over,
             &subject.capacities,
+            ctx,
         ),
         ProtocolDefinition::Package(form) => {
-            let package = PackageProtocolProgram::with_memory(input, *form, subject.memory.clone())
-                .map_err(|_| None)?;
+            let package =
+                PackageProtocolProgram::with_memory(input, *form, subject.memory.clone(), ctx)
+                    .map_err(|_| None)?;
             let capacities = fsl_eval::simulation::protocol::Capacities::admit_input(
                 input,
                 &subject.protocol,
@@ -72,12 +80,18 @@ pub fn load_buffering_warnings(
             let over = match &package.over_type {
                 ValueType::Reference(object_type) => Some(Value::Reference(
                     model
-                        .written_reference(object_type.clone(), &subject.over)
+                        .written_reference(
+                            object_type.clone(),
+                            &subject.over,
+                            ctx.bounds(),
+                            ctx.builder(),
+                        )
+                        .map_err(|stop| Some(ExpansionStop::from(stop)))?
                         .map_err(|_| None)?,
                 )),
                 _ => None,
             };
-            package_load_buffering_shapes(&model, &package, over.as_ref(), &capacities)
+            package_load_buffering_shapes(&model, &package, over.as_ref(), &capacities, ctx)
         }
     }
     .map_err(|refusal| match refusal {
@@ -103,10 +117,13 @@ pub enum HyperInitials {
 
 /// Rebuild the same alias systems as witness replay without handing out a system.
 #[doc(hidden)]
-pub fn hyper_initials(subject: &CheckedProductSubject<'_>) -> Result<HyperInitials, ReplayRefusal> {
-    with_subjects(subject, |clause, systems| {
+pub fn hyper_initials(
+    subject: &CheckedProductSubject<'_>,
+    ctx: &mut EvalContext<'_>,
+) -> Result<HyperInitials, ReplayRefusal> {
+    with_subjects(subject, ctx, |clause, systems, ctx| {
         for system in systems {
-            match system.try_initial() {
+            match system.try_initial(ctx) {
                 Ok(initial) if initial.is_empty() => return Ok(HyperInitials::Empty),
                 Ok(_) => {}
                 Err(stop) => return Ok(HyperInitials::Stopped(stop)),

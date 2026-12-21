@@ -1,11 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use crate::limits::spine_limits::default_accounting;
 use crate::spine::{compose, DependencyInput};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{
-    BoundViolation, CardinalityBound, CollectionKind, Incomplete, Integer, Undefined, Value,
-};
+use filament_exact::{BoundViolation, CardinalityBound, CollectionKind, Integer, Undefined, Value};
 use filament_semantic_value::catalog::projection::{FieldFormatter, ProjectionFailure};
 use filament_semantic_value::catalog::{
     CatalogCoded, UndefinedCoded, UndefinedReason, UndefinedRecord,
@@ -199,7 +196,14 @@ pub(crate) use super::fixtures::*;
 
 /// A distinct fixture population.
 fn population(seed: u8) -> filament_exact::PopulationId {
-    filament_exact::PopulationId::new(crate::spine::fixture_ids::node(seed))
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    filament_exact::PopulationId::construct(
+        crate::spine::fixture_ids::node(seed),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .expect("a fixture population id is well formed")
 }
 
 fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
@@ -210,7 +214,8 @@ fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
         snapshot: None,
         function: function.to_owned(),
         arguments,
-        accounting: default_accounting(1_000_000),
+        accounting: crate::route::test_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -421,7 +426,8 @@ fn tc_792_source_compiled_lookup_driver_preserves_present_and_absent_paths() {
                         value: Value::Reference(reference),
                     },
                 ],
-                accounting: default_accounting(1_000_000),
+                accounting: crate::route::test_limits(),
+                storage: filament_eval::StorageLimits::default(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -451,10 +457,10 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
         "function unused using v(p: Population<M::Gadget>[1], r: M::Gadget): Boolean pure { true }",
     );
     let (objects, population, _, present) = lookup_driver_context(&fixture);
-    let foreign_universe = filament_exact::ObjectReference::new(
+    let foreign_universe = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe(0xa5),
         present.object_type().clone(),
-        present.object().clone(),
+        present.object().as_str(),
     );
     let refusal = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("tc-792-lookup.native", &fixture.source),
@@ -477,7 +483,8 @@ fn tc_792_source_driver_admits_unused_parameters_before_body_evaluation() {
                     value: Value::Reference(foreign_universe),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: crate::route::test_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -515,7 +522,8 @@ fn tc_792_source_driver_binding_precedence_precedes_value_admission() {
                 parameter: "p".to_owned(),
                 value: Value::Boolean(true),
             }],
-            accounting: default_accounting(1_000_000),
+            accounting: crate::route::test_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -560,7 +568,8 @@ fn tc_792_source_driver_cancellation_returns_no_lookup_result() {
                     value: Value::Boolean(true),
                 },
             ],
-            accounting: default_accounting(1_000_000),
+            accounting: crate::route::test_limits(),
+            storage: filament_eval::StorageLimits::default(),
             supplied: Default::default(),
             backend: filament_eval::ExecutionBackendChoice::Interpreter,
             live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -595,14 +604,21 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
             parameter: "w".to_owned(),
             value: Value::Boolean(true),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: crate::route::test_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: Default::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
     };
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let result = run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
         fixture_unit("spine-model.native", &crate::spine::spine_model::unit()),
-        &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap(),
+        &fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT], &bounds, &storage)
+            .unwrap(),
         &DependencyInput::default(),
         SpineLimits::default(),
         &call,
@@ -618,10 +634,10 @@ fn tc_792_typed_call_contract_is_not_an_integer_only_facade() {
 
 #[test]
 fn typed_model_values_bind_without_integer_coercion() {
-    let reference = filament_exact::ObjectReference::new(
+    let reference = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe(1),
         crate::spine::fixture_ids::effective(2),
-        filament_exact::ObjectId::new("g1").unwrap(),
+        "g1",
     );
     let population = population(3);
     let bound = bind_arguments(
@@ -632,7 +648,7 @@ fn typed_model_values_bind_without_integer_coercion() {
             ),
             ("population".to_owned(), ValueType::Population(Some(1))),
         ],
-        &[
+        vec![
             CallArgument {
                 parameter: "population".to_owned(),
                 value: Value::Population(population.clone()),
@@ -654,7 +670,14 @@ fn typed_model_values_bind_without_integer_coercion() {
 fn tc_792_driver_returns_the_admitted_reference_identity() {
     let unit = crate::spine::spine_model::unit();
     let bytes = unit.as_bytes();
-    let packages = fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT]).unwrap();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let packages =
+        fsl_model_intake::package_input([crate::spine::spine_model::DOCUMENT], &bounds, &storage)
+            .unwrap();
     let cancel = Cancel::new();
     let identity = source();
     let parsed = crate::spine::parse(
@@ -668,9 +691,15 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
     )
     .unwrap()
     .into_value();
-    let models = crate::spine::select(&parsed, &packages, SpineLimits::default().model, &cancel)
-        .unwrap()
-        .into_value();
+    let models = crate::spine::select(
+        &parsed,
+        &packages,
+        SpineLimits::default().model,
+        &bounds,
+        &storage,
+    )
+    .unwrap()
+    .into_value();
     let checked = crate::spine::check::<fsl_package::UseEmissionBudget>(
         &parsed,
         crate::spine::UnitCheckOptions::new(
@@ -678,7 +707,8 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
             &models,
             &DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .unwrap()
@@ -695,15 +725,18 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
                 .then_some((key, identity.clone()))
         })
         .expect("Gadget is in the model fixture");
-    let reference = filament_exact::ObjectReference::new(
+    let reference = filament_exact::ObjectReference::construct(
         model
             .object_universe_of(type_key)
             .unwrap()
-            .identity()
+            .identity(&bounds, &storage)
             .expect("a universe identity"),
         object_type,
-        filament_exact::ObjectId::new("g1").unwrap(),
-    );
+        filament_exact::ObjectId::construct("g1".to_owned(), &bounds, &storage).unwrap(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let world = filament_semantic_value::object_closure::ObjectClosure::new(
         checked.package().checked().scope().types(),
         [(
@@ -714,6 +747,8 @@ fn tc_792_driver_returns_the_admitted_reference_identity() {
             )],
         )],
         &[],
+        &bounds,
+        &storage,
     )
     .unwrap();
     let objects = fsl_semantics::model::object_environment::ObjectEnvironment::new(world);
@@ -782,8 +817,17 @@ fn synthetic_model(
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) = normalize(&domain, ModelNormalizationLimits::UNLIMITED)
-    else {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let NormalizeOutcome::Completed(view) = normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) else {
         panic!("synthetic model normalizes");
     };
     (view, object, population)
@@ -842,8 +886,17 @@ fn synthetic_reference_hierarchy(
             }),
         ],
     );
-    let NormalizeOutcome::Completed(view) = normalize(&domain, ModelNormalizationLimits::UNLIMITED)
-    else {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let NormalizeOutcome::Completed(view) = normalize(
+        &domain,
+        ModelNormalizationLimits::UNLIMITED,
+        &bounds,
+        &storage,
+    ) else {
         panic!("synthetic reference hierarchy normalizes");
     };
     (view, target, subtype, unrelated, root)
@@ -861,7 +914,20 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
         PopulationDocument, PopulationMember,
     };
 
-    let types = TypeEnvironment::new([], []).unwrap();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
+    let types = TypeEnvironment::bounded(
+        [],
+        [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let unknown = Value::Population(population(9));
     let unregistered = admit_model_arguments(
         &[],
@@ -869,6 +935,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
         &[("population".to_owned(), ValueType::Population(Some(1)))],
         &[unknown],
         &ObjectEnvironment::default(),
+        &exec,
     );
     assert!(matches!(
         unregistered,
@@ -893,6 +960,8 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter,
+        &bounds,
+        &storage,
     ) else {
         panic!("foreign population admits");
     };
@@ -906,6 +975,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
         &[("population".to_owned(), ValueType::Population(Some(2)))],
         std::slice::from_ref(&population),
         &objects,
+        &exec,
     )
     .expect_err("a declared maximum mismatch refuses before evaluation");
     assert!(matches!(
@@ -925,6 +995,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
         &[("population".to_owned(), ValueType::Population(Some(1)))],
         &[population],
         &objects,
+        &exec,
     )
     .expect_err("a population from another selected model refuses");
     assert!(matches!(
@@ -942,6 +1013,12 @@ fn tc_792_reference_foreign_model_precedes_universe_and_type_checks() {
 
     let (selected_view, selected_type, _) = synthetic_model("selected-reference");
     let (foreign_view, foreign_type, _) = synthetic_model("foreign-reference");
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
     let selected_model = SelectedModel {
         alias: "M".to_owned(),
         span: fsl_foundation::Span { start: 0, end: 0 },
@@ -958,22 +1035,35 @@ fn tc_792_reference_foreign_model_precedes_universe_and_type_checks() {
     };
     let declared = selected_view.type_identities()[&selected_type].clone();
     let supplied = foreign_view.type_identities()[&foreign_type].clone();
-    let reference = Value::Reference(filament_exact::ObjectReference::new(
-        foreign_view
-            .object_universe_of(&foreign_type)
-            .unwrap()
-            .identity()
-            .expect("a universe identity"),
-        supplied,
-        filament_exact::ObjectId::new("f1").unwrap(),
-    ));
-    let types = TypeEnvironment::new([], []).unwrap();
+    let reference = Value::Reference(
+        filament_exact::ObjectReference::construct(
+            foreign_view
+                .object_universe_of(&foreign_type)
+                .unwrap()
+                .identity(&bounds, &storage)
+                .expect("a universe identity"),
+            supplied,
+            filament_exact::ObjectId::construct("f1".to_owned(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+    );
+    let types = TypeEnvironment::bounded(
+        [],
+        [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let refusal = admit_model_arguments(
         &[selected_model, foreign_model],
         &types,
         &[("reference".to_owned(), ValueType::Reference(declared))],
         &[reference],
         &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
+        &exec,
     )
     .expect_err("a reference from another selected model refuses");
     assert!(matches!(
@@ -1007,22 +1097,41 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
             type_invariants: Vec::new(),
         },
     ];
-    let foreign_reference = Value::Reference(filament_exact::ObjectReference::new(
-        foreign_view
-            .object_universe_of(&foreign_type)
-            .unwrap()
-            .identity()
-            .expect("a universe identity"),
-        foreign_view.type_identities()[&foreign_type].clone(),
-        filament_exact::ObjectId::new("foreign").unwrap(),
-    ));
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
+    let foreign_reference = Value::Reference(
+        filament_exact::ObjectReference::construct(
+            foreign_view
+                .object_universe_of(&foreign_type)
+                .unwrap()
+                .identity(&bounds, &storage)
+                .expect("a universe identity"),
+            foreign_view.type_identities()[&foreign_type].clone(),
+            filament_exact::ObjectId::construct("foreign".to_owned(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+    );
     let unknown_type = crate::spine::fixture_ids::effective(7);
     let foreign_type_refusal = admit_model_arguments(
         &models,
-        &TypeEnvironment::new([], []).unwrap(),
+        &TypeEnvironment::bounded(
+            [],
+            [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
         &[("reference".to_owned(), ValueType::Reference(unknown_type))],
         &[foreign_reference],
         &ObjectEnvironment::default(),
+        &exec,
     )
     .expect_err("an uncovered supplied type retains foreign-type admission");
     assert!(matches!(
@@ -1032,22 +1141,30 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
     ));
 
     let selected_identity = selected_view.type_identities()[&selected_type].clone();
-    let selected_reference = Value::Reference(filament_exact::ObjectReference::new(
-        selected_view
-            .object_universe_of(&selected_type)
-            .unwrap()
-            .identity()
-            .expect("a universe identity"),
-        selected_identity.clone(),
-        filament_exact::ObjectId::new("dangling").unwrap(),
-    ));
-    let types = TypeEnvironment::new(
+    let selected_reference = Value::Reference(
+        filament_exact::ObjectReference::construct(
+            selected_view
+                .object_universe_of(&selected_type)
+                .unwrap()
+                .identity(&bounds, &storage)
+                .expect("a universe identity"),
+            selected_identity.clone(),
+            filament_exact::ObjectId::construct("dangling".to_owned(), &bounds, &storage).unwrap(),
+            &bounds,
+            &storage,
+        )
+        .unwrap(),
+    );
+    let types = TypeEnvironment::bounded(
         [],
         [ObjectTypeDeclaration::new(
             selected_identity.clone(),
             "A",
             Vec::new(),
         )],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let dangling = admit_model_arguments(
@@ -1059,6 +1176,7 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
         )],
         &[selected_reference],
         &ObjectEnvironment::default(),
+        &exec,
     )
     .expect_err("an admitted type with no object retains dangling-reference admission");
     assert!(matches!(
@@ -1066,7 +1184,7 @@ fn tc_792_foreign_type_maximum_and_dangling_controls_keep_admission_causes() {
         RunRefusal::DanglingReference { position: 0 }
     ));
 
-    let malformed = filament_exact::ObjectId::new("");
+    let malformed = filament_exact::ObjectId::construct("".to_owned(), &bounds, &storage);
     assert!(
         malformed.is_err(),
         "raw malformed object identity is refused"
@@ -1082,11 +1200,17 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
     use fsl_semantics::model::object_environment::ObjectEnvironment;
 
     let (view, target, subtype, unrelated, root) = synthetic_reference_hierarchy("tc-792-vectors");
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
     let target_id = view.type_identities()[&target].clone();
     let subtype_id = view.type_identities()[&subtype].clone();
     let unrelated_id = view.type_identities()[&unrelated].clone();
     let root_id = view.type_identities()[&root].clone();
-    let types = TypeEnvironment::new(
+    let types = TypeEnvironment::bounded(
         [],
         [
             ObjectTypeDeclaration::new(root_id.clone(), "Root", Vec::new()),
@@ -1097,28 +1221,40 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
             ObjectTypeDeclaration::new(unrelated_id.clone(), "U", Vec::new())
                 .with_supertypes(vec![root_id]),
         ],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
     )
     .unwrap();
     let universe = view
         .object_universe_of(&target)
         .unwrap()
-        .identity()
+        .identity(&bounds, &storage)
         .expect("a universe identity");
-    let target_ref = filament_exact::ObjectReference::new(
+    let target_ref = filament_exact::ObjectReference::construct(
         universe.clone(),
         target_id.clone(),
-        filament_exact::ObjectId::new("t").unwrap(),
-    );
-    let subtype_ref = filament_exact::ObjectReference::new(
+        filament_exact::ObjectId::construct("t".to_owned(), &bounds, &storage).unwrap(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let subtype_ref = filament_exact::ObjectReference::construct(
         universe.clone(),
         subtype_id,
-        filament_exact::ObjectId::new("s").unwrap(),
-    );
-    let unrelated_ref = filament_exact::ObjectReference::new(
+        filament_exact::ObjectId::construct("s".to_owned(), &bounds, &storage).unwrap(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let unrelated_ref = filament_exact::ObjectReference::construct(
         universe,
         unrelated_id,
-        filament_exact::ObjectId::new("u").unwrap(),
-    );
+        filament_exact::ObjectId::construct("u".to_owned(), &bounds, &storage).unwrap(),
+        &bounds,
+        &storage,
+    )
+    .unwrap();
     let world = ObjectEnvironment::new(
         ObjectClosure::new(
             &types,
@@ -1128,6 +1264,8 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
                 (unrelated_ref.clone(), Vec::new()),
             ],
             &[],
+            &bounds,
+            &storage,
         )
         .unwrap(),
     );
@@ -1146,6 +1284,7 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
             &parameter,
             &[Value::Reference(reference)],
             &world,
+            &exec,
         )
         .expect("exact and proper subtype references admit");
     }
@@ -1155,6 +1294,7 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
         &parameter,
         &[Value::Reference(unrelated_ref)],
         &world,
+        &exec,
     )
     .expect_err("an in-model unrelated type refuses");
     assert!(matches!(
@@ -1165,8 +1305,8 @@ fn tc_792_reference_exact_subtype_and_unrelated_vectors_use_model_conformance() 
 
 #[test]
 #[trace("TC-792", "FR-100-AC-14", "FR-100-AC-16", "FR-100-AC-17")]
-fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners() {
-    use filament_exact::{LimitKind, Meter};
+fn tc_792_lookup_present_absent_malformed_and_cancelled_vectors_preserve_owners() {
+    use filament_exact::{Cancel, CancelCause};
     use filament_semantic_value::absence::AbsenceMode;
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
@@ -1175,6 +1315,11 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
     };
 
     let (view, object_type, population_key) = synthetic_model("tc-792-lookup");
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let document = PopulationDocument {
         model_identity: view.model_selection().identity.clone(),
         members: vec![PopulationMember {
@@ -1191,6 +1336,8 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         GeneralizationClosure::Closed,
         Some(1),
         &mut admission,
+        &bounds,
+        &storage,
     ) else {
         panic!("the lookup population admits");
     };
@@ -1202,28 +1349,27 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         type_identity: type_identity.clone(),
         object: object.to_vec(),
     };
-    let mut present_meter = Meter::new(default_accounting(1_000_000));
     let present = lookup(
         &binding,
         &object_type,
         &key(b"present"),
         AbsenceMode::Refused,
-        &mut present_meter,
+        &bounds,
+        &storage,
     );
     assert!(matches!(
         present,
         LookupOutcome::Completed(Some(reference))
             if reference.key().object == "present"
     ));
-    assert!(present_meter.consumed(LimitKind::WorkUnits) > 0);
 
-    let mut absent_meter = Meter::new(default_accounting(1_000_000));
     let absent = lookup(
         &binding,
         &object_type,
         &key(b"absent"),
         AbsenceMode::Refused,
-        &mut absent_meter,
+        &bounds,
+        &storage,
     );
     assert!(matches!(
         absent,
@@ -1236,7 +1382,8 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
         &object_type,
         &key(&[0xff, 0xfe]),
         AbsenceMode::Refused,
-        &mut Meter::new(default_accounting(1_000_000)),
+        &bounds,
+        &storage,
     );
     assert!(matches!(
         malformed,
@@ -1244,14 +1391,18 @@ fn tc_792_lookup_present_absent_malformed_and_accounting_vectors_preserve_owners
             if matches!(refusal.cause, ModelRefusalCause::AbsentKey { ref key, .. } if key == &vec![0xff, 0xfe])
     ));
 
-    let exhausted = lookup(
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let cancelled_bounds = crate::route::route_bounds(crate::route::test_limits(), &cancel);
+    let stopped = lookup(
         &binding,
         &object_type,
         &key(b"present"),
         AbsenceMode::Refused,
-        &mut Meter::new(default_accounting(0)),
+        &cancelled_bounds,
+        &storage,
     );
-    assert!(matches!(exhausted, LookupOutcome::Incomplete(_)));
+    assert!(matches!(stopped, LookupOutcome::Stopped(_)));
 }
 
 /// FR-100-AC-1/AC-7 (TC-450 step 1, TC-452 step 1): `seven()` completes
@@ -1272,7 +1423,7 @@ fn tc_452_seven_completes_and_agrees_with_compile() {
     .unwrap();
     match outcome {
         CallOutcome::Completed(CallValue::Integer(value)) => {
-            assert_eq!(value.to_string(), "7");
+            assert_eq!(value, Integer::from(7_i64));
         }
         other => panic!("expected a completed integer, got {other:?}"),
     }
@@ -1319,7 +1470,9 @@ fn tc_451_step_1_arguments_bind_by_declared_name() {
     ));
     let id = run_fixture(FIXTURE, &call("id", vec![arg("x", 4)])).unwrap();
     match id {
-        CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),
+        CallOutcome::Completed(CallValue::Integer(value)) => {
+            assert_eq!(value, Integer::from(4_i64))
+        }
         other => panic!("expected a completed integer, got {other:?}"),
     }
 }
@@ -1432,22 +1585,28 @@ fn tc_451_step_6_compile_refusals_carry_their_own_stage() {
     assert_eq!(refusal.code(), Code::IllTyped);
 }
 
-/// FR-100-AC-6 (TC-451 step 7): `work_units` 0 exhausts before the
-/// charge, reported `incomplete` at `work_units`.
+/// FR-100-AC-6 (TC-451 step 7): a one-bit integer limit stops the call
+/// before it produces `7`, reported `incomplete` at `value.integer_bits`.
 #[trace("TC-451", "FR-100-AC-6")]
 #[test]
-fn tc_451_step_7_zero_work_units_is_incomplete() {
+fn tc_451_step_7_a_one_bit_integer_limit_is_incomplete() {
     let outcome = run_fixture(FIXTURE, &call("seven", vec![])).unwrap();
     assert!(matches!(outcome, CallOutcome::Completed(_)));
     let starved = Call {
-        accounting: default_accounting(0),
+        accounting: filament_exact::ValueLimits {
+            integer_bits: 1,
+            ..crate::route::test_limits()
+        },
+        storage: filament_eval::StorageLimits::default(),
         ..call("seven", Vec::new())
     };
     let outcome = run_fixture(FIXTURE, &starved).unwrap();
     let CallOutcome::Incomplete(incomplete) = outcome else {
         panic!("expected an incomplete outcome, got {outcome:?}");
     };
-    assert_eq!(incomplete.limits_field(), "work_units");
+    assert_eq!(incomplete.stop.cause.as_str(), "value-limit");
+    assert_eq!(incomplete.stop.setting, Some("value.integer_bits"));
+    assert_eq!(incomplete.stop.bound, Some(1));
 }
 
 fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunRefusal>> {
@@ -1465,45 +1624,6 @@ fn run_limited(limits: SpineLimits, call: &Call) -> Result<CallOutcome, Box<RunR
 
 fn run_fixture_call(call: &Call) -> CallOutcome {
     run_fixture(FIXTURE, call).expect("the fixture compiles")
-}
-
-/// FR-277-AC-3 (TC-758 step 6): `execute` with `work_units` one below what
-/// the call needs returns `Incomplete` carrying the limit kind, the
-/// configured value, the counter at the failed charge and the field name.
-#[trace("TC-758", "FR-277-AC-3")]
-#[test]
-fn an_execute_accounting_limit_carries_its_kind_bound_counter_and_field() {
-    let with_work = |work_units: u64| Call {
-        accounting: default_accounting(work_units),
-        ..call("seven", Vec::new())
-    };
-    let needed = (0..=1_000)
-        .find(|work| {
-            matches!(
-                run_fixture_call(&with_work(*work)),
-                CallOutcome::Completed(_)
-            )
-        })
-        .expect("the call completes under a small work bound");
-    assert!(needed > 0, "the call charges work");
-    let CallOutcome::Incomplete(incomplete) = run_fixture_call(&with_work(needed - 1)) else {
-        panic!("one work unit short must be incomplete");
-    };
-    assert_eq!(
-        incomplete.record.limit_kind,
-        filament_exact::LimitKind::WorkUnits
-    );
-    assert_eq!(incomplete.record.limit, needed - 1);
-    assert_eq!(incomplete.limits_field(), "work_units");
-    assert!(incomplete.record.consumed <= incomplete.record.limit);
-    assert!(
-        incomplete.counter() > Integer::from(incomplete.record.limit),
-        "the counter at the failed charge is past the bound"
-    );
-    assert_eq!(
-        incomplete.counter(),
-        Integer::from(incomplete.record.consumed).add(&incomplete.record.next_charge)
-    );
 }
 
 /// FR-285-AC-5 (TC-769 step 5): a stage limit reached by `run`'s compile
@@ -1593,7 +1713,7 @@ fn evaluation(outcome: FamilyOutcome<Value>) -> filament_eval::Evaluation {
         outcome,
         location: Some(fixture_f_location()),
         losses: Vec::new(),
-        frame_depth: 0,
+        stop: None,
         peak_live_occurrences: 0,
     }
 }
@@ -1622,6 +1742,12 @@ impl IncompleteCoded for ProjectedIncomplete {
 #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
 #[test]
 fn convert_outcome_preserves_funded_incomplete_fields() {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
     let compiled = compose(
         source(),
         "tc-452-f.native",
@@ -1637,6 +1763,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         ))),
         compiled.checked.package().checker_record(),
         &[],
+        &exec,
     )
     .expect("funded projection maps to a semantic family incomplete");
     let CallOutcome::FamilyIncomplete(mut snapshot) = outcome else {
@@ -1648,22 +1775,27 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
     ));
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    snapshot
-        .project_fields(&mut |request| owner.admit_value_funding(request))
-        .expect("the retained source projects through the supplied output owner");
+    fsl_replay_base::result::keep_incomplete_fields_json(
+        &mut snapshot,
+        &mut owner,
+        &bounds,
+        &storage,
+    )
+    .expect("the retained source projects through the supplied output owner");
     let fields = snapshot.projected_fields().unwrap().unwrap();
     assert_eq!(fields.iter().collect::<Vec<_>>(), [("member", "sender")]);
-    assert!(owner.output_bytes() > 0);
+    assert!(owner.projected_nodes() > 0);
 }
 
 /// FSpec FR-461: retained source projection preserves the output owner's typed denial.
 #[trace("FR-090-AC-27", "FSpec-FR-461-AC-17")]
 #[test]
 fn convert_outcome_returns_typed_projection_exhaustion() {
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
     let compiled = compose(
         source(),
         "tc-452-f.native",
@@ -1679,6 +1811,7 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         ))),
         compiled.package.checker_record(),
         &[],
+        &exec,
     )
     .expect("projection exhaustion stays an incomplete result");
     let CallOutcome::FamilyIncomplete(mut snapshot) = outcome else {
@@ -1688,39 +1821,21 @@ fn convert_outcome_returns_typed_projection_exhaustion() {
         snapshot.fields,
         fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
     ));
-    let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 1_000_000,
-            output_bytes: 0,
-        },
-    );
-    let mut original_denial = None;
-    let projection = snapshot.project_fields(&mut |request| {
-        owner.admit_value_funding(request).inspect_err(|failure| {
-            original_denial = Some(*failure);
-        })
-    });
-    let original_denial = original_denial.expect("the actual request owner denied projection");
-    assert_eq!(
+    let bounds = crate::route::test_bounds();
+    let denied = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 0);
+    let projection = snapshot.project_fields(&bounds, &denied, &mut |_| Ok::<_, ()>(()));
+    assert!(matches!(
         projection,
         Err(
-            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Funding(
-                filament_exact::ValueFundingError::Policy(original_denial)
+            fsl_foundation::semantic_incomplete::IncompleteProjectionFailure::Projection(
+                filament_semantic_value::catalog::projection::ProjectionError::Stopped(
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
             )
         )
-    );
-    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-        limit,
-        consumed,
-        requested,
-    } = original_denial
-    else {
-        panic!("the output byte limit is the denied resource");
-    };
-    assert_eq!(limit, 0);
-    assert_eq!(consumed, 0);
-    assert!(requested > 0);
-    assert_eq!(owner.output_bytes(), 0);
+    ));
     assert!(matches!(
         snapshot.fields,
         fsl_foundation::semantic_incomplete::IncompleteFields::Unprojected
@@ -1751,8 +1866,15 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     )
     .unwrap()];
 
-    let convert =
-        |outcome: FamilyOutcome<Value>| convert_outcome(evaluation(outcome), graph, &sources);
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
+    let convert = |outcome: FamilyOutcome<Value>| {
+        convert_outcome(evaluation(outcome), graph, &sources, &exec)
+    };
 
     // Completed: each value kind.
     for (value, expected) in [
@@ -1773,26 +1895,33 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         .unwrap()
         {
             CallOutcome::Completed(CallValue::Integer(rendered)) => {
-                assert_eq!(rendered.to_string(), expected);
+                assert_eq!(rendered, Integer::from(value), "{expected}");
             }
             other => panic!("{other:?}"),
         }
     }
-    let big = Integer::from(1i64).shifted_left(70);
+    let big = Integer::parse_canonical("1180591620717411303424", &bounds, exec.storage().budget())
+        .expect("large integer parses under execution bounds");
     match convert(FamilyOutcome::Evaluated(Outcome::Completed(
         Value::Integer(big),
     )))
     .unwrap()
     {
         CallOutcome::Completed(CallValue::Integer(rendered)) => {
-            assert_eq!(rendered.to_string(), "1180591620717411303424");
+            let expected = Integer::parse_canonical(
+                "1180591620717411303424",
+                &bounds,
+                exec.storage().budget(),
+            )
+            .expect("expected integer parses under execution bounds");
+            assert_eq!(rendered, expected);
         }
         other => panic!("{other:?}"),
     }
-    let reference = filament_exact::ObjectReference::new(
+    let reference = crate::spine::fixture_ids::object_reference(
         crate::spine::fixture_ids::universe(4),
         crate::spine::fixture_ids::effective(5),
-        filament_exact::ObjectId::new("g1").unwrap(),
+        "g1",
     );
     match convert(FamilyOutcome::Evaluated(Outcome::Completed(
         Value::Reference(reference.clone()),
@@ -1819,7 +1948,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             bound: CardinalityBound::new(1, 3).unwrap(),
             count,
         };
-        match convert(FamilyOutcome::Evaluated(Outcome::Refused(refusal))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(refusal),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Refused(CallRefusal::Record {
                 code,
                 fields,
@@ -1856,27 +1989,53 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             DecimalType, DivisionMember, IeeeFlag, IeeeFlags, IeeeWidth, InexactTarget, Integer,
             IntegerInterval, RationalDomain, RoundingMode, TextProfile, TextType,
         };
-        let int_0_9 = || IntegerInterval::spanning(Integer::zero(), Integer::from(9_i64));
+        let int_0_9 = || {
+            IntegerInterval::construct(Integer::zero(), Integer::from(9_i64), &bounds, &storage)
+                .expect("integer interval is admitted")
+        };
         let decimal_0_100 = || {
-            Box::new(
-                DecimalType::new(
+            filament_exact::StorageBox::admitted(
+                DecimalType::from_bounds(
                     Integer::zero(),
                     Integer::from(100_i64),
                     0,
                     2,
                     RoundingMode::Exact,
+                    &bounds,
+                    &storage,
                 )
-                .unwrap(),
+                .expect("decimal descriptor admission stops")
+                .expect("decimal descriptor is valid"),
+                &bounds,
+                &storage,
             )
+            .expect("decimal refusal target is admitted")
         };
         let rational_neg5_5 = || {
-            Box::new(
-                RationalDomain::new(
-                    IntegerInterval::spanning(Integer::from(-5_i64), Integer::from(5_i64)),
-                    IntegerInterval::spanning(Integer::one(), Integer::from(12_i64)),
+            filament_exact::StorageBox::admitted(
+                RationalDomain::construct(
+                    IntegerInterval::construct(
+                        Integer::from(-5_i64),
+                        Integer::from(5_i64),
+                        &bounds,
+                        &storage,
+                    )
+                    .expect("numerator bounds admitted"),
+                    IntegerInterval::construct(
+                        Integer::one(),
+                        Integer::from(12_i64),
+                        &bounds,
+                        &storage,
+                    )
+                    .expect("denominator bounds admitted"),
+                    &bounds,
+                    &storage,
                 )
-                .unwrap(),
+                .expect("rational domain is admitted"),
+                &bounds,
+                &storage,
             )
+            .expect("rational refusal target is admitted")
         };
         let kernel_value_refusals = [
             (
@@ -1897,7 +2056,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
             (
                 Refusal::DivisionOutOfDomain {
-                    domain: Box::new(int_0_9()),
+                    domain: filament_exact::StorageBox::admitted(int_0_9(), &bounds, &storage)
+                        .expect("division target is admitted"),
                     member: DivisionMember::Quotient,
                 },
                 "division_out_of_domain",
@@ -1906,7 +2066,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
             (
                 Refusal::DivisionOutOfDomain {
-                    domain: Box::new(int_0_9()),
+                    domain: filament_exact::StorageBox::admitted(int_0_9(), &bounds, &storage)
+                        .expect("division target is admitted"),
                     member: DivisionMember::Remainder,
                 },
                 "division_out_of_domain",
@@ -1915,7 +2076,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
             (
                 Refusal::ModuloOutOfDomain {
-                    domain: Box::new(int_0_9()),
+                    domain: filament_exact::StorageBox::admitted(int_0_9(), &bounds, &storage)
+                        .expect("modulo target is admitted"),
                 },
                 "modulo_out_of_domain",
                 "outside-domain",
@@ -1931,7 +2093,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
             (
                 Refusal::IntegerOutOfDomain {
-                    target: Box::new(int_0_9()),
+                    target: filament_exact::StorageBox::admitted(int_0_9(), &bounds, &storage)
+                        .expect("integer target is admitted"),
                 },
                 "integer_out_of_domain",
                 "outside-domain",
@@ -1981,7 +2144,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
             ),
         ];
         for (refusal, code, cause, expected_fields) in kernel_value_refusals {
-            match convert(FamilyOutcome::Evaluated(Outcome::Refused(refusal.clone()))).unwrap() {
+            match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                SemanticStop::Refused(refusal.clone()),
+            ))))
+            .unwrap()
+            {
                 CallOutcome::Refused(CallRefusal::Record {
                     code: got_code,
                     fields,
@@ -2007,7 +2174,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         let required = crate::spine::fixture_ids::universe(0x01);
         let supplied = crate::spine::fixture_ids::universe(0x02);
         let refusal = Refusal::ForeignReference { required, supplied };
-        match convert(FamilyOutcome::Evaluated(Outcome::Refused(refusal))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(refusal),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Refused(CallRefusal::Record {
                 code,
                 fields,
@@ -2035,11 +2206,11 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     }
 
     // `CheckedInvariant`: an internal failure, not a `refused` outcome.
-    let err = convert(FamilyOutcome::Evaluated(Outcome::Refused(
-        Refusal::CheckedInvariant {
+    let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+        SemanticStop::Refused(Refusal::CheckedInvariant {
             cause: filament_exact::CheckedInvariantCause::EqualityOperandSourceNotAdmitted,
-        },
-    )))
+        }),
+    ))))
     .unwrap_err();
     assert!(matches!(
         *err,
@@ -2048,9 +2219,9 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     ));
 
     for cause in fsl_semantics::check::received_kernel_causes() {
-        let err = convert(FamilyOutcome::Evaluated(Outcome::Refused(
-            Refusal::CheckedInvariant { cause },
-        )))
+        let err = convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Refused(Refusal::CheckedInvariant { cause }),
+        ))))
         .unwrap_err();
         assert!(matches!(*err, RunRefusal::Fault(ref fault)
             if fault.stage() == "S6a"
@@ -2068,23 +2239,37 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
         (Undefined::SumOutOfDomain, "sum-out-of-domain"),
         (Undefined::MalformedNumber, "malformed-number"),
     ] {
-        match convert(FamilyOutcome::Evaluated(Outcome::Undefined(reason))).unwrap() {
+        match convert(FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+            SemanticStop::Undefined(reason),
+        ))))
+        .unwrap()
+        {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, spelling),
             other => panic!("{other:?}"),
         }
     }
 
-    // Incomplete at `work_units`.
-    let incomplete = Incomplete {
-        limit_kind: filament_exact::LimitKind::WorkUnits,
-        limit: 0,
-        consumed: 0,
-        next_charge: Integer::from(1i64),
-        charge_point: filament_exact::ChargePoint::IntegerArithmeticOperands,
+    // A value limit is the incomplete outcome and keeps its observed cause (R8).
+    let value_limit = Stop::ValueLimit {
+        limit: filament_exact::LimitKind::IntegerBits,
+        bound: 8,
+        needed: filament_exact::Needed::Exact(9),
     };
-    match convert(FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete))).unwrap() {
+    match convert(FamilyOutcome::Evaluated(Outcome::Stopped(value_limit))).unwrap() {
         CallOutcome::Incomplete(incomplete) => {
-            assert_eq!(incomplete.limits_field(), "work_units");
+            assert_eq!(incomplete.stop.cause.as_str(), "value-limit");
+            assert_eq!(incomplete.stop.setting, Some("value.integer_bits"));
+            assert_eq!(incomplete.stop.bound, Some(8));
+        }
+        other => panic!("{other:?}"),
+    }
+    // A cancellation is the incomplete outcome too, never a verdict.
+    let cancelled = Stop::Cancelled {
+        cause: filament_exact::CancelCause::Requested,
+    };
+    match convert(FamilyOutcome::Evaluated(Outcome::Stopped(cancelled))).unwrap() {
+        CallOutcome::Incomplete(incomplete) => {
+            assert_eq!(incomplete.stop.cause.as_str(), "cancelled");
         }
         other => panic!("{other:?}"),
     }
@@ -2116,6 +2301,8 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
     let foreign_universe = ModelCause(ModelRefusalCause::ForeignUniverse {
         actual: crate::fixture_node(0x01),
         expected: crate::spine::fixture_ids::universe(0x02),
+        required: "fixture:[\"n2\",]:0".to_owned(),
+        supplied: "fixture:[\"1\",]:0".to_owned(),
     });
     match convert(FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(
         Box::new(foreign_universe),
@@ -2276,7 +2463,7 @@ fn tc_452_step_4_outcome_mapping_covers_every_category() {
 #[trace("TC-786", "FR-100-AC-10")]
 #[test]
 fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
-    use filament_exact::{CardinalityBound, CollectionType, Integer, IntegerInterval, Meter};
+    use filament_exact::{CardinalityBound, CollectionType, Integer, IntegerInterval};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
@@ -2285,27 +2472,38 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     use fsl_forms::Expression;
     use fsl_semantics::check::PackageDeclarations;
 
-    let pos = ValueType::Int(IntegerInterval::spanning(
-        Integer::one(),
-        Integer::from(9_i64),
-    ));
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
+    let pos = || {
+        ValueType::Int(
+            IntegerInterval::construct(Integer::one(), Integer::from(9_i64), &bounds, &storage)
+                .expect("Pos interval is admitted"),
+        )
+    };
     let mut declarations = PackageDeclarations::new(
         fsl_semantics::check::fixture_source(),
         "fixture",
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
-    declarations.aliases = vec![("Pos".to_owned(), pos.clone())];
-    declarations.types = TypeEnvironment::new(
+    declarations.aliases = vec![("Pos".to_owned(), pos())];
+    declarations.types = TypeEnvironment::bounded(
         [CompositeDeclaration::new(
             crate::fixture_node(1),
             "PosHolder",
             CompositeShape::Record(vec![FieldDeclaration::new(
                 "value",
-                pos.clone(),
+                pos(),
                 filament_exact::Presence::Required,
             )]),
         )],
         [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the Pos holder type is valid");
     let graph = declarations
@@ -2317,11 +2515,16 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         .unwrap();
     let package = CheckedPackage::link(graph);
 
-    let q_type = ValueType::collection(CollectionType::new(
-        CollectionKind::Sequence,
-        pos,
-        Some(CardinalityBound::new(0, 2).unwrap()),
-    ));
+    let q_type = ValueType::collection(
+        CollectionType::new(
+            CollectionKind::Sequence,
+            pos(),
+            Some(CardinalityBound::new(0, 2).unwrap()),
+        ),
+        &bounds,
+        &storage,
+    )
+    .expect("q descriptor is admitted");
     let expression = Expression::sum(
         fsl_forms::DeclaredName {
             name: "Pos".to_owned(),
@@ -2334,7 +2537,10 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
     let checked = package
         .checker_record()
         .check_expression(
-            vec![("q".to_owned(), q_type.clone())],
+            vec![(
+                "q".to_owned(),
+                q_type.checked_copy(&bounds, &storage).unwrap(),
+            )],
             &expression,
             None,
             CheckMode::Kernel,
@@ -2351,22 +2557,26 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             .into_iter()
             .map(|value| Value::Integer(Integer::from(value)))
             .collect();
-        filament_exact::form_collection(
+        match filament_exact::form_collection(
             q_collection_type,
             elements,
-            &mut Meter::new(default_accounting(u64::MAX)),
-        )
-        .unwrap()
-        .completed()
-        .expect("q admits its own declared bound")
+            exec.bounds(),
+            exec.storage().budget(),
+        ) {
+            filament_exact::Outcome::Completed(value) => value,
+            filament_exact::Outcome::Stopped(stop) => {
+                panic!("q admits its own declared bound, got {stop:?}")
+            }
+        }
     };
     let evaluate = |q_value: Value| {
+        let mut ctx = crate::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         package
             .evaluate(
                 &checked,
                 vec![q_value],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(default_accounting(u64::MAX)),
+                &mut ctx,
             )
             .unwrap()
     };
@@ -2376,7 +2586,9 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         assert!(
             matches!(
                 evaluation.outcome,
-                FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(
+                    SemanticStop::Undefined(Undefined::SumOutOfDomain)
+                )))
             ),
             "{elements:?}: {:?}",
             evaluation.outcome
@@ -2386,7 +2598,7 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
             Some(&sum_node),
             "{elements:?}: located at the sum node"
         );
-        let outcome = convert_outcome(evaluation, package.checker_record(), &[]).unwrap();
+        let outcome = convert_outcome(evaluation, package.checker_record(), &[], &exec).unwrap();
         assert_eq!(outcome.category().exit_code(), 10, "{elements:?}");
         match outcome {
             CallOutcome::Undefined { reason, .. } => assert_eq!(reason, "sum-out-of-domain"),
@@ -2394,10 +2606,13 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
         }
     }
 
-    let completed = convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[]).unwrap();
+    let completed =
+        convert_outcome(evaluate(q(vec![4])), package.checker_record(), &[], &exec).unwrap();
     assert_eq!(completed.category().exit_code(), 0);
     match completed {
-        CallOutcome::Completed(CallValue::Integer(value)) => assert_eq!(value.to_string(), "4"),
+        CallOutcome::Completed(CallValue::Integer(value)) => {
+            assert_eq!(value, Integer::from(4_i64))
+        }
         other => panic!("{other:?}"),
     }
 }
@@ -2411,17 +2626,21 @@ fn tc_786_sum_over_pos_is_sum_out_of_domain_exit_10_or_completes_exit_0() {
 fn convert_call_failure_maps_wrong_value_kind_and_forwards_faults() {
     use filament_eval::CallFailure;
     use filament_semantic_value::call::InputRefusal;
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
 
-    match *convert_call_failure(CallFailure::Input(InputRefusal::WrongValueKind {
-        parameter: 2,
-    })) {
+    match *convert_call_failure(
+        CallFailure::Input(InputRefusal::WrongValueKind { parameter: 2 }),
+        &exec,
+    ) {
         RunRefusal::WrongValueKind { position } => assert_eq!(position, 2),
         other => panic!("{other:?}"),
     }
 
-    match *convert_call_failure(CallFailure::Input(InputRefusal::UnknownFunction(
-        "ghost".to_owned(),
-    ))) {
+    match *convert_call_failure(
+        CallFailure::Input(InputRefusal::UnknownFunction("ghost".to_owned())),
+        &exec,
+    ) {
         RunRefusal::Fault(fault) => {
             assert_eq!(fault.stage(), "call");
             assert_eq!(
@@ -2432,10 +2651,10 @@ fn convert_call_failure_maps_wrong_value_kind_and_forwards_faults() {
         other => panic!("{other:?}"),
     }
 
-    match *convert_call_failure(CallFailure::Fault(InternalFault::new(
-        "S6a",
-        "checked-program-invariant",
-    ))) {
+    match *convert_call_failure(
+        CallFailure::Fault(InternalFault::new("S6a", "checked-program-invariant")),
+        &exec,
+    ) {
         RunRefusal::Fault(fault) => {
             assert_eq!(fault.stage(), "S6a");
             assert_eq!(fault.invariant(), "checked-program-invariant");
@@ -2464,14 +2683,23 @@ fn an_object_environment_entry_refusal_is_a_typed_run_refusal() {
     use filament_semantic_value::supplied_stop::{SuppliedLimits, SuppliedRun};
 
     let object_type = crate::fixture_effective(7);
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let exec = crate::route::route_exec(&bounds);
     let types = |value_type: ValueType| {
-        TypeEnvironment::new(
+        TypeEnvironment::bounded(
             [],
             [ObjectTypeDeclaration::new(
                 object_type.clone(),
                 "E",
                 vec![FieldDeclaration::new("a", value_type, Presence::Required)],
             )],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("one object type admits")
     };
@@ -2480,26 +2708,38 @@ fn an_object_environment_entry_refusal_is_a_typed_run_refusal() {
         ObjectClosure::new(
             &caller,
             [(
-                ObjectReference::new(
+                ObjectReference::construct(
                     crate::fixture_universe(7),
                     object_type.clone(),
-                    ObjectId::new("e").unwrap(),
-                ),
+                    ObjectId::construct("e".to_owned(), &bounds, &storage).unwrap(),
+                    &bounds,
+                    &storage,
+                )
+                .unwrap(),
                 vec![(
                     "a",
                     FieldValue::Present(Value::Integer(Integer::from(1_i64))),
                 )],
             )],
             &[],
+            &bounds,
+            &storage,
         )
         .expect("the caller's closure admits"),
     );
     let mut run =
-        SuppliedRun::new(SuppliedLimits::default(), filament_exact::Cancel::new()).unwrap();
-    let failure =
-        fsl_eval::value::admit_arguments(&[], &[], &objects, &types(ValueType::Boolean), &mut run)
-            .expect_err("an ill-typed object environment refuses at entry");
-    let refusal = convert_call_failure(failure);
+        SuppliedRun::new(SuppliedLimits::default(), bounds.clone(), storage.clone()).unwrap();
+    let failure = fsl_eval::value::admit_arguments(
+        &[],
+        &[],
+        &objects,
+        &types(ValueType::Boolean),
+        &mut run,
+        &bounds,
+        &storage,
+    )
+    .expect_err("an ill-typed object environment refuses at entry");
+    let refusal = convert_call_failure(failure, &exec);
     let RunRefusal::ObjectEnvironment(record) = refusal.as_ref() else {
         panic!("a typed object-environment refusal, not {refusal:?}");
     };
@@ -2526,7 +2766,7 @@ fn an_object_environment_entry_refusal_is_a_typed_run_refusal() {
         },
     )));
     assert!(matches!(
-        *convert_call_failure(protocol),
+        *convert_call_failure(protocol, &exec),
         RunRefusal::Fault(_)
     ));
 }
@@ -2563,7 +2803,6 @@ fn changing_s3_nodes_alone_keeps_the_other_checking_limits() {
     };
     assert_eq!(limits.checking.nodes(), 1);
     assert_eq!(limits.checking.input_bytes(), defaults.input_bytes());
-    assert_eq!(limits.checking.work_budget(), defaults.work_budget());
     let refusal = run_limited(limits, &call("seven", Vec::new())).expect_err("one node refuses");
     let RunRefusal::Compile(compile) = *refusal else {
         panic!("expected a compile refusal");
@@ -2575,106 +2814,59 @@ fn changing_s3_nodes_alone_keeps_the_other_checking_limits() {
     assert_eq!(limit.configured_bound(), 1);
 }
 
-/// FR-277-AC-3 (TC-758 step 6): for a high-water counter the counter at the
-/// failed charge is the denied size itself, not the consumed value plus it;
-/// for a cumulative counter it is the sum.
-#[trace("TC-758", "FR-277-AC-3")]
-#[test]
-fn counter_is_the_denied_size_for_a_high_water_limit_and_the_sum_for_a_cumulative_one() {
-    let record = |limit_kind| Incomplete {
-        limit_kind,
-        limit: 8,
-        consumed: 5,
-        next_charge: Integer::from(9_u64),
-        charge_point: filament_exact::ChargePoint::IntegerArithmeticOperands,
-    };
-    let incomplete = |limit_kind| CallIncomplete {
-        record: record(limit_kind),
-        location: None,
-    };
-    let high_water = incomplete(filament_exact::LimitKind::IntegerBits);
-    assert_eq!(high_water.counter(), Integer::from(9_u64));
-    assert_eq!(high_water.limits_field(), "integer_bits");
-    let cumulative = incomplete(filament_exact::LimitKind::WorkUnits);
-    assert_eq!(cumulative.counter(), Integer::from(14_u64));
-}
-
 /// A membership query that reserved no storage is the `resource_exhausted`
 /// run refusal at its argument position, with its own cause, never
 /// `WrongValueKind`.
 #[trace("FR-277-AC-4")]
 #[test]
 fn storage_failure_converts_to_the_resource_exhausted_run_refusal() {
-    use filament_semantic_value::declaration::{EnvironmentFailure, StorageRequest, StorageUnit};
-    let request = StorageRequest::new(6, StorageUnit::AdditionalElements);
-    let refusal = convert_call_failure(filament_eval::CallFailure::Storage {
-        parameter: 2,
-        failure: EnvironmentFailure::Allocation(request),
-    });
-    let message = refusal.to_string();
-    assert!(message.contains("position 2"), "{message}");
-    assert!(message.contains("storage was unavailable"), "{message}");
-    assert!(!message.contains("Allocation"), "{message}");
-    assert!(
-        !message.contains('{') && !message.contains('}'),
-        "{message}"
+    use filament_exact::{Needed, PhysicalStop, Stop};
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let refusal = convert_call_failure(
+        filament_eval::CallFailure::Storage {
+            parameter: 2,
+            stop: Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: filament_exact::StorageClass::Builder,
+                bound: 0,
+                requested: Needed::Exact(6),
+            }),
+        },
+        &exec,
     );
     assert_eq!(refusal.code(), Code::ResourceExhausted);
     assert_eq!(refusal.category(), Category::Incomplete);
-    assert_eq!(refusal.stage(), Some("call"));
-    let RunRefusal::Storage { position, failure } = *refusal else {
-        panic!("a storage failure must stay a storage refusal");
+    let RunRefusal::Stopped(record) = *refusal else {
+        panic!("a storage bound stop must stay a stopped refusal");
     };
-    assert_eq!(position, 2);
-    assert_eq!(failure, EnvironmentFailure::Allocation(request));
+    assert_eq!(record.cause.as_str(), "storage-limit");
+}
+
+/// A kernel allocation stop that cannot become a route stop record remains
+/// the original typed Stop refusal.
+#[trace("FR-277-AC-4")]
+#[test]
+fn an_unrecordable_kernel_allocation_stop_is_preserved_by_outcome_mapping() {
+    use filament_exact::{PhysicalStop, Stop};
+
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 17,
+    });
+    let refusal = convert_stop(stop.clone(), None, None, &[], &exec)
+        .expect_err("an unrecordable kernel stop remains a typed refusal");
+
+    assert!(
+        matches!(refusal.as_ref(), RunRefusal::KernelStop(actual) if actual == &stop),
+        "the original physical Stop is retained: {refusal:?}"
+    );
+    assert_eq!(refusal.category(), Category::Incomplete);
 }
 
 const SUPPLIED_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function lesser using v(x: Integer, y: Integer): Boolean pure { x < y }\n";
-
-/// FR-277-AC-4, FR-277-AC-5 (TC-830, TC-906): the final admission of a
-/// `run` spends one cumulative A across its arguments, one FSV visit event
-/// per integer argument. A-1 denies the second argument's visit unspent
-/// before the call, as the phase-marked pre-call limit and not as an
-/// evaluation `Incomplete`; A admits and the call completes.
-#[trace("TC-830", "FR-277-AC-4", "FR-277-AC-5")]
-#[test]
-fn run_admission_spends_one_cumulative_budget_and_denies_before_the_call() {
-    use filament_semantic_value::supplied_stop::{
-        AttemptedCount, SuppliedEvent, SuppliedLimitKind, SuppliedLimits, SuppliedPhase,
-    };
-    let with = |admission: u64| Call {
-        supplied: SuppliedLimits::default().with_admission_work_units(admission),
-        backend: filament_eval::ExecutionBackendChoice::Interpreter,
-        live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
-        ..call("lesser", vec![arg("x", 1), arg("y", 2)])
-    };
-    let outcome = run_fixture(SUPPLIED_UNIT, &with(2)).expect("two visits admit");
-    assert!(matches!(outcome, CallOutcome::Completed(_)));
-
-    for (admission, parameter) in [(1_u64, 1_usize), (0, 0)] {
-        let refusal = run_fixture(SUPPLIED_UNIT, &with(admission)).unwrap_err();
-        let RunRefusal::Supplied(stop) = refusal.as_ref() else {
-            panic!("a supplied-phase stop, got {refusal:?}");
-        };
-        assert_eq!(stop.context.phase, SuppliedPhase::Admission);
-        assert_eq!(stop.context.parameter, Some(parameter));
-        assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
-        assert_eq!(
-            stop.context.consumed, admission,
-            "the denied visit is unspent"
-        );
-        let limit = stop.limit().expect("a limit");
-        assert_eq!(limit.limit_kind, SuppliedLimitKind::AdmissionWorkUnits);
-        assert_eq!(limit.limit, admission);
-        assert_eq!(limit.next_charge, 1);
-        assert_eq!(limit.counter, AttemptedCount::Count(admission + 1));
-        assert_eq!(refusal.category(), Category::Incomplete);
-        assert_eq!(refusal.stage(), Some("call"));
-        assert_eq!(refusal.cancel_cause(), None);
-    }
-}
 
 /// FR-277-AC-5: a run whose handle is cancelled stops with the original
 /// cause and is never read as a limit.
@@ -2705,9 +2897,15 @@ fn run_cancellation_keeps_its_original_cause() {
 #[trace("TC-1028")]
 #[test]
 fn argument_value_binds_native_uuid_and_timestamp_values() {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let uuid = filament_exact::Uuid::from_canonical_text("00112233-4455-6677-8899-aabbccddeeff")
         .expect("canonical UUID");
-    let stamp = filament_exact::Timestamp::from_canonical_text("5").expect("canonical Timestamp");
+    let stamp = filament_exact::Timestamp::from_canonical_text("5", &bounds, &storage)
+        .expect("canonical Timestamp");
     assert!(matches!(
         argument_value(0, Value::Uuid(uuid), &ValueType::Uuid),
         Ok(Value::Uuid(bound)) if bound == uuid
@@ -2719,7 +2917,10 @@ fn argument_value_binds_native_uuid_and_timestamp_values() {
     for (value, value_type) in [
         (Value::Timestamp(stamp), ValueType::Uuid),
         (Value::Uuid(uuid), ValueType::Timestamp),
-        (Value::String("5".to_owned()), ValueType::Timestamp),
+        (
+            Value::string("5", &bounds, &storage).unwrap(),
+            ValueType::Timestamp,
+        ),
     ] {
         assert!(matches!(
             argument_value(2, value, &value_type).map_err(|refusal| *refusal),
@@ -2735,21 +2936,26 @@ fn argument_value_binds_native_uuid_and_timestamp_values() {
 #[trace("TC-1053", "FR-367-AC-4")]
 #[test]
 fn argument_value_refuses_map_and_bounded_quantity_parameters() {
-    let map = ValueType::Map(std::sync::Arc::new(
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let map = ValueType::map(
         filament_exact::MapType::new(ValueType::String, ValueType::Boolean, None)
             .expect("a leaf key"),
-    ));
-    let bounded = ValueType::BoundedQuantity(std::sync::Arc::new(
-        filament_exact::BoundedQuantityType::new(
-            filament_exact::UnitId::compound(vec![(
-                crate::fixture_node(5),
-                filament_exact::Integer::from(1_i64),
-            )]),
-            None,
-            None,
-        )
-        .expect("an unbounded bounded quantity type"),
-    ));
+        &bounds,
+        &storage,
+    )
+    .expect("map descriptor is admitted");
+    let unit = filament_exact::UnitId::Declared(crate::fixture_node(5));
+    let bounded = ValueType::bounded_quantity(
+        filament_exact::BoundedQuantityType::construct(unit, None, None, &bounds, &storage)
+            .expect("an unbounded bounded quantity type"),
+        &bounds,
+        &storage,
+    )
+    .expect("bounded quantity descriptor is admitted");
     for value_type in [map, bounded] {
         assert!(matches!(
             argument_value(1, Value::Boolean(true), &value_type).map_err(|refusal| *refusal),

@@ -13,16 +13,31 @@ use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_replay::spine::{default_accounting, SpineLimits};
+use fsl_replay::spine::SpineLimits;
 use fsl_replay::{
-    call_requirements_for, run_with_requirements, Call, CallArgument, DependencyInput, Integer,
+    call_requirements_for, run_with_requirements, Call, CallArgument, DependencyInput,
     ObjectEnvironment, OccurrenceKey, Value,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::request::items_from_requirements;
 use fsl_route::Registry;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::trace;
+
+fn admitted_collection(
+    declared: &filament_exact::CollectionType,
+    values: Vec<Value>,
+    fixture: &FixtureContext,
+) -> Value {
+    fsl_eval::value::stop::into_stop(filament_exact::form_collection(
+        declared,
+        values,
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the fixture collection fits its bounds")
+}
 
 const K: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -40,9 +55,10 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         function: function.to_owned(),
         arguments: vec![CallArgument {
             parameter: "x".to_owned(),
-            value: Value::Integer(Integer::from(3_i64)),
+            value: Value::Integer(fixture_integer_value(3)),
         }],
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_replay_base::limits::default_value_limits(),
+        storage: filament_eval::StorageLimits::default(),
         supplied: SuppliedLimits::default(),
         backend: filament_eval::ExecutionBackendChoice::Interpreter,
         live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -51,6 +67,9 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
     let dependencies = DependencyInput::default();
     let objects = ObjectEnvironment::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new()
+        .with_limits(call.accounting)
+        .with_cancel(cancel.clone());
     let request = fsl_replay::RunRequest::new(
         fsl_replay::CompileUnit {
             source: SourceIdentity::new("a", "u"),
@@ -65,7 +84,8 @@ fn members(function: &str) -> Vec<(OccurrenceKey, usize)> {
         &objects,
         &cancel,
     );
-    let (result, ()) = run_with_requirements(request, |_, _| ()).expect("the call runs");
+    let (result, ()) =
+        run_with_requirements(request, &fixture.exec(), |_, _| ()).expect("the call runs");
     result
         .requirements()
         .members()
@@ -93,21 +113,32 @@ fn check(
         &unit.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the unit checks")
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks")
 }
 
 fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
     let source = SourceIdentity::new("agent-ix", "test:fr531-call-requirements");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = SpineLimits::default();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -124,7 +155,8 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("no domain packages are selected")
     .into_value();
@@ -135,7 +167,8 @@ fn checked_unit(text: &str) -> fsl_replay::spine::CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("the unit checks")
@@ -186,8 +219,12 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
             .through_original_operation(),
     )
     .expect("the unit emits");
-    let empty_domains = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the fixture has no domain packages");
+    let empty_domains = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the fixture has no domain packages");
     let read = fsl_package::read_evaluation_emission(
         checked.package(),
         &emitted,
@@ -202,21 +239,31 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
         fsl_package::BarePackage::new(read.admitted()).with_canonical_bytes(read.canonical_bytes());
     assert_eq!(read.admitted().requirement_items().len(), 8);
 
+    let fixture = FixtureContext::new();
+    let exec = fixture.exec();
+    let bare_requirements = |function: &str| {
+        bare.call_requirements(function, fixture.bounds(), fixture.storage())
+            .unwrap_or_else(|stop| panic!("{function}'s bare call requirements read: {stop:?}"))
+    };
+    let node_key = |node: &filament_contract_model::CheckedNodeId| {
+        bare.node_key(node, fixture.bounds(), fixture.storage())
+            .expect("the bare node key is reconstructed within bounds")
+    };
     let request_call = |function: &str| {
         Call::new(
             function.to_owned(),
             Vec::new(),
-            default_accounting(1_000_000),
+            fsl_replay_base::limits::default_value_limits(),
             SuppliedLimits::default(),
         )
     };
     for (function, expected_count) in [("f", 3), ("f2", 2), ("sq", 3)] {
         let call = request_call(function);
-        let source_members = call_requirements_for(&checked, &call)
+        let source_members = call_requirements_for(&checked, &call, &exec)
             .expect("the compiled unit has valid owned rows")
             .members()
             .to_vec();
-        let bare_members = bare.call_requirements(function);
+        let bare_members = bare_requirements(function);
         assert_eq!(bare_members.len(), expected_count, "{function}");
         assert_eq!(bare_members.len(), source_members.len(), "{function}");
         let requirements = checked.package().checker_record().requirements();
@@ -252,7 +299,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 panic!("{function} has value-validity records")
             };
             assert_eq!(
-                bare.node_key(&record.application),
+                node_key(&record.application),
                 Some(source_member.occurrence().node().clone())
             );
             assert_eq!(
@@ -276,14 +323,13 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                 Some(function)
             );
             assert_eq!(
-                bare.node_key(&record.result_bound),
+                node_key(&record.result_bound),
                 Some(source_record.result_bound().node())
             );
             let converted = record.conversion.as_ref().map(|(node, ordinal)| {
                 filament_semantic_value::provenance::OccurrenceKey::new(
-                    bare.node_key(node)
-                        .expect("the conversion node is admitted"),
-                    filament_exact::Origin::new(filament_exact::Role::new("expression"), *ordinal),
+                    node_key(node).expect("the conversion node is admitted"),
+                    fsl_replay_base::test_support::fixture_origin("expression", *ordinal),
                 )
             });
             assert_eq!(converted.as_ref(), source_record.conversion_context());
@@ -297,10 +343,9 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
                     .expect("each path-condition frame is admitted");
                 frames.push((
                     filament_semantic_value::provenance::OccurrenceKey::new(
-                        bare.node_key(&row.guard)
-                            .expect("the guard node is admitted"),
-                        filament_exact::Origin::new(
-                            filament_exact::Role::new("expression"),
+                        node_key(&row.guard).expect("the guard node is admitted"),
+                        fsl_replay_base::test_support::fixture_origin(
+                            "expression",
                             row.occurrence,
                         ),
                     ),
@@ -318,7 +363,7 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
             let roots = record
                 .extent_roots
                 .iter()
-                .map(|root| bare.node_key(root).expect("extent root is admitted"))
+                .map(|root| node_key(root).expect("extent root is admitted"))
                 .collect::<std::collections::BTreeSet<_>>();
             assert_eq!(&roots, source_record.extent_roots());
             assert!(
@@ -335,11 +380,11 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
             }
         }
     }
-    assert!(bare.call_requirements("g").is_empty());
+    assert!(bare_requirements("g").is_empty());
 
     let mut removed = serde_json::from_slice::<serde_json::Value>(emitted.package().bytes())
         .expect("emitted canonical package JSON");
-    let f2_members = bare.call_requirements("f2");
+    let f2_members = bare_requirements("f2");
     let f2_second_index = f2_members[1].request_index().get();
     let rows = removed["requirement_items"]
         .as_array_mut()
@@ -404,7 +449,12 @@ fn bare_call_requirements_match_the_compiled_unit_and_strictly_read_all_rows() {
 #[test]
 fn only_value_validity_records_have_an_owner() {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -442,9 +492,11 @@ fn only_value_validity_records_have_an_owner() {
 #[trace("TC-1308", "FR-046-AC-1", "FR-513-AC-3")]
 #[test]
 fn predicate_calls_from_each_clause_family_share_one_checked_callee() {
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("the ConfigVersion package is keyed by its identity");
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -471,8 +523,13 @@ fn predicate_calls_from_each_clause_family_share_one_checked_callee() {
     .expect("the four checked call contexts admit and emit");
     let bytes = emitted.package().bytes();
     let mut wire: serde_json::Value = serde_json::from_slice(bytes).expect("checked package JSON");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names a row entry");
+    let fixture = FixtureContext::new();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("every operand slot names a row entry");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("semantic nodes");
@@ -1007,20 +1064,30 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         "function querySum using v(s: Sequence<Int[0, 9]>[0, 3]): Integer pure { sum<Config::VersionNumber>(x in s: x) }\n",
         "function queryUnitMap using v(s: Sequence<Quantity<meter>>[0, 3]): Sequence<Quantity<meter>>[0, 3] pure { map(x in s: x) }\n",
     );
-    let packages = fsl_model_intake::package_input([
-        crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes(),
-    ])
+    let packages = fsl_model_intake::package_input(
+        [crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
     .expect("ConfigVersion domain package");
+    let value_fixture = FixtureContext::new();
     let sequence_type = filament_exact::CollectionType::new(
         filament_exact::CollectionKind::Sequence,
         filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap(),
+            filament_exact::IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(9),
+                value_fixture.bounds(),
+                value_fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
         ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
-    let empty = filament_exact::from_admitted(sequence_type, Vec::new());
+    let empty = admitted_collection(&sequence_type, Vec::new(), &value_fixture);
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-empty-query");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -1037,10 +1104,16 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     .map_err(failure)
     .expect("the source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("the model selects")
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("the model selects")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1048,7 +1121,8 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -1133,14 +1207,24 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
         ("queryCount", ExpectedValue::Integer(0)),
         ("querySum", ExpectedValue::Integer(0)),
     ] {
-        let mut meter = filament_exact::Meter::new(default_accounting(1_000_000));
-        let evaluation = fsl_eval::value::CheckedPackageEvaluation::call(
-            checked.package(),
-            &fsl_foundation::QualifiedName::unqualified(function).unwrap(),
-            vec![empty.clone()],
-            &ObjectEnvironment::default(),
-            &mut meter,
+        let name = fsl_foundation::QualifiedName::unqualified(
+            function,
+            value_fixture.bounds(),
+            value_fixture.storage(),
         )
+        .expect("the fixture function name is an identifier");
+        let input = empty
+            .checked_copy(value_fixture.bounds(), value_fixture.storage())
+            .expect("the empty sequence copies within fixture bounds");
+        let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            fsl_eval::value::CheckedPackageEvaluation::call(
+                checked.package(),
+                &name,
+                vec![input],
+                &ObjectEnvironment::default(),
+                ctx,
+            )
+        })
         .unwrap_or_else(|refusal| panic!("{function} refuses: {refusal:?}"));
         let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(actual)) =
             evaluation.outcome
@@ -1152,7 +1236,11 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
                 assert_eq!(actual, expected, "{function}");
             }
             (filament_exact::Value::Integer(actual), ExpectedValue::Integer(expected)) => {
-                assert_eq!(actual, expected.into(), "{function}");
+                assert_eq!(
+                    actual.fixture_to_string(),
+                    expected.to_string(),
+                    "{function}"
+                );
             }
             (filament_exact::Value::Collection(actual), ExpectedValue::EmptySequence) => {
                 assert!(actual.elements().is_empty(), "{function}: {actual:?}")
@@ -1164,16 +1252,11 @@ fn empty_collection_queries_return_their_defined_identity_on_the_spine() {
     }
 }
 
-/// TC-1308 row 15: a nested filter that expands a predicate charges work and
-/// retained output on the checked package, and a fresh meter reproduces the
-/// completed immutable result.
-#[trace("TC-1308", "FR-046-AC-7", "FR-513-AC-6", "NFR-009-M-2", "NFR-009-M-3")]
+/// TC-1308 row 15: a nested filter expands a predicate and preserves output.
+#[trace("TC-1308", "FR-046-AC-7", "FR-513-AC-6")]
 #[test]
-fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
-    use filament_exact::{
-        CollectionKind, CollectionType, Integer, IntegerInterval, LimitKind, Meter, Value,
-        ValueType,
-    };
+fn nested_predicate_query_preserves_nested_output_on_the_spine() {
+    use filament_exact::{CollectionKind, CollectionType, IntegerInterval, Value, ValueType};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
 
@@ -1185,6 +1268,7 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-budgets");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let failure = |failure| {
@@ -1202,10 +1286,16 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
     .map_err(failure)
     .expect("source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("no models are selected")
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("no models are selected")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1213,108 +1303,81 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
     .expect("nested query checks")
     .into_value();
 
+    let fixture = FixtureContext::new();
     let inner_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::Int(IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap()),
+        ValueType::Int(
+            IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(9),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
+        ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
     let outer_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::collection(inner_type.clone()),
+        ValueType::collection(
+            inner_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture collection type copies within bounds"),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the nested sequence type builds within fixture bounds"),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
-    let input = filament_exact::from_admitted(
-        outer_type,
+    let first = admitted_collection(
+        &inner_type,
         vec![
-            filament_exact::from_admitted(
-                inner_type.clone(),
-                vec![
-                    Value::Integer(Integer::from(1_i64)),
-                    Value::Integer(Integer::from(0_i64)),
-                    Value::Integer(Integer::from(2_i64)),
-                ],
-            ),
-            filament_exact::from_admitted(inner_type, vec![Value::Integer(Integer::from(3_i64))]),
+            Value::Integer(fixture_integer_value(1)),
+            Value::Integer(fixture_integer_value(0)),
+            Value::Integer(fixture_integer_value(2)),
         ],
+        &fixture,
     );
+    let second = admitted_collection(
+        &inner_type,
+        vec![Value::Integer(fixture_integer_value(3))],
+        &fixture,
+    );
+    let input = admitted_collection(&outer_type, vec![first, second], &fixture);
     let original_input = format!("{input:?}");
-    let accounting = |work_units, result_units| filament_exact::ScalarLimits {
-        work_units,
-        result_units,
-        ..default_accounting(u64::MAX)
-    };
-    let evaluate = |work_units, result_units| {
-        let mut meter = Meter::new(accounting(work_units, result_units));
-        let evaluation = checked
-            .package()
-            .call(
-                &QualifiedName::unqualified("nested").unwrap(),
-                vec![input.clone()],
+    let name = QualifiedName::unqualified("nested", fixture.bounds(), fixture.storage())
+        .expect("the fixture function name is an identifier");
+    let evaluate = || {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            checked.package().call(
+                &name,
+                vec![input
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("fixture input copies within bounds")],
                 &ObjectEnvironment::default(),
-                &mut meter,
+                ctx,
             )
-            .expect("nested query evaluation has no call refusal");
-        (evaluation.outcome, meter)
+        })
+        .expect("nested query evaluation has no call refusal")
+        .outcome
     };
-    let (
-        filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(expected)),
-        measured,
-    ) = evaluate(u64::MAX, u64::MAX)
+    let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(expected)) =
+        evaluate()
     else {
         panic!("unlimited nested query completes");
     };
-    let work = measured.consumed(LimitKind::WorkUnits);
-    let results = measured.consumed(LimitKind::ResultUnits);
-    assert!(
-        work > 0 && results > 0,
-        "measured work={work}, results={results}"
-    );
-
-    for bound in [work, work - 1, 0] {
-        let (outcome, _) = evaluate(bound, u64::MAX);
-        if bound == work {
-            assert!(matches!(
-                outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(_))
-            ));
-        } else {
-            let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(
-                incomplete,
-            )) = outcome
-            else {
-                panic!("work bound {bound} should stop incompletely: {outcome:?}");
-            };
-            assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-        }
-    }
-    for bound in [results, results - 1, 0] {
-        let (outcome, _) = evaluate(u64::MAX, bound);
-        if bound == results {
-            assert!(matches!(
-                outcome,
-                filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(_))
-            ));
-        } else {
-            let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(
-                incomplete,
-            )) = outcome
-            else {
-                panic!("result bound {bound} should stop incompletely: {outcome:?}");
-            };
-            assert_eq!(incomplete.limit_kind, LimitKind::ResultUnits);
-        }
-    }
-    let (filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(retried)), _) =
-        evaluate(u64::MAX, u64::MAX)
+    let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(retried)) =
+        evaluate()
     else {
-        panic!("fresh meter retry completes");
+        panic!("repeated bounded-context evaluation completes");
     };
     assert_eq!(format!("{retried:?}"), format!("{expected:?}"));
     assert_eq!(format!("{input:?}"), original_input);
@@ -1326,12 +1389,9 @@ fn nested_predicate_query_stops_at_work_and_result_boundaries_on_the_spine() {
 #[trace("TC-1308", "FR-046-AC-4", "FR-513-AC-5")]
 #[test]
 fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
-    use filament_exact::{
-        CollectionKind, CollectionType, Integer, IntegerInterval, Meter, Value, ValueType,
-    };
+    use filament_exact::{CollectionKind, CollectionType, IntegerInterval, Value, ValueType};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
-    use num_traits::ToPrimitive;
 
     let unit = concat!(
         "language \"ix:native\" edition \"1-draft\";\n",
@@ -1341,6 +1401,7 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1308-query-inputs");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let limits = fsl_replay::spine::SpineLimits::default();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
     let failure = |failure| {
@@ -1358,10 +1419,16 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     .map_err(failure)
     .expect("source parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("no models are selected")
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("no models are selected")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -1369,35 +1436,50 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
     .expect("query input functions check")
     .into_value();
 
-    let int_type = ValueType::Int(IntegerInterval::new(0_i64.into(), 9_i64.into()).unwrap());
+    let int_type = ValueType::Int(
+        IntegerInterval::construct(
+            fixture_integer_value(0),
+            fixture_integer_value(9),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("fixture integer interval admits"),
+    );
     let sequence_type = CollectionType::new(
         CollectionKind::Sequence,
-        int_type.clone(),
+        int_type
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the integer type copies within fixture bounds"),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
-    let input = filament_exact::from_admitted(
-        sequence_type.clone(),
+    let input = admitted_collection(
+        &sequence_type,
         [1_i64, 1, 2]
             .into_iter()
-            .map(|value| Value::Integer(Integer::from(value)))
+            .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
             .collect(),
+        &fixture,
     );
     let evaluate = |function: &str, value: Value| {
-        let mut meter = Meter::new(default_accounting(1_000_000));
-        CheckedPackageEvaluation::call(
-            checked.package(),
-            &QualifiedName::unqualified(function).unwrap(),
-            vec![value],
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
+        let name = QualifiedName::unqualified(function, fixture.bounds(), fixture.storage())
+            .expect("the fixture function name is an identifier");
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            CheckedPackageEvaluation::call(
+                checked.package(),
+                &name,
+                vec![value],
+                &ObjectEnvironment::default(),
+                ctx,
+            )
+        })
     };
     let outcome = evaluate("preserve", input).expect("maximum length with duplicates admits");
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
@@ -1410,21 +1492,23 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
         values
             .iter()
             .map(|value| match value {
-                Value::Integer(value) => value.as_big().to_i64().expect("small test integer"),
+                Value::Integer(value) => value
+                    .fixture_to_string()
+                    .parse::<i64>()
+                    .expect("small test integer"),
                 other => panic!("integer query occurrence, got {other:?}"),
             })
             .collect::<Vec<_>>()
     };
     assert_eq!(integer_values(values.elements()), [1, 1, 2]);
 
-    let wrong_element_kind = filament_exact::from_admitted(
-        CollectionType::new(
-            CollectionKind::Sequence,
-            ValueType::Boolean,
-            Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
-        ),
-        vec![Value::Boolean(false)],
+    let wrong_element_type = CollectionType::new(
+        CollectionKind::Sequence,
+        ValueType::Boolean,
+        Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
+    let wrong_element_kind =
+        admitted_collection(&wrong_element_type, vec![Value::Boolean(false)], &fixture);
     assert!(matches!(
         evaluate("preserve", wrong_element_kind),
         Err(filament_eval::CallFailure::Input(
@@ -1434,18 +1518,31 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
 
     let wider_sequence_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::Int(IntegerInterval::new(0_i64.into(), 10_i64.into()).unwrap()),
+        ValueType::Int(
+            IntegerInterval::construct(
+                fixture_integer_value(0),
+                fixture_integer_value(10),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("fixture integer interval admits"),
+        ),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
-    let invalid_last_value = filament_exact::from_admitted(
-        wider_sequence_type,
+    let invalid_last_value = admitted_collection(
+        &wider_sequence_type,
         [1_i64, 1, 10]
             .into_iter()
-            .map(|value| Value::Integer(Integer::from(value)))
+            .map(|value| Value::Integer(fixture_integer_value(i128::from(value))))
             .collect(),
+        &fixture,
     );
+    let declared_type = ValueType::collection(sequence_type, fixture.bounds(), fixture.storage())
+        .expect("the declared sequence type builds within fixture bounds");
     assert!(
-        !ValueType::collection(sequence_type).admits(&invalid_last_value),
+        !declared_type
+            .admits(&invalid_last_value, fixture.bounds(), fixture.storage())
+            .expect("sequence admission completes within fixture bounds"),
         "the final occurrence is outside the declared scalar bound"
     );
     assert!(
@@ -1465,22 +1562,30 @@ fn query_inputs_reject_before_evaluation_and_keep_nested_occurrence_order() {
     );
     let outer_type = CollectionType::new(
         CollectionKind::Sequence,
-        ValueType::collection(inner_type.clone()),
+        ValueType::collection(
+            inner_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("fixture collection type copies within bounds"),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the nested sequence type builds within fixture bounds"),
         Some(filament_exact::CardinalityBound::new(0, 3).unwrap()),
     );
-    let nested_input = filament_exact::from_admitted(
-        outer_type,
+    let first = admitted_collection(
+        &inner_type,
         vec![
-            filament_exact::from_admitted(
-                inner_type.clone(),
-                vec![
-                    Value::Integer(Integer::from(1_i64)),
-                    Value::Integer(Integer::from(1_i64)),
-                ],
-            ),
-            filament_exact::from_admitted(inner_type, vec![Value::Integer(Integer::from(2_i64))]),
+            Value::Integer(fixture_integer_value(1)),
+            Value::Integer(fixture_integer_value(1)),
         ],
+        &fixture,
     );
+    let second = admitted_collection(
+        &inner_type,
+        vec![Value::Integer(fixture_integer_value(2))],
+        &fixture,
+    );
+    let nested_input = admitted_collection(&outer_type, vec![first, second], &fixture);
     let outcome = evaluate("preserveNested", nested_input).expect("nested input admits");
     let filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(
         Value::Collection(groups),

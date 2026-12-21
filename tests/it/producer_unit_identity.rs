@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Write;
 
-use filament_exact::{Integer, Meter, Outcome, Quantity, Rational, ScalarLimits, UnitDomain};
+use filament_exact::{Outcome, Quantity, Rational, UnitDomain};
 use filament_semantic_value::quantity::{
     convert_quantity, evaluate_quantity_unit, HandoffRefusal, QuantityOperation, QuantityTarget,
     QuantityUnit, UnitScope,
@@ -13,6 +13,7 @@ use filament_semantic_value::semantic_node::IdentityRefusal;
 use filament_semantic_value::unit::{DimensionNode, NominalUnitForm, UnitGraph, UnitNode};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{AdmittedContext, CompileUnit, EmittedUnit, ReplayLimits, StageLimits};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const ROOTS: usize = 32;
@@ -50,18 +51,22 @@ fn compile_with_limits(
     limits: StageLimits,
 ) -> EmittedUnit<AdmittedContext> {
     let source = source(roots, expose_roots);
-    fsl_replay::compile_admitted(fsl_replay::CompileRequest::new(
-        CompileUnit {
-            source: SourceIdentity::new("test", "producer-unit-identity"),
-            package_name,
-            path: "producer-unit-identity.native",
-            bytes: source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay::spine::DependencyInput::default(),
-        limits,
-        ReplayLimits::default(),
-    ))
+    let fixture = FixtureContext::new();
+    fsl_replay::compile_admitted(
+        fsl_replay::CompileRequest::new(
+            CompileUnit {
+                source: SourceIdentity::new("test", "producer-unit-identity"),
+                package_name,
+                path: "producer-unit-identity.native",
+                bytes: source.as_bytes(),
+            },
+            &Default::default(),
+            &fsl_replay::spine::DependencyInput::default(),
+            limits,
+            ReplayLimits::default(),
+        ),
+        &fixture.exec(),
+    )
     .expect("the authentic root-unit source compiles")
 }
 
@@ -70,6 +75,7 @@ fn compile_with_limits(
 fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
     let context = compiled.context();
     let table = context.unit_table();
+    let fixture = FixtureContext::new();
     let mut dimensions = BTreeMap::new();
     let mut units = BTreeMap::new();
     for dimension in context.dimensions() {
@@ -82,9 +88,21 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
         dimensions.insert(
             nominal.key.clone(),
             if *base {
-                DimensionNode::checked(terms.clone(), nominal.declaration.clone())
+                DimensionNode::checked(
+                    terms
+                        .iter()
+                        .map(|(key, exponent)| (key.clone(), exponent.fixture_copy()))
+                        .collect(),
+                    nominal.declaration.clone(),
+                )
             } else {
-                DimensionNode::checked_derived(terms.clone(), nominal.declaration.clone())
+                DimensionNode::checked_derived(
+                    terms
+                        .iter()
+                        .map(|(key, exponent)| (key.clone(), exponent.fixture_copy()))
+                        .collect(),
+                    nominal.declaration.clone(),
+                )
             }
             .expect("the producer checked the dimension"),
         );
@@ -105,34 +123,24 @@ fn graph(compiled: &EmittedUnit<AdmittedContext>) -> UnitGraph {
             UnitNode::checked(
                 dimension.clone(),
                 target.clone(),
-                scale.clone(),
-                offset.clone(),
+                scale.fixture_copy(),
+                offset.fixture_copy(),
                 nominal.declaration.clone(),
             )
             .expect("the producer checked the unit"),
         );
     }
-    UnitGraph::from_checked_nodes(&dimensions, &units).expect("the producer's complete topology")
-}
-
-fn meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 1024,
-        decimal_digits: 1024,
-        scale_expansion: 1024,
-        text_input_bytes: 1024,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 1024,
-        value_occurrences: 1024,
-        work_units: 100_000,
-        result_units: 100_000,
-        projection_bytes: 100_000,
-    })
+    UnitGraph::from_checked_nodes(
+        &dimensions,
+        &units,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the producer's complete topology")
 }
 
 fn one() -> Rational {
-    Rational::new(Integer::one(), Integer::one()).expect("one is rational")
+    fixture_rational(1, 1)
 }
 
 #[trace("TC-411", "FR-088-AC-12")]
@@ -146,25 +154,37 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
         .unit_table()
         .resolve(&declared)
         .expect("declared identity resolves");
-    let (outcome, formed) = evaluate_quantity_unit(
-        QuantityOperation::Power(resolved, &Integer::one()),
-        &mut meter(),
-    )
-    .expect("power one preserves the admitted root");
-    let Outcome::Completed(compound) = outcome else {
+    let Outcome::Completed((compound, formed)) =
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            evaluate_quantity_unit(
+                QuantityOperation::Power(resolved, &fixture_integer_value(1)),
+                filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+                ctx.bounds(),
+                ctx.builder(),
+            )
+        })
+        .expect("power one preserves the admitted root")
+    else {
         panic!("power one completes")
     };
     assert_eq!(declared.unit().domain(), UnitDomain::Declared);
     assert_eq!(compound.unit().domain(), UnitDomain::Compound);
     assert_eq!(
         compound.unit().compound_terms(),
-        Some([(root.node().clone(), Integer::one())].as_slice())
+        Some([(root.node().clone(), fixture_integer_value(1))].as_slice())
     );
     assert_eq!(declared.unit().declared_key(), Some(root.node()));
     assert_ne!(declared.unit(), compound.unit());
     assert!(declared.unit() < compound.unit());
     let mut scope = UnitScope::new(context.unit_table());
-    scope.form(formed);
+    let fixture = FixtureContext::new();
+    scope
+        .form(
+            formed,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the formed unit stays within fixture bounds");
     let resolved = scope.resolve(&compound).expect("the compound arm resolves");
     assert!(matches!(resolved.unit(), QuantityUnit::Compound(_)));
     assert_eq!(compound.magnitude(), declared.magnitude());
@@ -172,6 +192,7 @@ fn admitted_declared_root_and_its_one_term_compound_keep_distinct_arms() {
 
 fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) {
     let context = compiled.context();
+    let fixture = FixtureContext::new();
     let graph = graph(compiled);
     let mut roots: Vec<_> = context
         .units()
@@ -196,45 +217,68 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         .map(|(index, key)| {
             (
                 key.clone(),
-                Integer::from(if index < ROOTS / 2 { 1_i64 } else { -1_i64 }),
+                fixture_integer_value(if index < ROOTS / 2 { 1 } else { -1 }),
             )
         })
         .collect();
     let target = QuantityUnit::Compound(
         graph
-            .compound_unit(&terms)
+            .compound_unit(
+                &terms,
+                fixture.bounds(),
+                fixture.storage(),
+            )
             .expect("the admitted roots form a target"),
     );
     assert!(
         target.dimension().is_dimensionless(),
         "opposite exponents cancel the common base map"
     );
-    let source_unit =
-        QuantityUnit::Compound(graph.compound_unit(&[]).expect("dimensionless source"));
-    let source_id = source_unit.id().expect("the empty compound identity fits");
-    let mut table = context.unit_table().clone();
+    let source_unit = QuantityUnit::Compound(
+        graph
+            .compound_unit(
+                &[],
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("dimensionless source"),
+    );
+    let source_id = source_unit
+        .id(
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("bounded source unit identity")
+        .expect("the empty compound identity fits");
+    let mut table = context
+        .unit_table()
+        .checked_copy(fixture.bounds(), fixture.storage())
+        .expect("the admitted unit table copies within fixture bounds");
     table
-        .insert(source_unit)
+        .insert(source_unit, fixture.bounds(), fixture.storage())
         .expect("dimensionless source retained");
     let source = Quantity::new(one(), source_id);
     let mut scope = UnitScope::new(&table);
-    let mut meter = meter();
-    let Outcome::Completed(converted) = convert_quantity(
-        scope.resolve(&source).expect("the genuine source resolves"),
-        &target,
-        &QuantityTarget::Exact,
-        &mut meter,
-    )
+    let Outcome::Completed(converted) = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        convert_quantity(
+            scope.resolve(&source).expect("the genuine source resolves"),
+            &target,
+            &QuantityTarget::Exact,
+            ctx.bounds(),
+            ctx.builder(),
+        )
+    })
     .expect("normalized dimensions agree") else {
         panic!("the exact conversion completes before handoff")
     };
-    let before = meter.admission_count();
-    let result = converted.identified_quantity();
-    assert_eq!(
-        meter.admission_count(),
-        before,
-        "handoff adds no accounting charge"
-    );
+    let result = converted
+        .identified_quantity(
+            filament_semantic_value::semantic_node::IDENTITY_LIMITS,
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("bounded quantity handoff");
     if oversized {
         let Err(HandoffRefusal::Identity(IdentityRefusal::InputBytes { bound, required })) = result
         else {
@@ -251,7 +295,16 @@ fn conversion_handoff(compiled: &EmittedUnit<AdmittedContext>, oversized: bool) 
         let (quantity, identified) = result.expect("small authentic target has an identity");
         assert_eq!(quantity.magnitude(), &one());
         assert_eq!(quantity.unit(), &identified.id());
-        assert_eq!(scope.form(identified), *quantity.unit());
+        assert_eq!(
+            scope
+                .form(
+                    identified,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("retain the identified unit"),
+            *quantity.unit()
+        );
         assert_eq!(
             scope
                 .resolve(&quantity)
@@ -287,12 +340,16 @@ fn small_admitted_root_family_completes_exact_handoff() {
         .units()
         .map(|unit| unit.node().clone())
         .collect();
-    let exponent = Integer::one();
+    let exponent = fixture_integer_value(1);
+    let fixture = FixtureContext::new();
     let Err(IdentityRefusal::InputBytes { bound, required }) =
         filament_semantic_value::unit::compound_unit_id(
             roots.iter().map(|root| (root, &exponent)),
             filament_canonical::Limits::new(64),
+            fixture.bounds(),
+            fixture.storage(),
         )
+        .expect("compound unit identity stays within fixture bounds")
     else {
         panic!("the native owner counter must refuse this source-backed term encoding")
     };

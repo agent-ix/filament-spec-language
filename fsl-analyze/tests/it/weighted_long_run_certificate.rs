@@ -4,8 +4,9 @@
 use super::long_run_certificate::{availability_with_claims, produce};
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use fsl_analyze::analyze::claim_identity;
+use crate::route::TestRoot;
 use fsl_analyze::analyze::{
     analyze_items, exact_probabilistic_item, DispositionKind, Engines,
 };
@@ -19,10 +20,11 @@ use fsl_replay::{
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimits,
     WeightedLongRunProbabilityDocument,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn ratio(n: i64, d: i64) -> Rational {
-    Rational::new(Integer::from(n), Integer::from(d)).unwrap()
+    fixture_rational(n, d)
 }
 
 /// FR-199-AC-6: Reward weights affect the MEC optimum, and the checker
@@ -115,7 +117,12 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
     forged.certificate.identity = claim_identity(world.claim("Maximum")).unwrap();
     assert_eq!(forged.certificate.components.len(), 1);
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
+    let root = TestRoot::new();
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits().state_edge_visits,
+    );
     let target_shell = fsl_analyze::analyze::weighted_long_run_document(
         &system,
         world.claim("Maximum"),
@@ -124,17 +131,17 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         vec![],
         limits(),
         &Cancel::new(),
-        None,
+        &exec,
     )
     .expect("the maximum claim has a checked weighted objective");
     forged.certificate.predicate_states = target_shell.certificate.predicate_states;
     let a_key = forged.certificate.predicate_states[0].clone();
     let state_a = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let actions_a = system
-        .actions_with_cancel(&state_a, &Cancel::new())
+        .actions(&state_a, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap();
     let action_a = actions_a
@@ -145,9 +152,9 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         .iter()
         .find(|action| action.identity.operation.contains("to_b"))
         .unwrap();
-    let state_b = action_to_b.draws[0].successors[0].1.clone();
+    let state_b = &action_to_b.draws[0].successors[0].1;
     let actions_b = system
-        .actions_with_cancel(&state_b, &Cancel::new())
+        .actions(state_b, &mut crate::route::TestRoot::new().exec())
         .unwrap()
         .unwrap();
     let action_b = actions_b
@@ -215,13 +222,12 @@ fn assert_forged_mixed_zero_weight_maximum_rejected(transient_at_a: bool) {
         write_weighted_long_run_probability_certificate(&forged, limits(), &Cancel::new())
             .expect("the false proof remains structurally encodable");
     let result = check(&world, "Maximum", &encoded, &Cancel::new(), limits()).unwrap();
-    let binding = fsl_analyze::analyze::claim_binding(&system, world.claim("Maximum"))
-        .unwrap()
+    let binding = crate::prob_world::fixture_claim_binding(&system, world.claim("Maximum"))
         .unwrap()
         .reference;
     let b_key = fsl_replay::model_state_product_key(
         Some(&binding),
-        &system.state_key(&state_b, Default::default()).unwrap().0,
+        &system.state_key(state_b, Default::default(), &crate::route::TestRoot::new().exec()).unwrap().0,
     )
     .unwrap();
     let first = a_key.min(b_key);
@@ -293,7 +299,8 @@ fn rebound(
         check(world, name, &bytes, &Cancel::new(), limits()),
         Err(ProbabilityDocumentError::IdentityMismatch)
     ));
-    let mut rebound = document.clone();
+    let mut rebound = read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+        .expect("the original certificate reads");
     rebound.certificate.identity = claim_identity(world.claim(name)).unwrap();
     let bytes = write_weighted_long_run_probability_certificate(&rebound, limits(), &Cancel::new())
         .unwrap();
@@ -340,21 +347,28 @@ fn weighted_availability_checks_ratio_gain_bias_and_strict_objective() {
         );
         assert!(accepted(&world, name, &document));
         for mutation in 0..4 {
-            let mut bad = document.clone();
+            let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+                .expect("the original certificate reads");
             match mutation {
                 0 => bad.certificate.components[0].gain = ratio(0, 1),
                 1 => bad.certificate.components[0].bias[1].value = ratio(-2001, 601),
                 2 => {
                     for row in &mut bad.certificate.components[0].bias {
-                        row.value = row.value.add(&ratio(1, 1));
+                        row.value = fixture_add(&row.value, &ratio(1, 1));
                     }
                 }
                 _ => bad.certificate.values[0].value = ratio(1800, 1801),
             }
             assert!(!accepted(&world, name, &bad), "mutation {mutation}");
         }
-        let mut bad = document.clone();
-        bad.weight.name = filament_exact::Identifier::new("other").unwrap();
+        let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+            .expect("the original certificate reads");
+        bad.weight.name = filament_exact::Identifier::construct(
+            "other".to_owned(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let bytes = write_weighted_long_run_probability_certificate(&bad, limits(), &Cancel::new())
             .unwrap();
         assert!(matches!(
@@ -464,7 +478,8 @@ fn weighted_draws_and_transients_use_component_fractions_not_pooled_payoffs() {
                 .values
                 .iter()
                 .any(|r| r.value == ratio(11, 12)));
-            let mut bad = doc.clone();
+            let mut bad = read_weighted_long_run_probability_certificate(&bytes, limits(), &Cancel::new())
+                .expect("the original certificate reads");
             bad.certificate
                 .values
                 .iter_mut()
@@ -532,21 +547,21 @@ fn reachable_zero_weight_components_take_their_unweighted_fraction() {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
     .expect("the explicit analysis request admits its output");
+    let terminal = records[0]
+        .terminal()
+        .unwrap_or_else(|| panic!("the analysis did not settle: {:?}", records[0].settlement));
     assert!(
-        !matches!(
-            records[0].settlement,
-            fsl_analyze::analyze::AnalysisSettlement::Disposed(_)
-        ),
-        "{:?}",
-        records[0]
+        matches!(terminal.value(), fsl_replay::TerminalValue::Proved { .. }),
+        "the zero-weight component's unweighted fraction proves the claim: {terminal:?}"
     );
-    assert!(records[0].terminal().is_some());
     let own = produce(&world, "Fraction");
     assert!(matches!(
         check(&world, "Fraction", &own, &Cancel::new(), limits()),
@@ -573,6 +588,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         Phase::Arithmetic,
     ] {
         let mut probe = PhaseProbe::watching();
+        let baseline = FixtureContext::new();
         assert!(matches!(
             subject
                 .check_long_run_observing(
@@ -580,7 +596,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                     &identity,
                     &bytes,
                     limits(),
-                    &Cancel::new(),
+                    baseline.bounds().cancel(),
                     &mut probe
                 )
                 .unwrap(),
@@ -588,7 +604,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         ));
         assert!(probe.has_reached(phase), "{phase:?}");
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
+            let cancelled = FixtureContext::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             assert!(matches!(
                 subject.check_long_run_observing(
@@ -596,7 +612,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
                     &identity,
                     &bytes,
                     limits(),
-                    &cancel,
+                    cancelled.bounds().cancel(),
                     &mut probe
                 ),
                 Err(ProbabilityDocumentError::Cancelled(actual)) if actual == cause
@@ -605,13 +621,13 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         }
     }
     // The row-sum phase must be observed after component membership, rather
-    // than the earlier expected-weight arithmetic that uses the same meter.
+    // than the earlier expected-weight arithmetic that uses the same bounds.
     for cause in [
         None,
         Some(CancelCause::Requested),
         Some(CancelCause::Deadline),
     ] {
-        let cancel = Cancel::new();
+        let cancelled = FixtureContext::new();
         let mut probe = match cause {
             Some(cause) => PhaseProbe::stopping_after(Phase::Membership, Phase::Arithmetic, cause),
             None => PhaseProbe::watching(),
@@ -621,7 +637,7 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
             &identity,
             &bytes,
             limits(),
-            &cancel,
+            cancelled.bounds().cancel(),
             &mut probe,
         );
         let reached = probe.has_reached_after(Phase::Membership, Phase::Arithmetic);
@@ -655,20 +671,67 @@ fn weighted_phase_controls_preserve_actual_cancellation_and_limits() {
         ExactProbabilityCertificateCheck::Accepted(_)
     ));
     exact_bits.scalar_bits = 10;
-    assert!(check(&world, "Lower", &bytes, &Cancel::new(), exact_bits).is_err());
-    for control in 0..5 {
+    assert!(matches!(
+        check(&world, "Lower", &bytes, &Cancel::new(), exact_bits),
+        Err(ProbabilityDocumentError::Limit {
+            limit: fsl_replay::ProbabilityDocumentLimit::RationalBits,
+            bound: 10,
+            actual,
+        }) if actual > 10
+    ));
+    for control in 0..4 {
         let mut cap = limits();
-        match control {
-            0 => cap.accounting.work_units = 0,
-            1 => cap.storage_bytes = 0,
-            2 => cap.bytes = 1,
-            3 => cap.states = 1,
-            _ => cap.scalar_bits = 1,
+        let result = match control {
+            0 => {
+                cap.storage_bytes = 0;
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
+            }
+            1 => {
+                cap.bytes = 1;
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
+            }
+            2 => {
+                cap.states = 1;
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
+            }
+            _ => {
+                cap.scalar_bits = 1;
+                check(&world, "Lower", &bytes, &Cancel::new(), cap)
+            }
         };
-        assert!(
-            check(&world, "Lower", &bytes, &Cancel::new(), cap).is_err(),
-            "control {control}"
-        );
+        if control == 0 {
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.setting == Some("exact_prob.storage_bytes")
+                            && record.bound == Some(0)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > 0
+                                    ))
+                ),
+                "control {control}: {result:?}"
+            );
+        } else {
+            let (expected_limit, expected_bound) = match control {
+                1 => (fsl_replay::ProbabilityDocumentLimit::Bytes, 1),
+                2 => (fsl_replay::ProbabilityDocumentLimit::States, 1),
+                _ => (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1),
+            };
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Limit { limit, bound, actual })
+                        if *limit == expected_limit && *bound == expected_bound && *actual > *bound
+                ),
+                "control {control}: {result:?}"
+            );
+        }
     }
 }
 
@@ -701,10 +764,24 @@ fn actual_weight_representation_and_numeric_arithmetic_limits_are_separate() {
             ..
         })
     ));
-    let mut control = limits();
-    control.accounting.integer_bits = 16;
+    use fsl_replay_certificate_check::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
+    let cancel = Cancel::new();
+    let bounds = ProbabilityBounds::new(&control, &cancel);
+    let exec = ProbabilityCheck::start(&bounds);
     assert!(
-        matches!(check(&world,"Fraction",&bytes,&Cancel::new(),control),Err(ProbabilityDocumentError::Accounting(ref stop)) if stop.limit_kind==filament_exact::LimitKind::IntegerBits)
+        matches!(
+            world.checker().check_document_as_with_work_scope(
+                world.package.checked().probabilistic_model().claims(),
+                &claim_identity(world.claim("Fraction")).unwrap(),
+                &bytes,
+                fsl_replay::CertificateRole::Claim,
+                limits(),
+                &cancel,
+                &exec,
+            ),
+            Err(ProbabilityDocumentError::Stopped(_))
+        ),
+        "an exhausted integer-bits value limit stops the check"
     );
 }
 
@@ -716,7 +793,7 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
         let model = periodic_model(initial, "1: 1, 3: 1", "-1", false);
         let world = World::try_new_with_evaluator(&model, &prob_world::ZeroRewardEvaluator)
             .expect("a fixture evaluator lets S3 build the graph for ModelSystem re-check");
-        let error = ModelSystem::new(world.subject().simulation)
+        let error = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
             .err()
             .expect("ModelSystem's evaluator re-check rejects an enumerable negative reward");
         let fsl_semantics::model::observation::AdmissionFailure::Refused(ref record) = error else {
@@ -735,8 +812,10 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -764,8 +843,10 @@ fn global_negative_admission_precedes_proofs_and_zero_binding_invents_nothing() 
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            output_limits.value,
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -788,6 +869,8 @@ fn checker_reading(
     system: &ModelSystem<'_>,
 ) -> Result<ExactProbabilityCertificateCheck, ProbabilityDocumentError> {
     let item = claim_identity(world.claim(name)).unwrap();
+    let root = TestRoot::new();
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     let document = fsl_analyze::analyze::weighted_long_run_document(
         system,
         world.claim(name),
@@ -796,10 +879,9 @@ fn checker_reading(
         vec![],
         limits(),
         &Cancel::new(),
-        None,
+        &exec,
     )?;
-    let bytes =
-        write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new())?;
+    let bytes = write_weighted_long_run_probability_certificate(&document, limits(), &Cancel::new())?;
     world.checker().check_document(
         world.package.checked().probabilistic_model().claims(),
         &item,
@@ -841,7 +923,7 @@ fn deferred_reward_model(transient: bool, undefined: bool) -> Model {
 fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
     for transient in [false, true] {
         let world = World::new(&deferred_reward_model(transient, false));
-        let system = ModelSystem::new(world.subject().simulation)
+        let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
             .expect("object-domain reward is deferred by FR187 admission");
         // The producer writes the objective it reads; the checker's own
         // subject refuses the negative reachable weight.
@@ -860,8 +942,10 @@ fn admitted_object_parameter_draws_do_not_coerce_negative_weight_to_zero() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -884,7 +968,7 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
             &deferred_reward_model(transient, true),
             filament_semantic_value::checking::CheckMode::Kernel,
         );
-        let system = ModelSystem::new(world.subject().simulation)
+        let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec())
             .expect("object-domain reward is deferred by FR187 admission");
         // The checker's own subject keeps the undefined weight's typed stop.
         assert!(matches!(
@@ -902,8 +986,10 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 analysis_request,
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -916,10 +1002,12 @@ fn undefined_actual_weights_and_predicates_preserve_typed_nonacceptance() {
     }
     let source = "reward duration on Coin::drop = 1;\nprobabilistic Fraction using inf on M over (c: M::Coin) under Even on origin { long_run_fraction holds(c.v = 0) weighted by duration >= rational(1,2) }\n";
     let world = World::new(&prob_world::coin(source));
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut crate::route::TestRoot::new().exec()).unwrap();
     let identity = claim_identity(world.claim("Fraction")).unwrap();
+    let root = TestRoot::new();
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     assert!(
-        matches!(fsl_analyze::analyze::weighted_long_run_document(&system,world.claim("Fraction"),&identity,vec![],vec![],limits(),&Cancel::new(),None),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
+        matches!(fsl_analyze::analyze::weighted_long_run_document(&system,world.claim("Fraction"),&identity,vec![],vec![],limits(),&Cancel::new(),&exec),Err(ProbabilityDocumentError::UndefinedPredicate(fsl_eval::temporal::UndefinedCause::Family(ref cause))) if cause.reason==filament_semantic_value::catalog::UndefinedReason::AbsentKey)
     );
 }
 
@@ -974,7 +1062,7 @@ fn checked_weight_units_and_equivalent_expressions_are_not_display_aliases() {
     )
     .unwrap();
     assert_ne!(other_doc.weight.unit, document.weight.unit);
-    let mut wrong = document.clone();
+    let mut wrong = document;
     wrong.weight.unit = other_doc.weight.unit;
     let bytes =
         write_weighted_long_run_probability_certificate(&wrong, limits(), &Cancel::new()).unwrap();

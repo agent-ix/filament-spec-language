@@ -17,7 +17,7 @@ use crate::check::check::EnumBinding;
 use crate::check::Scope;
 
 /// The FSL-only facts of one checked plan value.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct PlanFacts {
     pub(crate) probability: Option<NodeKey>,
     pub(crate) hybrid: bool,

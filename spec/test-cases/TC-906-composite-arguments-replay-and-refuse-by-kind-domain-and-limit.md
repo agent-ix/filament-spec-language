@@ -15,8 +15,9 @@ relationships:
 Verify that `fsl_replay::replay` converts a composite `WitnessValue` to a
 kernel value of the parameter's declared type, admits it through S6a, and
 replays a nested-record counterexample from both arms. Each kind, identity
-and domain defect refuses `WrongValueKind` before the call, and the
-`value_occurrences` and `work_units` limits stop the replay before the call, settling `Incomplete` by counter name.
+and domain defect refuses `WrongValueKind` before the call. Input occurrence
+and converted-node bounds stop conversion before the call with a typed stop
+record; evaluation uses the replay request's caller bounds.
 
 Scope: FR-098-AC-8, FR-098-AC-9, FR-098-AC-10, FR-098-AC-12, FR-098-AC-35,
 FR-277-AC-4, FR-277-AC-5, FR-277-AC-6, FR-277-AC-7. Steps 8-9 are source-proof
@@ -44,9 +45,9 @@ Requests are built from the unit's spine compile, as in TC-444.
    component; `a = 12`; `s` with four elements. Replay `g(v)`, whose `v` is
    a `Set` of a `Decimal` type with scales 0 to 2, with the set `1.0`,
    `1.00`.
-3. Replay `C` with the accounting limit `value_occurrences` one below its
-   occurrence count, then raised to fit. Replay it with `work_units` one
-   below its node count, then raised to fit.
+3. Replay `C` with the input-occurrence bound one below its occurrence count,
+   then raised to fit. Replay it with the converted-node bound one below its
+   node count, then raised to fit.
 
 4. A second unit declares `enum Color { Red, Green }`, a unit `m`, an object
    type `T`, and one predicate per leaf family: `c(v: Color)`,
@@ -67,21 +68,16 @@ Requests are built from the unit's spine compile, as in TC-444.
 
 5. Replay the unchanged full TC-830 step 4 Tree through both Input and
    Witness public replay arms, using the TC-831 recursive sum and FR-357's
-   existing value-parity entry for a non-Boolean selection. First require
-   default success and direct/replay equality of evaluation charge traces.
-   Independently count semantic occurrences, converted nodes C and the
-   approved conversion helper sequence H. Repeat occurrence bounds 29,998
-   and 29,999, accounting work bounds C-1 and C, conversion helper bounds
-   H-1 and H, and admission helper A-1/A controls from TC-830. Isolate each
-   bound with all other pre-call bounds permitting progress. Conversion and evaluation read one effective `work_units`, so at
-   `work_units` = C conversion admits the argument and the evaluator, which
-   needs more than C, then stops `Incomplete` at its actual `work_units`
-   charge point, with the typed limit, configured value, consumed and
-   next-charge fields. That is the C-bound success: conversion admitted and
-   the stop belongs to evaluation. Then hold all pre-call bounds sufficient
-   and run the TC-831 evaluation 39,996/39,997 controls, where 39,997
-   completes. The research prediction
-   129,994 is neither H nor a runtime result.
+   existing value-parity entry for a non-Boolean selection. Require default
+   success and equal semantic outcomes through direct and replay APIs under
+   the same caller bounds. Independently count semantic occurrences,
+   converted nodes C and the approved conversion helper sequence H. Repeat
+   occurrence bounds 29,998 and 29,999, converted-node bounds C-1 and C,
+   conversion helper bounds H-1 and H, and admission helper A-1/A controls
+   from TC-830. Isolate each bound with all other pre-call bounds permitting
+   progress. A conversion stop is reported before evaluation with the common
+   stop record; once conversion succeeds, evaluation applies value,
+   live-frame and storage bounds independently.
 6. Bind multiple composite arguments in declared parameter order. Count
    C and occurrences independently per argument, but A/H cumulatively
    across the whole operation and all delegated helpers. Start with the
@@ -167,12 +163,11 @@ Replay FR-098-AC-35's function from both arms with `r.d` at `3 ms`, then `4 ms`;
   states: `reproduced-without-witness` for `Input` and
   `reproduced-with-evaluated-witness` for `Witness`.
 - Step 2: each refuses `WrongValueKind` (`invalid_runtime_input`) naming
-  position 0, before the call, with no charge.
+  position 0, before the call.
 - Step 3: each lowered limit makes no call and settles `inconclusive` with
   cause `NoValue`, carrying the outcome `Incomplete` that names
-  `value_occurrences` or `work_units`, its configured value and the count
-  reached. Each raised limit replays as in step 1, with the same charges as
-  a replay of `C` under unlimited accounting.
+  the input-occurrence or converted-node bound, its ceiling and needed
+  amount. Each raised bound replays as in step 1.
 - Step 4: after its required reviewed capability and typed integration
   are enabled, each leaf-family predicate settles `reproduced-with-evaluated-witness`.
   Decimal remains a mandatory positive requirement; before IR-718/IR-719
@@ -182,16 +177,12 @@ Replay FR-098-AC-35's function from both arms with `r.d` at `3 ms`, then `4 ms`;
   `deref` settles `inconclusive` with cause `NoValue`, since this request
   supplies no `object_environment`.
 - Step 5: the unchanged full Tree completes by default and at the exact
-  occurrence, helper and evaluation bounds. At C-1 conversion denies; at C
-  conversion admits and the evaluator stops `Incomplete` at its actual
-  `work_units` charge point. Each pre-call denial settles incomplete/
-  inconclusive/NoValue with zero evaluation consumption and the correct
-  FSL phase limit record, never a fabricated kernel FunctionCall. C remains
-  per-argument converted nodes. Evaluation controls reach the evaluator
-  and have TC-831's actual charge sequence and denial. Wire assertions
-  require the reviewed shared phase projection; an unavailable projection
-  blocks serialization qualification, never passes or becomes a new runtime
-  unavailable-mapping result.
+  occurrence and helper bounds. At C-1 conversion denies; at C conversion
+  admits. Each pre-call denial settles inconclusive/NoValue with the common
+  stop record and no evaluated call. C remains per-argument converted nodes.
+  After conversion succeeds, evaluation returns the same semantic result or
+  typed stopped outcome through direct and replay APIs under equal caller
+  bounds.
 - Step 6: successful helper spend is cumulative; semantic counters retain
   their per-argument rule. No argument/helper reset, double debit or partial
   success. Exact helper ceiling permits progress when other bounds fit.
@@ -199,7 +190,7 @@ Replay FR-098-AC-35's function from both arms with `r.d` at `3 ms`, then `4 ms`;
   the same count and complete first-denial record.
 - Step 7: original cancellation cause with no partial replay output;
   invalid input retains WrongValueKind and its existing refusal boundary.
-  Limit/storage/capacity remain distinct and zero-evaluation outcomes;
+  Bound, storage and capacity outcomes remain distinct;
   denied work remains unspent. Wrong next-event metadata, cancellation as a
   limit, storage as a limit, fresh Cancel, fake FunctionCall or cache bypass
   fails the control.
@@ -225,7 +216,6 @@ Replay FR-098-AC-35's function from both arms with `r.d` at `3 ms`, then `4 ms`;
   source gap stays routed to its owner.
 - Step 10: the default B admits the 4096-bit Integer and the positive
   fixtures replay as in steps 1 and 4; the 4097-bit value stops with the
-  `limit` cause for `supplied.numeric_magnitude_bits`: `operand` `value`,
-  `limit` 4096, `consumed` 0, `next_charge` and `counter` 4097, `event`
-  `value-visit`, zero evaluation consumption. Omitted and stated 4096 are the same request;
+  `limit` cause for `supplied.numeric_magnitude_bits`, naming operand `value`,
+  bound 4096 and needed size 4097. Omitted and stated 4096 are the same request;
   4095 is a different request.

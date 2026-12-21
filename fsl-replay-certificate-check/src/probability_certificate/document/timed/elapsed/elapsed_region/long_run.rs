@@ -31,7 +31,6 @@ use fsl_eval::simulation::model::{
     TimedSystem,
 };
 use ix_trace_rs::implements;
-use num_traits::ToPrimitive;
 
 use crate::probability_certificate::document::activated_product_key_with_budget;
 use crate::probability_certificate::document::general_long_run::NativeGeneralLongRunControl;
@@ -55,7 +54,61 @@ use crate::{
 use filament_semantic_value::fairness::FairnessGranularity;
 use law_cell::{unavailable, Budget};
 
+use crate::probability_certificate::document::refutation::copy_scheduled;
+use crate::probability_certificate::document::timed::timed_stop_error;
+use crate::probability_certificate::positive;
+use crate::probability_certificate::ProbabilityCheck;
+
 type Error = ProbabilityDocumentError;
+
+/// Whether the clock constraint `atom` holds at `clocks`, under the check's
+/// bounds.
+fn holds(
+    atom: &fsl_eval::simulation::model::PlaceConstraint,
+    clocks: &ClockValuation,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<bool, Error> {
+    meter.kernel(atom.holds(clocks, meter.bounds(), meter.storage()))
+}
+
+/// Whether every atom of one constraint part holds at `clocks`.
+fn all_hold(
+    part: &[fsl_eval::simulation::model::PlaceConstraint],
+    clocks: &ClockValuation,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<bool, Error> {
+    for atom in part {
+        if !holds(atom, clocks, meter)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// `ticks / scale`; a zero scale has no physical unit.
+fn fraction(ticks: u64, scale: u64, meter: &ProbabilityCheck<'_>) -> Result<Rational, Error> {
+    if scale == 0 {
+        return Err(unavailable());
+    }
+    meter.ratio(&Integer::from(ticks), &Integer::from(scale))
+}
+
+/// A bounded copy of drawn random values, under the check.
+fn copy_values(
+    values: &[filament_exact::Value],
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Vec<filament_exact::Value>, Error> {
+    let mut copied = Vec::new();
+    meter.kernel(crate::certificate::exact_ops::growth(
+        &mut copied,
+        values.len(),
+        meter,
+    ))?;
+    for value in values {
+        copied.push(meter.kernel(value.checked_copy(meter.bounds(), meter.storage()))?);
+    }
+    Ok(copied)
+}
 
 /// An actual source region and one closure corner, with only live coordinates.
 /// Complete native key encoding restores canonical inactive slots separately.
@@ -72,7 +125,11 @@ struct Frame {
 impl Frame {
     /// Copy each owned frame payload through its original admitted owner.
     #[implements("FR-204-AC-45", "FR-921-AC-33")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_, '_>,
+    ) -> Result<Self, Error> {
         self.fork_with_state(timed, &self.state, budget)
     }
 
@@ -82,7 +139,7 @@ impl Frame {
         &self,
         timed: &TimedSystem<'_, '_>,
         state: &ModelSimState,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         Ok(Self {
             state: budget.state_copy(timed, state)?,
@@ -102,7 +159,7 @@ impl Frame {
         &self,
         timed: &TimedSystem<'_, '_>,
         caps: &[u64],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         self.begin_plan(timed, caps, 0, budget)
     }
@@ -118,7 +175,7 @@ impl Frame {
         timed: &TimedSystem<'_, '_>,
         caps: &[u64],
         bound: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         if self.commit.is_some() {
             return Err(unavailable());
@@ -152,7 +209,7 @@ impl Frame {
         &self,
         timed: &TimedSystem<'_, '_>,
         caps: &[u64],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         if self.commit.is_none() {
             return Err(unavailable());
@@ -187,13 +244,13 @@ impl Frame {
         &self,
         timed: &TimedSystem<'_, '_>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         let point = self.physical(timed, scale, budget)?;
         let bounds = budget.invariants(timed, &self.state)?;
         for bound in bounds {
             budget.work(1)?;
-            if !bound.holds(point.clocks()) {
+            if !holds(&bound, point.clocks(), budget.meter)? {
                 return Ok(false);
             }
         }
@@ -207,7 +264,7 @@ impl Frame {
         &self,
         timed: &TimedSystem<'_, '_>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<(Self, Rational)>, Error> {
         if !self.lawful_region(timed, scale, budget)? || budget.urgent(timed, &self.state)? {
             return Ok(None);
@@ -218,8 +275,7 @@ impl Frame {
             (
                 budget.region_copy(&self.region)?,
                 corner,
-                Rational::new(Integer::from(1_u64), Integer::from(scale))
-                    .map_err(|_| unavailable())?,
+                fraction(1, scale, budget.meter)?,
             )
         } else if let Some(region) = self.region.successor_at_corner(&self.corner) {
             if region == self.region {
@@ -228,7 +284,7 @@ impl Frame {
             (
                 region,
                 budget.copy_slice(&self.corner)?,
-                Rational::from_integer(Integer::from(0_u64)),
+                budget.meter.integer(0)?,
             )
         } else {
             return Ok(None);
@@ -255,7 +311,7 @@ impl Frame {
         actual: &TimedState,
         caps: &[u64],
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         if scale == 0
             || caps.len() != timed.places().len()
@@ -277,11 +333,11 @@ impl Frame {
                 }
                 live_slots.push(slot);
                 live_caps.push(caps[slot]);
-                values.push(budget.rational_copy(timed, value)?);
+                values.push(budget.rational_copy(value)?);
             }
         }
-        let region =
-            CheckerRegion::from_valuation(&values, &live_caps, scale).ok_or_else(unavailable)?;
+        let region = CheckerRegion::from_valuation(&values, &live_caps, scale, budget.meter)?
+            .ok_or_else(unavailable)?;
         let mut corner = budget.vector(live_slots.len())?;
         for (place, cap) in region.places().into_iter().zip(&live_caps) {
             budget.work(1)?;
@@ -311,7 +367,7 @@ impl Frame {
         timed: &TimedSystem<'_, '_>,
         state: &TimedState,
         caps: &[u64],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         if timed.places().len() != caps.len() || state.clocks().values().len() != caps.len() {
             return Err(unavailable());
@@ -328,11 +384,11 @@ impl Frame {
                 }
                 live_slots.push(slot);
                 live_caps.push(caps[slot]);
-                values.push(budget.rational_copy(timed, value)?);
+                values.push(budget.rational_copy(value)?);
             }
         }
-        let region =
-            CheckerRegion::from_valuation(&values, &live_caps, 1).ok_or_else(unavailable)?;
+        let region = CheckerRegion::from_valuation(&values, &live_caps, 1, budget.meter)?
+            .ok_or_else(unavailable)?;
         let mut corner = budget.vector(live_slots.len())?;
         budget.work(live_slots.len())?;
         corner.resize(live_slots.len(), 0);
@@ -350,7 +406,7 @@ impl Frame {
         &self,
         timed: &TimedSystem<'_, '_>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<TimedState, Error> {
         budget.work(self.live_slots.len())?;
         let values = {
@@ -361,14 +417,15 @@ impl Frame {
                 budget.cancel,
             );
             self.region
-                .representative_with_budget(scale, &mut admission, budget.cancel)
+                .representative_with_budget(scale, &admission.meter().ctx())
                 .map_err(|error| admission.refusal(error))?
                 .ok_or_else(unavailable)?
         };
         let mut clocks = budget.vector(timed.places().len())?;
-        let zero = budget.rational_copy(timed, &Rational::from_integer(Integer::from(0_u64)))?;
         budget.work(timed.places().len())?;
-        clocks.resize(timed.places().len(), zero);
+        for _ in 0..timed.places().len() {
+            clocks.push(budget.meter.integer(0)?);
+        }
         for (slot, value) in self.live_slots.iter().zip(values) {
             if !budget.live(
                 timed,
@@ -381,7 +438,8 @@ impl Frame {
         }
         Ok(TimedState::new(
             budget.state_copy(timed, &self.state)?,
-            ClockValuation::new(clocks),
+            ClockValuation::new(clocks, budget.meter.bounds(), budget.meter.storage())
+                .map_err(|stop| budget.meter.stop_error(stop))?,
         ))
     }
 
@@ -394,7 +452,7 @@ impl Frame {
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         self.post_image(timed, step, caps, scale, false, budget)
     }
@@ -408,7 +466,7 @@ impl Frame {
         step: &GuardedStep,
         caps: &[u64],
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         self.post_image(timed, step, caps, scale, true, budget)
     }
@@ -427,7 +485,7 @@ impl Frame {
         caps: &[u64],
         scale: u64,
         keep_commit: bool,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         if caps.len() != timed.places().len() {
             return Err(unavailable());
@@ -451,7 +509,6 @@ impl Frame {
             budget.work(1)?;
             let value = budget
                 .ticks(value, scale)?
-                .as_big()
                 .to_u64()
                 .ok_or_else(unavailable)?;
             written.insert(*slot, value);
@@ -501,7 +558,7 @@ impl Frame {
         &self,
         source: &SourceContext<'_, '_, '_>,
         node: &SourceNode,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<ProbabilityProductKey, Error> {
         let SourceContext {
             timed, caps, scale, ..
@@ -545,8 +602,7 @@ impl Frame {
                 .state_key_bytes_with_budget(
                     &self.state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?
         };
@@ -621,8 +677,7 @@ impl Frame {
                 binding,
                 timed.source().unit_node(),
                 identity,
-                &mut admission,
-                budget.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))?;
         if let Some((instance, phase)) = activation {
@@ -631,8 +686,7 @@ impl Frame {
                 instance,
                 phase,
                 identity,
-                &mut admission,
-                budget.cancel,
+                &admission.meter().ctx(),
             )
             .map_err(|error| admission.refusal(error))?;
         }
@@ -641,7 +695,6 @@ impl Frame {
     }
 }
 
-#[derive(Clone)]
 struct PhysicalDraw<Post = GuardedStep, Probability = Rational, Pending = Vec<u8>> {
     probability: Probability,
     pending: Pending,
@@ -652,20 +705,18 @@ impl<Post> PhysicalDraw<Post> {
     #[implements("FR-204-AC-45")]
     fn fork_with<Other>(
         &self,
-        timed: &TimedSystem<'_, '_>,
-        budget: &mut Budget<'_>,
-        mut posts: impl FnMut(&[Post], &mut Budget<'_>) -> Result<Vec<Other>, Error>,
+        budget: &mut Budget<'_, '_>,
+        mut posts: impl FnMut(&[Post], &mut Budget<'_, '_>) -> Result<Vec<Other>, Error>,
     ) -> Result<PhysicalDraw<Other>, Error> {
         budget.work(1)?;
         Ok(PhysicalDraw {
-            probability: budget.rational_copy(timed, &self.probability)?,
+            probability: budget.rational_copy(&self.probability)?,
             pending: budget.copy_slice(&self.pending)?,
             posts: posts(&self.posts, budget)?,
         })
     }
 }
 
-#[derive(Clone)]
 struct PhysicalChoice<
     Post = GuardedStep,
     ScheduleMetadata = Schedule,
@@ -683,8 +734,8 @@ impl<Post> PhysicalChoice<Post> {
     fn fork_with<Other>(
         &self,
         timed: &TimedSystem<'_, '_>,
-        budget: &mut Budget<'_>,
-        mut posts: impl FnMut(&[Post], &mut Budget<'_>) -> Result<Vec<Other>, Error>,
+        budget: &mut Budget<'_, '_>,
+        mut posts: impl FnMut(&[Post], &mut Budget<'_, '_>) -> Result<Vec<Other>, Error>,
     ) -> Result<PhysicalChoice<Other>, Error> {
         budget.work(1)?;
         let schedule = SourceAction::fork_schedule(&self.schedule, budget)?;
@@ -700,14 +751,13 @@ impl<Post> PhysicalChoice<Post> {
                 .clone_scheduled_identity_with_budget(
                     &self.identity,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?
         };
         let mut draws = budget.vector(self.draws.len())?;
         for draw in &self.draws {
-            draws.push(draw.fork_with(timed, budget, &mut posts)?);
+            draws.push(draw.fork_with(budget, &mut posts)?);
         }
         Ok(PhysicalChoice {
             schedule,
@@ -719,14 +769,17 @@ impl<Post> PhysicalChoice<Post> {
 
 impl PhysicalChoice {
     #[implements("FR-204-AC-45")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_, '_>,
+    ) -> Result<Self, Error> {
         self.fork_with(timed, budget, |posts, budget| {
             Payload::fork_posts(posts, timed, budget)
         })
     }
 }
 
-#[derive(Clone)]
 enum Payload {
     None,
     Fire(Vec<PhysicalChoice>),
@@ -738,7 +791,11 @@ enum Payload {
 
 impl Payload {
     #[implements("FR-204-AC-45")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_, '_>,
+    ) -> Result<Self, Error> {
         budget.work(1)?;
         Ok(match self {
             Self::None => Self::None,
@@ -775,7 +832,7 @@ impl Payload {
     fn fork_posts(
         posts: &[GuardedStep],
         timed: &TimedSystem<'_, '_>,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Vec<GuardedStep>, Error> {
         let mut copied = budget.vector(posts.len())?;
         for post in posts {
@@ -785,7 +842,6 @@ impl Payload {
     }
 }
 
-#[derive(Clone)]
 struct SourceAction {
     choice: ProductAction,
     successors: Vec<(ProbabilityProductKey, Rational)>,
@@ -799,7 +855,7 @@ impl SourceAction {
     /// Preserve the complete action and physical-observation history under
     /// the original caller's byte, scalar and canonical Schedule owners.
     #[implements("FR-204-AC-45")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork(&self, budget: &mut Budget<'_, '_>) -> Result<Self, Error> {
         budget.work(1)?;
         let choice = match &self.choice {
             ProductAction::Identity(schedule) => {
@@ -836,13 +892,13 @@ impl SourceAction {
             budget.work(1)?;
             successors.push((
                 ProbabilityProductKey::from_canonical_bytes(budget.copy_slice(target.as_bytes())?),
-                budget.rational_copy(timed, probability)?,
+                budget.rational_copy(probability)?,
             ));
         }
         Ok(Self {
             choice,
             successors,
-            elapsed: budget.rational_copy(timed, &self.elapsed)?,
+            elapsed: budget.rational_copy(&self.elapsed)?,
             taken: self
                 .taken
                 .as_ref()
@@ -853,7 +909,7 @@ impl SourceAction {
     }
 
     #[implements("FR-204-AC-45")]
-    fn fork_schedule(schedule: &Schedule, budget: &mut Budget<'_>) -> Result<Schedule, Error> {
+    fn fork_schedule(schedule: &Schedule, budget: &mut Budget<'_, '_>) -> Result<Schedule, Error> {
         let mut admission = ProbabilityKeyAdmission::new(
             budget.meter,
             budget.storage,
@@ -863,8 +919,8 @@ impl SourceAction {
         Schedule::read_canonical_with_budget(
             schedule.as_bytes(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            budget.cancel,
+            admission.meter().bounds(),
+            admission.meter().storage(),
         )
         .map_err(|error| admission.refusal(error))
     }
@@ -872,7 +928,7 @@ impl SourceAction {
     #[implements("FR-204-AC-45")]
     fn fork_delays<D: Copy>(
         delays: &[(Schedule, D)],
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Vec<(Schedule, D)>, Error> {
         let mut copied = budget.vector(delays.len())?;
         for (schedule, delay) in delays {
@@ -889,14 +945,15 @@ impl SourceAction {
         elapsed: Rational,
         taken: Option<Schedule>,
         observed: bool,
-    ) -> Self {
-        Self {
+        meter: &ProbabilityCheck<'_>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
             choice,
-            successors: vec![(target, Rational::from_integer(Integer::from(1_u64)))],
+            successors: vec![(target, meter.integer(1)?)],
             elapsed,
             taken,
             observed,
-        }
+        })
     }
 }
 
@@ -924,8 +981,8 @@ impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
     #[implements("FR-204-AC-45")]
     fn identities(
         &self,
-        budget: &mut Budget<'_>,
-        mut visit: impl FnMut(usize, &mut Budget<'_>) -> Result<(), Error>,
+        budget: &mut Budget<'_, '_>,
+        mut visit: impl FnMut(usize, &mut Budget<'_, '_>) -> Result<(), Error>,
     ) -> Result<&[Vec<u8>], Error> {
         budget.work(0)?;
         if let Some(identities) = self.clock_identities.get() {
@@ -949,8 +1006,7 @@ impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
                     .clock_place_identity_bytes_with_budget(
                         slot,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut admission,
-                        budget.cancel,
+                        &admission.meter().ctx(),
                     )
                     .map_err(|error| admission.refusal(error))?
             };
@@ -963,7 +1019,6 @@ impl<'a, 'm, 's> SourceContext<'a, 'm, 's> {
     }
 }
 
-#[derive(Clone)]
 struct SourceNode {
     frame: Frame,
     control: GeneralLongRunControl,
@@ -978,12 +1033,16 @@ struct SourceNode {
 impl SourceNode {
     /// Fork the complete original node without dropping expansion history.
     #[implements("FR-204-AC-45")]
-    fn fork(&self, timed: &TimedSystem<'_, '_>, budget: &mut Budget<'_>) -> Result<Self, Error> {
+    fn fork(
+        &self,
+        timed: &TimedSystem<'_, '_>,
+        budget: &mut Budget<'_, '_>,
+    ) -> Result<Self, Error> {
         let mut copied = self.fork_controls(timed, budget)?;
         copied.payload = self.payload.fork(timed, budget)?;
         copied.actions = budget.vector(self.actions.len())?;
         for action in &self.actions {
-            copied.actions.push(action.fork(timed, budget)?);
+            copied.actions.push(action.fork(budget)?);
         }
         Ok(copied)
     }
@@ -994,7 +1053,7 @@ impl SourceNode {
     fn fork_controls(
         &self,
         timed: &TimedSystem<'_, '_>,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Self, Error> {
         budget.work(1)?;
         let frame = self.frame.fork(timed, budget)?;
@@ -1008,21 +1067,20 @@ impl SourceNode {
             self.control
                 .clone_with_budget(
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?
         };
         let binding = self
             .binding
             .as_ref()
-            .map(|reference| Self::fork_reference(reference, timed, budget))
+            .map(|reference| Self::fork_reference(reference, budget))
             .transpose()?;
         let activation = self
             .activation
             .as_ref()
             .map(|(reference, phase)| {
-                Self::fork_reference(reference, timed, budget).map(|reference| (reference, *phase))
+                Self::fork_reference(reference, budget).map(|reference| (reference, *phase))
             })
             .transpose()?;
         let pending = self
@@ -1045,24 +1103,11 @@ impl SourceNode {
     #[implements("FR-204-AC-45")]
     fn fork_reference(
         reference: &ObjectReference,
-        timed: &TimedSystem<'_, '_>,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<ObjectReference, Error> {
-        let mut admission = ProbabilityKeyAdmission::new(
-            budget.meter,
-            budget.storage,
-            budget.limits.storage_bytes,
-            budget.cancel,
-        );
-        timed
-            .system()
-            .clone_reference_with_budget(
-                reference,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                budget.cancel,
-            )
-            .map_err(|error| admission.refusal(error))
+        budget.work(1)?;
+        budget.retain(std::mem::size_of::<ObjectReference>())?;
+        Ok(reference.clone())
     }
 
     #[implements("FR-196-AC-31", "FR-921-AC-33")]
@@ -1123,7 +1168,7 @@ impl SourceGraph {
         &self,
         timed: &TimedSystem<'_, '_>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<BTreeSet<ProbabilityProductKey>, Error> {
         let mut locks = BTreeSet::new();
         for key in self.zero_time_locks.iter().chain(&self.source_locks) {
@@ -1153,7 +1198,7 @@ impl SourceGraph {
         node: &SourceNode,
         timed: &TimedSystem<'_, '_>,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<bool, Error> {
         if !node.actions.is_empty() {
             return Ok(false);
@@ -1177,8 +1222,8 @@ impl SourceGraph {
         let point = original.frame.physical(timed, scale, budget)?;
         budget.work(1)?;
         let lock = timed
-            .time_lock_attained(&point)
-            .map_err(reset_long_run::timed_stop);
+            .time_lock_attained(&point, &mut budget.meter.ctx_mut())
+            .map_err(|stop| timed_stop_error(budget.meter, stop));
         budget.work(0)?;
         if lock? != Some(true) {
             return Ok(false);
@@ -1212,7 +1257,7 @@ impl SourceGraph {
         timed: &TimedSystem<'_, '_>,
         original: &CheckedProbabilisticClaim,
         document: &crate::GeneralLongRunDocument,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
         if document.conditional.is_some() {
             return Err(Error::MalformedMember("conditional"));
@@ -1268,9 +1313,9 @@ impl SourceGraph {
             let first = component.keys.first().ok_or_else(unavailable)?;
             let value = *values.get(first).ok_or_else(unavailable)?;
             if if minimum {
-                value > &offered.value
+                budget.meter.gt(value, &offered.value)?
             } else {
-                value < &offered.value
+                budget.meter.lt(value, &offered.value)?
             } {
                 return Ok(failed(first, ProbabilityCertificateRule::InequalityFails));
             }
@@ -1337,7 +1382,7 @@ impl SourceGraph {
             let mut tight = None;
             for action in &node.actions {
                 budget.work(1)?;
-                let mut expected = Rational::from_integer(Integer::from(0_u64));
+                let mut expected = budget.meter.integer(0)?;
                 for (target, probability) in &action.successors {
                     budget.work(1)?;
                     let value = *values.get(target).ok_or_else(unavailable)?;
@@ -1361,9 +1406,9 @@ impl SourceGraph {
                     )?;
                 }
                 if if minimum {
-                    own > &expected
+                    budget.meter.gt(own, &expected)?
                 } else {
-                    own < &expected
+                    budget.meter.lt(own, &expected)?
                 } {
                     return Ok(failed(key, ProbabilityCertificateRule::InequalityFails));
                 }
@@ -1381,7 +1426,7 @@ impl SourceGraph {
             let rank = *ranks.get(key).ok_or(Error::MalformedMember("ranking"))?;
             if rank == 0
                 || !action.successors.iter().any(|(target, probability)| {
-                    probability > &Rational::from_integer(Integer::from(0_u64))
+                    positive(probability)
                         && (locks.contains(target)
                             || committed.contains(target)
                             || ranks.get(target).is_some_and(|next| *next < rank))
@@ -1401,7 +1446,7 @@ impl SourceGraph {
         timed: &TimedSystem<'_, '_>,
         claim: &CheckedProbabilisticClaim,
         scale: u64,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Vec<AcceptingComponent>, Error> {
         let keys = self.nodes.keys().collect::<Vec<_>>();
         budget.retain(
@@ -1445,7 +1490,7 @@ impl SourceGraph {
                 let mut successors = Vec::new();
                 for (target, probability) in &action.successors {
                     budget.work(1)?;
-                    if probability > &Rational::from_integer(Integer::from(0_u64)) {
+                    if budget.meter.gt(probability, &budget.meter.integer(0)?)? {
                         successors.push(*positions.get(target).ok_or_else(unavailable)?);
                     }
                 }
@@ -1523,7 +1568,9 @@ impl SourceGraph {
                             .get(target)
                             .is_some_and(|target| candidate.contains(target))
                     }) {
-                        elapsed |= action.elapsed > Rational::from_integer(Integer::from(0_u64));
+                        elapsed |= budget
+                            .meter
+                            .gt(&action.elapsed, &budget.meter.integer(0)?)?;
                         observed |= action.observed;
                     }
                 }
@@ -1548,10 +1595,10 @@ impl SourceGraph {
         &self,
         component: &AcceptingComponent,
         delta: &Rational,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Rational, Error> {
         let mut most_actions = 0;
-        let mut least_branch = Rational::from_integer(Integer::from(1_u64));
+        let mut least_branch = budget.meter.integer(1)?;
         let mut least_elapsed: Option<Rational> = None;
         for key in &component.keys {
             let node = self.nodes.get(key).ok_or_else(unavailable)?;
@@ -1567,15 +1614,16 @@ impl SourceGraph {
                 }
                 count += 1;
                 for (_, probability) in &action.successors {
-                    if probability <= &Rational::from_integer(Integer::from(0_u64)) {
+                    if !positive(probability) {
                         return Err(unavailable());
                     }
-                    least_branch = least_branch.min(probability.clone());
+                    least_branch = budget.meter.min(&least_branch, probability)?;
                 }
-                if action.elapsed > Rational::from_integer(Integer::from(0_u64)) {
-                    least_elapsed = Some(least_elapsed.map_or(action.elapsed.clone(), |value| {
-                        value.min(action.elapsed.clone())
-                    }));
+                if positive(&action.elapsed) {
+                    least_elapsed = Some(match least_elapsed {
+                        Some(value) => budget.meter.min(&value, &action.elapsed)?,
+                        None => budget.meter.copy(&action.elapsed)?,
+                    });
                 }
             }
             if count == 0 {
@@ -1603,7 +1651,7 @@ impl SourceGraph {
         component: &AcceptingComponent,
         offered: &LongRunProbabilityComponent,
         minimum: bool,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<Option<ProbabilityCertificateRejection>, Error> {
         let first = component.keys.first().ok_or_else(unavailable)?;
         let fail = |state: &ProbabilityProductKey| {
@@ -1665,8 +1713,9 @@ impl SourceGraph {
                 {
                     continue;
                 }
-                let indicator =
-                    Rational::from_integer(Integer::from(u64::from(node.control.held())));
+                let indicator = budget
+                    .meter
+                    .from_integer(&Integer::from(u64::from(node.control.held())))?;
                 let centered = crate::probability_certificate::document::arithmetic(
                     filament_exact::RationalArithmetic::Subtract(&indicator, &offered.value),
                     budget.meter,
@@ -1697,7 +1746,11 @@ impl SourceGraph {
                     crate::probability_certificate::document::check_scalar(&next, budget.limits)?;
                 }
                 let own = *bias.get(*key).ok_or_else(unavailable)?;
-                if if minimum { &next < own } else { &next > own } {
+                if if minimum {
+                    budget.meter.lt(&next, own)?
+                } else {
+                    budget.meter.gt(&next, own)?
+                } {
                     return Ok(fail(key));
                 }
                 if &action.choice == selected {
@@ -1715,12 +1768,12 @@ impl SourceGraph {
                     .map(|(target, probability)| {
                         Ok((
                             *positions.get(target).ok_or_else(unavailable)?,
-                            probability.clone(),
+                            budget.meter.copy(probability)?,
                         ))
                     })
                     .collect::<Result<Vec<_>, Error>>()?,
             );
-            elapsed.push(chosen.elapsed.clone());
+            elapsed.push(budget.meter.copy(&chosen.elapsed)?);
         }
         if !numerical::positive_core_elapsed(
             &chain,
@@ -1739,7 +1792,7 @@ impl SourceGraph {
         &mut self,
         source: &SourceContext<'_, '_, '_>,
         node: SourceNode,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<ProbabilityProductKey, Error> {
         #[cfg(test)]
         {
@@ -1806,7 +1859,7 @@ impl SourceGraph {
         &mut self,
         key: &ProbabilityProductKey,
         action: SourceAction,
-        budget: &mut Budget<'_>,
+        budget: &mut Budget<'_, '_>,
     ) -> Result<(), Error> {
         if let Some(previous) = self
             .nodes
@@ -1868,7 +1921,7 @@ fn enumerate_every_free(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<SourceGraph, Error> {
     if timed::admission::delays_of(timed_system.system(), claim)?
         != fsl_eval::simulation::model::DelayClass::Free
@@ -1891,7 +1944,7 @@ fn enumerate_every(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<SourceGraph, Error> {
     let mut graph = enumerate_stages(timed_system, claim, scale, caps, budget)?;
     free::qualify_every(&mut graph, timed_system, claim, scale, caps, budget)?;
@@ -1910,7 +1963,7 @@ fn enumerate_stages(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<SourceGraph, Error> {
     let ProbForm::LongRunFraction {
         predicate: _,
@@ -1942,7 +1995,7 @@ fn enumerate_stages(
             };
             let instances = timed_system
                 .system()
-                .claim_instances(over.1)
+                .claim_instances(over.1, budget.meter.bounds(), budget.meter.storage())
                 .map_err(|error| match error {
                     fsl_eval::simulation::model::NoClaimInstances::NotSimulated(error) => {
                         crate::probability_certificate::instance_graph_error(error)
@@ -1958,7 +2011,19 @@ fn enumerate_stages(
             let mut bindings = Vec::new();
             for instance in instances.as_slice() {
                 budget.work(1)?;
-                bindings.push(Some(timed_system.system().written_reference(object.clone(), instance).map_err(|_| crate::probability_certificate::ExactProbabilityGraphError::ExpansionRefused)?));
+                let reference = timed_system
+                    .system()
+                    .written_reference(
+                        object.clone(),
+                        instance,
+                        budget.meter.bounds(),
+                        budget.meter.storage(),
+                    )
+                    .map_err(|stop| budget.meter.stop_error(stop))?
+                    .map_err(|_| {
+                        crate::probability_certificate::ExactProbabilityGraphError::ExpansionRefused
+                    })?;
+                bindings.push(Some(reference));
             }
             bindings
         }
@@ -2036,7 +2101,7 @@ fn enumerate_stages(
         let original = graph.nodes.get(&key).ok_or_else(unavailable)?;
         let mut current = original.fork(timed_system, budget)?;
         let held = current.control.held();
-        let zero = Rational::from_integer(Integer::from(0_u64));
+        let zero = budget.meter.integer(0)?;
         match &current.control {
             GeneralLongRunControl::Ready { .. } => {
                 if current.tail == DigitalTail::Running {
@@ -2075,7 +2140,14 @@ fn enumerate_stages(
                 let choice = ProductAction::PostState(target.clone());
                 graph.action(
                     &key,
-                    SourceAction::deterministic(choice, target, zero.clone(), None, false),
+                    SourceAction::deterministic(
+                        choice,
+                        target,
+                        budget.meter.copy(&zero)?,
+                        None,
+                        false,
+                        budget.meter,
+                    )?,
                     budget,
                 )?;
                 if current.tail == DigitalTail::Running
@@ -2103,7 +2175,8 @@ fn enumerate_stages(
                             zero,
                             None,
                             false,
-                        ),
+                            budget.meter,
+                        )?,
                         budget,
                     )?;
                 }
@@ -2139,7 +2212,14 @@ fn enumerate_stages(
                     };
                     graph.action(
                         &key,
-                        SourceAction::deterministic(choice, target, elapsed, None, false),
+                        SourceAction::deterministic(
+                            choice,
+                            target,
+                            elapsed,
+                            None,
+                            false,
+                            budget.meter,
+                        )?,
                         budget,
                     )?;
                 }
@@ -2168,10 +2248,11 @@ fn enumerate_stages(
                         SourceAction::deterministic(
                             ProductAction::EnterIdleTail,
                             target,
-                            zero.clone(),
+                            budget.meter.copy(&zero)?,
                             None,
                             false,
-                        ),
+                            budget.meter,
+                        )?,
                         budget,
                     )?;
                 }
@@ -2209,7 +2290,8 @@ fn enumerate_stages(
                                 zero,
                                 None,
                                 true,
-                            ),
+                                budget.meter,
+                            )?,
                             budget,
                         )?;
                     }
@@ -2285,10 +2367,11 @@ fn enumerate_stages(
                         SourceAction::deterministic(
                             ProductAction::PostState(target.clone()),
                             target,
-                            zero.clone(),
+                            budget.meter.copy(&zero)?,
                             Some(identity.as_ref().clone()),
                             true,
-                        ),
+                            budget.meter,
+                        )?,
                         budget,
                     )?;
                 }
@@ -2311,7 +2394,7 @@ fn enumerate_stages(
 fn discrete_key(
     timed: &TimedSystem<'_, '_>,
     state: &ModelSimState,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<u8>, Error> {
     let mut admission = ProbabilityKeyAdmission::new(
         budget.meter,
@@ -2324,8 +2407,7 @@ fn discrete_key(
         .state_key_bytes_with_budget(
             state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut admission,
-            budget.cancel,
+            &admission.meter().ctx(),
         )
         .map_err(|error| admission.refusal(error))
 }
@@ -2337,7 +2419,7 @@ fn physical_choices(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let templates = physical_templates(frame, timed, budget)?;
     physical_choices_from_templates(frame, &templates, timed, scale, budget)
@@ -2351,7 +2433,7 @@ fn enabled_physical_identities(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<(Schedule, String)>, Error> {
     let expansion = physical_expansion(frame, timed, budget)?;
     let templates =
@@ -2378,8 +2460,8 @@ fn qualify_physical_draw<Post: std::borrow::Borrow<GuardedStep>>(
     point: &TimedState,
     draw: &PhysicalDraw<Post>,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
-    mut retain: impl FnMut(&GuardedStep, &mut Budget<'_>) -> Result<(), Error>,
+    budget: &mut Budget<'_, '_>,
+    mut retain: impl FnMut(&GuardedStep, &mut Budget<'_, '_>) -> Result<(), Error>,
 ) -> Result<bool, Error> {
     let mut enabled_post = false;
     for post in &draw.posts {
@@ -2396,11 +2478,10 @@ fn qualify_physical_draw<Post: std::borrow::Borrow<GuardedStep>>(
                     point,
                     step,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    &mut admission.meter().ctx_mut(),
                 )
                 .map_err(|error| admission.refusal(error))?
-                .map_err(reset_long_run::timed_stop)?
+                .map_err(|stop| timed_stop_error(budget.meter, stop))?
         };
         if enabled {
             enabled_post = true;
@@ -2419,7 +2500,7 @@ fn physical_choices_from_templates(
     templates: &[PhysicalChoice],
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let point = frame.physical(timed, scale, budget)?;
     physical_choices_at_point(&point, templates, timed, budget)
@@ -2431,7 +2512,7 @@ fn physical_choices_at_point(
     point: &TimedState,
     templates: &[PhysicalChoice],
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     physical_choices_at_point_with(point, templates, None, timed, budget)
 }
@@ -2451,7 +2532,7 @@ fn potential_physical_choices_at_point(
     templates: &[PhysicalChoice],
     remaining: &[Schedule],
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     physical_choices_at_point_with(point, templates, Some((remaining, false)), timed, budget)
 }
@@ -2471,7 +2552,7 @@ fn current_physical_choices_at_point(
     templates: &[PhysicalChoice],
     selected: &[Schedule],
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     physical_choices_at_point_with(point, templates, Some((selected, true)), timed, budget)
 }
@@ -2489,7 +2570,7 @@ fn physical_choices_at_point_with(
     templates: &[PhysicalChoice],
     current: Option<(&[Schedule], bool)>,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     if let Some((scope, _)) = current {
         budget.work(scope.len())?;
@@ -2521,7 +2602,7 @@ fn physical_choices_at_point_with(
             }
             any_post |= !draw.probability.is_zero() && enabled;
             draws.push(PhysicalDraw {
-                probability: budget.rational_copy(timed, &draw.probability)?,
+                probability: budget.rational_copy(&draw.probability)?,
                 pending: budget.copy_slice(&draw.pending)?,
                 posts,
             });
@@ -2547,15 +2628,14 @@ fn physical_choices_at_point_with(
                     .clone_scheduled_identity_with_budget(
                         &template.identity,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
-                        &mut admission,
-                        budget.cancel,
+                        &admission.meter().ctx(),
                     )
                     .map_err(|error| admission.refusal(error))?;
                 let schedule = Schedule::read_canonical_with_budget(
                     template.schedule.as_bytes(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    admission.meter().bounds(),
+                    admission.meter().storage(),
                 )
                 .map_err(|error| admission.refusal(error))?;
                 (identity, schedule)
@@ -2577,7 +2657,7 @@ fn physical_choices_at_point_with(
 fn physical_templates(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let expansion = physical_expansion(frame, timed, budget)?;
     physical_templates_with(frame, &expansion.steps, timed, budget, |step, budget| {
@@ -2591,7 +2671,7 @@ fn physical_templates(
 fn physical_template_identities(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<(Schedule, String)>, Error> {
     let expansion = physical_expansion(frame, timed, budget)?;
     let templates =
@@ -2607,7 +2687,7 @@ fn physical_template_identities(
 fn physical_expansion(
     frame: &Frame,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<GuardedSteps, Error> {
     let mut expansion = {
         let mut admission = ProbabilityKeyAdmission::new(
@@ -2620,14 +2700,16 @@ fn physical_expansion(
             .guarded_expansion_with_budget(
                 &frame.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                budget.cancel,
+                &mut admission.meter().ctx_mut(),
             )
             .map_err(|error| admission.refusal(error))?
-            .map_err(reset_long_run::timed_stop)?
+            .map_err(|stop| timed_stop_error(budget.meter, stop))?
     };
     if let Some(finding) = expansion.undefined.take() {
-        return Err(reset_long_run::timed_stop(timed.undefined_stop(finding)));
+        return Err(timed_stop_error(
+            budget.meter,
+            timed.undefined_stop(finding, &budget.meter.ctx()),
+        ));
     }
     if let Some(finding) = expansion.refused.take() {
         return Err(reset_long_run::refused_finding(&finding, budget.cancel));
@@ -2642,8 +2724,8 @@ fn physical_templates_with<'steps, Post>(
     frame: &Frame,
     steps: &'steps [GuardedStep],
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
-    mut copy_post: impl FnMut(&'steps GuardedStep, &mut Budget<'_>) -> Result<Post, Error>,
+    budget: &mut Budget<'_, '_>,
+    mut copy_post: impl FnMut(&'steps GuardedStep, &mut Budget<'_, '_>) -> Result<Post, Error>,
 ) -> Result<Vec<PhysicalChoice<Post>>, Error> {
     let actions = {
         let mut admission = ProbabilityKeyAdmission::new(
@@ -2656,8 +2738,7 @@ fn physical_templates_with<'steps, Post>(
             .actions_with_budget(
                 &frame.state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                &mut admission,
-                budget.cancel,
+                &mut admission.meter().ctx_mut(),
             )
             .map_err(|error| admission.expansion_refusal(error))?
             .map_err(|_| Error::Build(Box::new(crate::ExactProbBuildIssue::UndecidedSuccessor)))?
@@ -2682,14 +2763,17 @@ fn physical_templates_with<'steps, Post>(
             budget.work(1)?;
             let schedule = schedule_of_transition(timed, &scheduled, budget)?;
             let mut draws = Vec::new();
-            let mut mass = Rational::from_integer(Integer::from(0_u64));
+            let mut mass = budget.meter.integer(0)?;
             for draw in &action.draws {
                 budget.work(1)?;
                 crate::probability_certificate::document::check_scalar(
                     &draw.probability,
                     budget.limits,
                 )?;
-                if draw.probability < Rational::from_integer(Integer::from(0_u64)) {
+                if budget
+                    .meter
+                    .lt(&draw.probability, &budget.meter.integer(0)?)?
+                {
                     return Err(unavailable());
                 }
                 if draw.probability.is_zero() {
@@ -2709,9 +2793,9 @@ fn physical_templates_with<'steps, Post>(
                         crate::ExactProbBuildIssue::NotMarkov(Box::new(
                             fsl_eval::simulation::model::NotMarkov {
                                 state,
-                                transition: action.identity.clone(),
+                                transition: copy_scheduled(&action.identity, budget.meter)?,
                                 drawn_transition: draw.transition.clone(),
-                                random: draw.random.clone(),
+                                random: copy_values(&draw.random, budget.meter)?,
                                 post_states: 0,
                                 post_state_examples: Vec::new(),
                             },
@@ -2731,8 +2815,7 @@ fn physical_templates_with<'steps, Post>(
                             schedule.as_bytes(),
                             &draw.random,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
-                            &mut admission,
-                            budget.cancel,
+                            &admission.meter().ctx(),
                         )
                         .map_err(|error| admission.refusal(error))?;
                     bytes
@@ -2763,18 +2846,18 @@ fn physical_templates_with<'steps, Post>(
                 crate::probability_certificate::document::check_scalar(&mass, budget.limits)?;
                 budget.reserve_vector(&mut draws, 1)?;
                 draws.push(PhysicalDraw {
-                    probability: draw.probability.clone(),
+                    probability: budget.meter.copy(&draw.probability)?,
                     pending,
                     posts,
                 });
             }
-            if mass != Rational::from_integer(Integer::from(1_u64)) {
+            if mass != budget.meter.integer(1)? {
                 return Err(unavailable());
             }
             budget.reserve_vector(&mut result, 1)?;
             result.push(PhysicalChoice {
                 schedule,
-                identity: action.identity.clone(),
+                identity: copy_scheduled(&action.identity, budget.meter)?,
                 draws,
             });
         }
@@ -2794,7 +2877,7 @@ fn physical_templates_with<'steps, Post>(
 fn schedule_of_transition(
     timed: &TimedSystem<'_, '_>,
     scheduled: &filament_semantic_value::model_transition::ModelTransition,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Schedule, Error> {
     let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
     let mut admission = ProbabilityKeyAdmission::new(
@@ -2805,15 +2888,15 @@ fn schedule_of_transition(
     );
     let encoded = timed
         .system()
-        .scheduled_transition_key_bytes_with_budget(
-            scheduled,
-            identity,
-            &mut admission,
-            budget.cancel,
-        )
+        .scheduled_transition_key_bytes_with_budget(scheduled, identity, &admission.meter().ctx())
         .map_err(|error| admission.refusal(error))?;
-    Schedule::read_canonical_with_budget(&encoded, identity, &mut admission, budget.cancel)
-        .map_err(|error| admission.refusal(error))
+    Schedule::read_canonical_with_budget(
+        &encoded,
+        identity,
+        admission.meter().bounds(),
+        admission.meter().storage(),
+    )
+    .map_err(|error| admission.refusal(error))
 }
 
 #[cfg(test)]

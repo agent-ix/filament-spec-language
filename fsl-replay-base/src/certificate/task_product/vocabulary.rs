@@ -25,7 +25,7 @@ impl TaskArrivalKind {
 }
 
 /// The queue and work bounds for one checked task (FSpec FR-418).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskQueueBound {
     /// The task-set name.
     pub task_set: String,
@@ -48,7 +48,7 @@ pub struct TaskQueueBound {
 }
 
 /// One scheduler-clock ceiling in FR-418's certificate.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskClockCeiling {
     /// The auxiliary clock name.
     pub clock: String,
@@ -83,7 +83,7 @@ impl TaskDiagonalOperator {
 }
 
 /// One FSpec FR-418 diagonal constraint.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskDiagonalConstraint {
     /// The left auxiliary clock.
     pub left: String,
@@ -96,7 +96,7 @@ pub struct TaskDiagonalConstraint {
 }
 
 /// One bounded-subtraction update in the exact finite abstraction.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskSubtraction {
     /// The finite task scheduler edge.
     pub transition: TaskTransitionTemplate,
@@ -159,7 +159,7 @@ pub struct TaskTimeProgress {
 }
 
 /// FR-418's typed task-product certificate member.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct TaskProductCertificate {
     /// The FSpec FR-415 bounded subtraction abstraction discriminator.
     pub abstraction: &'static str,

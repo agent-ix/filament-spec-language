@@ -16,7 +16,7 @@ use filament_checked::model::probabilistic::{Bound, CheckedProbabilisticClaim, E
 use filament_checked::model::temporal::BinaryTemporal;
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Integer, Rational, Value};
+use filament_exact::{Integer, Value};
 use filament_semantic_value::bound::TemporalUpper;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::domain_package::{
@@ -25,6 +25,7 @@ use fsl_semantics::model::domain_package::{
 use ix_trace_rs::implements;
 
 use crate::interpreter::{evaluate_boolean, ReferenceFiniteState, ReferenceTransitionGraph};
+use crate::exact::exact;
 use crate::ReferenceRefusal;
 
 /// The pairwise relation reads every ordered pair of valuations.
@@ -38,7 +39,7 @@ fn refuse(construct: impl Into<String>) -> ReferenceRefusal {
 
 /// One object of the model: its id, its object type's name and the value a
 /// clause reads for a reference to it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceObject {
     /// The object's id, the first component of its state keys.
     pub id: String,
@@ -60,7 +61,7 @@ pub struct ReferenceOperation {
 /// The labelled state graph a checked model denotes: every valuation of the
 /// declared fields, one edge per (source, operation, post-state) the checked
 /// clauses allow, and the initial valuations.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceModel {
     states: Vec<ReferenceFiniteState>,
     edges: Vec<Vec<(usize, usize)>>,
@@ -172,7 +173,10 @@ impl ReferenceModel {
                 graph,
                 &operation.operation,
                 std::slice::from_ref(&receiver.reference),
-                states.clone(),
+                states
+                    .iter()
+                    .map(ReferenceFiniteState::try_copy)
+                    .collect::<Result<_, _>>()?,
             )?;
             for (source, outgoing) in edges.iter_mut().enumerate() {
                 for destination in relation.successors(source).unwrap_or_default() {
@@ -439,10 +443,10 @@ pub fn decide_bounded_probability_claim(
     if horizon > crate::MAX_HORIZON_STEPS {
         return Err(refuse("horizon exceeds the reference step bound"));
     }
-    let zero = Rational::from_integer(Integer::zero());
-    let mut mass = zero.clone();
+    let exact = exact();
+    let mut mass = exact.zero()?;
     let mut paths = 0_usize;
-    let mut pending = vec![(vec![initial], Rational::from_integer(Integer::one()))];
+    let mut pending = vec![(vec![initial], exact.one()?)];
     while let Some((path, weight)) = pending.pop() {
         if path.len() == horizon + 1 {
             paths += 1;
@@ -458,7 +462,7 @@ pub fn decide_bounded_probability_claim(
                 &trace,
                 instance,
             )? {
-                mass = mass.add(&weight);
+                mass = exact.add(&mass, &weight)?;
             }
             continue;
         }
@@ -466,12 +470,12 @@ pub fn decide_bounded_probability_claim(
         for (destination, probability) in &chain.actions[last][0] {
             let mut next = path.clone();
             next.push(*destination);
-            pending.push((next, weight.mul(probability)));
+            pending.push((next, exact.mul(&weight, probability)?));
         }
     }
     Ok(match bound {
-        Bound::AtLeast(least) => mass >= *least,
-        Bound::AtMost(most) => mass <= *most,
+        Bound::AtLeast(least) => exact.ge(&mass, least)?,
+        Bound::AtMost(most) => exact.le(&mass, most)?,
     })
 }
 

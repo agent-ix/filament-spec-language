@@ -26,9 +26,9 @@ whose `arm` member is a sum of distinct, independently-typed arm results —
 a `Witness`-arm result, an `Input`-arm result, an observed-temporal
 result, and a `ProtocolAssumption` result. The `Witness` and `Input` results each carry their own settlement,
 the O-16 category, evaluated value, decisive FSpec FR-351 record, resolved
-nested regions (ADR-013 O-12), and replay charges. The observed-temporal
+  nested regions (ADR-013 O-12), and any common stop record. The observed-temporal
 result carries its own settlement, O-16 category, decoded trace position,
-typed evaluated temporal value, resolved regions and replay charges.
+  typed evaluated temporal value, resolved regions and any common stop record.
 
 Parity is agreement between the proved and replayed verdicts, each verdict
 taken from the FSpec outcome-to-verdict map fixed per O-16 category
@@ -59,13 +59,13 @@ type for consumers such as #217's function-application exemplar.
   typed temporal outcome at that position (FR-331).
 - For the `ProtocolAssumption` arm, FR-148's typed
   `ProtocolAssumptionNotEstablished` outcome and its FR-145 replay result.
-- Replay accounting charges.
+- A common stop record when evaluation reaches a caller bound.
 
 ## Outputs
 
 - A typed replay result carrying the O-16 category, arm-specific settlement,
   nested FSpec FR-351 witness record where decisive, resolved regions and
-  charges; the observed-temporal arm additionally carries its decoded trace
+  stop record; the observed-temporal arm additionally carries its decoded trace
   position and typed evaluated temporal value. The `ProtocolAssumption` arm
   carries the typed reason, exact assumption identities, paired paths when
   present, and its replay settlement.
@@ -104,7 +104,7 @@ type for consumers such as #217's function-application exemplar.
   existing temporal outcome. `Holds` maps to O-16 success; `Violated` and
   `Undefined` map to O-16 violation; `Pending` maps to the category pending;
   `InsufficientData` maps to O-16 undefined; and incomplete outcomes retain
-  their category and typed charge point assigned by FR-327, FR-328 and
+  their category and typed stopped outcome assigned by FR-327, FR-328 and
   FR-329. The result SHALL preserve the undefined value's own position,
   source locus and catalogued cause; it SHALL NOT encode these as a rendered
   diagnostic string. Its FSpec FR-323 `results` row SHALL use

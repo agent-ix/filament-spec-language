@@ -2,8 +2,8 @@
 //! Named-reward documents are recomputed by a fresh qualified-core process.
 
 use super::bounded::{
-    alter_keys, document, document_limits, key, mutate, request_with, requests_with_accounting,
-    run, run_with,
+    alter_keys, document, document_limits, key, mutate, request_with, requests_with_mode, run,
+    run_with,
 };
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
@@ -11,8 +11,6 @@ use serde_json::{json, Value};
 
 const DOMAIN: &[u8] = include_bytes!("../fixtures/reward.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
-// Checker conformance fixtures need room for analyzer certificate production.
-const CHECKER_FIXTURE_WORK: u64 = 10_000_000;
 fn header() -> String {
     // Retain the production fixture's admitted language identity.
     let language = include_str!("../fixtures/link.native")
@@ -299,10 +297,7 @@ fn low_budget_expected_reward_bounds_are_accepted_by_the_separate_checker() {
         max_precision_bits: 16,
         ..ExactProbLimits::default()
     };
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false);
     let [lower, upper] = requests.as_slice() else {
         panic!("the reward interval has two documents: {settlement:?}");
     };
@@ -437,10 +432,7 @@ fn whole_expected_reward_lower_omits_and_rejects_ranking() {
         max_precision_bits: 16,
         ..ExactProbLimits::default()
     };
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false);
     let [lower, _upper] = requests.as_slice() else {
         panic!("the reward interval has two documents: {settlement:?}");
     };
@@ -831,12 +823,15 @@ fn reward_objective_keys_coverage_heights_and_caller_stops_are_checked() {
         output["reason"].as_str().unwrap().contains("Requested"),
         "{output}"
     );
-    let mut arithmetic = request;
-    arithmetic["limits"]["stages"]["accounting.work_units"] = json!(0);
-    let (code, output) = run(&arithmetic);
+    let mut visits = request;
+    visits["limits"]["stages"]["exact_prob.max_state_edge_visits"] = json!(0);
+    let (code, output) = run(&visits);
     assert_eq!(code, 2, "{output}");
     assert_eq!(output["status"], "stopped");
-    assert_eq!(output["limit"]["setting"], "accounting.work_units");
+    assert_eq!(
+        output["limit"]["setting"],
+        "exact_prob.max_state_edge_visits"
+    );
     assert!(output.get("value").is_none());
 }
 
@@ -938,8 +933,7 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
     use fsl_eval::simulation::TransitionSystem;
     use fsl_replay::spine::SpineLimits;
     use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Arc, OnceLock};
+    use super::bounded::with_route;
     let source = claim(
         &draws("2 * (if lost then 1 else 3)"),
         "every scheduler",
@@ -974,32 +968,29 @@ fn cancellation_inside_qualified_reward_evaluation_stops_and_old_actions_still_w
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: fsl_replay::AccountingLimits::default().0,
             emit: limits.package.emit(),
         },
     };
-    let system = ModelSystem::new(simulation.clone()).unwrap();
-    let initial = system.try_initial().expect("initial states").remove(0);
-    let ordinary = system.actions(&initial).unwrap().unwrap();
+    let live = Cancel::new();
+    let (system, initial, ordinary) = with_route(&live, |ctx| {
+        let system = ModelSystem::new(simulation.clone(), ctx).unwrap();
+        let initial = system
+            .try_initial(ctx)
+            .expect("initial states")
+            .remove(0);
+        let ordinary = system.actions(&initial, ctx).unwrap().unwrap();
+        (system, initial, ordinary)
+    });
     assert_eq!(ordinary.len(), 1);
     assert_eq!(ordinary[0].draws.len(), 2);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let observed = Arc::new(AtomicBool::new(false));
-        let seen = Arc::clone(&observed);
-        let cancel = Cancel::observing(move || {
-            seen.store(true, Ordering::Relaxed);
-            weak.upgrade().unwrap().get().unwrap().cancel(cause);
-        });
-        slot.set(cancel.clone()).unwrap();
-        assert!(ModelSystem::new_with_cancel(simulation.clone(), &cancel).is_err());
+        let cancel = Cancel::new();
+        cancel.cancel(cause);
+        let refused = with_route(&cancel, |ctx| ModelSystem::new(simulation.clone(), ctx));
+        assert!(refused.is_err());
         assert_eq!(cancel.tripped(), Some(cause));
-        assert!(
-            observed.load(Ordering::Relaxed),
-            "reward admission entered its qualified expression meter"
-        );
-        assert_eq!(system.actions(&initial).unwrap().unwrap()[0].draws.len(), 2);
+        let again = with_route(&live, |ctx| system.actions(&initial, ctx));
+        assert_eq!(again.unwrap().unwrap()[0].draws.len(), 2);
     }
 }
 

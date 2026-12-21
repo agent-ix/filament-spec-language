@@ -18,7 +18,7 @@ use ix_trace_rs::implements;
 
 use super::location_paths::Paths;
 use super::protocol_locations::{applications_at, ordered, term_rows, PendingRow};
-use super::EmitRefusal;
+use super::{Admission, EmitRefusal};
 #[cfg(test)]
 use filament_contract_model::CheckedKeyOrdinal;
 
@@ -122,6 +122,7 @@ pub(super) fn checked_body_locations(
     dispatch_tables: &[CheckedDispatchCandidateTable],
     source_keys: &super::SourceDeclarationKeys,
     meter: &mut super::OutputMeter,
+    admission: Admission<'_>,
 ) -> Result<
     (
         Vec<CheckedBodySemanticLocation>,
@@ -129,6 +130,7 @@ pub(super) fn checked_body_locations(
     ),
     EmitRefusal,
 > {
+    let Admission { bounds, storage } = admission;
     let nodes: BTreeMap<_, _> = nodes.iter().map(|node| (&node.node_id, node)).collect();
     let package = graph.checked().package_name();
     let selected: BTreeSet<_> = dispatch_tables
@@ -169,7 +171,7 @@ pub(super) fn checked_body_locations(
         index += 1;
     }
     let origins = functions.iter().map(|function| &function.4).collect();
-    let applications = applications_at(graph, &origins);
+    let applications = applications_at(graph, &origins, bounds, storage)?;
     let mut pending = Vec::new();
     let mut selected_names = Vec::new();
 
@@ -319,6 +321,7 @@ mod tests {
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn same_bound_ieee_ordering_keeps_shared_equality_body_visits() {
+    let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "function f using v(): Boolean pure {\n\
              let one: Float64[nearest-even] = float64(bits: 0x3ff0000000000000) in one <= one }",
@@ -362,7 +365,9 @@ mod tests {
             "the shared identity keeps each genuine occurrence"
         );
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &rows[0].location.origin;
-        let mut cursor = package.body_locations(function, 10_000).unwrap();
+        let mut cursor = package
+            .body_locations_with_native_budget(function, &bounds, &storage)
+            .unwrap();
         let mut paths = Vec::new();
         while let Some(view) = cursor.next_location().unwrap() {
             paths.push(view.path.to_vec());
@@ -373,6 +378,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn compact_composite_bodies_keep_each_shared_application_reach() {
+    let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "record Pair { left: Integer; right: Integer; }\n\
              function pair using v(x: Integer): Pair pure { Pair { right: x - 1, left: x - 1 } }\n",
@@ -401,7 +407,9 @@ mod tests {
             (&rows[1].occurrence, rows[1].term_ordinal)
         );
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &rows[0].location.origin;
-        let mut cursor = package.body_locations(function, 10_000).unwrap();
+        let mut cursor = package
+            .body_locations_with_native_budget(function, &bounds, &storage)
+            .unwrap();
         let mut paths = Vec::new();
         while let Some(view) = cursor.next_location().unwrap() {
             paths.push(view.path.to_vec());
@@ -428,6 +436,7 @@ mod tests {
     #[ix_trace_rs::trace("FR-531-AC-39", "FSpec-FR-322-AC-510", "FSpec-FR-322-AC-513")]
     #[test]
     fn compact_tuple_body_walks_two_distinct_record_parents() {
+    let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "record Cell { n: Integer; tag: Integer; }\n\
              tuple Pair(Cell, Cell);\n\
@@ -477,7 +486,9 @@ mod tests {
             1
         );
         let CheckedBodyLocationOrigin::FunctionBody { function, .. } = &rows[0].location.origin;
-        let mut cursor = package.body_locations(function, 10_000).unwrap();
+        let mut cursor = package
+            .body_locations_with_native_budget(function, &bounds, &storage)
+            .unwrap();
         let mut paths = Vec::new();
         while let Some(view) = cursor.next_location().unwrap() {
             paths.push(view.path.to_vec());
@@ -499,6 +510,7 @@ mod tests {
     )]
     #[test]
     fn option_value_body_roots_and_payloads_preserve_body_location_rows() {
+    let (bounds, storage) = crate::emit::tests::execution();
         let (_, checked) = super::super::tests::package_from_text(
             "function literal using v(): Option<Integer> pure { Some(3) }\n\
              function plus using v(x: Integer): Option<Integer> pure { Some(x + 1) }\n",
@@ -572,7 +584,9 @@ mod tests {
         );
         assert!(add.occurrences.contains(&row.occurrence));
         assert_eq!(row.term_ordinal, 0);
-        let mut cursor = package.body_locations(function, 10_000).unwrap();
+        let mut cursor = package
+            .body_locations_with_native_budget(function, &bounds, &storage)
+            .unwrap();
         let mut paired_views = 0;
         while let Some(view) = cursor.next_location().unwrap() {
             if *view.row == *row {
@@ -714,3 +728,6 @@ mod tests {
         }
     }
 }
+
+
+

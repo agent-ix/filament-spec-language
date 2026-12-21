@@ -171,6 +171,7 @@ impl RequestIntake {
         let limits = RunLimits {
             request_bytes: 65_536,
             dependent_bytes: 262_144,
+            ..RunLimits::default()
         };
         let overrides = RequestOverrides::default();
         let exit = match verb {
@@ -321,8 +322,8 @@ fn mutate(seed: &Value, mode: u8, payload: &[u8]) -> Vec<u8> {
         }
         5 => {
             request.insert(
-                "limits".to_owned(),
-                json!({"work_units":"__large_number__"}),
+                "fuzz_oversized_number".to_owned(),
+                json!("__large_number__"),
             );
             let bytes = serde_json::to_string(&value).expect("seed envelope");
             return bytes

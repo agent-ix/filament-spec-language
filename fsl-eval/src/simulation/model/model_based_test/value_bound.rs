@@ -3,7 +3,7 @@
 
 use std::sync::atomic::Ordering;
 
-use filament_exact::{NodeKey, ValueType};
+use filament_exact::{Bounds, NodeKey, StorageBudget, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use ix_trace_rs::implements;
@@ -11,18 +11,22 @@ use ix_trace_rs::implements;
 use super::super::domain::supports_carried_quantity;
 use super::super::{MemberDomainView, ModelSystem};
 use super::ModelBasedTestError;
+use crate::context::EvalContext;
 
 /// Whether any of the supplied generation types belongs to FR-190 class S.
 ///
 /// # Errors
-/// Returns the original type-owner fault if an admitted composite is absent.
+/// Returns the original type-owner fault if an admitted composite is absent,
+/// or the stop of the caller's bounds.
 #[implements("FR-1038-AC-4", "FSpec-FR-824-AC-7")]
 pub fn model_based_test_types_need_value_bits(
     roots: Vec<ValueType>,
     types: &TypeEnvironment,
-) -> Result<bool, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, ModelBasedTestError> {
     for root in &roots {
-        if classify(root, types)?.class_s {
+        if classify(root, types, bounds, storage)?.class_s {
             return Ok(true);
         }
     }
@@ -50,10 +54,14 @@ impl ModelSystem<'_> {
     /// How this state-model tester admits a value bound before applying it.
     ///
     /// # Errors
-    /// Returns the original type-owner fault if an admitted composite is absent.
+    /// Returns the original type-owner fault if an admitted composite is absent,
+    /// or the stop of the caller's bounds.
     #[implements("FR-1038-AC-4", "FSpec-FR-824-AC-7")]
-    pub fn model_based_test_value_bits(&self) -> Result<ModelBasedTestValueBits, InternalFault> {
-        let bounds = self.model_based_test_value_bounds()?;
+    pub fn model_based_test_value_bits(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ModelBasedTestValueBits, ModelBasedTestError> {
+        let bounds = self.model_based_test_value_bounds(ctx)?;
         Ok(if bounds.unsupported.is_some() {
             ModelBasedTestValueBits::Unsupported
         } else if bounds.required {
@@ -63,10 +71,13 @@ impl ModelSystem<'_> {
         })
     }
 
-    fn model_based_test_value_bounds(&self) -> Result<ValueBounds, InternalFault> {
+    fn model_based_test_value_bounds(
+        &self,
+        ctx: &EvalContext<'_>,
+    ) -> Result<ValueBounds, ModelBasedTestError> {
         let mut bounds = ValueBounds::default();
-        for (node, path, value_type) in self.member_domains(MemberDomainView::ModelBasedTest) {
-            let kind = classify(&value_type, self.types)?;
+        for (node, path, value_type) in self.member_domains(MemberDomainView::ModelBasedTest, ctx)? {
+            let kind = classify(&value_type, self.types, ctx.bounds(), ctx.builder())?;
             if kind.unsupported_quantity
                 || (kind.class_s && !matches!(value_type, ValueType::Integer))
             {
@@ -103,6 +114,7 @@ pub(super) fn install_value_bits<'a>(
     requested: Option<u64>,
     additional_roots: &[ValueType],
     include_model_roots: bool,
+    ctx: &EvalContext<'_>,
 ) -> Result<ValueBitsGuard<'a>, ModelBasedTestError> {
     if requested.is_some_and(|bits| !(1..=64).contains(&bits)) {
         return Err(ModelBasedTestError::InvalidLimit {
@@ -110,9 +122,7 @@ pub(super) fn install_value_bits<'a>(
         });
     }
     let bounds = if include_model_roots {
-        system
-            .model_based_test_value_bounds()
-            .map_err(ModelBasedTestError::Fault)?
+        system.model_based_test_value_bounds(ctx)?
     } else {
         ValueBounds::default()
     };
@@ -148,7 +158,12 @@ struct GenerationKind {
     unsupported_quantity: bool,
 }
 
-fn classify(root: &ValueType, types: &TypeEnvironment) -> Result<GenerationKind, InternalFault> {
+fn classify(
+    root: &ValueType,
+    types: &TypeEnvironment,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<GenerationKind, ModelBasedTestError> {
     let mut pending = vec![(root, Vec::new())];
     let mut kind = GenerationKind::default();
     let mut clock = false;
@@ -187,8 +202,11 @@ fn classify(root: &ValueType, types: &TypeEnvironment) -> Result<GenerationKind,
                     continue;
                 }
                 ancestors.push(key.clone());
-                let declaration = types.composite(key.clone()).ok_or_else(|| {
-                    InternalFault::new("model-based-test", "generation-composite-missing")
+                let declaration = types.composite(key, bounds, storage)?.ok_or_else(|| {
+                    ModelBasedTestError::Fault(InternalFault::new(
+                        "model-based-test",
+                        "generation-composite-missing",
+                    ))
                 })?;
                 let members: Vec<_> = match declaration.shape() {
                     CompositeShape::Record(fields) => {

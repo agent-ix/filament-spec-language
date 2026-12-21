@@ -78,6 +78,19 @@ pub fn front_end_failure_report(
             category: Category::Incomplete,
             diagnostics: vec![cancelled_diagnostic(*cause)],
         },
+        StageFailure::Stopped(stop) => {
+            let (code, cause) = fsl_replay_base::shared_wire::diagnostic::stop_catalog(stop);
+            FrontEndReport {
+                stage: None,
+                category: Category::Incomplete,
+                diagnostics: vec![OutcomeDiagnostic::new(
+                    Some(cause),
+                    code.as_str(),
+                    None,
+                    format!("the operation stopped: {stop:?}"),
+                )],
+            }
+        }
         StageFailure::Fault(fault) => FrontEndReport {
             stage: None,
             category: fault.category(),

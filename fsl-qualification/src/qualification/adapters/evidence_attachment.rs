@@ -14,6 +14,7 @@ use fsl_foundation::{
     wire_format::WireFormat,
     RequestIndex,
 };
+use filament_exact::{StorageBudget, StorageClass};
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -61,10 +62,10 @@ pub(super) fn execute(
     let native_limits = super::native_analyze::command_limits(overrides)?;
     let source = RawSourceRef::new("qualification", file.path.as_str())
         .map_err(|error| Failure::decode(&file.path, error))?;
-    let mut graph_budget = limits.spine.imports.native_join_budget();
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let exec = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let mut output = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: limits.accounting.0.work_units,
-        output_bytes: fsl_package_base::internal::emit_limit_values(&limits.spine.package.emit()).0,
+        projected_nodes: super::OUTPUT_PROJECTED_NODES,
     });
     command::with_analyze_execution(
         &path.path().join(&request.path),
@@ -86,7 +87,7 @@ pub(super) fn execute(
                 .execute()
                 .map_err(|error| Failure::decode(&request.path, error))?;
             let original = reader
-                .recording_attachment(&result, RequestIndex::new(0))
+                .recording_attachment(&result, RequestIndex::new(0), &bounds, exec.builder())
                 .map_err(|error| Failure::decode(&request.path, error))?;
             let checked = attach_evidence(
                 graph,
@@ -94,18 +95,22 @@ pub(super) fn execute(
                 &[original],
                 AttachmentBudget {
                     max_input_bytes: limits.replay.input_bytes,
-                    graph: &mut graph_budget,
-                    output: &mut output,
-                    cancel,
+                    bounds: &bounds,
+                    storage: exec.builder(),
                 },
             );
             match checked {
                 Ok(value) => {
                     let (claims, bytes) = value.into_parts();
+                    let storage = exec
+                        .builder()
+                        .reserve(0)
+                        .map_err(|stop| super::kernel_stop_failure(&exec, stop))?;
                     let actual = Comparison {
                         output: &mut output,
-                        cancel,
+                        exec: &exec,
                         path: &file.path,
+                        storage,
                     }
                     .claims(claims)?;
                     Ok(Execution {
@@ -121,20 +126,27 @@ pub(super) fn execute(
                     cause,
                     locus: Locus::Artifact { pointer, .. },
                 }) => Ok(refused(cause.catalog_code(), pointer.as_str())),
+                Err(EvidenceAttachmentError::GraphStop { stop, .. }) => {
+                    Err(super::kernel_stop_failure(&exec, stop))
+                }
                 Err(error) => Err(Failure::decode(&file.path, error)),
             }
         },
     )
-    .map_err(|error| Failure::decode(&request.path, error))?
+    .map_err(|error| match error.cause {
+        fsl_command::command::RunCause::NativeStop(stop) => super::kernel_stop_failure(&exec, stop),
+        cause => Failure::decode(&request.path, format!("{cause:?}")),
+    })?
 }
 
-struct Comparison<'a> {
+struct Comparison<'a, 'b> {
     output: &'a mut OutputAdmission,
-    cancel: &'a fsl_replay::Cancel,
+    exec: &'a fsl_eval::context::EvalContext<'b>,
     path: &'a str,
+    storage: filament_exact::StorageLease,
 }
 
-impl Comparison<'_> {
+impl Comparison<'_, '_> {
     fn denied(&self, error: OutputAdmissionFailure) -> Failure {
         let pair = error.catalog_code();
         Failure {
@@ -142,30 +154,43 @@ impl Comparison<'_> {
             cause: Some(pair.cause()),
             pointer: self.path.to_owned(),
             message: format!("attachment comparison output: {error:?}"),
+            stopped: None,
         }
     }
 
-    fn admit(&mut self, work: usize, storage: usize) -> Result<(), Failure> {
-        if self.cancel.poll() {
-            return Err(Failure::decode(
-                self.path,
-                "attachment comparison cancelled",
-            ));
-        }
-        let work = u64::try_from(work).map_err(|error| Failure::decode(self.path, error))?;
+    fn admit(&mut self, projected_nodes: usize) -> Result<(), Failure> {
+        self.exec
+            .bounds()
+            .poll()
+            .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
+        let projected_nodes = u64::try_from(projected_nodes)
+            .map_err(|error| Failure::decode(self.path, error))?;
         self.output
-            .admit_work(work)
-            .map_err(|error| self.denied(error))?;
-        self.output
-            .admit_output_materialization(storage)
+            .admit_projected_nodes(projected_nodes)
             .map_err(|error| self.denied(error))
     }
 
+    fn reserve_storage(&mut self, bytes: usize) -> Result<(), Failure> {
+        let total = self
+            .storage
+            .bytes()
+            .checked_add(filament_exact::length_amount(bytes))
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison storage size"))?;
+        self.storage
+            .resize(total)
+            .map_err(|stop| super::kernel_stop_failure(self.exec, stop))?;
+        Ok(())
+    }
+
     fn array(&mut self, entries: usize) -> Result<Vec<Value>, Failure> {
+        let projected_nodes = entries
+            .checked_add(1)
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
         let bytes = entries
             .checked_mul(std::mem::size_of::<Value>())
             .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
-        self.admit(entries, bytes)?;
+        self.admit(projected_nodes)?;
+        self.reserve_storage(bytes)?;
         let mut output = Vec::new();
         output
             .try_reserve_exact(entries)
@@ -174,7 +199,8 @@ impl Comparison<'_> {
     }
 
     fn text(&mut self, value: &'static str) -> Result<Value, Failure> {
-        self.admit(value.len(), value.len())?;
+        self.admit(1)?;
+        self.reserve_storage(value.len())?;
         Ok(Value::String(value.to_owned()))
     }
 
@@ -182,10 +208,14 @@ impl Comparison<'_> {
         &mut self,
         fields: [(&'static str, Value); N],
     ) -> Result<Value, Failure> {
-        // Each closed object has at most four entries. Charge its field
-        // slots and key text before constructing the comparison view.
-        let keys = fields.iter().map(|(name, _)| name.len()).sum::<usize>();
-        self.admit(N + keys, N * std::mem::size_of::<(String, Value)>() + keys)?;
+        self.admit(N + 1)?;
+        let bytes = fields
+            .iter()
+            .try_fold(N * std::mem::size_of::<(String, Value)>(), |bytes, (key, _)| {
+                bytes.checked_add(key.len())
+            })
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison object size"))?;
+        self.reserve_storage(bytes)?;
         Ok(Value::Object(Map::from_iter(
             fields.map(|(key, value)| (key.to_owned(), value)),
         )))
@@ -236,7 +266,7 @@ impl Comparison<'_> {
         }
         let format = self.text("evidence-attachment-result/1")?;
         let document = self.object([("claims", Value::Array(entries)), ("format", format)])?;
-        self.admit(0, 0)?;
+        self.admit(0)?;
         Ok(fsl_foundation::unique_json::Deep::new(document))
     }
 }
@@ -312,7 +342,6 @@ mod tests {
             super::super::Schemas::new(fspec.path(), &serde_json::from_slice(corpus).unwrap())
                 .unwrap();
         let limits = [
-            "i2.work_units=1000000000",
             "i2.native_join_storage=1000000000",
             "i2.read_storage_bytes=1000000000",
         ];
@@ -359,27 +388,27 @@ mod tests {
             *accepted.actual,
             serde_json::from_slice::<Value>(wire).unwrap()
         );
-        let mut product_only = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 1 << 20,
-            output_bytes: 1 << 20,
-        });
+        let product_limits = fsl_replay::CallerLimits::from_operands([])
+            .expect("empty fixture operands retain published defaults");
+        let product_bounds = fsl_replay_spine::route::route_bounds(
+            product_limits.value,
+            &fsl_replay::Cancel::new(),
+        );
+        let product_storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
         let product = attach_evidence(
             graph,
             RawSourceRef::new("test", "attachment").unwrap(),
             &[],
             AttachmentBudget {
                 max_input_bytes: 1024,
-                graph: &mut filament_contract_model::NativeJoinBudget::new(1 << 20, 1 << 20),
-                output: &mut product_only,
-                cancel: &fsl_replay::Cancel::new(),
+                bounds: &product_bounds,
+                storage: &product_storage,
             },
         )
-        .expect("product-only allowance measured");
+        .expect("the caller's bounded storage admits the attachment");
         assert_eq!(product.canonical_bytes(), wire);
-        let denial = dispatch(graph, Some(product_only.output_bytes())).unwrap_err();
-        assert_eq!(denial.cause, Some("output-bytes-exceeded"), "{denial:?}");
+        let denial = dispatch(graph, Some(product.canonical_bytes().len() as u64 - 1)).unwrap_err();
+        assert!(denial.stopped.is_some(), "{denial:?}");
         assert_eq!(denial.pointer, "attachment.json");
-        assert!(denial.message.starts_with("attachment comparison output:"));
-        println!("{}", denial.message);
     }
 }

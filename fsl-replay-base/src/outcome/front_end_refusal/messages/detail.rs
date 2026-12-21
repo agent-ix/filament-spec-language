@@ -114,10 +114,9 @@ fn malformed_entry_text(entry: &MalformedEntry) -> String {
             second.as_str(),
             rust.as_str()
         ),
-        MalformedEntry::UnknownValueMember(member) => format!(
-            "the value type declares no member `{}`",
-            member.as_str()
-        ),
+        MalformedEntry::UnknownValueMember(member) => {
+            format!("the value type declares no member `{}`", member.as_str())
+        }
         MalformedEntry::DuplicateValueMember(member) => {
             format!("value member `{}` is mapped twice", member.as_str())
         }
@@ -127,9 +126,7 @@ fn malformed_entry_text(entry: &MalformedEntry) -> String {
         MalformedEntry::UnknownTuplePosition(position) => {
             format!("the tuple declares no position `{position}`")
         }
-        MalformedEntry::ResultViewForUnit => {
-            "the operation has no result value to view".to_owned()
-        }
+        MalformedEntry::ResultViewForUnit => "the operation has no result value to view".to_owned(),
     }
 }
 
@@ -358,6 +355,7 @@ pub(super) fn abstraction_declaration_phrase(
 #[implements("FSpec-FR-353-AC-7", "FSpec-FR-450-AC-8")]
 pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
     match refusal {
+        AbstractionRefusal::Stopped(_) => "the abstraction read stopped".to_owned(),
         AbstractionRefusal::MissingDeclaration { key, package } => format!(
             "{} is not declared by the domain package `{package}`",
             abstraction_key_text(key)
@@ -432,6 +430,7 @@ pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
 /// A time unit that is not one: the unit's name and why.
 pub(super) fn time_unit_text(cause: &TimeUnitCause) -> String {
     match cause {
+        TimeUnitCause::Stopped(_) => "the time unit read stopped".to_owned(),
         TimeUnitCause::NoTimeDimension { .. } => {
             "the unit graph has no base dimension `Time`".to_owned()
         }
@@ -525,6 +524,7 @@ pub(super) fn hybrid_text(cause: &HybridCause) -> String {
 /// Why a written type form does not resolve.
 pub(super) fn type_form_fault_text(fault: &TypeFormFault) -> String {
     match fault {
+        TypeFormFault::Stopped(_) => "the type form read stopped".to_owned(),
         TypeFormFault::MissingName(name) => format!("`{name}` names no type"),
         TypeFormFault::MissingQualifiedName(_) => "the qualified name names no type".to_owned(),
         TypeFormFault::UnresolvedUnitName { name, .. } => format!("`{name}` names no unit"),

@@ -71,7 +71,12 @@ struct Dependency {
 fn dependency(identity: &str, clauses: &str) -> Dependency {
     let unit = format!("{MODEL_HEADER}{clauses}");
     let bytes = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
-    let models = fsl_model_intake::package_input([bytes.as_slice()]).expect("the model package");
+    let models = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model package");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("agent-ix", identity),
@@ -87,11 +92,20 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         &built.selections().models,
         &models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    let declarations =
-        PackageDeclarations::assemble(raw, identity.to_owned(), built, selected, Vec::new())
-            .expect("the dependency assembles");
+    let declarations = PackageDeclarations::assemble(
+        raw,
+        identity.to_owned(),
+        built,
+        selected,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the dependency assembles");
     let package = Arc::new(CheckedPackage::link(
         declarations
             .check(
@@ -115,6 +129,8 @@ fn dependency(identity: &str, clauses: &str) -> Dependency {
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the dependency import view is admitted");
     Dependency {
@@ -154,16 +170,30 @@ fn compile(declaration: &str, dependencies: &[&Dependency]) -> Result<CheckedPac
         .iter()
         .map(|dependency| dependency.import.clone())
         .collect();
-    let no_models = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("an empty model package input");
+    let no_models = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("an empty model package input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &no_models,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("an empty model selection is admitted");
-    let assembled = PackageDeclarations::assemble(raw, PACKAGE.to_owned(), built, models, imports)
-        .map_err(Failure::Assembly)?;
+    let assembled = PackageDeclarations::assemble(
+        raw,
+        PACKAGE.to_owned(),
+        built,
+        models,
+        imports,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .map_err(Failure::Assembly)?;
     let graph = assembled
         .check(
             CheckMode::Linked,
@@ -332,7 +362,12 @@ fn a_mutual_dependency_derives_no_planner_declaration_and_no_request_item() {
         }
         // route writes no item for the cyclic composition.
         assert!(RequestWriter::new()
-            .declaration_items(package.checker_record())
+            .declaration_items(
+                package.checker_record(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("cyclic declaration writing succeeds")
             .is_empty());
     }
 }
@@ -554,7 +589,12 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
     assert_eq!(assumed.declaration.slots()[env].role, SlotRole::Environment);
     let context = match &assumed.declaration.environment()[0].supplies {
         fsl_replay::planner::EnvSupplies::Fairness(premise) => {
-            fsl_foundation::node_wire::node_key_to_json(&premise.operation.context).expect("a node")
+            fsl_foundation::node_wire::node_key_to_json(
+                &premise.operation.context,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .expect("a node")
         }
         fsl_replay::planner::EnvSupplies::Assumption(_) => panic!("a scheduling member"),
     };
@@ -598,7 +638,13 @@ fn each_outcome_keeps_its_own_trust_basis_and_extent() {
         PlannerDeclaration::from_package(&package, &node).err(),
         Some(DeclarationRefusal::NotPlannerLocal("interface"))
     );
-    let written = RequestWriter::new().declaration_items(package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("interface declaration writing succeeds");
     let own = written
         .iter()
         .find(|declared| declared.slot.is_none())
@@ -670,7 +716,13 @@ fn a_forged_or_reordered_slot_and_a_result_for_another_identity_are_refused() {
     assert_eq!(chain.refusal(&foreign), invalid("/slots/0/result"));
     // The unrelated route items of the package are unchanged by the
     // declaration: its component-guarantee items are the only ones written.
-    let written = RequestWriter::new().declaration_items(chain.package.checker_record());
+    let written = RequestWriter::new()
+        .declaration_items(
+            chain.package.checker_record(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("composition declaration writing succeeds");
     assert_eq!(written.len(), 3);
 }
 

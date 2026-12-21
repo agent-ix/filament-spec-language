@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Integer, ScalarLimits};
+use filament_exact::Integer;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, PopulationUniverse};
@@ -151,8 +151,12 @@ struct World {
 
 fn world(formula: &str) -> World {
     let document = document();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the domain admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .expect("the domain admits");
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.value.complete/v1\";\n\
@@ -180,6 +184,8 @@ fn world(formula: &str) -> World {
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -193,14 +199,15 @@ fn world(formula: &str) -> World {
     .expect("the operation clauses parse");
     let checking = CheckingLimits::default()
         .with_nodes(u64::try_from(64 * DEPTH).expect("fits"))
-        .with_input_bytes(u64::try_from(64 * unit.len()).expect("fits"))
-        .with_work_budget(u64::MAX >> 8);
+        .with_input_bytes(u64::try_from(64 * unit.len()).expect("fits"));
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles")
     .check(
@@ -209,7 +216,7 @@ fn world(formula: &str) -> World {
         &fsl_eval::value::S6aRewardEvaluator,
     )
     .unwrap_or_else(|refusals| panic!("the unit checks: {refusals:?}"));
-    let clause = graph.checked().temporal_clauses()[0].clause().clone();
+    let clause = crate::clause_copy(graph.checked().temporal_clauses()[0].clause());
     let header = json!({"identity": PACKAGE});
     let snapshot = json!({
         "format": "filament.state.snapshot/v1",
@@ -232,20 +239,6 @@ fn world(formula: &str) -> World {
         )]),
     }
 }
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
 
 impl World {
     fn query(&self, kind: SmtQueryKind) -> String {
@@ -271,7 +264,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -281,8 +273,14 @@ impl World {
             max_script_bytes: 1 << 30,
             ..SmtEncodingLimits::default()
         };
-        let script = encode_smt_query(&subject, SmtItem::Clause(&self.clause), kind, &limits)
-            .unwrap_or_else(|refusal| panic!("the query encodes: {refusal:?}"));
+        let script = encode_smt_query(
+            &subject,
+            SmtItem::Clause(&self.clause),
+            kind,
+            &limits,
+            &mut crate::ctx(),
+        )
+        .unwrap_or_else(|refusal| panic!("the query encodes: {refusal:?}"));
         String::from_utf8(script).expect("a script is UTF-8")
     }
 }
@@ -340,9 +338,13 @@ fn deep_term(levels: usize) -> Term {
 fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
     on_small_stack(|| {
         let term = deep_term(DEPTH);
-        let text = term.text();
+        let text = term
+            .text(crate::shared_bounds(), &crate::builder())
+            .expect("an admitted text");
         assert_eq!(text.matches("(+ ").count(), DEPTH.div_ceil(3));
-        let copy = term.clone();
+        let copy = term
+            .checked_copy(crate::shared_bounds(), &crate::builder())
+            .expect("an admitted copy");
         assert_eq!(copy, term);
         assert_ne!(copy, deep_term(DEPTH - 1));
         let shown = format!("{term:?}");
@@ -361,9 +363,16 @@ fn a_100000_deep_term_prints_clones_compares_and_drops_on_a_small_stack() {
 fn a_100000_deep_term_normalizes_on_a_small_stack() {
     on_small_stack(|| {
         let levels = 6 * (DEPTH / 6);
-        let normal = deep_term(levels).normal();
+        let normal = deep_term(levels)
+            .normal(crate::shared_bounds(), &crate::builder())
+            .expect("an admitted normal form");
         // Every six levels, `-(-(x + 1) + 1)` is `x`.
-        assert_eq!(normal.text(), "x");
+        assert_eq!(
+            normal
+                .text(crate::shared_bounds(), &crate::builder())
+                .expect("an admitted text"),
+            "x"
+        );
     });
 }
 

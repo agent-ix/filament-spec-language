@@ -8,9 +8,15 @@ use base64::Engine as _;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::analyze::AnalyzeRecord;
 use fsl_eval::model_subject::ModelSubject;
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_effective, fixture_object_reference, fixture_storage, fixture_universe,
+    prelude::*,
+};
 use ix_trace_rs::trace;
 use serde_json::Value as Json;
 
+#[path = "../support/route.rs"]
+mod route;
 #[path = "../support/world.rs"]
 mod shared_world;
 
@@ -19,7 +25,45 @@ mod timed_probability_checker;
 mod timed_world;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
+}
+
+fn item_value<T>(
+    result: Result<T, fsl_analyze::exact_probabilistic::Fail>,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_analyze::exact_probabilistic::Fail::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(fsl_analyze::exact_probabilistic::Fail::Kernel(stop)) => {
+            std::panic::panic_any(stop)
+        }
+    }
+}
+
+fn finite_horizon_value<T>(
+    result: Result<T, fsl_analyze::exact_probabilistic::FhError>,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_analyze::exact_probabilistic::FhError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(error) => panic!("finite horizon decision failed: {error}"),
+    }
+}
+
+fn unbounded_value<T>(
+    result: Result<T, fsl_analyze::exact_probabilistic::UnboundedError>,
+) -> T {
+    match result {
+        Ok(value) => value,
+        Err(fsl_analyze::exact_probabilistic::UnboundedError::Stopped(stop)) => {
+            std::panic::panic_any(stop)
+        }
+        Err(error) => panic!("unbounded decision failed: {error}"),
+    }
 }
 
 fn timed_world_with(operations: &[(&str, &[&str])], declarations: &str) -> timed_world::World {
@@ -134,13 +178,9 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
     };
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let analysis_request = request;
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: output_limits.subject.meter.work_units,
-            output_bytes: output_limits.subject.emit.output_bytes,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let record = fsl_analyze::analyze::analyze_items(
@@ -148,12 +188,14 @@ fn settle(world: &timed_world::World) -> (AnalyzeRecord, fsl_foundation::budget:
         vec![fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
-    .expect("the explicit analysis request admits its output")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
     .remove(0);
     (record, output_admission)
 }
@@ -169,9 +211,18 @@ fn subsystem_value(record: &AnalyzeRecord) -> Option<Rational> {
         .find(|root| root["initial"] == initial)?;
     let row = &root["reset"]["value"];
     let integer = |name: &str| -> Option<Integer> {
-        Some(Integer::from(row[name].as_str()?.parse::<i64>().ok()?))
+        Some(fixture_integer_value(i128::from(
+            row[name].as_str()?.parse::<i64>().ok()?,
+        )))
     };
-    Rational::new(integer("numerator")?, integer("denominator")?).ok()
+    Rational::from_parts(
+        &integer("numerator")?,
+        &integer("denominator")?,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map(Some)
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 fn settled_record(
@@ -182,8 +233,10 @@ fn settled_record(
     let Some(terminal) = record.terminal() else {
         panic!("{context}: expected a terminal result for this exact route: {record:#?}");
     };
-    let outcome = fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission)
-        .expect("the outcome serializes");
+    let wire = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
+    let outcome =
+        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, output_admission, &wire)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let word = outcome["result"]
         .as_str()
         .expect("a result word")
@@ -192,14 +245,14 @@ fn settled_record(
         panic!("{context}: unexpected exact result {word}: {record:#?}");
     }
     let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
-        Some(evidence.value.clone())
+        Some(evidence.value.fixture_copy())
     } else if let Some(value) = subsystem_value(record) {
         Some(value)
     } else {
         record
             .probabilistic_counterexample
             .as_ref()
-            .map(|witness| ratio(1, 1).sub(witness.mass().expect("a witness mass")))
+            .map(|witness| fixture_sub(&ratio(1, 1), witness.mass().expect("a witness mass")))
     };
     (word, value)
 }
@@ -223,13 +276,9 @@ fn refuted(value: Rational) -> (String, Option<Rational>) {
 #[trace("FR-204-AC-57")]
 #[test]
 fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
-    use filament_exact::{
-        EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
-        UniverseId,
-    };
     use fsl_analyze::exact_probabilistic::{
-        build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ProbEdge,
-        ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedObjective,
+        build_reset_process_for_test, decide_reset_process_for_test, FreeDelayRow, ItemExec,
+        ProbEdge, ProbKey, ProbProduct, ProductAction, ProductKind, UnboundedObjective,
     };
     use fsl_eval::simulation::model::ScheduledIdentity;
 
@@ -259,65 +308,68 @@ fn reset_process_shares_free_delay_choice_and_selects_proper_extrema() {
     let zero_root = ids[2];
     let one_root = ids[3];
     prefix.initial = vec![(0, None, initial)];
-    let identity = ScheduledIdentity {
+    let identity = || ScheduledIdentity {
         operation: "fixture::choose".to_owned(),
-        receiver: ObjectReference::new(
-            UniverseId::new(
-                NodeKey::new("fixture", vec![PathSegment::Text("universe".into())], 0)
-                    .expect("universe key"),
-            ),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Call")),
-            ObjectId::new("c").expect("object key"),
-        ),
+        receiver: fixture_object_reference(fixture_universe(1), fixture_effective(2), "c"),
         arguments: Vec::new(),
     };
+    let root = route::TestRoot::new();
+    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
+    let item = ItemExec::new(root.exec(), limits.max_state_edge_visits);
+    let free_delays = |rows| item_value(item.boxed(rows));
     let edge = |from, choice, to| ProbEdge {
         from,
         choice,
         action: None,
         draw: None,
         to,
-        probability: ratio(1, 1),
-        elapsed: ratio(0, 1),
-        rewards: Vec::new(),
+        probability: item_value(item.integer(1)),
+        elapsed: item_value(item.integer(0)),
+        rewards: item_value(item.boxed(Vec::new())),
     };
     prefix.edges = vec![
         edge(initial, ProductAction::UnitDelay, initial),
-        edge(initial, ProductAction::FreeDelays(Vec::new()), row),
+        edge(
+            initial,
+            ProductAction::FreeDelays(free_delays(Vec::new())),
+            row,
+        ),
         edge(
             row,
-            ProductAction::FreeDelays(vec![FreeDelayRow {
+            ProductAction::FreeDelays(free_delays(vec![FreeDelayRow {
                 given: Vec::new(),
-                free: vec![(identity.clone(), fsl_replay::FreeDelay::Tick(0))],
-            }]),
+                free: vec![(identity(), fsl_replay::FreeDelay::Tick(0))],
+            }])),
             zero_root,
         ),
         edge(
             row,
-            ProductAction::FreeDelays(vec![FreeDelayRow {
+            ProductAction::FreeDelays(free_delays(vec![FreeDelayRow {
                 given: Vec::new(),
-                free: vec![(identity, fsl_replay::FreeDelay::Tick(1))],
-            }]),
+                free: vec![(identity(), fsl_replay::FreeDelay::Tick(1))],
+            }])),
             one_root,
         ),
         edge(zero_root, ProductAction::TerminalStutter, zero_root),
         edge(one_root, ProductAction::TerminalStutter, one_root),
     ];
-    let (reset, terminal) = build_reset_process_for_test(
+    let (reset, terminal) = finite_horizon_value(build_reset_process_for_test(
         &prefix,
-        &[(zero_root, ratio(0, 1)), (one_root, ratio(1, 1))],
-    )
-    .expect("reset construction succeeds")
+        &[
+            (zero_root, item_value(item.integer(0))),
+            (one_root, item_value(item.integer(1))),
+        ],
+        &item,
+    ))
     .expect("activation is reachable");
-    let limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     for (objective, expected, choice) in [
         (UnboundedObjective::Min, ratio(0, 1), 1),
         (UnboundedObjective::Max, ratio(1, 1), 2),
     ] {
-        let (values, policy) =
-            decide_reset_process_for_test(&reset, &terminal, objective, &limits, &Cancel::new())
-                .expect("the reset process has a proper exact optimum");
-        assert_eq!(values[initial.index()], expected);
+        let (values, policy) = unbounded_value(decide_reset_process_for_test(
+            &reset, &terminal, objective, &limits, &item,
+        ));
+        assert_eq!(&*values[initial.index()], &expected);
         assert_eq!(policy[initial.index()], Some(1));
         assert_eq!(policy[row.index()], Some(choice - 1));
         assert!(matches!(
@@ -364,9 +416,10 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let terminal = record
         .terminal()
         .unwrap_or_else(|| panic!("expected terminal analysis: {record:#?}"));
+    let wire = fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
     let outcome =
-        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
-            .expect("the outcome serializes");
+        fsl_replay::OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission, &wire)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(outcome["result"], "refuted", "{record:#?}");
     let document = record
         .probabilistic_counterexample
@@ -377,7 +430,6 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
     let envelope: Json = serde_json::from_slice(document).expect("certificate JSON");
     let roots = envelope["roots"].as_array().expect("instance roots");
     assert_eq!(roots.len(), 2, "{envelope:#}");
-    let mut values = Vec::new();
     let mut value_positions = Vec::new();
     let mut instances = Vec::new();
     for root in roots {
@@ -386,19 +438,23 @@ fn exact_on_each_window_keeps_distinct_multi_instance_activation_values() {
         assert_eq!(activations.len(), 1, "{root:#}");
         let activated_at_initial = activations[0]["key"] == root["initial"];
         let row = &root["reset"]["value"];
-        let numerator = Integer::from(row["numerator"].as_str().unwrap().parse::<i64>().unwrap());
-        let denominator =
-            Integer::from(row["denominator"].as_str().unwrap().parse::<i64>().unwrap());
-        let value = Rational::new(numerator, denominator).expect("nonzero denominator");
-        values.push(value.clone());
+        let numerator = row["numerator"].as_str().unwrap().parse::<i64>().unwrap();
+        let denominator = row["denominator"].as_str().unwrap().parse::<i64>().unwrap();
+        let value = fixture_rational(numerator, denominator);
         value_positions.push((value, activated_at_initial));
     }
     instances.sort_by_key(|instance| instance.to_string());
     instances.dedup();
     assert_eq!(instances.len(), 2, "{envelope:#}");
-    values.sort();
-    assert_eq!(values, vec![ratio(0, 1), ratio(1, 1)], "{envelope:#}");
-    value_positions.sort_by(|left, right| left.0.cmp(&right.0));
+    value_positions.sort_by(|left, right| {
+        if fixture_less(&left.0, &right.0) {
+            std::cmp::Ordering::Less
+        } else if fixture_less(&right.0, &left.0) {
+            std::cmp::Ordering::Greater
+        } else {
+            std::cmp::Ordering::Equal
+        }
+    });
     assert_eq!(
         value_positions,
         vec![(ratio(0, 1), false), (ratio(1, 1), true)],
@@ -416,18 +472,27 @@ fn window_limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 4096,
         edges: 65_536,
         scalar_bits: 1 << 20,
-        accounting: timed_world::METER,
+        state_edge_visits: 1_000_000,
     }
 }
 
 /// The separate checker's verdict on `bytes` as the claim `Probe` of `world`.
-fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(), String> {
+#[derive(Debug)]
+enum WindowDocumentFailure {
+    Check(fsl_replay::ExactProbabilityCertificateCheck),
+    Document(fsl_replay::ProbabilityDocumentError),
+}
+
+fn check_window_document(
+    world: &timed_world::World,
+    bytes: &[u8],
+) -> Result<(), WindowDocumentFailure> {
     let claims = world.package.checked().probabilistic_model().claims();
     let identity = fsl_analyze::analyze::claim_identity(crate::claims::claim_ref(
         world.package.checker_record(),
         "Probe",
     ))
-    .expect("identity");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     match world
         .checker()
         .check_document(claims, &identity, bytes, window_limits(), &Cancel::new())
@@ -436,7 +501,29 @@ fn check_window_document(world: &timed_world::World, bytes: &[u8]) -> Result<(),
             fsl_replay::ExactProbabilityCertificateCheck::Accepted(_)
             | fsl_replay::ExactProbabilityCertificateCheck::AcceptedVacuous(_),
         ) => Ok(()),
-        other => Err(format!("{other:?}")),
+        Err(error) => Err(WindowDocumentFailure::Document(error)),
+        Ok(check) => Err(WindowDocumentFailure::Check(check)),
+    }
+}
+
+fn probability_document_has_no_verdict(error: &fsl_replay::ProbabilityDocumentError) -> bool {
+    use fsl_replay::{ChainRefusal, ProbabilityDocumentError};
+
+    match error {
+        ProbabilityDocumentError::Subject(_)
+        | ProbabilityDocumentError::Graph(_)
+        | ProbabilityDocumentError::Build(_)
+        | ProbabilityDocumentError::ReferenceOutput(_) => true,
+        ProbabilityDocumentError::Limit { .. }
+        | ProbabilityDocumentError::Cancelled(_)
+        | ProbabilityDocumentError::Stopped(_)
+        | ProbabilityDocumentError::Kernel(_) => true,
+        ProbabilityDocumentError::Chain(ChainRefusal::LimitReached) => true,
+        ProbabilityDocumentError::KeyEncoding(
+            fsl_foundation::diagnostic::EncodingRefusal::Limit(_)
+            | fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. },
+        ) => true,
+        _ => false,
     }
 }
 
@@ -475,7 +562,18 @@ fn on_each_timed_window_document_rejects_each_single_mutation() {
             },
             |bytes| match check_window_document(&world, bytes) {
                 Ok(()) => fsl_certificate_mutation::MutationCheckVerdict::Accepted,
-                Err(_) => fsl_certificate_mutation::MutationCheckVerdict::Rejected,
+                Err(WindowDocumentFailure::Check(
+                    fsl_replay::ExactProbabilityCertificateCheck::Rejected(_),
+                )) => fsl_certificate_mutation::MutationCheckVerdict::Rejected,
+                Err(WindowDocumentFailure::Document(error))
+                    if probability_document_has_no_verdict(&error) =>
+                {
+                    panic!("mutation checker returned no verdict: {error:?}")
+                }
+                Err(WindowDocumentFailure::Document(_)) => {
+                    fsl_certificate_mutation::MutationCheckVerdict::Rejected
+                }
+                Err(other) => panic!("mutation checker did not reject semantically: {other:?}"),
             },
         );
         match outcome {
@@ -531,5 +629,13 @@ fn on_each_timed_window_checker_refuses_a_forged_route() {
     assert!(changed > 0, "the fixture has activations");
     let error = check_window_document(&world, &serde_json::to_vec(&forged).unwrap())
         .expect_err("a forged route is refused");
-    assert!(error.contains("ObjectiveMismatch"), "{error}");
+    assert!(
+        matches!(
+            &error,
+            WindowDocumentFailure::Document(
+                fsl_replay::ProbabilityDocumentError::ObjectiveMismatch
+            )
+        ),
+        "{error:?}"
+    );
 }

@@ -3,6 +3,7 @@
 //! values `initial_history` and `step_history` compute along a concrete
 //! behaviour, over `RegisterHistory`.
 
+use filament_eval::StorageLimits;
 use filament_exact::{Undefined, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
@@ -12,29 +13,32 @@ use fsl_replay::{
     ConcreteStep, EvalFailure, HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey,
     RefinementPosition, StepVerdict, Undetermined,
 };
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{
-    int, register_history, Refused, Shape, Unit, World, INV, LAST, UNLIMITED, WRITES,
+    int, register_history, Refused, Shape, Unit, World, INV, LAST, WRITES,
 };
 
 /// The concrete transition `write(r, x)` takes `pre` to the state with
 /// `value` `x`, and the state it reaches, found in the concrete system's own
 /// expansion.
 fn write(world: &World<'_>, pre: &ModelState, x: i64) -> (ModelTransition, ModelSimState) {
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let wanted = system
-        .state_key_of(&world.concrete_state(&[("value", int(x))]))
+        .state_key_of(&world.concrete_state(&[("value", int(x))]), &ctx)
         .expect("a key")
         .0;
     system
-        .expand_state(pre)
+        .expand_state(pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
-        .find(|(_, reached)| system.state_key_of(reached.state()).expect("a key").0 == wanted)
+        .find(|(_, reached)| system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted)
         .unwrap_or_else(|| panic!("write(r, {x}) does not reach the state"))
 }
 
@@ -47,7 +51,9 @@ fn register(unit: &Unit) -> ObjectKey {
 
 fn integer(value: Option<&Value>) -> String {
     match value {
-        Some(Value::Integer(integer)) => integer.to_string(),
+        Some(Value::Integer(integer)) => {
+            fsl_replay_base::test_support::FixtureNumberExt::fixture_to_string(integer)
+        }
         other => panic!("an integer history value, got {other:?}"),
     }
 }
@@ -59,8 +65,11 @@ fn along(
     system: &ModelSystem<'_>,
     writes: &[i64],
 ) -> Vec<Result<HistoryValues, MappingFailure>> {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let mut pre = world.concrete_state(&[("value", int(0))]);
-    let mut history = initial_history(&world.refinement(), system, &pre);
+    let mut history =
+        initial_history(&world.refinement(), system, &pre, &ctx).expect("the route is not stopped");
     let mut found = Vec::new();
     for x in writes {
         let (transition, reached) = write(world, &pre, *x);
@@ -71,9 +80,13 @@ fn along(
             &pre,
             &transition,
             &reached,
-        );
+            &mut ctx,
+        )
+        .expect("the route is not stopped");
         if let Ok(values) = &next {
-            history = values.clone();
+            history = values
+                .copy_within(ctx.bounds(), ctx.builder())
+                .expect("the fixture history copies");
         }
         found.push(next);
         pre = reached.state().clone();
@@ -118,7 +131,13 @@ fn a_register_with_a_history_row_checks_to_one_history_row() {
     assert_eq!(
         row.declared(),
         &filament_exact::ValueType::Int(
-            filament_exact::IntegerInterval::new(0_i64.into(), 1_i64.into()).expect("a range")
+            filament_exact::IntegerInterval::construct(
+                0_i64.into(),
+                1_i64.into(),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage()
+            )
+            .expect("a range")
         )
     );
     assert_eq!(integer(Some(row.initial())), "0");
@@ -150,23 +169,26 @@ fn a_history_row_leaves_the_concrete_model_as_it_was() {
         identities(without.package().checker_record())
     );
     let successors = |world: &World<'_>| {
-        let system = world.concrete_system(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let system = world.concrete_system(&mut ctx);
         let initial = world.concrete_state(&[("value", int(0))]);
         let keys: Vec<_> = system
-            .initial_states()
+            .initial_states(&ctx)
             .expect("the fixture native initial domain constructs")
             .iter()
-            .map(|state| system.state_key_of(state.state()).expect("a key").0)
+            .map(|state| system.state_key_of(state.state(), &ctx).expect("a key").0)
             .collect();
-        let reached: Vec<_> = system
-            .expand_state(&initial)
-            .expect("the state expands")
+        let expansion = system
+            .expand_state(&initial, &mut ctx)
+            .expect("the state expands");
+        let reached: Vec<_> = expansion
             .successors
             .iter()
             .map(|(transition, state)| {
                 (
                     system.transition_key(transition).expect("a key"),
-                    system.state_key_of(state.state()).expect("a key").0,
+                    system.state_key_of(state.state(), &ctx).expect("a key").0,
                 )
             })
             .collect();
@@ -267,12 +289,16 @@ fn a_concrete_clause_cannot_read_a_history_field() {
 fn the_previous_value_is_kept_along_a_behaviour() {
     let unit = Unit::register();
     let world = unit.world(&register_history(LAST));
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let initial = initial_history(
         &world.refinement(),
         &system,
         &world.concrete_state(&[("value", int(0))]),
-    );
+        &ctx,
+    )
+    .expect("the route is not stopped");
     assert_eq!(integer(initial.get(&register(&unit), "last")), "0");
     let lasts: Vec<String> = along(&world, &system, &[1, 0, 1])
         .into_iter()
@@ -296,7 +322,9 @@ fn the_previous_value_is_kept_along_a_behaviour() {
 fn an_update_that_leaves_its_type_is_undetermined() {
     let unit = Unit::register();
     let world = unit.world(&register_history(&format!("{LAST}\n{WRITES}")));
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let [first, second] = &along(&world, &system, &[0, 0])[..] else {
         panic!("two steps");
     };
@@ -332,7 +360,9 @@ fn an_update_that_leaves_its_type_is_undetermined() {
 fn an_undefined_update_is_undefined() {
     let unit = Unit::register();
     let world = unit.world(&register_history(&format!("{LAST}\n{INV}")));
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let defined = along(&world, &system, &[1]);
     assert_eq!(
         integer(
@@ -373,28 +403,36 @@ fn a_history_field_feeds_the_mapping_and_an_unmapped_field_is_hidden() {
     let unit = Unit::register();
     let state = |world: &World<'_>| world.concrete_state(&[("value", int(1))]);
     let world = unit.world(&register_history(LAST));
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let (concrete, abstracted) = (
-        world.concrete_system(UNLIMITED),
-        world.abstract_system(UNLIMITED),
+        world.concrete_system(&mut ctx),
+        world.abstract_system(&mut ctx),
     );
-    let history = initial_history(&world.refinement(), &concrete, &state(&world));
+    let history = initial_history(&world.refinement(), &concrete, &state(&world), &ctx)
+        .expect("the route is not stopped");
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &state(&world),
         &history,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     assert!(mapped.hidden.is_empty());
     let key = |world: &World<'_>, fields: &[(&str, Value)]| {
         abstracted
-            .state_key_of(&world.abstract_state(fields))
+            .state_key_of(&world.abstract_state(fields), &ctx)
             .expect("a key")
             .0
     };
     assert_eq!(
-        abstracted.state_key_of(&mapped.visible).expect("a key").0,
+        abstracted
+            .state_key_of(&mapped.visible, &ctx)
+            .expect("a key")
+            .0,
         key(&world, &[("value", int(1)), ("prev", int(0))])
     );
 
@@ -406,17 +444,20 @@ fn a_history_field_feeds_the_mapping_and_an_unmapped_field_is_hidden() {
          }";
     let world = unit.world(without);
     let (concrete, abstracted) = (
-        world.concrete_system(UNLIMITED),
-        world.abstract_system(UNLIMITED),
+        world.concrete_system(&mut ctx),
+        world.abstract_system(&mut ctx),
     );
-    let history = initial_history(&world.refinement(), &concrete, &state(&world));
+    let history = initial_history(&world.refinement(), &concrete, &state(&world), &ctx)
+        .expect("the route is not stopped");
     let mapped = map_state(
         &world.refinement(),
         &concrete,
         &abstracted,
         &state(&world),
         &history,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     assert_eq!(
         mapped.hidden,
@@ -438,32 +479,41 @@ fn a_history_field_feeds_the_mapping_and_an_unmapped_field_is_hidden() {
 /// `check_step` on `write(r, x)` from `pre` at position `at`.
 fn check_write(world: &World<'_>, pre: &RefinementPosition, x: i64, at: u64) -> StepVerdict {
     let (transition, reached) = write(world, &pre.concrete, x);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     check_step(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         pre,
         &ConcreteStep {
             position: at,
             transition: Some(&fsl_replay::ConcreteTransition::Model(transition.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict
 }
 
 /// The position of the initial state of `world`.
 fn start(world: &World<'_>) -> RefinementPosition {
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
+    let initial_states = system
+        .initial_states(&ctx)
+        .expect("the fixture native initial domain constructs");
     let StepVerdict::Passes { post, .. } = check_initial(
         &world.refinement(),
         &system,
-        &world.abstract_system(UNLIMITED),
+        &abstract_system,
         0,
-        system
-            .initial_states()
-            .expect("the fixture native initial domain constructs")[0]
-            .state(),
+        initial_states[0].state(),
+        &mut ctx,
     ) else {
         panic!("the initial state passes");
     };
@@ -643,20 +693,22 @@ fn transition(
     operation: &str,
     post: &ModelState,
 ) -> (ModelTransition, ModelSimState) {
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let text = fsl_eval::simulation::model::operation_identity_text(
         &unit.concrete_key(&format!("Register/{operation}")),
     )
     .expect("a text");
-    let wanted = system.state_key_of(post).expect("a key").0;
+    let wanted = system.state_key_of(post, &ctx).expect("a key").0;
     system
-        .expand_state(pre)
+        .expand_state(pre, &mut ctx)
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(found, reached)| {
             found.operation() == text
-                && system.state_key_of(reached.state()).expect("a key").0 == wanted
+                && system.state_key_of(reached.state(), &ctx).expect("a key").0 == wanted
         })
         .unwrap_or_else(|| panic!("{operation} does not reach the state"))
 }
@@ -685,9 +737,12 @@ fn key_of(unit: &Unit, key: &str) -> ObjectKey {
 fn an_update_writes_the_receiver_only() {
     let unit = Unit::registers(&["r", "s"], &["r", "s"], Shape::Lifecycle);
     let world = unit.world(LIFE);
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let pre = registers(&world, &[("r", 1), ("s", 0)]);
-    let history = initial_history(&world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre, &ctx)
+        .expect("the route is not stopped");
     let (written, reached) = transition(
         &world,
         &unit,
@@ -702,7 +757,9 @@ fn an_update_writes_the_receiver_only() {
         &pre,
         &written,
         &reached,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("defined");
     assert_eq!(integer(after.get(&key_of(&unit, "r"), "last")), "1");
     assert_eq!(integer(after.get(&key_of(&unit, "s"), "last")), "0");
@@ -716,9 +773,12 @@ fn an_update_writes_the_receiver_only() {
 fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_values() {
     let unit = Unit::registers(&["r", "s"], &["r"], Shape::Lifecycle);
     let world = unit.world(LIFE);
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let pre = registers(&world, &[("r", 1)]);
-    let history = initial_history(&world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre, &ctx)
+        .expect("the route is not stopped");
     let (written, reached) = transition(
         &world,
         &unit,
@@ -733,7 +793,9 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
         &pre,
         &written,
         &reached,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("defined");
     assert_eq!(integer(history.get(&key_of(&unit, "r"), "last")), "1");
 
@@ -747,7 +809,9 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
         &pre,
         &spawned,
         &reached,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("defined");
     assert_eq!(integer(history.get(&key_of(&unit, "r"), "last")), "1");
     assert_eq!(integer(history.get(&key_of(&unit, "s"), "last")), "0");
@@ -767,7 +831,9 @@ fn a_created_object_starts_at_the_initial_literal_and_a_deleted_one_loses_its_va
         &pre,
         &removed,
         &reached,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("defined");
     assert_eq!(integer(history.get(&key_of(&unit, "r"), "last")), "1");
     assert!(history.get(&key_of(&unit, "s"), "last").is_none());
@@ -817,12 +883,16 @@ fn decimal_and_enum_history_rows_check_and_key() {
         let refinement = world.refinement();
         let checked: Vec<&str> = refinement.history().iter().map(|row| row.field()).collect();
         assert_eq!(checked, ["last", "d"], "{declared} = {initial}");
-        let system = world.concrete_system(UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = route_ctx(&bounds, StorageLimits::default());
+        let system = world.concrete_system(&mut ctx);
         let values = initial_history(
             &world.refinement(),
             &system,
             &world.concrete_state(&[("value", int(0))]),
-        );
+            &ctx,
+        )
+        .expect("the route is not stopped");
         let held = values.get(&register(&unit), "d").expect("the row keys");
         assert!(
             system.value_key(held).is_ok(),
@@ -883,7 +953,9 @@ fn an_update_reads_a_history_field_outside_pre_as_the_value_the_step_started_fro
     let row =
         "history Impl::Register.last : Int[0, 1] = 0 { on Impl::Register::write : self.last; }";
     let world = unit.world(&register_history(row));
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let lasts: Vec<String> = along(&world, &system, &[1, 0])
         .into_iter()
         .map(|history| integer(history.expect("defined").get(&register(&unit), "last")))
@@ -903,9 +975,12 @@ fn the_history_values_are_keyed_by_object_then_field() {
         "history Impl::Register.writes : Int[0, 1] = 0 { on Impl::Register::write : pre(self.writes); }\nstep Impl::Register::write",
     );
     let world = unit.world(&text);
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let pre = registers(&world, &[("r", 1), ("s", 0)]);
-    let history = initial_history(&world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre, &ctx)
+        .expect("the route is not stopped");
     let listed: Vec<(String, String)> = history
         .iter()
         .map(|(object, field, _)| (object.key.clone(), field.to_owned()))
@@ -934,7 +1009,9 @@ fn the_history_values_are_keyed_by_object_then_field() {
         &pre,
         &written,
         &reached,
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("defined");
     assert_ne!(
         history.key(&system).expect("a key"),
@@ -954,9 +1031,12 @@ fn the_history_key_frames_each_value_by_length() {
         "history Impl::Register.writes : Int[0, 1] = 0 { on Impl::Register::write : pre(self.writes); }\nstep Impl::Register::write",
     );
     let world = unit.world(&text);
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
     let pre = registers(&world, &[("r", 1), ("s", 0)]);
-    let history = initial_history(&world.refinement(), &system, &pre);
+    let history = initial_history(&world.refinement(), &system, &pre, &ctx)
+        .expect("the route is not stopped");
 
     let mut expected = Vec::new();
     let mut framed = 0;
@@ -1044,11 +1124,15 @@ fn a_failed_update_skips_the_rows_of_its_own_object_only() {
             "history Impl::Register.writes : Int[0, 1] = 0 { on Impl::Register::write : pre(self.writes) + 2; }\nstep Impl::Register::write",
         );
     let world = unit.world(&text);
-    let system = world.concrete_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let pre = registers(&world, &[("r", 0), ("s", 0)]);
     let position = RefinementPosition {
         concrete_protocol: None,
-        history: initial_history(&world.refinement(), &system, &pre),
+        history: initial_history(&world.refinement(), &system, &pre, &ctx)
+            .expect("the route is not stopped"),
         concrete: pre.clone(),
         abstract_states: vec![world.abstract_state(&[("value", int(0)), ("prev", int(0))])],
         candidate_clock_blocks: vec![0],
@@ -1064,13 +1148,14 @@ fn a_failed_update_skips_the_rows_of_its_own_object_only() {
     let verdict = check_step(
         &world.refinement(),
         &system,
-        &world.abstract_system(UNLIMITED),
+        &abstract_system,
         &position,
         &ConcreteStep {
             position: 1,
             transition: Some(&fsl_replay::ConcreteTransition::Model(written.clone())),
             post: &reached,
         },
+        &mut ctx,
     )
     .verdict;
     let StepVerdict::Undefined(evaluation) = verdict else {

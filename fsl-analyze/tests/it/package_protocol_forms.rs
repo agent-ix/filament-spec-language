@@ -8,6 +8,7 @@ use std::path::Path;
 use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
 use fsl_eval::simulation::protocol::{ProtocolSystem, ResolvedMemory, Sc, StepKind};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, EmitLimits, V2ReadLimits};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -132,24 +133,30 @@ pub(crate) fn with_routes<'c>(
             )
             .expect("domain evidence");
     }
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::read_checked_package_bounded(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
+        fixture_bounds(),
+        fixture_storage(),
     ) {
         filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
     };
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
     let identities = fsl_package::identity_rows(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
         &emission,
         &admitted,
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("equality witness");
     let bare = BarePackage::new(&admitted)
@@ -158,13 +165,16 @@ pub(crate) fn with_routes<'c>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            witness_bounds,
+            &witness_storage,
         )
         .expect("admitted supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         source.model.simulation.packages,
         source.model.simulation.limits.normalization,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let mut package = subject();
@@ -184,10 +194,11 @@ pub(crate) fn with_routes<'c>(
 pub(crate) fn copied_subject<'a>(
     route: &fsl_eval::model_subject::ProtocolSubject<'a>,
 ) -> fsl_eval::model_subject::ProtocolSubject<'a> {
+    use fsl_replay_base::test_support::FixtureCheckedCopy;
     fsl_eval::model_subject::ProtocolSubject {
         model: fsl_eval::model_subject::ModelSubject {
             simulation: route.model.simulation.clone(),
-            proof_bounds: route.model.proof_bounds.clone(),
+            proof_bounds: route.model.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
         },
         protocol: route.protocol.clone(),
         over: route.over.clone(),
@@ -209,17 +220,31 @@ fn with_graphs(
 ) {
     let case = crate::protocol_system::Case::new(body, &[0]);
     with_case_routes(&case, protocol, |source, package, _| {
+        let source_root = crate::route::TestRoot::new();
+        let mut source_exec = source_root.exec();
         let source_system = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut source_exec,
+            )
+            .expect("source model"),
             source,
             Sc,
+            &mut source_exec,
         )
         .expect("source protocol")
         .with_max_live_instances(2);
+        let package_root = crate::route::TestRoot::new();
+        let mut package_exec = package_root.exec();
         let package_system = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut package_exec,
+            )
+            .expect("package model"),
             package,
             Sc,
+            &mut package_exec,
         )
         .expect("package protocol")
         .with_max_live_instances(2);
@@ -259,10 +284,10 @@ fn with_graphs(
             for (step, _) in &state.steps {
                 assert_eq!(
                     source_system
-                        .footprint(&state.state, step)
+                        .footprints(&state.state, &[step], &mut source_exec)
                         .expect("source footprint"),
                     package_system
-                        .footprint(&other.state, step)
+                        .footprints(&other.state, &[step], &mut package_exec)
                         .expect("package footprint")
                 );
                 assert_eq!(
@@ -724,13 +749,12 @@ fn compensation_graphs_preserve_attempt_facts_and_all_instance_summaries() {
 #[test]
 #[trace("TC-3215", "FR-1048-AC-3")]
 fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
-    use filament_exact::Cancel;
     use filament_semantic_value::catalog::InternalFault;
     use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{
         settle_protocol_check, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
-        ProtocolCertificateRequest, ReplayRefusal, ResultLabel,
+        ReplayRefusal, ResultLabel,
     };
 
     let body = crate::protocol_compensation::pay("true")
@@ -749,7 +773,8 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-            let cancel = Cancel::new();
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
             let limits = ModelCheckLimits::default();
             let check = |subject: fsl_eval::model_subject::ProtocolSubject<'_>| {
                 let temporal_clock_selections =
@@ -774,7 +799,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                         limits,
                         ignore_memory_constraints: false,
                     },
-                    &cancel,
+                    &mut root.exec(),
                 )
                 .expect("the admitted item executes")
             };
@@ -788,6 +813,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 .any(|step| step.transition.business_effect().is_some()));
             let certificate = fsl_analyze::model_check::protocol_certificate_request(
                 copied_subject(route),
+                &exec,
                 if route.model.simulation.source_package().is_some() {
                     clocks
                 } else {
@@ -799,6 +825,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 None,
                 None,
             )
+            .expect("the bounded certificate request does not stop")
             .expect("the protocol item names its package");
             let failed = settle_protocol_check(
                 outcome,
@@ -812,9 +839,9 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                         "test",
                         "compensation-replay-port",
                     ))),
-                    cancel: &cancel,
                 },
                 &mut output_admission,
+                &mut exec,
             )
             .expect("the fixture native construction succeeds");
             assert_eq!(failed.label(), ResultLabel::Failed);
@@ -823,13 +850,18 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
             sibling.protocol = "Safe".to_owned();
             let safe = check(copied_subject(&sibling));
             assert!(matches!(safe, ModelCheckOutcome::Holds { .. }));
-            let sibling_certificate = ProtocolCertificateRequest {
-                subject: fsl_replay::ProtocolCheckSubject {
-                    protocol: sibling.protocol,
-                    ..certificate.subject.clone()
-                },
-                ..certificate
-            };
+            let sibling_certificate = fsl_analyze::model_check::protocol_certificate_request(
+                sibling,
+                &exec,
+                certificate.temporal_clock_selections,
+                ModelCheckItem::DeadlockFreedom,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("bounded sibling certificate request")
+            .expect("the sibling names its package");
             let normal = settle_protocol_check(
                 safe,
                 fsl_replay::ProtocolSettlementRequest {
@@ -842,16 +874,16 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                         "test",
                         "proof-replay-not-demanded",
                     ))),
-                    cancel: &cancel,
                 },
                 &mut output_admission,
+                &mut exec,
             )
             .expect("the fixture native construction succeeds");
             assert_eq!(normal.label(), ResultLabel::Proved);
             let backend_name = fsl_analyze::model_check::manifest::BACKEND_ID;
             output_admission
-                .admit_output_materialization(backend_name.len() * 2)
-                .expect("the original paired request admits both backend identity holders");
+                .admit_projected_nodes(2)
+                .expect("the paired request admits both backend identity holders");
             let backend = BackendId::new(backend_name);
             let mut records = [
                 fsl_replay::model_terminal(failed, RequestIndex::new(0), backend.clone())
@@ -860,7 +892,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                     .expect("normal sibling"),
             ];
             let document =
-                fsl_analyze::analyze::analyze_document(&mut records, &[], &mut output_admission)
+                fsl_analyze::analyze::analyze_document(&mut records, &[], &exec, &mut output_admission)
                     .expect("both items remain in the document");
             let wire: serde_json::Value = serde_json::from_slice(
                 &fsl_command::outcome_format::outcome_document_bytes(&document)
@@ -1030,15 +1062,29 @@ fn unenumerable_activation_records_preserve_the_source_refusal() {
         );
         let case = crate::protocol_system::Case::new(&body, &[0]);
         with_case_routes(&case, "R", |source, package, _| {
+            let source_root = crate::route::TestRoot::new();
+            let mut source_exec = source_root.exec();
             let source = ProtocolSystem::new(
-                ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+                ModelSystem::new(
+                    source.model.simulation.clone(),
+                    &mut source_exec,
+                )
+                .expect("source model"),
                 source,
                 Sc,
+                &mut source_exec,
             );
+            let package_root = crate::route::TestRoot::new();
+            let mut package_exec = package_root.exec();
             let package = ProtocolSystem::new_package(
-                ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+                ModelSystem::new(
+                    package.model.simulation.clone(),
+                    &mut package_exec,
+                )
+                .expect("package model"),
                 package,
                 Sc,
+                &mut package_exec,
             );
             if enumerable {
                 source.expect("the admitted source trigger is enumerable");
@@ -1059,7 +1105,6 @@ fn unenumerable_activation_records_preserve_the_source_refusal() {
 #[test]
 #[trace("TC-3215", "FR-1048-AC-5")]
 fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus() {
-    use filament_exact::Cancel;
     use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
     use fsl_replay::{
         CounterexampleKind, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, UndefinedLocus,
@@ -1095,17 +1140,7 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
         ] {
             let mut expected = None;
             for route in [source, package] {
-                let subject = fsl_eval::model_subject::ProtocolSubject {
-                    model: fsl_eval::model_subject::ModelSubject {
-                        simulation: route.model.simulation.clone(),
-                        proof_bounds: route.model.proof_bounds.clone(),
-                    },
-                    protocol: route.protocol.clone(),
-                    over: route.over.clone(),
-                    roles: route.roles.clone(),
-                    capacities: route.capacities.clone(),
-                    memory: route.memory.clone(),
-                };
+                let subject = copied_subject(route);
                 let outcome = check_protocol(
                     ProtocolCheckRequest {
                         workers: 1,
@@ -1122,7 +1157,7 @@ fn an_undefined_until_predicate_refutes_each_selected_protocol_item_at_its_locus
                         limits: ModelCheckLimits::default(),
                         ignore_memory_constraints: false,
                     },
-                    &Cancel::new(),
+                    &mut crate::route::TestRoot::new().exec(),
                 )
                 .expect("the protocol check runs");
                 let ModelCheckOutcome::Violated { counterexample, .. } = &outcome else {
@@ -1357,18 +1392,32 @@ fn both_routes_carry_the_scheduler_member_of_a_compensation_template() {
     let body = crate::protocol_compensation::pay("true");
     let case = crate::protocol_system::Case::new(&body, &[0]);
     with_case_routes(&case, "Pay", |source, package, _| {
+        let source_root = crate::route::TestRoot::new();
+        let mut source_exec = source_root.exec();
         let from_source = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut source_exec,
+            )
+            .expect("source model"),
             source,
             Sc,
+            &mut source_exec,
         )
         .expect("source protocol")
         .fairness_set(&[])
         .expect("the source set builds");
+        let package_root = crate::route::TestRoot::new();
+        let mut package_exec = package_root.exec();
         let from_package = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut package_exec,
+            )
+            .expect("package model"),
             package,
             Sc,
+            &mut package_exec,
         )
         .expect("package protocol")
         .fairness_set(&[])
@@ -1400,10 +1449,17 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
         crate::scheduler_fairness::chatter_without_clause_and_its_authored_target();
     let case = crate::protocol_system::Case::new(&body, &[0]);
     with_case_routes(&case, "Chatter", |source, package, _| {
+        let source_root = crate::route::TestRoot::new();
+        let mut source_exec = source_root.exec();
         let source_system = ProtocolSystem::new(
-            ModelSystem::new(source.model.simulation.clone()).expect("source model"),
+            ModelSystem::new(
+                source.model.simulation.clone(),
+                &mut source_exec,
+            )
+            .expect("source model"),
             source,
             Sc,
+            &mut source_exec,
         )
         .expect("source protocol");
         let from_source = source_system
@@ -1413,10 +1469,17 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
             member.target(),
             fsl_eval::simulation::protocol::ProtocolTarget::Branch { branch, .. } if branch == "s"
         )));
+        let package_root = crate::route::TestRoot::new();
+        let mut package_exec = package_root.exec();
         let package_system = ProtocolSystem::new_package(
-            ModelSystem::new(package.model.simulation.clone()).expect("package model"),
+            ModelSystem::new(
+                package.model.simulation.clone(),
+                &mut package_exec,
+            )
+            .expect("package model"),
             package,
             Sc,
+            &mut package_exec,
         )
         .expect("package protocol");
         let from_package = package_system
@@ -1434,7 +1497,6 @@ fn the_package_route_resolves_an_authored_protocol_target_as_source_does() {
 #[test]
 #[trace("FR-1051-AC-20", "FR-1051-AC-21")]
 fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
-    use filament_exact::Cancel;
     use fsl_eval::simulation::protocol::{CapacityRefusal, ProtocolRefusal};
     use fsl_replay::{
         check_protocol_closure, ClosureCertificate, ModelCheckItem, ModelCheckLimits,
@@ -1452,8 +1514,11 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
         let mut seen = Vec::new();
         with_case_routes(&case, "P", |source, package, clocks| {
             for route in [source, package] {
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
                 let request = fsl_analyze::model_check::protocol_certificate_request(
                     copied_subject(route),
+                    &exec,
                     if route.model.simulation.source_package().is_some() {
                         clocks
                     } else {
@@ -1465,12 +1530,13 @@ fn the_closure_checker_admits_capacities_by_one_rule_on_both_routes() {
                     None,
                     None,
                 )
+                .expect("the bounded certificate request does not stop")
                 .expect("the protocol item names its package");
                 let result = check_protocol_closure(
                     &request,
                     &ClosureCertificate { states: Vec::new() },
                     &ModelCheckLimits::default(),
-                    &Cancel::new(),
+                    &mut exec,
                 );
                 seen.push(match result {
                     Err(fsl_replay::ClosureRefusal::Protocol(ProtocolRefusal::Capacity(

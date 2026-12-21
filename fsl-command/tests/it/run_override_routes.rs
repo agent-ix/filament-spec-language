@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use fsl_command::command::{self, RequestOverrides, RunError, RunResult};
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -199,29 +199,4 @@ fn a_monitor_run_refuses_an_override_it_cannot_apply() {
             );
         }
     }
-}
-
-/// FR-255 Behavior 15: the caller's accounting counter reaches the stream,
-/// whose `incomplete` outcome names it.
-#[test]
-#[trace("FR-255-AC-39")]
-fn a_monitor_run_applies_the_callers_accounting_counter() {
-    let (directory, path) = monitor_request(json!({}));
-    std::fs::write(
-        directory.path().join("records.jsonl"),
-        "{\"observation\":{\"sample\":{\"bins\":{\"integer\":\"2\"}}}}\n{\"end\":true}\n",
-    )
-    .unwrap();
-    let accounting = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let result = run(
-        &path,
-        &RequestOverrides {
-            accounting: Some(&accounting),
-            ..Default::default()
-        },
-    )
-    .expect("an exhausted budget settles, it does not refuse");
-    let document = result.value.to_string();
-    assert_eq!(result.exit_code, 22, "{document}");
-    assert!(document.contains(r#""limit":"work_units""#), "{document}");
 }

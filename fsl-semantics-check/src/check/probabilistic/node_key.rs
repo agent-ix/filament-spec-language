@@ -10,7 +10,7 @@
 //! claim and S4 writes each node under the same keys, so both read this module.
 
 use filament_checked::model::domain_package::DomainPackageRef;
-use filament_exact::{NodeKey, PathSegment, Rational, Value};
+use filament_exact::{Bounds, NodeKey, PathSegment, Rational, Stop, StorageBudget, Value};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_walk::drop_children;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
@@ -18,6 +18,7 @@ use ix_trace_rs::implements;
 
 use super::claim::{EventDraft, MeasureDraft, ProbFormDraft};
 use super::{ClaimDraft, ProbabilisticModelDraft, RewardDraft};
+use crate::check::exact_ops::Exact;
 use crate::check::source_facts::ClaimFacts;
 use crate::model::key::declaring_node_key;
 use crate::value::node_path;
@@ -31,17 +32,30 @@ use filament_checked::model::task::Workload;
 mod owned_operations;
 
 /// The `probabilistic` node key of `form` with `operand`.
-fn key(package: &str, form: &str, operand: Vec<PathSegment>) -> Option<NodeKey> {
-    let path = node_path::probabilistic_path(form, operand).ok()?;
-    node_path::node_key(package, path, 0).ok()
+fn key(
+    form: &str,
+    operand: Vec<PathSegment>,
+    package: &str,
+    exact: Exact<'_>,
+) -> Result<NodeKey, Stop> {
+    let path = node_path::probabilistic_path(form, operand, exact.bounds())?;
+    node_path::node_key(package, path, 0, exact.bounds(), exact.storage())
+}
+
+/// A copy of `segment`: its text copied, its node shared.
+fn copy_segment(segment: &PathSegment) -> PathSegment {
+    match segment {
+        PathSegment::Text(text) => PathSegment::Text(text.clone()),
+        PathSegment::Node(node) => PathSegment::Node(node.clone()),
+    }
 }
 
 /// An exact weight in its FR-205 canonical spelling, `n` or `n/d`.
-fn spelling(value: &Rational) -> String {
+fn spelling(value: &Rational, exact: Exact<'_>) -> Result<String, Stop> {
     if value.is_integer() {
-        value.numerator().to_string()
+        exact.text(value.numerator())
     } else {
-        format!("{}/{}", value.numerator(), value.denominator())
+        exact.rational_text(value)
     }
 }
 
@@ -49,38 +63,47 @@ fn spelling(value: &Rational) -> String {
 /// it: integers and rationals in FR-205 form, a quantity as its magnitude, a
 /// text as its JSON string encoding, a Boolean as `true` or `false` and an enum
 /// member as its case name. `None` for a value no node can carry yet.
-fn support_spelling(value: &Value) -> Option<String> {
-    match value {
-        Value::Integer(value) => Some(value.to_string()),
-        Value::Rational(value) => Some(spelling(value)),
+fn support_spelling(value: &Value, exact: Exact<'_>) -> Result<Option<String>, Stop> {
+    Ok(match value {
+        Value::Integer(value) => Some(exact.text(value)?),
+        Value::Rational(value) => Some(spelling(value, exact)?),
         Value::Text(value) => serde_json::to_string(value.retained()).ok(),
-        Value::Quantity(value) => Some(spelling(value.magnitude())),
+        Value::Quantity(value) => Some(spelling(value.magnitude(), exact)?),
         Value::Boolean(value) => Some(value.to_string()),
         Value::Enum(member) => Some(member.variant().case().to_owned()),
         _ => None,
-    }
+    })
 }
 
 /// The key of the parameter's `random_parameter` node in `package`, or
 /// `None` when its declaring type has no `model` node or a support value
 /// is not one a node carries.
-#[must_use]
-pub fn random_parameter_node_key(this: &CheckedRandomParameter, package: &str) -> Option<NodeKey> {
+///
+/// # Errors
+///
+/// The stop that ends keying under `bounds` and `storage`.
+pub fn random_parameter_node_key(
+    this: &CheckedRandomParameter,
+    package: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    let exact = Exact::new(bounds, storage);
     let operation = this.operation();
-    let declaring = declaring_node_key(operation.declaring_key()?, package)?;
-    let content = this
-        .support()
-        .iter()
-        .map(|support| {
-            Some(format!(
-                "{}*{}",
-                support_spelling(&support.value().0)?,
-                spelling(support.weight())
-            ))
-        })
-        .collect::<Option<Vec<_>>>()?;
+    let Some(declaring_key) = operation.declaring_key() else {
+        return Ok(None);
+    };
+    let Some(declaring) = declaring_node_key(declaring_key, package, bounds, storage)? else {
+        return Ok(None);
+    };
+    let mut content = Vec::with_capacity(this.support().len());
+    for support in this.support() {
+        let Some(value) = support_spelling(&support.value().0, exact)? else {
+            return Ok(None);
+        };
+        content.push(format!("{value}*{}", spelling(support.weight(), exact)?));
+    }
     key(
-        package,
         "random_parameter",
         vec![
             PathSegment::Node(declaring),
@@ -88,86 +111,141 @@ pub fn random_parameter_node_key(this: &CheckedRandomParameter, package: &str) -
             PathSegment::Text(this.parameter().into()),
             PathSegment::Text(content.join(",")),
         ],
+        package,
+        exact,
     )
+    .map(Some)
 }
 
 /// The model node a workload refers to in `package`. A single object-type
 /// lineage uses its `model` node; a selected package with unrelated
 /// operation owners uses the package's `model_root`.
+///
+/// # Errors
+///
+/// The stop that ends keying under `bounds` and `storage`.
 #[implements("FR-740-AC-9")]
-#[must_use]
-pub fn workload_model_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
+pub fn workload_model_node_key(
+    this: &Workload,
+    package: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
     if let Some(model) = this.model_key() {
-        return declaring_node_key(model, package);
+        return declaring_node_key(model, package, bounds, storage);
     }
 
     let mut selected_package = None;
     for (operation, _) in this.operations() {
-        let owner = &operation.declaring_key()?.package;
+        let Some(declaring) = operation.declaring_key() else {
+            return Ok(None);
+        };
+        let owner = &declaring.package;
         if selected_package.is_some_and(|selected| selected != owner) {
-            return None;
+            return Ok(None);
         }
         selected_package = Some(owner);
     }
-    let identity = selected_package?;
-    super::super::model_root_key(&DomainPackageRef {
-        identity: identity.clone(),
-    })
-    .ok()
+    let Some(identity) = selected_package else {
+        return Ok(None);
+    };
+    super::super::model_root_key(
+        &DomainPackageRef {
+            identity: identity.clone(),
+        },
+        bounds,
+        storage,
+    )
+    .map(Some)
 }
 
 /// The key of the workload's `workload` node in `package`, or `None` when
 /// it has no model node or root to reference. Its weights are spelled in
 /// ascending (declaring node, operation name) order, so the order they are
 /// written in changes nothing.
+///
+/// # Errors
+///
+/// The stop that ends keying under `bounds` and `storage`.
 #[implements("FR-740-AC-9")]
-#[must_use]
-pub fn workload_node_key(this: &Workload, package: &str) -> Option<NodeKey> {
-    let model = workload_model_node_key(this, package)?;
+pub fn workload_node_key(
+    this: &Workload,
+    package: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    let exact = Exact::new(bounds, storage);
+    let Some(model) = workload_model_node_key(this, package, bounds, storage)? else {
+        return Ok(None);
+    };
     let mut weights = Vec::with_capacity(this.operations().len());
     for (operation, weight) in this.operations() {
-        let declaring = declaring_node_key(operation.declaring_key()?, package)?;
+        let Some(declaring_key) = operation.declaring_key() else {
+            return Ok(None);
+        };
+        let Some(declaring) = declaring_node_key(declaring_key, package, bounds, storage)? else {
+            return Ok(None);
+        };
         weights.push((declaring, operation.name(), weight));
     }
     weights.sort_by(|left, right| (&left.0, left.1).cmp(&(&right.0, right.1)));
-    let content: Vec<String> = weights
-        .iter()
-        .map(|(_, operation, weight)| format!("{operation}*{}", spelling(weight)))
-        .collect();
+    let mut content = Vec::with_capacity(weights.len());
+    for (_, operation, weight) in &weights {
+        content.push(format!("{operation}*{}", spelling(weight, exact)?));
+    }
     key(
-        package,
         "workload",
         vec![
             PathSegment::Node(model),
             PathSegment::Text(this.name().into()),
             PathSegment::Text(content.join(",")),
         ],
+        package,
+        exact,
     )
+    .map(Some)
 }
 
 /// The key of the delay's `delay_distribution` node in `package`, or
 /// `None` when its declaring type has no `model` node.
-#[must_use]
-pub fn delay_node_key(this: &CheckedDelay, package: &str) -> Option<NodeKey> {
+///
+/// # Errors
+///
+/// The stop that ends keying under `bounds` and `storage`.
+pub fn delay_node_key(
+    this: &CheckedDelay,
+    package: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    let exact = Exact::new(bounds, storage);
     let operation = this.operation();
-    let declaring = declaring_node_key(operation.declaring_key()?, package)?;
+    let Some(declaring_key) = operation.declaring_key() else {
+        return Ok(None);
+    };
+    let Some(declaring) = declaring_node_key(declaring_key, package, bounds, storage)? else {
+        return Ok(None);
+    };
     let (family, content) = match this.distribution() {
         DelayDistribution::Uniform => ("uniform", String::new()),
         DelayDistribution::UniformRange { lower: a, upper: b } => (
             "uniform_interval",
-            format!("{},{}", spelling(a), spelling(b)),
+            format!("{},{}", spelling(a, exact)?, spelling(b, exact)?),
         ),
-        DelayDistribution::Exponential { rate } => ("exponential", spelling(rate)),
-        DelayDistribution::Discrete(rows) => (
-            "discrete",
-            rows.iter()
-                .map(|(delay, weight)| format!("{}*{}", spelling(delay), spelling(weight)))
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
+        DelayDistribution::Exponential { rate } => ("exponential", spelling(rate, exact)?),
+        DelayDistribution::Discrete(rows) => {
+            let mut spelled = Vec::with_capacity(rows.len());
+            for (delay, weight) in rows {
+                spelled.push(format!(
+                    "{}*{}",
+                    spelling(delay, exact)?,
+                    spelling(weight, exact)?
+                ));
+            }
+            ("discrete", spelled.join(","))
+        }
     };
     key(
-        package,
         "delay_distribution",
         vec![
             PathSegment::Node(declaring),
@@ -175,7 +253,10 @@ pub fn delay_node_key(this: &CheckedDelay, package: &str) -> Option<NodeKey> {
             PathSegment::Text(family.into()),
             PathSegment::Text(content),
         ],
+        package,
+        exact,
     )
+    .map(Some)
 }
 
 impl RewardDraft {
@@ -187,17 +268,19 @@ impl RewardDraft {
         package: &str,
         declaring: &NodeKey,
         expression: &PathSegment,
-    ) -> Option<NodeKey> {
+        exact: Exact<'_>,
+    ) -> Result<NodeKey, Stop> {
         let operation = self.operation();
         key(
-            package,
             "reward",
             vec![
                 PathSegment::Node(declaring.clone()),
                 PathSegment::Text(operation.name().into()),
                 PathSegment::Text(self.name().into()),
-                expression.clone(),
+                copy_segment(expression),
             ],
+            package,
+            exact,
         )
     }
 }
@@ -232,7 +315,7 @@ pub enum ClaimReadFault {
     Workload(String),
     /// The reward the claim's form reads has no node of the subject's model.
     Reward(String),
-    /// The subject's `model_root` or a fairness operation has no key.
+    /// A fairness operation has no declaring `model` node.
     Subject,
 }
 
@@ -241,7 +324,7 @@ pub enum ClaimReadFault {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ClaimReads {
     /// The subject's `model_root` node.
-    pub subject: Option<NodeKey>,
+    pub subject: NodeKey,
     /// The scheduler, `None` when it could not be resolved.
     pub scheduler: Option<SchedulerRead>,
     /// Every `reward` node of the one reward the form reads.
@@ -262,7 +345,7 @@ impl ClaimReads {
     pub fn operands(&self) -> Vec<PathSegment> {
         let text = |value: &str| PathSegment::Text(value.to_owned());
         let mut path = vec![text("subject")];
-        path.extend(self.subject.iter().cloned().map(PathSegment::Node));
+        path.push(PathSegment::Node(self.subject.clone()));
         path.push(text("scheduler"));
         match &self.scheduler {
             Some(SchedulerRead::Workload(node)) => path.push(PathSegment::Node(node.clone())),
@@ -329,28 +412,29 @@ impl ClaimDraft {
     /// The nodes the claim reads, keyed in `package`. `rewards` holds the key
     /// of each reward of `model`, in `model`'s order, `None` for one with no
     /// node.
-    #[must_use]
     pub(crate) fn reads(
         &self,
         package: &str,
         model: &ProbabilisticModelDraft,
         rewards: &[Option<NodeKey>],
-    ) -> ClaimReads {
+        exact: Exact<'_>,
+    ) -> Result<ClaimReads, Stop> {
+        let (bounds, storage) = (exact.bounds(), exact.storage());
         let identity = self.subject.package.identity.as_str();
         let belongs = |declaring: Option<&filament_checked::key::DeclarationKey>| {
             declaring.is_some_and(|declaring| declaring.package == identity)
         };
         let mut fault = None;
-        let subject = super::super::model_root_key(&self.subject.package).ok();
-        if subject.is_none() {
-            fault = Some(ClaimReadFault::Subject);
-        }
+        let subject = super::super::model_root_key(&self.subject.package, bounds, storage)?;
         let scheduler = match &self.scheduler {
             ProbScheduler::Workload(name) => {
-                let node = model
+                let node = match model
                     .workload(name)
                     .filter(|workload| belongs(workload.model_key()))
-                    .and_then(|workload| workload_node_key(workload, package));
+                {
+                    Some(workload) => workload_node_key(workload, package, bounds, storage)?,
+                    None => None,
+                };
                 if node.is_none() {
                     fault.get_or_insert(ClaimReadFault::Workload(name.clone()));
                 }
@@ -359,10 +443,11 @@ impl ClaimDraft {
             ProbScheduler::Every => {
                 let mut set = Vec::with_capacity(self.fairness.len());
                 for (constraint, declaring) in self.fairness.iter().zip(&self.fairness_declaring) {
-                    let Some(declaring) = declaring
-                        .as_ref()
-                        .and_then(|declaring| declaring_node_key(declaring, package))
-                    else {
+                    let declaring = match declaring {
+                        Some(declaring) => declaring_node_key(declaring, package, bounds, storage)?,
+                        None => None,
+                    };
+                    let Some(declaring) = declaring else {
                         fault.get_or_insert(ClaimReadFault::Subject);
                         continue;
                     };
@@ -396,28 +481,28 @@ impl ClaimDraft {
             }
             read_rewards.sort();
         }
-        let mut distributions: Vec<NodeKey> = model
-            .random_parameters()
-            .iter()
-            .filter(|random| belongs(random.operation().declaring_key()))
-            .filter_map(|random| random_parameter_node_key(random, package))
-            .collect();
+        let mut distributions = Vec::new();
+        for random in model.random_parameters() {
+            if belongs(random.operation().declaring_key()) {
+                distributions.extend(random_parameter_node_key(random, package, bounds, storage)?);
+            }
+        }
         distributions.sort();
-        let mut delays: Vec<NodeKey> = model
-            .delays()
-            .iter()
-            .filter(|delay| belongs(delay.operation().declaring_key()))
-            .filter_map(|delay| delay_node_key(delay, package))
-            .collect();
+        let mut delays = Vec::new();
+        for delay in model.delays() {
+            if belongs(delay.operation().declaring_key()) {
+                delays.extend(delay_node_key(delay, package, bounds, storage)?);
+            }
+        }
         delays.sort();
-        ClaimReads {
+        Ok(ClaimReads {
             subject,
             scheduler,
             rewards: read_rewards,
             distributions,
             delays,
             fault,
-        }
+        })
     }
 }
 
@@ -461,29 +546,34 @@ pub fn claim_reward_read(claim: &CheckedProbabilisticClaim) -> Option<&str> {
 /// form of the draft's `reads`. `rewards` holds the key of each reward of
 /// `model`, in `model`'s order, `None` for one with no node; `facts` supplies
 /// the declaration key of each fairness operation.
-#[must_use]
+///
+/// # Errors
+///
+/// The stop that ends keying under `bounds` and `storage`.
 pub fn claim_reads(
     claim: &CheckedProbabilisticClaim,
     facts: &ClaimFacts,
     package: &str,
     model: &CheckedProbabilisticModel,
     rewards: &[Option<NodeKey>],
-) -> ClaimReads {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ClaimReads, Stop> {
     let identity = claim.subject().package.identity.as_str();
     let belongs = |declaring: Option<&filament_checked::key::DeclarationKey>| {
         declaring.is_some_and(|declaring| declaring.package == identity)
     };
     let mut fault = None;
-    let subject = super::super::model_root_key(&claim.subject().package).ok();
-    if subject.is_none() {
-        fault = Some(ClaimReadFault::Subject);
-    }
+    let subject = super::super::model_root_key(&claim.subject().package, bounds, storage)?;
     let scheduler = match claim.scheduler() {
         ProbScheduler::Workload(name) => {
-            let node = model
+            let node = match model
                 .workload(name)
                 .filter(|workload| belongs(workload.model_key()))
-                .and_then(|workload| workload_node_key(workload, package));
+            {
+                Some(workload) => workload_node_key(workload, package, bounds, storage)?,
+                None => None,
+            };
             if node.is_none() {
                 fault.get_or_insert(ClaimReadFault::Workload(name.clone()));
             }
@@ -492,10 +582,11 @@ pub fn claim_reads(
         ProbScheduler::Every => {
             let mut set = Vec::with_capacity(claim.fairness().len());
             for (constraint, declaring) in claim.fairness().iter().zip(facts.fairness_declaring()) {
-                let Some(declaring) = declaring
-                    .as_ref()
-                    .and_then(|declaring| declaring_node_key(declaring, package))
-                else {
+                let declaring = match declaring {
+                    Some(declaring) => declaring_node_key(declaring, package, bounds, storage)?,
+                    None => None,
+                };
+                let Some(declaring) = declaring else {
                     fault.get_or_insert(ClaimReadFault::Subject);
                     continue;
                 };
@@ -529,28 +620,28 @@ pub fn claim_reads(
         }
         read_rewards.sort();
     }
-    let mut distributions: Vec<NodeKey> = model
-        .random_parameters()
-        .iter()
-        .filter(|random| belongs(random.operation().declaring_key()))
-        .filter_map(|random| random_parameter_node_key(random, package))
-        .collect();
+    let mut distributions = Vec::new();
+    for random in model.random_parameters() {
+        if belongs(random.operation().declaring_key()) {
+            distributions.extend(random_parameter_node_key(random, package, bounds, storage)?);
+        }
+    }
     distributions.sort();
-    let mut delays: Vec<NodeKey> = model
-        .delays()
-        .iter()
-        .filter(|delay| belongs(delay.operation().declaring_key()))
-        .filter_map(|delay| delay_node_key(delay, package))
-        .collect();
+    let mut delays = Vec::new();
+    for delay in model.delays() {
+        if belongs(delay.operation().declaring_key()) {
+            delays.extend(delay_node_key(delay, package, bounds, storage)?);
+        }
+    }
     delays.sort();
-    ClaimReads {
+    Ok(ClaimReads {
         subject,
         scheduler,
         rewards: read_rewards,
         distributions,
         delays,
         fault,
-    }
+    })
 }
 
 /// What a claim states in its `form`, `over`, `activation` and `confidence`
@@ -590,13 +681,21 @@ pub enum Statement {
 
 impl Statement {
     /// The exact rational `value`.
-    #[must_use]
-    pub fn rational(ty: NodeKey, value: &Rational) -> Self {
-        Self::Exact {
+    ///
+    /// # Errors
+    ///
+    /// The stop that ends spelling `value` under `bounds` and `storage`.
+    pub fn rational(
+        ty: NodeKey,
+        value: &Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self::Exact {
             kind: "rational",
             ty,
-            text: spelling(value),
-        }
+            text: spelling(value, Exact::new(bounds, storage))?,
+        })
     }
 
     /// The exact integer `value`.
@@ -610,13 +709,21 @@ impl Statement {
     }
 
     /// The exact quantity `value` of the unit node `unit`.
-    #[must_use]
-    pub fn quantity(unit: NodeKey, value: &Rational) -> Self {
-        Self::Exact {
+    ///
+    /// # Errors
+    ///
+    /// The stop that ends spelling `value` under `bounds` and `storage`.
+    pub fn quantity(
+        unit: NodeKey,
+        value: &Rational,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self::Exact {
             kind: "quantity",
             ty: unit,
-            text: spelling(value),
-        }
+            text: spelling(value, Exact::new(bounds, storage))?,
+        })
     }
 
     /// The path segments that spell this statement: an aggregate as each
@@ -769,16 +876,17 @@ impl<'a> Fold for Duplicate<'a> {
 
 #[cfg(test)]
 mod key_tests {
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_exact::PathSegment;
 
     use super::key;
+    use crate::check::test_exact::{exact, node_key_of};
 
     /// A `probabilistic` node is `["probabilistic", form, operand...]` at
     /// ordinal 0: the one constructor every producer in this module calls,
     /// compared with a hand-written key for each form it keys.
     #[test]
     fn a_probabilistic_key_is_the_tag_form_and_operands() {
-        let operand = NodeKey::new("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
+        let operand = node_key_of("p", vec![PathSegment::Text("T".to_owned())], 0).unwrap();
         for form in [
             "random_parameter",
             "workload",
@@ -786,7 +894,7 @@ mod key_tests {
             "reward",
             "weight",
         ] {
-            let expected = NodeKey::new(
+            let expected = node_key_of(
                 "p",
                 vec![
                     PathSegment::Text("probabilistic".to_owned()),
@@ -799,14 +907,16 @@ mod key_tests {
             .unwrap();
             assert_eq!(
                 key(
-                    "p",
                     form,
                     vec![
                         PathSegment::Node(operand.clone()),
                         PathSegment::Text("x".to_owned())
-                    ]
-                ),
-                Some(expected),
+                    ],
+                    "p",
+                    exact(),
+                )
+                .expect("within the fixture limits"),
+                expected,
                 "{form}"
             );
         }
@@ -822,7 +932,7 @@ mod stack_safe_tests {
     use crate::small_stack::on_small_stack;
 
     fn key(index: usize) -> NodeKey {
-        NodeKey::new(
+        crate::check::test_exact::node_key_of(
             "fixture".to_owned(),
             vec![PathSegment::Text(format!("n{index}"))],
             0,
@@ -903,7 +1013,7 @@ mod stack_safe_tests {
         assert!(corpus.len() > 50, "{}", corpus.len());
         for statement in &corpus {
             let (mut walked, mut recursed) = (vec![PathSegment::Text("p".to_owned())], Vec::new());
-            recursed.extend(walked.iter().cloned());
+            recursed.extend(walked.iter().map(super::copy_segment));
             statement.spell(&mut walked);
             spell_recursive(statement, &mut recursed);
             assert_eq!(walked, recursed);
@@ -964,20 +1074,32 @@ mod stack_safe_tests {
 /// The key of the reward's `reward` node in `package` once its function is
 /// lowered, or `None` before that or when its declaring type has no `model`
 /// node.
-#[must_use]
+///
+/// # Errors
+///
+/// The stop that ends keying under `bounds` and `storage`.
 pub fn reward_node_key(
     reward: &filament_checked::model::probabilistic::CheckedReward,
     package: &str,
-) -> Option<NodeKey> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    let (Some(declaring), Some(expression)) =
+        (reward.declaring_node(), reward.expression_operand())
+    else {
+        return Ok(None);
+    };
     let operation = reward.operation();
     key(
-        package,
         "reward",
         vec![
-            PathSegment::Node(reward.declaring_node()?.clone()),
+            PathSegment::Node(declaring.clone()),
             PathSegment::Text(operation.name().into()),
             PathSegment::Text(reward.name().into()),
-            reward.expression_operand()?.clone(),
+            copy_segment(expression),
         ],
+        package,
+        Exact::new(bounds, storage),
     )
+    .map(Some)
 }

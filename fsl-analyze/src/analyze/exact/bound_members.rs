@@ -97,10 +97,9 @@ pub(crate) fn members(
 /// members it keeps: a `lower` ranks the states it names alone, an `upper`
 /// carries no ranking.
 pub(crate) fn measure_side(
-    document: &MeasureProbabilityDocument,
+    mut document: MeasureProbabilityDocument,
     side: SubsystemBoundKind,
 ) -> (MeasureProbabilityDocument, BoundMembers) {
-    let mut document = document.clone();
     match side {
         SubsystemBoundKind::Lower => {
             let named = document

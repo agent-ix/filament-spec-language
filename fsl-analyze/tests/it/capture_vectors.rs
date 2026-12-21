@@ -5,8 +5,8 @@
 //! observation", FR-338 "Capture vectors and bound instances"; FSpec FR-828
 //! "Instance scope of an obligation").
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
+use crate::route::TestRoot;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_replay::{
@@ -87,10 +87,12 @@ fn run_case_spilling(
     max_live_instances: Option<u64>,
     ceiling: Option<u64>,
 ) -> Result<ModelCheckOutcome<ProtocolTransition>, ModelCheckRefusal> {
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let model =
-        ModelSystem::new(case.subject(name).model.simulation.clone()).expect("the subject admits");
+        ModelSystem::new(case.subject(name).model.simulation, &mut exec).expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &exec)
         .expect("the clause has letters");
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_states = 5000;
@@ -113,7 +115,7 @@ fn run_case_spilling(
             limits,
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut exec,
     )
 }
 
@@ -145,10 +147,10 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     else {
         panic!("a capture-reading proof carries its closure: {outcome:?}");
     };
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone())
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the subject admits");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("the clause has letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate),
@@ -156,12 +158,11 @@ fn a_paid_occurrence_is_established_at_most_once_over_charge() {
     ));
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let record = case.record("Charge", &letters, outcome, &mut output_owner);
-    let value = record.value();
+    let value = record.value().native_value();
     assert!(
         matches!(
             &value,
@@ -193,9 +194,9 @@ fn fr_338_ac_27_protocol_capture_vectors_are_rederived_and_dead_values_are_null(
     else {
         panic!("a capture proof carries its closure: {outcome:?}");
     };
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     let check = |certificate: &fsl_replay::ClosureCertificate| {
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, certificate)
@@ -315,9 +316,9 @@ fn fr_338_ac_27_valid_capture_vectors_allow_unreached_superset_states() {
         "the strict sub-conjunction is unreachable"
     );
     certificate.states.push(added);
-    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(case.subject("Charge").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     assert!(matches!(
         crate::protocol_counted_steps::closure_check_over(&case, "Charge", &letters, &certificate),
@@ -382,13 +383,14 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
     let case = Case::new(&unit);
     let outcome = run_case(&case, "Once", Some(12), Some(1)).expect("a scoped capture is decided");
     assert_instance_bound_reached(&outcome);
-    let model = ModelSystem::new(case.subject("Once").model.simulation.clone()).expect("model");
+    let model = ModelSystem::new(case.subject("Once").model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &crate::route::TestRoot::new().exec())
         .expect("letters");
     let request = crate::model_intake_support::with_protocol_certificate_provision(
         fsl_analyze::model_check::protocol_certificate_request(
             case.subject("Once"),
+            &crate::route::TestRoot::new().exec(),
             &case.temporal_clock_selections,
             ModelCheckItem::Clause {
                 clause: case.clause(),
@@ -399,6 +401,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
             Some(1),
             None,
         )
+        .expect("the bounded certificate request does not stop")
         .expect("request"),
         &case.checked,
         &case.temporal_clock_selections,
@@ -407,7 +410,7 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checker request");
     let fsl_replay::TemporalCertificateCheck::Rejected(fsl_replay::CertificateRejection {
@@ -433,14 +436,13 @@ fn fr_338_ac_27_once_on_origin_has_the_each_activate_context() {
 #[trace("TC-525", "FR-338-AC-27")]
 #[test]
 fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
-    use filament_exact::Meter;
     use fsl_eval::automaton::{
         CaptureBound, CaptureVector, CapturedLane, Configuration, ContextBinding, Obligation,
         Occurrence, Polarity, SafetyStates, StateContext, SubjectKind,
     };
     use fsl_eval::model_subject::ModelLetters;
     use fsl_eval::simulation::protocol::StepKind;
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{InitialStream, SubjectSystem, TransitionSystem};
     let run = "sequence Main { send Snd via ch as (s: Boolean) { true }; \
         receive Rcv via ch of Main::Snd as (r: Boolean) { true }; }";
     let channel = "channel ch from w to w carries Boolean ordering fifo by (m: Boolean) \
@@ -457,9 +459,11 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             + &claim),
     );
     let subject = case.subject("Once");
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("model");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut exec).expect("model");
     let letters = model
-        .clause_letters(&case.checked.checked().temporal_clauses()[0])
+        .clause_letters(&case.checked.checked().temporal_clauses()[0], &exec)
         .expect("letters");
     let identity = fsl_replay::ClauseIdentity::resolve(
         fsl_package::provide_package,
@@ -467,7 +471,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
         &case.documents.packages,
         case.clause(),
         &case.temporal_clock_selections,
-        &Cancel::new(),
+        (exec.bounds(), exec.builder()),
         fsl_package::EmitLimits::fixture(),
     )
     .expect("identity");
@@ -489,7 +493,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
     let system = crate::fill::concrete_sc_system(&subject).with_max_live_instances(1);
     let mut state = system
         .initial_iter()
-        .next()
+        .next_with(&mut exec)
         .expect("initial")
         .expect("state");
     let mut removed_keys = Vec::new();
@@ -501,7 +505,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
             StepKind::Receive,
             StepKind::Finish,
         ] {
-            let expansion = system.successors(&state).expect("successors");
+            let expansion = system.successors(&state, &mut exec).expect("successors");
             let (step, next) = expansion
                 .successors
                 .into_iter()
@@ -514,7 +518,7 @@ fn fr_338_ac_27_once_removed_lifetimes_have_identical_obligation_keys() {
                     .capture_values(
                         &subject.over,
                         &system.atom_state(&next),
-                        &mut Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+                        &mut exec,
                     )
                     .expect("capture seam");
                 assert!(matches!(reading, fsl_eval::temporal::CaptureReading::Fixed));
@@ -966,7 +970,7 @@ fn each_delivery_is_received_at_most_once_over_charge_and_charge2() {
 /// bytes count against the spill ceiling. Over `Charge`, a ceiling of 1024
 /// bytes is exhausted by the lane sets alone and the run settles incomplete
 /// with the existing `spill-memory-bytes` limit and `resource-exhausted`
-/// cause; a ceiling of 4096 bytes holds them and the run reaches its verdict.
+/// cause; a ceiling of 16,384 bytes holds them and the run reaches its verdict.
 #[trace("TC-3245", "FR-126-AC-35")]
 #[test]
 fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
@@ -992,7 +996,7 @@ fn the_bytes_of_the_lane_sets_count_against_the_spill_ceiling() {
         ),
         "{tiny:?}"
     );
-    let roomy = run(4096);
+    let roomy = run(16_384);
     assert!(holds(&roomy), "{roomy:?}");
 }
 

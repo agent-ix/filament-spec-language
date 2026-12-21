@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Replay transport data bound to a settlement's original checked selection.
 
-use filament_exact::Cancel;
-use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::certificate::closure::vocabulary::{
@@ -29,6 +28,7 @@ use fsl_replay_certificate_check::model_check::replay::{
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_certificate_check::request::DependencyEntryWire;
 use fsl_semantics::model::observation::DocumentRef;
+use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 /// Original transport route, without a precomputed replay decision.
@@ -87,8 +87,21 @@ enum PreparedTraceReplay<'a> {
         supply: Option<HandoffSupply<'a>>,
         emission_selections: Vec<fsl_package_base::TemporalClockSelection>,
         native_clause: bool,
+        storage: filament_exact::StorageLease,
     },
     Retained,
+}
+
+/// The borrowed parts of a model replay selection the replay reads: a zone
+/// witness selects them from its certificate request without a second
+/// subject owner.
+struct BoundSelection<'s, 'p> {
+    subject: &'s CheckedSubject<'p>,
+    item: CheckItem<'s>,
+    temporal_clock_selections: &'s [fsl_package_base::TemporalClockSelection],
+    identity: filament_semantic_value::identity_limits::IdentityLimits,
+    clocks: &'s fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
+    reading: Option<&'s TimedReplay>,
 }
 
 /// Original model replay subject, identity limits and clock selection.
@@ -116,6 +129,7 @@ impl<'a> TraceReplayData<'a> {
     fn envelope<'p, T: fsl_eval::simulation::SubjectTransition>(
         &self,
         payload: &'p TemporalCounterexample<T>,
+        ctx: &EvalContext<'_>,
     ) -> Result<
         (
             WitnessEnvelope<&'p TemporalCounterexample<T>>,
@@ -132,6 +146,28 @@ impl<'a> TraceReplayData<'a> {
             packet.replay_target.function.is_some()
                 || matches!(packet.source, Some(EnvelopeSource::ModelTrace))
         });
+        let stop = |stop| replay::stop_refusal(ctx, stop);
+        let declared_domains = packet
+            .declared_domains
+            .as_ref()
+            .map(|domains| {
+                domains
+                    .iter()
+                    .map(|domain| domain.checked_copy(ctx.bounds(), ctx.builder()))
+                    .collect::<Result<Vec<_>, _>>()
+            })
+            .transpose()
+            .map_err(stop)?;
+        let source = if model.is_some() {
+            Some(EnvelopeSource::ModelTrace)
+        } else {
+            packet
+                .source
+                .as_ref()
+                .map(|source| source.checked_copy(ctx.bounds(), ctx.builder()))
+                .transpose()
+                .map_err(stop)?
+        };
         let rebound = WitnessPacket {
             obligation_identity: packet.obligation_identity.clone(),
             occurrence_key: packet.occurrence_key.clone(),
@@ -143,27 +179,30 @@ impl<'a> TraceReplayData<'a> {
             },
             profile_selections: packet.profile_selections.clone(),
             run_limits: packet.run_limits,
-            declared_domains: packet.declared_domains.clone(),
+            declared_domains,
             backend: packet.backend.clone(),
             trace_position: packet.trace_position.clone(),
-            source: if model.is_some() {
-                Some(EnvelopeSource::ModelTrace)
-            } else {
-                packet.source.clone()
-            },
+            source,
             family_payload: Some(payload),
         };
         let envelope = match &model {
-            Some(target) => {
-                WitnessEnvelope::reconstruct_model_subject(rebound, self.limits, target.clone())
-            }
-            None => WitnessEnvelope::reconstruct(rebound, self.limits),
+            Some(target) => WitnessEnvelope::reconstruct_model_subject(
+                rebound,
+                self.limits,
+                target.clone(),
+                ctx.bounds(),
+                ctx.builder(),
+            ),
+            None => WitnessEnvelope::reconstruct(rebound, self.limits, ctx.bounds(), ctx.builder()),
         }
         .map_err(|error| match error {
             fsl_replay_base::witness::WitnessRefusal::BoundExceeded(bound) => {
                 ReplayRefusal::Request(
                     fsl_replay_base::request::ReplayRequestRefusal::BoundExceeded(bound),
                 )
+            }
+            fsl_replay_base::witness::WitnessRefusal::Stopped(stop) => {
+                replay::stop_refusal(ctx, stop)
             }
             _ => fault("settlement-replay-envelope"),
         })?;
@@ -178,7 +217,7 @@ impl<'a> TraceReplayData<'a> {
         native_clocks: &[fsl_package_base::TemporalClockSelection],
         clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
         owner: &mut OutputAdmission,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<PreparedTraceReplay<'a>, ReplayRefusal> {
         let TraceWireSubject {
             selected,
@@ -187,7 +226,8 @@ impl<'a> TraceReplayData<'a> {
             model,
             retained_clause,
         } = subject;
-        replay::poll_cancel(cancel)?;
+        replay::poll_cancel(ctx)?;
+        let mut wire_storage = ctx.builder().reserve(0).map_err(ReplayRefusal::ValueMaterialization)?;
         let (package, dependencies, byte_provision, supply, emission_selections) = match (
             self.route,
             selected.package,
@@ -207,13 +247,13 @@ impl<'a> TraceReplayData<'a> {
                         package,
                         native_clocks,
                         selected.limits.emit,
-                        cancel,
+                        ctx.bounds().cancel(),
                     )
                     .map_err(|error| ReplayRefusal::Provision(Box::new(error)))?;
                     match native.emission {
                         fsl_package_base::AnalysisEmission::GraphOnly { graph, .. } => {
-                            fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows())?;
-                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
+                            fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows(), ctx)?;
+                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         fsl_package_base::AnalysisEmission::Refused(refusal) => {
@@ -233,22 +273,22 @@ impl<'a> TraceReplayData<'a> {
                     })?;
                 if matches!(clock_item, CheckItem::Clause { .. }) {
                     fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
-                        selected, clock_item, &emission_selections, clocks,
+                        selected, clock_item, &emission_selections, clocks, ctx,
                     )?;
                 }
                 let supplied = fsl_package::provide_package(
                     package,
                     &emission_selections,
                     selected.limits.emit,
-                    cancel,
+                    ctx.bounds().cancel(),
                 )
                 .map_err(|error| ReplayRefusal::Provision(Box::new(error)))?;
                 let emission = match supplied.emission {
                     fsl_package_base::AnalysisEmission::Complete(emission) => emission,
                     fsl_package_base::AnalysisEmission::GraphOnly { graph, refusal } => {
                         if let Some(claim) = retained_clause {
-                            fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows())?;
-                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
+                            fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration(selected, claim, &graph, clocks.rows(), ctx)?;
+                            bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
                             return Ok(PreparedTraceReplay::Retained);
                         }
                         return Err(ReplayRefusal::Provision(Box::new(
@@ -296,7 +336,7 @@ impl<'a> TraceReplayData<'a> {
             EnvelopeSource::ModelTrace => ReplaySource::ModelTrace,
             _ => return Err(fault("settlement-replay-source-is-trace")),
         };
-        let stage_limits = bind_trace_limits(self.stage_limits, selected.limits, identity, owner)?;
+        let stage_limits = bind_trace_limits(self.stage_limits, selected.limits, identity, owner, ctx, &mut wire_storage)?;
         let wire = ReplayRequestWire {
             package,
             dependencies,
@@ -307,7 +347,7 @@ impl<'a> TraceReplayData<'a> {
             } else {
                 self.target
             },
-            source,
+            source: std::sync::Arc::new(source),
             invocation: if model { None } else { self.invocation.clone() },
             observation: if model { None } else { self.observation },
             source_invocation: if model { None } else { self.invocation },
@@ -315,18 +355,24 @@ impl<'a> TraceReplayData<'a> {
             obligation_identity: envelope.obligation_identity(),
             backend: envelope.backend().as_str().to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
-            accounting_limits: selected.limits.meter,
+            value_limits: envelope.run_limits(),
             stage_limits,
             supplied_limits: None,
             object_environment: None,
-            declared_domains: envelope.declared_domains().to_vec(),
-            documents: documents(selected, &self.excluded_documents, owner)?,
+            declared_domains: envelope
+                .declared_domains()
+                .iter()
+                .map(|domain| domain.checked_copy(ctx.bounds(), ctx.builder()))
+                .collect::<Result<_, _>>()
+                .map_err(|stop| replay::stop_refusal(ctx, stop))?,
+            documents: documents(selected, &self.excluded_documents, owner, ctx, &mut wire_storage)?,
         };
         Ok(PreparedTraceReplay::Wire {
             wire: Box::new(wire),
             supply,
             emission_selections,
             native_clause: retained_clause.is_some_and(|claim| fsl_replay_certificate_check::certificate::clock_selection::requires_checked_source_replay(selected, claim)),
+            storage: wire_storage,
         })
     }
 
@@ -338,22 +384,30 @@ impl<'a> TraceReplayData<'a> {
         payload: &TemporalCounterexample,
         stutter: bool,
         owner: &mut OutputAdmission,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         if stutter {
             fsl_replay_certificate_check::certificate::clock_selection::validate_stutter_reading(
                 &selection.selected.subject,
                 selection.selected.item,
                 selection.reading.is_some(),
+                ctx,
             )?;
         }
         self.model_bound(
-            selection,
+            BoundSelection {
+                subject: &selection.selected.subject,
+                item: selection.selected.item,
+                temporal_clock_selections: selection.selected.temporal_clock_selections,
+                identity: selection.identity,
+                clocks: selection.clocks,
+                reading: selection.reading,
+            },
             payload,
             stutter,
             false,
             owner,
-            cancel,
+            ctx,
         )
     }
 
@@ -367,7 +421,7 @@ impl<'a> TraceReplayData<'a> {
         exploration: fsl_eval::simulation::ExplorationLimits,
         payload: &TemporalCounterexample,
         owner: &mut OutputAdmission,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         use fsl_replay_certificate_check::certificate::zone_certificate::CertifiedItem;
         let timed = TimedReplay {
@@ -382,14 +436,11 @@ impl<'a> TraceReplayData<'a> {
             CertifiedItem::TimeLockFreedom => (CheckItem::DeadlockFreedom, true),
             _ => return Err(fault("zone-model-replay-item")),
         };
-        let request = CertificateRequest {
-            subject: selected.subject.clone(), package_provision: Ok(None),
-            temporal_clock_selections: match clocks { fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative => &[], fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::Configured(rows) => rows }, item,
-            smt_encoding: Default::default(),
-        };
         self.model_bound(
-            ModelTraceReplaySelection {
-                selected: &request,
+            BoundSelection {
+                subject: &selected.subject,
+                item,
+                temporal_clock_selections: match clocks { fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::RetainedNative => &[], fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection::Configured(rows) => rows },
                 identity: selected.identity,
                 clocks,
                 reading: Some(&timed),
@@ -398,27 +449,24 @@ impl<'a> TraceReplayData<'a> {
             false,
             time_lock,
             owner,
-            cancel,
+            ctx,
         )
     }
 
     #[implements("FR-1051-AC-43")]
     fn model_bound(
         self,
-        selection: ModelTraceReplaySelection<'_, '_, '_, '_>,
+        selection: BoundSelection<'_, '_>,
         payload: &TemporalCounterexample,
         stutter: bool,
         time_lock: bool,
         owner: &mut OutputAdmission,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let ModelTraceReplaySelection {
-            selected,
-            identity,
-            clocks,
-            reading,
-        } = selection;
-        let (envelope, target) = self.envelope(payload)?;
+        let identity = selection.identity;
+        let (clocks, reading) = (selection.clocks, selection.reading);
+        let selected = &selection;
+        let (envelope, target) = self.envelope(payload, ctx)?;
         bind_item(selected.item, &envelope)?;
         if time_lock {
             if !matches!(payload.kind, fsl_replay_base::model_check::counterexample::CounterexampleKind::TimeLock
@@ -429,10 +477,11 @@ impl<'a> TraceReplayData<'a> {
             bind_kind(selected.item, &payload.kind)?;
         }
         fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
-            &selected.subject,
+            selected.subject,
             selected.item,
             selected.temporal_clock_selections,
             clocks,
+            ctx,
         )?;
         let subject = ModelTraceSubject {
             initial: selected.subject.binding.initial.clone(),
@@ -449,7 +498,7 @@ impl<'a> TraceReplayData<'a> {
         };
         let result = match self.wire(
             TraceWireSubject {
-                selected: &selected.subject,
+                selected: selected.subject,
                 identity,
                 envelope: &envelope,
                 model: target.is_some(),
@@ -459,28 +508,29 @@ impl<'a> TraceReplayData<'a> {
             selected.temporal_clock_selections,
             clocks,
             owner,
-            cancel,
+            ctx,
         )? {
             PreparedTraceReplay::Retained => replay::replay_checked_source_model_trace(
-                &selected.subject,
+                selected.subject,
                 &envelope,
                 stutter,
                 identity,
-                cancel,
+                ctx,
             )?,
             PreparedTraceReplay::Wire {
                 wire,
                 supply,
                 emission_selections,
                 native_clause,
+                storage: _wire_storage,
             } => {
                 if native_clause {
                     replay::replay_checked_source_model_trace(
-                        &selected.subject,
+                        selected.subject,
                         &envelope,
                         stutter,
                         identity,
-                        cancel,
+                        ctx,
                     )?
                 } else {
                     let wire = *wire;
@@ -495,7 +545,7 @@ impl<'a> TraceReplayData<'a> {
                             },
                             selected.subject.reference_budget.clone(),
                             limits,
-                            cancel,
+                            ctx.bounds().cancel(),
                         ),
                         (None, None) => {
                             crate::source_replay::replay_model_trace_with_temporal_selections(
@@ -508,7 +558,7 @@ impl<'a> TraceReplayData<'a> {
                                 selected.subject.reference_budget.clone(),
                                 &emission_selections,
                                 limits,
-                                cancel,
+                                ctx.bounds().cancel(),
                             )
                         }
                         (Some(supply), Some(target)) => replay::replay_model_subject_from_package(
@@ -523,7 +573,7 @@ impl<'a> TraceReplayData<'a> {
                             fsl_replay_certificate_check::model_check::replay::ReplayControls {
                                 reference_budget: selected.subject.reference_budget.clone(),
                                 replay_limits: limits,
-                                cancel,
+                                ctx,
                             },
                         ),
                         (Some(supply), None) => replay::replay_model_trace_from_package(
@@ -537,7 +587,7 @@ impl<'a> TraceReplayData<'a> {
                             fsl_replay_certificate_check::model_check::replay::ReplayControls {
                                 reference_budget: selected.subject.reference_budget.clone(),
                                 replay_limits: limits,
-                                cancel,
+                                ctx,
                             },
                         ),
                     }?
@@ -564,9 +614,9 @@ impl<'a> TraceReplayData<'a> {
         clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
         payload: &TemporalCounterexample<fsl_eval::simulation::protocol::ProtocolTransition>,
         owner: &mut OutputAdmission,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
-        let (envelope, target) = self.envelope(payload)?;
+        let (envelope, target) = self.envelope(payload, ctx)?;
         bind_item(selected.item.as_ref(), &envelope)?;
         bind_kind(selected.item.as_ref(), &payload.kind)?;
         fsl_replay_certificate_check::certificate::clock_selection::validate_settlement_clocks(
@@ -574,6 +624,7 @@ impl<'a> TraceReplayData<'a> {
             selected.item.as_ref(),
             selected.temporal_clock_selections,
             clocks,
+            ctx,
         )?;
         let native = &selected.subject;
         let subject = ProtocolTraceSubject {
@@ -600,6 +651,7 @@ impl<'a> TraceReplayData<'a> {
             supply,
             emission_selections,
             native_clause: _,
+            storage: _wire_storage,
         } = self.wire(
             TraceWireSubject {
                 selected: &native.model,
@@ -612,7 +664,7 @@ impl<'a> TraceReplayData<'a> {
             selected.temporal_clock_selections,
             clocks,
             owner,
-            cancel,
+            ctx,
         )?
         else {
             return Err(fault("protocol-replay-requires-package"));
@@ -637,20 +689,28 @@ impl<'a> TraceReplayData<'a> {
                         .protocol_definition(&native.protocol)
                         .and_then(|definition| match definition {
                             fsl_eval::simulation::model::ProtocolDefinition::Package(form) => {
-                                owner.package().node_key(form.protocol.clause())
+                                Some(owner.package().node_key(
+                                    form.protocol.clause(),
+                                    ctx.bounds(),
+                                    ctx.builder(),
+                                ))
                             }
                             _ => None,
-                        }),
+                        })
+                        .transpose()
+                        .map_err(|stop| replay::stop_refusal(ctx, stop))?
+                        .flatten(),
                 }
                 .ok_or_else(|| fault("settlement-protocol-repeat-owner"))?;
-                Ok::<_, ReplayRefusal>(OccurrenceKey::new(
-                    node,
-                    filament_exact::Origin::new(
-                        filament_exact::Role::new("repeat"),
-                        u64::try_from(repeat.index())
-                            .map_err(|_| fault("settlement-protocol-repeat-index"))?,
-                    ),
-                ))
+                let (bounds, storage) = (ctx.bounds(), ctx.builder());
+                let ordinal = u64::try_from(repeat.index())
+                    .map_err(|_| fault("settlement-protocol-repeat-index"))?;
+                let origin = filament_exact::Role::construct("repeat".to_owned(), bounds, storage)
+                    .and_then(|role| {
+                        filament_exact::Origin::construct(role, ordinal, bounds, storage)
+                    })
+                    .map_err(|stop| replay::stop_refusal(ctx, stop))?;
+                Ok::<_, ReplayRefusal>(OccurrenceKey::new(node, origin))
             })
             .transpose()?;
         let result = if let (Some(target), Some(occurrence)) = (&target, &protocol_occurrence) {
@@ -670,7 +730,7 @@ impl<'a> TraceReplayData<'a> {
                         native.model.reference_budget.clone(),
                         &emission_selections,
                         replay_limits,
-                        cancel,
+                        ctx.bounds().cancel(),
                     )
                 }
                 Some(supply) => replay::replay_protocol_model_subject_from_package(
@@ -686,7 +746,7 @@ impl<'a> TraceReplayData<'a> {
                     fsl_replay_certificate_check::model_check::replay::ReplayControls {
                         reference_budget: native.model.reference_budget.clone(),
                         replay_limits,
-                        cancel,
+                        ctx,
                     },
                 ),
             }
@@ -703,7 +763,7 @@ impl<'a> TraceReplayData<'a> {
                         target,
                         native.model.reference_budget.clone(),
                         replay_limits,
-                        cancel,
+                        ctx.bounds().cancel(),
                     )
                 }
                 (None, None) => {
@@ -717,7 +777,7 @@ impl<'a> TraceReplayData<'a> {
                         native.model.reference_budget.clone(),
                         &emission_selections,
                         replay_limits,
-                        cancel,
+                        ctx.bounds().cancel(),
                     )
                 }
                 (Some(supply), Some(target)) => {
@@ -733,7 +793,7 @@ impl<'a> TraceReplayData<'a> {
                         fsl_replay_certificate_check::model_check::replay::ReplayControls {
                             reference_budget: native.model.reference_budget.clone(),
                             replay_limits,
-                            cancel,
+                            ctx,
                         },
                     )
                 }
@@ -748,7 +808,7 @@ impl<'a> TraceReplayData<'a> {
                     fsl_replay_certificate_check::model_check::replay::ReplayControls {
                         reference_budget: native.model.reference_budget.clone(),
                         replay_limits,
-                        cancel,
+                        ctx,
                     },
                 ),
             }
@@ -772,12 +832,19 @@ fn bind_trace_limits(
     subject: fsl_eval::simulation::model::SubjectRunLimits,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
-    let mut stage = crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner)?;
+    let mut stage = crate::graph_settlement_replay::bind_subject_limits(stage, subject, owner, ctx, storage)?;
     crate::graph_settlement_replay::bind_settings(
         &mut stage,
-        &[(fsl_foundation::Setting::IdentityInputBytes.name(), identity.input_bytes)],
+        &[(
+            fsl_foundation::Setting::IdentityInputBytes.name(),
+            identity.input_bytes,
+        )],
         owner,
+        ctx,
+        storage,
     )?;
     Ok(stage)
 }
@@ -843,16 +910,22 @@ pub(crate) fn documents(
     selected: &CheckedSubject<'_>,
     excluded: &[DocumentRef],
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<Vec<Vec<u8>>, ReplayRefusal> {
     let mut result = Vec::new();
     for document in selected.binding.packages.values() {
-        let mut counter = ByteCount(0);
-        serde_json::to_writer(&mut counter, document.tree()).expect("JSON length is measurable");
-        admit(&mut result, counter.0, owner)?;
+        let mut counter = ByteCount { bytes: 0, bounds: ctx.bounds(), stop: None };
+        let measured = serde_json::to_writer(&mut counter, document.tree());
+        if let Some(stop) = counter.stop {
+            return Err(replay::stop_refusal(ctx, stop));
+        }
+        measured.map_err(|_| ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+        admit(&mut result, counter.bytes, owner, storage)?;
         let mut bytes = Vec::new();
-        bytes.try_reserve_exact(counter.0).map_err(|_| {
+        bytes.try_reserve_exact(counter.bytes).map_err(|_| {
             ReplayRefusal::ReplayMaterializationHostAllocationFailed {
-                requested: counter.0,
+                requested: counter.bytes,
             }
         })?;
         serde_json::to_writer(&mut bytes, document.tree())
@@ -860,10 +933,11 @@ pub(crate) fn documents(
         result.push(bytes);
     }
     for (name, bytes) in selected.binding.snapshots {
+        replay::poll_cancel(ctx)?;
         if excluded.contains(name) {
             continue;
         }
-        admit(&mut result, bytes.len(), owner)?;
+        admit(&mut result, bytes.len(), owner, storage)?;
         let mut retained = Vec::new();
         retained.try_reserve_exact(bytes.len()).map_err(|_| {
             ReplayRefusal::ReplayMaterializationHostAllocationFailed {
@@ -881,20 +955,15 @@ fn admit(
     output: &mut Vec<Vec<u8>>,
     bytes: usize,
     owner: &mut OutputAdmission,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<(), ReplayRefusal> {
-    let work = u64::try_from(bytes)
-        .ok()
-        .and_then(|n| n.checked_add(1))
-        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
     owner
-        .admit_work(work)
+        .admit_projected_nodes(1)
         .map_err(ReplayRefusal::OutputAdmission)?;
     let initialized = bytes
         .checked_add(std::mem::size_of::<Vec<u8>>())
         .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-    owner
-        .admit_output_materialization(initialized)
-        .map_err(ReplayRefusal::OutputAdmission)?;
+    reserve_wire_storage(storage, initialized)?;
     output.try_reserve_exact(1).map_err(|_| {
         ReplayRefusal::ReplayMaterializationHostAllocationFailed {
             requested: initialized,
@@ -902,11 +971,29 @@ fn admit(
     })
 }
 
-struct ByteCount(usize);
-impl std::io::Write for ByteCount {
+pub(crate) fn reserve_wire_storage(
+    storage: &mut filament_exact::StorageLease,
+    bytes: usize,
+) -> Result<(), ReplayRefusal> {
+    let needed = storage.bytes()
+        .checked_add(filament_exact::length_amount(bytes))
+        .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
+    storage.resize(needed).map_err(ReplayRefusal::ValueMaterialization)
+}
+
+struct ByteCount<'a> {
+    bytes: usize,
+    bounds: &'a filament_exact::Bounds,
+    stop: Option<filament_exact::Stop>,
+}
+impl std::io::Write for ByteCount<'_> {
     fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
-        self.0 = self
-            .0
+        if let Err(stop) = self.bounds.poll() {
+            self.stop = Some(stop);
+            return Err(std::io::Error::other("replay document sizing stopped"));
+        }
+        self.bytes = self
+            .bytes
             .checked_add(bytes.len())
             .ok_or_else(|| std::io::Error::other("JSON byte count overflow"))?;
         Ok(bytes.len())

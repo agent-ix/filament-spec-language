@@ -454,7 +454,7 @@ impl UrgencyFacts {
 }
 
 /// Everything the checker keeps beside one provider timed model.
-#[derive(Clone, Default)]
+#[derive(Default)]
 pub struct TimedModelFacts {
     pub(crate) clocks: Vec<ClockFieldFacts>,
     pub(crate) guards: Vec<GuardFacts>,

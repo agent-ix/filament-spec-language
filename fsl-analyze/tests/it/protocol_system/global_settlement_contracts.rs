@@ -2,6 +2,7 @@
 //! The global pending-at-Finish join is independent of ordinary deadlock.
 
 use super::*;
+use filament_exact::Cancel;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{GlobalConformanceRequest, ProofCertificate, RunStats};
 
@@ -48,8 +49,7 @@ fn pending_case() -> Case {
 
 fn owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: 10_000_000,
     })
 }
 
@@ -73,7 +73,7 @@ fn native_outcome(
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
     )
     .expect("the native protocol search completes")
 }
@@ -99,6 +99,7 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                 };
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &crate::route::TestRoot::with_cancel(&cancel).exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -106,6 +107,7 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the same checked protocol owner");
                 let (_, claim) = protocol_anchor(&case.checked, "P");
                 let limits = ModelCheckLimits::default();
@@ -119,7 +121,6 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                     max_store_buffer: None,
                     max_messages: None,
                     max_live_instances: None,
-                    cancel: &cancel,
                 };
                 let ordinary = settle_protocol_check(
                     ModelCheckOutcome::Holds {
@@ -129,7 +130,6 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                     fsl_replay::ProtocolSettlementRequest {
                         certificate: &certificate,
                         limits: &limits,
-                        cancel: &cancel,
                         clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                         replay: Err(ReplayRefusal::Fault(
                             filament_semantic_value::catalog::InternalFault::new(
@@ -139,14 +139,19 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                         )),
                     },
                     &mut owner(),
+                    &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
                 )
                 .expect("ordinary deadlock proof checks its real closure");
                 assert_eq!(ordinary.label(), ResultLabel::Proved);
                 assert!(ordinary.counterexample().is_none());
                 for candidate in holding_candidates(proof, stats) {
-                    let record =
-                        fsl_replay::settle_global_conformance(candidate, &request, &mut owner())
-                            .expect("the independent global check completes");
+                    let record = fsl_replay::settle_global_conformance(
+                        candidate,
+                        &request,
+                        &mut owner(),
+                        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+                    )
+                    .expect("the independent global check completes");
                     assert_eq!(record.label(), ResultLabel::Refuted);
                     let witness = record
                         .counterexample()
@@ -155,8 +160,12 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                         .prefix
                         .iter()
                         .any(|step| step.transition.kind() == StepKind::Send));
-                    let replay = fsl_replay::replay_global_conformance(&request, &witness)
-                        .expect("the same checked-owner global witness replays");
+                    let replay = fsl_replay::replay_global_conformance(
+                        &request,
+                        &witness,
+                        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+                    )
+                    .expect("the same checked-owner global witness replays");
                     assert!(matches!(
                         replay.settlement(),
                         ModelTraceObservation::Reproduced { .. }
@@ -173,6 +182,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     let case = pending_case();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("P"),
+        &crate::route::TestRoot::new().exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -180,6 +190,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the original checked protocol");
     let (_, claim) = protocol_anchor(&case.checked, "P");
     let cancel = Cancel::new();
@@ -200,14 +211,18 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         max_store_buffer: None,
         max_messages: None,
         max_live_instances: None,
-        cancel: &cancel,
     };
     let candidate = || ModelCheckOutcome::BoundReached {
         depth: 1,
         stats: RunStats::default(),
     };
-    let cut = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
-        .expect("the original state ceiling is a typed stop");
+    let cut = fsl_replay::settle_global_conformance(
+        candidate(),
+        &request,
+        &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the original state ceiling is a typed stop");
     assert!(matches!(
         cut.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
@@ -225,8 +240,13 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         ..ModelCheckLimits::default()
     };
     request.limits = &transitions;
-    let cut = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
-        .expect("the original transition ceiling is a typed stop");
+    let cut = fsl_replay::settle_global_conformance(
+        candidate(),
+        &request,
+        &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the original transition ceiling is a typed stop");
     assert!(matches!(
         cut.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
@@ -247,6 +267,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         },
         &request,
         &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("an existing native stop has precedence");
     assert!(matches!(
@@ -263,6 +284,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         },
         &request,
         &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("an undecided native result does not run the positive join");
     assert!(matches!(
@@ -272,19 +294,22 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     assert!(undecided.counterexample().is_none());
     let original_limits = ModelCheckLimits::default();
     request.limits = &original_limits;
-    let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
-    });
-    let denied = fsl_replay::settle_global_conformance(candidate(), &request, &mut denied_owner)
-        .expect_err("the original owner refuses native scan storage");
+    let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits { projected_nodes: 0 });
+    let denied = fsl_replay::settle_global_conformance(
+        candidate(),
+        &request,
+        &mut denied_owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect_err("the original owner refuses native scan storage");
     assert!(matches!(
         denied.replay_refusal(),
         Some(ReplayRefusal::OutputAdmission(_))
     ));
-    assert_eq!(denied_owner.output_bytes(), 0);
+    assert_eq!(denied_owner.projected_nodes(), 0);
     let mut expansion_certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("P"),
+        &crate::route::TestRoot::with_cancel(&cancel).exec(),
         &[],
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -292,6 +317,7 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         None,
         None,
     )
+    .expect("certificate request stays within route bounds")
     .expect("the same protocol with its native candidate ceiling");
     expansion_certificate
         .subject
@@ -300,9 +326,13 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
         .expansion
         .max_candidates = 0;
     request.subject = &expansion_certificate.subject;
-    let expansion_denial =
-        fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
-            .expect_err("a native expansion refusal is not absence of pending delivery");
+    let expansion_denial = fsl_replay::settle_global_conformance(
+        candidate(),
+        &request,
+        &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect_err("a native expansion refusal is not absence of pending delivery");
     assert!(matches!(
         expansion_denial.replay_refusal(),
         Some(ReplayRefusal::NativeExpansion(_))
@@ -310,19 +340,29 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     request.subject = &certificate.subject;
     let foreign = OccurrenceKey::new(
         claim.node().clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("declaration"), 1),
+        fsl_replay_base::test_support::fixture_origin("declaration", 1),
     );
     request.claim = &foreign;
-    let refused = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
-        .expect_err("a different global occurrence is not this claim");
+    let refused = fsl_replay::settle_global_conformance(
+        candidate(),
+        &request,
+        &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect_err("a different global occurrence is not this claim");
     assert!(
         matches!(refused.replay_refusal(), Some(ReplayRefusal::ModelTrace(reason))
         if matches!(reason.as_ref(), ModelTraceRefusal::ItemIdentity { .. }))
     );
     request.claim = &claim;
     cancel.cancel(filament_exact::CancelCause::Requested);
-    let cancelled = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
-        .expect("the original cancellation interrupts the positive join");
+    let cancelled = fsl_replay::settle_global_conformance(
+        candidate(),
+        &request,
+        &mut owner(),
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("the original cancellation interrupts the positive join");
     assert!(matches!(
         cancelled.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled {
@@ -365,6 +405,7 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                 };
                 let certificate = fsl_analyze::model_check::protocol_certificate_request(
                     crate::package_protocol_forms::copied_subject(route),
+                    &crate::route::TestRoot::with_cancel(&cancel).exec(),
                     &[],
                     ModelCheckItem::DeadlockFreedom,
                     None,
@@ -372,6 +413,7 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                     None,
                     None,
                 )
+                .expect("certificate request stays within route bounds")
                 .expect("the same checked protocol owner");
                 let (_, claim) = protocol_anchor(&case.checked, "P");
                 let limits = ModelCheckLimits::default();
@@ -385,7 +427,6 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                     max_store_buffer: None,
                     max_messages: None,
                     max_live_instances: None,
-                    cancel: &cancel,
                 };
                 for (candidate, expected) in holding_candidates(proof, stats).into_iter().zip([
                     ResultLabel::Proved,
@@ -393,9 +434,13 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                     ResultLabel::Inconclusive,
                     ResultLabel::Inconclusive,
                 ]) {
-                    let record =
-                        fsl_replay::settle_global_conformance(candidate, &request, &mut owner())
-                            .expect("complete absence adds no certificate authority");
+                    let record = fsl_replay::settle_global_conformance(
+                        candidate,
+                        &request,
+                        &mut owner(),
+                        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+                    )
+                    .expect("complete absence adds no certificate authority");
                     assert_eq!(record.label(), expected);
                     if expected == ResultLabel::Proved {
                         assert!(matches!(

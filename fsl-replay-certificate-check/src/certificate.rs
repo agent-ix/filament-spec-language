@@ -32,6 +32,7 @@ pub(crate) mod automaton;
 mod check;
 pub mod closed_form;
 pub mod closure;
+pub(crate) mod exact_ops;
 pub(crate) mod hyper_match;
 pub mod product;
 mod recording;
@@ -103,7 +104,6 @@ mod tests {
             R::Hybrid(Hybrid::WitnessUnique),
             R::Hybrid(Hybrid::WitnessGuard),
             R::Hybrid(Hybrid::WitnessViolation),
-            R::Hybrid(Hybrid::WorkLimit),
         ];
         for rule in &rules {
             match rule {
@@ -150,8 +150,7 @@ mod tests {
                     | Hybrid::WitnessPicard
                     | Hybrid::WitnessUnique
                     | Hybrid::WitnessGuard
-                    | Hybrid::WitnessViolation
-                    | Hybrid::WorkLimit => {}
+                    | Hybrid::WitnessViolation => {}
                 },
             }
         }
@@ -409,47 +408,14 @@ mod tests {
     #[trace("TC-556", "FR-149-AC-8")]
     #[test]
     fn an_undetermined_step_verdict_serializes_as_the_wire_form_table_lists() {
-        use crate::refinement::map::{EvalFailure, MappingRowRef, MappingUndetermined};
-        use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
-        use fsl_eval::simulation::model::ClauseOutcome;
-
-        let kinds = [
-            (
-                FailedStep::Undetermined(undetermined_step(Undetermined::Mapping(Box::new(
-                    MappingUndetermined {
-                        row: MappingRowRef::Object {
-                            concrete_type: filament_checked::key::DeclarationKey {
-                                package: "p".to_owned(),
-                                node: "Counter".to_owned(),
-                            },
-                        },
-                        object: None,
-                        cause: EvalFailure::Evaluation(Box::new(ClauseOutcome::Incomplete(
-                            Incomplete {
-                                limit_kind: LimitKind::IntegerBits,
-                                limit: 8,
-                                consumed: 8,
-                                next_charge: Integer::from(1_i64),
-                                charge_point: ChargePoint::GraphExpand,
-                            },
-                        ))),
-                    },
-                )))),
-                serde_json::json!({
-                    "kind": "Undetermined",
-                    "cause": "MappingUndetermined",
-                    "evaluation": {"outcome": "incomplete", "limit": "integer_bits"},
-                }),
-            ),
-            (
-                FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor)),
-                serde_json::json!({
-                    "kind": "Undetermined",
-                    "cause": "UndecidedSuccessor",
-                    "evaluation": {"outcome": "refused"},
-                }),
-            ),
-        ];
+        let kinds = [(
+            FailedStep::Undetermined(undetermined_step(Undetermined::UndecidedSuccessor)),
+            serde_json::json!({
+                "kind": "Undetermined",
+                "cause": "UndecidedSuccessor",
+                "evaluation": {"outcome": "refused"},
+            }),
+        )];
         let published = |path: &str| -> serde_json::Value {
             let bytes = filament_specification::published_file(path).expect("FSpec publishes it");
             serde_json::from_slice(bytes).expect("the schema is JSON")

@@ -3,6 +3,7 @@
 
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{BarePackage, BareSupply, TaskInputRefusal, V2ReadLimits};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 
@@ -48,7 +49,9 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let (mut selected, package) = package_selection(&workspace, &request["request"]);
     let model = crate::zone_search::rpc_document();
-    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("original RPC model");
+    let packages =
+        fsl_model_intake::package_input([model.as_slice()], fixture_bounds(), fixture_storage())
+            .expect("original RPC model");
     let original_package =
         fsl_package::admit_checked_package(&package, &packages, V2ReadLimits::fixture())
             .expect("original genuine package");
@@ -58,8 +61,13 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
         .iter()
         .map(|node| node.node_id.clone())
         .collect();
-    let keys =
-        fsl_package_base::wire_id::WireGraph::with_operand_rows(&ids, &graph.operand_rows).unwrap();
+    let keys = fsl_package_base::wire_id::WireGraph::with_operand_rows(
+        &ids,
+        &graph.operand_rows,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
     let declaration = original_package
         .claim_names()
         .unwrap()
@@ -67,7 +75,11 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
         .find(|row| row.name.as_ref() == "TaskClaim")
         .expect("authentic task occurrence");
     let target = keys
-        .key(&declaration.declaration)
+        .key(
+            &declaration.declaration,
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("original task structural identity");
     let mut wire: Value = serde_json::from_slice(&package).unwrap();
     let at = wire["semantic_graph"]["nodes"]
@@ -78,7 +90,11 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
         .find_map(|(at, node)| {
             let id: filament_contract_model::CheckedNodeId =
                 serde_json::from_value(node["node_id"].clone()).unwrap();
-            (keys.key_in_row(at, &id).ok().as_ref() == Some(&target)).then_some(at)
+            (keys
+                .key_in_row(at, &id, fixture_bounds(), fixture_storage())
+                .expect("the admitted task row identity fits fixture bounds")
+                == target)
+            .then_some(at)
         })
         .expect("the exact authenticated task node, resolving its own operand row");
     assert_eq!(
@@ -88,16 +104,20 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let bytes = serde_json::to_vec(&wire).unwrap();
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, V2ReadLimits::fixture())
         .expect("exact integer beyond native u64 remains a strictly admitted task fact");
-    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let original_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, original_storage) = V2ReadLimits::fixture().execution_resources(original_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(workspace.path(&format!("{HANDOFF}/identities.json"))).unwrap(),
         &admitted,
-        &mut original,
+        original_bounds,
+        &original_storage,
     )
     .expect("original genuine identities still join");
     let equality = ReadEqualityRows::read(
         &std::fs::read(workspace.path(&format!("{HANDOFF}/equality.json"))).unwrap(),
         &admitted,
+        original_bounds,
+        &original_storage,
     )
     .expect("original genuine equality witnesses");
     let bare = BarePackage::new(&admitted)
@@ -106,10 +126,17 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut original,
+            original_bounds,
+            &original_storage,
         )
         .expect("authentic source-free task supply");
-    let direct = PackageModelInput::of(&bare, &packages, ModelNormalizationLimits::default());
+    let direct = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        ModelNormalizationLimits::default(),
+        original_bounds,
+        &original_storage,
+    );
     assert!(
         matches!(
             direct,

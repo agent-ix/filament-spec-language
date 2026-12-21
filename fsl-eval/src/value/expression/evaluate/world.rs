@@ -51,33 +51,37 @@ impl<'a> World<'a> {
     }
 
     /// The position of `field` among the fields of the record `declaration`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel stop of the bounded declaration lookup.
     #[implements("FR-940-AC-78")]
-    pub(crate) fn record_slot(self, declaration: NodeKey, field: &RecordField) -> Option<usize> {
-        match self {
+    pub(crate) fn record_slot(
+        self,
+        declaration: NodeKey,
+        field: &RecordField,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<usize>, filament_exact::Stop> {
+        let types = match self {
             Self::Checked {
                 scope, types: None, ..
-            } => scope.record_slot(&declaration, field),
-            Self::Bytes(world) => {
-                let CompositeShape::Record(fields) = world.types().composite(declaration)?.shape()
-                else {
-                    return None;
-                };
-                fields
-                    .iter()
-                    .position(|candidate| candidate.name() == field.name())
-            }
+            } => return Ok(scope.record_slot(&declaration, field)),
+            Self::Bytes(world) => world.types(),
             Self::Checked {
                 types: Some(types), ..
             }
-            | Self::BytesWithTypes { types, .. } => {
-                let CompositeShape::Record(fields) = types.composite(declaration)?.shape() else {
-                    return None;
-                };
-                fields
-                    .iter()
-                    .position(|candidate| candidate.name() == field.name())
-            }
-        }
+            | Self::BytesWithTypes { types, .. } => types,
+        };
+        let Some(composite) = types.composite(&declaration, bounds, storage)? else {
+            return Ok(None);
+        };
+        let CompositeShape::Record(fields) = composite.shape() else {
+            return Ok(None);
+        };
+        Ok(fields
+            .iter()
+            .position(|candidate| candidate.name() == field.name()))
     }
 
     /// Whether the package selects the IEEE profile.

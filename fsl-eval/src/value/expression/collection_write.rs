@@ -16,7 +16,7 @@ use filament_checked::node::{Connective, NodeKind, Visit};
 use filament_checked::CheckedGraph;
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Outcome, Rational, Value};
+use filament_exact::{Outcome, Rational, Stop, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
@@ -24,13 +24,14 @@ use fsl_semantics::model::object_environment::ReferenceOrigins;
 use std::marker::PhantomData;
 
 use super::evaluate::{Machine, PreObservation};
-use super::{CallFailure, ClauseSetup, Meter};
+use super::{CallFailure, ClauseSetup};
+use crate::context::EvalContext;
 
 #[cfg(feature = "test-support")]
 pub mod oracle;
 
 /// Where one slot of a written collection comes from.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum Provenance {
     /// Carried from the slot `slot` of the pre-state collection `field` of
     /// the receiver: its clocks keep their values.
@@ -44,6 +45,40 @@ pub enum Provenance {
     Fresh(Vec<(ClockId, Rational)>),
 }
 
+impl Provenance {
+    /// A copy of this provenance, each clock constant copied under `bounds`
+    /// and `storage`.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(match self {
+            Self::Carried { field, slot } => Self::Carried {
+                field: field.clone(),
+                slot: *slot,
+            },
+            Self::Fresh(clocks) => Self::Fresh(copy_clocks(clocks, bounds, storage)?),
+        })
+    }
+}
+
+/// A copy of `clocks`, each constant copied under `bounds` and `storage`.
+fn copy_clocks(
+    clocks: &[(ClockId, Rational)],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Vec<(ClockId, Rational)>, Stop> {
+    let mut copied = Vec::new();
+    copied.try_reserve_exact(clocks.len()).map_err(|_| {
+        super::s6a::separation::allocation_stop::<(ClockId, Rational)>(clocks.len())
+    })?;
+    for (clock, constant) in clocks {
+        copied.push((*clock, constant.checked_copy(bounds, storage)?));
+    }
+    Ok(copied)
+}
+
 /// What a collection write writes at one pre- and post-state.
 #[derive(Debug)]
 pub enum WrittenCollection {
@@ -54,7 +89,7 @@ pub enum WrittenCollection {
     /// and never by spelling.
     Computed {
         /// The written value.
-        value: Value,
+        value: Box<Value>,
         /// Original reference-choice metadata of the computed right side.
         origins: ReferenceOrigins,
         /// Each occurrence of the written expression, in FR-145's visiting
@@ -77,6 +112,13 @@ enum Short {
     PostState,
     Undecided(Box<FamilyOutcome<Value>>),
     Fault(&'static str),
+    Stopped(Stop),
+}
+
+impl From<Stop> for Short {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 /// The write of `field` in `setup`'s clause, `written` its checked record.
@@ -85,18 +127,31 @@ pub(super) fn evaluate(
     setup: &ClauseSetup<'_>,
     field: &str,
     written: &CheckedClockWritten,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<WrittenCollection>, CallFailure> {
     let Some(right) = written_side(setup.declaration.body().root(), field) else {
         return Ok(None);
     };
-    let mut frame: Vec<Option<Value>> = setup.bindings.iter().cloned().map(Some).collect();
-    frame.resize(setup.declaration.slots().max(frame.len()), None);
+    let slots = setup.declaration.slots().max(setup.bindings.len());
+    let mut frame: Vec<Option<Value>> = Vec::new();
+    frame.try_reserve_exact(slots).map_err(|_| {
+        super::bare::package_stop(super::s6a::separation::allocation_stop::<Option<Value>>(
+            slots,
+        ))
+    })?;
+    for binding in &setup.bindings {
+        frame.push(Some(
+            binding
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .map_err(super::bare::package_stop)?,
+        ));
+    }
+    frame.resize_with(slots, || None);
     let mut walk = Walk {
         graph: package.checked(),
         clocks: package.clock_declaration_table(),
         setup,
-        meter,
+        ctx,
         frame,
         carried: Vec::new(),
     };
@@ -110,9 +165,10 @@ pub(super) fn evaluate(
         Err(Short::Fault(what)) => {
             return Err(CallFailure::Fault(InternalFault::new("S6a", what)));
         }
+        Err(Short::Stopped(stop)) => return Err(super::bare::package_stop(stop)),
     };
     Ok(Some(WrittenCollection::Computed {
-        value,
+        value: Box::new(value),
         origins,
         occurrences,
     }))
@@ -148,11 +204,11 @@ fn written_side<'a>(body: CheckedNode<'a>, field: &str) -> Option<CheckedNode<'a
     None
 }
 
-struct Walk<'w, 'a, 'm> {
+struct Walk<'w, 'a, 'm, 'b> {
     graph: &'w CheckedGraph,
     clocks: &'w fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable,
     setup: &'w ClauseSetup<'a>,
-    meter: &'m mut Meter,
+    ctx: &'m mut EvalContext<'b>,
     /// The clause's frame, each traversal's binder set while its body is
     /// walked.
     frame: Vec<Option<Value>>,
@@ -160,7 +216,12 @@ struct Walk<'w, 'a, 'm> {
     carried: Vec<(usize, Provenance)>,
 }
 
-impl Walk<'_, '_, '_> {
+impl Walk<'_, '_, '_, '_> {
+    /// A copy of `value` under the context's bounds and storage.
+    fn copy(&self, value: &Value) -> Result<Value, Short> {
+        Ok(value.checked_copy(self.ctx.bounds(), self.ctx.builder())?)
+    }
+
     /// `node`'s value on the current frame.
     fn value(&mut self, node: CheckedNode<'_>) -> Result<Value, Short> {
         self.value_preserving::<false>(node).map(|(value, _)| value)
@@ -172,6 +233,13 @@ impl Walk<'_, '_, '_> {
     ) -> Result<(Value, ReferenceOrigins), Short> {
         #[cfg(feature = "test-support")]
         oracle::note(&node, &self.frame);
+        let mut frame = Vec::new();
+        frame.try_reserve_exact(self.frame.len()).map_err(|_| {
+            super::s6a::separation::allocation_stop::<Option<Value>>(self.frame.len())
+        })?;
+        for held in &self.frame {
+            frame.push(held.as_ref().map(|value| self.copy(value)).transpose()?);
+        }
         let graph = self.graph;
         let reads: std::collections::BTreeMap<_, _> = self
             .setup
@@ -184,12 +252,15 @@ impl Walk<'_, '_, '_> {
             graph,
             Some(self.clocks),
             self.setup.current,
-            PreObservation { pre_objects: self.setup.pre, reads: Some(&reads) },
-            self.meter,
+            PreObservation {
+                pre_objects: self.setup.pre,
+                reads: Some(&reads),
+            },
+            self.ctx,
             graph.dispatch_tables(),
         )
         .with_reference_origins(self.setup.reference_origins.clone())
-        .run_frame_preserving::<PRESERVE>(node, self.frame.clone())
+        .run_frame_preserving::<PRESERVE>(node, frame)
         .map_err(|_| Short::Fault("collection-write-evaluation-fault"))?;
         match evaluation.outcome {
             FamilyOutcome::Evaluated(Outcome::Completed(value)) => Ok((value, origins)),
@@ -233,20 +304,23 @@ impl Walk<'_, '_, '_> {
                 let value = self
                     .frame
                     .get(*slot)
-                    .cloned()
-                    .flatten()
+                    .and_then(Option::as_ref)
                     .ok_or(Short::Fault("collection-write-unbound-element"))?;
+                let value = self.copy(value)?;
                 let provenance = self
                     .carried
                     .iter()
                     .rev()
                     .find(|(bound, _)| bound == slot)
-                    .map(|(_, provenance)| provenance.clone())
-                    .ok_or(Short::Fault("collection-write-unbound-element"))?;
+                    .ok_or(Short::Fault("collection-write-unbound-element"))?
+                    .1
+                    .checked_copy(self.ctx.bounds(), self.ctx.builder())?;
                 Ok((value, provenance))
             }
             (CheckedClockWritten::Fresh(clocks), NodeKind::Record { .. }) => {
-                Ok((self.value(node)?, Provenance::Fresh(clocks.clone())))
+                let value = self.value(node)?;
+                let clocks = copy_clocks(clocks, self.ctx.bounds(), self.ctx.builder())?;
+                Ok((value, Provenance::Fresh(clocks)))
             }
             _ => Err(Short::Fault("collection-write-shape")),
         }
@@ -260,7 +334,7 @@ impl Walk<'_, '_, '_> {
         run: impl FnOnce(&mut Self) -> Result<T, Short>,
     ) -> Result<T, Short> {
         if self.frame.len() <= slot {
-            self.frame.resize(slot + 1, None);
+            self.frame.resize_with(slot + 1, || None);
         }
         let held = self.frame.get_mut(slot).map(|held| held.replace(value));
         let result = run(self);
@@ -292,12 +366,12 @@ enum Then<'x, 'n> {
 
 /// [`Walk::occurrences`] as a [`Fold`] over the written record beside its
 /// expression.
-struct Occurrences<'s, 'w, 'a, 'm, 'x, 'n> {
-    walk: &'s mut Walk<'w, 'a, 'm>,
+struct Occurrences<'s, 'w, 'a, 'm, 'b, 'x, 'n> {
+    walk: &'s mut Walk<'w, 'a, 'm, 'b>,
     nodes: PhantomData<(&'x CheckedClockWritten, CheckedNode<'n>)>,
 }
 
-impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
+impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, '_, 'x, 'n> {
     type Node = (&'x CheckedClockWritten, CheckedNode<'n>);
     type Frame = Then<'x, 'n>;
     type Out = Vec<Occurrence>;
@@ -315,22 +389,21 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
                 let Value::Collection(collection) = self.walk.value(node)? else {
                     return Err(shape());
                 };
-                Ok(Entered::Done(
-                    collection
-                        .elements()
-                        .iter()
-                        .enumerate()
-                        .map(|(slot, element)| {
-                            (
-                                element.clone(),
-                                Provenance::Carried {
-                                    field: field.clone(),
-                                    slot,
-                                },
-                            )
-                        })
-                        .collect(),
-                ))
+                let elements = collection.elements();
+                let mut carried = Vec::new();
+                carried.try_reserve_exact(elements.len()).map_err(|_| {
+                    super::s6a::separation::allocation_stop::<Occurrence>(elements.len())
+                })?;
+                for (slot, element) in elements.iter().enumerate() {
+                    carried.push((
+                        self.walk.copy(element)?,
+                        Provenance::Carried {
+                            field: field.clone(),
+                            slot,
+                        },
+                    ));
+                }
+                Ok(Entered::Done(carried))
             }
             (
                 CheckedClockWritten::Literal { occurrences, .. },
@@ -415,9 +488,9 @@ impl<'x, 'n> Fold for Occurrences<'_, '_, '_, '_, 'x, 'n> {
                 let source = kids.first_mut().map(core::mem::take).unwrap_or_default();
                 let mut kept = Vec::new();
                 for (value, provenance) in source {
+                    let bound = self.walk.copy(&value)?;
                     if matches!(
-                        self.walk
-                            .bound(slot, value.clone(), |walk| walk.value(body))?,
+                        self.walk.bound(slot, bound, |walk| walk.value(body))?,
                         Value::Boolean(true)
                     ) {
                         kept.push((value, provenance));

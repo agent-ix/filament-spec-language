@@ -3,7 +3,7 @@
 //! clocks, the reductions EN-6 does not apply, and strong fairness read
 //! over time.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::Cancel;
 use fsl_analyze::model_check::admit;
 use fsl_analyze::zone_check::{
     canonical_symbolic_state, Bound, Dbm, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRefusal,
@@ -18,6 +18,7 @@ use fsl_replay::{
     InconclusiveCause, ProofBasis, SymmetryRefusal, TerminalValue, UnavailabilityCause,
     ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::reductions::{Reductions, SymmetryDeclaration};
 use ix_trace_rs::trace;
 
@@ -62,18 +63,21 @@ const CLOCKED: ClaimHeader = (TIMED, "using tt over (t: M::Call) clock \"model-t
 
 /// `outcome` settles V-8 naming symmetry, with no state stored.
 fn refused_symmetry(outcome: ZoneCheckOutcome<serde_json::Value>) {
-    assert!(
-        matches!(
-            outcome,
-            ZoneCheckOutcome::Reduction {
-                cause: ZoneReduction::Unsupported {
-                    reduction: ReductionKind::Symmetry
-                },
-                stats,
-            } if stats.symbolic_states == 0
+    match outcome {
+        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(cause),
+        outcome => assert!(
+            matches!(
+                outcome,
+                ZoneCheckOutcome::Reduction {
+                    cause: ZoneReduction::Unsupported {
+                        reduction: ReductionKind::Symmetry
+                    },
+                    stats,
+                } if stats.symbolic_states == 0
+            ),
+            "{outcome:?}"
         ),
-        "{outcome:?}"
-    );
+    }
 }
 
 fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
@@ -81,6 +85,7 @@ fn stored(outcome: &ZoneCheckOutcome<serde_json::Value>) -> u64 {
         ZoneCheckOutcome::Holds { stats, .. }
         | ZoneCheckOutcome::HoldsReduced { stats, .. }
         | ZoneCheckOutcome::Violated { stats, .. } => stats.symbolic_states,
+        ZoneCheckOutcome::Stopped { cause, .. } => std::panic::panic_any(*cause),
         other => panic!("expected a completed run, got {other:?}"),
     }
 }
@@ -140,12 +145,12 @@ fn symmetry_permutes_each_timer_with_its_clock() {
                 fsl_replay::CertifiedItem::DeadlockFreedom,
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &cancel,
             );
             request.obligation.reductions = swap().obligation_identity();
             request
         },
         &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -163,18 +168,22 @@ fn symmetry_permutes_each_timer_with_its_clock() {
     // The first `arm`'s target canonicalises by the swap, so the reduced
     // path's second step is lifted to the other timer's `arm`.
     let system = latching.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec)
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let group = admit(&system, &swap().symmetry).expect("the declaration admits");
     let initial = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
+        .initial(&exec)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let first = timed
-        .guarded_steps(initial.discrete())
-        .expect("steps")
+        .guarded_steps(initial.discrete(), &mut exec)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let (_, _, permutation) =
-        canonical_symbolic_state(&timed, &group, first.post(), &Dbm::zero(3)).expect("canonical");
+        canonical_symbolic_state(&timed, &group, first.post(), &Dbm::zero(3), &exec)
+            .expect("canonical");
     assert_ne!(permutation, Permutation::identity());
     let plain = violated(deadlock(&latching));
     let lifted = violated(deadlock_with(&latching, &swap()));
@@ -285,15 +294,18 @@ fn a_fair_claim_over_a_timer_is_decided_under_symmetry() {
 fn a_state_and_its_swapped_image_canonicalise_equal() {
     let world = timers(false);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec)
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let group = admit(&system, &swap().symmetry).expect("the declaration admits");
     let initial = timed
-        .initial()
-        .expect("the fixture native initial domain constructs")
+        .initial(&exec)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .remove(0);
     let armed: Vec<_> = timed
-        .guarded_steps(initial.discrete())
-        .expect("steps")
+        .guarded_steps(initial.discrete(), &mut exec)
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
         .into_iter()
         .filter(|step| step.transition().operation().contains("Call/arm\""))
         .collect();
@@ -329,16 +341,17 @@ fn a_state_and_its_swapped_image_canonicalise_equal() {
         .expect("in range");
     assert_ne!(image, zone);
     let (left, left_zone, _) =
-        canonical_symbolic_state(&timed, &group, first.post(), &zone).expect("canonical");
+        canonical_symbolic_state(&timed, &group, first.post(), &zone, &exec).expect("canonical");
     let (right, right_zone, _) =
-        canonical_symbolic_state(&timed, &group, second.post(), &image).expect("canonical");
+        canonical_symbolic_state(&timed, &group, second.post(), &image, &exec).expect("canonical");
     let key = |state| {
         system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
-            .expect("a key")
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
             .0
     };
     assert_eq!(key(&left), key(&right));
@@ -395,12 +408,12 @@ fn partial_order_reduction_and_a_constraint_are_not_applied() {
                 fsl_replay::CertifiedItem::DeadlockFreedom,
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &cancel,
             );
             request.obligation.reductions = por.obligation_identity();
             request
         },
         &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Unsupported(cause) = record.value().native_value() else {
@@ -456,10 +469,8 @@ fn strong_fairness_reads_enabledness_between_positions() {
     );
     let total = delays(&counterexample)[lasso.entry..]
         .iter()
-        .fold(Rational::from_integer(Integer::zero()), |sum, delay| {
-            sum.add(delay)
-        });
-    assert_eq!(total, Rational::from_integer(Integer::one()));
+        .fold(fixture_rational(0, 1), |sum, delay| fixture_add(&sum, delay));
+    assert_eq!(total, fixture_rational(1, 1));
     let settlement = replay(&weak, &counterexample).expect("replays");
     assert!(reproduced(&settlement), "{settlement:?}");
 
@@ -547,12 +558,12 @@ fn symmetry_admission_is_judged_before_the_search() {
                 fsl_replay::CertifiedItem::DeadlockFreedom,
                 CertificateCheckLimits::default(),
                 Default::default(),
-                &cancel,
             );
             request.obligation.reductions = swap().obligation_identity();
             request
         },
         &mut output_admission,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(
@@ -579,8 +590,8 @@ fn symmetry_admission_is_judged_before_the_search() {
     assert!(
         matches!(
             deadlock_result(&world, &unknown),
-            Err(ZoneCheckRefusal::Symmetry(
-                SymmetryRefusal::UnknownKey { .. }
+            Err(crate::zone_search::ZoneFixtureFailure::Check(
+                ZoneCheckRefusal::Symmetry(SymmetryRefusal::UnknownKey { .. })
             ))
         ),
         "{:?}",

@@ -37,6 +37,8 @@ pub fn prepare_package_history<'a>(
     view: RefinementView<'a>,
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PreparedPackageHistory<'a>, PackageRefinementRefusal> {
     if view.histories().is_empty() {
         return Ok(PreparedPackageHistory {
@@ -46,12 +48,19 @@ pub fn prepare_package_history<'a>(
         });
     }
     let world = input.refinement_world();
-    input.with_refinement_history_preparation(|graph, operations, preparation| {
+    input.with_refinement_history_preparation(bounds, storage, |graph, operations, preparation| {
         let ((histories, fields), steps) =
             package.read_refinement_rows(view, graph, world, preparation, |reader| {
                 let mut histories = Vec::new();
                 for row in view.histories() {
-                    let history = history_row(view.name(), row, reader, operations, input)?;
+                    let history = history_row(
+                        view.name(),
+                        row,
+                        reader,
+                        operations,
+                        input,
+                        (bounds, storage),
+                    )?;
                     reader.push(&mut histories, history)?;
                 }
                 order_histories(&mut histories, reader)?;
@@ -89,6 +98,7 @@ fn history_row<'a>(
     reader: &RefinementProjector<'_>,
     operations: &OperationTable,
     input: &'a PackageModelInput<'_>,
+    route: Route<'_>,
 ) -> Result<PackageHistory<'a>, PackageRefinementRefusal> {
     let (object_type, receiver) = reader.object(&row.concrete_type)?;
     let (declared, initial) = reader.initial(row)?;
@@ -106,6 +116,7 @@ fn history_row<'a>(
             &receiver,
             &declaring_id,
             name,
+            route,
         )?;
         for view in &model.views {
             reader.work(view.view.domain_package().records.len())?;
@@ -144,10 +155,13 @@ fn selected_operation<'a>(
     receiver: &EffectiveId,
     declaring: &EffectiveId,
     name: &str,
+    (bounds, storage): Route<'_>,
 ) -> Result<&'a OperationDeclaration, PackageRefinementRefusal> {
     let refused = || PackageRefinementRefusal::Unsupported("history operation declaration");
-    let mut comparison = || reader.work(1);
-    if !types.conforms_with_work_ref(receiver, declaring, &mut comparison)? {
+    let conforms = |sub: &EffectiveId, sup: &EffectiveId| {
+        types.conforms(sub, sup, bounds, storage).map_err(stopped)
+    };
+    if !conforms(receiver, declaring)? {
         return Err(refused());
     }
     let operation = declared_operation(reader, operations, declaring, name)?.ok_or_else(refused)?;
@@ -156,8 +170,8 @@ fn selected_operation<'a>(
     for candidate in types.object_types() {
         reader.work(1)?;
         let candidate = candidate.key_ref();
-        if types.conforms_with_work_ref(receiver, candidate, &mut comparison)?
-            && !types.conforms_with_work_ref(declaring, candidate, &mut comparison)?
+        if conforms(receiver, candidate)?
+            && !conforms(declaring, candidate)?
             && declared_operation(reader, operations, candidate, name)?.is_some()
         {
             return Err(refused());
@@ -241,4 +255,19 @@ fn compare_history(
         }
     }
     Ok(Ordering::Equal)
+}
+
+/// The caller's route bounds and storage owner.
+type Route<'r> = (
+    &'r filament_exact::Bounds,
+    &'r filament_exact::StorageBudget,
+);
+
+/// The route's stop during the history walk, carried as the preparation's.
+fn stopped(stop: filament_exact::Stop) -> PackageRefinementRefusal {
+    PackageRefinementRefusal::from(
+        fsl_package_read::refinement_view::RefinementRowRefusal::from(
+            fsl_package_read::input_preparation::InputPreparationFailure::from(stop),
+        ),
+    )
 }

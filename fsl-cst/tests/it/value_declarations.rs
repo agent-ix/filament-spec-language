@@ -5,7 +5,7 @@
 //! messages spell their required terminals; a missing type uses the parser's
 //! bounded category for the large TypeReference alternative set.
 
-use fsl_cst::{CompleteCause, CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCause, CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

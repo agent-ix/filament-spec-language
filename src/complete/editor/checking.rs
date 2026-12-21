@@ -7,8 +7,7 @@ use std::sync::Arc;
 
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::{
-    budget::OutputAdmissionFailure, diagnostic::StageFailure, source::provenance::SourceRegion,
-    Phase, Source, Span,
+    diagnostic::StageFailure, source::provenance::SourceRegion, Phase, Source, Span,
 };
 use fsl_replay::spine::{self, CheckedUnit, EmittedUnit, ParseRequest, UnitCheckOptions};
 use ix_trace_rs::implements;
@@ -22,7 +21,9 @@ use super::{
     FormatCorrespondence, NavigationAnswer, PositionProfile,
 };
 use fsl_package_base::TemporalClockSelection;
-use fsl_semantics::check::{AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput};
+use fsl_semantics::check::{
+    AuthoringObservation, AuthoringQueryFailure, AuthoringQueryKind, AuthoringQueryOutput,
+};
 
 fn compiler(failure: spine::FrontEndFailure) -> DocumentFailure {
     DocumentFailure::Compiler(Box::new(failure))
@@ -51,24 +52,21 @@ fn project_navigation(
             },
             Some(checked),
         ) => {
-            let reserve = |work, bytes| {
-                let result = query.observation.admit_projection(work, bytes);
-                poll_cancel(request.inputs.cancel())?;
-                result.map_err(|cause| output_limit(cause, &query.point))
-            };
-            reserve(
-                1,
-                references
-                    .len()
-                    .saturating_add(1)
-                    .saturating_mul(size_of::<CheckedSourceSpan>()),
-            )?;
-            let definition = checked_source_span(&checked, definition, &reserve)?;
+            let cancel = request.inputs.cancel();
+            let spans = references.len().saturating_add(1);
+            query
+                .observation
+                .admit_projection(
+                    u64::try_from(spans).unwrap_or(u64::MAX),
+                    spans.saturating_mul(size_of::<CheckedSourceSpan>()),
+                )
+                .map_err(|failure| authoring_failure(failure, &query.point))?;
+            let definition = checked_source_span(&checked, definition, cancel)?;
             let mut projected = Vec::with_capacity(references.len());
             for region in references {
-                projected.push(checked_source_span(&checked, region, &reserve)?);
+                projected.push(checked_source_span(&checked, region, cancel)?);
             }
-            poll_cancel(request.inputs.cancel())?;
+            poll_cancel(cancel)?;
             Ok(NavigationAnswer::Bound {
                 declaration,
                 definition,
@@ -163,14 +161,14 @@ fn unavailable() -> DocumentFailure {
 fn checked_source_span(
     checked: &CheckedUnit,
     region: SourceRegion,
-    reserve: &impl Fn(u64, usize) -> Result<(), DocumentFailure>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<CheckedSourceSpan, DocumentFailure> {
     let span = Span {
         start: usize::try_from(region.start()).map_err(|_| unavailable())?,
         end: usize::try_from(region.end()).map_err(|_| unavailable())?,
     };
     for source in std::iter::once(checked.source()).chain(checked.libraries()) {
-        reserve(1, 0)?;
+        poll_cancel(cancel)?;
         if source.reference() == region.source() && source.slice(span).is_some() {
             return Ok(CheckedSourceSpan {
                 source: source.clone(),
@@ -195,10 +193,19 @@ fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<(), DocumentFailure> {
     })
 }
 
-fn output_limit(cause: OutputAdmissionFailure, point: &SourceRegion) -> DocumentFailure {
-    DocumentFailure::OutputLimit {
-        cause,
-        region: point.clone(),
+fn authoring_failure(failure: AuthoringQueryFailure, point: &SourceRegion) -> DocumentFailure {
+    match failure {
+        AuthoringQueryFailure::ProjectedNodes(cause) => DocumentFailure::OutputLimit {
+            cause,
+            region: point.clone(),
+        },
+        AuthoringQueryFailure::Stopped(filament_exact::Stop::Cancelled { cause }) => {
+            compiler(StageFailure::Cancelled(cause))
+        }
+        AuthoringQueryFailure::Stopped(stop) => DocumentFailure::AuthoringStopped {
+            stop: Box::new(stop),
+            region: point.clone(),
+        },
     }
 }
 
@@ -228,22 +235,18 @@ fn checked_position(
         cancel.clone(),
     );
     let checked = inputs.check_for_authoring::<fsl_package::UseEmissionBudget>(&observation);
-    poll_cancel(cancel)?;
     let offset = u64::try_from(request.byte_offset).expect("admitted source offset fits u64");
     let point = SourceRegion::new(source.reference().clone(), offset, offset)
         .expect("equal bounds form a point");
-    let settled = observation
+    let (resolved, output) = observation
         .finish()
-        .map_err(|cause| output_limit(cause, &point));
-    let outcome = settled.map(|(resolved, outcome)| {
-        *profile = resolved;
-        outcome
-    });
+        .map_err(|failure| authoring_failure(failure, &point))?;
+    *profile = resolved;
     let (output, checked) = match checked {
-        Ok(Some(checked)) => (outcome?, Some(checked.into_value())),
+        Ok(Some(checked)) => (output, Some(checked.into_value())),
         Ok(None) => (AuthoringQueryOutput::Unavailable, None),
         Err(failure)
-            if matches!(outcome, Ok(AuthoringQueryOutput::Unbound))
+            if matches!(output, AuthoringQueryOutput::Unbound)
                 && matches!(
                     failure.as_ref(),
                     StageFailure::Refused(_) | StageFailure::RefusedWithPayload(_, _)
@@ -309,6 +312,11 @@ fn checked_with_selections(
     selections: &[TemporalClockSelection],
 ) -> Result<CheckedUnit, DocumentFailure> {
     let inputs = &request.inputs;
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &inputs.cancel,
+    );
+    let route = fsl_replay_spine::route::route_ctx(&bounds, Default::default());
     let parsed = spine::parse_with_context(
         &ParseRequest {
             source: source.identity(),
@@ -325,7 +333,8 @@ fn checked_with_selections(
         &parsed,
         &inputs.packages,
         inputs.limits.spine.model,
-        &inputs.cancel,
+        &bounds,
+        route.builder(),
     )
     .map_err(compiler)?
     .into_value();
@@ -334,7 +343,8 @@ fn checked_with_selections(
         &models,
         &inputs.dependencies,
         inputs.limits.spine,
-        &inputs.cancel,
+        &bounds,
+        route.builder(),
     );
     options.integer_division = inputs.integer_division;
     options.temporal_selections = selections;

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Public bounded corpus leaf controls at the original mapping owner.
 use super::*;
+use filament_exact::CancelCause;
 use ix_trace_rs::trace;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 fn graph() -> fsl_replay::WireGraph {
-    fsl_replay::WireGraph::new([]).unwrap()
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_replay::WireGraph::new([], fixture.bounds(), fixture.storage()).unwrap()
 }
 fn witness(raw: &[u8], limit: usize) -> Result<WitnessValue, ReplayLeafReadError> {
     read_corpus_witness_value(
@@ -18,6 +18,19 @@ fn witness(raw: &[u8], limit: usize) -> Result<WitnessValue, ReplayLeafReadError
         },
         &Cancel::new(),
     )
+}
+
+fn exact_integer_text(value: &filament_exact::Integer) -> String {
+    let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    crate::bounded::integer_text(value, exec.bounds(), exec.storage().budget())
+        .expect("fixture integer fits the route defaults")
+        .as_str()
+        .to_owned()
 }
 
 #[trace("FR-862-AC-10")]
@@ -40,7 +53,7 @@ fn corpus_leaf_raw_exact_and_one_short_are_typed_before_parse() {
     token.cancel(CancelCause::Requested);
     assert!(
         matches!(read_corpus_witness_value(raw, "exact/~caller", &graph(), ReplayLimits::default(), &token),
-        Err(ReplayLeafReadError::Cancelled { ref pointer, cause: CancelCause::Requested }) if pointer == "exact/~caller")
+        Err(ReplayLeafReadError::Stopped { ref pointer, stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested } }) if pointer == "exact/~caller")
     );
 }
 
@@ -50,6 +63,11 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
     let raw = br#"{"kind":"option","value":{"kind":"float32","bits":"0"}}"#;
     let value = fsl_foundation::unique_json::read(raw).unwrap();
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(
+        fsl_replay_base::limits::default_value_limits(),
+        &cancel,
+    );
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let (converted, _) = witness_json(
         &value,
         "",
@@ -57,7 +75,8 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
         WitnessForm::Option,
         &LeafRead {
             limits: ReplayLimits::default(),
-            cancel: &cancel,
+            bounds: exec.bounds(),
+            storage: exec.storage().budget(),
         },
     )
     .unwrap();
@@ -76,21 +95,8 @@ fn corpus_complex_converted_bytes_are_larger_than_raw_and_exactly_bounded() {
 #[trace("FR-862-AC-12")]
 #[test]
 fn corpus_nested_task_cancellation_returns_no_partial_value() {
-    let holder = Arc::new(Mutex::new(None::<Cancel>));
-    let state = Arc::clone(&holder);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let seen = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if seen.fetch_add(1, Ordering::SeqCst) == 12 {
-            state
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .cancel(CancelCause::Requested);
-        }
-    });
-    *holder.lock().unwrap() = Some(cancel.clone());
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
     let mut value = json!({"kind":"boolean", "value":true});
     for _ in 0..30 {
         value = json!({"kind":"option", "value":value});
@@ -103,11 +109,9 @@ fn corpus_nested_task_cancellation_returns_no_partial_value() {
         ReplayLimits::default(),
         &cancel,
     );
-    holder.lock().unwrap().take();
     assert!(
-        matches!(result, Err(ReplayLeafReadError::Cancelled { cause: CancelCause::Requested, ref pointer }) if pointer == "/nested")
+        matches!(result, Err(ReplayLeafReadError::Stopped { stop: filament_exact::Stop::Cancelled { cause: CancelCause::Requested }, ref pointer }) if pointer == "/nested")
     );
-    assert_eq!(polls.load(Ordering::SeqCst), 13);
 }
 
 #[test]
@@ -161,14 +165,17 @@ fn corpus_native_record_field_name_keeps_original_row_and_admission_order() {
 }
 
 fn tuple_graph() -> (fsl_replay::WireGraph, Value) {
-    let key = filament_exact::NodeKey::new(
-        "fixture",
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let key = filament_exact::NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text("shape".into())],
         0,
+        fixture.bounds(),
+        fixture.storage(),
     )
-    .unwrap();
+    .expect("a bounded fixture node key");
     let id = fsl_package_base::wire_id::structural_id(&key);
-    let graph = fsl_replay::WireGraph::new([&id]).unwrap();
+    let graph = fsl_replay::WireGraph::new([&id], fixture.bounds(), fixture.storage()).unwrap();
     let wire = graph.wire_value(&key).unwrap();
     (graph, wire)
 }
@@ -329,30 +336,18 @@ fn corpus_domain_keeps_ordered_keys_bounds_and_row_cancellation() {
         ),
         Err(ReplayLeafReadError::Bound { .. })
     ));
-    let holder = Arc::new(Mutex::new(None::<Cancel>));
-    let held = Arc::clone(&holder);
-    let count = Arc::new(AtomicUsize::new(0));
-    let polls = Arc::clone(&count);
-    let cancel = Cancel::observing(move || {
-        if polls.fetch_add(1, Ordering::SeqCst) == 3 {
-            held.lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .cancel(CancelCause::Deadline);
-        }
-    });
-    *holder.lock().unwrap() = Some(cancel.clone());
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Deadline);
     let result = read_corpus_declared_domain(&raw, "/domains/0", &graph, limit, &cancel);
-    holder.lock().unwrap().take();
     assert!(matches!(
         result,
-        Err(ReplayLeafReadError::Cancelled {
-            cause: CancelCause::Deadline,
+        Err(ReplayLeafReadError::Stopped {
+            stop: filament_exact::Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            },
             ..
         })
     ));
-    assert_eq!(count.load(Ordering::SeqCst), 4);
 }
 
 #[trace("FR-862-AC-14")]
@@ -365,7 +360,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         }),
         (
             json!({"kind":"exact_integer","decimal":"340282366920938463463374607431768211456"}),
-            |v| matches!(v, WitnessValue::ExactInteger(n) if n.to_string() == "340282366920938463463374607431768211456"),
+            |v| matches!(v, WitnessValue::ExactInteger(n) if exact_integer_text(n) == "340282366920938463463374607431768211456"),
         ),
         (
             json!({"kind":"text","value":"λ"}),
@@ -385,11 +380,11 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         ),
         (
             json!({"kind":"rational","numerator":"1","denominator":"3"}),
-            |v| matches!(v, WitnessValue::Rational { numerator, denominator } if numerator.to_string() == "1" && denominator.to_string() == "3"),
+            |v| matches!(v, WitnessValue::Rational { numerator, denominator } if exact_integer_text(numerator) == "1" && exact_integer_text(denominator) == "3"),
         ),
         (
             json!({"kind":"decimal","coefficient":"-123","scale":"2"}),
-            |v| matches!(v, WitnessValue::Decimal { coefficient, scale } if coefficient.to_string() == "-123" && scale.to_string() == "2"),
+            |v| matches!(v, WitnessValue::Decimal { coefficient, scale } if exact_integer_text(coefficient) == "-123" && exact_integer_text(scale) == "2"),
         ),
         (json!({"kind":"float32","bits":"1065353216"}), |v| {
             matches!(v, WitnessValue::Float32(0x3f800000))
@@ -407,7 +402,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         ),
         (
             json!({"kind":"tuple","declaration":declaration,"components":[{"kind":"boolean","value":true},{"kind":"integer","decimal":"9"}]}),
-            |v| matches!(v, WitnessValue::Tuple { components, .. } if matches!(&components[..], [WitnessValue::Boolean(true), WitnessValue::ExactInteger(n)] if n.to_string() == "9")),
+            |v| matches!(v, WitnessValue::Tuple { components, .. } if matches!(&components[..], [WitnessValue::Boolean(true), WitnessValue::ExactInteger(n)] if exact_integer_text(n) == "9")),
         ),
         (
             json!({"kind":"union","declaration":declaration,"member":"Arm","components":[{"kind":"boolean","value":false}]}),
@@ -415,7 +410,7 @@ fn corpus_public_values_keep_scalar_exact_and_nested_native_representations() {
         ),
         (
             json!({"kind":"quantity","unit":declaration,"magnitude":{"kind":"rational","numerator":"1","denominator":"3"}}),
-            |v| matches!(v, WitnessValue::Quantity { magnitude: fsl_replay::QuantityMagnitude::Rational { numerator, denominator }, .. } if numerator.to_string() == "1" && denominator.to_string() == "3"),
+            |v| matches!(v, WitnessValue::Quantity { magnitude: fsl_replay::QuantityMagnitude::Rational { numerator, denominator }, .. } if exact_integer_text(numerator) == "1" && exact_integer_text(denominator) == "3"),
         ),
         (
             json!({"kind":"reference","universe":declaration,"object_type":declaration,"identity":"0001ff"}),

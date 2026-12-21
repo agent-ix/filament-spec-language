@@ -15,12 +15,13 @@
 mod false_claim;
 
 use crate::protocol_bounded_support::{echo_body, ECHO_RUN};
+use crate::route::TestRoot;
 use std::cell::Cell;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::Meter;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::ModelLetters;
 use fsl_eval::simulation::model::ExpansionLimits;
 use fsl_eval::simulation::protocol::{
@@ -33,15 +34,15 @@ use fsl_eval::temporal::{
 };
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::{
-    replay_protocol_trace_with_temporal_selections, ClosureRule, ClosureStutter,
+    ClosureRule, ClosureStutter,
     CounterexampleKind, DisagreementCause, Lasso, ModelCheckOutcome, ModelStep,
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceSubject,
     ModelTraceValue, ProtocolTraceSubject, ReplayLimits, ReplayRefusal, ResultLabel, StepSite,
     TemporalCounterexample,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::fill::{attempt, contracts, document, instance, protocol, universe};
 use crate::model_settle_support::{envelope_at, request};
 use crate::protocol_counted_steps::{claim, closure_check_over, Case, CellV};
@@ -122,7 +123,7 @@ fn replay_selecting(
             max_messages: None,
             max_live_instances: None,
         },
-        &envelope_at(payload.clone(), clause_node, occurrence),
+        &envelope_at(payload.fixture_copy(), clause_node, occurrence),
         None,
         &case.temporal_clock_selections,
         ReplayLimits::default(),
@@ -140,7 +141,7 @@ fn refutation(
         "P"
     };
     match case.check(protocol, letters) {
-        ModelCheckOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+        ModelCheckOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {:?}", other.stats()),
     }
 }
@@ -229,7 +230,7 @@ impl TemporalLetters for LassoLetters {
         &mut self,
         _atom: FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         self.reads.set(self.reads.get() + 1);
         Ok(if (self.p)(position.index()) {
@@ -242,7 +243,7 @@ impl TemporalLetters for LassoLetters {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("these claims have no `when` condition");
     }
@@ -263,7 +264,7 @@ fn at_origin(case: &Case, letters: &mut LassoLetters) -> Result<TemporalOutcome,
         letters.trace(),
         TemporalPosition::new(0),
         letters,
-        &mut Meter::new(UNLIMITED),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -320,8 +321,7 @@ fn a_zero_counted_protocol_lasso_decides_intervals_in_counted_steps() {
 fn tp4_interval_proof_uses_protocol_counted_transitions() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let case = fork_join_tp4("always eventually[1,1] holds(k.v = 0)");
@@ -486,7 +486,7 @@ fn assert_unfair_with_default_fairness(
         panic!("expected a fairness set refusal, got {stale:?}");
     };
     assert!(!recompiled.is_empty());
-    let mut carried = payload.clone();
+    let mut carried = payload.fixture_copy();
     carried.fairness.clone_from(&recompiled);
     let unfair = replay(default, &carried);
     let Err(error) = unfair else {
@@ -529,13 +529,13 @@ fn an_unfair_zero_counted_lasso_refuses_naming_the_scheduler_constraint() {
     );
     let protocol = crate::fill::concrete_sc_system(&adversarial.subject("Echo"));
     let mut concrete = protocol
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut states = Vec::new();
     for kind in [StepKind::Send, StepKind::Duplicate, StepKind::Lose] {
         let (_, next) = protocol
-            .successors(&concrete)
+            .successors(&concrete, &mut TestRoot::new().exec())
             .expect("expansion")
             .successors
             .into_iter()
@@ -585,20 +585,22 @@ fn echo_infinite(scheduling: &str, formula: &str) -> Case {
 fn echo_lasso(case: &Case) -> TemporalCounterexample<ProtocolTransition> {
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut prefix = Vec::new();
     let mut entry = None;
     for kind in [StepKind::Send, StepKind::Duplicate, StepKind::Lose] {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("expansion")
             .successors
             .into_iter()
             .find(|(step, _)| step.kind() == kind)
             .expect("enabled Echo step");
-        let post_state = system.canonical_state_key(&next).expect("concrete key");
+        let post_state = system
+            .canonical_state_key(&next, &TestRoot::new().exec())
+            .expect("concrete key");
         if kind == StepKind::Send {
             entry = Some(next.clone());
         }
@@ -611,8 +613,12 @@ fn echo_lasso(case: &Case) -> TemporalCounterexample<ProtocolTransition> {
     }
     let entry = entry.expect("send entry");
     assert_ne!(
-        system.canonical_state_key(&entry).unwrap(),
-        system.canonical_state_key(&state).unwrap()
+        system
+            .canonical_state_key(&entry, &TestRoot::new().exec())
+            .unwrap(),
+        system
+            .canonical_state_key(&state, &TestRoot::new().exec())
+            .unwrap()
     );
     assert_eq!(
         system.cycle_key(&entry, &BTreeSet::new()).unwrap(),
@@ -648,7 +654,7 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
     >,
                 kind| {
         system
-            .successors(state)
+            .successors(state, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -656,13 +662,15 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
             .expect("enabled step")
     };
     let (_, s1) = step(
-        &system.try_initial().expect("initial states settle")[0],
+        &system
+            .try_initial(&mut TestRoot::new().exec())
+            .expect("initial states settle")[0],
         StepKind::Send,
     );
     let (duplicate, both) = step(&s1, StepKind::Duplicate);
     assert_eq!(duplicate.delivery().unwrap().index(), 1);
     let losses: Vec<_> = system
-        .successors(&both)
+        .successors(&both, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -673,14 +681,20 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
     let s3 = &losses[1].1; // remove duplicate delivery 1
     let raw: BTreeSet<_> = [&s1, s2, s3]
         .into_iter()
-        .map(|state| system.canonical_state_key(state).unwrap())
+        .map(|state| {
+            system
+                .canonical_state_key(state, &TestRoot::new().exec())
+                .unwrap()
+        })
         .collect();
     assert_eq!(raw.len(), 3);
     let unread = BTreeSet::new();
     for state in [&s1, s2, s3] {
         assert_eq!(
             system.cycle_key(state, &unread).unwrap(),
-            system.canonical_state_key(&s1).unwrap()
+            system
+                .canonical_state_key(&s1, &TestRoot::new().exec())
+                .unwrap()
         );
         assert_eq!(crate::fill::v(state.model(), "c"), 0);
     }
@@ -694,7 +708,9 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
     for state in [&s1, s2, s3] {
         assert_eq!(
             system.cycle_key(state, &reads).unwrap(),
-            system.canonical_state_key(state).unwrap()
+            system
+                .canonical_state_key(state, &TestRoot::new().exec())
+                .unwrap()
         );
     }
     assert_ne!(
@@ -702,8 +718,14 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
         system.cycle_key(s2, &reads).unwrap()
     );
 
-    let left = system.successors(&s1).unwrap().successors;
-    let right = system.successors(s2).unwrap().successors;
+    let left = system
+        .successors(&s1, &mut TestRoot::new().exec())
+        .unwrap()
+        .successors;
+    let right = system
+        .successors(s2, &mut TestRoot::new().exec())
+        .unwrap()
+        .successors;
     assert_eq!(left.len(), right.len());
     assert_eq!(left.len(), 3, "duplicate, lose and receive");
     for (transition, post) in &left {
@@ -733,8 +755,8 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
 
     let reading_system = system.with_cycle_keys(reads);
     assert_ne!(
-        reading_system.loop_state_key(&s1).unwrap(),
-        reading_system.loop_state_key(s2).unwrap()
+        reading_system.loop_state_key(&s1, &TestRoot::new().exec()).unwrap(),
+        reading_system.loop_state_key(s2, &TestRoot::new().exec()).unwrap()
     );
     let explored = fsl_analyze::model_check::retain(
         &reading_system,
@@ -742,6 +764,7 @@ fn echo_cycle_keys_preserve_read_delivery_labels_and_pair_unread_steps() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -767,7 +790,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     >,
                 kind| {
         system
-            .successors(state)
+            .successors(state, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -775,12 +798,14 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
             .expect("enabled step")
     };
     let (_, s1) = step(
-        &system.try_initial().expect("initial states settle")[0],
+        &system
+            .try_initial(&mut TestRoot::new().exec())
+            .expect("initial states settle")[0],
         StepKind::Send,
     );
     let (_, both) = step(&s1, StepKind::Duplicate);
     let losses: Vec<_> = system
-        .successors(&both)
+        .successors(&both, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -794,7 +819,11 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
 
     let concrete_keys: BTreeSet<_> = [&s1, s2, s3]
         .into_iter()
-        .map(|state| system.canonical_state_key(state).unwrap())
+        .map(|state| {
+            system
+                .canonical_state_key(state, &TestRoot::new().exec())
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         concrete_keys.len(),
@@ -802,7 +831,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         "concrete delivery identities differ"
     );
     let initial_cycle_key = system
-        .canonical_state_key(&s1)
+        .canonical_state_key(&s1, &TestRoot::new().exec())
         .expect("first queued message key");
     for state in [&s1, s2, s3] {
         assert_eq!(
@@ -836,6 +865,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -861,11 +891,11 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let loop_case = Case::new(&loop_body);
     let loop_system = crate::fill::concrete_sc_system(&loop_case.subject("Loop"));
     let initial = loop_system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let (send0, sent0) = loop_system
-        .successors(&initial)
+        .successors(&initial, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -874,22 +904,26 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
     let message0 = send0.message().expect("message occurrence");
     assert_eq!(message0.ordinal(), 0);
     let (_, duplicated) = loop_system
-        .successors(&sent0)
+        .successors(&sent0, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
         .find(|(transition, _)| transition.kind() == StepKind::Duplicate)
         .expect("duplicate the first message");
     let (_, after_loss) = loop_system
-        .successors(&duplicated)
+        .successors(&duplicated, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
         .find(|(transition, _)| transition.kind() == StepKind::Lose)
         .expect("lose one concrete delivery");
     assert_ne!(
-        loop_system.canonical_state_key(&sent0).unwrap(),
-        loop_system.canonical_state_key(&after_loss).unwrap(),
+        loop_system
+            .canonical_state_key(&sent0, &TestRoot::new().exec())
+            .unwrap(),
+        loop_system
+            .canonical_state_key(&after_loss, &TestRoot::new().exec())
+            .unwrap(),
         "the concrete delivery index differs after duplicate/lose"
     );
     let loop_message_reads = BTreeSet::from(["Loop::ch".to_owned()]);
@@ -905,14 +939,14 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         "unread delivery indices canonicalize even when message identity is read"
     );
     let (_, received0) = loop_system
-        .successors(&after_loss)
+        .successors(&after_loss, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
         .find(|(transition, _)| transition.kind() == StepKind::Receive)
         .expect("receive the remaining copy");
     let (send1, sent1) = loop_system
-        .successors(&received0)
+        .successors(&received0, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -934,7 +968,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         "the message-only read set preserves occurrence ordinals 0 and 1"
     );
     let (_, received1) = loop_system
-        .successors(&sent1)
+        .successors(&sent1, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -963,6 +997,7 @@ fn echo_message_read_set_keeps_ordinals_and_canonicalizes_delivery_indices() {
         filament_semantic_value::identity_limits::IdentityLimits::default(),
         Some(8),
         || false,
+        &mut TestRoot::new().exec(),
     )
     .unwrap();
     assert!(
@@ -999,12 +1034,12 @@ fn completed_sender_keeps_message_ordinal_after_delivery() {
     );
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     for kind in [StepKind::Fork, StepKind::Send, StepKind::Receive] {
         let (_, next) = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("protocol expands")
             .successors
             .into_iter()
@@ -1013,7 +1048,7 @@ fn completed_sender_keeps_message_ordinal_after_delivery() {
         state = next;
     }
     let (_, after_attempt) = system
-        .successors(&state)
+        .successors(&state, &mut TestRoot::new().exec())
         .expect("protocol expands")
         .successors
         .into_iter()
@@ -1025,7 +1060,7 @@ fn completed_sender_keeps_message_ordinal_after_delivery() {
     // that completed path while the receiving branch's B remains active.
     let completed_sender = after_attempt;
     let key = system
-        .canonical_state_key(&completed_sender)
+        .canonical_state_key(&completed_sender, &TestRoot::new().exec())
         .expect("concrete key");
     assert!(contains_state_tag(&key, "message-ordinal"));
     assert!(!contains_state_tag(&key, "queue-entry"));
@@ -1050,19 +1085,21 @@ fn fr205_ac14_reused_branch_path_advances_message_ordinal() {
     );
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let mut pending = VecDeque::from([system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial state settles")
         .remove(0)]);
     let mut seen = BTreeSet::new();
     let mut sends = Vec::new();
     let mut receives = Vec::new();
     while let Some(state) = pending.pop_front() {
-        let key = system.canonical_state_key(&state).expect("concrete key");
+        let key = system
+            .canonical_state_key(&state, &TestRoot::new().exec())
+            .expect("concrete key");
         if !seen.insert(key) {
             continue;
         }
         for (step, next) in system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("the bounded protocol expands")
             .successors
         {
@@ -1109,11 +1146,11 @@ fn fr205_ac14_count_two_send_has_exact_queue_identity_and_bounds() {
     );
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let initial = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial state settles")
         .remove(0);
     let (send, sent) = system
-        .successors(&initial)
+        .successors(&initial, &mut TestRoot::new().exec())
         .expect("the protocol expands")
         .successors
         .into_iter()
@@ -1122,7 +1159,9 @@ fn fr205_ac14_count_two_send_has_exact_queue_identity_and_bounds() {
     let message = send.message().expect("the send has one message identity");
     assert_eq!(message.ordinal(), 0);
 
-    let key = system.canonical_state_key(&sent).expect("the key encodes");
+    let key = system
+        .canonical_state_key(&sent, &TestRoot::new().exec())
+        .expect("the key encodes");
     let entries = tagged_key_members(&key, "queue-entry");
     assert_eq!(entries.len(), 2);
     for entry in &entries {
@@ -1184,7 +1223,7 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
     let case = Case::new(&body);
     let system = crate::fill::concrete_sc_system(&case.subject("Loop"));
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let mut loop_states = vec![state.clone()];
@@ -1192,7 +1231,7 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
     let mut send_identities = Vec::new();
     for _ in 0..2 {
         let (send, sent) = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -1201,7 +1240,7 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
         send_identities.push(send.message().expect("send message").ordinal());
         sent_states.push(sent.clone());
         let (_, received) = system
-            .successors(&sent)
+            .successors(&sent, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
@@ -1214,30 +1253,42 @@ fn loop_received_message_ordinals_canonicalize_and_en1_closes() {
     assert_eq!(send_identities, [0, 1], "concrete sends remain distinct");
     let concrete_keys: BTreeSet<_> = loop_states
         .iter()
-        .map(|state| system.canonical_state_key(state).unwrap())
+        .map(|state| {
+            system
+                .canonical_state_key(state, &TestRoot::new().exec())
+                .unwrap()
+        })
         .collect();
     assert_eq!(
         concrete_keys.len(),
         3,
         "received-message next-delivery bounds and ordinal counters differ concretely"
     );
-    let initial_cycle_key = system.loop_state_key(&loop_states[0]).unwrap();
+    let initial_cycle_key = system
+        .loop_state_key(&loop_states[0], &TestRoot::new().exec())
+        .unwrap();
     for state in &loop_states {
         assert_eq!(
-            system.loop_state_key(state).unwrap(),
+            system.loop_state_key(state, &TestRoot::new().exec()).unwrap(),
             initial_cycle_key,
             "unread message ordinal and received-message bounds are canonicalized"
         );
     }
     let sent_keys: BTreeSet<_> = sent_states
         .iter()
-        .map(|state| system.canonical_state_key(state).unwrap())
+        .map(|state| {
+            system
+                .canonical_state_key(state, &TestRoot::new().exec())
+                .unwrap()
+        })
         .collect();
     assert_eq!(sent_keys.len(), 2, "the concrete sent occurrences differ");
-    let sent_cycle_key = system.loop_state_key(&sent_states[0]).unwrap();
+    let sent_cycle_key = system
+        .loop_state_key(&sent_states[0], &TestRoot::new().exec())
+        .unwrap();
     for state in &sent_states {
         assert_eq!(
-            system.loop_state_key(state).unwrap(),
+            system.loop_state_key(state, &TestRoot::new().exec()).unwrap(),
             sent_cycle_key,
             "post-send states retain one canonical queued-message identity"
         );
@@ -1275,6 +1326,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
     );
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Echo"),
+        &crate::route::TestRoot::new().exec(),
         &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
@@ -1285,6 +1337,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("the protocol item names its package");
     request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
         &case.checked,
@@ -1295,7 +1348,7 @@ fn echo_unread_claim_has_a_finite_checked_cycle_closure() {
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .unwrap()
     };
@@ -1351,6 +1404,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
     );
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         case.subject("Echo"),
+        &crate::route::TestRoot::new().exec(),
         &case.temporal_clock_selections,
         fsl_replay::ModelCheckItem::Clause {
             clause: case.clause(),
@@ -1361,6 +1415,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("the protocol item names its package");
     request.package_provision = Ok(Some(crate::model_intake_support::package_provision(
         &case.checked,
@@ -1374,7 +1429,7 @@ fn echo_infinite_trace_search_and_component_certificate_use_cycle_keys() {
             &request,
             &certificate,
             &fsl_replay::ModelCheckLimits::default(),
-            &filament_exact::Cancel::new()
+            &mut TestRoot::new().exec()
         )
         .unwrap(),
         fsl_replay::TemporalCertificateCheck::Accepted
@@ -1401,7 +1456,11 @@ fn echo_cycle_edges_lift_to_never_reused_concrete_delivery_indices() {
     let mut payload = echo_lasso(&case);
     payload.prefix.truncate(1);
     let (_, mut concrete) = raw
-        .successors(&raw.try_initial().expect("initial states settle")[0])
+        .successors(
+            &raw.try_initial(&mut TestRoot::new().exec())
+                .expect("initial states settle")[0],
+            &mut TestRoot::new().exec(),
+        )
         .unwrap()
         .successors
         .into_iter()
@@ -1410,30 +1469,37 @@ fn echo_cycle_edges_lift_to_never_reused_concrete_delivery_indices() {
     let entry = concrete.clone();
     for expected in [1, 2, 3] {
         let (duplicate, both) = canonical
-            .successors(&entry)
+            .successors(&entry, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
             .find(|(step, _)| step.kind() == StepKind::Duplicate)
             .unwrap();
         let (lose, closed) = canonical
-            .successors(&both)
+            .successors(&both, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
             .find(|(step, _)| step.kind() == StepKind::Lose)
             .unwrap();
         for (step, target) in [(&duplicate, &both), (&lose, &closed)] {
-            let (actual, next) =
-                SubjectSystem::concrete_cycle_step(&canonical, &concrete, step, target)
-                    .unwrap()
-                    .expect("the canonical edge lifts");
+            let (actual, next) = SubjectSystem::concrete_cycle_step(
+                &canonical,
+                &concrete,
+                step,
+                target,
+                &mut TestRoot::new().exec(),
+            )
+            .unwrap()
+            .expect("the canonical edge lifts");
             if actual.kind() == StepKind::Duplicate {
                 assert_eq!(actual.delivery().unwrap().index(), expected);
             }
             payload.prefix.push(ModelStep {
                 transition: actual,
-                post_state: raw.canonical_state_key(&next).unwrap(),
+                post_state: raw
+                    .canonical_state_key(&next, &TestRoot::new().exec())
+                    .unwrap(),
                 delay: None,
             });
             concrete = next;
@@ -1444,7 +1510,7 @@ fn echo_cycle_edges_lift_to_never_reused_concrete_delivery_indices() {
         payload.prefix.last().unwrap().post_state
     );
     assert_reproduced_at(replay(&case, &payload), 0);
-    let mut stale = payload.clone();
+    let mut stale = payload.fixture_copy();
     stale.prefix[3].transition = stale.prefix[1].transition.clone();
     let error = replay(&case, &stale).expect_err("a reused duplicate identity is not enabled");
     assert_eq!(error.code(), Code::InvalidRuntimeInput);
@@ -1475,19 +1541,23 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
                 kind,
                 indices: &[u64]| {
         system
-            .successors(state)
+            .successors(state, &mut TestRoot::new().exec())
             .unwrap()
             .successors
             .into_iter()
             .find(|(step, next)| {
                 step.kind() == kind
-                    && queue_delivery_indices(&system.canonical_state_key(next).unwrap()) == indices
+                    && queue_delivery_indices(
+                        &system
+                            .canonical_state_key(next, &TestRoot::new().exec())
+                            .unwrap(),
+                    ) == indices
             })
             .expect("the required concrete queue is reachable")
             .1
     };
     let s0 = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let s1 = take(&s0, StepKind::Send, &[0]);
@@ -1500,13 +1570,21 @@ fn echo_unordered_cycle_keys_renumber_nonconsecutive_copies() {
         .delivery_canonical_state(&both, &BTreeSet::new())
         .unwrap();
     assert_eq!(
-        queue_delivery_indices(&system.canonical_state_key(&normalized).unwrap()),
+        queue_delivery_indices(
+            &system
+                .canonical_state_key(&normalized, &TestRoot::new().exec())
+                .unwrap()
+        ),
         [0, 1]
     );
     let expected = take(&s1, StepKind::Duplicate, &[0, 1]);
     assert_eq!(
-        system.canonical_state_key(&normalized).unwrap(),
-        system.canonical_state_key(&expected).unwrap(),
+        system
+            .canonical_state_key(&normalized, &TestRoot::new().exec())
+            .unwrap(),
+        system
+            .canonical_state_key(&expected, &TestRoot::new().exec())
+            .unwrap(),
         "the next-delivery bound is 2 too"
     );
 }
@@ -1529,14 +1607,19 @@ fn fr205_ac14_blocked_count_three_send_continues_same_message() {
     );
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let (_, forked) = system
-        .successors(&system.try_initial().expect("initial states settle")[0])
+        .successors(
+            &system
+                .try_initial(&mut TestRoot::new().exec())
+                .expect("initial states settle")[0],
+            &mut TestRoot::new().exec(),
+        )
         .unwrap()
         .successors
         .into_iter()
         .find(|(step, _)| step.kind() == StepKind::Fork)
         .expect("fork sender and receiver");
     let (partial_send, pending) = system
-        .successors(&forked)
+        .successors(&forked, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -1545,10 +1628,16 @@ fn fr205_ac14_blocked_count_three_send_continues_same_message() {
     let message = partial_send.message().expect("the partial send message");
     assert_eq!(message.ordinal(), 0);
     assert_eq!(
-        queue_delivery_indices(&system.canonical_state_key(&pending).unwrap()),
+        queue_delivery_indices(
+            &system
+                .canonical_state_key(&pending, &TestRoot::new().exec())
+                .unwrap()
+        ),
         [0, 1]
     );
-    let pending_key = system.canonical_state_key(&pending).unwrap();
+    let pending_key = system
+        .canonical_state_key(&pending, &TestRoot::new().exec())
+        .unwrap();
     let pending_entries = tagged_key_members(&pending_key, "queue-entry");
     assert_eq!(pending_entries.len(), 2);
     assert!(pending_entries
@@ -1564,13 +1653,17 @@ fn fr205_ac14_blocked_count_three_send_continues_same_message() {
     );
 
     let (receive, received) = system
-        .successors(&pending)
+        .successors(&pending, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
         .find(|(step, next)| {
             step.kind() == StepKind::Receive
-                && queue_delivery_indices(&system.canonical_state_key(next).unwrap()) == [1]
+                && queue_delivery_indices(
+                    &system
+                        .canonical_state_key(next, &TestRoot::new().exec())
+                        .unwrap(),
+                ) == [1]
         })
         .expect("receive original while the interval send is pending");
     let received_message = receive.delivery().expect("receive delivery");
@@ -1579,20 +1672,24 @@ fn fr205_ac14_blocked_count_three_send_continues_same_message() {
     for state in [&pending, &received] {
         assert_eq!(
             system.cycle_key(state, &BTreeSet::new()).unwrap(),
-            system.canonical_state_key(state).unwrap(),
+            system
+                .canonical_state_key(state, &TestRoot::new().exec())
+                .unwrap(),
             "pending sends retain labels and their next-delivery counter"
         );
     }
 
     let (continuation, completed_send) = system
-        .successors(&received)
+        .successors(&received, &mut TestRoot::new().exec())
         .expect("the remaining count is now enabled")
         .successors
         .into_iter()
         .find(|(step, _)| step.kind() == StepKind::Send)
         .expect("the count-one continuation dispatches");
     assert_eq!(continuation.message(), Some(message));
-    let completed_key = system.canonical_state_key(&completed_send).unwrap();
+    let completed_key = system
+        .canonical_state_key(&completed_send, &TestRoot::new().exec())
+        .unwrap();
     let completed_entries = tagged_key_members(&completed_key, "queue-entry");
     assert_eq!(queue_delivery_indices(&completed_key), [1, 2]);
     assert!(completed_entries
@@ -1630,7 +1727,7 @@ fn interval_step(
     kind: StepKind,
 ) -> (ProtocolTransition, ProtocolState<Sc>) {
     system
-        .successors(state)
+        .successors(state, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -1668,7 +1765,10 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
     let case = repeated_interval_sends();
     let system = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let advance = |state: &_, kind| interval_step(&system, state, kind);
-    let (_, empty0) = advance(&system.try_initial().unwrap()[0], StepKind::Fork);
+    let (_, empty0) = advance(
+        &system.try_initial(&mut TestRoot::new().exec()).unwrap()[0],
+        StepKind::Fork,
+    );
     let (first, pending0) = advance(&empty0, StepKind::Send);
     let (receive0, freed) = advance(&pending0, StepKind::Receive);
     let (continuation, completed) = advance(&freed, StepKind::Send);
@@ -1688,8 +1788,12 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
         (b.node(), b.path(), b.instance())
     );
     assert_eq!((a.ordinal(), b.ordinal()), (0, 1));
-    let full = |state: &_| system.canonical_state_key(state).unwrap();
-    let cycle = |state: &_| system.loop_state_key(state).unwrap();
+    let full = |state: &_| {
+        system
+            .canonical_state_key(state, &TestRoot::new().exec())
+            .unwrap()
+    };
+    let cycle = |state: &_| system.loop_state_key(state, &TestRoot::new().exec()).unwrap();
     assert!(queue_delivery_indices(&full(&empty0)).is_empty());
     assert!(queue_delivery_indices(&full(&empty1)).is_empty());
     assert_ne!(full(&empty0), full(&empty1));
@@ -1717,7 +1821,7 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
 
     let canonical = crate::fill::sc_system(&case.subject("Echo"));
     let (edge, target) = canonical
-        .successors(&empty0)
+        .successors(&empty0, &mut TestRoot::new().exec())
         .unwrap()
         .successors
         .into_iter()
@@ -1725,9 +1829,15 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
         .expect("the first partial send is retained");
     assert_eq!(edge.message(), Some(a));
     assert_eq!(full(&target), full(&pending0));
-    let (lifted, next) = SubjectSystem::concrete_cycle_step(&canonical, &empty0, &edge, &target)
-        .unwrap()
-        .expect("the original concrete source lifts");
+    let (lifted, next) = SubjectSystem::concrete_cycle_step(
+        &canonical,
+        &empty0,
+        &edge,
+        &target,
+        &mut TestRoot::new().exec(),
+    )
+    .unwrap()
+    .expect("the original concrete source lifts");
     assert_eq!(lifted.message(), Some(a));
     assert_eq!(full(&next), full(&pending0));
     let mut representative = target;
@@ -1745,10 +1855,15 @@ fn pending_interval_send_lifts_a_full_cycle_across_concrete_ordinals() {
             assert_eq!(retained, edge);
             assert_eq!(full(&target), full(&pending0));
         }
-        let (actual, next) =
-            SubjectSystem::concrete_cycle_step(&canonical, &concrete, &retained, &target)
-                .unwrap()
-                .expect("the retained cycle edge lifts from its concrete source");
+        let (actual, next) = SubjectSystem::concrete_cycle_step(
+            &canonical,
+            &concrete,
+            &retained,
+            &target,
+            &mut TestRoot::new().exec(),
+        )
+        .unwrap()
+        .expect("the retained cycle edge lifts from its concrete source");
         assert_eq!(&actual, expected);
         assert_eq!(full(&next), full(post));
         representative = target;
@@ -1765,7 +1880,10 @@ fn pending_interval_send_keeps_progress_without_copies_despite_drained_history()
     let raw = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let canonical = crate::fill::sc_system(&case.subject("Echo"));
     let advance = |state: &_, kind| interval_step(&raw, state, kind);
-    let (_, mut empty) = advance(&raw.try_initial().unwrap()[0], StepKind::Fork);
+    let (_, mut empty) = advance(
+        &raw.try_initial(&mut TestRoot::new().exec()).unwrap()[0],
+        StepKind::Fork,
+    );
     let mut drained_keys = BTreeSet::new();
     for ordinal in [0, 1] {
         let (send, partial) = advance(&empty, StepKind::Send);
@@ -1773,7 +1891,9 @@ fn pending_interval_send_keeps_progress_without_copies_despite_drained_history()
         assert_eq!(message.ordinal(), ordinal);
         let (_, one) = advance(&partial, StepKind::Receive);
         let (_, drained) = advance(&one, StepKind::Receive);
-        let full = raw.canonical_state_key(&drained).unwrap();
+        let full = raw
+            .canonical_state_key(&drained, &TestRoot::new().exec())
+            .unwrap();
         assert!(queue_delivery_indices(&full).is_empty());
         assert_pending_progress(&full, &ordinal.to_string(), "2", "1");
         if ordinal == 1 {
@@ -1790,7 +1910,7 @@ fn pending_interval_send_keeps_progress_without_copies_despite_drained_history()
                         && row["value"]["value"] == "3"
                 }));
         }
-        let key = raw.loop_state_key(&drained).unwrap();
+        let key = raw.loop_state_key(&drained, &TestRoot::new().exec()).unwrap();
         assert_pending_progress(&key, "0", "2", "1");
         assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);
         assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
@@ -1801,12 +1921,19 @@ fn pending_interval_send_keeps_progress_without_copies_despite_drained_history()
             .unwrap();
         let (edge, target) = interval_step(&canonical, &source, StepKind::Send);
         assert_eq!(edge.message().unwrap().ordinal(), 0);
-        let (continuation, completed) =
-            SubjectSystem::concrete_cycle_step(&canonical, &drained, &edge, &target)
-                .unwrap()
-                .expect("the continuation of the active occurrence lifts");
+        let (continuation, completed) = SubjectSystem::concrete_cycle_step(
+            &canonical,
+            &drained,
+            &edge,
+            &target,
+            &mut TestRoot::new().exec(),
+        )
+        .unwrap()
+        .expect("the continuation of the active occurrence lifts");
         assert_eq!(continuation.message(), Some(message));
-        let completed_key = raw.canonical_state_key(&completed).unwrap();
+        let completed_key = raw
+            .canonical_state_key(&completed, &TestRoot::new().exec())
+            .unwrap();
         assert_eq!(queue_delivery_indices(&completed_key), [2]);
         let (received, next) = advance(&completed, StepKind::Receive);
         let delivery = received.delivery().unwrap();
@@ -1823,7 +1950,10 @@ fn pending_interval_send_rank_tracks_the_last_older_live_copy() {
     let case = repeated_interval_sends();
     let raw = crate::fill::concrete_sc_system(&case.subject("Echo"));
     let advance = |state: &_, kind| interval_step(&raw, state, kind);
-    let (_, empty) = advance(&raw.try_initial().unwrap()[0], StepKind::Fork);
+    let (_, empty) = advance(
+        &raw.try_initial(&mut TestRoot::new().exec()).unwrap()[0],
+        StepKind::Fork,
+    );
     let (first, partial) = advance(&empty, StepKind::Send);
     let (_, freed) = advance(&partial, StepKind::Receive);
     let (_, completed) = advance(&freed, StepKind::Send);
@@ -1832,10 +1962,13 @@ fn pending_interval_send_rank_tracks_the_last_older_live_copy() {
     assert_eq!(first.message().unwrap().ordinal(), 0);
     assert_eq!(second.message().unwrap().ordinal(), 1);
     assert_eq!(
-        queue_delivery_indices(&raw.canonical_state_key(&both).unwrap()),
+        queue_delivery_indices(
+            &raw.canonical_state_key(&both, &TestRoot::new().exec())
+                .unwrap()
+        ),
         [2, 0]
     );
-    let key = raw.loop_state_key(&both).unwrap();
+    let key = raw.loop_state_key(&both, &TestRoot::new().exec()).unwrap();
     assert_pending_progress(&key, "1", "1", "2");
     assert_eq!(
         map_value_for_tag(&key, "bounds", "message-ordinal").as_deref(),
@@ -1851,8 +1984,14 @@ fn pending_interval_send_rank_tracks_the_last_older_live_copy() {
     let old = receive.delivery().unwrap();
     assert_eq!(Some(old.message()), first.message());
     assert_eq!(old.index(), 2);
-    assert_pending_progress(&raw.canonical_state_key(&alone).unwrap(), "1", "1", "2");
-    let key = raw.loop_state_key(&alone).unwrap();
+    assert_pending_progress(
+        &raw.canonical_state_key(&alone, &TestRoot::new().exec())
+            .unwrap(),
+        "1",
+        "1",
+        "2",
+    );
+    let key = raw.loop_state_key(&alone, &TestRoot::new().exec()).unwrap();
     assert_pending_progress(&key, "0", "1", "2");
     assert_eq!(map_value_for_tag(&key, "bounds", "message-ordinal"), None);
     assert_eq!(tagged_key_members(&key, "next-delivery").len(), 1);
@@ -1987,8 +2126,7 @@ fn a_protocol_subject_refuses_a_closure_step_before_executing_the_prefix() {
 fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     let mut protocol_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     use fsl_replay::{
@@ -2056,12 +2194,12 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     let subject = adversarial.subject("Echo");
     let system = crate::fill::concrete_sc_system(&subject).with_cycle_keys(BTreeSet::new());
     let origin = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("initial states settle")
         .remove(0);
     let step = |from, kind| {
         system
-            .successors(from)
+            .successors(from, &mut TestRoot::new().exec())
             .expect("expansion")
             .successors
             .into_iter()
@@ -2076,7 +2214,9 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     // before every state that still has the receive pending.
     let received = step(&copied, StepKind::Receive);
     let key = |state| {
-        let (bytes, _) = system.state_key(state).expect("encodes");
+        let (bytes, _) = system
+            .state_key(state, &TestRoot::new().exec())
+            .expect("encodes");
         fsl_eval::simulation::StateKey::from_canonical_bytes(bytes)
     };
     assert_ne!(at.model_state, key(&origin), "not at the origin");
@@ -2123,7 +2263,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     match (fair
         .record("Echo", &letters, fair_outcome, &mut protocol_owner)
         .value())
-        .native_value()
+    .native_value()
     {
         TerminalValue::Proved {
             basis: actual_basis,

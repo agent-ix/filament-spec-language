@@ -118,8 +118,8 @@ CheckCause::MissingSelection{role role_left role_right (leaf),},
 CheckCause::UnsupportedFeature{loci loci_left loci_right (leaf),},
 }
 tuples {
-CheckCause::TypeCheckAllocation(f0 f0_left f0_right (leaf),),
-CheckCause::TypeCheckCapacity(f0 f0_left f0_right (leaf),),
+CheckCause::TypeCheckStorage(f0 f0_left f0_right (leaf),),
+CheckCause::Stopped(f0 f0_left f0_right (leaf),),
 CheckCause::ProfileProhibitedOperator(f0 f0_left f0_right (leaf),),
 CheckCause::StateModel(f0 f0_left f0_right (node StateModelRefusal edge),),
 CheckCause::TypeInvariant(f0 f0_left f0_right (node TypeInvariantRefusal edge),),
@@ -260,6 +260,7 @@ TemporalCause::AmbiguousModeSwitchOperation{name name_left name_right (leaf),spa
 TemporalCause::DuplicateModeSwitch{task_set task_set_left task_set_right (leaf),operation operation_left operation_right (leaf),first first_left first_right (leaf),span span_left span_right (leaf),},
 }
 tuples {
+TemporalCause::Stopped(f0 f0_left f0_right (leaf),),
 }
 units {
 }

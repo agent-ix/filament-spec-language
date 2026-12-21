@@ -618,6 +618,7 @@ impl SettledRun {
         &mut self,
         items: &[ItemSelection],
         documents: &DocumentProvision,
+        exec: &fsl_eval::context::EvalContext<'_>,
     ) -> Result<(), super::AnalyzeDocumentError> {
         let selected = selections(items).map_err(|_| super::AnalyzeDocumentError::Fault)?;
         // Normalize each provision identity once, including identities selected
@@ -734,6 +735,7 @@ impl SettledRun {
             .iter_mut()
             .map(|record| (record.request_index(), record))
             .collect();
+        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
         for item in &mut self.items {
             let Some(index) = item["request_index"]
                 .as_u64()
@@ -754,6 +756,7 @@ impl SettledRun {
             let written = fsl_replay::OutcomeItem::wire_from_terminal_using(
                 record,
                 &mut self.output_admission,
+                &wire,
             )
             .map_err(super::AnalyzeDocumentError::CauseCodec)?;
             *item = super::item_document(
@@ -776,6 +779,7 @@ impl SettledRun {
                     smt_cross_check_disagreement: None,
                 },
                 Some(&mut self.output_admission),
+                None,
             )?;
         }
         self.document["items"] = Value::Array(self.items.clone());
@@ -885,10 +889,13 @@ mod tests {
         .into_replay_error();
         assert_eq!(replay.code().as_str(), "resource_exhausted");
         assert_eq!(replay.cause(), Some("allocation-failed"));
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let refusal = super::super::super::items::model_refusal(
             crate::model_check::refusal::ModelCheckRefusal::Admission(Box::new(
                 allocation_failure(422),
             )),
+            &exec,
         );
         assert!(matches!(
             refusal,

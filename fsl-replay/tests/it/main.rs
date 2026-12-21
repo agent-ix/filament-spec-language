@@ -5,21 +5,65 @@ pub(crate) fn replay_with_model_input(
     wire: fsl_replay::ReplayRequestWire,
     limits: fsl_replay::ReplayLimits,
 ) -> Result<fsl_replay::ReplayResult, fsl_replay::ReplayRefusal> {
-    let packages =
-        fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-            .expect("fixture model packages admit");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
+    let route = fixture.with_limits(wire.effective_value_limits());
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: 1 << 30,
         },
     );
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(route.bounds(), filament_eval::StorageLimits::default());
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
+        &mut ctx,
         &mut output_owner,
+        route.storage(),
     ))
+}
+
+/// A copy of `wire`. `ReplayRequestWire` is no longer `Clone`: its declared
+/// domains hold exact numbers, which are copied under bounds and storage.
+pub(crate) fn clone_wire(wire: &fsl_replay::ReplayRequestWire) -> fsl_replay::ReplayRequestWire {
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    fsl_replay::ReplayRequestWire {
+        package: wire.package.clone(),
+        profile_selections: wire.profile_selections.clone(),
+        dependencies: wire.dependencies.clone(),
+        replay_target: wire.replay_target.clone(),
+        source: std::sync::Arc::clone(&wire.source),
+        invocation: wire.invocation.clone(),
+        observation: wire.observation.clone(),
+        source_invocation: wire.source_invocation.clone(),
+        certificate: wire.certificate.clone(),
+        obligation_identity: wire.obligation_identity.clone(),
+        backend: wire.backend.clone(),
+        state_environment: wire.state_environment.clone(),
+        value_limits: wire.value_limits,
+        stage_limits: wire.stage_limits.clone(),
+        supplied_limits: wire.supplied_limits,
+        object_environment: wire.object_environment.clone(),
+        declared_domains: wire
+            .declared_domains
+            .iter()
+            .map(|domain| {
+                domain
+                    .checked_copy(bounds, storage)
+                    .expect("a declared domain copies under the fixture bounds")
+            })
+            .collect(),
+        byte_provision: wire.byte_provision.clone(),
+        documents: wire.documents.clone(),
+    }
 }
 
 #[path = "../../../fsl-analyze/tests/support/world.rs"]

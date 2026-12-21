@@ -11,7 +11,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_package::CheckedPackage;
 use ix_trace_rs::trace;
 
-use super::{default_run, refused_parameter, WitnessValue, UNLIMITED};
+use super::{default_run, refused_parameter, WitnessValue};
 use crate::execute::argument::convert_arguments;
 
 #[path = "../../../../fsl-semantics/tests/support/variant_fields.rs"]
@@ -24,8 +24,15 @@ fn package_as(alias: &str) -> CheckedPackage {
 
 /// `document` linked as model `alias`.
 fn package_over(document: &serde_json::Value, alias: &str) -> CheckedPackage {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let bytes = serde_json::to_vec(document).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        &bounds,
+        exec.storage().budget(),
+    )
+    .unwrap();
     assert_eq!(packages.iter().count(), 1, "one model package");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -49,6 +56,8 @@ fn package_over(document: &serde_json::Value, alias: &str) -> CheckedPackage {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        &bounds,
+        exec.storage().budget(),
     )
     .expect("I1 admits the fixture package");
     let declarations = fsl_semantics::check::PackageDeclarations::assemble(
@@ -57,6 +66,8 @@ fn package_over(document: &serde_json::Value, alias: &str) -> CheckedPackage {
         unit,
         selected,
         Vec::new(),
+        &bounds,
+        exec.storage().budget(),
     )
     .expect("assembly succeeds");
     CheckedPackage::link(
@@ -102,7 +113,6 @@ fn converted(
         package,
         &[slot],
         &[value],
-        &UNLIMITED,
         &mut default_run(),
         &crate::execute::argument::ReferenceModel::unselected(),
     ) {
@@ -114,7 +124,10 @@ fn converted(
 
 /// Whether two values are one value by the kernel's canonical key order.
 fn same_value(left: &Value, right: &Value) -> bool {
-    filament_exact::compare_keys(left, right) == Some(std::cmp::Ordering::Equal)
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    filament_exact::compare_keys(left, right, &bounds, exec.storage().budget())
+        .is_ok_and(|order| order == Some(std::cmp::Ordering::Equal))
 }
 
 fn slot_of(declaration: &fsl_semantics::check::VariantTypeDeclaration) -> ValueType {
@@ -122,15 +135,19 @@ fn slot_of(declaration: &fsl_semantics::check::VariantTypeDeclaration) -> ValueT
 }
 
 fn member_of(declaration: &fsl_semantics::check::VariantTypeDeclaration, case: &str) -> Value {
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let rank = declaration
         .cases()
         .iter()
         .position(|candidate| candidate.name() == case)
         .expect("the case is declared");
-    Value::Enum(EnumMember::new(
+    Value::Enum(EnumMember::construct(
         declaration.cases()[rank].variant(),
         u32::try_from(rank).unwrap(),
-    ))
+        &bounds,
+        exec.storage().budget(),
+    ).unwrap())
 }
 
 /// A witness enum value naming the variant type's checked node and a declared

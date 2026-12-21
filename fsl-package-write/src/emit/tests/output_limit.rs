@@ -26,6 +26,9 @@ fn emitted_at(package: &CheckedPackage, bound: u64) -> Result<Emission, EmitRefu
         package,
         &crate::EmitRequest::new(EmitLimits::new(bound)).regions(&whole_unit),
     )
+    .map(|emission| {
+        std::sync::Arc::into_inner(emission).expect("an unremembered emission has one owner")
+    })
 }
 
 const UNIT_HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -49,6 +52,7 @@ fn nested_let_package(depth: usize) -> CheckedPackage {
 
 /// `source` read and checked with front-end ceilings raised to fit it.
 fn checked_unit(source: &str) -> CheckedPackage {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let source_limits = fsl_cst::SyntaxLimits {
         source_bytes: source.len(),
@@ -72,14 +76,14 @@ fn checked_unit(source: &str) -> CheckedPackage {
         forms,
         Vec::new(),
         Vec::new(),
+        &bounds,
+        &storage,
     )
     .expect("nested-not source assembles");
     let graph = declarations
         .check(
             CheckMode::Linked,
-            CheckingLimits::new(u64::MAX)
-                .with_input_bytes(u64::MAX)
-                .with_work_budget(u64::MAX),
+            CheckingLimits::new(u64::MAX).with_input_bytes(u64::MAX),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("nested-not source checks: {refusals:?}"));
@@ -191,20 +195,16 @@ fn a_link_refuses_a_dependency_whose_emission_exceeds_the_ceiling() {
 #[test]
 fn emit_output_bytes_sets_only_the_output_byte_bound() {
     let mut limits = EmitLimits::new(7);
-    assert_eq!(
-        limits.bounds(),
-        vec![
-            (Setting::EmitOutputBytes, 7),
-            (
-                Setting::EmitUseLocationWorkUnits,
-                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS
-            ),
-            (
-                Setting::EmitUseLocationStorage,
-                fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE
-            ),
-        ]
-    );
+    let bounds = limits.bounds();
+    assert!(bounds.contains(&(Setting::EmitOutputBytes, 7)));
+    assert!(bounds.contains(&(
+        Setting::OutputProjectedNodes,
+        fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+    )));
+    assert!(bounds.contains(&(
+        Setting::EmitUseLocationStorage,
+        fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
+    )));
     for bound in [0, u64::MAX] {
         assert!(limits.set_bound(Setting::EmitOutputBytes, bound));
         assert_eq!(limits.output_bytes, bound);
@@ -214,24 +214,11 @@ fn emit_output_bytes_sets_only_the_output_byte_bound() {
     assert_eq!(Setting::EmitOutputBytes.name(), "emit.output_bytes");
     assert_eq!(Setting::EmitOutputBytes.kind(), LimitKind::InputBytes);
     assert_eq!(EmitLimits::new(1).with_output_bytes(9).output_bytes, 9);
-    for setting in [
-        Setting::EmitUseLocationWorkUnits,
-        Setting::EmitUseLocationStorage,
-    ] {
-        let before = limits;
-        assert!(limits.set_bound(setting, 0));
-        assert_eq!(limits.output_bytes, before.output_bytes);
-        if setting == Setting::EmitUseLocationWorkUnits {
-            assert_eq!(limits.use_location_work_units, 0);
-            assert_eq!(limits.use_location_storage, before.use_location_storage);
-        } else {
-            assert_eq!(limits.use_location_storage, 0);
-            assert_eq!(
-                limits.use_location_work_units,
-                before.use_location_work_units
-            );
-        }
-    }
+    let before = limits;
+    assert!(limits.set_bound(Setting::EmitUseLocationStorage, 0));
+    assert_eq!(limits.use_location_storage, 0);
+    assert_eq!(limits.output_bytes, before.output_bytes);
+    assert_eq!(limits.projected_nodes, before.projected_nodes);
 }
 
 /// QSL-1985: canonical emission cost for a body that holds no term row scales
@@ -562,6 +549,7 @@ fn a_refused_deep_sum_peaks_in_proportion_to_its_length() {
 /// view holds one declaration per type and inherited member, so the model
 /// correspondence body grows with the square of `edges`.
 fn redefinition_chain_package(edges: usize) -> (CheckedPackage, Vec<u8>) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use super::tc235_k2::{declaration, domain_document, id, operation};
 
     let types: Vec<Value> = (0..=edges)
@@ -597,7 +585,7 @@ fn redefinition_chain_package(edges: usize) -> (CheckedPackage, Vec<u8>) {
         })],
     ))
     .expect("the chain package encodes");
-    let packages = fsl_model_intake::package_input([document.as_slice()])
+    let packages = crate::emit::tests::model_input([document.as_slice()])
         .expect("the chain package is admitted");
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
                 profile P = \"filament.model.complete/v1\";\n\
@@ -606,7 +594,7 @@ fn redefinition_chain_package(edges: usize) -> (CheckedPackage, Vec<u8>) {
     let mut declarations = super::assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles against the chain package");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(Default::default(), &bounds, &storage)
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(

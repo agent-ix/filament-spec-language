@@ -4,7 +4,7 @@
 use filament_checked::model::capability::Capability;
 use filament_checked::model::operation::OperationKey;
 use filament_contract_model::CheckedOccurrenceRole;
-use filament_exact::{EffectiveId, Identifier, NodeKey};
+use filament_exact::{Bounds, EffectiveId, Identifier, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::step_simulation::StepObligation;
@@ -20,11 +20,31 @@ type Target = ContractSubject;
 fn fault(invariant: &'static str) -> InternalFault {
     InternalFault::new("contract-check", invariant)
 }
+/// A selection refusal, or the kernel stop that interrupted the selection.
+enum Failure {
+    Refused(ContractSelection),
+    Stopped(Stop),
+}
+
+impl From<ContractSelection> for Failure {
+    fn from(refusal: ContractSelection) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<Stop> for Failure {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 fn operation_key(
     package: &CheckedPackage,
     declaring: EffectiveId,
     name: &str,
-) -> Result<OperationKey, ContractSelection> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<OperationKey, Failure> {
     let graph = package.checker_record();
     Ok(OperationKey {
         declaring: graph
@@ -32,8 +52,15 @@ fn operation_key(
             .object_type_key(&declaring)
             .cloned()
             .ok_or_else(|| ContractSelection::Fault(fault("operation-owner-is-admitted")))?,
-        operation: Identifier::new(name)
-            .map_err(|_| ContractSelection::Fault(fault("operation-name-is-an-identifier")))?,
+        operation: match Identifier::construct(name.to_owned(), bounds, storage) {
+            Ok(identifier) => identifier,
+            Err(Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier)) => {
+                return Err(
+                    ContractSelection::Fault(fault("operation-name-is-an-identifier")).into(),
+                )
+            }
+            Err(stop) => return Err(stop.into()),
+        },
     })
 }
 
@@ -65,11 +92,29 @@ fn binding(
 ///
 /// [`ContractSelection`] names why the claim selects no checkable target.
 #[implements("FR-940-AC-55")]
+///
+/// The outer error is the kernel stop that interrupted the selection under
+/// the caller's bounds.
 #[implements("FR-940-AC-57")]
 pub fn select_contract(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
-) -> Result<ContractClaim, ContractSelection> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<ContractClaim, ContractSelection>, Stop> {
+    match select_in(package, claim, bounds, storage) {
+        Ok(claim) => Ok(Ok(claim)),
+        Err(Failure::Refused(refusal)) => Ok(Err(refusal)),
+        Err(Failure::Stopped(stop)) => Err(stop),
+    }
+}
+
+fn select_in(
+    package: &CheckedPackage,
+    claim: &OccurrenceKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ContractClaim, Failure> {
     let graph = package.checker_record();
     // The roles that select a contract form; every other role selects none.
     let role = [
@@ -124,7 +169,7 @@ pub fn select_contract(
                 .iter()
                 .any(|relation| relation.identity() == Some(node)) =>
         {
-            step_relation(package, claim, node.clone())
+            step_relation(package, claim, node.clone(), bounds, storage)
         }
         (CheckedOccurrenceRole::Claim, Some(node)) => {
             let clause = graph
@@ -135,7 +180,7 @@ pub fn select_contract(
                 .ok_or(ContractSelection::NoForm)?;
             let context = clause.context().clone();
             if clause.kind() == StateClauseKind::Constraint {
-                return Err(ContractSelection::NoForm);
+                return Err(ContractSelection::NoForm.into());
             }
             if clause.kind() == StateClauseKind::Invariant {
                 return Ok(selected(
@@ -149,9 +194,15 @@ pub fn select_contract(
             }
             let operation = clause.operation().ok_or(ContractSelection::MissingNode)?;
             let name = operation.declaration().name().to_owned();
-            let key = operation_key(package, operation.declaring().clone(), &name)?;
+            let key = operation_key(
+                package,
+                operation.declaring().clone(),
+                &name,
+                bounds,
+                storage,
+            )?;
             let elements = graph
-                .item_elements(claim)
+                .item_elements(claim, bounds, storage)?
                 .transpose()
                 .map_err(ContractSelection::Fault)?
                 .unwrap_or_default();
@@ -175,16 +226,18 @@ pub fn select_contract(
                 .operation_frame_by_anchor(node.clone())
                 .ok_or(ContractSelection::NoForm)?;
             if claim.origin().ordinal() != 0 {
-                return Err(ContractSelection::NoForm);
+                return Err(ContractSelection::NoForm.into());
             }
             let operation = frame.operation();
             if operation.declaration().effect().is_empty() {
-                return Err(ContractSelection::NoForm);
+                return Err(ContractSelection::NoForm.into());
             }
             let key = operation_key(
                 package,
                 operation.declaring().clone(),
                 operation.declaration().name(),
+                bounds,
+                storage,
             )?;
             let elements = [AbstractionKey::Object(key.declaring.clone())];
             let bound = binding(relation, &key, elements)?;
@@ -229,7 +282,7 @@ pub fn select_contract(
                 false,
             ))
         }
-        _ => Err(ContractSelection::NoForm),
+        _ => Err(ContractSelection::NoForm.into()),
     }
 }
 
@@ -243,7 +296,9 @@ fn step_relation(
     package: &CheckedPackage,
     claim: &OccurrenceKey,
     node: NodeKey,
-) -> Result<ContractClaim, ContractSelection> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ContractClaim, Failure> {
     let graph = package.checker_record();
     let relation = graph
         .checked()
@@ -256,10 +311,10 @@ fn step_relation(
         .get_kind(claim, Capability::OperationContract)
         .is_some();
     if !code {
-        return Err(ContractSelection::NoForm);
+        return Err(ContractSelection::NoForm.into());
     }
     let elements = graph
-        .item_elements(claim)
+        .item_elements(claim, bounds, storage)?
         .transpose()
         .map_err(ContractSelection::Fault)?
         .unwrap_or_default();
@@ -274,9 +329,7 @@ fn step_relation(
     }
     if !bound {
         // FSL writes the code claim only over bound executions.
-        return Err(ContractSelection::Fault(fault(
-            "a-step-relation-code-claim-is-bound",
-        )));
+        return Err(ContractSelection::Fault(fault("a-step-relation-code-claim-is-bound")).into());
     }
     Ok(ContractClaim {
         claim: claim.clone(),

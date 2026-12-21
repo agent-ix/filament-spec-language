@@ -269,7 +269,12 @@ fn package_release_backing_admits_task_product_candidates() {
     );
 
     let model_bytes = crate::counter::document(false);
-    let packages = fsl_model_intake::package_input([model_bytes.as_slice()])
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = fsl_model_intake::package_input(
+        [model_bytes.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the counter model package is admitted");
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in package["lock"]["required_features"]
@@ -286,20 +291,28 @@ fn package_release_backing_admits_task_product_candidates() {
             )
             .expect("one evidence package per identity");
     }
-    let checked = match filament_contract_model::CheckedPackageV2::read(
+    let checked = match filament_contract_model::read_checked_package_bounded(
         &bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
+        fixture.bounds(),
+        fixture.storage(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
+        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the emitted package is admitted: {other:?}"),
     };
-    let mut budget = filament_contract_model::NativeJoinBudget::new(1 << 40, 1 << 24);
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+    let bounds = fixture.bounds();
     let identity_bytes = std::fs::read(ws.path("handoff/identities.json")).expect("identity rows");
-    let identity_rows = fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, &mut budget)
+    let identity_rows = fsl_package::ReadIdentityRows::read(&identity_bytes, &checked, bounds, &storage)
         .expect("the package identity rows are admitted");
     let equality_bytes = std::fs::read(ws.path("handoff/equality.json")).expect("equality rows");
-    let equality_rows = fsl_package::ReadEqualityRows::read(&equality_bytes, &checked)
+    let equality_rows = fsl_package::ReadEqualityRows::read(
+        &equality_bytes,
+        &checked,
+        fixture.bounds(),
+        &storage,
+    )
         .expect("the package equality rows are admitted");
     let bare = fsl_package::BarePackage::new(&checked)
         .with_canonical_bytes(&bytes)
@@ -308,10 +321,12 @@ fn package_release_backing_admits_task_product_candidates() {
                 identities: &identity_rows,
                 equality: Some(&equality_rows),
             },
-            &mut budget,
+            bounds,
+            &storage,
         )
         .expect("the package supply joins");
-    let admitted_claims = fsl_package::schedulability_roots(bare.package())
+    let admitted_claims = fsl_package::schedulability_roots(bare.package(), fixture.bounds(), &storage)
+        .expect("the schedulability roots fit the fixture bounds")
         .expect("the admitted package has schedulability roots");
     let release_claim = admitted_claims
         .iter()
@@ -388,13 +403,12 @@ fn package_release_backing_admits_task_product_candidates() {
             limits: fsl_analyze::analyze::AnalyzeLimits::published(
                 fsl_analyze::analyze::DeadlineSupply::Unbounded,
             ),
-            budget,
             certification: Default::default(),
             invocation: None,
             source_observation: None,
         },
         &capture,
-        &filament_exact::Cancel::new(),
+        fixture.bounds().cancel(),
     );
     let settled = match &result {
         Ok(run) => format!("settled exit={} items={:?}", run.exit_code, run.items),
@@ -436,7 +450,6 @@ fn package_release_backing_admits_task_product_candidates() {
     assert!(item.get("certificate").is_none(), "{item}");
     assert!(item.get("task_search").is_none(), "{item}");
     assert!(item["record"].get("task_search").is_none(), "{item}");
-    assert!(item["accounting"].get("reached").is_none(), "{item}");
 }
 
 /// FR-850-AC-3 (negative): package bytes missing the claim rows or nodes
@@ -588,12 +601,7 @@ fn caller_schedule_max_demand_points_bounds_both_routes() {
         );
     }
     let mut replay = fsl_command::command::CommandLimits::replay();
-    assert!(replay
-        .set(
-            fsl_foundation::SettingName::Stage(Setting::ScheduleMaxDemandPoints),
-            3
-        )
-        .is_err());
+    assert!(replay.set(Setting::ScheduleMaxDemandPoints, 3).is_err());
 }
 
 /// FR-248-AC-6: one source holding the schedulable `Pair3` (`PairOk`) and the

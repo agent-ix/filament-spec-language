@@ -345,6 +345,47 @@ mod tests {
         }
     }
 
+    /// An exact copy of `written`.
+    fn duplicate(written: &CheckedClockWritten) -> CheckedClockWritten {
+        match written {
+            CheckedClockWritten::Field { field, pre } => CheckedClockWritten::Field {
+                field: field.clone(),
+                pre: *pre,
+            },
+            CheckedClockWritten::Element(name) => CheckedClockWritten::Element(name.clone()),
+            CheckedClockWritten::Fresh(constants) => CheckedClockWritten::Fresh(
+                constants
+                    .iter()
+                    .map(|(clock, constant)| {
+                        (
+                            *clock,
+                            crate::check::test_exact::exact()
+                                .copy_rational(constant)
+                                .expect("within the fixture limits"),
+                        )
+                    })
+                    .collect(),
+            ),
+            CheckedClockWritten::Literal { kind, occurrences } => CheckedClockWritten::Literal {
+                kind: *kind,
+                occurrences: occurrences.iter().map(duplicate).collect(),
+            },
+            CheckedClockWritten::Filter(inner) => {
+                CheckedClockWritten::Filter(Box::new(duplicate(inner)))
+            }
+            CheckedClockWritten::Flatten(inner) => {
+                CheckedClockWritten::Flatten(Box::new(duplicate(inner)))
+            }
+            CheckedClockWritten::Convert(inner) => {
+                CheckedClockWritten::Convert(Box::new(duplicate(inner)))
+            }
+            CheckedClockWritten::Map { source, body } => CheckedClockWritten::Map {
+                source: Box::new(duplicate(source)),
+                body: Box::new(duplicate(body)),
+            },
+        }
+    }
+
     /// Every write of up to `depth` levels over the leaves.
     fn writes(depth: usize) -> Vec<CheckedClockWritten> {
         let mut all = vec![
@@ -354,19 +395,19 @@ mod tests {
             CheckedClockWritten::Fresh(Vec::new()),
         ];
         for _ in 0..depth {
-            let below = all.clone();
+            let below: Vec<CheckedClockWritten> = all.iter().map(duplicate).collect();
             for inner in &below {
-                all.push(CheckedClockWritten::Filter(Box::new(inner.clone())));
-                all.push(CheckedClockWritten::Flatten(Box::new(inner.clone())));
-                all.push(CheckedClockWritten::Convert(Box::new(inner.clone())));
+                all.push(CheckedClockWritten::Filter(Box::new(duplicate(inner))));
+                all.push(CheckedClockWritten::Flatten(Box::new(duplicate(inner))));
+                all.push(CheckedClockWritten::Convert(Box::new(duplicate(inner))));
                 all.push(CheckedClockWritten::Literal {
                     kind: CollectionKind::Sequence,
-                    occurrences: vec![inner.clone(), field("h", true)],
+                    occurrences: vec![duplicate(inner), field("h", true)],
                 });
                 for other in &below {
                     all.push(CheckedClockWritten::Map {
-                        source: Box::new(inner.clone()),
-                        body: Box::new(other.clone()),
+                        source: Box::new(duplicate(inner)),
+                        body: Box::new(duplicate(other)),
                     });
                 }
             }

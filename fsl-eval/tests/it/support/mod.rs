@@ -5,14 +5,48 @@
 pub mod automata;
 pub mod ids;
 pub mod model;
+pub mod route;
 pub mod type_form;
+
+#[path = "../../../../fsl-semantics/tests/support/kernel.rs"]
+pub(crate) mod kernel_core;
+#[path = "../../../../fsl-semantics/tests/support/kernel_model.rs"]
+pub(crate) mod kernel_model;
+/// The shared kernel wrappers: the core ones and the model ones.
+pub(crate) mod kernel {
+    pub(crate) use super::kernel_core::*;
+    pub(crate) use super::kernel_model::*;
+}
+
+/// Whether every byte charged to `storage` is released. The kernel drains
+/// node drops on one process-wide queue, so a drop made here may finish on
+/// another test's thread.
+#[allow(dead_code)]
+pub(crate) fn released(storage: &filament_exact::StorageBudget) -> bool {
+    let started = std::time::Instant::now();
+    while storage.live() != 0 {
+        if started.elapsed() > std::time::Duration::from_secs(10) {
+            return false;
+        }
+        std::thread::yield_now();
+    }
+    true
+}
+
+/// `family` with an evaluated outcome rendered by
+/// [`kernel::outcome_text`]; the other arms hold no kernel value.
+#[allow(dead_code)]
+pub(crate) fn family_text(family: &filament_eval::FamilyOutcome<filament_exact::Value>) -> String {
+    match family {
+        filament_eval::FamilyOutcome::Evaluated(evaluated) => {
+            format!("Evaluated({})", kernel::outcome_text(evaluated))
+        }
+        other => format!("{other:?}"),
+    }
+}
 
 #[path = "../../../../tests/support/cargo_artifacts.rs"]
 pub(crate) mod cargo_artifacts;
-
-#[path = "../../../../tests/support/admitted_charge.rs"]
-mod admitted_charge;
-pub(crate) use admitted_charge::admitted_charge_points;
 
 /// A checked package, the admitted domain it selects, the provisioned
 /// snapshot documents and the reference of the initial snapshot: the one
@@ -57,7 +91,7 @@ impl World {
         .expect("S1 parses the unit");
         assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
         let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-        let models = fsl_semantics::model::intake::admit_unit(
+        let models = kernel::admit_unit(
             &built.selections().models,
             packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
@@ -72,7 +106,7 @@ impl World {
             )
         })
         .expect("the operation clauses parse");
-        let assembled = fsl_semantics::check::PackageDeclarations::assemble(
+        let assembled = kernel::assemble(
             parsed.source().reference().clone(),
             "fixture".to_owned(),
             built,

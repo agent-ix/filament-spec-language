@@ -460,11 +460,11 @@ pub fn transfer_analysis_limits(limits: &fsl_replay::CallerLimits) -> AnalyzeLim
         subject: fsl_replay::SubjectRunLimits {
             observation: limits.observation,
             normalization: limits.spine.model,
-            meter: limits.accounting.0,
             emit: limits.spine.package.emit().with_read(limits.spine.imports),
             expansion: published.subject.expansion,
         },
         read: limits.spine.imports,
+        value: limits.value,
         ..published
     }
 }
@@ -768,12 +768,14 @@ pub enum TransferExecutionFailure {
     Settlement(fsl_replay::planner::TransferSettlementRefusal),
     /// A checked invariant or internal serialization failed.
     Fault,
+    /// A bounded request-item wire stopped while materializing a premise.
+    Stopped(filament_exact::Stop),
     /// An internally built item selection did not satisfy its wire schema.
     InvalidSelection(String),
 }
 
 struct ResolvedTransferPremise {
-    resolved: ResolvedItem,
+    resolved: Option<ResolvedItem>,
     key: ItemKey,
     wire: Value,
 }
@@ -806,6 +808,8 @@ pub fn execute_transfer(
     let supplied_claims = supplied_claims.unwrap_or(&empty_supplied_claims);
     let package = checked.package();
     let graph = package.checker_record();
+    let route = limits.route_root(cancel);
+    let mut exec = route.exec();
     let selected = select_transfer(
         graph,
         abstract_model,
@@ -838,10 +842,13 @@ pub fn execute_transfer(
             &refinement_node,
             [&concrete_binding, &abstract_binding],
             limits.subject,
+            &mut exec,
         )
         .map_err(transfer_subject_refusal)?;
     let units = [checked.source().reference().clone()];
-    let resolve =
+    let route = limits.route_root(cancel);
+    let mut exec = route.exec();
+    let mut resolve =
         |subject: &SubjectSelection, binding: &SubjectBinding<'_>, selections: &[ItemSelection]| {
             resolve_items(
                 package,
@@ -851,9 +858,10 @@ pub fn execute_transfer(
                 &units,
                 binding,
                 &limits,
+                &mut exec,
             )
             .into_iter()
-            .map(|resolved| transfer_premise(resolved, subject))
+            .map(|resolved| transfer_premise(resolved, subject, exec.bounds(), exec.builder()))
             .collect::<Result<Vec<_>, _>>()
         };
     let refinement_selection = vec![ItemSelection {
@@ -876,7 +884,7 @@ pub fn execute_transfer(
         }),
         ..Default::default()
     }];
-    let [refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
+    let [mut refinement_premise] = <[ResolvedTransferPremise; 1]>::try_from(resolve(
         concrete_subject,
         &concrete_binding,
         &refinement_selection,
@@ -911,6 +919,7 @@ pub fn execute_transfer(
                 &refinement_premise.key,
                 &refinement_premise.wire,
                 "/refinement_transfer/premises/refinement",
+                exec.route(),
             )
         })
         .transpose()
@@ -931,6 +940,7 @@ pub fn execute_transfer(
                             "/refinement_transfer/premises/claims/{}",
                             node.clause().name()
                         ),
+                        exec.route(),
                     )
                 })
                 .transpose()
@@ -944,7 +954,7 @@ pub fn execute_transfer(
             let analyzed = analyze_transfer_items(
                 (checked, package),
                 concrete_binding.clone(),
-                vec![clone_transfer_claim(&refinement_premise.resolved)?],
+                vec![take_transfer_claim(&mut refinement_premise)?],
                 engines,
                 limits,
                 certification,
@@ -959,23 +969,17 @@ pub fn execute_transfer(
             )
         }
     };
-    let in_process = supplied_claim_results
-        .iter()
-        .enumerate()
-        .filter_map(|(index, supplied)| supplied.is_none().then_some(index))
-        .collect::<Vec<_>>();
-    let analyzed = if in_process.is_empty() {
+    let mut claim_premise_keys = Vec::with_capacity(claim_premises.len());
+    let mut items = Vec::new();
+    for (mut premise, supplied) in claim_premises.into_iter().zip(&supplied_claim_results) {
+        if supplied.is_none() {
+            items.push(take_transfer_claim(&mut premise)?);
+        }
+        claim_premise_keys.push(premise.key);
+    }
+    let analyzed = if items.is_empty() {
         Vec::new()
     } else {
-        let items = in_process
-            .iter()
-            .map(|index| {
-                let premise = claim_premises
-                    .get(*index)
-                    .ok_or(TransferExecutionFailure::Fault)?;
-                clone_transfer_claim(&premise.resolved)
-            })
-            .collect::<Result<Vec<_>, _>>()?;
         analyze_transfer_items(
             (checked, package),
             abstract_binding.clone(),
@@ -998,7 +1002,7 @@ pub fn execute_transfer(
     for ((node, premise), supplied) in selected
         .clauses
         .iter()
-        .zip(claim_premises)
+        .zip(claim_premise_keys)
         .zip(supplied_claim_results)
     {
         let claim = match &supplied {
@@ -1012,10 +1016,10 @@ pub fn execute_transfer(
             ),
             None => (
                 TransferPremise::native(
-                    &premise.key,
+                    &premise,
                     claim.as_ref().ok_or(TransferExecutionFailure::Fault)?,
                 ),
-                &premise.key,
+                &premise,
             ),
         };
         let refinement_input = match &supplied_refinement {
@@ -1060,29 +1064,39 @@ pub fn execute_transfer(
 fn transfer_premise(
     resolved: ResolvedItem,
     subject: &SubjectSelection,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ResolvedTransferPremise, TransferExecutionFailure> {
     let ResolvedItem::Claim(claim) = &resolved else {
         return Err(TransferExecutionFailure::Fault);
     };
     let wire = claim
         .item
-        .request_item_wire(subject)
-        .map_err(|_| TransferExecutionFailure::Fault)?;
+        .request_item_wire(subject, bounds, storage)
+        .map_err(|error| match error {
+            super::analyze::document::RequestItemWireError::Stopped(stop) => {
+                TransferExecutionFailure::Stopped(stop)
+            }
+            super::analyze::document::RequestItemWireError::Json(_) => {
+                TransferExecutionFailure::Fault
+            }
+        })?;
     let item = read_premise_item(&wire).map_err(|_| TransferExecutionFailure::Fault)?;
     Ok(ResolvedTransferPremise {
-        resolved,
+        resolved: Some(resolved),
         key: item.key,
         wire,
     })
 }
 
-fn clone_transfer_claim(item: &ResolvedItem) -> Result<ResolvedItem, TransferExecutionFailure> {
-    match item {
-        ResolvedItem::Claim(claim) => Ok(ResolvedItem::Claim(Box::new((**claim).clone()))),
+fn take_transfer_claim(
+    premise: &mut ResolvedTransferPremise,
+) -> Result<ResolvedItem, TransferExecutionFailure> {
+    match premise.resolved.take() {
+        Some(item @ ResolvedItem::Claim(_)) => Ok(item),
         _ => Err(TransferExecutionFailure::Fault),
     }
 }
-
 #[implements("FR-480-AC-2", "FR-1030-AC-13", "FSpec-FR-820-AC-3")]
 fn transfer_binding_refusal(
     side: &'static str,
@@ -1130,6 +1144,13 @@ fn transfer_subject_refusal(
                 })
             }
             AdmissionFailure::Fault(_) => TransferExecutionFailure::Fault,
+            source @ AdmissionFailure::Stopped(_) => {
+                TransferExecutionFailure::Settlement(TransferSettlementRefusal::Model {
+                    side,
+                    index,
+                    source,
+                })
+            }
         },
         TransferSettlementRefusal::SelectedUniverse { side, source } => {
             TransferExecutionFailure::Selection(TransferSelectionRefusal {
@@ -1230,6 +1251,7 @@ pub(crate) fn admit_supplied_premise(
     expected_key: &ItemKey,
     expected_wire: &Value,
     pointer: &str,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<SuppliedTransferPremise, SuppliedPremiseRefusal> {
     let refused = |member: String, message: &str| SuppliedPremiseRefusal {
         member,
@@ -1243,12 +1265,14 @@ pub(crate) fn admit_supplied_premise(
             "premise result is missing its request item",
         )
     })?;
-    let pair: SuppliedTransferPremise = fsl_replay::planner::read_supplied_transfer_premise(value)
-        .map_err(|fault| SuppliedPremiseRefusal {
-            member: format!("{pointer}{}", fault.pointer()),
-            code: fault.code(),
-            cause: fault.cause(),
-            message: fault.to_string(),
+    let pair: SuppliedTransferPremise =
+        fsl_replay::planner::read_supplied_transfer_premise(value, exec).map_err(|fault| {
+            SuppliedPremiseRefusal {
+                member: format!("{pointer}{}", fault.pointer()),
+                code: fault.code(),
+                cause: fault.cause(),
+                message: fault.to_string(),
+            }
         })?;
     let slot_key = |mut key: ItemKey| {
         if let Some(temporal) = key.temporal.as_mut() {

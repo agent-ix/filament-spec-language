@@ -4,6 +4,7 @@
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
+use filament_exact::{Bounds, StorageBudget};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{AnalysisView, BarePackage, RefinementView};
 use fsl_replay_base::refinement::package::{prepare_package_history, PreparedPackageHistory};
@@ -103,10 +104,15 @@ fn operation<'a>(
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
     node: &CheckedNodeId,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
 {
     let unsupported = || PackageRefinementRefusal::Unsupported("selected operation declaration");
-    let (context, name) = package.operation_anchor(node).ok_or_else(unsupported)?;
+    let (context, name) = package
+        .operation_anchor(node, bounds, storage)
+        .map_err(|stop| PackageRefinementRefusal::Preparation(Box::new(stop.into())))?
+        .ok_or_else(unsupported)?;
     let owner = object_key(package, context)?;
     input
         .refinement_model()
@@ -120,13 +126,15 @@ fn source_operation<'a>(
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
     row: &filament_contract_model::RefinementStep,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<&'a fsl_semantics::model::domain_package::OperationMemberRecord, PackageRefinementRefusal>
 {
     let unsupported =
         || PackageRefinementRefusal::Unsupported("selected operation class declaration");
     let node = row.source_node.as_ref().ok_or_else(unsupported)?;
     let Some(catalog) = view.class_catalog() else {
-        return operation(package, input, node);
+        return operation(package, input, node, bounds, storage);
     };
     if !catalog.concrete.iter().any(|entry| {
         matches!(entry,
@@ -146,16 +154,20 @@ fn source_operation<'a>(
 fn read_populations(
     view: RefinementView<'_>,
     package: &BarePackage<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<Population>, PackageRefinementRefusal> {
     let unsupported = PackageRefinementRefusal::Unsupported;
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
         let abstract_key = abstract_owner
-            .node_key(abstract_node)
+            .node_key(abstract_node, bounds, storage)
+            .map_err(|stop| PackageRefinementRefusal::Preparation(Box::new(stop.into())))?
             .ok_or_else(|| unsupported("abstract population identity"))?;
         let concrete_key = package
-            .node_key(&row.concrete)
+            .node_key(&row.concrete, bounds, storage)
+            .map_err(|stop| PackageRefinementRefusal::Preparation(Box::new(stop.into())))?
             .ok_or_else(|| unsupported("concrete population identity"))?;
         let (abstract_population, _) = abstract_owner
             .population_types(&abstract_key)
@@ -184,6 +196,8 @@ pub fn read_package_refinement<'a>(
     package: &BarePackage<'_>,
     input: &'a PackageModelInput<'_>,
     open_arguments: OpenArgumentRows,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<PackageRefinement<'a>, PackageRefinementRefusal> {
     let unsupported = |fact| PackageRefinementRefusal::Unsupported(fact);
     let region = view
@@ -194,10 +208,10 @@ pub fn read_package_refinement<'a>(
         histories,
         fields,
         steps: prepared_steps,
-    } = prepare_package_history(view, package, input)?;
+    } = prepare_package_history(view, package, input, bounds, storage)?;
     let mut prepared_fields = fields.into_iter();
     let mut prepared_steps = prepared_steps.into_iter();
-    let populations = read_populations(view, package)?;
+    let populations = read_populations(view, package, bounds, storage)?;
     let mut objects = Vec::new();
     for row in view.objects() {
         let (abstract_owner, abstract_node) = selected(package, &row.abstract_type)?;
@@ -235,7 +249,7 @@ pub fn read_package_refinement<'a>(
                 expression: Expression {
                     world,
                     projection: if histories.is_empty() {
-                        package.project_refinement_row(&field.expression, region, world)?
+                        package.project_refinement_row(&field.expression, region, world, bounds, storage)?
                     } else {
                         prepared_fields
                             .next()
@@ -252,7 +266,8 @@ pub fn read_package_refinement<'a>(
             hidden,
         });
     }
-    let (concrete_protocol, concrete_protocol_name) = concrete_clause(package, view)?.unzip();
+    let (concrete_protocol, concrete_protocol_name) =
+        concrete_clause(package, view, bounds, storage)?.unzip();
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
         let (step_region, receiver_projection) = if histories.is_empty() {
@@ -276,7 +291,7 @@ pub fn read_package_refinement<'a>(
                 None
             }
             None if row.source_class.starts_with("memory ") => None,
-            _ => Some(source_operation(view, package, input, row)?),
+            _ => Some(source_operation(view, package, input, row, bounds, storage)?),
         };
         let target = match &row.target {
             RefinementStepTarget::Operation {
@@ -286,7 +301,7 @@ pub fn read_package_refinement<'a>(
                 arguments,
             } => {
                 let (operation_owner, operation_node) = selected(package, target)?;
-                let abstract_operation = operation(operation_owner, input, operation_node)?;
+                let abstract_operation = operation(operation_owner, input, operation_node, bounds, storage)?;
                 let (type_owner, type_node) = selected(package, target_type)?;
                 let target_type = object_key(type_owner, type_node)?;
                 if arguments.len() != abstract_operation.parameters.len() {
@@ -304,6 +319,8 @@ pub fn read_package_refinement<'a>(
                                     receiver,
                                     step_region,
                                     world,
+                                    bounds,
+                                    storage,
                                 )?,
                             }))
                         }
@@ -323,7 +340,7 @@ pub fn read_package_refinement<'a>(
                     receiver: Expression {
                         world,
                         projection: if histories.is_empty() {
-                            package.project_refinement_row(receiver, step_region, world)?
+                            package.project_refinement_row(receiver, step_region, world, bounds, storage)?
                         } else {
                             receiver_projection.ok_or_else(|| {
                                 unsupported("history refinement receiver projection")
@@ -363,6 +380,8 @@ pub fn read_package_refinement<'a>(
                                     term,
                                     step_region,
                                     world,
+                                    bounds,
+                                    storage,
                                 )?,
                             }))
                         }
@@ -437,14 +456,14 @@ pub fn read_package_refinement<'a>(
     let concrete_fairness = view
         .assume()
         .iter()
-        .map(|row| fairness(package, input, &row.operation, row.kind, row.granularity))
+        .map(|row| fairness(package, input, &row.operation, row.kind, row.granularity, bounds, storage))
         .collect::<Result<_, _>>()?;
     let abstract_fairness = view
         .ensure()
         .iter()
         .map(|row| {
             let (owner, node) = selected(package, &row.operation)?;
-            fairness(owner, input, node, row.kind, row.granularity)
+            fairness(owner, input, node, row.kind, row.granularity, bounds, storage)
         })
         .collect::<Result<_, _>>()?;
     Ok(PackageRefinement {
@@ -474,13 +493,18 @@ fn fairness(
     node: &CheckedNodeId,
     kind: filament_contract_model::RefinementFairnessKind,
     granularity: filament_contract_model::RefinementGranularity,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<filament_semantic_value::fairness::FairnessConstraint, PackageRefinementRefusal> {
     use filament_contract_model::{RefinementFairnessKind, RefinementGranularity};
     use filament_semantic_value::fairness::{
         FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
     };
     let unsupported = || PackageRefinementRefusal::Unsupported("fairness operation identity");
-    let (context, name) = owner.operation_anchor(node).ok_or_else(unsupported)?;
+    let (context, name) = owner
+        .operation_anchor(node, bounds, storage)
+        .map_err(|stop| PackageRefinementRefusal::Preparation(Box::new(stop.into())))?
+        .ok_or_else(unsupported)?;
     let declaring = input
         .refinement_model()
         .type_identity(&object_key(owner, context)?)
@@ -504,6 +528,8 @@ fn fairness(
 fn concrete_clause(
     package: &BarePackage<'_>,
     view: RefinementView<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<(filament_exact::NodeKey, String)>, PackageRefinementRefusal> {
     let mut protocol_rows = view
         .steps()
@@ -561,7 +587,10 @@ fn concrete_clause(
         ));
     }
     Ok(Some((
-        package.node_key(protocol.clause()).ok_or_else(missing)?,
+        package
+            .node_key(protocol.clause(), bounds, storage)
+            .map_err(|stop| PackageRefinementRefusal::Preparation(Box::new(stop.into())))?
+            .ok_or_else(missing)?,
         form.name,
     )))
 }

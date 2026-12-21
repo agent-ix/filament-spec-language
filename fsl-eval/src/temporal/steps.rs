@@ -17,8 +17,11 @@
 //! interval that needs a counted step after the loop is entered is not met on
 //! it (PB-3).
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
+use filament_exact::StorageLease;
 use filament_semantic_value::catalog::InternalFault;
+use fsl_foundation::stop_record::StopRecord;
+
+use crate::context::EvalContext;
 
 use super::letters::TemporalLetters;
 use super::plan::fault;
@@ -26,15 +29,20 @@ use super::position::TemporalPosition;
 
 /// Why the counted steps could not be read.
 pub(super) enum ReadStop {
-    /// The work budget ran out.
-    Incomplete(Incomplete),
+    /// The evaluation stopped on a bound or an interruption.
+    Incomplete(Box<StopRecord>),
+    /// The allocator refused the counted steps' storage.
+    Allocation {
+        /// The size in bytes of the refused allocation.
+        requested: usize,
+    },
     /// An invariant broke.
     Fault(InternalFault),
 }
 
-impl From<Incomplete> for ReadStop {
-    fn from(incomplete: Incomplete) -> Self {
-        Self::Incomplete(incomplete)
+impl From<Box<StopRecord>> for ReadStop {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Incomplete(record)
     }
 }
 
@@ -70,6 +78,8 @@ pub(super) struct Steps {
     counted: Vec<i128>,
     /// The loop of a lasso; `None` for a finite trace.
     cycle: Option<Cycle>,
+    /// The bytes of `counted`, held against the pending owner while it lives.
+    _lease: Option<StorageLease>,
 }
 
 /// A lasso's loop as the distance function reads it.
@@ -85,23 +95,39 @@ impl Steps {
     /// The counted steps of the `len` positions `letters` reads, or `None`
     /// when every step counts, which is the distance in positions. A trace
     /// whose steps all count is scanned without allocating, and one with an
-    /// uncounted step pays `meter` one work unit per position. `lasso` is the
+    /// uncounted step begins one dispatch of `ctx` per position and holds its counts
+    /// against the pending byte owner. `lasso` is the
     /// loop of a lasso, whose closing step is read too.
     pub(super) fn read<L: TemporalLetters>(
         len: u64,
         lasso: Option<LoopShape>,
         letters: &L,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Self>, ReadStop> {
         let counts = |index: u64| letters.counts_step(TemporalPosition::new(index));
         if (1..len).all(counts) && lasso.is_none_or(|shape| shape.edge_counts) {
             return Ok(None);
         }
         let size = usize::try_from(len).map_err(|_| fault("trace-length-in-usize"))?;
-        let mut counted = Vec::with_capacity(size);
+        let bytes = size
+            .checked_mul(std::mem::size_of::<i128>())
+            .and_then(|bytes| u64::try_from(bytes).ok())
+            .ok_or_else(|| fault("counted-steps-bytes-in-u64"))?;
+        let lease = ctx.pending().reserve(bytes).map_err(|stop| {
+            super::visit::portable(ctx, stop).map_or_else(
+                |_| ReadStop::Fault(fault("counted-steps-storage-denied")),
+                ReadStop::Incomplete,
+            )
+        })?;
+        let mut counted = Vec::new();
+        counted
+            .try_reserve_exact(size)
+            .map_err(|_| ReadStop::Allocation {
+                requested: size.saturating_mul(std::mem::size_of::<i128>()),
+            })?;
         let mut total = 0_i128;
         for index in 0..len {
-            meter.charge(Charge::new(ChargePoint::TemporalVisit))?;
+            super::visit::visit(ctx)?;
             total += i128::from(index > 0 && counts(index));
             counted.push(total);
         }
@@ -120,7 +146,11 @@ impl Steps {
             }
             None => None,
         };
-        Ok(Some(Self { counted, cycle }))
+        Ok(Some(Self {
+            counted,
+            cycle,
+            _lease: Some(lease),
+        }))
     }
 
     /// The counted steps of one pass of the loop of a lasso, its closing step

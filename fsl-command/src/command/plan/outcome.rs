@@ -9,6 +9,8 @@ use fsl_replay::spine::NativeRunResultError;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
 
+use super::super::{Result as CommandResult, RunCause};
+
 /// The decision of a `measured` step (FSpec FR-409).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Decision {
@@ -255,7 +257,8 @@ fn step_value(step: &StepDisposition) -> Value {
 pub fn dispositions(
     outcome: fsl_analyze::plan::PlanOutcome,
     package: &str,
-) -> Result<Vec<StepDisposition>, Box<NativeRunResultError>> {
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> CommandResult<Vec<StepDisposition>> {
     let mut output_owner = outcome.output_admission;
     outcome
         .dispositions
@@ -271,7 +274,7 @@ pub fn dispositions(
                 result: disposition
                     .result
                     .as_mut()
-                    .map(|result| result_value(result, package, &mut output_owner))
+                    .map(|result| result_value(result, package, &mut output_owner, route_ctx))
                     .transpose()?,
             })
         })
@@ -308,18 +311,47 @@ fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<Value, Box<NativeRunResultError>> {
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> CommandResult<Value> {
+    let json_error = |error| RunCause::clause_output(NativeRunResultError::Json(error));
     Ok(match result {
-        PlanResult::PackageRefused { request_index, failure: original } => {
-            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner")).map_err(NativeRunResultError::from)?;
-            let mut value = super::super::RunError::new(fsl_replay::Operation::Analyze, super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?;
-            let details = value.as_object_mut().expect("an owned run failure is an object").entry("details").or_insert_with(|| json!({}));
-            details.as_object_mut().expect("failure details are an object").insert("request_index".to_owned(), json!(request_index.get()));
+        PlanResult::PackageRefused {
+            request_index,
+            failure: original,
+        } => {
+            let failure = original
+                .take()
+                .ok_or_else(|| {
+                    <serde_json::Error as serde::ser::Error>::custom(
+                        "the package failure has one result owner",
+                    )
+                })
+                .map_err(json_error)?;
+            let mut value = super::super::RunError::new(
+                fsl_replay::Operation::Analyze,
+                super::super::analyze::package_run_cause(*failure, package, route_ctx),
+                crate::Sources::default(),
+            )
+            .value()
+            .map_err(json_error)?;
+            let details = value
+                .as_object_mut()
+                .expect("an owned run failure is an object")
+                .entry("details")
+                .or_insert_with(|| json!({}));
+            details
+                .as_object_mut()
+                .expect("failure details are an object")
+                .insert("request_index".to_owned(), json!(request_index.get()));
             value
         }
         PlanResult::Analysis(record) => {
-            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
-                .map_err(NativeRunResultError::from)?;
+            let wire = fsl_foundation::identity_text::WireLimits::new(route_ctx.bounds(), route_ctx.builder());
+            let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner, &wire)
+                .map_err(|error| match error {
+                    fsl_replay::CauseCodecError::Stopped(stop) => super::super::ctx_stop(route_ctx, stop),
+                    error => RunCause::clause_output(NativeRunResultError::from(error)),
+                })?;
             if let (fsl_replay::TerminalValue::Measured(verdict), Some(members)) =
                 (record.value(), entry.as_object_mut())
             {
@@ -334,30 +366,31 @@ fn result_value(
         }
         PlanResult::Simulation(runs) => runs.clone(),
         PlanResult::NativeEvaluation(original) => {
-            native_evaluation_value(original).map_err(NativeRunResultError::from)?
+            native_evaluation_value(original).map_err(json_error)?
         }
         PlanResult::NativeEvaluationShared(original) => {
-            native_evaluation_value(original.as_ref()).map_err(NativeRunResultError::from)?
+            native_evaluation_value(original.as_ref()).map_err(json_error)?
         }
         PlanResult::AnalyzeRefused(refusal) => crate::outcome_format::outcome_document_value(
             &refusal.document_for(fsl_replay::Operation::Analyze),
         )
-        .map_err(NativeRunResultError::from)?,
+        .map_err(json_error)?,
         PlanResult::ReferenceOutput(error) => {
             let code = error.catalog_code();
             json!({"refusal": {"code":code.code(), "cause":code.cause(),
                 "pointer":error.pointer(), "message":error.to_string()}})
         }
-        PlanResult::ModelBasedTest(record) => serde_json::to_value(
-            super::super::model_based_test::result_record(record, package)
-                .map_err(|_| {
-                    <serde_json::Error as serde::ser::Error>::custom(
-                        "the run selected no clause node",
-                    )
-                })
-                .map_err(NativeRunResultError::from)?,
-        )
-        .map_err(NativeRunResultError::from)?,
+        PlanResult::ModelBasedTest(record) => {
+            use super::super::wire::model_based_test_result::BoundedModelResultWriteError;
+
+            super::super::model_based_test::result_record(record, package, route_ctx)?
+                .to_json_bounded(route_ctx.bounds(), output_owner, route_ctx.builder())
+                .map_err(|error| match error {
+                    BoundedModelResultWriteError::Stopped(stop) => super::super::ctx_stop(route_ctx, stop),
+                    BoundedModelResultWriteError::ProjectedNodes(failure) => RunCause::PlanOutputAdmission(failure),
+                    BoundedModelResultWriteError::Json(error) => json_error(error),
+                })?
+        }
         PlanResult::NotRun {
             code,
             cause,

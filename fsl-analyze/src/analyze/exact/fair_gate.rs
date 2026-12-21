@@ -12,7 +12,7 @@ use super::reset_long_run::{bindings, build_error};
 use super::*;
 use crate::exact_probabilistic::fair_elapsed::{admits, Root};
 use crate::exact_probabilistic::reset_long_run::{self as kernel, BuildError};
-use filament_exact::{Charge, ChargePoint, Integer, Rational};
+use filament_exact::Rational;
 use fsl_eval::simulation::model::PredicateReading;
 
 /// Whether the claim has the shape the profile covers at all.
@@ -23,11 +23,12 @@ pub(super) fn candidate(claim: fsl_replay::ClaimRef<'_>) -> bool {
 /// `Ok` when every premise holds; otherwise the report to settle.
 #[implements("FR-198-AC-11", "FR-198-AC-12", "FR-198-AC-13", "FR-198-AC-14")]
 #[implements("FR-198-AC-15")]
-pub(super) fn admit(
+pub(super) fn admit<'a>(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
     request: &ProductRequest<'_>,
     cancel: &Cancel,
+    exec: &'a ItemExec<'a>,
     subject: SubjectLimits<'_>,
 ) -> Result<(), Box<EngineReport>> {
     let claim = request.claim;
@@ -35,6 +36,7 @@ pub(super) fn admit(
         Box::new(settled(
             ExactProbBuildIssue::RegionNotBuilt(fsl_eval::simulation::model::RegionCause::Fairness),
             subject,
+            exec,
         ))
     };
     let ProbForm::MeanTime { until, .. } = &claim.form() else {
@@ -48,38 +50,34 @@ pub(super) fn admit(
         return Err(premise());
     }
     let limits = &request.limits;
-    let work = WorkScope::new(request.subject.simulation.limits.meter);
-    let mut meter = work.meter().with_cancel(cancel.clone());
     let source = match kernel::source(
         system,
         timed,
         claim.subject(),
         limits,
         cancel,
-        &mut meter,
+        exec,
         candidate::NativeProbabilityOperations,
     ) {
         Ok(source) => source,
         Err(BuildError::OutsideStage) => return Err(premise()),
-        Err(error) => return Err(Box::new(build_error(error, subject))),
+        Err(error) => return Err(Box::new(build_error(error, subject, exec))),
     };
     if single_initial(&source.initial).is_none() || !source.full_resets {
         return Err(premise());
     }
-    let bindings =
-        bindings(system, claim).map_err(|error| Box::new(build_refusal(error, subject)))?;
-    // One shared allowance for this gate's retained vectors and scan work.
+    let bindings = bindings(system, claim, exec)
+        .map_err(|error| Box::new(build_refusal(error, subject, exec)))?;
+    // One shared allowance for this gate's retained vectors.
     let failure = std::cell::RefCell::new(None);
     let mut retained = source.retained_bytes;
-    let mut charge = |count: usize, bytes: usize| -> Result<(), ()> {
+    let mut charge = |_: usize, bytes: usize| -> Result<(), ()> {
         let stop = |refusal| {
             *failure.borrow_mut() = Some(refusal);
         };
-        if cancel.poll() {
-            if let Some(cause) = cancel.tripped() {
-                stop(ProductRefusal::Stopped(ProductStop::Cancelled(cause)));
-                return Err(());
-            }
+        if let Err(record) = exec.poll() {
+            stop(ProductRefusal::Stopped(ProductStop::Record(record)));
+            return Err(());
         }
         let next = retained.saturating_add(u64::try_from(bytes).unwrap_or(u64::MAX));
         if next > limits.document.storage_bytes {
@@ -90,22 +88,12 @@ pub(super) fn admit(
             return Err(());
         }
         retained = next;
-        meter
-            .charge(
-                Charge::new(ChargePoint::GraphEdge)
-                    .work(Integer::from(u64::try_from(count).unwrap_or(u64::MAX))),
-            )
-            .map_err(|error| {
-                stop(ProductRefusal::predicate_refused(
-                    fsl_eval::simulation::model::ClauseOutcome::Incomplete(error),
-                ));
-            })
+        Ok(())
     };
     let stopped = || {
-        failure
-            .borrow_mut()
-            .take()
-            .map_or_else(premise, |refusal| Box::new(build_refusal(refusal, subject)))
+        failure.borrow_mut().take().map_or_else(premise, |refusal| {
+            Box::new(build_refusal(refusal, subject, exec))
+        })
     };
     for (_, reference) in bindings {
         charge(
@@ -118,11 +106,17 @@ pub(super) fn admit(
         .map_err(|()| stopped())?;
         let mut roots = Vec::with_capacity(source.states.len());
         for state in &source.states {
-            let readings = system
-                .state_predicates_with_cancel(&state.model, &[(until, reference.as_ref())], cancel)
-                .map_err(|error| {
-                    Box::new(build_refusal(ProductRefusal::Expansion(error), subject))
-                })?;
+            let readings = {
+                let mut context = exec.ctx_mut();
+                system.state_predicates(&state.model, &[(until, reference.as_ref())], &mut *context)
+            }
+            .map_err(|error| {
+                Box::new(build_refusal(
+                    ProductRefusal::Expansion(error),
+                    subject,
+                    exec,
+                ))
+            })?;
             let target = match readings.first() {
                 Some(PredicateReading::True) => true,
                 Some(PredicateReading::False) => false,
@@ -130,6 +124,7 @@ pub(super) fn admit(
                     return Err(Box::new(build_refusal(
                         ProductRefusal::PredicateShared(outcome.clone()),
                         subject,
+                        exec,
                     )))
                 }
                 Some(PredicateReading::Undefined { .. }) | None => return Err(premise()),
@@ -149,7 +144,15 @@ pub(super) fn admit(
                     let [post] = draw.posts.as_slice() else {
                         return Err(premise());
                     };
-                    law.push((*post, draw.probability.clone()));
+                    let probability =
+                        super::arithmetic::copy(exec, &draw.probability).map_err(|fail| {
+                            Box::new(document_failure(
+                                candidate::arithmetic_error(fail),
+                                subject,
+                                exec,
+                            ))
+                        })?;
+                    law.push((*post, probability));
                 }
                 actions.push(law);
             }
@@ -160,10 +163,19 @@ pub(super) fn admit(
                 actions,
             });
         }
-        match admits(&roots, &mut charge) {
+        match admits(&roots, exec) {
             Ok(true) => {}
             Ok(false) => return Err(premise()),
-            Err(()) => return Err(stopped()),
+            Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                return Err(Box::new(build_refusal(
+                    ProductRefusal::Stopped(crate::exact_probabilistic::ProductStop::Record(
+                        record,
+                    )),
+                    subject,
+                    exec,
+                )))
+            }
+            Err(crate::exact_probabilistic::Fail::Kernel(_)) => return Err(Box::new(broken())),
         }
     }
     Ok(())

@@ -50,13 +50,14 @@ pub(super) fn clocked_document_with(collection: bool) -> Vec<u8> {
 #[trace("FR-088-AC-13", "TC-2360")]
 #[test]
 fn emitted_source_place_member_type_matches_its_target_node_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = "language \"ix:native\" edition \"1-draft\";\n\
         profile P = \"filament.temporal.complete/v1\";\n\
         dimension Time; unit ms : Time = rational(1, 1); time Order dense unit ms;\n\
         record W { c: Clock; }\n\
         record Wrapper { w: W; }\n\
         object Order { nested: Wrapper; }\n";
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("the package input is empty");
     let declarations = assemble_with_models(source.as_bytes(), &packages)
         .expect("the source clock place assembles");
@@ -67,8 +68,10 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("the source checks: {refusals:?}"));
-    let normalization = fsl_semantics::check::source_declarations_from_graph(&graph)
-        .expect("checked declaration provenance");
+    let normalization =
+        fsl_semantics::check::source_declarations_from_graph(&graph, &bounds, &storage)
+            .unwrap()
+            .expect("checked declaration provenance");
     let source_clock = graph
         .checked()
         .timed_models()
@@ -96,7 +99,12 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
         })
         .collect();
     let source_template = normalization
-        .clock_template_rows(source_clock.path(), source_clock_facts.resolved_path())
+        .clock_template_rows(
+            source_clock.path(),
+            source_clock_facts.resolved_path(),
+            &bounds,
+            &storage,
+        )
         .expect("actual source path retains original declaration scopes");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the source emits");
     let wire = wire(&emission);
@@ -197,7 +205,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
     };
     let bare = crate::BarePackage::new(&admitted);
     let declarations = bare
-        .clock_declarations()
+        .clock_declarations(&bounds, &storage)
         .expect("sealed declaration context");
     let [timed] = timed_models.as_slice() else {
         panic!("one admitted timed model");
@@ -207,7 +215,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
     };
     assert_eq!(
         declarations
-            .clock_template(place)
+            .clock_template(place, &bounds, &storage)
             .expect("admitted path normalizes"),
         source_template,
         "source and bare typed paths retain exactly the same declaration scopes",
@@ -227,7 +235,8 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
         })
         .expect("the admitted original W declaration");
     let key = bare
-        .node_key(&original.node_id)
+        .node_key(&original.node_id, &bounds, &storage)
+        .unwrap()
         .expect("actual admitted key");
     let Some(fsl_semantics::model::clock_reference::identity::DeclarationScope::Source {
         authority,
@@ -252,6 +261,7 @@ fn emitted_source_place_member_type_matches_its_target_node_identity() {
 #[trace("FR-230-AC-49", "TC-3084")]
 #[test]
 fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_paths() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_semantics::model::clock_reference::identity::{
         CarrierLayer, CollectionKind, PathEntry,
     };
@@ -277,7 +287,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
     fields.push(sequence);
     let document = serde_json::to_vec(&document).expect("JSON");
     let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("actual Model input");
+        crate::emit::tests::model_input([document.as_slice()]).expect("actual Model input");
     let source_only = "language \"ix:native\" edition \"1-draft\";\n\
          profile T = \"filament.temporal.complete/v1\";\n\
          dimension Time; unit ms : Time = rational(1, 1);\n\
@@ -286,7 +296,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
          union U { armed(Clock), idle }\n\
          object Order { pair: Pair; u: U; }\n\
          time Order dense unit ms;\n";
-    let source_packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
+    let source_packages = crate::emit::tests::model_input(std::iter::empty::<&[u8]>())
         .expect("actual source-only input");
     // QSL-2768 separately owns convergence of two time-source declarations.
     // Each route/path oracle here uses its own complete admitted package.
@@ -304,8 +314,10 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
                 &fsl_semantics::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap_or_else(|refusals| panic!("declarations check: {refusals:?}"));
-        let declarations = fsl_semantics::check::source_declarations_from_graph(&graph)
-            .expect("actual source provenance");
+        let declarations =
+            fsl_semantics::check::source_declarations_from_graph(&graph, &bounds, &storage)
+                .unwrap()
+                .expect("actual source provenance");
         let mut source_templates = graph
             .checked()
             .timed_models()
@@ -314,7 +326,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
             .flat_map(|(timed, facts)| timed.clocks().iter().zip(facts.clocks()))
             .map(|(clock, facts)| {
                 declarations
-                    .clock_template_rows(clock.path(), facts.resolved_path())
+                    .clock_template_rows(clock.path(), facts.resolved_path(), &bounds, &storage)
                     .expect("source clock normalizes")
             })
             .collect::<Vec<_>>();
@@ -336,13 +348,13 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
         .unwrap_or_else(|refusal| panic!("actual emitted package admits: {refusal:?}"))
         .into_value()
         .admitted;
-        let timed_models =
-            TimedModelNodes::from_admitted(&admitted).expect("actual admitted timed declarations");
+        let timed_models = TimedModelNodes::from_admitted(&admitted, &bounds, &storage)
+            .expect("actual admitted timed declarations");
         let declarations = crate::BarePackage::new(&admitted)
-            .clock_declarations()
+            .clock_declarations(&bounds, &storage)
             .expect("admitted declaration provenance");
         let bare_table = declarations
-            .table(&timed_models)
+            .table(&timed_models, &bounds, &storage)
             .expect("atomic admitted place table");
         assert_eq!(
             source_table.entries().collect::<Vec<_>>(),
@@ -354,7 +366,7 @@ fn source_and_bare_clock_templates_preserve_optional_indexed_tuple_and_case_path
             .flat_map(|timed| timed.clock_places.iter())
             .map(|place| {
                 declarations
-                    .clock_template(place)
+                    .clock_template(place, &bounds, &storage)
                     .expect("bare clock normalizes")
             })
             .collect::<Vec<_>>();
@@ -437,8 +449,9 @@ fn steps(path: &Value) -> Vec<Vec<(String, String)>> {
 #[trace("TC-685")]
 #[test]
 fn a_clock_collection_emits_one_template_place() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = clocked_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -447,19 +460,26 @@ fn a_clock_collection_emits_one_template_place() {
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("a model of clocks alone checks: {refusals:?}"));
-    let integer = fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
-        .expect("the built-in integer key");
+    let integer = fsl_semantics::check::builtin_integer_type_key(
+        graph.checked().package_name(),
+        &bounds,
+        &storage,
+    )
+    .expect("the built-in integer key");
     let emission = emit_checked(&CheckedPackage::link(graph)).expect("the package emits");
     let wire = wire(&emission);
     assert!(
         nodes(&wire)
             .iter()
-            .any(
-                |node| fsl_foundation::node_wire::node_key_from_json(&node["node_id"]).as_ref()
-                    == Ok(&integer)
-                    && node["node_tag"] == "scalar_type"
-                    && node["semantic_form"] == "integer"
-            ),
+            .any(|node| fsl_foundation::node_wire::node_key_from_json(
+                &node["node_id"],
+                &bounds,
+                &storage
+            )
+            .as_ref()
+                == Ok(&integer)
+                && node["node_tag"] == "scalar_type"
+                && node["semantic_form"] == "integer"),
         "the selector's Integer type node is in the graph"
     );
     let places: Vec<&Value> = nodes(&wire)
@@ -489,7 +509,7 @@ fn a_clock_collection_emits_one_template_place() {
                     "selector".to_owned(),
                     format!(
                         "ref:{}",
-                        fsl_foundation::node_wire::node_key_to_json(&integer)
+                        fsl_foundation::node_wire::node_key_to_json(&integer, &bounds, &storage)
                             .expect("a structural key")
                     )
                 ),
@@ -577,7 +597,8 @@ fn a_clock_collection_emits_one_template_place() {
 /// The emitted package over `document` with no further unit text, read back
 /// through I2 into its typed timed models.
 fn read_back(document: &[u8]) -> Result<Vec<TimedModelNodes>, String> {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -602,7 +623,8 @@ fn read_back(document: &[u8]) -> Result<Vec<TimedModelNodes>, String> {
         &evidence,
     )
     .map_err(|failure| format!("{failure:?}"))?;
-    TimedModelNodes::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
+    TimedModelNodes::from_admitted(&read.into_value().admitted, &bounds, &storage)
+        .map_err(|error| error.to_string())
 }
 
 /// FSpec FR-322 "Timed-model nodes" read-back: the template place of `x:
@@ -689,7 +711,7 @@ fn clock_reference_field_package() -> (CheckedPackage, Vec<u8>) {
         .expect("frame")
         .push(json!("ix://example/config-version/ConfigVersion/r"));
     let document = wire_bytes(&document).expect("JSON");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).expect("input");
+    let packages = crate::emit::tests::model_input([document.as_slice()]).expect("input");
     let unit = clocked_unit(
         "post Point using v on Config::ConfigVersion::attemptUpdate { self.r = ref(self.x) }\n\
         invariant Read using v on Config::ConfigVersion at current { present(self.optional) implies value(self.optional) = self.r }\n\
@@ -710,18 +732,21 @@ fn clock_reference_field_package() -> (CheckedPackage, Vec<u8>) {
 #[trace("TC-3084", "FR-1040-AC-8")]
 #[test]
 fn a_rekeyed_clock_equality_still_requires_its_exact_producer_identity() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, _) = clock_reference_field_package();
     let emission = emit_checked(&package).expect("timed equality emits after rekeying");
     let rows = emission.equality_producer_identity_rows();
     assert!(!rows.is_empty(), "the source records equality producers");
     let wire = wire(&emission);
-    let written = WireGraph::of_package_value(&wire).expect("written graph");
+    let written = WireGraph::of_package_value(&wire, &bounds, &storage).expect("written graph");
     let final_ids: HashMap<_, _> = rows
         .iter()
         .map(|row| {
             let value = serde_json::to_value(row.checked_node()).expect("node id");
             (
-                written.key_of_value(&value).expect("final key"),
+                written
+                    .key_of_value(&value, &bounds, &storage)
+                    .expect("final key"),
                 row.checked_node().clone(),
             )
         })
@@ -740,18 +765,38 @@ fn a_rekeyed_clock_equality_still_requires_its_exact_producer_identity() {
         .map(|row| row.source_map_entry().clone())
         .collect();
     assert!(matches!(
-        equality_producer_emission_rows(package.checker_record(), &final_ids, &source_map),
+        equality_producer_emission_rows(
+            package.checker_record(),
+            &final_ids,
+            &source_map,
+            &bounds,
+            &storage
+        ),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
-    assert!(equality_producer_emission_rows(package.checker_record(), &ids, &source_map).is_ok());
+    assert!(equality_producer_emission_rows(
+        package.checker_record(),
+        &ids,
+        &source_map,
+        &bounds,
+        &storage
+    )
+    .is_ok());
     ids.remove(rows[0].application());
     assert!(matches!(
-        equality_producer_emission_rows(package.checker_record(), &ids, &source_map),
+        equality_producer_emission_rows(
+            package.checker_record(),
+            &ids,
+            &source_map,
+            &bounds,
+            &storage
+        ),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 }
 
 fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &Value) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{CheckedCollectionKind, CheckedMemberType};
     let scalars: Vec<_> = nodes(wire)
         .iter()
@@ -816,7 +861,7 @@ fn clock_reference_field_readback(document: Vec<u8>, emission: Emission, wire: &
         })
     );
     assert_eq!(
-        TimedModelNodes::from_admitted(&admitted).expect("timed readback")[0]
+        TimedModelNodes::from_admitted(&admitted, &bounds, &storage).expect("timed readback")[0]
             .clock_places
             .len(),
         1
@@ -891,7 +936,7 @@ fn model_tuple_and_union_clock_places_keep_resolved_rows() {
         }));
     }
     let wire_document = crate::emit::tests::wire_bytes(&document).expect("wire document");
-    let packages = fsl_model_intake::package_input([wire_document.as_slice()])
+    let packages = crate::emit::tests::model_input([wire_document.as_slice()])
         .expect("tuple and union package input");
     let graph = assemble_with_models(clocked_unit("").as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1098,7 +1143,8 @@ pub(super) fn vector_document() -> Vec<u8> {
 
 /// [`read_back`] of the unit with `body` after [`clocked_unit`]'s text.
 fn read_back_with(document: &[u8], body: &str) -> Result<Vec<TimedModelNodes>, String> {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let (bounds, storage) = crate::emit::tests::execution();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let graph = assemble_with_models(clocked_unit(body).as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -1123,7 +1169,8 @@ fn read_back_with(document: &[u8], body: &str) -> Result<Vec<TimedModelNodes>, S
         &evidence,
     )
     .map_err(|failure| format!("{failure:?}"))?;
-    TimedModelNodes::from_admitted(&read.into_value().admitted).map_err(|error| error.to_string())
+    TimedModelNodes::from_admitted(&read.into_value().admitted, &bounds, &storage)
+        .map_err(|error| error.to_string())
 }
 
 /// FR-230-AC-53 (TC-685 step 36), FSpec FR-322 "Timed-model nodes": a
@@ -1172,7 +1219,7 @@ fn urgency_declarations_emit_and_read_back() {
 #[test]
 fn an_urgency_predicate_is_a_located_expression_node() {
     let document = clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let body = "urgent Prompt Config::ConfigVersion::attemptUpdate;\n\
                 urgent Busy when { self.versionNumber > 0 };\n";
     let unit = clocked_unit(body);
@@ -1336,7 +1383,7 @@ pub(super) fn assert_element_presence(wire: &Value, predicate: &Value) {
 
 /// The emitted wire of [`clocked_unit`] over `document` with `body`.
 fn emitted(document: &[u8], body: &str) -> (String, Value) {
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = crate::emit::tests::model_input([document]).unwrap();
     let unit = clocked_unit(body);
     let graph = assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
@@ -1497,16 +1544,18 @@ pub(super) fn assemble_units_with_models(
             (parsed.source().reference().clone(), unit)
         })
         .collect();
-    let packages = fsl_model_intake::package_input(documents.iter().copied()).unwrap();
+    let packages = crate::emit::tests::model_input(documents.iter().copied()).unwrap();
     let selections: Vec<_> = units
         .iter()
         .map(|(_, unit)| unit.selections().models.as_slice())
         .collect();
-    let models = fsl_semantics::model::intake::admit_units_with_cancel(
+    let (bounds, storage) = super::execution();
+    let models = fsl_semantics::model::intake::admit_units(
         &selections,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .map_err(|refusal| format!("intake: {refusal:?}"))?;
     PackageDeclarations::assemble_units(
@@ -1515,7 +1564,8 @@ pub(super) fn assemble_units_with_models(
         models,
         Vec::new(),
         fsl_semantics::check::AssemblyLimits::default(),
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .map_err(|refusal| format!("{refusal:?}"))
 }
@@ -1641,12 +1691,16 @@ fn shared_alias_preserves_checked_owner_bytes() {
         let key = graph.time_source_root_key(index).unwrap().unwrap();
         assert_eq!(key.ordinal(), 0);
         assert_eq!(
-            key.path(),
+            key.view()
+                .path()
+                .map(|segment| match segment {
+                    filament_exact::PathSegmentView::Text(text) => text.to_owned(),
+                    filament_exact::PathSegmentView::Node(_) => panic!("a text segment"),
+                })
+                .collect::<Vec<_>>(),
             [
-                filament_exact::PathSegment::Text(
-                    fsl_foundation::identifier_mangling::module_name(source.model_node.package()),
-                ),
-                filament_exact::PathSegment::Text("Timed".to_owned()),
+                fsl_foundation::identifier_mangling::module_name(source.model_node.package()),
+                "Timed".to_owned()
             ]
         );
     }
@@ -1715,7 +1769,7 @@ fn the_strict_reader_still_refuses_two_timed_roots_with_the_same_declared_name()
 #[test]
 fn a_timed_predicate_population_is_the_one_shared_reference_node() {
     let document = clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let body = "time invariant HasCalls when { \
                 forall(c in Config::config_history : c.versionNumber > 0) } { self.x <= 1 ms }\n\
                 urgent CallsExist when { exists(c in Config::config_history : c.versionNumber > 0) };\n\
@@ -1796,7 +1850,7 @@ fn a_timed_predicate_population_is_the_one_shared_reference_node() {
 /// `Order`, each under `time <name> dense unit ms`, with `body` after them.
 fn two_time_package(body: &str) -> (Vec<u8>, String, CheckedPackage) {
     let document = clocked_document_with(false);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let unit = clocked_unit(&format!(
         "object Order {{ n: Integer; operation step() modifies self.n; }}\n\
          time Order dense unit ms;\n{body}"
@@ -1828,6 +1882,7 @@ fn entry_text<'u>(unit: &'u str, entry: &Value) -> &'u str {
 #[trace("TC-685")]
 #[test]
 fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (document, unit, package) = two_time_package("");
     let emission = emit_checked(&package).expect("the package emits");
     let wire = wire(&emission);
@@ -1895,7 +1950,7 @@ fn two_time_declarations_of_equal_content_are_one_source_with_two_occurrences() 
     )
     .unwrap_or_else(|failure| panic!("the strict read admits the package: {failure:?}"));
     let admitted = read.into_value().admitted;
-    let typed = TimedModelNodes::from_admitted(&admitted).expect("read back");
+    let typed = TimedModelNodes::from_admitted(&admitted, &bounds, &storage).expect("read back");
     assert_eq!(typed.len(), 2);
     let re_emitted =
         crate::emit::emit_timed_models(&admitted, &typed, crate::EmitLimits::fixture())
@@ -1992,6 +2047,7 @@ fn equal_timed_nodes_merge_by_region_and_unequal_ones_are_refused() {
 #[trace("TC-685")]
 #[test]
 fn renamed_timed_nodes_are_sorted_again_in_the_dependencies_of_a_holder() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::CheckedNodePathSegment as Segment;
     let (document, _unit, package) = two_time_package("");
     let emission = emit_checked(&package).expect("the package emits");
@@ -2014,9 +2070,9 @@ fn renamed_timed_nodes_are_sorted_again_in_the_dependencies_of_a_holder() {
     .admitted;
     let mut graph = admitted.resolved_graph().nodes.to_vec();
     let key = |graph: &[CheckedSemanticNodeV2], id: &CheckedNodeId| {
-        WireGraph::new(graph.iter().map(|node| &node.node_id))
+        WireGraph::new(graph.iter().map(|node| &node.node_id), &bounds, &storage)
             .expect("the graph ids resolve")
-            .key(id)
+            .key(id, &bounds, &storage)
             .expect("the id is a node of the graph")
     };
     let mut roots: Vec<CheckedNodeId> = graph
@@ -2050,7 +2106,12 @@ fn renamed_timed_nodes_are_sorted_again_in_the_dependencies_of_a_holder() {
         "the order flips"
     );
 
-    crate::emit::order_dependencies(&mut graph, EmitRefusal::TimedModelWriterInvariant)
-        .expect("the dependencies order");
+    crate::emit::order_dependencies(
+        &mut graph,
+        EmitRefusal::TimedModelWriterInvariant,
+        &bounds,
+        &storage,
+    )
+    .expect("the dependencies order");
     assert_eq!(graph[holder].dependencies, [second, renamed]);
 }

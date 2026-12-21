@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use std::cell::Cell;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex};
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, CancelCause, LimitKind, Meter, ScalarLimits, Undefined};
+use filament_exact::{Cancel, CancelCause, LimitKind, Stop, Undefined, ValueLimits};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_hyper, HyperCheckRequest};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{CheckedStepMatch, HyperLetters, ParameterBinding};
 use fsl_eval::model_subject::{AtomStop, ModelSubject};
 use fsl_eval::simulation::model::{
@@ -18,10 +17,13 @@ use fsl_eval::temporal::{AtomReading, UndefinedCause};
 use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
 use fsl_replay::{
     replay_hyper_trace_tuple, HyperCounterexample, HyperCounterexampleKind, HyperLocus,
-    HyperOutcome, IncompleteCause, ModelCheckLimit, ModelCheckLimits, ModelTraceObservation,
-    ModelTraceValue, ReachedLimit, ReplayRefusal,
+    HyperOutcome, IncompleteCause, ModelCheckLimits, ModelTraceObservation, ModelTraceValue,
+    ReplayRefusal,
 };
+use fsl_foundation::stop_record::StopCause;
+use fsl_replay_base::test_support::{fixture_origin, FixtureContext};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -30,6 +32,7 @@ use crate::analyze_cli_support::{
 };
 use crate::counter::UNLIMITED;
 use crate::hyper_world::{request_files_over_starts, Vault, World};
+use crate::route::TestRoot;
 
 const DECLARATION: &str = "hyper Within using ep over behaviours (v: V::Vault) \
     forall trace a of V { always[0,1] holds(quotient(v.l @ a) >= 0) }";
@@ -39,14 +42,12 @@ struct WatchedAtom<'a> {
     cancel: &'a Cancel,
     cancel_at: CancelAt,
     visits: Cell<usize>,
-    work: Cell<u64>,
 }
 
 #[derive(Clone, Copy)]
 enum CancelAt {
     Never,
     Atom,
-    AfterDenial,
 }
 
 impl HyperLetters for WatchedAtom<'_> {
@@ -59,45 +60,22 @@ impl HyperLetters for WatchedAtom<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         self.visits.set(self.visits.get() + 1);
         if matches!(self.cancel_at, CancelAt::Atom) {
             self.cancel.cancel(CancelCause::Deadline);
         }
-        let reading = self.inner.atom(atom, instance, states, meter);
-        self.work.set(meter.consumed(LimitKind::WorkUnits));
-        if matches!(self.cancel_at, CancelAt::AfterDenial)
-            && matches!(&reading, Err(AtomStop::Incomplete(_)))
-        {
-            // Another poll on the caller's shared handle observes the
-            // cancellation after the body meter has returned its denial.
-            self.cancel.cancel(CancelCause::Deadline);
-            assert!(self.cancel.poll());
-        }
-        reading
+        self.inner.atom(atom, instance, states, ctx)
     }
 }
 
-fn cancellation_at(poll: usize) -> (Cancel, Arc<AtomicUsize>) {
-    let armed = Arc::new(Mutex::new(None::<Cancel>));
-    let visits = Arc::new(AtomicUsize::new(0));
-    let cancel = Cancel::observing({
-        let armed = Arc::clone(&armed);
-        let visits = Arc::clone(&visits);
-        move || {
-            if visits.fetch_add(1, Ordering::Relaxed) + 1 == poll {
-                armed
-                    .lock()
-                    .unwrap()
-                    .take()
-                    .expect("armed for this body meter")
-                    .cancel(CancelCause::Deadline);
-            }
-        }
-    });
-    *armed.lock().unwrap() = Some(cancel.clone());
-    (cancel, visits)
+/// A value limit that stops before the interval atom can reach its undefined division.
+fn tight() -> ValueLimits {
+    ValueLimits {
+        value_occurrences: 0,
+        ..UNLIMITED
+    }
 }
 
 struct IntervalRoute<'a> {
@@ -108,22 +86,26 @@ struct IntervalRoute<'a> {
 impl IntervalRoute<'_> {
     fn produce(
         &self,
-        meter: ScalarLimits,
+        value: ValueLimits,
         cancel: &Cancel,
         cancel_at: CancelAt,
-    ) -> (HyperOutcome, usize, u64) {
-        let system = ModelSystem::new(self.simulation.clone()).expect("admitted model");
+    ) -> (HyperOutcome, usize) {
+        let root = TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let system =
+            ModelSystem::new(self.simulation.clone(), &mut exec).expect("admitted model");
         let evaluator = self.simulation.input.evaluator;
-        let letters = CheckedHyperLetters::for_evaluator(evaluator, self.clause, vec![&system])
-            .expect("checked letters");
+        let letters =
+            CheckedHyperLetters::for_evaluator(evaluator, self.clause, vec![&system], &exec)
+                .expect("checked letters");
         let watched = WatchedAtom {
             inner: &letters,
             cancel,
             cancel_at,
             visits: Cell::new(0),
-            work: Cell::new(0),
         };
         let matcher = CheckedStepMatch::for_evaluator(evaluator, self.clause);
+        let run_root = TestRoot::with_limits(value, cancel);
         let outcome = check_hyper(
             HyperCheckRequest {
                 fingerprint: None,
@@ -138,19 +120,18 @@ impl IntervalRoute<'_> {
                 matcher: &matcher,
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
-                meter,
                 reductions: fsl_route::reductions::Reductions::default(),
                 retained: None,
             },
-            cancel,
+            &mut run_root.exec(),
         )
         .expect("the run settles rather than faulting");
-        (outcome, watched.visits.get(), watched.work.get())
+        (outcome, watched.visits.get())
     }
 
     fn replay<'r>(
         &self,
-        meter: ScalarLimits,
+        value: ValueLimits,
         cancel: &'r Cancel,
     ) -> fsl_replay::HyperReplayRequest<'_, 'r> {
         let limits = ModelCheckLimits::default();
@@ -163,7 +144,7 @@ impl IntervalRoute<'_> {
                 position_limit: u64::MAX,
             },
             instance: vec![("v".to_owned(), "v".to_owned())],
-            meter,
+            meter: value,
             max_witness_set: limits.max_witness_set,
             identity: limits.identity,
             max_states: u64::try_from(limits.limits.max_states).unwrap(),
@@ -192,43 +173,29 @@ fn undefined(outcome: HyperOutcome) -> Box<HyperCounterexample> {
     counterexample
 }
 
-fn check_interval_stops(route: IntervalRoute<'_>) -> u64 {
-    let (ample, visits, work) = route.produce(UNLIMITED, &Cancel::new(), CancelAt::Never);
+fn check_interval_stops(route: IntervalRoute<'_>) {
+    let (ample, visits) = route.produce(UNLIMITED, &Cancel::new(), CancelAt::Never);
     let candidate = undefined(ample);
     assert_eq!(visits, 1, "the undefined atom is read only once");
-    let exact = ScalarLimits {
-        work_units: work,
-        ..UNLIMITED
-    };
-    let (outcome, visits, consumed) = route.produce(exact, &Cancel::new(), CancelAt::Never);
-    assert_eq!(undefined(outcome), candidate);
-    assert_eq!((visits, consumed), (1, work));
 
-    let denied = ScalarLimits {
-        work_units: work - 1,
-        ..UNLIMITED
-    };
-    let reached = ReachedLimit {
-        limit: ModelCheckLimit::EvaluationMeter {
-            counter: LimitKind::WorkUnits,
-        },
-        value: denied.work_units,
-    };
-    for when in [CancelAt::Never, CancelAt::AfterDenial] {
-        let cancel = Cancel::new();
-        let (stopped, visits, _) = route.produce(denied, &cancel, when);
-        assert_eq!(visits, 1, "denied while evaluating the actual atom");
-        let expected = matches!(when, CancelAt::AfterDenial).then_some(CancelCause::Deadline);
-        assert_eq!(cancel.tripped(), expected);
-        assert!(
-            matches!(stopped, HyperOutcome::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(actual), .. } if actual == reached),
-            "{stopped:?}"
-        );
-    }
     let cancel = Cancel::new();
-    let (stopped, visits, _) = route.produce(UNLIMITED, &cancel, CancelAt::Atom);
+    let (stopped, _) = route.produce(tight(), &cancel, CancelAt::Never);
+    assert_eq!(cancel.cause(), None);
+    let HyperOutcome::Stopped {
+        cause: IncompleteCause::Stopped { stop },
+        ..
+    } = stopped
+    else {
+        panic!("{stopped:?}");
+    };
+    assert_eq!(stop.cause, StopCause::ValueLimit);
+    assert_eq!(stop.setting, Some("value.value_occurrences"));
+    assert_eq!(stop.bound, Some(0));
+
+    let cancel = Cancel::new();
+    let (stopped, visits) = route.produce(UNLIMITED, &cancel, CancelAt::Atom);
     assert_eq!(visits, 1, "cancellation trips within the bounded atom");
-    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
     assert!(
         matches!(
             stopped,
@@ -244,39 +211,46 @@ fn check_interval_stops(route: IntervalRoute<'_>) -> u64 {
     );
 
     let live = Cancel::new();
-    let _count = live.count_charges();
-    let accepted = replay_hyper_trace_tuple(&route.replay(exact, &live), &candidate)
-        .expect("the independent replay accepts an exact allowance");
+    let root = TestRoot::with_limits(UNLIMITED, &live);
+    let accepted =
+        replay_hyper_trace_tuple(&route.replay(UNLIMITED, &live), &candidate, &mut root.exec())
+            .expect("the independent replay accepts ample limits");
     assert!(
         matches!(accepted.observation(), ModelTraceObservation::Reproduced {
         value: ModelTraceValue::HyperUndefined(found), trace_position: Some(0),
     } if candidate.kind == HyperCounterexampleKind::Undefined(found.clone())),
         "{accepted:?}"
     );
-    let denied_replay = replay_hyper_trace_tuple(&route.replay(denied, &Cancel::new()), &candidate)
-        .expect("a denied replay retains the original caller limit as an observation");
-    assert!(
-        matches!(denied_replay.observation(), ModelTraceObservation::Stopped { reached: actual, count: None } if *actual == reached),
-        "{denied_replay:?}"
-    );
+    let calm = Cancel::new();
+    let root = TestRoot::with_limits(tight(), &calm);
+    let denied_replay =
+        replay_hyper_trace_tuple(&route.replay(tight(), &calm), &candidate, &mut root.exec());
+    match denied_replay {
+        Err(ReplayRefusal::Stopped(stop)) => {
+            assert_eq!(stop.cause, StopCause::ValueLimit);
+            assert_eq!(stop.setting, Some("value.value_occurrences"));
+            assert_eq!(stop.bound, Some(0));
+        }
+        Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            bound: 0,
+            ..
+        }))) => {}
+        other => panic!("the original caller value limit stops replay: {other:?}"),
+    }
 
-    // Ordinary trace reconstruction does not poll this handle, and this
-    // clause has no match block. The final charge of the successful replay
-    // is within the closed evaluator reading the undefined body.
-    let poll = usize::try_from(live.charges()).unwrap();
-    assert!(poll > 1);
-    let (cancel, visits) = cancellation_at(poll);
-    let cancelled = replay_hyper_trace_tuple(&route.replay(exact, &cancel), &candidate);
-    assert!(
-        matches!(
-            cancelled,
-            Err(ReplayRefusal::Cancelled(CancelCause::Deadline))
-        ),
-        "{cancelled:?}"
-    );
-    assert_eq!(cancel.tripped(), Some(CancelCause::Deadline));
-    assert_eq!(visits.load(Ordering::Relaxed), poll);
-    work
+    let fixture = FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel();
+    let root = TestRoot::with_limits(UNLIMITED, cancel);
+    let cancelled =
+        replay_hyper_trace_tuple(&route.replay(UNLIMITED, cancel), &candidate, &mut root.exec());
+    match cancelled {
+        Err(ReplayRefusal::Stopped(stop)) => assert_eq!(stop.cause, StopCause::Deadline),
+        Err(ReplayRefusal::Admission(AdmissionFailure::Stopped(Stop::Cancelled {
+            cause: CancelCause::Deadline,
+        }))) => {}
+        other => panic!("the original caller deadline stops replay: {other:?}"),
+    }
 }
 
 #[trace("FR-173-AC-7", "FR-183-AC-1", "FR-255-AC-1", "FR-940-AC-17")]
@@ -284,8 +258,8 @@ fn check_interval_stops(route: IntervalRoute<'_>) -> u64 {
 fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
     let starts = [(0, 0)];
     let vault = Vault::Secure;
-    // Let the scalar body cost more than the finite graph traversal so that
-    // the exact/short grants reach the atom on both producer routes.
+    // The ample route reaches this undefined division; the zero-occurrence
+    // route must stop before any scalar value reaches it.
     let divisor = std::iter::repeat_n("x", 24).collect::<Vec<_>>().join(" + ");
     let world = World::new_with_kernel_function(
         vault,
@@ -295,7 +269,7 @@ fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
         &format!("function quotient using v(x: Integer): Integer pure {{ 1 div ({divisor}) }}\n"),
     );
     let mut simulation = world.subject().simulation;
-    let source_work = check_interval_stops(IntervalRoute {
+    check_interval_stops(IntervalRoute {
         simulation: simulation.clone(),
         clause: &world.extra.clause,
     });
@@ -327,46 +301,53 @@ fn package_hyper_interval_keeps_the_original_undefined_atom_and_caller_stops() {
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, simulation.packages, limits).unwrap();
-    let mut budget = limits.native_join_limits().budget();
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let witness_bounds = filament_exact::Bounds::new(limits.value_limits(), filament_exact::Cancel::new());
+    let witness_storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, limits.storage);
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap(),
         &admitted,
-        &mut budget,
+        &witness_bounds,
+        &witness_storage,
     )
     .unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).unwrap());
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, root.bounds(), exec.builder()).unwrap()
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .unwrap();
     let row = bare.claim_name("Within").unwrap();
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&row.declaration).unwrap(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence.ordinal),
+        bare.node_key(&row.declaration, root.bounds(), exec.builder())
+            .unwrap()
+            .unwrap(),
+        fixture_origin("claim", row.occurrence.ordinal),
     );
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         simulation.packages,
         ModelNormalizationLimits::default(),
+        root.bounds(),
+        exec.builder(),
     )
     .unwrap();
     let (clause, _) = input
-        .hyper_clause_with_source(&claim, u64::MAX)
+        .hyper_clause_with_source(&claim, u64::MAX, root.bounds(), exec.builder())
         .expect("bounded package clause");
     simulation.input = input.input();
-    let package_work = check_interval_stops(IntervalRoute {
+    check_interval_stops(IntervalRoute {
         simulation,
         clause: &clause,
     });
-    assert_eq!(
-        package_work, source_work,
-        "both routes use the same exact grant"
-    );
 }

@@ -3,15 +3,14 @@
 //! deadlock-freedom item its request carries and its obligation identity.
 
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
-    settle_refinement_safety, ModelCheckLimits, RefinementFailure,
-    SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,
+    settle_refinement_safety, ModelCheckLimits, RefinementFailure, SafetyOutcome,
+    SimulationCertificateRequest, SubjectIdentity, TerminalValue,
 };
 use fsl_route::deadlock::{ModelRefinementItem, ObligationKind};
 use fsl_route::model_request::ModelRequest;
@@ -21,8 +20,10 @@ use fsl_semantics::check::RequirementRecord;
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
-use crate::derived_request_support::derived_items;
-use crate::refinement_fixture::{cas_refines_counter, mutated, World, UNLIMITED};
+use crate::derived_request_support::{derived_items_borrowed, model_obligation};
+use crate::refinement_fixture::{cas_refines_counter, mutated, World};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 
 const ENSURE: &str = "ensure fair weak each Spec::Counter::inc;\n";
 
@@ -49,7 +50,7 @@ fn record(world: &World) -> (&OccurrenceKey, &RequirementRecord) {
 
 fn subject(world: &World) -> ModelSubject<'_> {
     ModelSubject {
-        simulation: world.concrete_request(UNLIMITED),
+        simulation: world.concrete_request(),
         proof_bounds: Vec::new(),
     }
 }
@@ -128,7 +129,8 @@ fn a_refinement_writes_one_temporal_record_routed_to_the_explicit_state_provider
 fn derived(terminal: &str) -> (SubjectIdentity, Vec<SubjectIdentity>) {
     let world = World::new(&format!("{terminal}{}", cas_refines_counter()));
     let subject = subject(&world);
-    let identity = SubjectIdentity::of(&subject);
+    let identity = SubjectIdentity::of(&subject, fixture_bounds(), fixture_storage())
+        .expect("the fixture identity fits");
     let initial = [world.abstract_initial()];
     let item = ModelRefinementItem {
         refinement: world.refinement().refinement(),
@@ -137,10 +139,10 @@ fn derived(terminal: &str) -> (SubjectIdentity, Vec<SubjectIdentity>) {
         abstract_initial: &initial,
         package: world.package().checker_record(),
     };
-    let derived = derived_items(&[], &[item], &[], &[])
+    let derived = derived_items_borrowed(&[], &[item], &[], &[])
         .into_iter()
         .filter(|(item, _)| item.item_kind() == Some(ItemKind::DeadlockFreedom))
-        .map(|(_, obligation)| obligation.subject)
+        .map(|(_, obligation)| model_obligation(&obligation, &subject).subject)
         .collect();
     (identity, derived)
 }
@@ -174,10 +176,11 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
     ] {
         let world = World::new(&format!("{terminal}{}", cas_refines_counter()));
         let subject = subject(&world);
-        let identity = SubjectIdentity::of(&subject);
+        let identity = SubjectIdentity::of(&subject, fixture_bounds(), fixture_storage())
+            .expect("the fixture identity fits");
         let clause = OccurrenceKey::new(
             crate::fixture_ids::node_key([3]),
-            filament_exact::Origin::new(filament_exact::Role::new("temporal"), 0),
+            fsl_replay_base::test_support::fixture_origin("temporal", 0),
         );
         let graph = world.package().checker_record();
         let temporal = [ModelTemporalItem {
@@ -201,20 +204,23 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
             .identity
             .as_str()];
         for (name, derived) in [
-            ("temporal", derived_items(&temporal, &[], &[], &over_impl)),
+            (
+                "temporal",
+                derived_items_borrowed(&temporal, &[], &[], &over_impl),
+            ),
             (
                 "refinement",
-                derived_items(&[], &refinement, &[], &over_impl),
+                derived_items_borrowed(&[], &refinement, &[], &over_impl),
             ),
             (
                 "both",
-                derived_items(&temporal, &refinement, &[], &over_impl),
+                derived_items_borrowed(&temporal, &refinement, &[], &over_impl),
             ),
         ] {
             assert_eq!(derived.len(), expected, "{terminal:?} {name}");
             assert!(
                 derived.iter().all(|(item, obligation)| {
-                    obligation.subject == identity
+                    obligation.subject == &identity
                         && item.item_kind() == Some(ItemKind::DeadlockFreedom)
                 }),
                 "{terminal:?} {name}"
@@ -232,26 +238,42 @@ fn a_temporal_and_a_refinement_item_share_the_concrete_deadlock_item() {
 #[trace("FSpec-TC-431", "FSpec-FR-377-AC-17")]
 #[test]
 fn the_abstract_initial_states_are_part_of_the_obligation() {
-    let world = World::new(&cas_refines_counter());
+    let source = cas_refines_counter();
+    let world = World::new(&source);
     let subject = subject(&world);
-    let context = SubjectContext::new(&subject).expect("the package emits");
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let context = SubjectContext::new(&subject, &exec)
+        .expect("the package emits");
+    let refinement = world.refinement();
     let (zero, one) = (world.abstract_initial(), world.abstract_initial_one());
     assert_ne!(zero, one);
 
     let mut request = ModelRequest::new();
-    let author = |request: &mut ModelRequest<_>, initial: &DocumentRef| {
-        context
-            .author_refinement(
-                request,
-                &world.refinement(),
-                fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
-                std::slice::from_ref(initial),
-            )
-            .expect("the record is written")
-    };
-    let first = author(&mut request, &zero);
-    let again = author(&mut request, &zero);
-    let second = author(&mut request, &one);
+    let first = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&zero),
+        )
+        .expect("the record is written");
+    let again = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&zero),
+        )
+        .expect("the same record is written");
+    let second = context
+        .author_refinement(
+            &mut request,
+            &refinement,
+            fsl_semantics::library::LibraryName::new("fixture").expect("a library name"),
+            std::slice::from_ref(&one),
+        )
+        .expect("the second record is written");
     assert_eq!(first, again, "one obligation has one index");
     assert_ne!(first, second);
     let [a, b] = [first, second].map(|index| request.obligation(index).expect("written").clone());
@@ -286,7 +308,9 @@ fn the_abstract_initial_states_are_part_of_the_obligation() {
 /// The safety half of `world`'s refinement against `initial`, which must
 /// fail `InitialNotAbstract`, settled through its replay.
 fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
-    let concrete = world.concrete_request(UNLIMITED);
+    let concrete = world.concrete_request();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let outcome = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -301,7 +325,7 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the refinement is checked");
     let SafetyOutcome::Violated { counterexample, .. } = &outcome.safety else {
@@ -312,7 +336,6 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
         Some(RefinementFailure::InitialNotAbstract { initial: 0 })
     );
     let replay_request = fsl_replay::RefinementReplayRequest {
-        cancel: &filament_exact::Cancel::new(),
         subject: SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
@@ -329,11 +352,20 @@ fn settle(world: &World, initial: &DocumentRef) -> TerminalValue {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&analyze_limits);
-    let record = settle_refinement_safety(outcome.safety, &replay_request, &mut output_admission)
-        .expect("the fixture native construction succeeds");
-    fsl_replay::model_terminal(record, fsl_replay::RequestIndex::new(0), fsl_replay::BackendId::new("en-1"))
-        .expect("the actual original model record retains its terminal value")
-        .into_value()
+    let record = settle_refinement_safety(
+        outcome.safety,
+        &replay_request,
+        &mut output_admission,
+        &mut exec,
+    )
+    .expect("the fixture native construction succeeds");
+    fsl_replay::model_terminal(
+        record,
+        fsl_replay::RequestIndex::new(0),
+        fsl_replay::BackendId::new("en-1"),
+    )
+    .expect("the actual original model record retains its terminal value")
+    .into_value()
 }
 
 /// A stand-in for CG's SMT backend (ADR-018 EN-2, EN-3), registered from a
@@ -528,14 +560,20 @@ fn per_step_records_exclude_en1_and_an_invariant_keeps_it() {
         .expect("the invariant is checked");
     let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
     let matched = |model_subject: bool| {
-        candidate_ids(&fsl_analyze::tie_rule::resolve_tie(
-            &package,
-            &claim,
-            Capability::OperationContract,
-            None,
-            model_subject,
-            registry.candidates(Capability::OperationContract, None),
-        ))
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        candidate_ids(
+            &fsl_analyze::tie_rule::resolve_tie(
+                &package,
+                &claim,
+                Capability::OperationContract,
+                None,
+                model_subject,
+                registry.candidates(Capability::OperationContract, None),
+                &exec,
+            )
+            .expect("the bounded tie selection completes"),
+        )
     };
     assert!(
         matched(true).contains(&"en-1".to_owned()),

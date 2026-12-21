@@ -12,9 +12,11 @@
 //! window start, the run end and the idle-tail rules are the ones that ship.
 //! The expected values are the step 2 design note's, derived by hand.
 
-use filament_checked::model::temporal::FormulaNode;
+use filament_checked::model::temporal::{CheckedFormula, CheckedInterval, FormulaNode};
 use filament_checked::model::timed::CheckedClockConstraint;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
+use filament_checked::model::probabilistic::Bound;
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
@@ -23,7 +25,7 @@ use filament_checked::model::probabilistic::FractionMeasure;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::timed::ClockId;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_statistical, monotone, witness_reader, Monotone, StatisticalRequest,
@@ -44,7 +46,7 @@ use super::models::PROFILES;
 use crate::timed_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 fn ms(value: i64) -> Rational {
@@ -165,8 +167,22 @@ fn phases(world: &World) -> (CheckedPredicate, CheckedPredicate) {
 
 /// A copy of `predicate`, which must read a source body.
 fn source_predicate(predicate: &CheckedPredicate) -> CheckedPredicate {
-    assert!(predicate.body().is_some(), "a source predicate");
-    predicate.clone()
+    let body = predicate.body().expect("a source predicate");
+    filament_checked::construct::checked_probabilistic_predicate(
+        Some(
+            body.checked_copy(fixture_bounds(), fixture_storage())
+                .expect("fixture predicate fits"),
+        ),
+        None,
+        predicate.slots(),
+    )
+}
+
+fn copy_bound(bound: &Bound) -> Bound {
+    match bound {
+        Bound::AtLeast(value) => Bound::AtLeast(value.fixture_copy()),
+        Bound::AtMost(value) => Bound::AtMost(value.fixture_copy()),
+    }
 }
 
 /// `x op bound ms` on the call's clock, its only clock place.
@@ -220,11 +236,23 @@ fn with_form<'w>(base: fsl_replay::ClaimRef<'w>, form: ProbForm) -> Rebuilt<'w> 
         base.profile(),
         base.scheduler().clone(),
         base.fairness().to_vec(),
-        base.activation().clone(),
+        filament_checked::construct::claim_activation(None, None, None),
         form,
-        base.confidence().cloned(),
+        base.confidence().map(|confidence| {
+            filament_checked::construct::confidence(
+                confidence.alpha().fixture_copy(),
+                confidence.beta().fixture_copy(),
+                confidence.indifference().fixture_copy(),
+            )
+        }),
         base.over().map(|(binder, value_type, node)| {
-            (binder.to_owned(), value_type.clone(), node.cloned())
+            (
+                binder.to_owned(),
+                value_type
+                    .checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture over type fits"),
+                node.cloned(),
+            )
         }),
         base.claim().occurrence().cloned(),
     );
@@ -244,19 +272,19 @@ fn measured<'w>(
     let base = template(world, name);
     let measure = |measure: &BoundedMeasure| match measure {
         BoundedMeasure::Elapsed { within, .. } => BoundedMeasure::Elapsed {
-            from: Box::new(from.clone()),
-            until: Box::new(until.clone()),
-            within: within.clone(),
+            from: Box::new(from),
+            until: Box::new(until),
+            within: within.fixture_copy(),
         },
         BoundedMeasure::Steps {
             within,
             timed_within,
             ..
         } => BoundedMeasure::Steps {
-            from: Box::new(from.clone()),
-            until: Box::new(until.clone()),
+            from: Box::new(from),
+            until: Box::new(until),
             within: *within,
-            timed_within: timed_within.clone(),
+            timed_within: timed_within.as_ref().map(FixtureCheckedCopy::fixture_copy),
         },
         other => panic!("an elapsed or steps measure: {other:?}"),
     };
@@ -269,10 +297,10 @@ fn measured<'w>(
                     bound: compared,
                 },
         } => ProbForm::Probability {
-            bound: bound.clone(),
+            bound: copy_bound(bound),
             event: Event::Compare {
                 measure: measure(m),
-                bound: compared.clone(),
+                bound: copy_bound(compared),
             },
         },
         ProbForm::Quantile {
@@ -280,9 +308,9 @@ fn measured<'w>(
             measure: m,
             threshold,
         } => ProbForm::Quantile {
-            q: q.clone(),
+            q: q.fixture_copy(),
             measure: measure(m),
-            threshold: threshold.clone(),
+            threshold: copy_bound(threshold),
         },
         other => panic!("a measured form: {other:?}"),
     };
@@ -294,15 +322,17 @@ fn fraction<'w>(world: &'w World, name: &str, predicate: CheckedPredicate) -> Re
     let base = template(world, name);
     let replaced = |fraction: &FractionMeasure| {
         filament_checked::construct::fraction_measure(
-            predicate.clone(),
+            predicate,
             fraction.window(),
-            fraction.timed_window().cloned(),
+            fraction
+                .timed_window()
+                .map(FixtureCheckedCopy::fixture_copy),
             fraction.weight().cloned(),
         )
     };
     let form = match base.form() {
         ProbForm::MeanOfFraction { bound, fraction } => ProbForm::MeanOfFraction {
-            bound: bound.clone(),
+            bound: copy_bound(bound),
             fraction: replaced(fraction),
         },
         ProbForm::Probability {
@@ -313,15 +343,71 @@ fn fraction<'w>(world: &'w World, name: &str, predicate: CheckedPredicate) -> Re
                     bound: compared,
                 },
         } => ProbForm::Probability {
-            bound: bound.clone(),
+            bound: copy_bound(bound),
             event: Event::Compare {
                 measure: BoundedMeasure::Fraction(replaced(fraction)),
-                bound: compared.clone(),
+                bound: copy_bound(compared),
             },
         },
         other => panic!("a fraction form: {other:?}"),
     };
     with_form(base, form)
+}
+
+fn copy_formula(formula: &CheckedFormula) -> CheckedFormula {
+    use filament_semantic_value::bound::TimedInterval;
+    let copy_interval = |interval: &CheckedInterval| match interval {
+        CheckedInterval::Steps(interval) => CheckedInterval::Steps(*interval),
+        CheckedInterval::Timed(interval) => {
+            let lower = interval.lower().fixture_copy();
+            let copied = match interval.upper() {
+                Some(upper) => TimedInterval::new(
+                    lower,
+                    interval.lower_closed(),
+                    upper.fixture_copy(),
+                    interval.upper_closed(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                ),
+                None => TimedInterval::unbounded(lower, interval.lower_closed(), fixture_bounds()),
+            };
+            CheckedInterval::Timed(copied.expect("the checked fixture interval copies"))
+        }
+    };
+    let nodes = formula
+        .nodes()
+        .iter()
+        .map(|node| match node {
+            FormulaNode::Constant(value) => FormulaNode::Constant(*value),
+            FormulaNode::Holds => FormulaNode::Holds,
+            FormulaNode::Aggregate => FormulaNode::Aggregate,
+            FormulaNode::Not(operand) => FormulaNode::Not(*operand),
+            FormulaNode::And(left, right) => FormulaNode::And(*left, *right),
+            FormulaNode::Or(left, right) => FormulaNode::Or(*left, *right),
+            FormulaNode::Implies(left, right) => FormulaNode::Implies(*left, *right),
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => FormulaNode::Unary {
+                operator: *operator,
+                interval: interval.as_ref().map(copy_interval),
+                operand: *operand,
+            },
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => FormulaNode::Binary {
+                operator: *operator,
+                interval: interval.as_ref().map(copy_interval),
+                left: *left,
+                right: *right,
+            },
+        })
+        .collect();
+    filament_checked::construct::checked_formula(nodes, formula.root())
 }
 
 /// The template `name`'s formula with its one `holds` atom replaced by
@@ -346,19 +432,26 @@ fn formula<'w>(world: &'w World, name: &str, atom: CheckedPredicate) -> Rebuilt<
         .iter()
         .position(|node| matches!(node, FormulaNode::Holds { .. }))
         .expect("a holds atom");
-    let mut conditions = formula.conditions().clone();
-    *conditions
-        .get_mut(&first)
-        .expect("the holds atom is read by a predicate") = atom;
+    assert!(
+        formula.conditions().contains_key(&first),
+        "the holds atom is read by a predicate"
+    );
+    let mut conditions: std::collections::BTreeMap<_, _> = formula
+        .conditions()
+        .iter()
+        .filter(|(index, _)| **index != first)
+        .map(|(index, predicate)| (*index, source_predicate(predicate)))
+        .collect();
+    conditions.insert(first, atom);
     let form = ProbForm::Probability {
-        bound: bound.clone(),
+        bound: copy_bound(bound),
         event: Event::Formula {
             formula: filament_checked::construct::checked_probabilistic_temporal_formula(
-                formula.formula().clone(),
+                copy_formula(formula.formula()),
                 conditions,
             ),
             horizon: *horizon,
-            timed_horizon: timed_horizon.clone(),
+            timed_horizon: timed_horizon.as_ref().map(FixtureCheckedCopy::fixture_copy),
         },
     };
     with_form(base, form)
@@ -396,7 +489,7 @@ pub(super) fn settle<'c>(
             symmetry: Vec::new(),
             timed_sampling: TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the claim runs")
 }
@@ -420,17 +513,22 @@ fn decided<'c>(
 /// The timed state just after `go`, the idle tail's first position.
 pub(super) fn after_go(world: &World) -> StateKey {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("the subject is timed");
     let initial = timed
-        .initial()
+        .initial(&exec)
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ms(1))
+        .delay(&initial, &ms(1), &mut exec)
         .expect("the delay reads")
         .expect("the delay is admissible");
-    let (_, after) = timed.steps(&delayed).expect("the steps read").remove(0);
-    timed.state_key(&after).expect("the state encodes")
+    let (_, after) = timed
+        .steps(&delayed, &mut exec)
+        .expect("the steps read")
+        .remove(0);
+    timed.state_key(&after, &exec).expect("the state encodes")
 }
 
 fn assert_not_stochastic<'c>(
@@ -601,7 +699,8 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
     let (phase_zero, phase_one) = phases(&world);
     let copy = source_predicate;
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -630,13 +729,18 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
         ),
     ] {
         let verdict = verdict(settle(&world, &claim));
-        let witness = verdict.witnesses.first().expect("a witness of trace 0");
+        let mut witness = verdict
+            .witnesses
+            .into_iter()
+            .next()
+            .expect("a witness of trace 0");
+        let replay_root = crate::route::TestRoot::with_cancel(&cancel);
         let mut reader = witness_reader(
             &system,
             &world.package,
             fsl_replay::ClaimRef::from(&claim),
             &sampler(),
-            &cancel,
+            replay_root.exec(),
         )
         .expect("the timed claim is readable");
         let replay = WitnessReplay {
@@ -644,25 +748,23 @@ fn a_clock_start_witness_replays_only_with_its_own_end() {
             timed: Some(&timed),
             workload,
             provenance: &verdict.provenance,
-            cancel: &cancel,
         };
         assert!(
             matches!(
-                replay_sampled_witness(&replay, witness, &mut reader),
+                replay_sampled_witness(&replay, &witness, &mut reader, &mut replay_root.exec()),
                 Ok(SampledWitnessReplay::Reproduced)
             ),
             "{:?}",
             witness.end
         );
-        let mut altered = witness.clone();
-        altered.end = Some(rewritten);
+        witness.end = Some(rewritten);
         assert!(
             matches!(
-                replay_sampled_witness(&replay, &altered, &mut reader),
+                replay_sampled_witness(&replay, &witness, &mut reader, &mut replay_root.exec()),
                 Ok(SampledWitnessReplay::Inconclusive(_))
             ),
             "{:?}",
-            altered.end
+            witness.end
         );
     }
 }

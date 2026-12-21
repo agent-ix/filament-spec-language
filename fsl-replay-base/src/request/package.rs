@@ -6,9 +6,10 @@ use crate::identity::SourceRefWire;
 use filament_canonical::{Document, Node, NodeRef, ReadError};
 use filament_contract_model::CheckedRefinementInternal;
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
+    read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    CheckedPackageIncomplete, CheckedPackageRefusal, CheckedPackageV2,
 };
+use filament_exact::{Bounds, StorageBudget};
 use ix_trace_rs::implements;
 
 /// A complete raw checked-package document, without an admission claim.
@@ -72,63 +73,27 @@ impl ReplayPackage {
         &self.bytes
     }
 
-    /// Admit the complete original document using caller-supplied genuine
-    /// evidence and native limits. No partial admitted package is returned.
-    pub fn admit(
-        &self,
-        evidence: &CheckedPackageEvidence,
-        limits: CheckedPackageReadLimits,
-    ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
-        match read_checked_package(&self.bytes, limits, evidence) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
-            CheckedPackageDispatchResult::Refused(refusal) => {
-                Err(ReplayPackageAdmissionRefusal::from_native(refusal))
-            }
-            CheckedPackageDispatchResult::Incomplete(limit) => {
-                Err(ReplayPackageAdmissionRefusal::Incomplete(limit))
-            }
-            CheckedPackageDispatchResult::CatalogUnavailable(error) => {
-                Err(ReplayPackageAdmissionRefusal::CatalogUnavailable(error))
-            }
-            CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-                Err(ReplayPackageAdmissionRefusal::HostAllocationFailed(failure))
-            }
-        }
-    }
-
-    /// Admit original bytes with the native caller's read and join budget.
+    /// Admit the original document against the caller's evidence, bounds,
+    /// and storage owner.
     #[doc(hidden)]
     #[implements("FR-121-AC-42")]
     pub fn admit_bounded(
         &self,
         evidence: &CheckedPackageEvidence,
         limits: fsl_package_base::V2ReadLimits,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
-        use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-        use fsl_package_read::internal::package_admission::{
-            budget_exhausted_refusal, budget_incomplete_refusal,
-        };
-        let mut budget = limits.native_join_budget();
-        match filament_contract_model::read_checked_package_with_budget(
-            &self.bytes,
-            limits.for_ir(),
-            evidence,
-            &mut budget,
-        ) {
+        use CheckedPackageDispatchResult as Read;
+        match read_checked_package_bounded(&self.bytes, limits.for_ir(), evidence, bounds, storage) {
             Read::AdmittedV2(package) => Ok(package),
             Read::Refused(refusal) => Err(ReplayPackageAdmissionRefusal::from_native(refusal)),
             Read::Incomplete(limit) => Err(ReplayPackageAdmissionRefusal::Incomplete(limit)),
             Read::CatalogUnavailable(error) => {
                 Err(ReplayPackageAdmissionRefusal::CatalogUnavailable(error))
             }
-            Read::HostAllocationFailed(failure) => {
-                Err(ReplayPackageAdmissionRefusal::HostAllocationFailed(failure))
-            }
-            Read::BudgetIncomplete(incomplete) => Err(ReplayPackageAdmissionRefusal::Budget(
-                Box::new(budget_incomplete_refusal(incomplete)),
-            )),
-            Read::Exhausted(exhausted) => Err(ReplayPackageAdmissionRefusal::Budget(Box::new(
-                budget_exhausted_refusal(exhausted, &budget),
+            Read::Stopped(stop) => Err(ReplayPackageAdmissionRefusal::Budget(Box::new(
+                fsl_package_read::internal::package_admission::stopped_refusal(stop),
             ))),
         }
     }
@@ -560,8 +525,8 @@ fn field_refusal(pointer: &str, cause: PackageMemberCause) -> ReplayRequestRefus
 /// The native refusal or resource stop while admitting a replay's package.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayPackageAdmissionRefusal {
-    /// The original cumulative native read/join-budget failure and setting.
-    #[error("native package budget refused: {0:?}")]
+    /// The original typed resource stop from the checked-package reader.
+    #[error("checked-package read stopped: {0:?}")]
     Budget(Box<fsl_package_read::internal::package_admission::PackageAdmissionRefusal>),
     /// The native reader rejected the whole package, retaining all native data.
     #[error("replay package refused at {pointer}: {reason}", pointer = package_pointer(.refusal.loci.first().and_then(|locus| locus.path.as_ref()).map(|path| path.as_str())), reason = fsl_package_read::refusal_text::checked_package_refusal_text(.refusal, .cause.as_deref()))]
@@ -583,15 +548,6 @@ pub enum ReplayPackageAdmissionRefusal {
     /// The native reader's operation catalog is unreadable; nothing was judged.
     #[error("replay package reader catalog unavailable: {0}")]
     CatalogUnavailable(filament_contract_model::CatalogReadError),
-    /// The host refused an allocation the read had admitted: a tool fault, not a
-    /// judgement of the package.
-    #[error(
-        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-        fsl_package_read::refusal_text::package_read_stage_text(.0.stage),
-        .0.requested,
-        .0.consumed
-    )]
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
 }
 
 impl ReplayPackageAdmissionRefusal {
@@ -627,7 +583,6 @@ impl ReplayPackageAdmissionRefusal {
                 fsl_foundation::Code::RuntimeInvariant
             }
             Self::Incomplete(_) => fsl_foundation::Code::StageLimitExceeded,
-            Self::HostAllocationFailed(_) => fsl_foundation::Code::RuntimeInvariant,
         }
     }
 
@@ -654,8 +609,7 @@ impl ReplayPackageAdmissionRefusal {
             Self::Refused { cause, .. } => cause.as_deref(),
             Self::Catalog { .. }
             | Self::CatalogUnavailable(_)
-            | Self::Incomplete(_)
-            | Self::HostAllocationFailed(_) => None,
+            | Self::Incomplete(_) => None,
         }
     }
 
@@ -672,7 +626,7 @@ impl ReplayPackageAdmissionRefusal {
                 refusal.loci.first().and_then(|locus| locus.path.as_ref())
             }
             Self::Incomplete(limit) => limit.path.as_ref(),
-            Self::CatalogUnavailable(_) | Self::HostAllocationFailed(_) => None,
+            Self::CatalogUnavailable(_) => None,
         };
         package_pointer(path.map(|path| path.as_str()))
     }

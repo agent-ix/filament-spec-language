@@ -12,11 +12,7 @@
 
 use std::convert::Infallible;
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge, NativeJoinLocus,
-    NativeJoinLocusSource,
-};
-use filament_exact::{Identifier, NodeKey};
+use filament_exact::{Bounds, Identifier, NodeKey, Stop, StorageBudget, StorageLease};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_semantics::check::{CheckedComposition, ClauseConstraint, ClauseRef, SlotRole};
 use ix_trace_rs::implements;
@@ -38,7 +34,7 @@ pub enum MismatchSettlementRefusal {
         /// The independently computed declaration mismatch.
         original: InterfaceMismatch,
         /// The original invocation's first unpaid output charge.
-        failure: fsl_foundation::budget::OutputAdmissionFailure,
+        failure: Stop,
     },
 }
 
@@ -52,7 +48,8 @@ pub fn settle_source_interface_mismatch(
     package: &fsl_package::CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     candidate: &InterfaceMismatch,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
     let composition = source_composition(package, claim)?;
     let original = interface_mismatch(composition).ok_or(MismatchSettlementRefusal::Witness)?;
@@ -65,7 +62,8 @@ pub fn settle_source_interface_mismatch(
         Owner::Source(package),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
     .map(|(record, _)| record)
 }
@@ -77,8 +75,7 @@ pub(super) fn source_composition<'a>(
 ) -> Result<&'a CheckedComposition, MismatchSettlementRefusal> {
     // Composition queries use the original claim occurrence, independently of
     // the declaration occurrence used by package emission.
-    let expected = filament_exact::Origin::new(filament_exact::Role::new("claim"), 0);
-    if claim.origin() != &expected {
+    if !super::is_origin(claim.origin(), "claim", 0) {
         return Err(MismatchSettlementRefusal::Selection);
     }
     package
@@ -98,7 +95,8 @@ pub fn settle_source_declared_mismatch(
     backend: fsl_foundation::BackendId,
     package: &fsl_package::CheckedPackage,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
     let original = interface_mismatch(source_composition(package, claim)?)
         .ok_or(MismatchSettlementRefusal::Witness)?;
@@ -108,27 +106,25 @@ pub fn settle_source_declared_mismatch(
         Owner::Source(package),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
 }
 
-/// Recompute a package composition's mismatch from its actual admitted owner
-/// and original query, then compare the caller's candidate before issuance.
-#[allow(
-    clippy::too_many_arguments,
-    reason = "original checked selection, candidate and distinct native/output owners"
-)]
+/// Recompute and issue an admitted package mismatch under the caller's
+/// bounded execution and storage owners.
 #[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
-pub fn settle_package_interface_mismatch(
+#[allow(clippy::too_many_arguments, reason = "settlement binds request, owner, claim, candidate, and output")]
+pub fn settle_package_interface_mismatch_bounded(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     package: &fsl_package::BarePackage<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     candidate: &InterfaceMismatch,
-    budget: &mut NativeJoinBudget,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<crate::TerminalRecord, MismatchSettlementRefusal> {
-    let original = package::check(package, claim, budget)
+    let original = package::check_bounded(package, claim, bounds, storage)
         .map_err(MismatchSettlementRefusal::Package)?
         .ok_or(MismatchSettlementRefusal::Witness)?;
     if &original != candidate {
@@ -140,23 +136,23 @@ pub fn settle_package_interface_mismatch(
         Owner::Admitted(package.package()),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
     .map(|(record, _)| record)
 }
 
-/// Issue the native planner's declaration-only mismatch from the actual byte
-/// owner and cumulative native ledger, returning its computed witness.
+/// Issue the native planner's declaration-only mismatch from its admitted owner.
 #[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
 pub fn settle_package_declared_mismatch(
     index: fsl_foundation::RequestIndex,
     backend: fsl_foundation::BackendId,
     package: &fsl_package::BarePackage<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    budget: &mut NativeJoinBudget,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
-    let original = package::check(package, claim, budget)
+    let original = package::check_bounded(package, claim, bounds, storage)
         .map_err(MismatchSettlementRefusal::Package)?
         .ok_or(MismatchSettlementRefusal::Witness)?;
     seal_mismatch(
@@ -165,7 +161,8 @@ pub fn settle_package_declared_mismatch(
         Owner::Admitted(package.package()),
         claim,
         original,
-        output,
+        bounds,
+        storage,
     )
 }
 
@@ -181,25 +178,23 @@ fn seal_mismatch(
     owner: Owner<'_>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
     original: InterfaceMismatch,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<(crate::TerminalRecord, InterfaceMismatch), MismatchSettlementRefusal> {
     use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
     let package_bytes = match owner {
         Owner::Source(_) => 0,
         Owner::Admitted(package) => package.name().len(),
     };
-    let retained = output.admit_work(1).and_then(|()| {
-        output.admit_output_materialization(
-            std::mem::size_of::<TransferContextInput>()
-                .saturating_add(2 * std::mem::size_of::<usize>())
-                .saturating_add(claim.origin().role().as_str().len())
-                .saturating_add(package_bytes),
-        )
-    });
-    if let Err(failure) = retained {
-        return Err(MismatchSettlementRefusal::Retention { original, failure });
-    }
+    let bytes = fsl_replay_base::proof_result::shared_storage_bytes::<TransferContextInput>()
+        .saturating_add(claim.origin().role().as_str().len())
+        .saturating_add(package_bytes);
+    let storage = match bounds.poll().and_then(|()| storage.reserve(filament_exact::length_amount(bytes))) {
+        Ok(storage) => storage,
+        Err(failure) => return Err(MismatchSettlementRefusal::Retention { original, failure }),
+    };
     let context = std::sync::Arc::new(TransferContextInput {
+        storage,
         owner: match owner {
             Owner::Source(package) => TransferOwner::Source(package.shared_graph()),
             Owner::Admitted(package) => TransferOwner::Admitted {
@@ -330,7 +325,7 @@ pub fn interface_mismatch(composition: &CheckedComposition) -> Option<InterfaceM
         clauses: &clauses,
         supplies: &supplies,
     };
-    let decision = match first_mismatch(facts, &mut Unmetered) {
+    let decision = match first_mismatch(facts, &mut Unpolled) {
         Ok(decision) => decision,
         Err(never) => match never {},
     };
@@ -398,18 +393,10 @@ pub struct MismatchFacts<'a> {
 /// A bounded interface decision stopped before an unpaid operation or copy.
 #[derive(Debug, thiserror::Error)]
 pub enum MismatchRefusal {
-    /// The original cumulative native ledger denial, without a diagnostic allocation.
-    #[error(
-        "native mismatch charge denied: {denied:?} (bound {configured_bound}, locus {locus:?})"
-    )]
-    Native {
-        /// Original first unpaid resource and attempted amount.
-        denied: NativeJoinDeniedCharge,
-        /// Original non-owning denial locus, including an earlier caller phase.
-        locus: Option<NativeJoinLocus>,
-        /// Original configured ceiling for the denied resource.
-        configured_bound: u64,
-    },
+    /// The caller's bounds, cancellation or storage stopped the
+    /// recomputation. The stop is carried as it arose; it is no verdict.
+    #[error("native mismatch recomputation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The prepaid winning component string could not reserve storage.
     #[error(transparent)]
     Allocation(#[from] std::collections::TryReserveError),
@@ -423,39 +410,29 @@ pub enum MismatchRefusal {
 /// This is independent of any canonical supplied-constraint fallback.
 ///
 /// The caller pays its owned fact rows, names and structural-key conversions
-/// before passing borrowed facts here. This function pays row visits and actual
-/// identity/operation/strength comparisons, then only the winning output row
-/// and component UTF-8 copy. The interface key is a shallow existing `NodeKey`
-/// handle. No allowance is created or resumed.
+/// before passing borrowed facts here. The search polls the caller's bounds
+/// during traversal and comparison. Only the winning component name is
+/// copied under the storage owner, and its interface key is shared.
 ///
 /// # Errors
 ///
-/// Returns the original native denial or paid string reservation failure.
-/// Package read failures must remain typed adapter refusals, never missing facts
-/// or `None`. Provider admission must compare the full independently recomputed
-/// witness; this function accepts no claimed witness or authority Boolean.
-#[implements("FSpec-FR-492-AC-27", "FSpec-FR-176-AC-12")]
-pub fn interface_mismatch_over(
+/// Returns the caller's typed stop or the allocation refusal for the name.
+#[implements("FSpec-FR-492-AC-27", "FSpec-FR-176-AC-12", "FR-1051-AC-43")]
+pub fn interface_mismatch_bounded(
     facts: MismatchFacts<'_>,
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Option<InterfaceMismatch>, MismatchRefusal> {
-    let mut provision = Metered { budget };
+    let mut provision = BoundedProvision {
+        bounds,
+        storage,
+        lease: None,
+    };
     let Some(decision) = first_mismatch(facts, &mut provision)? else {
         return Ok(None);
     };
-    provision.work(1, Some(decision.premise))?;
-    provision.work(
-        decision.peer.component.len() as u128,
-        Some(decision.premise),
-    )?;
-    provision.charge(NativeJoinChargeKind::Storage, 1, Some(decision.premise))?;
-    if !decision.peer.component.is_empty() {
-        provision.charge(
-            NativeJoinChargeKind::Storage,
-            1 + decision.peer.component.len() as u128,
-            Some(decision.premise),
-        )?;
-    }
+    provision.step()?;
+    provision.retain(decision.peer.component.len())?;
     let mut component = String::new();
     component.try_reserve_exact(decision.peer.component.len())?;
     component.push_str(&decision.peer.component);
@@ -473,73 +450,66 @@ struct Decision<'a> {
     reason: MismatchReason,
 }
 
+/// One step of the mismatch search: a poll of the caller's cancellation and
+/// deadline, or nothing for the unbounded source reading.
 trait Provision {
     type Error;
-    fn work(&mut self, amount: u128, premise: Option<usize>) -> Result<(), Self::Error>;
+    fn step(&mut self) -> Result<(), Self::Error>;
 }
 
-struct Unmetered;
+struct Unpolled;
 
-impl Provision for Unmetered {
+impl Provision for Unpolled {
     type Error = Infallible;
-    fn work(&mut self, _: u128, _: Option<usize>) -> Result<(), Self::Error> {
+    fn step(&mut self) -> Result<(), Self::Error> {
         Ok(())
     }
 }
 
-struct Metered<'a> {
-    budget: &'a mut NativeJoinBudget,
+struct BoundedProvision<'a> {
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    lease: Option<StorageLease>,
 }
 
-impl Metered<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        premise: Option<usize>,
-    ) -> Result<(), MismatchRefusal> {
-        let locus = NativeJoinLocus {
-            source: premise.map_or(
-                NativeJoinLocusSource::Package,
-                NativeJoinLocusSource::AdapterRow,
-            ),
-            form: "composition_interface_mismatch",
-        };
-        self.budget
-            .accounted_charge(kind, amount, locus)
-            .map_err(|denied| MismatchRefusal::Native {
-                denied,
-                locus: self.budget.first_unpaid_locus(),
-                configured_bound: match denied.kind {
-                    NativeJoinChargeKind::Work => self.budget.work_limit(),
-                    NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                },
-            })
+impl BoundedProvision<'_> {
+    fn retain(&mut self, amount: usize) -> Result<(), MismatchRefusal> {
+        let bytes = u64::try_from(amount).unwrap_or(u64::MAX);
+        let total = self
+            .lease
+            .as_ref()
+            .map_or(0, StorageLease::bytes)
+            .saturating_add(bytes);
+        self.lease = Some(
+            self.storage
+                .reserve(total)
+                .map_err(MismatchRefusal::Stopped)?,
+        );
+        Ok(())
     }
 }
 
-impl Provision for Metered<'_> {
+impl Provision for BoundedProvision<'_> {
     type Error = MismatchRefusal;
-    fn work(&mut self, amount: u128, premise: Option<usize>) -> Result<(), Self::Error> {
-        self.charge(NativeJoinChargeKind::Work, amount, premise)
+    fn step(&mut self) -> Result<(), Self::Error> {
+        self.bounds.poll().map_err(MismatchRefusal::Stopped)
     }
 }
 
 fn same_clause<P: Provision>(
     left: &ClauseRef,
     right: &ClauseRef,
-    premise: usize,
     provision: &mut P,
 ) -> Result<bool, P::Error> {
-    provision.work(1, Some(premise))?;
+    provision.step()?;
     if left.component != right.component {
         return Ok(false);
     }
-    provision.work(1, Some(premise))?;
+    provision.step()?;
     if left.name != right.name {
         return Ok(false);
     }
-    provision.work(1, Some(premise))?;
+    provision.step()?;
     Ok(left.node == right.node)
 }
 
@@ -548,13 +518,13 @@ fn first_mismatch<'a, P: Provision>(
     provision: &mut P,
 ) -> Result<Option<Decision<'a>>, P::Error> {
     // Even empty facts preserve an earlier caller denial before inspection.
-    provision.work(1, None)?;
+    provision.step()?;
     for need in facts.needs {
-        provision.work(1, Some(need.premise))?;
+        provision.step()?;
         let mut declared = false;
         for peer in facts.declared {
-            provision.work(1, Some(need.premise))?;
-            if same_clause(peer, need.peer, need.premise, provision)? {
+            provision.step()?;
+            if same_clause(peer, need.peer, provision)? {
                 declared = true;
                 break;
             }
@@ -568,11 +538,11 @@ fn first_mismatch<'a, P: Provision>(
         }
     }
     for need in facts.needs {
-        provision.work(1, Some(need.premise))?;
+        provision.step()?;
         let mut clause = None;
         for row in facts.clauses {
-            provision.work(1, Some(need.premise))?;
-            if same_clause(row.peer, need.peer, need.premise, provision)? {
+            provision.step()?;
+            if same_clause(row.peer, need.peer, provision)? {
                 clause = Some(row);
                 break;
             }
@@ -582,19 +552,19 @@ fn first_mismatch<'a, P: Provision>(
             continue;
         };
         for needed in clause.needed {
-            provision.work(1, Some(need.premise))?;
+            provision.step()?;
             let mut supplied = false;
             for candidate in facts.supplies {
-                provision.work(1, Some(need.premise))?;
-                provision.work(1, Some(need.premise))?;
+                provision.step()?;
+                provision.step()?;
                 if *candidate.context != needed.context {
                     continue;
                 }
-                provision.work(1, Some(need.premise))?;
+                provision.step()?;
                 if *candidate.operation != needed.operation {
                     continue;
                 }
-                provision.work(1, Some(need.premise))?;
+                provision.step()?;
                 if strength_implies(
                     (candidate.kind, candidate.granularity),
                     (needed.constraint.kind(), needed.constraint.granularity()),

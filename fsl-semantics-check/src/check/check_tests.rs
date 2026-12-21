@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
-    use filament_exact::{Origin, Role};
+    use crate::check::test_exact::origin;
     use ix_trace_rs::trace;
 
     use super::*;
@@ -12,7 +12,7 @@ mod tests {
     /// Provenance: QSL-1358, QSL-381; retained-field integration regression.
     #[test]
     fn protocol_population_types_debug_joins_the_shared_node_table() {
-        use filament_exact::{NodeKey, PathSegment};
+        use filament_exact::PathSegment;
         let mut graph = depth_forms::declarations(depth_forms::Form::Add, 2)
             .check(
                 CheckMode::Linked,
@@ -20,7 +20,7 @@ mod tests {
                 &crate::check::test_support::ZeroRewardEvaluator,
             )
             .unwrap();
-        let leaf = NodeKey::new(
+        let leaf = crate::check::test_exact::node_key_of(
             "population_scope",
             vec![PathSegment::Text("population_leaf".into())],
             0,
@@ -28,7 +28,7 @@ mod tests {
         .unwrap();
         let mut root = leaf.clone();
         for ordinal in 0..1_000 {
-            root = NodeKey::new(
+            root = crate::check::test_exact::node_key_of(
                 "population_scope",
                 vec![
                     PathSegment::Text("population_operand".into()),
@@ -126,16 +126,16 @@ mod tests {
         )
     }
 
-    /// QSL-821: `type_admission` and `pending_refusal` keep the reached
-    /// ceiling, so the refinement classifier can name it; a failure that is
-    /// no ceiling keeps none.
+    /// QSL-821: `type_admission` keeps the reached ceiling, so the
+    /// refinement classifier can name it; a failure that is no ceiling keeps
+    /// none.
     #[test]
     fn a_type_admission_ceiling_keeps_its_limit() {
         use filament_semantic_value::declaration::{
-            EnvironmentFailure, EnvironmentLimit, EnvironmentLimitKind, PendingFieldFailure,
-            StorageRequest, StorageUnit,
+            DeclarationCause, EnvironmentError, EnvironmentFailure, EnvironmentLimit,
+            EnvironmentLimitKind, InvalidDeclaration,
         };
-        let ceiling = || EnvironmentLimit::new(EnvironmentLimitKind::AncestorSteps, 5, 6);
+        let ceiling = EnvironmentLimit::new(EnvironmentLimitKind::AncestorSteps, 5, 6);
         let expected = Some(Box::new(fsl_foundation::diagnostic::LimitExceeded::new(
             fsl_foundation::Setting::EnvironmentAncestorSteps,
             5,
@@ -143,23 +143,20 @@ mod tests {
         )));
 
         let CheckCause::TypeAdmission { code, limit, .. } =
-            type_admission(EnvironmentFailure::Limit(ceiling()))
+            type_admission(EnvironmentError::Failure(EnvironmentFailure::Limit(ceiling)))
         else {
             panic!("expected a type admission cause");
         };
         assert_eq!(code, fsl_foundation::Code::StageLimitExceeded);
         assert_eq!(limit, expected);
 
+        let refused = EnvironmentFailure::Refused(InvalidDeclaration {
+            declaration: "Duplicate".to_owned(),
+            cause: DeclarationCause::DuplicateKey,
+        });
         let CheckCause::TypeAdmission { limit, .. } =
-            pending_refusal(PendingFieldFailure::Limit(ceiling()))
+            type_admission(EnvironmentError::Failure(refused))
         else {
-            panic!("expected a type admission cause");
-        };
-        assert_eq!(limit, expected);
-
-        let CheckCause::TypeAdmission { limit, .. } = type_admission(
-            EnvironmentFailure::Allocation(StorageRequest::new(8, StorageUnit::Bytes)),
-        ) else {
             panic!("expected a type admission cause");
         };
         assert_eq!(limit, None);
@@ -262,14 +259,14 @@ mod tests {
     #[trace("TC-259", "FR-088-AC-7")]
     #[test]
     fn composite_declaration_becomes_a_real_checked_type_node() {
-        use filament_exact::{NodeKey, Presence};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::FieldDeclaration;
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, TypeEnvironment,
+            CompositeDeclaration, CompositeShape,
         };
 
         let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
-        let key = NodeKey::new(
+        let key = crate::check::test_exact::node_key_of(
             "test-package".to_owned(),
             vec![filament_exact::PathSegment::Text(
                 "Flagged-handle".to_owned(),
@@ -279,7 +276,7 @@ mod tests {
         .unwrap();
         let composite =
             CompositeDeclaration::new(key.clone(), "Flagged", CompositeShape::Record(vec![field]));
-        let types = TypeEnvironment::new([composite], []).expect("one record admits cleanly");
+        let types = crate::check::test_exact::type_environment([composite], []);
         let graph = PackageDeclarations {
             types,
             ..PackageDeclarations::new(
@@ -310,7 +307,8 @@ mod tests {
         assert_eq!(graph.checked().checked_type_node(&node), Some(nodes[0]));
         assert!(graph.checked().checked_type_node(&key.clone()).is_none());
         assert_eq!(
-            to_kernel_value_type(nodes[0]),
+            to_kernel_value_type(nodes[0], crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+                .expect("within the fixture limits"),
             filament_exact::ValueType::Composite(key)
         );
     }
@@ -327,14 +325,14 @@ mod tests {
     #[trace("TC-252", "FR-088-AC-9")]
     #[test]
     fn composite_type_node_for_a_qualified_declared_name() {
-        use filament_exact::{NodeKey, Presence};
+        use filament_exact::Presence;
         use filament_semantic_value::declaration::FieldDeclaration;
         use filament_semantic_value::declaration::{
-            CompositeDeclaration, CompositeShape, TypeEnvironment,
+            CompositeDeclaration, CompositeShape,
         };
 
         let field = FieldDeclaration::new("flag", ValueType::Boolean, Presence::Required);
-        let key = NodeKey::new(
+        let key = crate::check::test_exact::node_key_of(
             "test-package".to_owned(),
             vec![filament_exact::PathSegment::Text("P::R-handle".to_owned())],
             0,
@@ -342,7 +340,7 @@ mod tests {
         .unwrap();
         let composite =
             CompositeDeclaration::new(key.clone(), "P::R", CompositeShape::Record(vec![field]));
-        let types = TypeEnvironment::new([composite], []).expect("one record admits cleanly");
+        let types = crate::check::test_exact::type_environment([composite], []);
         let graph = PackageDeclarations {
             types,
             ..PackageDeclarations::new(
@@ -399,6 +397,8 @@ mod tests {
         use filament_exact::{NodeKey, PathSegment};
         use serde_json::json;
 
+        let exec = crate::check::stage_exec::StageExec::roomy();
+        let (bounds, storage) = (exec.bounds(), exec.storage());
         let owners = OwnerSelection::new([NodeOwner::Definition(OwnerSubject::new(
             "agent-ix",
             "example-model",
@@ -411,25 +411,34 @@ mod tests {
             "ordered": false,
             "members": ["Active", "Closed"],
         });
-        let declaration_preimage = EnumDeclarationPreimage::from_json(declaration_json).unwrap();
-        let declaration_key = NodeKey::new(
+        let declaration_preimage =
+            EnumDeclarationPreimage::from_json(declaration_json, bounds, storage).unwrap();
+        let declaration_key = NodeKey::construct(
             "example-model".to_owned(),
             vec![
                 PathSegment::Text("Example".to_owned()),
                 PathSegment::Text("Status".to_owned()),
             ],
             0,
+            bounds,
+            storage,
         )
         .unwrap();
-        let declaration =
-            AdmittedEnumDeclaration::admit(declaration_preimage, declaration_key.clone(), &owners)
-                .unwrap();
+        let declaration = AdmittedEnumDeclaration::admit(
+            declaration_preimage,
+            declaration_key.clone(),
+            &owners,
+            bounds,
+            storage,
+        )
+        .unwrap();
 
         let members = ["Active", "Closed"]
             .into_iter()
             .map(|case| {
-                let member_preimage = EnumMemberPreimage::new(declaration.key(), case).unwrap();
-                let member_key = NodeKey::new(
+                let member_preimage =
+                    EnumMemberPreimage::new(declaration.key(), case, bounds, storage).unwrap();
+                let member_key = NodeKey::construct(
                     "example-model".to_owned(),
                     vec![
                         PathSegment::Text("Example".to_owned()),
@@ -437,19 +446,19 @@ mod tests {
                         PathSegment::Text(case.to_owned()),
                     ],
                     0,
+                    bounds,
+                    storage,
                 )
                 .unwrap();
                 declaration
-                    .admit_member(&member_preimage, member_key)
+                    .admit_member(&member_preimage, member_key, bounds, storage)
                     .unwrap()
             })
             .collect();
 
-        let enums = vec![EnumBinding {
-            name: "Status".to_owned(),
-            declaration,
-            members,
-        }];
+        let enums = vec![
+            EnumBinding::new("Status".to_owned(), declaration, members, bounds, storage).unwrap(),
+        ];
         let graph = PackageDeclarations {
             enums,
             ..PackageDeclarations::new(
@@ -496,13 +505,20 @@ mod tests {
             Some(nodes[0])
         );
 
-        let filament_exact::ValueType::Enum(ref shape) = to_kernel_value_type(nodes[0]) else {
+        let filament_exact::ValueType::Enum(ref shape) = to_kernel_value_type(nodes[0], crate::check::test_exact::bounds(), crate::check::test_exact::storage())
+            .expect("within the fixture limits")
+        else {
             panic!("the sum form must convert to ValueType::Enum");
         };
         for case in ["Active", "Closed"] {
-            assert!(shape.contains(
-                &crate::value::enumeration::mint_variant_id(declaration_key.clone(), case).unwrap()
-            ));
+            let variant = crate::value::enumeration::mint_variant_id(
+                declaration_key.clone(),
+                case,
+                crate::check::test_exact::bounds(),
+                crate::check::test_exact::storage(),
+            )
+            .unwrap();
+            assert!(shape.variants().any(|held| held == &variant));
         }
     }
 
@@ -568,8 +584,8 @@ mod tests {
             1,
             "both call sites lower to one node"
         );
-        let first = Origin::new(Role::new("expression"), 0);
-        let second = Origin::new(Role::new("expression"), 1);
+        let first = origin("expression", 0);
+        let second = origin("expression", 1);
         let first_location = graph
             .checked()
             .occurrences()
@@ -590,7 +606,7 @@ mod tests {
             first_location, second_location,
             "two distinct source occurrences must not collapse to one location"
         );
-        let third = Origin::new(Role::new("expression"), 2);
+        let third = origin("expression", 2);
         assert_eq!(
             graph
                 .checked()
@@ -688,7 +704,7 @@ mod tests {
             assert!(
                 graph.occurrences.has(node.key()),
                 "node {} ({}) has no source occurrence",
-                node.key(),
+                crate::check::test_exact::key_text(&node.key()),
                 node.semantic_form()
             );
         }

@@ -10,7 +10,7 @@ mod no_initial_plan;
 
 use crate::support::config_version_spine::{spine, Case};
 use filament_checked::model::temporal::FormulaNodeId;
-use fsl_foundation::{AccountingSetting, Setting};
+use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -2153,7 +2153,7 @@ fn unit_both_routes_over_model(
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -2199,7 +2199,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -2292,7 +2292,7 @@ fn compile_handoff_with_clocks(directory: &Path, unit: &str, clocks: Option<Valu
         "models": models, "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
+            "native_join": {"storage": 1_u64 << 24}}}});
     if let Some(clocks) = clocks {
         request["request"]["clocks"] = clocks;
     }
@@ -2679,7 +2679,7 @@ fn a_reading_clause_with_a_capture_lowers_alike_on_both_routes() {
             "models": [], "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}}))
+                "native_join": {"storage": 1_u64 << 24}}}}))
         .unwrap(),
     )
     .unwrap();
@@ -3279,88 +3279,6 @@ fn bump_directory(unit: &str, keys: &[&str], complete: bool) -> tempfile::TempDi
     .unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     directory
-}
-
-/// FR-931 "Cross-evaluation": a work-budget stop during enumeration reports
-/// the counts reached and exits 22, never a correspondence loss (exit 30),
-/// wherever the budget runs out: at an expansion, inside the subject's own
-/// clause evaluation, or inside the native evaluator of a trace. The
-/// request has no budget member, so the run is driven through the library
-/// entry (`run_temporal_behaviours`, `tl_record`) under each `work_units`
-/// bound from 1 to 200; an unbounded run completes.
-#[test]
-#[trace("TC-2962", "FR-931-AC-6")]
-fn a_work_budget_stop_during_enumeration_exits_incomplete() {
-    // `on each`: the last activation is evaluated after the last row is read,
-    // so a budget can run out inside the evaluator there.
-    let unit = bump_low().replace("on origin", "on each (d: Config::ConfigVersion)");
-    let directory = bump_directory(&unit, &["a", "b"], true);
-    let request = json!({"format": "native-run/1", "request": {
-        "models": [{"format": "semantic-ir/2.0.0",
-            "source": source("spine-model.semantic-ir.json")}],
-        "program": {"source": source("unit.native")},
-        "clause": {"selection": {"temporal": {"name": "Low", "trace": {"finite": []}}},
-            "observations": {"initial": "s.json"}}}});
-    let path = directory.path().join("budget.json");
-    std::fs::write(&path, request.to_string()).unwrap();
-    let run = |work_units: u64| {
-        let mut clause_run =
-            fsl_command::command::read_clause_run_request(&path).expect("a clause run");
-        clause_run.accounting.work_units = work_units;
-        let initial = clause_run
-            .snapshots
-            .keys()
-            .next()
-            .expect("the snapshot")
-            .clone();
-        let report =
-            fsl_replay::spine::run_temporal_behaviours(clause_run, &initial, 2).expect("a report");
-        let fsl_replay::spine::ClauseDisposition::TemporalValuation(valuation) =
-            &report.disposition
-        else {
-            panic!("a valuation: {:?}", report.disposition);
-        };
-        fsl_analyze::tl_adapter::lower_valuation(
-            valuation,
-            None,
-            &fsl_analyze::tl_adapter::AtomMapping::default(),
-            fsl_analyze::tl_adapter::TraceForm::Initial,
-        )
-        .expect("the clause lowers")
-    };
-    let full = run(u64::MAX);
-    assert_eq!(full.exit_code, 0, "{}", json_of(&full.record));
-    let complete = json_of(&full.record)["cross_evaluation"]["traces"].clone();
-    // Every bound from 1 up: the low ones stop at the subject's own clause
-    // evaluation, then at the trace reads, then inside the evaluator at an
-    // `on each` activation, each an incomplete run.
-    for work_units in 1..=200 {
-        let record = run(work_units);
-        let cross = &json_of(&record.record)["cross_evaluation"];
-        assert_ne!(
-            record.exit_code,
-            30,
-            "{work_units}: {}",
-            json_of(&record.record)
-        );
-        assert_eq!(
-            cross["faults"],
-            json!([]),
-            "{work_units}: {}",
-            json_of(&record.record)
-        );
-        assert_eq!(
-            record.exit_code,
-            22,
-            "{work_units}: {}",
-            json_of(&record.record)
-        );
-        assert!(
-            cross["traces"].as_u64() < complete.as_u64(),
-            "{}",
-            json_of(&record.record)
-        );
-    }
 }
 
 /// FR-931-AC-6: from a snapshot of `a` and `b` whose model steps `bump`, the
@@ -4590,6 +4508,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
     let limits = RunLimits {
         request_bytes: bytes.len(),
         dependent_bytes,
+        ..RunLimits::default()
     };
     prepare_run(&fsl_command::command::RunRequest {
         limits,
@@ -4702,7 +4621,8 @@ fn package_clause_selections_timed_samples_match_source() {
     "FR-531-AC-65",
     "FR-531-AC-66",
     "FR-531-AC-70",
-    "FR-267-AC-42"
+    "FR-267-AC-42",
+    "FR-276-AC-7"
 )]
 fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes() {
     let fixture = include_str!("../corpus/temporal/timestamped-window.native");
@@ -4784,8 +4704,15 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
                 .iter()
                 .find(|row| row.name.as_ref() == "StampedPulse")
                 .unwrap();
-            let view =
-                fsl_package::checked_views::temporal_subject(&package, &row.declaration).unwrap();
+            let fixture = fsl_replay_base::test_support::FixtureContext::new();
+            let view = fsl_package::checked_views::temporal_subject(
+                &package,
+                &row.declaration,
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .expect("the bounded temporal view does not stop")
+            .expect("the admitted temporal declaration has a view");
             let atom = view
                 .formula_graph()
                 .iter()
@@ -4880,23 +4807,30 @@ fn package_window_adapter_controls(
     body: &str,
     labels: &[&str],
 ) {
+    use std::sync::Arc;
+
     use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_eval::simulation::model::{PackageModelInput, ReferenceExecution};
     use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
+    use fsl_replay_base::test_support::FixtureContext;
     use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
     let limits = replay::SpineLimits::default();
-    let mut budget = limits.imports.native_join_budget();
+    let fixture = FixtureContext::new();
     let identities = fsl_package::ReadIdentityRows::read(
         &std::fs::read(directory.join("handoff/identities.json")).unwrap(),
         package,
-        &mut budget,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the real handoff identity rows join");
     let equality = fsl_package::ReadEqualityRows::read(
         &std::fs::read(directory.join("handoff/equality.json")).unwrap(),
         package,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the real equality rows read");
     let bare = fsl_package::BarePackage::new(package)
@@ -4905,20 +4839,27 @@ fn package_window_adapter_controls(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("the one bounded join admits the caller's actual witnesses");
-    let native_join_budget = std::sync::Arc::new(std::sync::Mutex::new(budget));
     let packages = fsl_semantics::model::intake::ModelPackageInput::default();
-    let model = fsl_eval::simulation::model::PackageModelInput::of(&bare, &packages, limits.model)
-        .expect("the admitted record package supplies its own type world")
-        .with_reference_budget(
-            std::sync::Arc::clone(&native_join_budget),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-        );
-    assert!(std::sync::Arc::ptr_eq(
+    let model = PackageModelInput::of_bounded(
+        &bare,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the admitted record package supplies its own type world");
+    let reference = Arc::new(ReferenceExecution::new(fixture.bounds(), fixture.storage()));
+    let model = model.with_reference_budget(
+        Arc::clone(&reference),
+        filament_semantic_value::identity_limits::IdentityLimits::default(),
+    );
+    assert!(Arc::ptr_eq(
         model.input().reference_budget().unwrap().0,
-        &native_join_budget,
+        &reference
     ));
     let row = package
         .temporal_clause_names()
@@ -4926,14 +4867,29 @@ fn package_window_adapter_controls(
         .iter()
         .find(|row| row.name.as_ref() == "StampedPulse")
         .unwrap();
-    let view = fsl_package::checked_views::temporal_subject(package, &row.declaration).unwrap();
-    let key = view.declaration_key().unwrap();
+    let view = fsl_package::checked_views::temporal_subject(
+        package,
+        &row.declaration,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the bounded temporal view does not stop")
+    .expect("the admitted temporal declaration has a view");
+    let key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let claim = OccurrenceKey::new(
         key.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
+        fsl_replay_base::test_support::fixture_origin("claim", row.occurrence),
     );
     let (source_clause, clause) = model
-        .temporal_run_clause_with_source(&claim, limits.checking.nodes())
+        .temporal_run_clause_with_source(
+            &claim,
+            limits.checking.nodes(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .unwrap();
     let source_identity = SourceIdentity::new("agent-ix", "test:s1-16:unit.native");
     let source = |identity: SourceIdentity, bytes: &[u8]| {
@@ -5008,12 +4964,21 @@ fn package_window_adapter_controls(
     }
     // This explicit legacy key-only control supplies no claim/use context.
     let first_atom = holds[0];
-    let projected = bare.project_holds(&key, first_atom).unwrap();
+    let legacy_key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
+    let projected = bare
+        .project_holds(&legacy_key, first_atom, fixture.bounds(), fixture.storage())
+        .unwrap();
     let projection = projected.projection();
     let location = projection.location(projection.root()).unwrap();
+    let refusal = projection
+        .source_at_location(&bare, location, fixture.bounds(), fixture.storage())
+        .expect_err("the legacy structural selector does not identify an authored claim/use");
     assert!(
-        projection.source_at_location(&bare, location).is_err(),
-        "the legacy structural selector does not identify an authored claim/use"
+        !matches!(refusal, fsl_package::OccurrenceSourceRefusal::Stopped(_)),
+        "the bounded source location lookup does not stop: {refusal}"
     );
     let positions = [true, false, true]
         .map(|ok| replay::sample_position(&json!({"ok":{"boolean":ok}}).to_string()));
@@ -5067,23 +5032,33 @@ fn package_window_adapter_controls(
             }),
         }
     };
-    let accounting = fsl_replay::AccountingLimits::default().0;
+    let accounting = fsl_replay_base::limits::default_value_limits();
+    let sampled_key = view
+        .declaration_key(fixture.bounds(), fixture.storage())
+        .expect("the bounded temporal key lookup does not stop")
+        .expect("the admitted temporal declaration has a key");
     let run = |sources: &[Source], ledger, capacity, accounting| {
-        replay::run_package_sampled(&replay::PackageSampledRequest {
-            package: &bare,
-            sources,
-            ledger,
-            progress_capacity: capacity,
-            evaluator: (&bare).into(),
-            name: "StampedPulse",
-            clause: Some((&source_clause, &key)),
-            types: model.input().types,
-            trace: &trace,
-            authenticated: Some(package),
-            native_join_budget: Some(std::sync::Arc::clone(&native_join_budget)),
-            cancel: &filament_exact::Cancel::new(),
-            accounting,
-        })
+        let fixture = fsl_replay_base::test_support::FixtureContext::new().with_limits(accounting);
+        let mut exec = fsl_replay_spine::route::route_ctx(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+        );
+        replay::run_package_sampled(
+            &replay::PackageSampledRequest {
+                package: &bare,
+                sources,
+                ledger,
+                progress_capacity: capacity,
+                evaluator: (&bare).into(),
+                name: "StampedPulse",
+                clause: Some((&source_clause, &sampled_key)),
+                types: model.input().types,
+                trace: &trace,
+                authenticated: Some(package),
+                native_join_budget: Some(Arc::clone(&reference)),
+            },
+            &mut exec,
+        )
     };
     let full = run(
         &sources,
@@ -5096,33 +5071,34 @@ fn package_window_adapter_controls(
         full.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at: 0 })
     ));
-    let before_legacy = {
-        let owner = native_join_budget.lock().unwrap();
-        (owner.consumed(), owner.read_storage_consumed())
-    };
-    let legacy = replay::run_package_sampled(&replay::PackageSampledRequest {
-        package: &bare,
-        sources: &sources,
-        ledger: None,
-        progress_capacity: limits.progress.covered_positions,
-        evaluator: (&bare).into(),
-        name: "StampedPulse",
-        clause: Some((&source_clause, &key)),
-        types: model.input().types,
-        trace: &trace,
-        authenticated: Some(package),
-        native_join_budget: None,
-        cancel: &filament_exact::Cancel::new(),
-        accounting,
-    })
+    let before_legacy = fixture.storage().live();
+    let legacy_fixture =
+        fsl_replay_base::test_support::FixtureContext::new().with_limits(accounting);
+    let mut legacy_exec = fsl_replay_spine::route::route_ctx(
+        legacy_fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let legacy = replay::run_package_sampled(
+        &replay::PackageSampledRequest {
+            package: &bare,
+            sources: &sources,
+            ledger: None,
+            progress_capacity: limits.progress.covered_positions,
+            evaluator: (&bare).into(),
+            name: "StampedPulse",
+            clause: Some((&source_clause, &sampled_key)),
+            types: model.input().types,
+            trace: &trace,
+            authenticated: Some(package),
+            native_join_budget: None,
+        },
+        &mut legacy_exec,
+    )
     .expect("the legacy no-ledger entry keeps its supported native result");
-    let after_legacy = {
-        let owner = native_join_budget.lock().unwrap();
-        (owner.consumed(), owner.read_storage_consumed())
-    };
     assert_eq!(
-        after_legacy, before_legacy,
-        "the no-ledger entry cannot consume or replace an unrelated original owner"
+        fixture.storage().live(),
+        before_legacy,
+        "the run must leave unrelated admitted storage unchanged"
     );
     assert_eq!(
         replay::write_clause_run_result(legacy.as_ref()).unwrap(),
@@ -5139,7 +5115,10 @@ fn package_window_adapter_controls(
     // package bind it, and the claim they drove.
     let bound = full.binding.as_deref().expect("the sampled run binds");
     assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
-    assert_eq!(bound.claim.as_ref().map(|claim| claim.node()), Some(&key));
+    assert_eq!(
+        bound.claim.as_ref().map(|claim| claim.node()),
+        Some(&sampled_key)
+    );
     let input = fsl_replay::PackageModelCheckInput::from(model.input());
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
     let over = replay::OverObject {
@@ -5147,10 +5126,11 @@ fn package_window_adapter_controls(
         key: "k".to_owned(),
     };
     for (name, driven) in [
-        ("StampedPulse", Some((&source_clause, &key))),
+        ("StampedPulse", Some((&source_clause, &sampled_key))),
         ("NoSuchClause", None),
     ] {
-        let report = replay::run_package_snapshots(&replay::PackageSnapshotRequest {
+        let cancel = filament_exact::Cancel::new();
+        let request = replay::PackageSnapshotRequest {
             sources: &sources,
             progress_capacity: limits.progress.covered_positions,
             package: &bare,
@@ -5166,14 +5146,23 @@ fn package_window_adapter_controls(
             over: &over,
             ledger: None,
             emit: replay::PackageEmissionLimits::default().emit(),
-        })
-        .expect("the snapshot route reports");
+            cancel: &cancel,
+        };
+        let report = replay::run_package_snapshots(&request).expect("the snapshot route reports");
         let bound = report.binding.as_deref().expect("the snapshot run binds");
         assert_eq!(&bound.package_id.name[..], "test:s1-16:unit.native");
         assert_eq!(
             bound.claim.as_ref().map(|claim| claim.node()),
             driven.map(|(_, key)| key)
         );
+        cancel.cancel(filament_exact::CancelCause::Deadline);
+        let stopped = replay::run_package_snapshots(&request).expect("the snapshot stop reports");
+        assert!(matches!(
+            stopped.disposition,
+            replay::ClauseDisposition::Temporal(replay::TemporalVerdict::Cancelled(
+                filament_exact::CancelCause::Deadline
+            ))
+        ));
     }
     let window = full.finite_window.as_ref().unwrap();
     assert_window_support(window, labels);
@@ -5213,14 +5202,6 @@ fn package_window_adapter_controls(
     assert!(matches!(
         bounded.disposition,
         ClauseDisposition::Temporal(TemporalVerdict::ProgressLimitReached(_))
-    ));
-    let mut budget = accounting;
-    budget.work_units = 0;
-    let stopped = run(&sources, None, limits.progress.covered_positions, budget).unwrap();
-    assert_eq!(stopped.category().exit_code(), 22);
-    assert!(matches!(
-        stopped.disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Incomplete(_))
     ));
     let mut invalid = vec![
         (None, Vec::new()),
@@ -5712,19 +5693,6 @@ fn run_member(
     }
 }
 
-/// A state invariant true of every state, whose evaluation charges more than
-/// five work units.
-fn costly_invariant() -> (String, Value) {
-    (
-        format!(
-            "{MODEL_HEADER}invariant Costly using v on Config::ConfigVersion at current \
-             {{ self.versionNumber + 1 + 1 + 1 + 1 + 1 + 1 > 0 }}\n"
-        ),
-        json!({"clause": "Costly", "seed": 7, "max_cases": 5, "max_trace_length": 2,
-            "initial": "s.json"}),
-    )
-}
-
 /// A value predicate true of every argument, whose evaluation charges more
 /// than five work units.
 fn costly_predicate() -> (String, Value) {
@@ -5735,36 +5703,6 @@ fn costly_predicate() -> (String, Value) {
         ),
         json!({"clause": "Costly", "seed": 7, "max_cases": 5}),
     )
-}
-
-/// FR-752-AC-15: with the caller's `accounting.work_units` at 5 a direct
-/// member stops at that bound, over a state clause and over a value clause;
-/// the same runs with no caller setting complete.
-#[test]
-#[trace("FR-752-AC-15")]
-fn a_direct_member_stops_at_the_callers_work_bound() {
-    let accounting =
-        std::collections::BTreeMap::from([(fsl_foundation::AccountingSetting::WorkUnits, 5)]);
-    let bounded = fsl_command::command::RequestOverrides {
-        accounting: Some(&accounting),
-        ..Default::default()
-    };
-    for (unit, selection) in [costly_invariant(), costly_predicate()] {
-        let (exit, control) = run_member(&unit, selection.clone(), json!({}), &Default::default());
-        assert_eq!(control["model_based_test"]["result"], "tested", "{control}");
-        assert_eq!(exit, 0, "{control}");
-
-        let (exit, value) = run_member(&unit, selection, json!({}), &bounded);
-        let record = &value["model_based_test"];
-        assert_eq!(record["result"], "incomplete", "{value}");
-        assert_eq!(
-            record["cause"],
-            json!({"type": "limit-reached", "limit": "work_units", "value": 5,
-                "setting": "accounting.work_units"}),
-            "{value}"
-        );
-        assert_eq!(exit, 22, "{value}");
-    }
 }
 
 /// FR-255 Behavior 15: a direct member reads no clocks selection, so one the
@@ -5869,10 +5807,9 @@ fn low_over_a_snapshot(directory: &Path) -> Value {
 
 /// FR-255-AC-39: a clause run over a package stops at the caller's
 /// `observation.input_bytes`, one byte below its observation file, naming the
-/// setting, as the run from source does; and it charges the caller's
-/// accounting counter.
+/// setting, as the run from source does.
 #[test]
-#[trace("FR-255-AC-39", "FR-255-AC-32")]
+#[trace("FR-255-AC-39")]
 fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], true);
@@ -5905,111 +5842,56 @@ fn a_package_clause_run_applies_the_callers_limits_as_the_source_run_does() {
             "{value}"
         );
     }
-
-    let no_work = std::collections::BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    for (code, value) in source_and_package(
-        &unit,
-        ("clause", clause),
-        &fsl_command::command::RequestOverrides {
-            accounting: Some(&no_work),
-            ..Default::default()
-        },
-    ) {
-        assert_eq!(code, 22, "{value}");
-        assert!(value.to_string().contains("work_units"), "{value}");
-    }
 }
 
-/// FR-255-AC-31: a clause run over a model under the caller's one-byte
-/// `emit.output_bytes` ceiling stops at output, retaining the output-byte
-/// counters in the typed refusal and their sum on the wire.
+/// A clause run over a model stops when the caller cannot fund its native
+/// result writer and refunds partial output storage on the refusal.
 #[test]
-#[trace("FR-255-AC-31", "FR-255-AC-68")]
-fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
+#[trace("FSpec-FR-331-AC-87")]
+fn a_clause_run_over_a_model_propagates_the_callers_storage_stop() {
+    use filament_exact::{PhysicalStop, Stop, StorageBudget, StorageClass};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use fsl_foundation::identity_text::WireLimits;
+    use fsl_replay::spine::{write_clause_run_result_for_with_admission, NativeRunResultError};
+
     let unit = bump_low();
     let directory = bump_directory(&unit, &["a"], true);
     let clause = low_over_a_snapshot(directory.path());
-    let one_byte = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
     let path = directory.path().join("request.json");
     let request = json!({"format": "native-run/1", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")}, "clause": clause}});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
-    let error = fsl_command::command::run(&fsl_command::command::RunRequest {
-        overrides: fsl_command::command::RequestOverrides {
-            limits: Some(&one_byte),
-            ..Default::default()
-        },
-        ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
-    })
+    let request = fsl_command::command::read_clause_run_request(&path).unwrap();
+    let cancel = request.cancel.clone();
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, &cancel);
+    let (report, selection) =
+        fsl_replay::spine::run_clause_with_cancel_and_selection(request, &cancel).unwrap();
+    let limits = OutputAdmissionLimits {
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
+    };
+    let storage = StorageBudget::new(StorageClass::Builder, 1);
+    let refusal = write_clause_run_result_for_with_admission(
+        &report,
+        Some(&selection),
+        None,
+        &mut OutputAdmission::new(limits),
+        &WireLimits::new(&bounds, &storage),
+    )
     .err()
-    .expect("clause output exceeds one byte");
-    let code = error.category().exit_code();
-    let value = error.value().unwrap();
-    assert_eq!(code, 22, "{value}");
-    assert_eq!(value["stage"].as_str(), Some("output"), "{value}");
-    assert_eq!(value["basis"].as_str(), Some("unavailable"), "{value}");
-    assert_eq!(
-        value["code"].as_str(),
-        Some("stage_limit_exceeded"),
-        "{value}"
+    .expect("the native writer cannot keep its result in one byte");
+    assert!(
+        matches!(
+            refusal,
+            NativeRunResultError::Stopped(Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 1,
+                ..
+            })),
+        ),
+        "{refusal:?}",
     );
-    assert_eq!(
-        value["cause"].as_str(),
-        Some("output-bytes-exceeded"),
-        "{value}"
-    );
-    let fsl_command::command::RunCause::ClauseOutput(output) = &error.cause else {
-        panic!("{error:?}");
-    };
-    let fsl_replay::spine::NativeRunResultError::Witness(codec) = &**output else {
-        panic!("{error:?}");
-    };
-    let Some(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-        limit: 1,
-        consumed: 0,
-        requested,
-    }) = codec.output_admission_failure()
-    else {
-        panic!("{error:?}");
-    };
-    assert!(*requested > 1);
-    assert_eq!(
-        value["details"],
-        json!({
-            "kind": "output-bytes-exceeded", "setting": "emit.output_bytes",
-            "bound": "1", "actual": requested.to_string(),
-        })
-    );
-}
-
-/// FR-255-AC-32: a `tl_lowering` cross-evaluation charges the caller's
-/// accounting counter from source and from a package.
-#[test]
-#[trace("FR-255-AC-32")]
-fn a_package_lowering_charges_the_callers_counter_as_the_source_does() {
-    let unit = bump_low();
-    let lowering = json!({"clause": "Low",
-        "cross_evaluate": {"initial": "s.json", "max_steps": 1}});
-    let no_work = std::collections::BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let control = source_and_package(
-        &unit,
-        ("tl_lowering", lowering.clone()),
-        &Default::default(),
-    );
-    for (code, value) in &control {
-        assert_eq!(*code, 0, "{value}");
-    }
-    for (code, value) in source_and_package(
-        &unit,
-        ("tl_lowering", lowering),
-        &fsl_command::command::RequestOverrides {
-            accounting: Some(&no_work),
-            ..Default::default()
-        },
-    ) {
-        assert_eq!(code, 22, "{value}");
-    }
+    assert_eq!(storage.live(), 0);
 }
 
 /// FR-255-AC-32: a call's snapshot is admitted under the caller's

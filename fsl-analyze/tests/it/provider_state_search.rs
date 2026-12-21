@@ -73,6 +73,7 @@ fn global_search_causes_are_excluded_from_unrelated_result_kinds() {
 #[trace("FSpec-FR-331-AC-75", "FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
     use fsl_replay::planner::{read_result_entry, read_supplied_transfer_premise, ProviderParty};
+    use fsl_replay_base::test_support::FixtureContext;
     let vectors = crate::published_fspec::json("proposals/backend-provider-v1/vectors.json");
     for (request, result, option) in [
         (
@@ -91,13 +92,17 @@ fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
             "spill_memory_ceiling_bytes",
         ),
     ] {
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
         let request = &document(&vectors, request)["request"]["items"][0];
         let result = &document(&vectors, result)["results"][0];
         let pair = json!({"request":request,"result":result});
-        let admitted = read_supplied_transfer_premise(&pair).expect("published search pair");
+        let admitted = read_supplied_transfer_premise(&pair, &exec).expect("published search pair");
         assert!(admitted.key().temporal.is_some());
-        let entry = read_result_entry(result, 0, ProviderParty::FirstParty).unwrap();
-        match entry.record.value() {
+        let entry = read_result_entry(result, 0, ProviderParty::FirstParty, &exec)
+            .expect("entry reading does not stop")
+            .expect("the published result entry is valid");
+        match entry.record.value().native_value() {
             fsl_replay::TerminalValue::Inconclusive(
                 fsl_replay::InconclusiveCause::FingerprintCollisionBound {
                     fingerprint_bits,
@@ -125,17 +130,17 @@ fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
         }
         let mut missing = pair.clone();
         missing["request"].as_object_mut().unwrap().remove(option);
-        assert!(read_supplied_transfer_premise(&missing).is_err());
+        assert!(read_supplied_transfer_premise(&missing, &exec).is_err());
         let mut recording = pair.clone();
         recording["request"]["options"] = json!({"recording":"history"});
-        assert!(read_supplied_transfer_premise(&recording).is_err());
+        assert!(read_supplied_transfer_premise(&recording, &exec).is_err());
         let mut other = pair.clone();
         other["request"] = document(&vectors, "global-conformance-compensation-request")["request"]
             ["items"][0]
             .clone();
-        assert!(read_supplied_transfer_premise(&other).is_err());
+        assert!(read_supplied_transfer_premise(&other, &exec).is_err());
         other["request"][option] = request[option].clone();
-        assert!(read_supplied_transfer_premise(&other).is_err());
+        assert!(read_supplied_transfer_premise(&other, &exec).is_err());
         let mut stale = pair;
         match result["cause"]["type"].as_str().unwrap() {
             "fingerprint-collision-bound" => {
@@ -145,6 +150,6 @@ fn published_search_pairs_bind_options_to_the_protocol_and_its_cause() {
             "spill-storage-failed" => stale["result"]["cause"]["segment"] = json!(0),
             _ => unreachable!(),
         }
-        assert!(read_supplied_transfer_premise(&stale).is_err());
+        assert!(read_supplied_transfer_premise(&stale, &exec).is_err());
     }
 }

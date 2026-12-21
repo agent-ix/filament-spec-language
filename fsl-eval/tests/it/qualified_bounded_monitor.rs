@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Qualified bounded-event keys, real monitor debt and terminal closure.
 
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::automaton::{
     translate_body, BoundedState, BoundedTranslation, ContextBinding, Letter, Monitor,
@@ -19,7 +18,7 @@ fn context(
         clause,
         OccurrenceKey::new(
             crate::support::ids::node_key([0xab]),
-            Origin::new(Role::new("temporal"), ordinal),
+            crate::origin("temporal", ordinal),
         ),
         Vec::new(),
     )
@@ -104,7 +103,7 @@ fn qualified_bounded_monitor_terminal_false_extension_and_zero_horizon() {
             fixture.clause.formula(),
             fixture.clause.profile(),
             100,
-            filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            filament_exact::Cancel::new(),
         )
         .unwrap();
         let mut real = Monitor::bad_prefix(automaton, 100).unwrap();
@@ -222,7 +221,7 @@ fn qualified_bounded_always_stays_lazy_and_retains_only_matching_producer_contex
         fixture.clause.formula(),
         fixture.clause.profile(),
         8,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap();
     let mut producer = Monitor::bad_prefix(automaton, 8).unwrap();
@@ -240,7 +239,7 @@ fn qualified_bounded_always_stays_lazy_and_retains_only_matching_producer_contex
         other.clause.formula(),
         other.clause.profile(),
         8,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap();
     assert!(QualifiedBoundedMonitor::from_monitor(
@@ -289,7 +288,7 @@ fn qualified_bounded_monitor_retains_the_producers_reached_handles() {
         fixture.clause.formula(),
         fixture.clause.profile(),
         100,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap();
     let mut monitor = Monitor::bad_prefix(automaton, 100).unwrap();
@@ -316,7 +315,7 @@ fn qualified_bounded_monitor_retains_the_producers_reached_handles() {
         other.clause.formula(),
         other.clause.profile(),
         100,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap();
     assert!(QualifiedBoundedMonitor::from_monitor(
@@ -341,7 +340,7 @@ fn qualified_bounded_monitor_closes_a_full_u64_horizon_without_stutter_states() 
         fixture.clause.formula(),
         fixture.clause.profile(),
         100,
-        filament_exact::Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+        filament_exact::Cancel::new(),
     )
     .unwrap();
     let mut monitor = Monitor::bad_prefix(automaton, 100).unwrap();
@@ -363,7 +362,6 @@ fn qualified_bounded_monitor_closes_a_full_u64_horizon_without_stutter_states() 
 #[test]
 fn over_instance_keys_and_ordinary_reference_arguments_have_distinct_context_forms() {
     use crate::support::ids::{effective_id, node_key, universe_id};
-    use filament_exact::{ObjectId, ObjectReference};
     let fixture = fixture(
         EVENT,
         "c: Counter",
@@ -371,10 +369,10 @@ fn over_instance_keys_and_ordinary_reference_arguments_have_distinct_context_for
         "eventually[0,2] holds(true)",
     );
     let parameter = node_key([0xcd]);
-    let reference = ObjectReference::new(
+    let reference = crate::support::kernel::object_reference(
         universe_id([1]),
         effective_id([2]),
-        ObjectId::new("c").unwrap(),
+        crate::support::kernel::object_id("c").unwrap(),
     );
     let mut instance = context(&fixture.clause, 0);
     instance.binding.push(ContextBinding::instance(

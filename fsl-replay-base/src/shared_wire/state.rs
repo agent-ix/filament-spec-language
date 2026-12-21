@@ -35,8 +35,6 @@ pub struct StateLocus {
 }
 
 impl StateLocus {
-
-
     /// The locus's members.
     pub const MEMBERS: [&'static str; 1] = ["key"];
 

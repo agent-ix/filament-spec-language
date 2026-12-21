@@ -10,6 +10,7 @@ use fsl_analyze::analyze::{
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{ProbabilityDocumentError, ProbabilityDocumentLimit, ProbabilityDocumentLimits};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 
 /// `Server.level` in `0..=99`: `grow` takes 0 to 99 at cost 3, and with
@@ -71,7 +72,8 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: fsl_analyze::exact_probabilistic::ExactProbLimits::default()
+            .max_state_edge_visits,
     }
 }
 
@@ -81,19 +83,31 @@ fn read(
     identity: IdentityLimits,
     cancel: &Cancel,
 ) -> Result<(), ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let root = crate::route::TestRoot::new();
+    let system = ModelSystem::new(world.subject().simulation, &mut root.exec()).unwrap();
+    let item_root = crate::route::TestRoot::with_cancel(cancel);
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        item_root.exec(),
+        limits.state_edge_visits,
+    );
     admit_expected_reward_subject_with_identity(
         &system,
         world.claim("Cost"),
         limits,
-        cancel,
+        item.cancel(),
+        &item,
         identity,
     )
 }
 
 fn admit(world: &World, limits: ProbabilityDocumentLimits) -> Result<(), ProbabilityDocumentError> {
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
-    admit_expected_reward_subject(&system, world.claim("Cost"), limits, &Cancel::new())
+    let root = crate::route::TestRoot::new();
+    let system = ModelSystem::new(world.subject().simulation, &mut root.exec()).unwrap();
+    let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits.state_edge_visits,
+    );
+    admit_expected_reward_subject(&system, world.claim("Cost"), limits, item.cancel(), &item)
 }
 
 /// The three profiles each admit their subject: a terminating workload
@@ -170,9 +184,8 @@ fn identity_ceiling_and_cancellation_are_typed_refusals() {
             fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded)
         )) if exceeded.configured_bound() == 0
     ));
-    let stopped = Cancel::new();
-    stopped.cancel(CancelCause::Deadline);
-    let producer = read(&world, limits(), IdentityLimits::default(), &stopped);
+    let stopped = FixtureContext::new().with_deadline();
+    let producer = read(&world, limits(), IdentityLimits::default(), stopped.bounds().cancel());
     assert!(matches!(
         producer,
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))

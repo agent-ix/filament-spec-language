@@ -28,7 +28,8 @@ holds(c.value = 2)`, infinite-trace), and snapshots with `c.value` 0, 1, 2.
    `Lasso` loop 0, 1, 2.
 3. Run a selection naming `Absent`; `Bounded` over a `Lasso`; `Reaches` with
    `over` key `ghost`; `Reaches` over a `Lasso` with an empty loop.
-4. Run `Reaches` over `Lasso` loop 0, 1, 2 with a work budget of zero; run
+4. Run `Reaches` over `Lasso` loop 0, 1, 2 with
+   `temporal_evidence.evaluation_steps` set to zero; run
    every request of steps 1 to 3 twice.
 
 5. Run FR-330-AC-13 and FR-330-AC-14's clauses and read the `decisive` of each, then read the `decisive` of step 1's violation, of `always holds(c.value <= 1)` `on origin`, of the `forall` clause over `items` 1, 2, 3 at positions 0 and 1 and 3, 0, 5 at position 2, and of a pending, a successful and an `Undefined` report.
@@ -68,7 +69,9 @@ Tag the tests `#[trace("TC-840", "FR-330-AC-n")]`.
   `invalid_runtime_input`/`invalid-value`; `admit`
   `invalid_runtime_input`/`wrong-role-mapping`; `evaluate` `refusal`
   `invalid_runtime_input`/`invalid-value`.
-- Step 4: `incomplete`, exit 22; equal reports on each repeat.
+- Step 4: incomplete with the common `StopRecord` (`search-limit`,
+  `temporal_evidence.evaluation_steps`, bound 0, needed 1), exit 22; equal
+  reports on each repeat.
 - Step 5: step 1's `decisive` has `position` 0, no quantifier or index, element `false` and the root value path; the `always` clause's has `position` 2 with the violation at position 0; the `forall` clause's has `position` 2 and the `forall` occurrence key, element 0, index 1 and the value path to `items`; the pending, successful and `Undefined` reports carry none.
 - Step 5 (FR-330-AC-13 to AC-16; `always[0,3]` has no `decisive`, `until[1,2]` and the `Model` run have `position` 2): `decisive.position` 1 for the implication, 2 for the `until`, 2 for the lasso and the `Progressed` run; no `decisive` for the `once[1,1]` clause, the negated atom and the `Timestamped` run.
 - Step 6: `always[0,2] A` reports category `undefined`, exit 10,

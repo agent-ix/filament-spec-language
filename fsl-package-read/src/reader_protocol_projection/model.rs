@@ -79,7 +79,11 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
                         owner.clone()
                     }
-                    None if self.index.print => print_effective_id(&self.index.key(declaring)?),
+                    None if self.index.print => print_effective_id(
+                        &self.index.key(declaring)?,
+                        self.index.bounds,
+                        self.index.storage,
+                    )?,
                     _ => return Err(fault("reader-field-declaration-is-admitted").into()),
                 };
                 (

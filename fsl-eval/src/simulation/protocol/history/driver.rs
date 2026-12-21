@@ -6,7 +6,6 @@ use ix_trace_rs::implements;
 use std::collections::VecDeque;
 
 use filament_checked::model::protocol::ProtocolNodeId;
-use filament_exact::{Charge, ChargePoint, Integer};
 use fsl_foundation::budget::DiagnosticBudget;
 
 use super::admission::ProjectionStop;
@@ -215,7 +214,7 @@ pub(super) struct Production {
 impl Production {
     #[implements("FR-226-AC-11", "FR-226-AC-13")]
     pub(super) fn copy(&self, owner: &DiagnosticBudget) -> Result<Self, ProjectionStop> {
-        work(owner, 1)?;
+        work(owner)?;
         Ok(Self {
             actor: self.actor,
             producer: self.producer,
@@ -390,12 +389,12 @@ pub(super) fn run_into<'program>(
         push(&mut frontier, seed, owner)?;
     }
     while let Some(mut entry) = frontier.entries.pop_front() {
-        work(owner, 1)?;
+        work(owner)?;
         super::roles::normalize_scoped(native, &mut entry.configuration)?;
         let mut known = None;
         for (index, previous) in visited.iter().enumerate() {
             candidates
-                .charge()
+                .charge(&mut super::admission::diagnostic_context(owner))
                 .map_err(super::native::Stop::Expansion)?;
             if super::key::equivalent(
                 &previous.configuration,
@@ -520,7 +519,7 @@ pub(super) fn run_into<'program>(
                                 };
                                 for production in alternatives {
                                     candidates
-                                        .charge()
+                                        .charge(&mut super::admission::diagnostic_context(owner))
                                         .map_err(super::native::Stop::Expansion)?;
                                     let mut next = current.copy(owner)?;
                                     install(
@@ -574,7 +573,7 @@ pub(super) fn run_into<'program>(
                                 // Native timeout is independently enabled; it does
                                 // not fabricate a matched event's record or effect.
                                 candidates
-                                    .charge()
+                                    .charge(&mut super::admission::diagnostic_context(owner))
                                     .map_err(super::native::Stop::Expansion)?;
                                 let mut timeout = current.copy(owner)?;
                                 timeout.threads[index].control.enter(awaited.timeout);
@@ -595,7 +594,9 @@ pub(super) fn run_into<'program>(
                                         }
                                         for production in alternatives {
                                             candidates
-                                                .charge()
+                                                .charge(&mut super::admission::diagnostic_context(
+                                                    owner,
+                                                ))
                                                 .map_err(super::native::Stop::Expansion)?;
                                             let mut next = current.copy(owner)?;
                                             install(
@@ -652,7 +653,7 @@ pub(super) fn run_into<'program>(
                         Ok(true)
                     }
                     Status::Waiting(parallel) => {
-                        if native.join_enabled(&configuration, parallel, producers, candidates)? {
+                        if native.join_enabled(&configuration, parallel, candidates)? {
                             let mut next = configuration.copy(owner)?;
                             native.join(&mut next, parallel, producers, candidates)?;
                             push(&mut frontier, next, owner)?;
@@ -743,7 +744,7 @@ fn install(
     execution: (After, &DiagnosticBudget, &mut CandidateCount),
 ) -> Result<(), Stop> {
     let (after, owner, candidates) = execution;
-    native.observe_summary(configuration, thread, &production.effect, producers)?;
+    native.observe_summary(configuration, thread, &production.effect)?;
     match production.queue {
         QueueUpdate::None => {}
         QueueUpdate::Change(change) => configuration.queues.apply(change, owner)?,
@@ -818,15 +819,7 @@ impl Configuration {
         produced: bool,
         owner: &DiagnosticBudget,
     ) -> Result<(), Stop> {
-        work(
-            owner,
-            native
-                .program
-                .messages
-                .len()
-                .checked_add(1)
-                .ok_or_else(overflow)?,
-        )?;
+        work(owner)?;
         if !native
             .program
             .messages
@@ -853,7 +846,7 @@ impl Configuration {
         owner: &DiagnosticBudget,
         mut visit: impl FnMut(ProducerIndex) -> Result<(), Stop>,
     ) -> Result<(), Stop> {
-        work(owner, self.threads.len())?;
+        work(owner)?;
         for thread in &self.threads {
             if !thread.alive {
                 continue;
@@ -863,7 +856,7 @@ impl Configuration {
             if let Some(Binding::Produced(trigger)) = thread.trigger {
                 visit(trigger)?;
             }
-            work(owner, thread.captures.len())?;
+            work(owner)?;
             for capture in &thread.captures {
                 if let Binding::Produced(capture) = capture {
                     visit(*capture)?;
@@ -875,7 +868,7 @@ impl Configuration {
                 }
             }
         }
-        work(owner, self.trace.len())?;
+        work(owner)?;
         for event in &self.trace {
             let thread = match event {
                 Trace::Produced {
@@ -907,7 +900,7 @@ impl Configuration {
             visit(thread.start)?;
         }
         for (start, _, _) in self.sends.entries() {
-            work(owner, 1)?;
+            work(owner)?;
             visit(*start)?;
         }
         super::lifecycle::visit_instance_roots(&self.lifecycle, owner, &mut visit)?;
@@ -1062,7 +1055,7 @@ fn continue_blocked(
             continue;
         }
         candidates
-            .charge()
+            .charge(&mut super::admission::diagnostic_context(owner))
             .map_err(super::native::Stop::Expansion)?;
         let mut next = configuration.copy(owner)?;
         match next.threads[thread.0].control.next(native.program, owner)? {
@@ -1113,7 +1106,7 @@ fn queue_steps(
         let mut kind = EntryKind::Ordinary;
         for previous in context.iter() {
             candidates
-                .charge()
+                .charge(&mut super::admission::diagnostic_context(owner))
                 .map_err(super::native::Stop::Expansion)?;
             if previous.same_delivery_projection(
                 &next.queues,
@@ -1163,7 +1156,7 @@ fn push(
     configuration.sends.retain_starts(
         |start| {
             for thread in &configuration.threads {
-                work(owner, 1)?;
+                work(owner)?;
                 if thread.alive && thread.start == start {
                     return Ok(true);
                 }
@@ -1194,7 +1187,7 @@ fn enqueue(
     owner: &DiagnosticBudget,
 ) -> Result<(), ProjectionStop> {
     let entries = frontier.entries.len().checked_add(1).ok_or_else(overflow)?;
-    work(owner, 1)?;
+    work(owner)?;
     // Existing configuration and reference, optional source ID and kind.
     owner
         .retain(256 + 8 + 1 + 8 + 1)
@@ -1215,7 +1208,7 @@ pub(super) fn reserve<T>(
     entry: u64,
     owner: &DiagnosticBudget,
 ) -> Result<Vec<T>, ProjectionStop> {
-    work(owner, entries)?;
+    work(owner)?;
     let bytes = u64::try_from(entries)
         .ok()
         .and_then(|n| n.checked_mul(entry))
@@ -1259,7 +1252,7 @@ pub(super) fn capacity_room<T>(
         .checked_mul(std::mem::size_of::<T>())
         .ok_or_else(overflow)?;
     if requested != 0 {
-        work(owner, 0)?;
+        work(owner)?;
     }
     values
         .try_reserve_exact(additional)
@@ -1279,7 +1272,7 @@ pub(super) fn push_ready<T>(
         .checked_add(1)
         .and_then(|entries| entries.checked_mul(std::mem::size_of::<T>()))
         .ok_or_else(overflow)?;
-    work(owner, 1)?;
+    work(owner)?;
     owner.retain(entry).map_err(ProjectionStop::Owned)?;
     capacity_room(values, 1, owner)?;
     values.push(ready);
@@ -1295,12 +1288,11 @@ pub(super) fn allocation<T>(entries: usize) -> ProjectionStop {
         None => overflow(),
     }
 }
-pub(super) fn work(owner: &DiagnosticBudget, units: usize) -> Result<(), ProjectionStop> {
+pub(super) fn work(owner: &DiagnosticBudget) -> Result<(), ProjectionStop> {
     owner
-        .charge(
-            Charge::new(ChargePoint::GraphEdge)
-                .work(Integer::from(u64::try_from(units).map_err(|_| overflow())?)),
-        )
+        .bounds()
+        .poll()
+        .map_err(fsl_foundation::budget::BudgetStop::from)
         .map_err(ProjectionStop::Owned)
 }
 pub(super) fn overflow() -> ProjectionStop {

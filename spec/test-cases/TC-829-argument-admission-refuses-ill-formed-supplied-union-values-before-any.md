@@ -1,12 +1,12 @@
 ---
 id: TC-829
-title: "Argument admission refuses ill-formed supplied union values before any charge"
+title: "Argument admission refuses ill-formed supplied union values before evaluation"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-321
     type: verifies
 ---
-# TC-829: Argument admission refuses ill-formed supplied union values before any charge
+# TC-829: Argument admission refuses ill-formed supplied union values before evaluation
 
 ## Description
 
@@ -14,7 +14,7 @@ Scope: FR-321-AC-1, FR-321-AC-2.
 
 ## Test Procedure
 
-Run `area` (FR-318-AC-1) with each supplied argument, recording meter charges:
+Run `area` (FR-318-AC-1) with each supplied argument:
 
 1. a union value keyed by a union of another package;
 2. a value whose `VariantId` is another union's member, and one that is an
@@ -30,8 +30,8 @@ Tag each test `#[trace("TC-829", "<AC id>")]`.
 
 ## Expected Results
 
-- Steps 1 to 4: `invalid_runtime_input`/`wrong-value-kind`; no evaluation
-  and no charge recorded.
+- Steps 1 to 4: `invalid_runtime_input`/`wrong-value-kind`; evaluation does
+  not begin.
 - Step 5: admitted; the run returns 6.
 - Step 6: refused by the reference walk with its existing code, before
   evaluation.

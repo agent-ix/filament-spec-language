@@ -48,10 +48,10 @@ FR-057-AC-10's value-function row.
 3. Reorder the two source occurrences from step 2 and re-check; compare
    identities and ordinals before and after.
 4. Construct two typing contexts from the same resolved declarations. In one,
-   mutate only the meter, diagnostic sink and scope stack while checking a
-   form; check the same form through the other, unmutated, context.
-   Compare the two checked outputs and the mutated context's own observable
-   state.
+   mutate only its stage-local checking budget, diagnostic sink and scope
+   stack while checking a form; check the same form through the other,
+   unmutated, context. Compare the two checked outputs and the mutated
+   context's own observable state.
    A per-check counter held by the scope (`fsl_foundation::tally::Tally`) is
    allowed (FR-062-AC-3); the scan still flags `static mut`, `thread_local!`,
    `lazy_static!` and the banned type names, and flags no `Tally`.
@@ -59,11 +59,12 @@ FR-057-AC-10's value-function row.
    declaration `b and c` over Boolean parameters, and on the one whose body
    is `x + y` over `Int[0, 9]` parameters. Call it twice on the same checked
    declaration.
-6. Configure a work budget small enough that checking a form reaches it;
+6. Configure the S3 work budget small enough that checking a form reaches it;
    check the form and inspect the returned outcome's variant, confirming it
    is a `Limit` outcome, not `Incomplete` and not a refusal. Separately, run
-   a family's `evaluate` hook on a checked node under a meter small enough to
-   exhaust mid-evaluation and confirm it returns `Incomplete`. Run `check`
+   a family's `evaluate` hook on a checked node with a caller-provided
+   evaluation bound small enough to stop mid-evaluation; confirm its common
+   stop record identifies the setting, bound and needed amount. Run `check`
    and `fsl_package::emit` across each stage's fixture set and confirm
    neither returns `Incomplete`.
 7. Construct a fixture of N expression nodes nested N deep (for example,
@@ -83,7 +84,7 @@ FR-057-AC-10's value-function row.
    evaluator's source for a path to source text or a call that renders text
    or reads a string-shaped accessor of the checked package. (b) Rename
    every declared name in one package and evaluate it before and after,
-   completed and meter-stopped.
+   completed and stopped at the same caller bound.
 10. Check each unit RR-1 to RR-17 of FR-062 "Requirement records of a
     value function" and read `CheckedGraph::requirements`, and for RR-5
     also `CheckedPackage::graph().requirements()`. Check RR-5 a second
@@ -123,15 +124,15 @@ FR-057-AC-10's value-function row.
   identity; the two occurrences of one node get distinct occurrence keys
   (identity, role, ordinal) that differ only in ordinal after reordering, and
   the shared identity is unchanged by the reorder.
-- Step 4: the two checked outputs are identical; only the meter, diagnostic
+- Step 4: the two checked outputs are identical; only the stage-local checking budget, diagnostic
   sink and scope stack mutations are observable, and the unmutated context
   shows none of them.
 - Step 5: `b and c` yields no `Requirements` value; `x + y` yields exactly
   one, `value-validity`, at its `+` application, equal across both calls.
 - Step 6: the reached-limit check returns a `Limit` outcome naming the
-  work-budget kind, distinct in type from a checked node, a refusal and
-  `Incomplete`; the exhausted `evaluate` call returns `Incomplete`; `check`
-  and `emit` return `Incomplete` in no observed case.
+  S3 work-budget kind, distinct in type from a checked node, a refusal and
+  `Incomplete`; the bounded `evaluate` call stops with its common stop record;
+  `check` and `emit` return `Incomplete` in no observed case.
 - Step 7: with the limit at N - 1, `check` returns a `Limit` outcome naming
   the node-count limit, bound N - 1, count N and setting `s3.nodes`; with
   the limit at N on the identical fixture, `check` checks it. Varying only
@@ -144,8 +145,8 @@ FR-057-AC-10's value-function row.
   checked package with no placeable occurrence returns
   `EmitRefusal::UnlocatedOccurrence` and no bytes.
 - Step 9: (a) the scan finds no such path or call, and flags each forbidden
-  form in a synthetic violating source; (b) the outcome, loss count and
-  metered work are unchanged by the renaming, showing no display string was
+  form in a synthetic violating source; (b) the outcome and loss count are
+  unchanged by the renaming, showing no display string was
   read to decide the result.
 - Step 10: each unit's map holds exactly the records FR-062's fixture
   table lists for it and no other. Every record is `value-validity` and

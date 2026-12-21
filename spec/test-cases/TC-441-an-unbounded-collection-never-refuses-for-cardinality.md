@@ -1,12 +1,12 @@
 ---
 id: TC-441
-title: "An unbounded collection never refuses for cardinality and stops only on the caller's meter"
+title: "An unbounded collection has no type cardinality cap and obeys value-size bounds"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-097
     type: verifies
 ---
-# TC-441: An unbounded collection never refuses for cardinality and stops only on the caller's meter
+# TC-441: An unbounded collection has no type cardinality cap and obeys value-size bounds
 
 ## Description
 
@@ -15,7 +15,7 @@ Verify the optional kernel bounds (ADR-014 N-3) end to end. Scope: FR-097-AC-7, 
 ## Test Procedure
 
 1. Form an unbounded `Sequence<Integer>` of 1000 elements, then the same
-   elements under `[0, 1]`, then under a meter with 999 value occurrences.
+   elements under `[0, 1]`, then under `value.value_occurrences` bound 999.
 2. Key `Sequence<Int[0,9]>` unbounded and at `[0, u64::MAX]`.
 3. Check `map`, `flatMap`, `filter` and `flatten` (outer, inner and both
    unbounded) over unbounded sources, and a `sum` over one.

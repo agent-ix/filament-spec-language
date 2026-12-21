@@ -5,6 +5,7 @@ use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::NoClaimInstances;
 use fsl_eval::simulation::NotSimulated;
 use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal, SmtQueryKind};
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 pub(super) fn fault(invariant: &'static str) -> SmtEncodingRefusal {
@@ -48,14 +49,27 @@ pub(super) const fn setting(measure: Measure) -> &'static str {
 }
 
 #[implements("FR-315-AC-62")]
-pub(super) fn claim_refusal(failure: NoClaimInstances) -> Refusal {
+pub(super) fn claim_refusal(failure: NoClaimInstances) -> SmtEncodingRefusal {
     match failure {
-        NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
-            Refusal::ConflictingIdentity(Box::new(conflict.admission_failure()))
+        // A stop met while instancing stays a stop.
+        NoClaimInstances::NotSimulated(NotSimulated::Stopped(stop)) => {
+            SmtEncodingRefusal::Stopped(stop)
         }
-        NoClaimInstances::NotSimulated(refusal) => Refusal::RequiresBound(refusal),
-        NoClaimInstances::NoInitialState => Refusal::NoInitialState,
-        NoClaimInstances::NoInstance => Refusal::NoInstance,
+        NoClaimInstances::NotSimulated(NotSimulated::ConflictingIdentity(conflict)) => {
+            Refusal::ConflictingIdentity(Box::new(conflict.admission_failure())).into()
+        }
+        NoClaimInstances::NotSimulated(refusal) => Refusal::RequiresBound(refusal).into(),
+        NoClaimInstances::NoInitialState => Refusal::NoInitialState.into(),
+        NoClaimInstances::NoInstance => Refusal::NoInstance.into(),
+    }
+}
+
+/// FR-315 row 4: the refusal of a subject that did not admit; a stop met
+/// during admission stays a stop.
+pub(super) fn admission_refusal(failure: AdmissionFailure) -> SmtEncodingRefusal {
+    match failure {
+        AdmissionFailure::Stopped(stop) => SmtEncodingRefusal::Stopped(stop),
+        other => Refusal::SubjectAdmission(Box::new(other)).into(),
     }
 }
 

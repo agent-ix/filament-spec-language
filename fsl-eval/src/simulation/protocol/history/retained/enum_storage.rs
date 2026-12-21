@@ -12,14 +12,6 @@ use filament_semantic_value::enumeration::{EnumMemberIndex, EnumValue};
 
 impl LogicalValueRetention<'_> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::simulation::protocol::history) fn retain_enum_members(
-        &mut self,
-        index: &EnumMemberIndex,
-    ) -> Result<(), ProjectionStop> {
-        self.walk_atomic(Task::EnumMembers(index))
-    }
-
-    #[implements("FR-226-AC-13")]
     pub(in crate::simulation::protocol::history) fn mark_enum_members(
         &mut self,
         index: &EnumMemberIndex,
@@ -33,10 +25,10 @@ impl LogicalValueRetention<'_> {
         &self,
         index: &EnumMemberIndex,
     ) -> Result<Option<usize>, ProjectionStop> {
-        work(self.owner, 1)?;
+        work(self.owner)?;
         let mut held = self.seen.iter().enumerate();
         loop {
-            work(self.owner, 1)?;
+            work(self.owner)?;
             let Some((position, held)) = held.next() else {
                 break;
             };
@@ -56,10 +48,10 @@ impl LogicalValueRetention<'_> {
         let held = self.enum_owner_position(index)?;
         if let Some(marked) = self.mark.as_mut() {
             if let Some(position) = held {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 let mut visited = marked.enum_roots.iter();
                 loop {
-                    work(self.owner, 1)?;
+                    work(self.owner)?;
                     let Some(visited) = visited.next() else { break };
                     if *visited == position {
                         return Ok(());
@@ -82,7 +74,7 @@ impl LogicalValueRetention<'_> {
             self.payload(PAYLOAD)?;
         }
         let owner = self.owner;
-        let mut before = || work(owner, 1);
+        let mut before = || work(owner);
         let entries = index.entries_with_admission(&mut before)?;
         for entry in entries {
             let (variant, member) = entry?;
@@ -114,10 +106,10 @@ impl LogicalValueRetention<'_> {
         )? {
             self.payload(PAYLOAD)?;
             self.payload_sequence::<String>(names.len())?;
-            work(self.owner, 1)?;
+            work(self.owner)?;
             let mut names = names.iter();
             loop {
-                work(self.owner, 1)?;
+                work(self.owner)?;
                 let Some(name) = names.next() else { break };
                 self.payload_text(name)?;
             }
@@ -152,10 +144,10 @@ mod tests {
         );
         let mut retained = LogicalValueRetention::new(&owner);
         retained
-            .retain_enum_members(&index)
+            .walk_atomic(Task::EnumMembers(&index))
             .expect("actual native index input");
         retained
-            .retain_enum_members(&shared)
+            .walk_atomic(Task::EnumMembers(&shared))
             .expect("same native root");
         assert_eq!(
             retained
@@ -166,7 +158,7 @@ mod tests {
             1
         );
         retained
-            .retain_enum_members(&other)
+            .walk_atomic(Task::EnumMembers(&other))
             .expect("independent equal empty index");
         assert_eq!(
             retained
@@ -244,7 +236,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
         );
         let mut retained = LogicalValueRetention::new(&owner);
         retained
-            .retain_enum_members(index)
+            .walk_atomic(Task::EnumMembers(index))
             .expect("actual populated native input index");
         assert_eq!(
             ValueArc::strong_count(&names),
@@ -252,7 +244,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
             "ledger pins the actual shared member-name allocation once"
         );
         retained
-            .retain_enum_members(index)
+            .walk_atomic(Task::EnumMembers(index))
             .expect("same original enum owner");
         assert_eq!(ValueArc::strong_count(&names), outside + 1);
         assert_eq!(
@@ -280,15 +272,15 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
         );
     }
 
-    fn run(grant: u64, work: u64) -> (Result<(), ProjectionStop>, DiagnosticUsage) {
+    fn run(grant: u64) -> (Result<(), ProjectionStop>, DiagnosticUsage) {
         let index = EnumMemberIndex::default();
-        let limits = filament_exact::ScalarLimits {
-            work_units: work,
-            ..super::super::super::source_tests::LIMITS
-        };
-        let owner = DiagnosticBudget::new(grant, limits, &Cancel::new());
+        let owner = DiagnosticBudget::new(
+            grant,
+            super::super::super::source_tests::LIMITS,
+            &Cancel::new(),
+        );
         let mut retained = LogicalValueRetention::new(&owner);
-        let result = retained.retain_enum_members(&index);
+        let result = retained.walk_atomic(Task::EnumMembers(&index));
         owner.cancel(CancelCause::Requested);
         if result.is_err() {
             assert!(
@@ -302,7 +294,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
     #[trace("FR-226-AC-13")]
     #[test]
     fn native_enum_owner_registration_keeps_zero_exact_and_cancelled_denial_prefixes() {
-        let (result, exact) = run(100_000_000, 1_000_000);
+        let (result, exact) = run(100_000_000);
         result.expect("real native empty-index storage pipeline");
         for grant in [
             0,
@@ -310,7 +302,7 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
             exact.retained_bytes,
             exact.retained_bytes + 1,
         ] {
-            let (result, used) = run(grant, 1_000_000);
+            let (result, used) = run(grant);
             if grant >= exact.retained_bytes {
                 result.expect("same native initialized input fits");
                 assert_eq!(used, exact);
@@ -320,24 +312,6 @@ function same using e(left: Mode, right: Mode): Boolean pure { left = right }
                     Err(ProjectionStop::Owned(BudgetStop::Limit(_)))
                 ));
                 assert!(used.retained_bytes <= grant);
-            }
-        }
-        for work in [
-            0,
-            exact.work_units - 1,
-            exact.work_units,
-            exact.work_units + 1,
-        ] {
-            let (result, used) = run(100_000_000, work);
-            if work >= exact.work_units {
-                result.expect("actual native callback/ledger work fits");
-                assert_eq!(used, exact);
-            } else {
-                assert!(matches!(
-                    result,
-                    Err(ProjectionStop::Owned(BudgetStop::Accounting(_)))
-                ));
-                assert!(used.work_units <= work);
             }
         }
     }

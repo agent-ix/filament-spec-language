@@ -29,6 +29,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::protocol::{MemorySelection, ResolvedMemory};
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureNumberExt};
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -37,9 +38,19 @@ use serde_json::{json, Value as Json};
 
 use crate::shared_world::{self, write_snapshot, OperationClauses, UnitSource};
 
-use crate::counter::UNLIMITED;
-
 pub(crate) const PACKAGE: &str = "test/litmus";
+
+fn admitted_packages<'a>(
+    documents: impl IntoIterator<Item = &'a [u8]>,
+) -> fsl_semantics::model::intake::ModelPackageInput {
+    match fsl_model_intake::package_input(documents, fixture_bounds(), fixture_storage()) {
+        Ok(packages) => packages,
+        Err(fsl_model_intake::ReadFailure::Refused(refusal)) => {
+            panic!("the litmus fixture package input admits: {refusal:?}")
+        }
+        Err(fsl_model_intake::ReadFailure::Stopped(stop)) => std::panic::panic_any(stop),
+    }
+}
 
 fn ident(suffix: &str) -> String {
     format!("ix://{PACKAGE}/{suffix}")
@@ -250,8 +261,7 @@ impl CellDocuments {
                     "fields": {"id": int(0), "v": int(0), "w": int(0)}}]})],
         );
         Self {
-            packages: fsl_model_intake::package_input([cell_document().as_slice()])
-                .expect("cell package input"),
+            packages: admitted_packages([cell_document().as_slice()]),
             snapshots,
             initial,
         }
@@ -345,7 +355,7 @@ pub(crate) fn package(body: &str) -> CheckedPackage {
 /// models the FR-368 no-profile route case without changing the source vector.
 pub(crate) fn package_without_protocol_profile_selection(body: &str) -> CheckedPackage {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = admitted_packages([document.as_slice()]);
     let mut declarations = declarations(
         &unit_text_with(PROTOCOL_PROFILE, body),
         "package",
@@ -440,7 +450,7 @@ fn package_in_mode(
         ""
     };
     let text = unit_text_with(&format!("{profiles}{protocol_profile}"), body);
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = admitted_packages([document.as_slice()]);
     package_with_provisions(name, &text, body, packages, internals, mode)
 }
 
@@ -462,7 +472,7 @@ fn declarations(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     imports: Vec<fsl_semantics::check::AdmittedImport>,
 ) -> PackageDeclarations {
-    shared_world::declarations(
+    match shared_world::declarations(
         text,
         &UnitSource {
             authority: "agent-ix",
@@ -473,8 +483,11 @@ fn declarations(
         packages,
         OperationClauses::Parsed,
         imports,
-    )
-    .expect("the unit assembles")
+    ) {
+        Ok(declarations) => declarations,
+        Err(shared_world::UnitFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(failure) => panic!("the unit assembles: {failure:?}"),
+    }
 }
 
 /// [`package_with_provisions`] whose unit also imports `imports`.
@@ -648,7 +661,7 @@ impl Documents {
         );
         Self {
             cells: cells.to_vec(),
-            packages: fsl_model_intake::package_input([document().as_slice()]).unwrap(),
+            packages: admitted_packages([document().as_slice()]),
             snapshots,
             initial,
             spare,
@@ -706,7 +719,6 @@ impl Documents {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
-                        meter: UNLIMITED,
                         emit: fsl_package::EmitLimits::fixture(),
                     },
                 },
@@ -745,9 +757,13 @@ pub(crate) fn field(state: &ModelSimState, population: &str, object: &str, field
     match state.state().populations[&key(population)][object]
         .fields
         .get(&key(&format!("{owner}/{field}")))
+        .map(|value| value.as_ref())
     {
-        Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
-        other => panic!("{object}.{field} is not an integer: {other:?}"),
+        Some(value) => match value {
+            Value::Integer(value) => value.fixture_to_string().parse().expect("a small value"),
+            other => panic!("{object}.{field} is not an integer: {other:?}"),
+        },
+        other => panic!("{object}.{field} is missing: {other:?}"),
     }
 }
 
@@ -782,7 +798,7 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         profile v = \"filament.value.complete/v1\";\n\
         function helper using v(x: Int[0, 9]): Int[0, 10] pure { x + 1 }\n";
     let no_models = fsl_semantics::model::intake::ModelPackageInput::new();
-    let graph = shared_world::declarations(
+    let declarations = match shared_world::declarations(
         library_text,
         &UnitSource {
             authority: "agent-ix",
@@ -793,9 +809,12 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         &no_models,
         OperationClauses::Unparsed,
         Vec::new(),
-    )
-    .expect("the library assembles")
-    .check(
+    ) {
+        Ok(declarations) => declarations,
+        Err(shared_world::UnitFailure::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(failure) => panic!("the library assembles: {failure:?}"),
+    };
+    let graph = declarations.check(
         CheckMode::Linked,
         CheckingLimits::default(),
         &fsl_eval::value::S6aRewardEvaluator,
@@ -816,13 +835,15 @@ pub(crate) fn package_importing_helper(body: &str) -> CheckedPackage {
         &mut AdmittedPackages::default(),
         V2ReadLimits::fixture(),
         EmitLimits::fixture(),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the library's import view is admitted");
     let text = unit_text_with(PROTOCOL_PROFILE, body).replace(
         &format!("model M = \"{PACKAGE}\";"),
         &format!("import \"test/lib\" as g;\nmodel M = \"{PACKAGE}\";"),
     );
-    let packages = fsl_model_intake::package_input([document().as_slice()]).unwrap();
+    let packages = admitted_packages([document().as_slice()]);
     package_with_imports(
         "package",
         &text,

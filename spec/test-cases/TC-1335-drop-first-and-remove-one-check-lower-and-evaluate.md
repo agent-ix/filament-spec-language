@@ -14,7 +14,7 @@ relationships:
 
 Verify that `dropFirst(c)` and `removeOne(c, v)` map through S2, check to
 FSpec FR-145's derived types, lower to the FSpec FR-322 one-occurrence
-identities and evaluate with FR-145's values and charges, and that the
+identities and evaluate with FR-145's specified values, and that the
 ineligible kinds, wrong value types and wrong arities are refused. Scope:
 FR-093-AC-59 and the `dropFirst` and `removeOne` rows of FR-091-AC-3 (FSpec
 FR-145-AC-10 and AC-11, TC-190).
@@ -28,7 +28,7 @@ FR-145-AC-10 and AC-11, TC-190).
 2. Check and lower `removeOne(t, x)` over the text bag and `removeOne(u, q)`
    over the float set; evaluate the float set vectors.
 3. Evaluate `dropFirst(sequence[1, 2, 3])` and `removeOne(sequence[1, 2, 3], 2)`
-   and read the meter's charge log of each.
+   and compare their completed collection values.
 4. Check `dropFirst` over the set and bag parameters, `removeOne(s, true)` and
    `dropFirst(i)`; parse `dropFirst(s, s)` and `removeOne(s)`.
 
@@ -43,11 +43,10 @@ Tag the tests `#[trace("FR-093-AC-59", "TC-1335", "FSpec-TC-190",
 - Step 2: the text node lists the empty-path `nfc` leaf, the float node the
   empty-path `ieee_profile` leaf with mode `null`; the NaN member is removed
   by bit identity and `+0` is not removed by `-0`.
-- Step 3: the `dropFirst` log holds only the formation of two survivors; the
-  `removeOne` log holds the scan of `1` and `2` with no scalar retain, then the
-  formation of two survivors.
+- Step 3: `dropFirst` returns `[2, 3]`; `removeOne` returns `[1, 3]` with the
+  first matching element removed and source order preserved.
 - Step 4: `dropFirst` over a set or a bag refuses
-  `ill_typed`/`operator-ineligible` at the call with no node;
+  `ill_typed`/`operator-ineligible` at the call before evaluation;
   `removeOne(s, true)` refuses `ill_typed`/`type-mismatch` at `true`;
   `dropFirst(i)` refuses `ill_typed`/`type-mismatch` at `i`; the wrong arities
   refuse `invalid_syntax`/`unexpected-token`.

@@ -28,6 +28,7 @@ fn finish(
     action: &SourceAction,
     target: &ProbabilityProductKey,
     timed: &TimedSystem<'_, '_>,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<bool, Error> {
     let target_node = graph.nodes.get(target).ok_or_else(unavailable)?;
     let original = ready(source).ok_or_else(unavailable)?;
@@ -72,8 +73,8 @@ fn finish(
                 && source.binding == target_node.binding =>
         {
             if !timed
-                .is_quiescent(&source.frame.state)
-                .map_err(reset_long_run::timed_stop)?
+                .is_quiescent(&source.frame.state, &mut meter.ctx_mut())
+                .map_err(|stop| timed_stop_error(meter, stop))?
             {
                 return Err(unavailable());
             }
@@ -99,7 +100,7 @@ pub(super) fn qualify_every(
     claim: &CheckedProbabilisticClaim,
     scale: u64,
     caps: &[u64],
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let race = (!matches!(claim.scheduler(), ProbScheduler::Workload(_))).then_some(caps);
     qualify_with(graph, timed, scale, race, budget)
@@ -111,7 +112,7 @@ pub(super) fn qualify(
     graph: &mut SourceGraph,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     qualify_with(graph, timed, scale, None, budget)
 }
@@ -128,10 +129,10 @@ fn qualify_with(
     timed: &TimedSystem<'_, '_>,
     scale: u64,
     race: Option<&[u64]>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
-    let one = Rational::from_integer(Integer::from(1_u64));
-    let zero = Rational::from_integer(Integer::from(0_u64));
+    let one = budget.meter.integer(1)?;
+    let zero = budget.meter.integer(0)?;
     let mut targets = BTreeSet::new();
     for (key, node) in &graph.nodes {
         budget.work(1)?;
@@ -157,7 +158,7 @@ fn qualify_with(
             if probability != &one {
                 return Err(unavailable());
             }
-            complete |= finish(graph, node, action, target, timed)?;
+            complete |= finish(graph, node, action, target, timed, budget.meter)?;
         }
         if complete {
             budget.retain(key.as_bytes().len().saturating_add(128))?;
@@ -206,8 +207,8 @@ fn qualify_with(
             if raced && node.actions.is_empty() {
                 let point = node.frame.physical(timed, scale, budget)?;
                 let lock = timed
-                    .time_lock_attained(&point)
-                    .map_err(reset_long_run::timed_stop)?;
+                    .time_lock_attained(&point, &mut budget.meter.ctx_mut())
+                    .map_err(|stop| timed_stop_error(budget.meter, stop))?;
                 if lock == Some(false) {
                     return Err(unavailable());
                 }
@@ -227,7 +228,7 @@ fn qualify_with(
         for action in &node.actions {
             for (target, probability) in &action.successors {
                 budget.work(1)?;
-                if probability > &zero && excluded.contains(target) {
+                if budget.meter.gt(probability, &zero)? && excluded.contains(target) {
                     return Err(unavailable());
                 }
             }
@@ -262,7 +263,7 @@ fn qualify_with(
         for action in &node.actions {
             for (target, probability) in &action.successors {
                 budget.work(1)?;
-                if probability > &zero && !reached.contains(target) {
+                if budget.meter.gt(probability, &zero)? && !reached.contains(target) {
                     budget.retain(target.as_bytes().len().saturating_add(128))?;
                     pending.push_back(target.clone());
                 }
@@ -293,8 +294,8 @@ fn qualify_with(
 
 #[cfg(test)]
 mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
     use ix_trace_rs::trace;
 
     #[trace("FR-196-AC-29", "FR-196-AC-30", "FR-921-AC-33", "FSpec-FR-725-AC-16")]
@@ -330,19 +331,21 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .iter()
                 .find(|claim| claim.name() == "Upper")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let timed =
+                TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -468,19 +471,21 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .iter()
                 .find(|claim| claim.name() == "Zero")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let timed =
+                TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
@@ -540,19 +545,21 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .iter()
                 .find(|claim| claim.name() == "Zero")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let timed =
+                TimedSystem::for_subject(&system, original.subject(), &own_check.ctx()).unwrap();
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

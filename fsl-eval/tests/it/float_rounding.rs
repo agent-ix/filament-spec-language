@@ -6,31 +6,20 @@ use crate::cause_assertions;
 
 use filament_eval::FamilyOutcome;
 use filament_exact::{
-    IeeeFlag, IeeeValue, IllTypedCause, Meter, Outcome, Refusal, ScalarLimits, Value,
+    IeeeFlag, IeeeValue, IllTypedCause, Outcome, Refusal, SemanticStop, Stop, Value,
 };
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+use crate::support::kernel::{self, bounds, storage};
+use crate::support::route;
 
 /// binary64 `1.0`, `1.5 * 2^-53` (three quarters of an ulp of `1.0`) and
 /// `2^-53` (exactly half an ulp: a tie).
@@ -59,7 +48,7 @@ fn add(float: &str, left: u64, right: u64) -> Outcome<Value> {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -77,16 +66,16 @@ fn add(float: &str, left: u64, right: u64) -> Outcome<Value> {
             )
             .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("add").expect("add is an identifier"),
+            &QualifiedName::unqualified("add", &bounds(), &storage())
+                .expect("add is an identifier"),
             vec![
                 Value::Float(IeeeValue::binary64(left)),
                 Value::Float(IeeeValue::binary64(right)),
             ],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -114,7 +103,7 @@ fn sqrt(float: &str, operand: u64) -> Outcome<Value> {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -132,13 +121,13 @@ fn sqrt(float: &str, operand: u64) -> Outcome<Value> {
             )
             .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("root").expect("root is an identifier"),
+            &QualifiedName::unqualified("root", &bounds(), &storage())
+                .expect("root is an identifier"),
             vec![Value::Float(IeeeValue::binary64(operand))],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -165,7 +154,7 @@ fn equal(left: u64, right: u64, operator: &str) -> Outcome<Value> {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -183,16 +172,16 @@ fn equal(left: u64, right: u64, operator: &str) -> Outcome<Value> {
             )
             .expect("the package checks"),
     );
-    let mut meter = Meter::new(UNLIMITED);
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("compare").expect("compare is an identifier"),
+            &QualifiedName::unqualified("compare", &bounds(), &storage())
+                .expect("compare is an identifier"),
             vec![
                 Value::Float(IeeeValue::binary64(left)),
                 Value::Float(IeeeValue::binary64(right)),
             ],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut route::root(&route::bounds()),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -240,7 +229,10 @@ fn the_evaluator_applies_the_rounding_mode_the_float_type_carries() {
     }
     // A bare `Float64` is strict `exact`: an inexact sum is refused.
     match add("Float64", ONE, THREE_QUARTER_ULP) {
-        Outcome::Refused(Refusal::IeeeNotExact { would_be, .. }) => {
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(Refusal::IeeeNotExact {
+            would_be,
+            ..
+        }))) => {
             assert!(would_be.contains(IeeeFlag::Inexact));
         }
         other => panic!("strict exact refuses an inexact sum, not {other:?}"),
@@ -260,7 +252,9 @@ fn ieee_sqrt_rounds_and_refuses_inexact_results_in_exact_mode() {
     );
     assert!(matches!(
         sqrt("Float64", 0x4000_0000_0000_0000),
-        Outcome::Refused(Refusal::IeeeNotExact { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::IeeeNotExact { .. }
+        )))
     ));
 }
 
@@ -348,7 +342,7 @@ fn mixed_mode_refusal(result: &str, body: &str) -> CheckCause {
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,

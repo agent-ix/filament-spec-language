@@ -5,10 +5,10 @@
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Origin, Role};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_route::deadlock::{ItemObligation, ModelTemporalItem, ObligationKind};
 use fsl_route::request::{ExtentClassification, ItemKind, RequestItem};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use ix_trace_rs::trace;
 
 use crate::counter::{document, package, timed_package, CONTRACT, PACKAGE};
@@ -28,14 +28,20 @@ fn of_kind<S: Clone>(
     derived
         .iter()
         .filter(|(item, _)| item.item_kind() == Some(kind))
-        .cloned()
+        .map(|(item, obligation)| {
+            (
+                item.checked_copy(fixture_bounds(), fixture_storage())
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+                obligation.clone(),
+            )
+        })
         .collect()
 }
 
 fn occurrence(byte: u8) -> OccurrenceKey {
     OccurrenceKey::new(
         crate::fixture_ids::node_key([byte]),
-        Origin::new(Role::new("temporal"), 0),
+        fixture_origin("temporal", 0),
     )
 }
 
@@ -87,7 +93,9 @@ fn one_time_lock_freedom_item_per_timed_subject() {
     );
     assert_eq!(obligation.kind, ObligationKind::TimeLockFreedom);
     assert_ne!(*obligation, deadlock[0].1);
-    assert!(both.iter().all(|item| item.obligation() != *obligation));
+    assert!(both
+        .iter()
+        .all(|item| item.obligation().kind != obligation.kind));
 
     let mixed = [
         ModelTemporalItem {

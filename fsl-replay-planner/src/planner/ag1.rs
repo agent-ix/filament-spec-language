@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{NodeKey, PathSegment};
+use filament_exact::{NodeKey, PathSegmentView};
 use filament_semantic_value::temporal::StateClauseKind;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -353,13 +353,13 @@ impl ScopeReason {
 /// The temporal profile a temporal clause node names, when the node is one.
 #[implements("FSpec-FR-176-AC-9")]
 fn clause_profile(node: &NodeKey) -> Option<String> {
-    let path = node.path();
-    let at = path.iter().position(
-        |segment| matches!(segment, PathSegment::Text(text) if text == TEMPORAL_CLAUSE),
-    )?;
-    match path.get(at + 1)? {
-        PathSegment::Text(profile) => Some(profile.to_string()),
-        PathSegment::Node(_) => None,
+    let mut path = node.view().path().skip_while(
+        |segment| !matches!(segment, PathSegmentView::Text(text) if *text == TEMPORAL_CLAUSE),
+    );
+    path.next()?;
+    match path.next()? {
+        PathSegmentView::Text(profile) => Some(profile.to_owned()),
+        PathSegmentView::Node(_) => None,
     }
 }
 

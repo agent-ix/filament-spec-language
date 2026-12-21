@@ -10,26 +10,29 @@ relationships:
 
 ## Description
 
-Verify that each limit a lifecycle operation enforces comes from the caller's limits value, and that reaching it names the limit, its value and the field that raises it.
+Verify that each lifecycle limit comes from the caller's limits value, and
+that reaching it returns the common stop or refusal naming the limit, bound,
+attempted count and setting.
 
 Scope: FR-277-AC-1, FR-277-AC-2, FR-277-AC-3.
 
 ## Test Procedure
 
-1. For each field of the limits types of `parse`, `format`, `select`, `check`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`, run the operation over its TC-755 step 6 input with default limits and read the counter reached for that field from the outcome's accounting.
+1. For each field of the limits types of `parse`, `format`, `select`, `check`, `package`, `execute`, `analyze`, `monitor`, `replay`, `inspect` and `render`, run the operation over its TC-755 step 6 input with default limits and read the stop record or refusal for that field.
 2. Rerun with that field set to one below the counter.
 3. Rerun with that field set to the counter.
 4. Generate a source whose body is a 100,000-term sum and `check` it with `s3.nodes` raised to its node count, on a thread with the platform's default stack.
 5. `check` the same source with `s3.nodes` one below its node count.
-6. `execute` a function with `work_units` one below what it needs.
+6. `execute` a function with `value.integer_bits` one below the largest value it forms.
 
 Tag the tests `#[trace("TC-758", "<AC id>")]`.
 
 ## Expected Results
 
 - Step 1: each run succeeds.
-- Step 2: each run returns `LimitExceeded` whose limit kind, configured value and limits-field name are that field's, except `format.output_bytes`, which returns `resource_exhausted`; each model-normalization field of `select`, which refuses `resource_exhausted`/`insufficient-next-charge` with the denied-charge fields (`setting`, `limit`, `actual`, `stage`, `accounting_contract`, `limit_kind`, `consumed`, `next_charge`, `charge_point`); and `intake.input_bytes`, which refuses `resource_exhausted`/`intake-limit-exceeded` with `kind`, `bound`, `actual` and `setting`; `execute` returns the outcome `Incomplete` naming the counter; `analyze` settles each open item `incomplete` with that limit as its cause.
+- Step 2: each run returns the common stop naming its bound and setting, except `format.output_bytes`, which returns `resource_exhausted`; each model-normalization field of `select` returns a stop naming its stage-local count bound and attempted count, without accounting-contract or charge-point fields; and `intake.input_bytes` returns `resource_exhausted`/`intake-limit-exceeded` with `kind`, `bound`, `actual` and `setting`. `execute` returns `Incomplete` with the common `StopRecord`; `analyze` settles each open item `incomplete` with that stop as its cause.
 - Step 3: each run succeeds.
 - Step 4: `check` succeeds, and the thread does not overflow its stack.
 - Step 5: `check` returns `LimitExceeded` naming `s3.nodes`; no outcome names a depth.
-- Step 6: the outcome `Incomplete` carries the limit kind, the configured value, the counter at the failed charge and the `work_units` field name.
+- Step 6: the outcome `Incomplete` carries the common `StopRecord` naming
+  `value.integer_bits`, its configured bound and the attempted value size.

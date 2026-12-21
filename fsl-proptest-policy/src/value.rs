@@ -93,7 +93,7 @@ impl Type {
                 let (ty, declarations) = member.source();
                 (
                     "RecordValue".into(),
-                    format!("{declarations}record RecordValue {{ field: {ty}; }}\n"),
+                    format!("{declarations}record RecordValue {{ payload: {ty}; }}\n"),
                 )
             }
             Self::Tuple(member) => {
@@ -226,7 +226,7 @@ impl Expr {
                 value.source(),
                 body.source()
             ),
-            Self::Record(member) => format!("RecordValue {{ field: {} }}", member.source()),
+            Self::Record(member) => format!("RecordValue {{ payload: {} }}", member.source()),
             Self::Tuple(member, flag) => format!("TupleValue({}, {flag})", member.source()),
             Self::Collection { kind, members } => {
                 let constructor = match kind {

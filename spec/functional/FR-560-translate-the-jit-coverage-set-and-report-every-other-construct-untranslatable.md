@@ -79,8 +79,8 @@ A clause entry SHALL reproduce the interpreter's complete clause evaluation:
 its Evaluation, quantifier stop reports, authored comparison reports, trail
 and receiver path. The seam's `evaluate` remains the Evaluation projection;
 `PreparedEntries::evaluate_clause` SHALL expose the existing ClauseEvaluation
-with the same clause, admitted-observation, accounting and cancellation
-inputs. It SHALL NOT re-evaluate a clause to recover detail records.
+with the same clause, admitted-observation, bounds and cancellation inputs. It
+SHALL NOT re-evaluate a clause to recover detail records.
 The existing FR-265 derivation consumes those reports unchanged, including
 occurrence identities, deciding-element order and receiver provenance.
 This supersedes the phase-1 exemption from reproducing the records beside
@@ -151,7 +151,7 @@ A checked package and the selected entries (FR-294).
 - When a selected entry is listed unsupported, the JIT's `prepare` shall
   prepare the other selected entries.
 - The JIT SHALL translate each extended floor construct with the
-  interpreter's order, exact semantics and charge points.
+  interpreter's order and exact semantics.
 - The JIT SHALL reproduce FR-265's clause detail records beside Evaluation
   and expose them without a second evaluation through evaluate_clause.
 - When the operating system refuses the JIT executable memory, the JIT's

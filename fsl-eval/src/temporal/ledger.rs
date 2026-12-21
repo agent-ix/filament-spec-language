@@ -364,10 +364,13 @@ mod tests {
     }
 
     fn clause_identity(name: &str, ordinal: u64) -> filament_exact::NodeKey {
-        filament_exact::NodeKey::new(
-            "pkg",
+        let (bounds, storage) = crate::test_support::context();
+        filament_exact::NodeKey::construct(
+            "pkg".to_owned(),
             vec![filament_exact::PathSegment::Text(name.to_owned())],
             ordinal,
+            &bounds,
+            &storage,
         )
         .expect("test clause identity is valid")
     }

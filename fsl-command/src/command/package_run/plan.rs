@@ -2,10 +2,10 @@
 //! Admitted plan documents and the retained package invocation they execute.
 
 use super::*;
-use ix_trace_rs::implements;
 use fsl_analyze::plan::{PackagePlanInput, PlanInputs, PlanPackage, ResolvedPlan};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::verification_plan::VerificationPlan;
+use ix_trace_rs::implements;
 
 pub(super) struct Work {
     request: super::super::plan::request::PlanRequest,
@@ -25,16 +25,28 @@ pub(super) fn prepare(
     selection: &wire::RunPackageSelection,
     dependent_bytes: usize,
     overrides: &super::super::RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
 ) -> Result<PreparedPackageRun> {
     use super::super::plan::{
         plan_refusal,
         request::{read, Route},
     };
+    let route_bounds = super::route_bounds(
+        overrides.value_limits_over(fsl_replay_base::limits::default_value_limits()),
+        cancel,
+    );
+    let route_ctx = fsl_replay_spine::route::route_ctx(
+        &route_bounds,
+        filament_eval::StorageLimits::default(),
+    );
     let selected = read(
         request.verification_plan.as_ref().expect("selected plan"),
         Route::Package,
     )?;
-    super::super::overrides::admit(super::super::overrides::RunRoute::VerificationPlan, overrides)?;
+    super::super::overrides::admit(
+        super::super::overrides::RunRoute::VerificationPlan,
+        overrides,
+    )?;
     let requirements = request
         .requirements
         .as_ref()
@@ -67,7 +79,17 @@ pub(super) fn prepare(
         1 + usize::from(selected.initial.is_some())
             + usize::from(selected.universe_snapshot.is_some()),
         &stage,
+        cancel,
     )?;
+    let limits = super::super::overrides::analyze_limits(
+        fsl_analyze::analyze::AnalyzeLimits::published(
+            fsl_analyze::analyze::DeadlineSupply::Unbounded,
+        ),
+        overrides,
+    );
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let file = selected
         .document
         .as_deref()
@@ -76,21 +98,18 @@ pub(super) fn prepare(
         .file(file, intake.remaining)
         .map_err(|error| super::super::plan::input_error(error, "/document"))?;
     let document = fsl_package::read_verification_plan(&core.package, &bytes).map_err(|error| {
-        plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
-            fsl_analyze::plan::PlanRefusal::Reader(error),
-        ))
+        plan_refusal(
+            fsl_foundation::diagnostic::StageFailure::Refused(
+                fsl_analyze::plan::PlanRefusal::Reader(error),
+            ),
+            &route_ctx,
+        )
     })?;
     super::super::plan::select(
         std::slice::from_ref(&document),
         selected.plan.as_deref(),
         None,
     )?;
-    let limits = super::super::overrides::analyze_limits(
-        fsl_analyze::analyze::AnalyzeLimits::published(
-            fsl_analyze::analyze::DeadlineSupply::Unbounded,
-        ),
-        overrides,
-    );
     let certification = CertificationPolicy::for_assurance_selections(
         super::super::analyze::read_certification_override(request.require_certified.clone())?,
         &core.package.lock().profile_selections,
@@ -105,6 +124,7 @@ pub(super) fn prepare(
         definition_catalog: core.definition_catalog,
         packages: core.packages,
         model_limits: stage.model,
+        read_limits: stage.imports,
         emit_output_bytes: super::super::overrides::stated_emit(overrides)
             .unwrap_or_else(|| fsl_replay::spine::PackageEmissionLimits::default().output_bytes),
         work: super::Work::Plan(Box::new(Work {
@@ -130,24 +150,33 @@ pub(super) fn execute(
     bytes: &[u8],
     supply: fsl_replay::HandoffSupply<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    mut budget: filament_contract_model::NativeJoinBudget,
+    mut budget: fsl_eval::simulation::model::ReferenceExecution,
     limits: fsl_analyze::analyze::AnalyzeLimits,
     certification: CertificationPolicy,
     work: Work,
     settle: &super::super::settle::Settle<'_>,
 ) -> Result<RunResult> {
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let route_ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let model = PackageModelInput::of_item_inputs_cancellable(
         bare,
         None,
         &[],
         packages,
         limits.subject.normalization,
-        settle.cancel,
-        &mut budget,
+        route_ctx.bounds(),
+        route_ctx.builder(),
     )
-    .map_err(|error| super::super::analyze::package_input_refusal(error, bare.package().name()))?
+    .map_err(|error| {
+        super::super::analyze::package_input_refusal(error, bare.package().name(), |stop| {
+            super::route_stop(&route_ctx, stop)
+        })
+    })?
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            route_ctx.bounds(), route_ctx.builder(),
+        )),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: limits
                 .engines
@@ -169,7 +198,7 @@ pub(super) fn execute(
         &limits,
         settle.cancel,
     )
-    .map_err(super::super::plan::plan_refusal)?;
+    .map_err(|failure| super::super::plan::plan_refusal(failure, &route_ctx))?;
     let inputs = PlanInputs {
         backend: work.named.backend,
         backend_options: work.named.options,
@@ -189,7 +218,8 @@ pub(super) fn execute(
             extensions: 0,
         },
         work.dependent_bytes,
-    )?;
+    )?
+    .with_cancel(settle.cancel);
     intake.remaining = work.remaining;
     intake.additional_files = work.additional_files;
     super::super::plan::run_selected(
@@ -200,5 +230,6 @@ pub(super) fn execute(
         &mut intake,
         &limits,
         settle,
+        &route_ctx,
     )
 }

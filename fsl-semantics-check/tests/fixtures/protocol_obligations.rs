@@ -187,7 +187,12 @@ pub(super) fn obligation_model_with(extra: Vec<DomainPackageRecord>) -> Selected
         records,
     );
     let NormalizeOutcome::Completed(view) =
-        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+        normalize(
+            &package,
+            ModelNormalizationLimits::UNLIMITED,
+            crate::check::test_exact::bounds(),
+            crate::check::test_exact::storage(),
+        )
     else {
         panic!("the obligation fixture normalizes");
     };

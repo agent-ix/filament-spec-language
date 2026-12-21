@@ -61,7 +61,7 @@ Measured on main at the time of writing:
   `fsl_cst::SyntaxLimits` for its recompile.
 - 24 of the 161 public type names declared in `filament-exact` and
   `filament-semantic-value` are also declared, at some visibility, in another
-  workspace crate, most of them generic names (`Value`, `Outcome`, `Refusal`, `Meter`) in
+  workspace crate, most of them generic names (`Value`, `Outcome`, `Refusal`) in
   seam modules that retire in M-6c.
 - `filament-contract-model`, the IR crate FSL builds against, declares five public
   types whose names match public types of `filament-exact`,
@@ -137,7 +137,7 @@ Owner rulings, 2026-10-01, recorded on the owning ticket.
 | ID | Question | Ruling |
 | --- | --- | --- |
 | R-1 | Tagging the ADR-013 owner-row types makes DT-2 report every seam-module namesake of a tagged type. When does `canonical-types` join `make ci`? | It runs on demand until M-6d lands and joins `make ci` afterwards, once the namesakes are gone; no merge gate waits on IR (plan lead ruling, 2026-10-01). Its findings until then are the DT-7 work list. |
-| R-2 | Layer-crate namesakes such as `fsl-semantics`'s `LimitKind`, `ChargePoint`, `Incomplete` and `Meter` sit beside `filament-exact`'s types of those names. | Decide per type (DT-7). A namesake with the same meaning is a copy: delete it and use the canonical type. A namesake with a different meaning is renamed to say what it is. The spec lists the verdict for each type (FR-273). |
+| R-2 | Layer-crate namesakes such as `fsl-semantics`'s `LimitKind`, `Incomplete` and the former `ChargePoint` and `Meter` types sit beside `filament-exact`'s types. | Decide per type (DT-7). A namesake with the same meaning is a copy: delete it and use the canonical type. A namesake with a different meaning is renamed to say what it is. `ChargePoint` and evaluator `Meter` are retired from the runtime contract; no replacement shared charge type is introduced. The spec lists the verdict for each retained type (FR-273). |
 | R-3 | A marker attribute crate (the marker owner is `ix-trace-rs`) would need a new dependency in `filament-exact` and `filament-semantic-value` and an FB-05 change. | No new dependency and no reserved-name list, since a list is a ledger. Canonical types carry the doc-comment tag `/// filament:canonical`, which the xtask parses (DT-1). FB-05 is unchanged. |
 | R-4 | The owning ticket asks for an FSpec half. | There is no FSpec half: both gates check FSL's own code structure. |
 

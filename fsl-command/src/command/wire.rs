@@ -4,7 +4,6 @@
 use filament_contract_model as ir;
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::serde_object::{deserialize_objects, from_object};
-use fsl_foundation::AccountingSetting;
 use ix_trace_rs::implements;
 use serde::Deserialize;
 use serde_json::value::RawValue;
@@ -61,6 +60,8 @@ pub(super) struct Envelope<'a> {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CompileRequest {
+    #[serde(default, deserialize_with = "deadline")]
+    pub deadline_ms: Option<u64>,
     #[serde(default, deserialize_with = "optional_objects")]
     pub models: Option<Vec<Model>>,
     #[serde(deserialize_with = "compile_program")]
@@ -142,7 +143,7 @@ pub(super) struct Handoff {
     #[serde(default, deserialize_with = "handoff_corpus")]
     pub corpus: HandoffCorpus,
     #[serde(default, deserialize_with = "from_object_opt")]
-    pub native_join: Option<NativeJoin>,
+    pub native_join: Option<HandoffStorage>,
 }
 
 /// The adverse corpus requested for a handoff.
@@ -165,11 +166,10 @@ fn handoff_corpus<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Handof
     }
 }
 
-/// Required native-join ceilings for handoff identity joins.
+/// The builder storage ceiling for handoff materialization.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct NativeJoin {
-    pub work_units: u64,
+pub(super) struct HandoffStorage {
     pub storage: u64,
 }
 
@@ -313,6 +313,9 @@ fn present_raw_value<'de, D: serde::Deserializer<'de>>(
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Request {
+    /// A request may shorten the finite operation deadline inherited at intake.
+    #[serde(default, deserialize_with = "deadline")]
+    pub deadline_ms: Option<u64>,
     /// The standard named backend for verification-plan caller negotiation.
     #[serde(default, deserialize_with = "present_json_value")]
     pub requirements: Option<serde_json::Value>,
@@ -454,27 +457,19 @@ pub(super) struct ClauseRun {
     pub selection: fsl_replay_spine::spine::ClauseRunSelectionWire,
     #[serde(deserialize_with = "from_object")]
     pub observations: std::collections::BTreeMap<String, String>,
-    /// FR-312: optional clause-run accounting limits, using FR-100's closed
-    /// counter object and defaults.
-    #[serde(default, deserialize_with = "from_object")]
-    pub accounting: Accounting,
     #[serde(default, deserialize_with = "from_object_opt")]
     pub observation_limits: Option<fsl_replay::spine::ObservationLimitsWire>,
 }
 
 /// The `call` member of a `1-draft` native-run/1 request (FR-100): which
-/// function to call, its arguments, and an optional closed `accounting`
-/// object. A top-level `work_units` is no member: `deny_unknown_fields`
-/// refuses it.
+/// function to call, its arguments and evaluation settings. A top-level
+/// `work_units` is no member: `deny_unknown_fields` refuses it.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Call {
     pub function: String,
     #[serde(deserialize_with = "deserialize_objects")]
     pub arguments: Vec<Argument>,
-    /// FR-100: the call's accounting limits by counter name; absent is `{}`.
-    #[serde(default, deserialize_with = "from_object")]
-    pub accounting: Accounting,
     /// NFR-130, FR-100: the call's evaluation limits; absent is `{}`.
     #[serde(default, deserialize_with = "from_object")]
     pub evaluation: Evaluation,
@@ -489,79 +484,6 @@ pub(super) struct Call {
     /// items, read by `requirements::read`; absent settles no item.
     #[serde(default, deserialize_with = "present_json_value")]
     pub requirements: Option<serde_json::Value>,
-}
-
-/// The `accounting` member of a [`Call`] (FR-100): any subset of the eleven
-/// `filament.value.accounting/v1` counters, each a JSON integer from 0 to
-/// `u64::MAX`. A member that names no counter, or is named twice, refuses at
-/// decode (serde's derive rejects both).
-#[derive(Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(super) struct Accounting {
-    #[serde(default, deserialize_with = "counter")]
-    integer_bits: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    decimal_digits: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    scale_expansion: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    text_input_bytes: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    text_scalars: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    normalized_scalars: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    unit_edges: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    value_occurrences: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    work_units: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    result_units: Option<u64>,
-    #[serde(default, deserialize_with = "counter")]
-    projection_bytes: Option<u64>,
-}
-
-impl Accounting {
-    /// Preserve the caller's complete effective budget without re-defaulting
-    /// any counter while preparing a request selection.
-    pub(super) fn from_limits(limits: filament_exact::ScalarLimits) -> Self {
-        Self {
-            integer_bits: Some(limits.integer_bits),
-            decimal_digits: Some(limits.decimal_digits),
-            scale_expansion: Some(limits.scale_expansion),
-            text_input_bytes: Some(limits.text_input_bytes),
-            text_scalars: Some(limits.text_scalars),
-            normalized_scalars: Some(limits.normalized_scalars),
-            unit_edges: Some(limits.unit_edges),
-            value_occurrences: Some(limits.value_occurrences),
-            work_units: Some(limits.work_units),
-            result_units: Some(limits.result_units),
-            projection_bytes: Some(limits.projection_bytes),
-        }
-    }
-
-    /// The counters the object names, as their settings with their bounds.
-    pub(super) fn entries(&self) -> impl Iterator<Item = (AccountingSetting, u64)> {
-        [
-            (AccountingSetting::IntegerBits, self.integer_bits),
-            (AccountingSetting::DecimalDigits, self.decimal_digits),
-            (AccountingSetting::ScaleExpansion, self.scale_expansion),
-            (AccountingSetting::TextInputBytes, self.text_input_bytes),
-            (AccountingSetting::TextScalars, self.text_scalars),
-            (
-                AccountingSetting::NormalizedScalars,
-                self.normalized_scalars,
-            ),
-            (AccountingSetting::UnitEdges, self.unit_edges),
-            (AccountingSetting::ValueOccurrences, self.value_occurrences),
-            (AccountingSetting::WorkUnits, self.work_units),
-            (AccountingSetting::ResultUnits, self.result_units),
-            (AccountingSetting::ProjectionBytes, self.projection_bytes),
-        ]
-        .into_iter()
-        .filter_map(|(setting, bound)| bound.map(|bound| (setting, bound)))
-    }
 }
 
 /// The `evaluation` member of a [`Call`] (FR-100, NFR-130): a closed object
@@ -1618,8 +1540,6 @@ pub(super) struct DocumentFileSelection {
 #[serde(deny_unknown_fields)]
 pub(super) struct AnalyzeRequestLimitOverrides {
     #[serde(default, deserialize_with = "from_object")]
-    pub accounting: Accounting,
-    #[serde(default, deserialize_with = "from_object")]
     pub observation: ObservationLimitOverrides,
     #[serde(default, deserialize_with = "from_object")]
     pub normalization: NormalizationLimits,
@@ -1670,8 +1590,6 @@ pub(super) struct NormalizationLimits {
     #[serde(default, deserialize_with = "limit")]
     pub dispatch_candidates: Option<u64>,
     #[serde(default, deserialize_with = "limit")]
-    pub work_units: Option<u64>,
-    #[serde(default, deserialize_with = "limit")]
     pub ancestor_steps: Option<u64>,
     #[serde(default, deserialize_with = "limit")]
     pub family_steps: Option<u64>,
@@ -1689,7 +1607,6 @@ impl NormalizationLimits {
                 self.effective_declarations,
             ),
             (&mut limits.dispatch_candidates, self.dispatch_candidates),
-            (&mut limits.work_units, self.work_units),
             (&mut limits.ancestor_steps, self.ancestor_steps),
             (&mut limits.family_steps, self.family_steps),
         ] {
@@ -1716,7 +1633,9 @@ fn limit<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, D:
 const MAX_DEADLINE_MS: u64 = 9_007_199_254_740_991;
 
 /// `deadline_ms`: a JSON integer from 0 to 2^53 - 1.
-fn deadline<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<Option<u64>, D::Error> {
+pub(super) fn deadline<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<u64>, D::Error> {
     let value = u64::deserialize(decoder)?;
     if value > MAX_DEADLINE_MS {
         return Err(serde::de::Error::custom(format!(

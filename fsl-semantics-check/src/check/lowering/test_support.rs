@@ -9,8 +9,8 @@ pub(crate) mod view;
 /// A structural fixture key for a declaration handle: package `fixture`, one
 /// text segment, ordinal 0.
 pub(crate) fn fixture_key(label: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture".to_owned(),
+    crate::check::test_exact::node_key_of(
+        "fixture",
         vec![filament_exact::PathSegment::Text(label.to_owned())],
         0,
     )

@@ -31,8 +31,7 @@ source. In FSL's own tests, with test descriptors and fixture dispositions
 4. Build a requirement over `s`'s collection domain and a quantity domain
    directly (no source spelling types a parameter by a quantity yet), write
    its item, and route a fixture `unbounded-extent` disposition.
-5. Evaluate `f` at S6a on the set `{0, 1, …, 999}` (1,000 distinct members of `Int[0, 9999]`), then form it on a meter too
-   small, and call `f` on a meter with no work left.
+5. Evaluate `f` at S6a on the set `{0, 1, …, 999}` (1,000 distinct members of `Int[0, 9999]`), then form it with `value.value_occurrences` 999 and call it with sufficient finite value, search, frame and storage bounds.
 
 Tag the tests `#[trace("TC-845", "FR-335-AC-n")]`.
 
@@ -45,6 +44,7 @@ Tag the tests `#[trace("TC-845", "FR-335-AC-n")]`.
   distinct obligation identities; the unbounded item still `requires-bound`.
 - Step 4: `finite_bound_available` false; `unsupported`, warned,
   `unbounded-extent`.
-- Step 5: 1,001 with no cardinality refusal; `Incomplete` at `collection.member-walk`
-  when forming, at `function.call` when calling; evaluation reads no request
-  item, so the step 1 disposition cannot change.
+- Step 5: 1,001 with no type-cardinality refusal; forming the value at
+  `value.value_occurrences` 999 returns the common `StopRecord` with bound 999
+  and needed count 1,000; calling with sufficient bounds returns 1,001.
+  Evaluation reads no request item, so the step 1 disposition cannot change.

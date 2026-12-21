@@ -9,7 +9,7 @@
 //! Bracket nesting has no ceiling of its own: the lexer and the parser keep
 //! explicit stacks, so the deep-nesting test below runs on a 512 KiB thread.
 use fsl_cst::diagnostic::read_source;
-use fsl_cst::{CompleteCode, CompleteDiagnostic, SyntaxLimits, ParsedSource};
+use fsl_cst::{CompleteCode, CompleteDiagnostic, ParsedSource, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, SyntaxLimit};
 use ix_trace_rs::trace;
 
@@ -295,7 +295,10 @@ fn nested_options(depth: usize) -> String {
 }
 
 /// `outcome` is admitted, with exactly `limits` recorded.
-fn assert_admitted_under(outcome: Result<ParsedSource, Box<CompleteDiagnostic>>, limits: SyntaxLimits) {
+fn assert_admitted_under(
+    outcome: Result<ParsedSource, Box<CompleteDiagnostic>>,
+    limits: SyntaxLimits,
+) {
     let parsed = outcome.unwrap_or_else(|refusal| panic!("expected admission, got {refusal:?}"));
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     assert_eq!(parsed.effective_limits(), limits);

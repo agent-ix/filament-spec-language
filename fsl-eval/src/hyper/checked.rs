@@ -5,10 +5,10 @@
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_eval::CallFailure;
-use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_base::CheckedPackage;
 
+use crate::context::EvalContext;
 use crate::hyper::{
     MatchIncomplete, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
@@ -19,8 +19,8 @@ use crate::simulation::model::{verdict, ClauseEvaluationVerdict, ClauseOutcome};
 /// labels of a joint step.
 ///
 /// The conjuncts of a part are evaluated in index order, each once, sharing
-/// the one `meter`, and the first that is not `Completed(true)` ends the
-/// reading: a conjunct after it is neither evaluated nor charged, as FR-107
+/// the one `ctx`, and the first that is not `Completed(true)` ends the
+/// reading: a conjunct after it is not evaluated, as FR-107
 /// skips the right operand of a decided `and`. A step label is a transition
 /// identity, so a conjunct reads no state and the instance is not read
 /// (ADR-023 HS-5).
@@ -44,7 +44,7 @@ impl<'s> CheckedStepMatch<'s> {
         &self,
         part: MatchPart,
         labels: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
         // A clause holds its conjuncts either source-checked or read from a
         // package, never both: each is evaluated by its own index.
@@ -78,7 +78,7 @@ impl<'s> CheckedStepMatch<'s> {
             let evaluation =
                 match self
                     .package
-                    .evaluate_hyper_match(self.clause, part, conjunct, labels, meter)
+                    .evaluate_hyper_match(self.clause, part, conjunct, labels, ctx)
                 {
                     Ok(evaluation) => evaluation,
                     Err(CallFailure::Fault(fault)) => return Ok(MatchReading::Fault(fault)),
@@ -97,10 +97,9 @@ impl<'s> CheckedStepMatch<'s> {
                         return Ok(MatchReading::Undefined { conjunct, cause });
                     }
                     return match outcome {
-                        ClauseOutcome::Incomplete(incomplete) => Err(MatchIncomplete {
-                            conjunct,
-                            incomplete,
-                        }),
+                        ClauseOutcome::KernelStopped(stop) => {
+                            Err(MatchIncomplete { conjunct, stop })
+                        }
                         outcome => Ok(MatchReading::Refused { conjunct, outcome }),
                     };
                 }
@@ -115,18 +114,18 @@ impl StepMatch for CheckedStepMatch<'_> {
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        self.read(MatchPart::Universal, steps, meter)
+        self.read(MatchPart::Universal, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, MatchIncomplete> {
-        self.read(MatchPart::Existential, steps, meter)
+        self.read(MatchPart::Existential, steps, ctx)
     }
 }
 

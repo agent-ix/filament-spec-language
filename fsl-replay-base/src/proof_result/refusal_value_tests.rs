@@ -2,24 +2,19 @@
 //! Source and registry invariants of the narrow plugin-refusal constructor.
 
 use super::*;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+use crate::test_support::fixture_bounds;
+use filament_exact::{StorageBudget, StorageClass};
 use ix_trace_rs::trace;
-use std::sync::Arc;
 
-fn owner() -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1024,
-        output_bytes: 65536,
-    })
+fn owner() -> StorageBudget {
+    StorageBudget::new(StorageClass::Retained, 65536)
 }
 
-fn shared_fixture(value: TerminalValue, output: &mut OutputAdmission) -> TerminalValue {
+fn shared_fixture(value: TerminalValue, storage: &StorageBudget) -> TerminalValue {
     // Exercise the public storage form independently of the scalar inline
     // optimization. Its real source allocation is admitted on this owner.
-    output
-        .admit_output_materialization(TerminalValue::retention_bytes())
-        .unwrap();
-    TerminalValue::Shared(Arc::new(value))
+    let lease = RetainedOutput::<TerminalValue>::reserve(fixture_bounds(), storage).unwrap();
+    TerminalValue::Shared(RetainedOutput::from_reserved(value, lease))
 }
 
 #[test]
@@ -28,8 +23,8 @@ fn plugin_refusal_value_preserves_shared_source_and_backend_without_new_admissio
     let original = TerminalValue::Unsupported(UnavailabilityCause::RecoveryView {
         predicate: "original-predicate".repeat(32),
     });
-    let mut output = owner();
-    let (original, sibling) = original.try_split_for_retention(&mut output).unwrap();
+    let storage = owner();
+    let (original, sibling) = original.try_split_for_retention(fixture_bounds(), &storage).unwrap();
     let identity = original.native_value() as *const TerminalValue;
     let TerminalValue::Unsupported(UnavailabilityCause::RecoveryView { predicate }) =
         original.native_value()
@@ -37,7 +32,7 @@ fn plugin_refusal_value_preserves_shared_source_and_backend_without_new_admissio
         unreachable!()
     };
     let buffer = predicate.as_ptr();
-    let used = output.output_bytes();
+    let used = storage.live();
     let backend = BackendId::new("original-provider");
     let backend_buffer = backend.as_str().as_ptr();
     let record =
@@ -52,7 +47,7 @@ fn plugin_refusal_value_preserves_shared_source_and_backend_without_new_admissio
     assert_eq!(record.backend().unwrap().as_str().as_ptr(), backend_buffer);
     assert_eq!(record.request_index(), RequestIndex::new(9));
     assert_eq!(record.value().category(), Category::Unsupported);
-    assert_eq!(output.output_bytes(), used);
+    assert_eq!(storage.live(), used);
     assert!(matches!(record.into_value(), TerminalValue::Shared(_)));
     assert!(std::ptr::eq(sibling.native_value(), identity));
 }
@@ -60,13 +55,13 @@ fn plugin_refusal_value_preserves_shared_source_and_backend_without_new_admissio
 #[test]
 #[trace("FR-069-AC-1", "FSpec-FR-331-AC-87")]
 fn plugin_refusal_value_preserves_both_decline_registries_and_fsl_metadata() {
-    let mut output = owner();
+    let storage = owner();
     let fsl = shared_fixture(
         TerminalValue::Declined {
             cause: ProofRefusalCause::InvalidInput,
             code: DeclineCode::Fsl(Code::MissingDeclaration),
         },
-        &mut output,
+        &storage,
     );
     let identity = fsl.native_value() as *const TerminalValue;
     let record = TerminalRecord::from_plugin_refusal_value(
@@ -96,7 +91,7 @@ fn plugin_refusal_value_preserves_both_decline_registries_and_fsl_metadata() {
             cause: ProofRefusalCause::Refused,
             code: DeclineCode::Std001(code),
         },
-        &mut output,
+        &storage,
     );
     let identity = std001.native_value() as *const TerminalValue;
     let record = TerminalRecord::from_plugin_refusal_value(
@@ -119,7 +114,7 @@ fn plugin_refusal_value_preserves_both_decline_registries_and_fsl_metadata() {
 #[test]
 #[trace("FR-069-AC-1", "FSpec-FR-331-AC-87")]
 fn plugin_refusal_value_rejects_nonrefusals_with_original_storage() {
-    let mut output = owner();
+    let storage = owner();
     for value in [
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
@@ -130,7 +125,7 @@ fn plugin_refusal_value_rejects_nonrefusals_with_original_storage() {
         TerminalValue::Inconclusive(InconclusiveCause::NoInstance),
     ] {
         let category = value.category();
-        let original = shared_fixture(value, &mut output);
+        let original = shared_fixture(value, &storage);
         let identity = original.native_value() as *const TerminalValue;
         let (returned, refusal) = *TerminalRecord::from_plugin_refusal_value(
             RequestIndex::new(0),
@@ -148,16 +143,12 @@ fn plugin_refusal_value_rejects_nonrefusals_with_original_storage() {
 #[test]
 #[trace("FSpec-FR-331-AC-87")]
 fn plugin_refusal_value_keeps_existing_incomplete_shared_and_inline_failures() {
-    let mut output = owner();
+    let storage = owner();
     let original = TerminalValue::Incomplete(IncompleteCause::PrecisionBudget {
-        lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-            0_i64,
-        )))),
-        upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-            1_i64,
-        )))),
+        lower: Box::new(crate::test_support::fixture_exact(0)),
+        upper: Box::new(crate::test_support::fixture_exact(1)),
     });
-    let (original, sibling) = original.try_split_for_retention(&mut output).unwrap();
+    let (original, sibling) = original.try_split_for_retention(fixture_bounds(), &storage).unwrap();
     assert!(matches!(original, TerminalValue::IncompleteShared(_)));
     let cause = original.incomplete_cause().unwrap() as *const IncompleteCause;
     let record = TerminalRecord::from_plugin_refusal_value(
@@ -198,10 +189,10 @@ fn plugin_refusal_value_keeps_existing_incomplete_shared_and_inline_failures() {
 fn plugin_refusal_value_returns_malformed_native_cause_instead_of_rewriting_it() {
     let transition = fsl_eval::simulation::model::ScheduledIdentity {
         operation: r#""tick""#.to_owned(),
-        receiver: ObjectReference::new(
+        receiver: crate::test_support::fixture_object_reference(
             crate::test_support::fixture_universe(1),
             crate::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("n").unwrap(),
+            "n",
         ),
         arguments: Vec::new(),
     };
@@ -221,11 +212,11 @@ fn plugin_refusal_value_returns_malformed_native_cause_instead_of_rewriting_it()
         post_state_examples: Vec::new(),
     });
     let identity = cause.as_ref() as *const fsl_eval::simulation::model::NotMarkov;
-    let mut output = owner();
+    let storage = owner();
     let (original, sibling) = TerminalValue::Unsupported(UnavailabilityCause::NotMarkov(cause))
-        .try_split_for_retention(&mut output)
+        .try_split_for_retention(fixture_bounds(), &storage)
         .unwrap();
-    let used = output.output_bytes();
+    let used = storage.live();
     let (returned, refusal) = *TerminalRecord::from_plugin_refusal_value(
         RequestIndex::new(0),
         BackendId::new("provider"),
@@ -243,5 +234,5 @@ fn plugin_refusal_value_returns_malformed_native_cause_instead_of_rewriting_it()
         returned.native_value(),
         sibling.native_value()
     ));
-    assert_eq!(output.output_bytes(), used);
+    assert_eq!(storage.live(), used);
 }

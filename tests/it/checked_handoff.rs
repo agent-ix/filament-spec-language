@@ -9,9 +9,10 @@ use std::path::{Path, PathBuf};
 use filament_contract_model::{
     read_checked_package, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
-    ProtocolForm, TemporalForm,
+    CheckedPackageRefusalCode, CheckedPackageRefusalData, CheckedPackageRefusalLocation,
+    CheckedPackageV2, ClockConfiguration, ClockExactNumber, ProtocolForm, TemporalForm,
 };
+use filament_exact::{Bounds, Stop, StorageBudget};
 use fsl_command::checked_handoff::{
     compile, evidence, verify, write, write_with, CheckedHandoffRequest, CheckedHandoffSelection,
     Corpus, Environment, Error, ErrorCode, Inventory, InventoryReadError, InventoryRow,
@@ -105,7 +106,14 @@ pub(super) fn request(kind: &str, corpus: Corpus) -> CheckedHandoffRequest {
             out: None,
         },
         corpus,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     }
 }
 
@@ -146,20 +154,27 @@ pub(super) const KINDS: [&str; 3] = ["event_position", "fixed_sample", "timestam
 pub(super) use super::bare_equality::tree;
 
 /// The refusal a reader double gives a package that is not the base.
-fn other_refusal() -> CheckedPackageRefusal {
-    CheckedPackageRefusal {
-        code: CheckedPackageRefusalCode::InvalidPackage,
-        loci: vec![],
-        cause: None,
-        locus: None,
-        contract_version: None,
-        document_pointer: None,
-        extension_detail: None,
-        protocol_detail: None,
-        type_argument_detail: None,
-        selected_function_name: None,
-        clause_occurrence: None,
-    }
+fn other_refusal(bounds: &Bounds, storage: &StorageBudget) -> Result<CheckedPackageRefusal, Stop> {
+    CheckedPackageRefusal::from_data(
+        CheckedPackageRefusalData {
+            code: CheckedPackageRefusalCode::InvalidPackage,
+            loci: vec![CheckedPackageRefusalLocation {
+                path: None,
+                source_region: None,
+            }],
+            cause: None,
+            locus: None,
+            contract_version: None,
+            document_pointer: None,
+            extension_detail: None,
+            protocol_detail: None,
+            type_argument_detail: None,
+            selected_function_name: None,
+            clause_occurrence: None,
+        },
+        bounds,
+        storage,
+    )
 }
 
 /// The real stages with one injected difference.
@@ -181,18 +196,20 @@ impl Environment for Double {
     fn read(
         &self,
         bytes: &[u8],
-        limits: CheckedPackageReadLimits,
+        limits: fsl_package::V2ReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, Stop> {
         let first = self.reads.get() == 0;
         self.reads.set(self.reads.get() + 1);
         if self.refuse_reads || (self.wrong_case_refusal && !first) {
-            return CheckedPackageDispatchResult::Refused(other_refusal());
+            return other_refusal(bounds, storage).map(CheckedPackageDispatchResult::Refused);
         }
         if let (true, Some(substitute)) = (first, &self.substitute_first_read) {
-            return RealEnvironment.read(substitute, limits, evidence);
+            return RealEnvironment.read(substitute, limits, evidence, bounds, storage);
         }
-        RealEnvironment.read(bytes, limits, evidence)
+        RealEnvironment.read(bytes, limits, evidence, bounds, storage)
     }
 
     fn check(
@@ -560,7 +577,14 @@ fn unit_directory(name: &str, text: &str) -> (tempfile::TempDir, BTreeMap<String
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     };
     let out = dir.path().join("handoff");
     write(&request, &out).expect("the vector handoff is written");
@@ -1193,9 +1217,12 @@ fn the_extreme_rationals_are_package_values() {
 
         let held = evidence(&request(kind, Corpus::None)).unwrap();
         let package = admitted(&files["checked-package.json"], &held);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let bounds = fixture.bounds();
+        let storage = fixture.storage();
         let mut rational_literals = BTreeMap::new();
         for node in &package.resolved_graph().nodes {
-            let Some(literal) = node.body.literal_read() else {
+            let Some(literal) = node.body.literal_read(bounds, storage).expect("literal read") else {
                 continue;
             };
             if literal.kind != LiteralKind::Rational {
@@ -1235,7 +1262,7 @@ fn the_extreme_rationals_are_package_values() {
                 "denominator_max",
             ];
             assert_eq!(members.len(), names.len());
-            let bounds: Vec<_> = members
+            let literal_bounds: Vec<_> = members
                 .iter()
                 .zip(names)
                 .map(|(member, expected_name)| {
@@ -1243,7 +1270,10 @@ fn the_extreme_rationals_are_package_values() {
                         panic!("{kind}: each Rational bound is named")
                     };
                     assert_eq!(name.as_ref(), expected_name);
-                    let bound = value.literal_read().expect("the bound is a typed literal");
+                    let bound = value
+                        .literal_read(bounds, storage)
+                        .expect("bound literal read")
+                        .expect("the bound is a typed literal");
                     assert_eq!(
                         package.node_kind(bound.type_id),
                         Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer))
@@ -1251,10 +1281,19 @@ fn the_extreme_rationals_are_package_values() {
                     let CheckedLiteralValue::Integer(value) = bound.value else {
                         panic!("{kind}: each Rational bound is an exact integer")
                     };
-                    value.to_string()
+                    value
+                        .to_decimal_text(bounds, storage)
+                        .expect("the bound has decimal text")
+                        .as_str()
+                        .to_owned()
                 })
                 .collect();
-            rational_literals.insert(format!("{numerator}/{denominator}"), bounds);
+            let numerator = numerator.to_decimal_text(bounds, storage).expect("numerator text");
+            let denominator = denominator.to_decimal_text(bounds, storage).expect("denominator text");
+            rational_literals.insert(
+                format!("{}/{}", numerator.as_str(), denominator.as_str()),
+                literal_bounds,
+            );
         }
         for (value, expected) in [
             ("-1/2", ratio_bounds),
@@ -2710,7 +2749,14 @@ fn unit_request(dir: &Path, body: &str) -> CheckedHandoffRequest {
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     }
 }
 
@@ -3107,7 +3153,14 @@ fn a_written_directory_compiles_back_and_a_changed_one_refuses() {
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     };
     let out = holder.path().join("handoff");
     write(&switch, &out).expect("the switch handoff is written");
@@ -3222,7 +3275,14 @@ fn hyper_request(
             out: None,
         },
         corpus: Corpus::None,
-        native_join: fsl_package::V2ReadLimits::fixture().native_join_limits(),
+        bounds: filament_exact::Bounds::new(
+            fsl_replay_base::limits::default_value_limits(),
+            filament_exact::Cancel::new(),
+        ),
+        storage: filament_exact::StorageBudget::new(
+            filament_exact::StorageClass::Builder,
+            fsl_package::V2ReadLimits::fixture().storage,
+        ),
     }
 }
 

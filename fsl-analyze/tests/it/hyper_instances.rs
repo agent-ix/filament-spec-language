@@ -7,6 +7,7 @@
 
 use crate::counter::CounterStarts as _;
 use crate::shared_world::ModelDocuments;
+use crate::route::TestRoot;
 use filament_checked::model::hyper::CheckedHyperClause;
 use std::collections::BTreeSet;
 
@@ -29,6 +30,7 @@ use fsl_replay::{
     ProductClosureRefusal, ProductClosureRequest, ResultLabel, StateGraphMethod, TerminalValue,
     UndecidedCause,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::reductions::Reductions;
 
 use fsl_semantics::model::observation::AdmissionFailure;
@@ -43,6 +45,19 @@ use crate::hyper_world::{Vault, World as VaultWorld};
 use crate::model_instances::{
     hex_key, ident, the_admitted_lamp, typed_key, universes, world, Held, World, PACKAGE,
 };
+
+fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
+    let owner = object
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .expect("the owning fixture type fits");
+    filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.original().clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the declared fixture type fits")
+}
 
 /// Claim bodies true of every admitted instance of `v: M::Thing`.
 const GUARD: &str = "present(lookup<M::Thing>(M::pets, v) absent empty)";
@@ -242,10 +257,19 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             panic!("one hyper clause");
         };
         let both = || universes(&[("pets", &["l", "m"])]);
-        let system = ModelSystem::new(held.subject(&package, both()).simulation).expect("admitted");
+        let system = ModelSystem::new(
+            held.subject(&package, both()).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("admitted");
         let evaluator_clause = clause;
-        let letters =
-            CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
+        let letters = CheckedHyperLetters::new(
+            &package,
+            &evaluator_clause,
+            vec![&system],
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("letters");
         let run = check_single_existential(
             SingleExistentialRequest {
                 fingerprint: None,
@@ -257,10 +281,8 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 limits: ModelCheckLimits::default(),
                 max_depth: None,
                 seed: None,
-                meter: UNLIMITED,
             },
-            &mut output_owner,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the run is not refused");
         let [decided]: [fsl_replay::ExistentialInstanceOutcome; 1] = run
@@ -281,7 +303,11 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                     .map(|subject| {
                         fsl_replay::checked_subject(
                             &subject.simulation,
-                            subject.proof_bounds.clone(),
+                            subject
+                                .proof_bounds
+                                .iter()
+                                .map(FixtureCheckedCopy::fixture_copy)
+                                .collect(),
                         )
                         .expect("native checked owner")
                     })
@@ -292,7 +318,6 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         };
         let method = StateGraphMethod {
             limits: ModelCheckLimits::default(),
@@ -315,7 +340,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
             decided,
             &method,
             &mut output_owner,
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the admitted instance settles");
         assert_eq!(settled.record.label(), ResultLabel::Proved, "{body}");
@@ -325,7 +350,7 @@ fn the_single_existential_instances_are_the_admitted_keys() {
                 unadmitted,
                 &method,
                 &mut output_owner,
-                &Cancel::new()
+                &mut TestRoot::new().exec()
             ),
             Err(fsl_replay::ExistentialSettlementRefusal::InvalidInstance { instance })
                 if instance.instance == [("v".to_owned(), "m".to_owned())]
@@ -334,9 +359,11 @@ fn the_single_existential_instances_are_the_admitted_keys() {
         ));
         assert_eq!(
             system
-                .excluded_keys(&ValueType::Reference(
-                    clause.parameters()[0].object().clone()
-                ))
+                .excluded_keys(
+                    &ValueType::Reference(fixture_declared_type(clause.parameters()[0].object())),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
                 .expect("excluded keys"),
             ["m"]
         );
@@ -904,11 +931,19 @@ fn run_universal_under(
         panic!("one hyper clause");
     };
     let subject = || held.subject(package, universes(listed));
-    let system = ModelSystem::new(subject().simulation)
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = ModelSystem::new(
+        subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let evaluator_clause = clause;
-    let letters = CheckedHyperLetters::new(package, &evaluator_clause, vec![&system, &system])
-        .expect("letters");
+    let letters = CheckedHyperLetters::new(
+        package,
+        &evaluator_clause,
+        vec![&system, &system],
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("letters");
     let matcher = CheckedStepMatch::new(package, &evaluator_clause);
     check_hyper(
         HyperCheckRequest {
@@ -920,12 +955,11 @@ fn run_universal_under(
             letters: &letters,
             matcher: &matcher,
             limits,
-            meter: UNLIMITED,
             reductions: Default::default(),
             retained: None,
             max_depth: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -935,17 +969,24 @@ fn run_single(
     held: &World,
     package: &CheckedPackage,
     listed: &[(&str, &[&str])],
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
     let subject = || held.subject(package, universes(listed));
-    let system = ModelSystem::new(subject().simulation)
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = ModelSystem::new(
+        subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let evaluator_clause = clause;
-    let letters =
-        CheckedHyperLetters::new(package, &evaluator_clause, vec![&system]).expect("letters");
+    let letters = CheckedHyperLetters::new(
+        package,
+        &evaluator_clause,
+        vec![&system],
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("letters");
     check_single_existential(
         SingleExistentialRequest {
             fingerprint: None,
@@ -957,10 +998,8 @@ fn run_single(
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
         },
-        output_owner,
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -1006,6 +1045,8 @@ fn accepted_members(
     certificate: &ProductClosureCertificate,
 ) -> Vec<Json> {
     let subjects = [subject];
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let checked = fsl_replay::check_product_closure(
         &ProductClosureRequest {
             subject: fsl_replay::CheckedProductSubject {
@@ -1014,7 +1055,11 @@ fn accepted_members(
                     .map(|subject| {
                         fsl_replay::checked_subject(
                             &subject.simulation,
-                            subject.proof_bounds.clone(),
+                            subject
+                                .proof_bounds
+                                .iter()
+                                .map(FixtureCheckedCopy::fixture_copy)
+                                .collect(),
                         )
                         .expect("native checked owner")
                     })
@@ -1025,11 +1070,10 @@ fn accepted_members(
                     .clone(),
                 position_limit: u64::MAX,
             },
-            meter: UNLIMITED,
         },
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     );
     assert!(matches!(checked, Ok(ProductClosureCheck::Accepted)));
     let ProductClosure::Product(members) = &certificate.closure else {
@@ -1053,13 +1097,11 @@ fn assert_distinct(members: &[Json], count: usize, automaton: usize) {
 
 /// The certificate of the one instance of a holding HP-2, HP-3 or HP-6 run.
 fn held_certificate(outcome: HyperOutcome) -> ProductClosureCertificate {
-    let HyperOutcome::Holds { certificates, .. } = outcome else {
+    let HyperOutcome::Holds { mut certificates, .. } = outcome else {
         panic!("the body holds: {outcome:?}");
     };
-    let [certificate] = certificates.as_slice() else {
-        panic!("one instance: {certificates:?}");
-    };
-    certificate.clone()
+    assert_eq!(certificates.len(), 1, "one instance: {certificates:?}");
+    certificates.pop().expect("one instance")
 }
 
 /// `p` over positions 0, 1 and 2, true of every lamp: the automaton is in a
@@ -1134,14 +1176,9 @@ fn a_forall_exists_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-645", "FR-163-AC-1")]
 #[test]
 fn a_single_existential_certificate_member_of_a_released_state_keeps_its_key() {
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-
     let held = Pets::LAMP.initial();
     let package = checked(&held, &exists("Thing", WINDOW));
-    let run = run_single(&held, &package, &[("pets", &["l", "m"])], &mut output_owner)
+    let run = run_single(&held, &package, &[("pets", &["l", "m"])])
         .expect("the run is not refused");
     let [decided] = run.instances.as_slice() else {
         panic!("one instance: {}", run.instances.len());
@@ -1197,18 +1234,13 @@ fn a_projected_certificate_member_of_a_released_state_keeps_its_key() {
 #[trace("TC-3219", "FR-125-AC-21")]
 #[test]
 fn the_engine_reports_each_instancing_outcome_for_both_forms() {
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-
     let one = Pets::LAMP.initial();
     let single = checked(&one, &exists("Thing", &always(READ)));
     let pair = checked(&one, &universal("Thing", &always(READ)));
     let listed: &[(&str, &[&str])] = &[("pets", &["l"])];
 
     for refusal in [
-        run_single(&one, &single, &[], &mut output_owner).map(|_| ()),
+        run_single(&one, &single, &[]).map(|_| ()),
         run_universal(&one, &pair, &[]).map(|_| ()),
     ] {
         let Err(ModelCheckRefusal::RequiresBound(bound)) = refusal else {
@@ -1219,7 +1251,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
 
     let mut empty = Pets::LAMP.initial();
     empty.initial.clear();
-    let run = run_single(&empty, &single, listed, &mut output_owner).expect("not a fault");
+    let run = run_single(&empty, &single, listed).expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
         run_universal(&empty, &pair, listed).expect("not a fault"),
@@ -1230,7 +1262,7 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
     ));
 
     let unadmitted = world(&[("pets", &["Thing"])], &[("pets", &[])]);
-    let run = run_single(&unadmitted, &single, &[("pets", &["m"])], &mut output_owner)
+    let run = run_single(&unadmitted, &single, &[("pets", &["m"])])
         .expect("not a fault");
     assert!(run.instances.is_empty(), "{:?}", run.instances.len());
     assert!(matches!(
@@ -1250,7 +1282,6 @@ fn the_engine_reports_each_instancing_outcome_for_both_forms() {
         &two,
         &package,
         &[("P1", &["l"]), ("P2", &["l"])],
-        &mut output_owner,
     )
     .expect_err("one key has two types");
     let ModelCheckRefusal::Admission(failure) = refusal else {
@@ -1314,7 +1345,10 @@ fn a_parameter_holds_every_overlapping_population() {
     assert_eq!(populations.len(), 2);
     assert_eq!(
         members,
-        BTreeSet::from([lamp.object().clone(), switch.object().clone()])
+        BTreeSet::from([
+            fixture_declared_type(lamp.object()),
+            fixture_declared_type(switch.object())
+        ])
     );
 }
 
@@ -1343,11 +1377,6 @@ const MAKE_UNIT: &str = "pre Disabled using v on M::Counter::inc { false }\n";
 #[trace("TC-3219", "FR-125-AC-20")]
 #[test]
 fn a_key_only_an_operation_creates_is_no_hyper_instance() {
-    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
-
     let document = counter_with_make();
     let existential = "hyper H using t0 over behaviours (v: M::Counter) \
         exists trace a of M { always holds((v.value = 0) @ a) }\n";
@@ -1388,19 +1417,21 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     let [clause] = package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
-    let subject = || {
-        crate::counter::subject(
-            &package,
-            &documents,
-            vec![start.clone()],
-            &["c", "d", "z"],
-            UNLIMITED,
-        )
-    };
-    let system = ModelSystem::new(subject().simulation).expect("the subject admits");
+    let subject =
+        || crate::counter::subject(&package, &documents, vec![start.clone()], &["c", "d", "z"]);
+    let system = ModelSystem::new(
+        subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let evaluator_clause = clause;
-    let letters =
-        CheckedHyperLetters::new(&package, &evaluator_clause, vec![&system]).expect("letters");
+    let letters = CheckedHyperLetters::new(
+        &package,
+        &evaluator_clause,
+        vec![&system],
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("letters");
     let evaluator_clause = clause;
     let run = check_single_existential(
         SingleExistentialRequest {
@@ -1413,10 +1444,8 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
             limits: ModelCheckLimits::default(),
             max_depth: None,
             seed: None,
-            meter: UNLIMITED,
         },
-        &mut output_owner,
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the run is not refused");
     let witnessed: Vec<_> = run
@@ -1619,12 +1648,20 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let [clause] = world.package.checked().hyper_clauses() else {
         panic!("one hyper clause");
     };
-    let subject = || world.subject(&["p", "q"], UNLIMITED);
-    let system = ModelSystem::new(subject().simulation).expect("admitted");
+    let subject = || world.subject(&["p", "q"]);
+    let system = ModelSystem::new(
+        subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("admitted");
     let evaluator_clause = clause;
-    let letters =
-        CheckedHyperLetters::new(&world.package, &evaluator_clause, vec![&system, &system])
-            .expect("letters");
+    let letters = CheckedHyperLetters::new(
+        &world.package,
+        &evaluator_clause,
+        vec![&system, &system],
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("letters");
     let matcher = CheckedStepMatch::new(&world.package, &evaluator_clause);
     let limits = ModelCheckLimits::default();
     let cancel = Cancel::new();
@@ -1638,12 +1675,11 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             letters: &letters,
             matcher: &matcher,
             limits,
-            meter: UNLIMITED,
             reductions: Default::default(),
             retained: None,
             max_depth: None,
         },
-        &cancel,
+        &mut TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the run is not refused");
     let HyperOutcome::Violated { counterexample, .. } = &mut outcome else {
@@ -1653,11 +1689,11 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
     let selected_instance = counterexample.instance.clone();
 
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let (transition, next) = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("the counter expands")
         .successors
         .into_iter()
@@ -1668,21 +1704,25 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
                     .is_some_and(|key| key.contains("\"p\""))
         })
         .expect("idle on p is enabled");
-    let idle = HyperStep::Model(ModelStep {
+    let idle = ModelStep {
         transition,
         post_state: system
             .state_key(
                 &next,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .expect("a key")
             .0
             .into(),
         delay: None,
-    });
+    };
     for trace in &mut counterexample.traces {
         trace.initial = 0;
-        trace.steps = vec![idle.clone()];
+        trace.steps = vec![HyperStep::Model(
+            idle.copy_within(fixture_bounds(), fixture_storage())
+                .expect("the fixture step fits"),
+        )];
         trace.results = Vec::new();
     }
     counterexample.kind = HyperCounterexampleKind::Lockstep { loop_entry: 0 };
@@ -1719,6 +1759,7 @@ fn a_universal_counterexample_that_does_not_replay_is_not_displaced_by_a_later_i
             requested: &[],
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
     .expect("the outcome settles");
     assert!(
@@ -1743,17 +1784,28 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
         let [clause] = world.package.checked().hyper_clauses() else {
             panic!("one authored clause");
         };
-        let subject = || world.subject(&["p", "q"], UNLIMITED);
-        let system = ModelSystem::new(subject().simulation).expect("admitted native subject");
+        let subject = || world.subject(&["p", "q"]);
+        let system = ModelSystem::new(
+            subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("admitted native subject");
         assert!(system
-            .instances(&ValueType::Reference(
-                clause.parameters()[0].object().clone()
-            ))
+            .instances(
+                &ValueType::Reference(fixture_declared_type(clause.parameters()[0].object())),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the admitted domain is enumerable")
             .iter()
             .any(|instance| instance.key == selected_key));
-        let letters = CheckedHyperLetters::new(&world.package, clause, vec![&system, &system])
-            .expect("authored letters");
+        let letters = CheckedHyperLetters::new(
+            &world.package,
+            clause,
+            vec![&system, &system],
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("authored letters");
         let matcher = CheckedStepMatch::new(&world.package, clause);
         let limits = ModelCheckLimits::default();
         let cancel = Cancel::new();
@@ -1767,12 +1819,11 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
                 letters: &letters,
                 matcher: &matcher,
                 limits,
-                meter: UNLIMITED,
                 reductions: Default::default(),
                 retained: None,
                 max_depth: None,
             },
-            &cancel,
+            &mut TestRoot::with_cancel(&cancel).exec(),
         )
         .expect("the native run completes");
         assert!(
@@ -1805,8 +1856,13 @@ fn hyper_settlement_keeps_the_original_selected_instance() {
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
         let mut owner = crate::analyze_cli_support::output_admission_for_limits(&parent);
-        let record = fsl_replay::settle_hyper_check(outcome, &request, &mut owner)
-            .expect("the checked contract settles");
+        let record = fsl_replay::settle_hyper_check(
+            outcome,
+            &request,
+            &mut owner,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        )
+        .expect("the checked contract settles");
         if reproduced {
             assert!(
                 matches!(record.value(), TerminalValue::Refuted),
@@ -1935,13 +1991,20 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         panic!("one hyper clause");
     };
     let subjects = [held.subject(&package, universes(listed))];
-    let request = ProductClosureRequest {
+    let request = || ProductClosureRequest {
         subject: fsl_replay::CheckedProductSubject {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (clause)
@@ -1950,7 +2013,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let original_certificates = certificates.as_ptr();
     let original_stats = outcome.stats();
@@ -1964,9 +2026,9 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         let cancel = Cancel::new();
         let selected = fsl_replay::HyperSettlementRequest {
             replay: fsl_replay::HyperReplayRequest {
-                subject: request.subject.clone(),
+                subject: request().subject,
                 instance: Vec::new(),
-                meter: request.meter,
+                meter: UNLIMITED,
                 max_witness_set: limits.max_witness_set,
                 identity: limits.identity,
                 max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
@@ -1975,11 +2037,15 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
             limits,
             requested: &[],
         };
-        fsl_replay::settle_hyper_check_with_source(outcome, &selected, output_owner)
+        fsl_replay::settle_hyper_check_with_source(
+            outcome,
+            &selected,
+            output_owner,
+            &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
+        )
     };
     let settled = settle(outcome, &mut output_owner).expect("the checker's scope is the engine's");
     assert_eq!(settled.record().label(), ResultLabel::Proved);
-    let prefix = (output_owner.work_units(), output_owner.output_bytes());
     let mut swapped = settled
         .into_source()
         .expect("restore the original holding source");
@@ -1988,10 +2054,6 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
         panic!("the original holding variant is preserved");
     };
     assert_eq!(certificates.as_ptr(), original_certificates);
-    assert_eq!(
-        (output_owner.work_units(), output_owner.output_bytes()),
-        prefix
-    );
     certificates.swap(1, 2);
     let original = match settle(swapped, &mut output_owner) {
         Ok(settled) => {
@@ -2017,12 +2079,14 @@ fn the_engine_and_the_checker_each_derive_the_instance_tuples() {
     let mut unheld = certificates.remove(0);
     unheld.instance = pair("z", "l");
 
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     assert!(matches!(
         fsl_replay::check_product_closure(
-            &request,
+            &request(),
             &unheld,
             &ModelCheckLimits::default(),
-            &Cancel::new()
+            &mut exec
         ),
         Err(ProductClosureRefusal::Input("instance-key"))
     ));
@@ -2052,8 +2116,15 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: (clause)
@@ -2062,7 +2133,6 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let original_stats = outcome.stats();
     let HyperOutcome::Holds { certificates, .. } = &mut outcome else {
@@ -2071,18 +2141,25 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
     let original_certificates = certificates.as_ptr();
     let original_instance = certificates[0].instance.as_ptr();
     certificates[0].components = None;
-    let mut parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+    let parent_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
-    parent_limits.subject.emit.output_bytes = 0;
     let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&parent_limits);
     let limits = ModelCheckLimits::default();
     let cancel = Cancel::new();
+    let bounds = fsl_replay_spine::route::route_bounds(*fixture_bounds().limits(), &cancel);
+    let mut exec = fsl_replay_spine::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits {
+            builder_bytes: 0,
+            ..crate::route::storage()
+        },
+    );
     let selected = fsl_replay::HyperSettlementRequest {
         replay: fsl_replay::HyperReplayRequest {
-            subject: request.subject.clone(),
+            subject: request.subject,
             instance: Vec::new(),
-            meter: request.meter,
+            meter: UNLIMITED,
             max_witness_set: limits.max_witness_set,
             identity: limits.identity,
             max_states: u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX),
@@ -2091,7 +2168,12 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
         limits,
         requested: &[],
     };
-    let result = fsl_replay::settle_hyper_check_with_source(outcome, &selected, &mut output_owner);
+    let result = fsl_replay::settle_hyper_check_with_source(
+        outcome,
+        &selected,
+        &mut output_owner,
+        &mut exec,
+    );
     let Err(failure) = result else {
         panic!("the original request cannot fund retention of the certificate rejection");
     };
@@ -2105,17 +2187,14 @@ fn certificate_retention_denial_returns_the_original_holding_source() {
         rejection.at,
         fsl_replay::CertificateLocus::CertificateMember(fsl_replay::CertificateMember::Components)
     ));
-    let fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-        limit,
-        consumed,
-        requested,
-    } = failure
-    else {
-        panic!("retention must report the actual output-byte denial");
-    };
-    assert_eq!((limit, consumed), (0, 0));
-    assert!(requested > 0);
-    assert_eq!(output_owner.output_bytes(), 0);
+    assert!(matches!(
+        failure,
+        filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+            class: filament_exact::StorageClass::Builder,
+            bound: 0,
+            ..
+        })
+    ), "bounded retention stop: {failure:?}");
     assert_eq!(source.stats(), original_stats);
     let HyperOutcome::Holds { certificates, .. } = source else {
         panic!("retention denial returns the original holding variant");
@@ -2148,8 +2227,15 @@ fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit()
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: clause
@@ -2158,15 +2244,15 @@ fn product_closure_check_below_the_identity_bound_refuses_with_the_typed_limit()
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let mut refused = 0;
     let mut bound = 0_u64;
     loop {
         let mut limits = ModelCheckLimits::default();
         limits.identity.input_bytes = bound;
-        match fsl_replay::check_product_closure(&request, &certificates[0], &limits, &Cancel::new())
-        {
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        match fsl_replay::check_product_closure(&request, &certificates[0], &limits, &mut exec) {
             Err(ProductClosureRefusal::Identity(
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(exceeded),
             )) => {

@@ -2,16 +2,32 @@
 //! FR-070-AC-19 (TC-1281): witness entry names preserve node identity and
 //! escape transcript delimiters.
 
-use filament_exact::PathSegment;
+use filament_exact::{Bounds, PathSegment, Stop, StorageBudget};
 use fsl_replay::{
-    witness_entry_name, DecodeRefusal, NodeKey, Witness, WitnessBinding, WitnessValue,
-    WitnessValueType,
+    DecodeRefusal, NodeKey, Witness, WitnessBinding, WitnessValue, WitnessValueType,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 fn node(text: &str, ordinal: u64) -> NodeKey {
-    NodeKey::new("fixture", vec![PathSegment::Text(text.to_owned())], ordinal)
-        .expect("the fixture node is admissible")
+    NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text(text.to_owned())],
+        ordinal,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the fixture node is admissible")
+}
+
+/// The entry name of `node` under the fixture bounds and storage.
+fn witness_entry_name(node: &NodeKey) -> Result<String, Stop> {
+    let (bounds, storage): (&Bounds, &StorageBudget) = (fixture_bounds(), fixture_storage());
+    fsl_replay::witness_entry_name(node, bounds, storage)
+}
+
+fn decode(witness: &Witness, bindings: &[WitnessBinding]) -> Result<Vec<WitnessValue>, DecodeRefusal> {
+    witness.decode(bindings, fixture_bounds(), fixture_storage())
 }
 
 fn assertion(values: &str) -> String {
@@ -60,7 +76,7 @@ fn entry_names_escape_delimiters_and_round_trip_node_identity() {
         let witness = Witness::parse(assertion(&format!("{entry_name}=1")))
             .expect("the generated entry parses as one witness");
         assert_eq!(
-            witness.decode(&[boolean_binding(parameter)]),
+            decode(&witness, &[boolean_binding(parameter)]),
             Ok(vec![WitnessValue::Boolean(true)])
         );
     }
@@ -89,7 +105,7 @@ fn entry_order_uses_numeric_node_ordinal_not_display_name_text() {
     let ascending = Witness::parse(assertion(&format!("{name_two}=0;{name_ten}=1")))
         .expect("the structurally ordered transcript parses");
     assert_eq!(
-        ascending.decode(&bindings),
+        decode(&ascending, &bindings),
         Ok(vec![
             WitnessValue::Boolean(false),
             WitnessValue::Boolean(true)
@@ -99,7 +115,7 @@ fn entry_order_uses_numeric_node_ordinal_not_display_name_text() {
     let reversed = Witness::parse(assertion(&format!("{name_ten}=1;{name_two}=0")))
         .expect("the reversed transcript parses before ordering is checked");
     assert_eq!(
-        reversed.decode(&bindings),
+        decode(&reversed, &bindings),
         Err(DecodeRefusal::EntryOrder(name_two))
     );
 }

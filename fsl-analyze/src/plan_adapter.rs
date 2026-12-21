@@ -3,7 +3,8 @@
 //! native plan search and return its typed result.
 
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::{IeeeWidth, Integer, Rational, ScalarLimits, ValueType};
+use filament_exact::{IeeeWidth, Integer, Rational, ValueType};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimulationRequest;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -46,66 +47,108 @@ pub enum ValueForm {
 
 impl ValueForm {
     /// Write a rational result in this form when exact representation exists.
-    pub fn write(&self, value: &Rational) -> Option<Value> {
-        match self {
-            Self::Integer => value
-                .is_integer()
-                .then(|| json!({"type": "integer", "value": value.numerator().to_string()})),
-            Self::Decimal { scale } => {
-                let shifted = value.mul(&Rational::from_integer(ten_to(*scale)));
-                shifted.is_integer().then(|| {
-                    json!({"type": "decimal", "coefficient": shifted.numerator().to_string(),
-                        "scale": scale.to_string()})
-                })
+    ///
+    /// # Errors
+    /// The kernel stop of the decimal shift under `bounds` and `storage`.
+    pub fn write(
+        &self,
+        value: &Rational,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Option<Value>, filament_exact::Stop> {
+        Ok(match self {
+            Self::Integer => {
+                if value.is_integer() {
+                    Some(json!({
+                        "type": "integer",
+                        "value": integer_text(value.numerator(), bounds, storage)?
+                    }))
+                } else {
+                    None
+                }
             }
-            Self::Rational => Some(rational(value)),
+            Self::Decimal { scale } => {
+                let unit = Rational::from_parts(&Integer::one(), &Integer::one(), bounds, storage)?;
+                let step = unit.divided_by_power_of_ten(u64::from(*scale), bounds, storage)?;
+                let shifted = match filament_exact::evaluate_rational_arithmetic(
+                    filament_exact::RationalArithmetic::Divide(value, &step),
+                    None,
+                    bounds,
+                    storage,
+                ) {
+                    filament_exact::Outcome::Completed(shifted) => shifted,
+                    filament_exact::Outcome::Stopped(stop) => return Err(stop),
+                };
+                if shifted.is_integer() {
+                    Some(json!({
+                        "type": "decimal",
+                        "coefficient": integer_text(shifted.numerator(), bounds, storage)?,
+                        "scale": scale.to_string()
+                    }))
+                } else {
+                    None
+                }
+            }
+            Self::Rational => Some(rational(value, bounds, storage)?),
             Self::Quantity { unit } => {
-                let mut written = rational(value);
+                let mut written = rational(value, bounds, storage)?;
                 written["unit"] = Value::String(unit.clone());
                 Some(written)
             }
-            Self::Float { width } => {
-                if !value.is_integer() {
-                    return None;
-                }
-                let key = value.numerator().to_u64()?;
-                let bit_width = width.bits();
-                let mask = if bit_width == 64 {
-                    u64::MAX
-                } else {
-                    (1_u64 << bit_width) - 1
-                };
-                if key > mask {
-                    return None;
-                }
-                let sign = 1_u64 << (bit_width - 1);
-                let bits = if key & sign != 0 {
-                    key ^ sign
-                } else {
-                    !key & mask
-                };
-                let tag = match width {
-                    IeeeWidth::Binary32 => "float32",
-                    IeeeWidth::Binary64 => "float64",
-                };
-                Some(json!({
-                    "type": tag,
-                    "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
-                }))
-            }
-        }
+            Self::Float { width } => float_bits(value, *width),
+        })
     }
 }
 
-fn ten_to(exponent: u32) -> Integer {
-    (0..exponent).fold(Integer::from(1_i64), |power, _| {
-        power.mul(&Integer::from(10_i64))
-    })
+/// The IEEE interchange bits an integral order key names, when in range.
+fn float_bits(value: &Rational, width: IeeeWidth) -> Option<Value> {
+    if !value.is_integer() {
+        return None;
+    }
+    let key = value.numerator().to_u64()?;
+    let bit_width = width.bits();
+    let mask = if bit_width == 64 {
+        u64::MAX
+    } else {
+        (1_u64 << bit_width) - 1
+    };
+    if key > mask {
+        return None;
+    }
+    let sign = 1_u64 << (bit_width - 1);
+    let bits = if key & sign != 0 {
+        key ^ sign
+    } else {
+        !key & mask
+    };
+    let tag = match width {
+        IeeeWidth::Binary32 => "float32",
+        IeeeWidth::Binary64 => "float64",
+    };
+    Some(json!({
+        "type": tag,
+        "bits": format!("{:0width$x}", bits, width = (bit_width / 4) as usize),
+    }))
 }
 
-fn rational(value: &Rational) -> Value {
-    json!({"type": "rational", "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string()})
+fn rational(
+    value: &Rational,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, filament_exact::Stop> {
+    Ok(json!({
+        "type": "rational",
+        "numerator": integer_text(value.numerator(), bounds, storage)?,
+        "denominator": integer_text(value.denominator(), bounds, storage)?
+    }))
+}
+
+fn integer_text(
+    value: &Integer,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<String, filament_exact::Stop> {
+    Ok(value.to_decimal_text(bounds, storage)?.as_str().to_owned())
 }
 
 /// The selected objective and the form used to write its result.
@@ -146,12 +189,14 @@ impl PlanObjective {
 }
 
 /// Why a checked objective cannot be represented for plan output.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PlanObjectiveError {
     /// The checked objective's quantity unit has no source name.
     UnitUnresolved,
     /// The checked timed plan is missing its time source.
     MissingTimeSource,
+    /// The bounded source-unit identity read stopped.
+    Stopped(filament_exact::Stop),
 }
 
 /// Why the checked synthesis domain cannot be used as a plan-length range.
@@ -195,6 +240,7 @@ pub fn admit_plan_model<'a>(
     package: &'a CheckedPackage,
     synthesis: &CheckedSynthesis,
     request: ModelSimulationRequest<'a>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, PlanModelError> {
     let model_alias = synthesis
         .grammar_model()
@@ -203,8 +249,8 @@ pub fn admit_plan_model<'a>(
         .checked()
         .model_package_identity(model_alias)
         .ok_or(PlanModelError::MissingModel)?;
-    let system =
-        ModelSystem::over_model(request, model_identity).map_err(PlanModelError::Admission)?;
+    let system = ModelSystem::over_model(request, model_identity, exec)
+        .map_err(PlanModelError::Admission)?;
     for bound in package
         .checked()
         .population_bounds()
@@ -222,7 +268,7 @@ pub fn admit_plan_model<'a>(
             .ok_or(PlanModelError::InvalidCheckedPlan(
                 "the checked population bound has no admitted plan population",
             ))?;
-        for state in system.try_initial().map_err(|stop| {
+        for state in system.try_initial(exec).map_err(|stop| {
             PlanModelError::InitialExpansion(PlanSearchError::Expansion(Box::new(stop)))
         })? {
             let count = state
@@ -260,12 +306,12 @@ fn select_plan_policies_with<'a>(
     synthesis: &CheckedSynthesis,
     lengths: PlanLengths,
     names: &[String],
-    mut meter: Option<&mut filament_exact::Meter>,
+    exec: Option<&EvalContext<'_>>,
 ) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
     let mut policies = Vec::new();
-    if let Some(meter) = meter.as_deref_mut().filter(|_| !names.is_empty()) {
-        source_policy_work(meter)?;
-        fsl_eval::automaton::grow_policy_storage(&mut policies, names.len(), meter)
+    if let Some(exec) = exec.filter(|_| !names.is_empty()) {
+        poll_policy_selection(exec)?;
+        fsl_eval::automaton::grow_policy_storage(&mut policies, names.len(), exec)
             .map_err(policy_selection_stop)?;
     }
     for (position, name) in names.iter().enumerate() {
@@ -278,8 +324,8 @@ fn select_plan_policies_with<'a>(
         };
         let mut selected = None;
         for node in package.checked().temporal_clauses() {
-            if let Some(meter) = meter.as_deref_mut() {
-                source_policy_work(meter)?;
+            if let Some(exec) = exec {
+                poll_policy_selection(exec)?;
             }
             if node.clause().name() == name {
                 selected = Some(node);
@@ -287,11 +333,11 @@ fn select_plan_policies_with<'a>(
             }
         }
         let node = selected.ok_or_else(|| {
-                refuse(
-                    fsl_foundation::Code::MissingDeclaration,
-                    "missing-name",
-                    format!("no temporal clause is named `{name}`"),
-                )
+            refuse(
+                fsl_foundation::Code::MissingDeclaration,
+                "missing-name",
+                format!("no temporal clause is named `{name}`"),
+            )
         })?;
         let same_model = match (&node.clause().over().1, synthesis.grammar()) {
             (ValueType::Reference(over), ValueType::Reference(grammar)) => {
@@ -311,13 +357,15 @@ fn select_plan_policies_with<'a>(
                 format!("the clause `{name}` is not over an object of the plan grammar's model"),
             ));
         }
-        if !CheckedPlanReader::admits_policy(node.clause(), lengths.max() > 0, synthesis.plan_facts().and_then(|facts| facts.time_source())) {
+        if !CheckedPlanReader::admits_policy(
+            node.clause(),
+            lengths.max() > 0,
+            synthesis.plan_facts().and_then(|facts| facts.time_source()),
+        ) {
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
-                format!(
-                    "policy `{name}` has no independent plan consumer"
-                ),
+                format!("policy `{name}` has no independent plan consumer"),
             ));
         }
         policies.push(node);
@@ -326,16 +374,19 @@ fn select_plan_policies_with<'a>(
 }
 
 #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
-fn source_policy_work(meter: &mut filament_exact::Meter) -> Result<(), PlanExecutionError> {
-    use filament_exact::{Charge, ChargePoint, Integer};
-    use fsl_eval::automaton::PolicyStateError;
-
-    let charge = Charge::new(ChargePoint::ModelCandidate).work(Integer::one());
-    meter.charge(charge).map_err(|original| {
-        let stop = meter.cancel().and_then(filament_exact::Cancel::tripped)
-            .map_or(PolicyStateError::Accounting(original), PolicyStateError::Cancelled);
-        policy_selection_stop(stop)
+fn poll_policy_selection(exec: &EvalContext<'_>) -> Result<(), PlanExecutionError> {
+    exec.poll().map_err(|record| {
+        PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+            Box::new(RuleStop::from(record)),
+        )))
     })
+}
+
+/// A kernel stop observed under `exec`, carried as the search's rule stop.
+fn kernel_stop(exec: &EvalContext<'_>, stop: filament_exact::Stop) -> PlanExecutionError {
+    PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+        Box::new(RuleStop::from_stop(exec, stop)),
+    )))
 }
 
 #[implements("FR-1011-AC-2")]
@@ -350,9 +401,16 @@ fn policy_selection_stop(original: fsl_eval::automaton::PolicyStateError) -> Pla
 pub fn check_plan_policy_populations(
     system: &ModelSystem<'_>,
     policies: &[&CheckedTemporalClauseNode],
+    exec: &EvalContext<'_>,
 ) -> Result<(), PlanExecutionError> {
     for policy in policies {
-        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1)
+        if let Some(population) = system
+            .unlisted_population_overlapping(
+                &policy.clause().over().1,
+                exec.bounds(),
+                exec.builder(),
+            )
+            .map_err(|stop| kernel_stop(exec, stop))?
         {
             let identity = if population.key.node.starts_with("ix://") {
                 population.key.node.clone()
@@ -380,7 +438,9 @@ pub fn plan_lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, PlanLengt
 }
 
 /// Convert the admitted plan's original integer interval to step bounds.
-pub fn plan_length_range(domain: &filament_exact::IntegerInterval) -> Result<PlanLengths, PlanLengthsError> {
+pub fn plan_length_range(
+    domain: &filament_exact::IntegerInterval,
+) -> Result<PlanLengths, PlanLengthsError> {
     let lower = domain
         .lower()
         .to_u64()
@@ -405,6 +465,8 @@ pub fn objective(
     package: &CheckedPackage,
     package_name: &str,
     checked: &CheckedSynthesis,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PlanObjective, PlanObjectiveError> {
     let (direction, expression, value_type) = match checked.objective() {
         None => (Direction::Minimize, "length", None),
@@ -414,10 +476,16 @@ pub fn objective(
                 _ => Direction::Minimize,
             },
             checked.objective_source().unwrap_or("length"),
-            Some(body.root().value_type().clone()),
+            Some(body.root().value_type()),
         ),
     };
-    let form = plan_objective_form(package.checker_record().scope().types(), package_name, value_type.as_ref())?;
+    let form = plan_objective_form(
+        package.checker_record().scope().types(),
+        package_name,
+        value_type,
+        bounds,
+        storage,
+    )?;
     Ok(PlanObjective::new(direction, expression, form))
 }
 
@@ -426,13 +494,19 @@ pub fn package_objective(
     package: &fsl_package::BarePackage<'_>,
     world: &fsl_package::BareWorld,
     synthesis: &fsl_package::BareSynthesis,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<PlanObjective, PlanObjectiveError> {
     use fsl_eval::value::plan_nodes::{PlanNode, ReaderNode};
     if !synthesis.belongs_to(package) || !world.belongs_to(package) {
         return Err(PlanObjectiveError::UnitUnresolved);
     }
     let Some(objective) = synthesis.objective() else {
-        return Ok(PlanObjective::new(Direction::Minimize, "length", ValueForm::Integer));
+        return Ok(PlanObjective::new(
+            Direction::Minimize,
+            "length",
+            ValueForm::Integer,
+        ));
     };
     let direction = if objective.maximizes() {
         Direction::Maximize
@@ -440,7 +514,13 @@ pub fn package_objective(
         Direction::Minimize
     };
     let value_type = ReaderNode::root(objective.expression()).value_type();
-    let form = plan_objective_form(world.types(), package.package().name(), Some(value_type))?;
+    let form = plan_objective_form(
+        world.types(),
+        package.package().name(),
+        Some(value_type),
+        bounds,
+        storage,
+    )?;
     Ok(PlanObjective::new(direction, objective.text(), form))
 }
 
@@ -448,6 +528,8 @@ fn plan_objective_form(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     package_name: &str,
     value_type: Option<&ValueType>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ValueForm, PlanObjectiveError> {
     let form = match value_type {
         Some(ValueType::Decimal(decimal)) => ValueForm::Decimal {
@@ -457,12 +539,14 @@ fn plan_objective_form(
         Some(ValueType::Float(float)) => ValueForm::Float {
             width: float.width(),
         },
-        Some(ValueType::Quantity(unit)) => quantity_value_form(types, package_name, unit)?,
+        Some(ValueType::Quantity(unit)) => {
+            quantity_value_form(types, package_name, unit, bounds, storage)?
+        }
         Some(ValueType::BoundedQuantity(quantity)) => {
-            quantity_value_form(types, package_name, quantity.unit())?
+            quantity_value_form(types, package_name, quantity.unit(), bounds, storage)?
         }
         Some(ValueType::CarriedQuantity(quantity)) => {
-            quantity_value_form(types, package_name, quantity.unit())?
+            quantity_value_form(types, package_name, quantity.unit(), bounds, storage)?
         }
         _ => ValueForm::Integer,
     };
@@ -474,14 +558,14 @@ fn quantity_value_form(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     package_name: &str,
     unit: &filament_exact::UnitId,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ValueForm, PlanObjectiveError> {
-    fsl_semantics::model::observation::unit_name_of(
-        types,
-        package_name,
-        unit,
-    )
-    .map(|unit| ValueForm::Quantity { unit })
-    .ok_or(PlanObjectiveError::UnitUnresolved)
+    let unit =
+        fsl_semantics::model::observation::unit_name_of(types, package_name, unit, bounds, storage)
+            .map_err(PlanObjectiveError::Stopped)?
+            .ok_or(PlanObjectiveError::UnitUnresolved)?;
+    Ok(ValueForm::Quantity { unit })
 }
 
 /// A failure while adapting a checked plan to the plan search.
@@ -510,8 +594,6 @@ struct PlanAdapterInput<'a> {
     policies: Vec<&'a CheckedTemporalClauseNode>,
     /// The plan length range.
     lengths: PlanLengths,
-    /// Evaluation meter limits for source expressions.
-    scalar_limits: ScalarLimits,
     /// Plan search limits from the request.
     search_limits: PlanSearchLimits,
     /// Cancellation and deadline signal for this run.
@@ -520,11 +602,12 @@ struct PlanAdapterInput<'a> {
     fault: Option<&'a plan_search::PlanFault>,
 }
 
-/// Build the checked source rules and run native plan search.
+/// Build the checked source rules and run native plan search under `exec`.
 #[implements("FSpec-FR-801", "FSpec-FR-804", "FR-1011-AC-1")]
 fn search_plan<'a>(
     input: PlanAdapterInput<'a>,
     checker: &mut impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<
     (
         CheckedPlanReader<'a>,
@@ -538,12 +621,18 @@ fn search_plan<'a>(
         system,
         policies,
         lengths,
-        scalar_limits,
         search_limits,
         cancel,
         fault,
     } = input;
-    let mut rules = CheckedPlanReader::with_shared_meter(package, synthesis, system, policies, scalar_limits)?;
+    let mut rules = CheckedPlanReader::new(
+        package,
+        synthesis,
+        system,
+        policies,
+        exec,
+        search_limits.get(plan_search::PlanLimit::MaxCheckWork),
+    )?;
     let result = search_with_reader(
         system,
         &mut rules,
@@ -554,6 +643,7 @@ fn search_plan<'a>(
             cancel,
             fault,
         },
+        exec,
     )?;
     Ok((rules, result))
 }
@@ -563,8 +653,9 @@ fn search_with_reader<'a, T: fsl_eval::value::PlanTerms<'a>>(
     rules: &mut CheckedPlanReader<'a, T>,
     checker: &mut impl PlanCertificateChecker<RuleStop, RetainedPlanSemanticIncomplete>,
     request: plan_search::PlanSearchRequest<'_>,
+    exec: &mut EvalContext<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanAdapterError> {
-    let result = plan_search::search(system, rules, checker, request);
+    let result = plan_search::search(system, rules, checker, request, exec);
     if let Some(fault) = rules.fault() {
         return Err(PlanAdapterError::EvaluationFault(fault.to_owned()));
     }
@@ -572,7 +663,7 @@ fn search_with_reader<'a, T: fsl_eval::value::PlanTerms<'a>>(
 }
 
 /// A validated request to admit a plan model and execute native plan search.
-pub struct PlanExecutionInput<'a> {
+pub struct PlanExecutionInput<'a, 'c> {
     /// The checked package carrying the plan.
     package: &'a CheckedPackage,
     /// The selected checked declaration.
@@ -583,17 +674,17 @@ pub struct PlanExecutionInput<'a> {
     policies: &'a [String],
     /// The finite range of candidate plan lengths.
     lengths: PlanLengths,
-    /// Evaluation meter limits for source expressions.
-    scalar_limits: ScalarLimits,
     /// Search limits supplied by the caller.
     search_limits: PlanSearchLimits,
     /// Cancellation signal for this run.
     cancel: &'a filament_exact::Cancel,
+    /// The execution context the source expressions evaluate under.
+    exec: &'a mut EvalContext<'c>,
     /// Test-only search fault injection.
     fault: Option<&'a plan_search::PlanFault>,
 }
 
-impl<'a> PlanExecutionInput<'a> {
+impl<'a, 'c> PlanExecutionInput<'a, 'c> {
     /// Build the analysis input after request decoding and snapshot reading.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
@@ -602,9 +693,9 @@ impl<'a> PlanExecutionInput<'a> {
         model: ModelSimulationRequest<'a>,
         policies: &'a [String],
         lengths: PlanLengths,
-        scalar_limits: ScalarLimits,
         search_limits: PlanSearchLimits,
         cancel: &'a filament_exact::Cancel,
+        exec: &'a mut EvalContext<'c>,
         fault: Option<&'a plan_search::PlanFault>,
     ) -> Self {
         Self {
@@ -613,9 +704,9 @@ impl<'a> PlanExecutionInput<'a> {
             model,
             policies,
             lengths,
-            scalar_limits,
             search_limits,
             cancel,
+            exec,
             fault,
         }
     }
@@ -685,11 +776,12 @@ type RenderedPlanResult<T, E> = Result<
 #[implements("FR-1012-AC-12", "FR-1011-AC-1")]
 #[implements("FR-1051-AC-4")]
 pub fn execute_plan_with<T, E>(
-    input: PlanExecutionInput<'_>,
+    input: PlanExecutionInput<'_, '_>,
     render: impl FnOnce(
         &ModelSystem<'_>,
         &CheckedPlanReader<'_>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        &EvalContext<'_>,
     ) -> Result<T, E>,
 ) -> RenderedPlanResult<T, E> {
     let PlanExecutionInput {
@@ -698,33 +790,30 @@ pub fn execute_plan_with<T, E>(
         model,
         policies: policy_names,
         lengths,
-        scalar_limits,
         search_limits,
         cancel,
+        exec,
         fault,
     } = input;
     let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
         PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan("missing plan subject"))
     })?;
     let system =
-        admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
-    system.share_evaluation_meter(scalar_limits);
-    system.cancel_plan_with(cancel);
+        admit_plan_model(package, synthesis, model, exec).map_err(PlanRenderFailure::analysis)?;
     let (policies, reader_policies) = (|| {
-        let policies = select_plan_policies_with(
-            package, synthesis, lengths, policy_names, Some(&mut system.evaluation_meter()),
-        )?;
-        check_plan_policy_populations(&system, &policies)?;
+        let policies =
+            select_plan_policies_with(package, synthesis, lengths, policy_names, Some(&*exec))?;
+        check_plan_policy_populations(&system, &policies, exec)?;
         let mut reader_policies = Vec::new();
-        let mut meter = system.evaluation_meter();
-        fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), &mut meter)
+        fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), exec)
             .map_err(policy_selection_stop)?;
         for &node in &policies {
-            source_policy_work(&mut meter)?;
+            poll_policy_selection(exec)?;
             reader_policies.push(node);
         }
         Ok((policies, reader_policies))
-    })().map_err(|error: PlanExecutionError| PlanRenderFailure::analysis(error))?;
+    })()
+    .map_err(|error: PlanExecutionError| PlanRenderFailure::analysis(error))?;
     let selection = fsl_replay::SourcePlanSelection::new(package, synthesis, &policies);
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
@@ -739,15 +828,15 @@ pub fn execute_plan_with<T, E>(
             system: &system,
             policies: reader_policies,
             lengths,
-            scalar_limits,
             search_limits,
             cancel,
             fault,
         },
         &mut checker,
+        exec,
     )
     .map_err(PlanRenderFailure::analysis)?;
-    let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
+    let rendered = render(&system, &rules, &result, &*exec).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))
 }
 
@@ -760,55 +849,76 @@ pub fn execute_package_plan_with<'a, T, E>(
     name: &str,
     projected: &'a fsl_package::BareSynthesis,
     model: ModelSimulationRequest<'a>,
-    ledger: &fsl_eval::simulation::model::plan_ledger::PlanLedger,
     policy_names: &[String],
     request: plan_search::PlanSearchRequest<'_>,
+    exec: &mut EvalContext<'_>,
     render: impl for<'reader> FnOnce(
         &ModelSystem<'reader>,
         &CheckedPlanReader<'reader, &'reader fsl_package::BareSynthesis>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        &EvalContext<'_>,
     ) -> Result<T, E>,
-) -> Result<(PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, T), PlanRenderFailure<E>> {
-    use fsl_eval::simulation::model::{ClauseSource, FiniteReplayAdmissionError, PendingPackageForm};
+) -> Result<
+    (
+        PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
+        T,
+    ),
+    PlanRenderFailure<E>,
+> {
     use filament_semantic_value::provenance::OccurrenceKey;
-    let pending = |original| PlanRenderFailure::analysis(PlanAdapterError::Search(
-        PlanSearchError::PackageInput(Box::new(original)),
-    ));
+    use fsl_eval::simulation::model::{ClauseSource, PendingPackageForm};
+    let pending = |original| {
+        PlanRenderFailure::analysis(PlanAdapterError::Search(PlanSearchError::PackageInput(
+            Box::new(original),
+        )))
+    };
     let state_stop = |original: fsl_eval::automaton::PolicyStateError| {
         PlanRenderFailure::analysis(PlanAdapterError::Search(PlanSearchError::RuleStopped(
             Box::new(original.into()),
         )))
     };
     let subject = fsl_replay::checked_subject(&model, Vec::new()).ok_or_else(|| {
-        PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan("missing package plan subject"))
+        PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan(
+            "missing package plan subject",
+        ))
     })?;
-    let view = owner.plan_view(projected).map_err(pending)?;
-    let system = ModelSystem::over_plan_model(
-        model, &view.domain_package().model_selection.identity, ledger, request.cancel,
-    ).map_err(|original| match original {
-        FiniteReplayAdmissionError::Admission(original) => {
-            PlanRenderFailure::analysis(PlanModelError::Admission(original))
-        }
-        FiniteReplayAdmissionError::Setup(original) => state_stop(original),
-    })?;
-    let time = owner.plan_time_source(projected);
-    let plan = owner.admit_plan_shape(projected, view, &system, time).map_err(pending)?;
+    let view = owner
+        .plan_view(projected, exec.bounds(), exec.builder())
+        .map_err(pending)?;
+    let system =
+        ModelSystem::over_model(model, &view.domain_package().model_selection.identity, exec)
+            .map_err(|original| PlanRenderFailure::analysis(PlanModelError::Admission(original)))?;
+    let time = owner
+        .plan_time_source(projected, exec.bounds(), exec.builder())
+        .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+    let plan = owner
+        .admit_plan_shape(
+            projected,
+            view,
+            &system,
+            time,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(pending)?;
     let bounds = projected.population_bounds();
     if !bounds.is_empty() {
-        let initial = system.try_initial().map_err(|original| {
+        let initial = system.try_initial(exec).map_err(|original| {
             PlanRenderFailure::analysis(PlanModelError::InitialExpansion(
                 PlanSearchError::Expansion(Box::new(original)),
             ))
         })?;
         if let Some((population, count, maximum)) = system
-            .violated_plan_population_bound(plan.shape(), bounds, &initial)
+            .violated_plan_population_bound(plan.shape(), bounds, &initial, exec)
             .map_err(state_stop)?
         {
-            return Err(PlanRenderFailure::analysis(PlanModelError::PopulationOutOfBound {
-                population: PopulationName::decode(population.field().to_owned()),
-                count,
-                maximum,
-            }));
+            return Err(PlanRenderFailure::analysis(
+                PlanModelError::PopulationOutOfBound {
+                    population: PopulationName::decode(population.field().to_owned()),
+                    count,
+                    maximum,
+                },
+            ));
         }
     }
     let bare = owner.package();
@@ -816,42 +926,60 @@ pub fn execute_package_plan_with<'a, T, E>(
     let mut selected = Vec::new();
     let mut clauses = Vec::new();
     let mut policies = Vec::new();
-    {
-        let mut meter = system.evaluation_meter();
-        fsl_eval::automaton::grow_policy_storage(&mut selected, policy_names.len(), &mut meter)
-            .map_err(state_stop)?;
-        fsl_eval::automaton::grow_policy_storage(&mut clauses, policy_names.len(), &mut meter)
-            .map_err(state_stop)?;
-        fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), &mut meter)
-            .map_err(state_stop)?;
-    }
+    fsl_eval::automaton::grow_policy_storage(&mut selected, policy_names.len(), exec)
+        .map_err(state_stop)?;
+    fsl_eval::automaton::grow_policy_storage(&mut clauses, policy_names.len(), exec)
+        .map_err(state_stop)?;
+    fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), exec)
+        .map_err(state_stop)?;
     for (position, name) in policy_names.iter().enumerate() {
-        let mut matches = package.temporal_clause_names().into_iter().flatten()
+        let mut matches = package
+            .temporal_clause_names()
+            .into_iter()
+            .flatten()
             .filter(|row| row.name.as_ref() == name);
-        let row = matches.next().filter(|_| matches.next().is_none())
-            .ok_or_else(|| PlanRenderFailure::analysis(PlanExecutionError::Policy {
-                position,
-                name: name.clone(),
-                code: fsl_foundation::Code::MissingDeclaration,
-                cause: "missing-name",
-                reason: format!("no temporal clause is named `{name}`"),
-            }))?;
-        let key = owner.prepare_node_key(bare, &row.declaration).map_err(pending)?;
-        let claim = OccurrenceKey::new(key, filament_exact::Origin::new(
-            filament_exact::Role::new("claim"), row.occurrence,
-        ));
+        let row = matches
+            .next()
+            .filter(|_| matches.next().is_none())
+            .ok_or_else(|| {
+                PlanRenderFailure::analysis(PlanExecutionError::Policy {
+                    position,
+                    name: name.clone(),
+                    code: fsl_foundation::Code::MissingDeclaration,
+                    cause: "missing-name",
+                    reason: format!("no temporal clause is named `{name}`"),
+                })
+            })?;
+        let key = owner
+            .prepare_node_key(bare, &row.declaration, exec.bounds(), exec.builder())
+            .map_err(pending)?;
+        let role =
+            filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
+                .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+        let origin =
+            filament_exact::Origin::construct(role, row.occurrence, exec.bounds(), exec.builder())
+                .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?;
+        let claim = OccurrenceKey::new(key, origin);
         let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
-        let (clause, _) = owner.temporal_run_clause_with_source(&claim, positions)
-            .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Search(
-                PlanSearchError::PackagePolicy(Box::new(original)),
-            )))?;
-        if !owner.plan_policy_matches_model(view, &clause.over().1).map_err(pending)? {
+        let (clause, _) = owner
+            .temporal_run_clause_with_source(&claim, positions, exec.bounds(), exec.builder())
+            .map_err(|original| {
+                PlanRenderFailure::analysis(PlanAdapterError::Search(
+                    PlanSearchError::PackagePolicy(Box::new(original)),
+                ))
+            })?;
+        if !owner
+            .plan_policy_matches_model(view, &clause.over().1, exec.bounds(), exec.builder())
+            .map_err(pending)?
+        {
             return Err(PlanRenderFailure::analysis(PlanExecutionError::Policy {
                 position,
                 name: name.clone(),
                 code: fsl_foundation::Code::IllTyped,
                 cause: "type-mismatch",
-                reason: format!("the clause `{name}` is not over an object of the plan grammar's model"),
+                reason: format!(
+                    "the clause `{name}` is not over an object of the plan grammar's model"
+                ),
             }));
         }
         if !CheckedPlanReader::admits_policy(&clause, request.lengths.max() > 0, time) {
@@ -863,33 +991,52 @@ pub fn execute_package_plan_with<'a, T, E>(
                 reason: format!("policy `{name}` has no independent plan consumer"),
             }));
         }
-        let parameter = owner.plan_policy_parameter(
-            &row.declaration, &mut system.evaluation_meter(),
-        ).map_err(pending)?;
+        let parameter = owner
+            .plan_policy_parameter(&row.declaration, exec)
+            .map_err(pending)?;
         selected.push((&row.declaration, claim));
         clauses.push((clause, parameter));
     }
     for (clause, _) in &clauses {
-        if let Some(population) = system.unlisted_population_overlapping(&clause.over().1) {
+        if let Some(population) = system
+            .unlisted_population_overlapping(&clause.over().1, exec.bounds(), exec.builder())
+            .map_err(|stop| PlanRenderFailure::analysis(kernel_stop(exec, stop)))?
+        {
             let identity = fsl_eval::simulation::model::declaration_identity_text(&population.key)
                 .ok_or_else(|| pending(PendingPackageForm::InvalidBinding))?;
-            return Err(PlanRenderFailure::analysis(PlanExecutionError::PolicyPopulation(identity)));
+            return Err(PlanRenderFailure::analysis(
+                PlanExecutionError::PolicyPopulation(identity),
+            ));
         }
     }
-    policies.extend(selected.iter().zip(&clauses).map(|((_, claim), (clause, parameter))| {
-        ClauseSource::Package { clause, key: claim.node(), use_claim: Some(claim), parameter: Some(parameter) }
-    }));
-    let mut rules = CheckedPlanReader::in_package(owner, projected, name, plan, &system, policies, time)
-        .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
+    policies.extend(
+        selected
+            .iter()
+            .zip(&clauses)
+            .map(|((_, claim), (clause, parameter))| ClauseSource::Package {
+                clause,
+                key: claim.node(),
+                use_claim: Some(claim),
+                parameter: Some(parameter),
+            }),
+    );
+    let check_work = request.limits.get(plan_search::PlanLimit::MaxCheckWork);
+    let mut rules = CheckedPlanReader::in_package(
+        owner, projected, name, plan, &system, policies, time, exec, check_work,
+    )
+    .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Source(original)))?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
         fsl_replay::PlanCertificateSelection::Package {
-            package: bare, declaration, policies: &selected,
+            package: bare,
+            declaration,
+            policies: &selected,
         },
-        crate::plan_source::checker_stop_cause, fsl_replay::check_plan_certificate,
+        crate::plan_source::checker_stop_cause,
+        fsl_replay::check_plan_certificate,
     );
-    let result = search_with_reader(&system, &mut rules, &mut checker, request)
+    let result = search_with_reader(&system, &mut rules, &mut checker, request, exec)
         .map_err(PlanRenderFailure::analysis)?;
-    let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
+    let rendered = render(&system, &rules, &result, &*exec).map_err(PlanRenderFailure::Render)?;
     Ok((result, rendered))
 }

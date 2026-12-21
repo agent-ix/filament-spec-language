@@ -5,10 +5,11 @@ use crate::support::refinement_cas::{self, Variant};
 use filament_exact::Cancel;
 use fsl_replay::spine::{self, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary};
 use fsl_replay::{
-    AccountingLimits, EvaluatedValue, Identifier, InputSettlement, QualifiedName, ReplayLimits,
-    ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
+    EvaluatedValue, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage,
+    ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, RequestTargetWire,
     StateEnvironment,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -106,19 +107,28 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         dependencies
     };
     let source = fsl_foundation::SourceIdentity::new("test", "root");
-    let selection = QualifiedName::new(vec![Identifier::new("entry").unwrap()]).unwrap();
+    let selection = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("entry")]).unwrap();
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture model packages admit");
     let located = fsl_replay::call_site(
         &fsl_cst::ParserContext::new(),
         source.clone(),
         fsl_replay::CallSiteUnit::new(ROOT, "root.native", program.as_bytes()),
-        &fsl_model_intake::package_input(documents.iter().map(Vec::as_slice))
-            .expect("fixture model packages admit"),
-        &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selection,
+        &fixture.exec(),
     )
     .expect("actual source compilation issues the function site");
-    let cancel = Cancel::new();
     let limits = SpineLimits::default();
     let parse_request = ParseRequest {
         source: &source,
@@ -129,10 +139,22 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
         .unwrap()
         .into_value();
     let admitted = spine::admit_parsed_unit_list(vec![parsed], &dependencies).unwrap();
-    let packages = fsl_model_intake::package_input(documents.iter().map(Vec::as_slice)).unwrap();
-    let models = spine::select_units(&admitted, &packages, limits.model, limits.source, &cancel)
-        .unwrap()
-        .into_value();
+    let packages = fsl_model_intake::package_input(
+        documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap();
+    let models = spine::select_units(
+        &admitted,
+        &packages,
+        limits.model,
+        limits.source,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .unwrap()
+    .into_value();
     let checked = spine::check_units(
         &admitted,
         fsl_replay::spine::UnitCheckOptions {
@@ -142,7 +164,8 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
                 &models,
                 &dependencies,
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -219,14 +242,14 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
             })
             .collect(),
         replay_target: RequestTargetWire::function(selection, located.site.declaration.clone()),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
         observation: Some(observation),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "actual-refinement-replay".into(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: AccountingLimits::default().0,
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -236,21 +259,30 @@ fn request(with_dependency: bool) -> ReplayRequestWire {
     }
 }
 
-fn assert_false_replay(wire: ReplayRequestWire) {
+fn replay_fixture(wire: ReplayRequestWire) -> Result<ReplayResult, ReplayRefusal> {
     let packages = crate::support::replay_model_packages(&wire);
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
-    let result = fsl_replay::replay(fsl_replay::ReplayJob::new(
+    fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
         &packages,
         ReplayLimits::default(),
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
-    .expect("the complete genuine package admits and replays");
+}
+
+fn assert_false_replay(wire: ReplayRequestWire) {
+    let result = replay_fixture(wire).expect("the complete genuine package admits and replays");
     let ReplayResult::Input(input) = result else {
         panic!("an input replay");
     };
@@ -280,20 +312,7 @@ fn unresolved_internal_class_keeps_its_native_cause_and_request_locus() {
     let mut raw: Value = serde_json::from_slice(wire.package.bytes()).unwrap();
     raw["lock"]["refinement_internals"][0]["internal"][0] = json!("Spec::Twice::zz");
     wire.package = ReplayPackage::read(&serde_json::to_vec(&raw).unwrap(), u64::MAX).unwrap();
-    let packages = crate::support::replay_model_packages(&wire);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
-        },
-    );
-    let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
-        &packages,
-        ReplayLimits::default(),
-        &mut output_owner,
-    ))
-    .unwrap_err();
+    let error = replay_fixture(wire).unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));
     assert_eq!(
@@ -333,23 +352,10 @@ fn each_supplied_list_reaches_only_its_root_or_dependency_refinement() {
         internals("CasTwice", "Twice")
     );
     // The dependency must not receive the root's otherwise valid list.
-    let mut misassigned = wire.clone();
+    let mut misassigned = wire.fixture_copy();
     misassigned.dependencies[1].refinement_internals =
         Some(serde_json::from_value(internals("CasTwice", "Twice")).unwrap());
-    let packages = crate::support::replay_model_packages(&misassigned);
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: misassigned.accounting_limits.work_units,
-            output_bytes: u64::MAX,
-        },
-    );
-    let error = fsl_replay::replay(fsl_replay::ReplayJob::new(
-        fsl_replay::decode_replay_request(misassigned, ReplayLimits::default()),
-        &packages,
-        ReplayLimits::default(),
-        &mut output_owner,
-    ))
-    .unwrap_err();
+    let error = replay_fixture(misassigned).unwrap_err();
     assert_eq!(error.code(), fsl_foundation::Code::MissingDeclaration);
     assert_eq!(error.cause(), Some("missing-name"));
     assert_eq!(

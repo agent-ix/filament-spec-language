@@ -23,6 +23,7 @@ use filament_exact::Identifier;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelLetters, ModelSubject, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
@@ -99,9 +100,21 @@ fn owned_model<'a>(
     simulation: ModelSimulationRequest<'a>,
     temporal: Option<&TemporalItem>,
     limits: &AnalyzeLimits,
+    exec: &mut EvalContext<'_>,
 ) -> Result<ModelSystem<'a>, fsl_semantics::model::observation::AdmissionFailure> {
-    ModelSystem::new(simulation)
+    ModelSystem::new(simulation, exec)
         .map(|system| system.with_identity_limits(effective_identity_limits(temporal, limits)))
+}
+
+/// The refusal of clause letters the route could not prepare: the kernel
+/// stop that ended preparing them, or a broken engine.
+fn letters_refusal(refusal: fsl_eval::simulation::model::LettersRefusal) -> Refusal {
+    match refusal {
+        fsl_eval::simulation::model::LettersRefusal::Stopped(stop) => {
+            super::items::kernel_stop_refusal(stop)
+        }
+        _ => Refusal::Failed(BROKEN),
+    }
 }
 
 /// Why no clause item was made.
@@ -110,9 +123,12 @@ pub enum ClauseItemRefusal {
     /// Exact clause-use form projection retains the original refusal.
     #[error(transparent)]
     Use(fsl_package::BareClauseFormRefusal),
-    /// The original native invocation ledger was poisoned.
-    #[error("the original native join budget is unavailable")]
+    /// The package reference execution needed by this clause is unavailable.
+    #[error("the package reference execution is unavailable")]
     BudgetUnavailable,
+    /// Bounded package reading stopped before producing a clause.
+    #[error("the bounded clause read stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The selected package clause retains the builder's exact refusal.
     #[error(transparent)]
     Build(fsl_semantics::source::PackageClauseRefusal),
@@ -149,15 +165,17 @@ impl From<fsl_eval::simulation::model::PendingClauseForm> for ClauseItemRefusal 
             PendingClauseForm::Read(fsl_package::BareClauseRefusal::Selection(_)) => {
                 Self::UnknownClause
             }
+            PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop)) => {
+                Self::Stopped(stop)
+            }
             PendingClauseForm::Build(refusal) => Self::Build(refusal),
             PendingClauseForm::Use(refusal) => Self::Use(refusal),
-            PendingClauseForm::BudgetUnavailable => Self::BudgetUnavailable,
+            PendingClauseForm::ReferenceExecutionUnavailable => Self::BudgetUnavailable,
         }
     }
 }
 
 /// The inputs of one authored-clause item.
-#[derive(Clone)]
 pub struct ClauseSubject<'a> {
     package: &'a CheckedPackage,
     input: ModelCheckInput<'a>,
@@ -166,7 +184,7 @@ pub struct ClauseSubject<'a> {
     provision: &'a super::SourceProvision,
     node: &'a CheckedTemporalClauseNode,
     run: ClauseExplorationLimits,
-    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+    proof_bounds: std::sync::Arc<Vec<fsl_foundation::bound::ProofBound>>,
     temporal: Option<super::TemporalItem>,
     /// The run's clock selections of the declarations over a model subject,
     /// which the checker's S4 emit reads (FR-640).
@@ -213,7 +231,6 @@ impl<'a> ClauseSubject<'a> {
             .iter()
             .find(|node| node.identity() == key.node() && node.claim() == key.origin())
             .ok_or(ClauseItemRefusal::UnknownClause)?;
-        clause_name(node)?;
         Ok(Self {
             package,
             input: input.clone(),
@@ -222,7 +239,7 @@ impl<'a> ClauseSubject<'a> {
             provision,
             node,
             run,
-            proof_bounds,
+            proof_bounds: std::sync::Arc::new(proof_bounds),
             temporal: None,
             selections: clock_selections(package, provision),
         })
@@ -242,9 +259,9 @@ impl<'a> ClauseSubject<'a> {
     #[implements("FR-255-AC-49", "FR-259-AC-6", "FR-259-AC-7")]
     #[implements("FR-621-AC-37")]
     #[implements("FR-1030-AC-13")]
-    pub fn item(&self, index: RequestIndex) -> AnalyzeItem<'a> {
-        let subject = self.clone();
+    pub fn item(self, index: RequestIndex) -> AnalyzeItem<'a> {
         let claim = OccurrenceKey::new(self.node.identity().clone(), self.node.claim().clone());
+        let subject = self;
         let output_claim = claim.clone();
         AnalyzeItem::new_with_output_admission(
             index,
@@ -267,28 +284,58 @@ impl<'a> ClauseSubject<'a> {
                         )));
                     }
                 }
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let system = match owned_model(
                     subject.simulation(),
                     subject.temporal.as_ref(),
                     &subject.limits,
+                    &mut exec,
                 ) {
-                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
+                    Ok(system) => match system.with_proof_bounds(
+                        &subject.proof_bounds,
+                        exec.bounds(),
+                        exec.builder(),
+                    ) {
+                        Ok(system) => system,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )));
+                        }
+                    },
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
-                let Ok(letters) =
-                    system.clause_letters_with_identity(subject.node, system.identity_limits())
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let letters = match system.clause_letters_with_identity(
+                    subject.node,
+                    system.identity_limits(),
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
                 let item = || ModelCheckItem::Clause {
                     clause: subject.node.clause(),
                     letters: &letters,
                 };
-                let Some(mut certificate_subject) =
-                    super::checked_model_subject(&subject.model_subject())
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let model_subject = match subject.model_subject(&exec) {
+                    Ok(subject) => subject,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )));
+                    }
                 };
+                let mut certificate_subject =
+                    match super::checked_model_subject(&model_subject, &exec) {
+                        Ok(Some(subject)) => subject,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
+                    };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
                 let certificate_claim = fsl_replay::node_occurrence(subject.node);
@@ -302,7 +349,7 @@ impl<'a> ClauseSubject<'a> {
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &subject.selections,
-                            subject: subject.model_subject(),
+                            subject: model_subject,
                             item: item(),
                             max_depth: subject.run.max_depth,
                             limits: subject
@@ -344,24 +391,35 @@ impl<'a> ClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: subject.settlement_replay_data(None),
+                        value: subject.limits.value,
+                        replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
                     },
                     output_owner,
                     cancel,
                 )?;
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
-                        let over = model
+                        let over = match model
                             .counterexample()
                             .and_then(|found| found.over_binding.as_ref())
-                            .and_then(|instance| letters.instance_reference(instance));
+                        {
+                            Some(instance) => match letters.instance_reference(instance, &exec) {
+                                Ok(over) => over,
+                                Err(stop) => {
+                                    return EngineReport::Refused(
+                                        super::items::kernel_stop_refusal(stop),
+                                    );
+                                }
+                            },
+                            None => None,
+                        };
                         super::reference_output::clause(
                             &system,
                             model,
                             over,
                             None,
                             Some(&output_claim),
-                            cancel,
+                            &exec,
                         )
                     }
                     other => other,
@@ -404,17 +462,24 @@ impl<'a> ClauseSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.run.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
     }
 
-    fn model_subject(&self) -> fsl_eval::model_subject::ModelSubject<'a> {
-        fsl_eval::model_subject::ModelSubject {
+    fn model_subject(
+        &self,
+        exec: &EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::ModelSubject<'a>, filament_exact::Stop> {
+        let proof_bounds = self
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(fsl_eval::model_subject::ModelSubject {
             simulation: self.simulation(),
-            proof_bounds: self.proof_bounds.clone(),
-        }
+            proof_bounds,
+        })
     }
     fn settlement_clocks(&self) -> fsl_replay::SettlementClockSelection {
         let record = self.package.checker_record();
@@ -441,9 +506,10 @@ impl<'a> ClauseSubject<'a> {
     fn settlement_replay_data(
         &self,
         _timed: Option<fsl_replay::TimedReplay>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-        let name = clause_name(self.node)
-            .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
+        let name = clause_name(self.node, bounds, storage).map_err(clause_refusal)?;
         trace_replay_data(
             fsl_replay::TraceReplayRoute::Source {
                 bytes: self.provision.wire_entries(),
@@ -480,7 +546,9 @@ impl<'a> ClauseSubject<'a> {
         poll_replay_cancel(cancel)?;
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-        let name = clause_name(self.node).map_err(|_| fault("clause-name"))?;
+        let root = self.limits.route_root(cancel);
+        let exec = root.exec();
+        let name = clause_name(self.node, exec.bounds(), exec.builder()).map_err(clause_refusal)?;
         let identity = self.node.identity().clone();
         let inputs = ReplayInputs {
             cancel,
@@ -511,18 +579,26 @@ impl<'a> ClauseSubject<'a> {
         let envelope = match retained {
             Some(envelope) => envelope,
             None if clause_has_reference_literal(self.package.checker_record(), self.node) => {
-                replay_wire(&inputs, shape, payload, output_owner)?.1
+                replay_wire(&inputs, shape, payload)?.1
             }
-            None => return replay_over(&inputs, shape, payload, output_owner),
+            None => return replay_over(&inputs, shape, payload),
         };
-        let subject = fsl_replay::checked_subject(&self.simulation(), self.proof_bounds.clone())
+        let root = self.limits.route_root(inputs.cancel);
+        let mut exec = root.exec();
+        let proof_bounds = self
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|stop| replay_stop(stop, &exec))?;
+        let subject = fsl_replay::checked_subject(&self.simulation(), proof_bounds)
             .ok_or_else(|| fault("checked-source-subject"))?;
         fsl_replay::replay_checked_source_model_trace(
             &subject,
             &envelope,
             inputs.stutter_closure,
             effective_identity_limits(self.temporal.as_ref(), &self.limits),
-            inputs.cancel,
+            &mut exec,
         )
     }
 }
@@ -617,11 +693,15 @@ pub(crate) fn replay_budget(input: &ModelCheckInput<'_>) -> Option<ReferenceBudg
 #[implements("FR-128-AC-20")]
 pub(super) fn poll_replay_cancel(cancel: &filament_exact::Cancel) -> Result<(), ReplayRefusal> {
     if let Some(cause) = cancel.tripped() {
-        return Err(ReplayRefusal::Cancelled(cause));
+        return Err(ReplayRefusal::ValueMaterialization(
+            filament_exact::Stop::Cancelled { cause },
+        ));
     }
     if cancel.poll() {
         return Err(match cancel.tripped() {
-            Some(cause) => ReplayRefusal::Cancelled(cause),
+            Some(cause) => {
+                ReplayRefusal::ValueMaterialization(filament_exact::Stop::Cancelled { cause })
+            }
             None => ReplayRefusal::Fault(InternalFault::new(
                 "analyze",
                 "cancellation-has-its-original-cause",
@@ -687,7 +767,7 @@ pub(crate) fn trace_replay_data<'a>(
                 shape.members
             },
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.subject.meter),
+            run_limits: Some(limits.value),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
@@ -749,7 +829,6 @@ pub(super) fn replay_over(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
     payload: &TemporalCounterexample,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     poll_replay_cancel(inputs.cancel)?;
     if shape.members.function.is_some()
@@ -764,7 +843,7 @@ pub(super) fn replay_over(
         )
         .map_err(|_| fault("package-emission"))?;
         let package = read_package(emission.package().bytes(), inputs.limits)?;
-        let (wire, target, envelope) = request_and_envelope_model_subject(
+        let (wire, target, envelope, _documents_storage) = request_and_envelope_model_subject(
             WireParts {
                 package,
                 dependencies: crate::source_acquisition::dependency_wires(inputs.package),
@@ -774,10 +853,10 @@ pub(super) fn replay_over(
                 backend: inputs.backend,
                 invocation: inputs.invocation,
                 source_observation: inputs.source_observation,
+                cancel: inputs.cancel,
             },
             &shape.occurrence,
             payload,
-            output_owner,
         )?;
         return replay_model_subject(
             wire,
@@ -800,7 +879,7 @@ pub(super) fn replay_over(
             inputs.cancel,
         );
     }
-    let (wire, envelope) = replay_wire(inputs, shape, payload, output_owner)?;
+    let (wire, envelope, _documents_storage) = replay_wire(inputs, shape, payload)?;
     replay_model_trace_with_temporal_selections(
         wire,
         inputs.binding.packages,
@@ -877,21 +956,36 @@ pub(super) fn model_selections(
 
 /// Select the generated model-root occurrence for an internal model-derived replay.
 #[implements("FR-071-AC-34")]
+///
+/// # Errors
+///
+/// The kernel stop that ended forming the model root's key or occurrence.
 pub(crate) fn selected_model_subject_occurrence(
     input: &ModelCheckInput<'_>,
     package: &str,
-) -> Option<OccurrenceKey> {
-    input
+    exec: &EvalContext<'_>,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
+    let Some(selection) = input
         .model_selections
         .iter()
         .find(|selection| selection.identity == package)
-        .and_then(|selection| fsl_semantics::check::model_root_key(selection).ok())
-        .map(|root| {
-            OccurrenceKey::new(
-                root,
-                filament_exact::Origin::new(filament_exact::Role::new("generated"), 0),
-            )
-        })
+    else {
+        return Ok(None);
+    };
+    let root = fsl_semantics::check::model_root_key(selection, exec.bounds(), exec.builder())?;
+    OccurrenceKey::generated(root, exec.bounds(), exec.builder()).map(Some)
+}
+
+/// The replay refusal of a kernel `stop` met while preparing a replay: its
+/// portable record, or the native construction failure a stop that is no
+/// bound stop is.
+pub(super) fn replay_stop(stop: filament_exact::Stop, exec: &EvalContext<'_>) -> ReplayRefusal {
+    match exec.portable_stop(stop, None) {
+        Ok(record) => ReplayRefusal::Stopped(record),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop::from_stop(stop))
+        }
+    }
 }
 
 /// The emission refusal a replay met, if any.
@@ -974,15 +1068,15 @@ pub(crate) fn clock_selections(
 
 /// FR-128's replay request and witness envelope for `payload`, the
 /// counterexample of the item `shape` names.
-pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
+pub(super) fn replay_wire<'p, T: fsl_eval::simulation::SubjectTransition>(
     inputs: &ReplayInputs<'_, '_>,
     shape: ReplayShape,
-    payload: &TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    payload: &'p TemporalCounterexample<T>,
 ) -> Result<
     (
         ReplayRequestWire,
-        WitnessEnvelope<TemporalCounterexample<T>>,
+        WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -992,21 +1086,21 @@ pub(super) fn replay_wire<T: Clone + fsl_eval::simulation::SubjectTransition>(
         inputs.limits.subject.emit,
     )
     .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "package-emission")))?;
-    replay_wire_over(inputs, &emission, shape, payload, output_owner)
+    replay_wire_over(inputs, &emission, shape, payload)
 }
 
 /// [`replay_wire`] over an `emission` the caller already made, so a caller
 /// that keeps the emitter's typed refusal makes the emission itself.
-pub(super) fn replay_wire_over<T: Clone + fsl_eval::simulation::SubjectTransition>(
+pub(super) fn replay_wire_over<'p, T: fsl_eval::simulation::SubjectTransition>(
     inputs: &ReplayInputs<'_, '_>,
     emission: &fsl_package_base::Emission,
     shape: ReplayShape,
-    payload: &TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    payload: &'p TemporalCounterexample<T>,
 ) -> Result<
     (
         ReplayRequestWire,
-        WitnessEnvelope<TemporalCounterexample<T>>,
+        WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1021,10 +1115,10 @@ pub(super) fn replay_wire_over<T: Clone + fsl_eval::simulation::SubjectTransitio
             backend: inputs.backend,
             invocation: inputs.invocation,
             source_observation: inputs.source_observation,
+            cancel: inputs.cancel,
         },
         shape,
         payload,
-        output_owner,
     )
 }
 
@@ -1040,6 +1134,7 @@ pub(crate) struct WireParts<'r, 'a> {
     pub(crate) backend: &'static str,
     pub(crate) invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
     pub(crate) source_observation: Option<&'r fsl_semantics::model::observation::DocumentRef>,
+    pub(crate) cancel: &'r filament_exact::Cancel,
 }
 
 /// FR-128's replay request over `package` and the witness envelope of
@@ -1055,15 +1150,15 @@ pub(crate) struct WireParts<'r, 'a> {
     "FSpec-FR-207-AC-13",
     "FR-071-AC-33"
 )]
-pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
+pub(crate) fn request_and_envelope<'p, T: fsl_eval::simulation::SubjectTransition>(
     parts: WireParts<'_, '_>,
     shape: ReplayShape,
-    payload: &TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    payload: &'p TemporalCounterexample<T>,
 ) -> Result<
     (
         ReplayRequestWire,
-        WitnessEnvelope<TemporalCounterexample<T>>,
+        WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1076,7 +1171,11 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         backend,
         invocation,
         source_observation,
+        cancel,
     } = parts;
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
+    let (documents, documents_storage) = super::replay_documents(binding, &exec)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
     let wire = ReplayRequestWire {
@@ -1085,7 +1184,7 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         profile_selections: Vec::new(),
         dependencies,
         replay_target: shape.target.clone(),
-        source: ReplaySource::Witness(transcript()?),
+        source: ReplaySource::Witness(transcript()?).into(),
         invocation: shape
             .members
             .function
@@ -1112,34 +1211,32 @@ pub(crate) fn request_and_envelope<T: Clone + fsl_eval::simulation::SubjectTrans
         obligation_identity: ObligationIdentity::new(shape.node.clone(), None, 0),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.subject.meter,
+        value_limits: limits.value,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(binding, output_owner)?,
+        documents,
     };
-    let envelope = replay_envelope(&shape, payload, limits, backend)?;
-    Ok((wire, envelope))
+    let envelope = replay_envelope(&shape, payload, limits, backend, &exec)?;
+    Ok((wire, envelope, documents_storage))
 }
 
 /// FR-071-AC-34: construct the in-process request and envelope for a
 /// model-derived item, preserving its model-owned obligation identity and
 /// occurrence without creating an FR-323 target or invocation.
 #[implements("FR-071-AC-34", "FR-128-AC-19")]
-pub(crate) fn request_and_envelope_model_subject<
-    T: Clone + fsl_eval::simulation::SubjectTransition,
->(
+pub(crate) fn request_and_envelope_model_subject<'p, T: fsl_eval::simulation::SubjectTransition>(
     parts: WireParts<'_, '_>,
     occurrence: &OccurrenceKey,
-    payload: &TemporalCounterexample<T>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    payload: &'p TemporalCounterexample<T>,
 ) -> Result<
     (
         ReplayRequestWire,
         ModelSubjectTarget,
-        WitnessEnvelope<TemporalCounterexample<T>>,
+        WitnessEnvelope<&'p TemporalCounterexample<T>>,
+        filament_exact::StorageLease,
     ),
     ReplayRefusal,
 > {
@@ -1152,7 +1249,11 @@ pub(crate) fn request_and_envelope_model_subject<
         backend,
         invocation: _,
         source_observation: _,
+        cancel,
     } = parts;
+    let root = limits.route_root(cancel);
+    let exec = root.exec();
+    let (documents, documents_storage) = super::replay_documents(binding, &exec)?;
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let target = ModelSubjectTarget::from_occurrence(occurrence)
         .ok_or_else(|| fault("model-subject-occurrence"))?;
@@ -1166,20 +1267,20 @@ pub(crate) fn request_and_envelope_model_subject<
         profile_selections: Vec::new(),
         dependencies,
         replay_target: RequestTargetWire::default(),
-        source: ReplaySource::ModelTrace,
+        source: ReplaySource::ModelTrace.into(),
         invocation: None,
         observation: None,
         source_invocation: None,
         obligation_identity: identity.clone(),
         backend: backend.to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: limits.subject.meter,
+        value_limits: limits.value,
         stage_limits: limits.replay_stage_limits(),
         supplied_limits: None,
         object_environment: None,
         declared_domains: Vec::new(),
         byte_provision,
-        documents: super::replay_documents(binding, output_owner)?,
+        documents,
     };
     let envelope = WitnessEnvelope::reconstruct_model_subject(
         WitnessPacket {
@@ -1188,28 +1289,31 @@ pub(crate) fn request_and_envelope_model_subject<
             clause_node: Some(occurrence.node().clone()),
             replay_target: ReplayTargetMembers::default(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.subject.meter),
+            run_limits: Some(limits.value),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
             source: Some(EnvelopeSource::ModelTrace),
-            family_payload: Some(payload.clone()),
+            family_payload: Some(payload),
         },
         limits.replay,
         target.clone(),
+        exec.bounds(),
+        exec.builder(),
     )
     .map_err(|error| envelope_refusal(error, fault("model-subject-envelope")))?;
-    Ok((wire, target, envelope))
+    Ok((wire, target, envelope, documents_storage))
 }
 
 /// The same bounded envelope for byte-request and retained source replay.
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
-fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
+fn replay_envelope<'p, T: fsl_eval::simulation::SubjectTransition>(
     shape: &ReplayShape,
-    payload: &TemporalCounterexample<T>,
+    payload: &'p TemporalCounterexample<T>,
     limits: &AnalyzeLimits,
     backend: &'static str,
-) -> Result<WitnessEnvelope<TemporalCounterexample<T>>, ReplayRefusal> {
+    exec: &EvalContext<'_>,
+) -> Result<WitnessEnvelope<&'p TemporalCounterexample<T>>, ReplayRefusal> {
     let fault = |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
     let transcript = || Witness::parse(shape.transcript).map_err(|_| fault("transcript"));
     let envelope = WitnessEnvelope::reconstruct(
@@ -1219,14 +1323,16 @@ fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
             clause_node: Some(shape.node.clone()),
             replay_target: shape.members.clone(),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(limits.subject.meter),
+            run_limits: Some(limits.value),
             declared_domains: Some(Vec::new()),
             backend: Some(backend.to_owned()),
             trace_position: Some(None),
             source: Some(EnvelopeSource::Witness(transcript()?)),
-            family_payload: Some(payload.clone()),
+            family_payload: Some(payload),
         },
         limits.replay,
+        exec.bounds(),
+        exec.builder(),
     )
     .map_err(|error| envelope_refusal(error, fault("envelope")))?;
     Ok(envelope)
@@ -1235,11 +1341,11 @@ fn replay_envelope<T: Clone + fsl_eval::simulation::SubjectTransition>(
 /// A complete retained declaration can replay from its immutable source;
 /// it supplies no package bytes or admitted evaluation facts.
 #[implements("FR-621-AC-31", "FR-128-AC-18")]
-fn retained_replay_envelope(
+fn retained_replay_envelope<'p>(
     inputs: &ReplayInputs<'_, '_>,
     shape: &ReplayShape,
-    payload: &TemporalCounterexample,
-) -> Result<Option<WitnessEnvelope<TemporalCounterexample>>, ReplayRefusal> {
+    payload: &'p TemporalCounterexample,
+) -> Result<Option<WitnessEnvelope<&'p TemporalCounterexample>>, ReplayRefusal> {
     let fsl_package::AnalysisEmission::GraphOnly { graph, .. } =
         crate::provider::emit_selected_for_analysis(
             inputs.package,
@@ -1253,7 +1359,11 @@ fn retained_replay_envelope(
         fsl_package::EmissionIdentityKind::Temporal,
         &shape.occurrence,
     ) {
-        Ok(Some(_)) => replay_envelope(shape, payload, inputs.limits, inputs.backend).map(Some),
+        Ok(Some(_)) => {
+            let root = inputs.limits.route_root(inputs.cancel);
+            let exec = root.exec();
+            replay_envelope(shape, payload, inputs.limits, inputs.backend, &exec).map(Some)
+        }
         Ok(None) | Err(_) => Ok(None),
     }
 }
@@ -1261,10 +1371,25 @@ fn retained_replay_envelope(
 /// The `state_clause` target of a temporal clause: its declared name.
 pub(super) fn clause_name(
     node: &CheckedTemporalClauseNode,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<QualifiedName, ClauseItemRefusal> {
-    let segment =
-        Identifier::new(node.clause().name()).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
+    let segment = Identifier::construct(node.clause().name().to_owned(), bounds, storage).map_err(
+        |stop| match stop {
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
+                ClauseItemRefusal::UnnamedClause
+            }
+            stop => ClauseItemRefusal::Stopped(stop),
+        },
+    )?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
+}
+
+fn clause_refusal(refusal: ClauseItemRefusal) -> ReplayRefusal {
+    match refusal {
+        ClauseItemRefusal::Stopped(stop) => ReplayRefusal::ValueMaterialization(stop),
+        _ => ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")),
+    }
 }
 
 /// FR-850, FR-940: the inputs of one authored-clause item on the package
@@ -1283,7 +1408,7 @@ pub struct PackageClauseSubject<'a> {
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
     run: ClauseExplorationLimits,
-    proof_bounds: Vec<fsl_foundation::bound::ProofBound>,
+    proof_bounds: std::sync::Arc<Vec<fsl_foundation::bound::ProofBound>>,
     temporal: Option<super::TemporalItem>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
@@ -1312,6 +1437,8 @@ impl<'a> PackageClauseSubject<'a> {
         limits: AnalyzeLimits,
         claim: &OccurrenceKey,
         run: ClauseExplorationLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ClauseItemRefusal> {
         Self::new_with_invocation(
             super::PackageItemInputs {
@@ -1325,6 +1452,8 @@ impl<'a> PackageClauseSubject<'a> {
             },
             claim,
             run,
+            bounds,
+            storage,
         )
     }
 
@@ -1336,6 +1465,8 @@ impl<'a> PackageClauseSubject<'a> {
         inputs: super::PackageItemInputs<'a>,
         claim: &OccurrenceKey,
         run: ClauseExplorationLimits,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Self, ClauseItemRefusal> {
         let super::PackageItemInputs {
             input: package,
@@ -1353,14 +1484,19 @@ impl<'a> PackageClauseSubject<'a> {
             .ok_or(ClauseItemRefusal::UnknownClause)?;
         let positions = filament_semantic_value::checking::CheckingLimits::default().nodes();
         let (source_clause, facts) = if run.max_depth.is_some() {
-            package.temporal_run_clause_with_source(claim, positions)
+            package.temporal_run_clause_with_source(claim, positions, bounds, storage)
         } else {
-            package.temporal_clause_with_source(claim, positions)
+            package.temporal_clause_with_source(claim, positions, bounds, storage)
         }
         .map_err(ClauseItemRefusal::from)?;
-        let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
-            .map_err(|_| ClauseItemRefusal::UnknownClause)?;
-        named(source_clause.name())?;
+        let identity = fsl_replay::ClauseIdentity::of_admitted(
+            package.package(),
+            &source_clause,
+            bounds,
+            storage,
+        )
+        .map_err(|_| ClauseItemRefusal::UnknownClause)?;
+        named(source_clause.name(), bounds, storage)?;
         Ok(Self {
             input,
             source_clause,
@@ -1370,7 +1506,7 @@ impl<'a> PackageClauseSubject<'a> {
             binding,
             limits,
             run,
-            proof_bounds: Vec::new(),
+            proof_bounds: std::sync::Arc::new(Vec::new()),
             temporal: None,
             package_bytes,
             supply,
@@ -1398,8 +1534,8 @@ impl<'a> PackageClauseSubject<'a> {
     /// The subject with the request item's settings `temporal` and its
     /// explicit proof bounds, which the item runs under as
     /// [`ClauseSubject`]'s configured item does.
-    pub fn configured(mut self, temporal: super::TemporalItem) -> Self {
-        self.proof_bounds.clone_from(&temporal.proof_bounds);
+    pub fn configured(mut self, mut temporal: super::TemporalItem) -> Self {
+        self.proof_bounds = std::sync::Arc::new(std::mem::take(&mut temporal.proof_bounds));
         self.temporal = Some(temporal);
         self
     }
@@ -1418,7 +1554,7 @@ impl<'a> PackageClauseSubject<'a> {
             occurrence: self.occurrence,
             binding: self.binding,
             limits: self.limits,
-            form: self.temporal.unwrap_or_default(),
+            form: PackageProtocolForm::Owned(self.temporal.unwrap_or_default()),
             package_bytes: self.package_bytes,
             supply: self.supply,
             protocol,
@@ -1448,27 +1584,62 @@ impl<'a> PackageClauseSubject<'a> {
             en6::BACKEND_ID,
             move |cancel, _engine, request_claim, _diagnostic, output_owner| {
                 let subject = &self;
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let Some(binding) = subject.facts.time_binding() else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
-                let form = subject.temporal.clone().unwrap_or_default();
+                let form = match subject
+                    .temporal
+                    .as_ref()
+                    .map(|temporal| temporal.checked_copy(exec.bounds(), exec.builder()))
+                    .transpose()
+                {
+                    Ok(form) => form.unwrap_or_default(),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )))
+                    }
+                };
                 let simulation = subject.simulation();
-                let system = match owned_model(simulation.clone(), Some(&form), &subject.limits) {
-                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
+                let system = match owned_model(
+                    simulation.clone(),
+                    Some(&form),
+                    &subject.limits,
+                    &mut exec,
+                ) {
+                    Ok(system) => match system.with_proof_bounds(
+                        &subject.proof_bounds,
+                        exec.bounds(),
+                        exec.builder(),
+                    ) {
+                        Ok(system) => system,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )));
+                        }
+                    },
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed = match TimedSystem::with_max_clocks(&system, binding.model(), max_clocks)
-                {
-                    Ok(timed) => timed,
-                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
-                };
-                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                let timed =
+                    match TimedSystem::with_max_clocks(&system, binding.model(), max_clocks, &exec)
+                    {
+                        Ok(timed) => timed,
+                        Err(refusal) => {
+                            return Ok(EngineReport::Refused(subject_refusal(&refusal)))
+                        }
+                    };
+                let letters = match system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
                     system.identity_limits(),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
                 let Some(certificate_subject) =
                     fsl_replay::checked_subject(&simulation, Vec::new())
@@ -1479,6 +1650,7 @@ impl<'a> PackageClauseSubject<'a> {
                 let report = settle_zone_item_with_claim(
                     request_index,
                     TimedItem {
+                        value: subject.limits.value,
                         exploration: ExplorationLimits::default(),
                         request: ZoneCheckRequest {
                             subject: &timed,
@@ -1505,7 +1677,11 @@ impl<'a> PackageClauseSubject<'a> {
                             },
                         },
                         certificate_limits: certificate_limits(&bounds),
-                        replay: subject.settlement_replay_data(subject.replay_timing()),
+                        replay: subject.settlement_replay_data(
+                            subject.replay_timing(),
+                            exec.bounds(),
+                            exec.builder(),
+                        ),
                     },
                     output_owner,
                     cancel,
@@ -1554,30 +1730,59 @@ impl<'a> PackageClauseSubject<'a> {
                         )));
                     }
                 }
+                let root = subject.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let system = match owned_model(
                     subject.simulation(),
                     subject.temporal.as_ref(),
                     &subject.limits,
+                    &mut exec,
                 ) {
-                    Ok(system) => system.with_proof_bounds(&subject.proof_bounds),
+                    Ok(system) => match system.with_proof_bounds(
+                        &subject.proof_bounds,
+                        exec.bounds(),
+                        exec.builder(),
+                    ) {
+                        Ok(system) => system,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )));
+                        }
+                    },
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
-                let Ok(letters) = system.package_clause_letters_for_use_with_identity(
+                let letters = match system.package_clause_letters_for_use_with_identity(
                     &subject.source_clause,
                     &subject.occurrence,
                     system.identity_limits(),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                    &exec,
+                ) {
+                    Ok(letters) => letters,
+                    Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                 };
                 let item = || ModelCheckItem::Clause {
                     clause: &subject.source_clause,
                     letters: &letters,
                 };
-                let Some(mut certificate_subject) =
-                    super::checked_model_subject(&subject.model_subject())
-                else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let model_subject = match subject.model_subject(&exec) {
+                    Ok(subject) => subject,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )));
+                    }
                 };
+                let mut certificate_subject =
+                    match super::checked_model_subject(&model_subject, &exec) {
+                        Ok(Some(subject)) => subject,
+                        Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                                stop,
+                            )))
+                        }
+                    };
                 certificate_subject.binding.universe_selectors =
                     subject.binding.universe_selectors.clone();
                 let search = subject.limits.effective_model_check_search();
@@ -1590,7 +1795,7 @@ impl<'a> PackageClauseSubject<'a> {
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
                             workers: 1,
                             temporal_clock_selections: &[],
-                            subject: subject.model_subject(),
+                            subject: model_subject,
                             item: item(),
                             max_depth: subject.run.max_depth,
                             limits: subject
@@ -1632,7 +1837,8 @@ impl<'a> PackageClauseSubject<'a> {
                                 .unwrap_or_default(),
                         },
                         engines: subject.limits.engines,
-                        replay: subject.settlement_replay_data(None),
+                        value: subject.limits.value,
+                        replay: subject.settlement_replay_data(None, exec.bounds(), exec.builder()),
                     },
                     output_owner,
                     cancel,
@@ -1645,17 +1851,27 @@ impl<'a> PackageClauseSubject<'a> {
                 };
                 Ok(report.map_report(|report| match report {
                     EngineReport::Model(model) => {
-                        let over = model
+                        let over = match model
                             .counterexample()
                             .and_then(|found| found.over_binding.as_ref())
-                            .and_then(|instance| letters.instance_reference(instance));
+                        {
+                            Some(instance) => match letters.instance_reference(instance, &exec) {
+                                Ok(over) => over,
+                                Err(stop) => {
+                                    return EngineReport::Refused(
+                                        super::items::kernel_stop_refusal(stop),
+                                    );
+                                }
+                            },
+                            None => None,
+                        };
                         super::reference_output::clause(
                             &system,
                             model,
                             over,
                             None,
                             Some(&output_claim),
-                            cancel,
+                            &exec,
                         )
                     }
                     other => other,
@@ -1678,17 +1894,24 @@ impl<'a> PackageClauseSubject<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.run.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
     }
 
-    fn model_subject(&self) -> fsl_eval::model_subject::ModelSubject<'a> {
-        fsl_eval::model_subject::ModelSubject {
+    fn model_subject(
+        &self,
+        exec: &EvalContext<'_>,
+    ) -> Result<fsl_eval::model_subject::ModelSubject<'a>, filament_exact::Stop> {
+        let proof_bounds = self
+            .proof_bounds
+            .iter()
+            .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(fsl_eval::model_subject::ModelSubject {
             simulation: self.simulation(),
-            proof_bounds: self.proof_bounds.clone(),
-        }
+            proof_bounds,
+        })
     }
 
     /// Replays `payload`, a counterexample of this clause, from the package
@@ -1730,9 +1953,10 @@ impl<'a> PackageClauseSubject<'a> {
     fn settlement_replay_data(
         &self,
         timed: Option<fsl_replay::TimedReplay>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
-        let name = named(self.source_clause.name())
-            .map_err(|_| ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name")))?;
+        let name = named(self.source_clause.name(), bounds, storage).map_err(clause_refusal)?;
         let backend = if timed.is_some() {
             crate::zone_check::manifest::BACKEND_ID
         } else {
@@ -1767,11 +1991,14 @@ impl<'a> PackageClauseSubject<'a> {
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
         poll_replay_cancel(cancel)?;
+        let root = self.limits.route_root(cancel);
+        let mut exec = root.exec();
         let fault =
             |cause: &'static str| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
-        let name = named(self.source_clause.name()).map_err(|_| fault("clause-name"))?;
+        let name = named(self.source_clause.name(), exec.bounds(), exec.builder())
+            .map_err(clause_refusal)?;
         let package = read_package(self.package_bytes, &self.limits)?;
-        let (wire, envelope) = request_and_envelope(
+        let (wire, envelope, _documents_storage) = request_and_envelope(
             WireParts {
                 package,
                 dependencies: Vec::new(),
@@ -1789,6 +2016,7 @@ impl<'a> PackageClauseSubject<'a> {
                     None
                 },
                 source_observation: None,
+                cancel,
             },
             ReplayShape {
                 target: RequestTargetWire::state_clause(name.clone()),
@@ -1798,7 +2026,6 @@ impl<'a> PackageClauseSubject<'a> {
                 transcript: CLAUSE_TRANSCRIPT,
             },
             payload,
-            output_owner,
         )?;
         fsl_replay::replay_model_trace_from_package(
             fsl_replay::ReplayRequestInput {
@@ -1819,7 +2046,7 @@ impl<'a> PackageClauseSubject<'a> {
             fsl_replay::ReplayControls {
                 reference_budget: replay_budget(&self.input),
                 replay_limits: self.limits.replay,
-                cancel,
+                ctx: &mut exec,
             },
         )
     }
@@ -1827,6 +2054,22 @@ impl<'a> PackageClauseSubject<'a> {
 
 /// The package-native protocol item over either an authored temporal clause
 /// or a derived protocol freedom item.
+enum PackageProtocolForm<'a> {
+    Borrowed(&'a TemporalItem),
+    Owned(TemporalItem),
+}
+
+impl core::ops::Deref for PackageProtocolForm<'_> {
+    type Target = TemporalItem;
+
+    fn deref(&self) -> &Self::Target {
+        match self {
+            Self::Borrowed(form) => form,
+            Self::Owned(form) => form,
+        }
+    }
+}
+
 struct PackageProtocolWork<'a> {
     input: ModelCheckInput<'a>,
     clause: Option<filament_checked::model::temporal::CheckedTemporalClause>,
@@ -1834,7 +2077,7 @@ struct PackageProtocolWork<'a> {
     occurrence: OccurrenceKey,
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
-    form: TemporalItem,
+    form: PackageProtocolForm<'a>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
     protocol: ProtocolBinding,
@@ -1871,6 +2114,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
     binding: SubjectBinding<'a>,
     limits: AnalyzeLimits,
     selection: PackageProtocolSelection<'_>,
+    exec: &EvalContext<'_>,
 ) -> AnalyzeItem<'a> {
     let PackageProtocolSelection {
         claim,
@@ -1881,6 +2125,19 @@ pub(super) fn package_protocol_freedom_item<'a>(
         invocation,
         source_observation,
     } = selection;
+    let form = match form.checked_copy(exec.bounds(), exec.builder()) {
+        Ok(form) => form,
+        Err(stop) => {
+            return AnalyzeItem::new(
+                index,
+                Capability::TemporalSatisfaction,
+                CLAUSE_FAMILY,
+                Mode::Bounded,
+                en1::BACKEND_ID,
+                move |_| EngineReport::Refused(super::items::kernel_stop_refusal(stop)),
+            )
+        }
+    };
     PackageProtocolWork {
         input: package.input(),
         clause: None,
@@ -1888,7 +2145,7 @@ pub(super) fn package_protocol_freedom_item<'a>(
         occurrence: claim.clone(),
         binding,
         limits,
-        form: form.clone(),
+        form: PackageProtocolForm::Owned(form),
         package_bytes,
         supply,
         protocol,
@@ -1963,12 +2220,18 @@ impl<'a> PackageProtocolWork<'a> {
                         detail,
                     )));
                 };
+                let root = self.limits.route_root(cancel);
+                let mut exec = root.exec();
                 let program = match PackageProtocolProgram::new(
                     &self.input,
                     &self.protocol.protocol,
                     &self.protocol.memory,
+                    &exec,
                 ) {
                     Ok(program) => program,
+                    Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop)) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                    }
                     Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Unsupported(
                         operation,
                     )) => {
@@ -2015,7 +2278,18 @@ impl<'a> PackageProtocolWork<'a> {
                         failure,
                     }) => {
                         return Ok(EngineReport::Refused(
-                            super::items::package_parameter_type_refusal(&package, &node, &failure),
+                            super::items::package_parameter_type_refusal(
+                                &package,
+                                &node,
+                                &failure,
+                                exec.bounds(),
+                                exec.builder(),
+                            ),
+                        ));
+                    }
+                    Err(fsl_eval::simulation::protocol::PackageProgramRefusal::Stopped(stop)) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
                         ));
                     }
                     Err(_) => {
@@ -2031,32 +2305,57 @@ impl<'a> PackageProtocolWork<'a> {
                 };
                 let resolved_memory = program.memory.clone();
                 let loop_repeat = if matches!(self.form.item_kind, fsl_route::request::ItemKind::LoopInvariant | fsl_route::request::ItemKind::LoopTermination) {
-                    let repeat = self.input.package_owner().and_then(|owner| {
-                        program.form.controls.iter().find(|control| {
-                            control.operation
-                                == fsl_package::protocol_view::ControlOperation::Repeat
-                                && owner
-                                    .package()
-                                    .node_key(&control.node.node_id)
-                                    .as_ref()
-                                    == Some(self.occurrence.node())
-                        })
-                    });
-                    match repeat.map(|control| control.id) {
+                    let mut repeat = None;
+                    if let Some(owner) = self.input.package_owner() {
+                        for control in &program.form.controls {
+                            if control.operation
+                                != fsl_package::protocol_view::ControlOperation::Repeat
+                            {
+                                continue;
+                            }
+                            let node = match owner.package().node_key(
+                                &control.node.node_id,
+                                exec.bounds(),
+                                exec.builder(),
+                            ) {
+                                Ok(node) => node,
+                                Err(stop) => {
+                                    return Ok(EngineReport::Refused(
+                                        super::items::kernel_stop_refusal(stop),
+                                    ))
+                                }
+                            };
+                            if node.as_ref() == Some(self.occurrence.node()) {
+                                repeat = Some(control.id);
+                                break;
+                            }
+                        }
+                    }
+                    match repeat {
                         Some(repeat) => Some(repeat),
                         None => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                     }
                 } else { None };
                 drop(program);
                 let simulation = self.simulation();
-                let system = match owned_model(simulation.clone(), Some(&self.form), &self.limits) {
+                let system = match owned_model(
+                    simulation.clone(),
+                    Some(&self.form),
+                    &self.limits,
+                    &mut exec,
+                ) {
                     Ok(system) => system,
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let clause_letters = match self.clause.as_ref() {
-                    Some(clause) => match system.package_clause_letters_for_use_with_identity(clause, &self.occurrence, system.identity_limits()) {
+                    Some(clause) => match system.package_clause_letters_for_use_with_identity(
+                        clause,
+                        &self.occurrence,
+                        system.identity_limits(),
+                        &exec,
+                    ) {
                         Ok(letters) => Some(letters),
-                        Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                        Err(refusal) => return Ok(EngineReport::Refused(letters_refusal(refusal))),
                     },
                     None => None,
                 };
@@ -2078,19 +2377,41 @@ impl<'a> PackageProtocolWork<'a> {
                     }
                     (None, None) => ModelCheckItem::DeadlockFreedom,
                 };
-                let make_subject = || ProtocolSubject {
-                    model: ModelSubject {
-                        simulation: self.simulation(),
-                        proof_bounds: self.form.proof_bounds.clone(),
-                    },
-                    protocol: self.protocol.protocol.clone(),
-                    over: over.clone(),
-                    roles: self.protocol.roles.clone(),
-                    capacities: self.protocol.capacities.clone(),
-                    memory: resolved_memory.clone(),
+                let make_subject = || {
+                    let proof_bounds = self
+                        .form
+                        .proof_bounds
+                        .iter()
+                        .map(|bound| bound.checked_copy(exec.bounds(), exec.builder()))
+                        .collect::<Result<Vec<_>, _>>()?;
+                    Ok::<_, filament_exact::Stop>(ProtocolSubject {
+                        model: ModelSubject {
+                            simulation: self.simulation(),
+                            proof_bounds,
+                        },
+                        protocol: self.protocol.protocol.clone(),
+                        over: over.clone(),
+                        roles: self.protocol.roles.clone(),
+                        capacities: self.protocol.capacities.clone(),
+                        memory: resolved_memory.clone(),
+                    })
                 };
-                let run_subject = make_subject();
-                let certificate_subject = make_subject();
+                let run_subject = match make_subject() {
+                    Ok(subject) => subject,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
+                        ));
+                    }
+                };
+                let certificate_subject = match make_subject() {
+                    Ok(subject) => subject,
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
+                        ));
+                    }
+                };
                 let search = self.limits.effective_model_check_search();
                 let request = ProtocolCheckRequest {
                     fingerprint: search.fingerprint,
@@ -2107,8 +2428,23 @@ impl<'a> PackageProtocolWork<'a> {
                     max_live_instances: self.form.max_live_instances,
                     limits: self.form.limits,
                 };
-                let Some(certificate) = crate::model_check::protocol_certificate_request(certificate_subject, &[], make_item(), self.form.max_store_buffer, self.form.max_messages, self.form.max_live_instances, Some(&self.occurrence)) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                let certificate = match crate::model_check::protocol_certificate_request(
+                    certificate_subject,
+                    &exec,
+                    &[],
+                    make_item(),
+                    self.form.max_store_buffer,
+                    self.form.max_messages,
+                    self.form.max_live_instances,
+                    Some(&self.occurrence),
+                ) {
+                    Ok(Some(certificate)) => certificate,
+                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(
+                            super::items::kernel_stop_refusal(stop),
+                        ));
+                    }
                 };
                 let trace = ProtocolTraceSubject {
                     model: ModelTraceSubject {
@@ -2129,7 +2465,7 @@ impl<'a> PackageProtocolWork<'a> {
                     max_messages: self.form.max_messages,
                     max_live_instances: self.form.max_live_instances,
                 };
-                let replay = self.settlement_replay_data(&trace);
+                let replay = self.settlement_replay_data(&trace, cancel);
                 let transform = |report| match clause_letters
                     .as_ref()
                     .and_then(|letters| letters.take_use_failure())
@@ -2151,6 +2487,7 @@ impl<'a> PackageProtocolWork<'a> {
                         request,
                         certificate,
                         engines: self.limits.engines,
+                        value: self.limits.value,
                         replay,
                     },
                     super::items::ProtocolSettlementInputs {
@@ -2182,7 +2519,6 @@ impl<'a> PackageProtocolWork<'a> {
                 expansion: ExpansionLimits {
                     max_candidates: self.form.max_candidates,
                 },
-                meter: self.limits.subject.meter,
                 emit: self.limits.subject.emit,
             },
         }
@@ -2198,11 +2534,15 @@ impl<'a> PackageProtocolWork<'a> {
     fn settlement_replay_data(
         &self,
         trace: &ProtocolTraceSubject,
+        cancel: &filament_exact::Cancel,
     ) -> Result<fsl_replay::TraceReplayData<'a>, ReplayRefusal> {
+        let root = self.limits.route_root(cancel);
+        let exec = root.exec();
         let fault = |cause| ReplayRefusal::Fault(InternalFault::new("analyze", cause));
         let shape = match self.clause.as_ref() {
             Some(clause) => {
-                let name = named(clause.name()).map_err(|_| fault("clause-name"))?;
+                let name =
+                    named(clause.name(), exec.bounds(), exec.builder()).map_err(clause_refusal)?;
                 ReplayShape {
                     target: RequestTargetWire::state_clause(name.clone()),
                     members: ReplayTargetMembers::state_clause(name),
@@ -2212,9 +2552,13 @@ impl<'a> PackageProtocolWork<'a> {
                 }
             }
             None => {
-                let occurrence =
-                    selected_model_subject_occurrence(&self.input, &trace.over.population.package)
-                        .ok_or_else(|| fault("model-subject-root"))?;
+                let occurrence = selected_model_subject_occurrence(
+                    &self.input,
+                    &trace.over.population.package,
+                    &exec,
+                )
+                .map_err(|stop| replay_stop(stop, &exec))?
+                .ok_or_else(|| fault("model-subject-root"))?;
                 ReplayShape {
                     target: RequestTargetWire::default(),
                     members: Default::default(),
@@ -2240,8 +2584,18 @@ impl<'a> PackageProtocolWork<'a> {
 }
 
 /// The `state_clause` target of a checked temporal clause: its name.
-fn named(name: &str) -> Result<QualifiedName, ClauseItemRefusal> {
-    let segment = Identifier::new(name).map_err(|_| ClauseItemRefusal::UnnamedClause)?;
+fn named(
+    name: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<QualifiedName, ClauseItemRefusal> {
+    let segment =
+        Identifier::construct(name.to_owned(), bounds, storage).map_err(|stop| match stop {
+            filament_exact::Stop::Semantic(filament_exact::SemanticStop::InvalidIdentifier) => {
+                ClauseItemRefusal::UnnamedClause
+            }
+            stop => ClauseItemRefusal::Stopped(stop),
+        })?;
     QualifiedName::new(vec![segment]).map_err(|_| ClauseItemRefusal::UnnamedClause)
 }
 
@@ -2272,25 +2626,21 @@ mod tests {
         );
         let mut documents = crate::shared_world::ModelDocuments::new(document);
         let initial = vec![documents.start("owned-identity", &[("a", 0)])];
-        let subject = crate::counter::subject(
-            &package,
-            &documents,
-            initial,
-            &["a"],
-            crate::counter::UNLIMITED,
-        );
+        let subject = crate::counter::subject(&package, &documents, initial, &["a"]);
+        let root = crate::test_context::TestRoot::new();
+        let mut exec = root.exec();
         let defaults = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let baseline = owned_model(subject.simulation.clone(), None, &defaults)
-            .expect("the counter model admits");
+        let baseline = owned_model(subject.simulation.clone(), None, &defaults, &mut exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let state = baseline
-            .try_initial()
-            .expect("the initial states construct")
+            .try_initial(&mut exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_iter()
             .next()
             .expect("one root");
         let expected = baseline
-            .encoded_state_key(&state, baseline.identity_limits())
-            .expect("the complete canonical root");
+            .encoded_state_key(&state, baseline.identity_limits(), &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let exact = u64::try_from(expected.as_bytes().len()).expect("small counter key");
         let large = IdentityLimits::default().input_bytes + 1;
         for (item_bound, caller_bound, selected) in [
@@ -2315,14 +2665,22 @@ mod tests {
                 form.limits.identity.input_bytes = bound;
                 form
             });
-            let system = owned_model(subject.simulation.clone(), temporal.as_ref(), &limits)
-                .expect("the owned item model admits");
+            let system = owned_model(
+                subject.simulation.clone(),
+                temporal.as_ref(),
+                &limits,
+                &mut exec,
+            )
+            .unwrap_or_else(|error| std::panic::panic_any(error));
             assert_eq!(system.identity_limits().input_bytes, selected);
-            let result = system.encoded_state_key(&state, system.identity_limits());
+            let result = system.encoded_state_key(&state, system.identity_limits(), &exec);
             if selected >= exact {
-                assert_eq!(result.expect("the complete key fits"), expected);
+                assert_eq!(result.unwrap_or_else(|error| std::panic::panic_any(error)), expected);
             } else {
-                let Err(EncodingRefusal::Limit(limit)) = result else {
+                let Err(fsl_eval::simulation::StateKeyError::Encoding(EncodingRefusal::Limit(
+                    limit,
+                ))) = result
+                else {
                     panic!("the actual owned state writer must enforce its selected budget");
                 };
                 assert_eq!(limit.setting(), Setting::IdentityInputBytes);
@@ -2347,8 +2705,15 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
         ));
-        let packages = fsl_model_intake::package_input([model.as_slice()])
-            .expect("the existing Widget model admits");
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
 profile p = "filament.protocol.finite-global/v1";
@@ -2362,7 +2727,6 @@ protocol Flow using p over (input: M::Widget) on origin {
 }
 "#;
         let source = fsl_foundation::SourceIdentity::new("agent-ix", "replay-limit");
-        let cancel = filament_exact::Cancel::new();
         let spine = SpineLimits::default();
         let parsed = parse(
             &ParseRequest {
@@ -2373,10 +2737,10 @@ protocol Flow using p over (input: M::Widget) on origin {
             spine.source,
             &cancel,
         )
-        .expect("the source parses")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
-            .expect("the fixture model is selected")
+        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .into_value();
         let checked = check(
             &parsed,
@@ -2385,10 +2749,11 @@ protocol Flow using p over (input: M::Widget) on origin {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
-        .expect("the real source passes checking")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .into_value();
         let package = checked.package();
         let provision = super::super::SourceProvision::single(
@@ -2420,19 +2785,25 @@ protocol Flow using p over (input: M::Widget) on origin {
             source_observation: None,
         };
         let unavailable = UnavailableEmission::default();
-        let fault = complete_provision(
+        let clock_selections =
+            acquire_clock_selections(inputs.package, inputs.provision)
+                .unwrap_or_else(|error| std::panic::panic_any(error));
+        let fault = match complete_provision(
             crate::provider::package_provision_for_analysis(
                 inputs.package,
-                &acquire_clock_selections(inputs.package, inputs.provision)
-                    .expect("the protocol fixture has a checked clock selection"),
+                &clock_selections,
                 inputs.cancel,
                 inputs.limits.subject.emit,
             ),
             &unavailable,
-        )
-        .err()
-        .expect("a ten byte output limit refuses the package emission");
-        assert!(matches!(fault, ReplayRefusal::Fault(_)));
+        ) {
+            Err(fault) => fault,
+            Ok(_) => panic!("a ten byte output limit refuses the package emission"),
+        };
+        match fault {
+            ReplayRefusal::Fault(_) => {}
+            other => std::panic::panic_any(other),
+        }
         let kept = unavailable
             .take()
             .expect("the output limit stays typed for the item");
@@ -2460,7 +2831,14 @@ protocol Flow using p over (input: M::Widget) on origin {
             env!("CARGO_MANIFEST_DIR"),
             "/../tests/fixtures/spine-model.semantic-ir.json"
         ));
-        let packages = fsl_model_intake::package_input([model.as_slice()])
+        let cancel = filament_exact::Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let context = root.exec();
+        let packages = fsl_model_intake::package_input(
+            [model.as_slice()],
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the existing Widget model admits");
         let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
@@ -2479,7 +2857,6 @@ protocol Flow using p over (input: M::Widget) on origin {
 }
 "#;
         let source = fsl_foundation::SourceIdentity::new("agent-ix", "replay-clock-selection");
-        let cancel = filament_exact::Cancel::new();
         let spine = SpineLimits::default();
         let parsed = parse(
             &ParseRequest {
@@ -2492,7 +2869,7 @@ protocol Flow using p over (input: M::Widget) on origin {
         )
         .expect("the configured Await source parses")
         .into_value();
-        let models = select(&parsed, &packages, spine.model, &cancel)
+        let models = select(&parsed, &packages, spine.model, context.bounds(), context.builder())
             .expect("the fixture model is selected")
             .into_value();
         let checked = check(
@@ -2502,7 +2879,8 @@ protocol Flow using p over (input: M::Widget) on origin {
                 &models,
                 &DependencyInput::default(),
                 spine,
-                &cancel,
+                context.bounds(),
+                context.builder(),
             ),
         )
         .expect("the real source passes checking")
@@ -2540,13 +2918,6 @@ protocol Flow using p over (input: M::Widget) on origin {
             universes: vec![],
         };
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut replay_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: fsl_package_base::internal::emit_limit_values(&limits.subject.emit).0,
-            },
-        );
-        let output_owner = &mut replay_owner;
         let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
             authority: "agent-ix".to_owned(),
             identity: "ix://test/run".to_owned(),
@@ -2576,9 +2947,13 @@ protocol Flow using p over (input: M::Widget) on origin {
             .protocol_node_keys("Flow")
             .expect("the checked protocol identities");
         let anchor = keys.clause().clone().expect("the protocol clause identity");
-        let occurrence = OccurrenceKey::declaration(anchor.clone());
-        let target =
-            super::super::derived_item::derived_target().expect("the existing derived target");
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let occurrence = OccurrenceKey::declaration(anchor.clone(), exec.bounds(), exec.builder())
+            .expect("the declaration occurrence");
+        let target = super::super::derived_item::derived_target(exec.bounds(), exec.builder())
+            .expect("the derived target admits")
+            .expect("the existing derived target");
         // Only the emission is under test here; behavioral replay remains the
         // clocked timeout integration test's assertion over its real witness.
         let payload = TemporalCounterexample::<ProtocolTransition> {
@@ -2593,7 +2968,7 @@ protocol Flow using p over (input: M::Widget) on origin {
             final_delay: None,
             closure_stutters: Vec::new(),
         };
-        let (wire, _) = replay_wire(
+        let (wire, _, _) = replay_wire(
             &inputs,
             ReplayShape {
                 target: RequestTargetWire::function(target.clone(), occurrence.clone()),
@@ -2603,7 +2978,6 @@ protocol Flow using p over (input: M::Widget) on origin {
                 transcript: "<<<assertion|model_check|deadlock|>>>",
             },
             &payload,
-            output_owner,
         )
         .expect("the Source replay request emits its actual package");
         assert_eq!(wire.invocation.as_ref(), Some(&invocation));
@@ -2623,7 +2997,11 @@ protocol Flow using p over (input: M::Widget) on origin {
             fsl_package::V2ReadLimits::bounded(1 << 24),
         )
         .expect("the strict reader admits the actual replay emission");
-        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(bytes)
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+            bytes,
+            context.bounds(),
+            context.builder(),
+        )
             .expect("the replay package identities");
         let node = graph
             .wire_id(

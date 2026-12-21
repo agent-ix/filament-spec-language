@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Mixed class kernels, complete given support and source-only progress.
 
+use super::super::witness_run::{copy_path, copy_witness};
 use super::super::{is_refuted, relabelled, settle_limited, settle_witness_tampered};
 use super::{
     document_limits, key, model, parity, quantile, ratio, refutation, set_key, settle,
@@ -15,14 +16,14 @@ use fsl_replay::{
     ProbabilityCertificateRule, ProbabilityDocumentError, ProbabilityDocumentLimit, ProductAction,
     TerminalValue,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-fn checker_limits(world: &World) -> fsl_replay::ProbabilityDocumentLimits {
+fn checker_limits() -> fsl_replay::ProbabilityDocumentLimits {
     let mut limits = document_limits();
-    // The success cases offer the checked fixture's actual work allowance.
-    // The one-million-unit control below still exercises the finite stop.
-    limits.accounting.work_units = world.system().meter_limits().work_units;
+    limits.state_edge_visits =
+        fsl_analyze::exact_probabilistic::ExactProbLimits::default().max_state_edge_visits;
     limits
 }
 
@@ -41,7 +42,7 @@ fn check(
         claims,
         &identity,
         &serde_json::to_vec(doc).expect("document"),
-        checker_limits(world),
+        checker_limits(),
         &Cancel::new(),
     )
 }
@@ -146,13 +147,17 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
     )
     .with_initial_states(&[(2, false, false, false), (0, false, false, false)]);
     let system = world.system();
-    let initials = system.try_initial().expect("the initial states construct");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let initials = system
+        .try_initial(&mut exec)
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let model_keys = initials
         .iter()
         .map(|state| {
             system
-                .state_key(state, Default::default())
-                .expect("initial key")
+                .state_key(state, Default::default(), &exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0
         })
         .collect::<Vec<_>>();
@@ -226,8 +231,8 @@ fn mixed_elapsed_quantile_keeps_distinct_roots_and_refutes_from_the_nonzero_root
         assert_eq!(witness.paths.is_empty(), compact);
         assert_eq!(
             system
-                .state_key(&witness.initial, Default::default())
-                .expect("witness initial key")
+                .state_key(&witness.initial, Default::default(), &exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .0,
             model_keys[1],
             "the refutation retains initial tuple index one"
@@ -280,16 +285,17 @@ fn mixed_elapsed_workload_retains_residual_transform_optimization() {
 #[test]
 fn omitting_one_given_branch_cannot_refute_a_mixed_elapsed_quantile() {
     let world = race(&quantile("Refuted", "0.75", "<= 1 ms"));
+    let system = world.system();
     let mut witness = refutation(&world, "Refuted", ratio(1, 2));
     assert_eq!(witness.paths.len(), 2, "the complete two-draw policy tree");
     witness.paths.pop();
     parity(&settle_witness_tampered(&world, "Refuted", |offered| {
-        *offered = witness.clone();
+        *offered = copy_witness(&system, &witness);
     }));
     let mut repeated = refutation(&world, "Refuted", ratio(1, 2));
-    repeated.paths.push(repeated.paths[0].clone());
-    let record = settle_witness_tampered(&world, "Refuted", move |offered| {
-        *offered = repeated.clone();
+    repeated.paths.push(copy_path(&system, &repeated.paths[0]));
+    let record = settle_witness_tampered(&world, "Refuted", |offered| {
+        *offered = copy_witness(&system, &repeated);
     });
     assert!(
         matches!(
@@ -333,8 +339,9 @@ fn mixed_elapsed_checker_rejects_missing_or_repeated_rows_and_forged_elapsed_val
         );
     }
     let witness = refutation(&world, "Refuted", ratio(1, 2));
+    let system = world.system();
     for repeated in [false, true] {
-        let mut changed = witness.clone();
+        let mut changed = copy_witness(&system, &witness);
         let rows = changed
             .scheduler
             .iter_mut()
@@ -351,19 +358,15 @@ fn mixed_elapsed_checker_rejects_missing_or_repeated_rows_and_forged_elapsed_val
         } else {
             rows.pop();
         }
-        structural_refusal(&settle_witness_tampered(
-            &world,
-            "Refuted",
-            move |offered| {
-                *offered = changed.clone();
-            },
-        ));
+        structural_refusal(&settle_witness_tampered(&world, "Refuted", |offered| {
+            *offered = copy_witness(&system, &changed);
+        }));
     }
 }
 
 #[trace("FR-877-AC-22", "FR-921-AC-35")]
 #[test]
-fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuous_evidence() {
+fn mixed_elapsed_visit_limits_and_cancellation_cannot_accept_numeric_or_vacuous_evidence() {
     let world = race(&quantile("Upper", "0.5", ">= 1 ms"));
     let doc = proof(&world, "Upper", ratio(-1, 2), "upper");
     let bytes = serde_json::to_vec(&doc).expect("document");
@@ -376,16 +379,17 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
     let subject = world.checker();
     let run =
         |limits, cancel: &Cancel| subject.check_document(claims, &identity, &bytes, limits, cancel);
-    let limits = checker_limits(&world);
+    let limits = checker_limits();
     assert!(matches!(
         run(limits, &Cancel::new()),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
-    let bounded = run(document_limits(), &Cancel::new());
+    let mut bounded_limits = limits;
+    bounded_limits.state_edge_visits = 0;
+    let bounded = run(bounded_limits, &Cancel::new());
     assert!(
-        matches!(bounded, Err(ProbabilityDocumentError::Accounting(ref cause))
-        if cause.limit_kind == filament_exact::LimitKind::WorkUnits && cause.limit == 1_000_000),
-        "the original finite allowance remains a typed work stop: {bounded:?}"
+        matches!(bounded, Err(ProbabilityDocumentError::Stopped(_))),
+        "the bounded visit route stops without accepting evidence: {bounded:?}"
     );
     for (offered, expected) in [
         (
@@ -416,17 +420,9 @@ fn mixed_elapsed_checker_limits_and_cancellation_cannot_accept_numeric_or_vacuou
             "{expected:?}: {actual:?}"
         );
     }
-    let mut no_work = limits;
-    no_work.accounting.work_units = 0;
-    let actual = run(no_work, &Cancel::new());
-    assert!(
-        matches!(actual, Err(ProbabilityDocumentError::Accounting(_))),
-        "{actual:?}"
-    );
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Deadline);
+    let fixture = FixtureContext::new().with_deadline();
     assert!(matches!(
-        run(limits, &cancel),
+        run(limits, fixture.bounds().cancel()),
         Err(ProbabilityDocumentError::Cancelled(CancelCause::Deadline))
     ));
 }
@@ -501,8 +497,11 @@ fn a_compact_mixed_elapsed_refutation_keeps_whole_public_actions() {
                 .iter()
                 .all(|row| row.given.len() == 1 && row.free.len() == 1));
             let bytes = action.to_bytes().expect("class-row action writer");
+            let fixture = FixtureContext::new();
             assert_eq!(
-                ProductAction::parse(&bytes).expect("class-row action reader"),
+                ProductAction::parse(&bytes, fixture.bounds(), fixture.storage())
+                    .expect("class-row action reader")
+                    .expect("the fixture action is valid"),
                 *action
             );
         }

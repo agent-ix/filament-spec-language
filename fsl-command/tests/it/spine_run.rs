@@ -918,40 +918,12 @@ fn tc_451_step_5_function_shape_and_lookup_refusals() {
     );
 }
 
-/// FR-100-AC-6 (TC-451 step 7): `seven` with `call.accounting` `{"work_units": 0}` writes outcome
-/// `{"kind": "incomplete", "limit": "work_units"}` with its value and setting,
-/// exit 22.
-#[test]
-#[trace("TC-451", "FR-100-AC-6")]
-fn tc_451_step_7_zero_work_units_is_incomplete() {
-    let program = std::fs::read(RUN_FIXTURE).unwrap();
-    let directory = tempfile::tempdir().unwrap();
-    let mut request = call("seven", json!([]));
-    request["accounting"] = json!({"work_units": 0});
-    spine_run_request(directory.path(), &program, request);
-    let output = run(directory.path());
-    assert_eq!(
-        output.status.code(),
-        Some(22),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-    assert_eq!(
-        document["outcome"],
-        json!({
-            "kind": "incomplete", "limit": "work_units", "value": "0",
-            "setting": "accounting.work_units"
-        })
-    );
-}
-
 /// Environment switch that makes the test below act as its own child process.
 const COMMAND_CHILD: &str = "FSL_TC771_COMMAND_CHILD";
 
 /// FR-287-AC-2 (TC-771 step 2): `command` called in process, with no driver
-/// binary, maps a compile of `spine-compile.native` to FR-285 exit 0 and a
-/// `seven` run with `work_units` 0 to an incomplete outcome, exit 22, and
+/// binary, maps a compile of `spine-compile.native` and a completed `seven`
+/// run to FR-285 exit 0, and
 /// neither call writes a byte to stdout or stderr.  The test re-runs itself
 /// as a child process; the child prints a marker line before and after the
 /// two calls, and the parent asserts nothing sits between the markers on
@@ -976,8 +948,7 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
         )
         .unwrap();
         let program = std::fs::read(RUN_FIXTURE).unwrap();
-        let mut request = call("seven", json!([]));
-        request["accounting"] = json!({"work_units": 0});
+        let request = call("seven", json!([]));
         spine_run_request(directory.path(), &program, request);
 
         println!("{BEGIN}");
@@ -998,13 +969,10 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
         let bytes = compiled.unwrap_or_else(|refusal| panic!("compile refused: {refusal}"));
         assert!(!bytes.is_empty());
         let result = ran.unwrap_or_else(|refusal| panic!("run refused: {refusal}"));
-        assert_eq!(result.exit_code, 22);
+        assert_eq!(result.exit_code, 0);
         assert_eq!(
             result.value.as_value()["outcome"],
-            json!({
-                "kind": "incomplete", "limit": "work_units", "value": "0",
-                "setting": "accounting.work_units"
-            })
+            json!({"kind": "completed", "value": {"type": "integer", "value": "7"}})
         );
         return;
     }
@@ -1041,8 +1009,10 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
     }
 }
 
-/// FR-100-AC-13 (TC-921 step 5): `run_complete` forwards the supplied
-/// `integer_bits` limit through evaluation and reports the exhausted counter.
+/// FR-100-AC-13 (TC-921 step 5): the call's `integer_bits` value bound
+/// reaches evaluation. A literal that already fits still completes, while
+/// arithmetic whose result needs another bit is incomplete under a zero-bit
+/// bound and names `value.integer_bits`.
 #[test]
 #[trace("TC-921", "FR-100-AC-13")]
 fn native_run_integer_bits_limit_reaches_evaluation() {
@@ -1081,60 +1051,9 @@ fn native_run_integer_bits_limit_reaches_evaluation() {
         document["outcome"],
         json!({
             "kind": "incomplete", "limit": "integer_bits", "value": "0",
-            "setting": "accounting.integer_bits"
+            "setting": "value.integer_bits"
         })
     );
-}
-
-/// FR-100-AC-3 (TC-450 step 4): an `accounting` member `work_units` of
-/// `18446744073709551616` (above `u64::MAX`), `-1`, `1.5` or `null`, an
-/// `accounting` member `depth`, a member named twice, an `accounting` of
-/// `5`, and the legacy `call.work_units` each refuse `invalid-request` at stage
-/// `request`, exit 20 (FND-009/FND-018: `null` is a present key, not an
-/// absent one, and admits no `u64`).
-#[test]
-#[trace("TC-450", "FR-100-AC-3")]
-fn tc_450_step_4_malformed_work_units_refuses() {
-    let program = std::fs::read(SEVEN_FIXTURE).unwrap();
-    // `18446744073709551616` (2^64) does not fit `serde_json::Value`'s own
-    // `u64`/`i64`/`f64` number representation, so it is spliced into the
-    // request text directly rather than built through `json!`.
-    let accounting_spliced = [
-        r#""accounting":{"work_units":18446744073709551616}"#,
-        r#""accounting":{"work_units":-1}"#,
-        r#""accounting":{"work_units":1.5}"#,
-        r#""accounting":{"work_units":null}"#,
-        r#""accounting":{"depth":1}"#,
-        r#""accounting":{"work_units":1,"work_units":2}"#,
-        r#""accounting":5"#,
-        r#""work_units":0"#,
-    ];
-    for work_units in accounting_spliced {
-        let directory = tempfile::tempdir().unwrap();
-        std::fs::write(directory.path().join("program.native"), &program).unwrap();
-        let mut placeholder_call = call("seven", json!([]));
-        placeholder_call["accounting"] = json!({"work_units": 0});
-        let request = json!({"format":"native-run/1","request":{
-            "models":[],
-            "program":{"source":program_source()},
-            "call": placeholder_call,
-        }});
-        let text = serde_json::to_string(&request).unwrap().replacen(
-            "\"accounting\":{\"work_units\":0}",
-            work_units,
-            1,
-        );
-        std::fs::write(directory.path().join("request.json"), text).unwrap();
-        let output = run(directory.path());
-        assert_eq!(output.status.code(), Some(20), "{work_units}");
-        assert!(output.stdout.is_empty(), "{work_units}");
-        let failure: Value = serde_json::from_slice(&output.stderr).unwrap();
-        assert_eq!(
-            failure["code"], "invalid-request",
-            "{work_units}: {failure}"
-        );
-        assert_eq!(failure["stage"], "request", "{work_units}: {failure}");
-    }
 }
 
 /// FR-100-AC-4 (TC-451 step 4): an argument `value` of `true`, `"7"`, `1.5`
@@ -1227,24 +1146,25 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
 /// FR-100-AC-11 (TC-786 steps 2 and 3): each `run` exit status is FR-285's
 /// exit code of the outcome's category, and `fsl_replay::spine::run` over
 /// the same input reports a category whose exit code equals the command's:
-/// `invalid_runtime_input` 20 (an integer for the record parameter `p` included),
-/// `work_units` 0 22. The 21 of FR-650-AC-6 is the unit test of
+/// `invalid_runtime_input` 20 (an integer for the record parameter `p` included).
+/// The 21 of FR-650-AC-6 is the unit test of
 /// `run_value::Forms` over types with no run value form.
 #[test]
 #[trace("TC-786", "FR-100-AC-11")]
 fn tc_786_run_exit_statuses_come_from_the_exit_function() {
-    use fsl_replay::spine::{default_accounting, Call, CallArgument, DEFAULT_WORK_UNITS};
+    use fsl_replay::spine::{Call, CallArgument};
     let program = std::fs::read(RUN_FIXTURE).unwrap();
-    for (function, parameter, value, work_units, expected) in [
-        ("flag", Some("b"), 2_i64, DEFAULT_WORK_UNITS, 20),
-        ("id", Some("x"), 12_i64, DEFAULT_WORK_UNITS, 20),
-        ("corner", Some("p"), 0_i64, DEFAULT_WORK_UNITS, 20),
-        ("seven", None, 0_i64, 0, 22),
+    for (function, parameter, value, expected) in [
+        ("flag", Some("b"), 2_i64, 20),
+        ("id", Some("x"), 12_i64, 20),
+        ("corner", Some("p"), 0_i64, 20),
     ] {
         let arguments: Vec<CallArgument> = parameter
             .map(|parameter| CallArgument {
                 parameter: parameter.to_owned(),
-                value: filament_exact::Value::Integer(filament_exact::Integer::from(value)),
+                value: filament_exact::Value::Integer(
+                    fsl_replay_base::test_support::fixture_integer_value(i128::from(value)),
+                ),
             })
             .into_iter()
             .collect();
@@ -1257,7 +1177,6 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
                     .collect(),
             ),
         );
-        request["accounting"] = json!({"work_units": work_units});
         let directory = tempfile::tempdir().unwrap();
         spine_run_request(directory.path(), &program, request);
         let output = run(directory.path());
@@ -1273,18 +1192,12 @@ fn tc_786_run_exit_statuses_come_from_the_exit_function() {
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &Call {
-                clocks: Default::default(),
-                wire_arguments: Vec::new(),
-                canonical_values: false,
-                snapshot: None,
-                function: function.to_owned(),
+            &Call::new(
+                function.to_owned(),
                 arguments,
-                accounting: default_accounting(work_units),
-                supplied: Default::default(),
-                backend: filament_eval::ExecutionBackendChoice::Interpreter,
-                live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
-            },
+                fsl_foundation::default_value_limits(),
+                Default::default(),
+            ),
             &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
             &filament_exact::Cancel::new(),
         ))
@@ -1454,14 +1367,12 @@ fn run_recursion(n: i64, members: Value) -> (Option<i32>, Value, Value) {
 
 const ZERO: &str = "0";
 
-/// NFR-130-AC-3 (TC-2164): with `work_units` raised far past the call's
-/// work, the default live-occurrence limit stops a million-frame recursion;
-/// raising the limit lets it finish.
+/// NFR-130-AC-3 (TC-2164): the default live-occurrence limit stops a
+/// million-frame recursion; raising the limit lets it finish.
 #[trace("TC-2164", "NFR-130-AC-3")]
 #[test]
 fn native_run_live_occurrence_limit_stops_deep_recursion() {
-    let work = json!({"work_units": 100_000_000_000_u64});
-    let (code, document, stderr) = run_recursion(1_000_000, json!({"accounting": work}));
+    let (code, document, stderr) = run_recursion(1_000_000, json!({}));
     assert_eq!(code, Some(22), "{stderr}");
     assert_eq!(
         document["outcome"],
@@ -1472,7 +1383,7 @@ fn native_run_live_occurrence_limit_stops_deep_recursion() {
     );
     let (code, document, stderr) = run_recursion(
         1_000_000,
-        json!({"accounting": work, "evaluation": {"live_occurrences": 4_000_000}}),
+        json!({"evaluation": {"live_occurrences": 4_000_000}}),
     );
     assert_eq!(code, Some(0), "{stderr}");
     assert_eq!(

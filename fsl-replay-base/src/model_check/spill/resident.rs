@@ -65,14 +65,17 @@ impl Resident {
     /// A search without a ceiling makes no store reservation or scratch files.
     pub fn new(ceiling: Option<u64>) -> Self {
         let minimum = ceiling.map_or(0, |_| Self::minimum());
+        let peak = if ceiling.is_some_and(|limit| limit < minimum) {
+            0
+        } else {
+            minimum
+        };
+        #[cfg(feature = "test-support")]
+        crate::measurement_support::record_spill_resident_peak(peak);
         Self {
             ceiling,
             held: AtomicU64::new(minimum),
-            peak: AtomicU64::new(if ceiling.is_some_and(|limit| limit < minimum) {
-                0
-            } else {
-                minimum
-            }),
+            peak: AtomicU64::new(peak),
         }
     }
 
@@ -96,6 +99,8 @@ impl Resident {
             })
             .ok()?;
         self.peak.fetch_max(before + bytes, Ordering::Relaxed);
+        #[cfg(feature = "test-support")]
+        crate::measurement_support::record_spill_resident_peak(before + bytes);
         Some(Reservation { owner: self, bytes })
     }
 

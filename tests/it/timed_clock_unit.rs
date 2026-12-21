@@ -86,12 +86,18 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let packages =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).expect("no packages");
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("no packages");
     let models = admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("no model selection");
     let clocks = BTreeMap::from([(
@@ -106,6 +112,8 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
         built,
         models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles")
     .with_clock_configurations(&clocks);
@@ -113,17 +121,28 @@ fn interval_key(text: &str, clock_unit: &str) -> TimedIntervalKey {
     let [Ok((clause, facts))] = clauses.as_slice() else {
         panic!("one checked clause: {clauses:?}");
     };
-    let keys: Vec<TimedIntervalKey> = facts
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let mut keys: Vec<TimedIntervalKey> = facts
         .operators()
         .iter()
         .filter_map(|operator| {
-            fsl_semantics::check::timed_interval_key(clause, facts, operator.node)
+            fsl_semantics::check::timed_interval_key(
+                clause,
+                facts,
+                operator.node,
+                &bounds,
+                &storage,
+            )
+            .expect("timed interval copy fits fixture bounds")
         })
         .collect();
-    let [key] = keys.as_slice() else {
+    if keys.len() != 1 {
         panic!("one timed interval: {keys:?}");
-    };
-    key.clone()
+    }
+    keys.into_iter()
+        .next()
+        .expect("the one timed interval key is present")
 }
 
 #[test]
@@ -167,11 +186,13 @@ fn a_timed_configuration_fixes_the_binding_unit() {
     assert_ne!(us_bare, ms_bare, "equal bounds, unequal binding units");
     assert_ne!(us_bare.clock_binding(), ms_bare.clock_binding());
     // The binding is the clock role `plant` in its unit, never `model-steps`.
-    let text = |segment: &filament_exact::PathSegment| match segment {
-        filament_exact::PathSegment::Text(text) => text.clone(),
-        other => format!("{other:?}"),
+    let text = |segment: filament_exact::PathSegmentView<'_>| match segment {
+        filament_exact::PathSegmentView::Text(text) => text.to_owned(),
+        filament_exact::PathSegmentView::Node(_) => {
+            panic!("the clock binding path contains a nested node identity")
+        }
     };
-    let path: Vec<String> = ms_bare.clock_binding().path().iter().map(text).collect();
+    let path: Vec<String> = ms_bare.clock_binding().view().path().map(text).collect();
     assert_eq!(path, ["clock-binding", "role-clock", "plant", "ms"]);
 
     let unknown = compile(&unit("[0 ms, 200 ms]", ""), "minute");

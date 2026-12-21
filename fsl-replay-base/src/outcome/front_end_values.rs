@@ -151,7 +151,12 @@ impl OriginalLimit {
 
 impl core::fmt::Display for OriginalLimit {
     fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        write!(formatter, "{} ({}): ", Code::ResourceExhausted, self.cause())?;
+        write!(
+            formatter,
+            "{} ({}): ",
+            Code::ResourceExhausted,
+            self.cause()
+        )?;
         match *self {
             Self::SourceBytes { actual, maximum } => write!(
                 formatter,

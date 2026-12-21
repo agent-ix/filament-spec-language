@@ -12,7 +12,7 @@ use filament_contract_model::{
     PathConditionFrameId, RequirementExtent, RequirementItemRow, RequirementRecord as WireRecord,
     ValueValidityRecord,
 };
-use filament_exact::{NodeKey, PathSegment};
+use filament_exact::{Bounds, NodeKey, PathSegment, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
@@ -24,8 +24,8 @@ use ix_trace_rs::implements;
 
 use super::{
     body_reference_targets, checked_literal_json, checked_occurrence, claim_aggregate,
-    claim_binding, claim_literal, encoding, node_id, push_scalar_type, source_artifact,
-    EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
+    claim_binding, claim_literal, node_id, push_scalar_type, source_artifact,
+    Admission, EmitRefusal, OmissionCause, OmittedNode, GRAPH_V2,
 };
 
 mod frames;
@@ -36,6 +36,13 @@ type OperationRecords = HashMap<OccurrenceKey, OperationContractRecord>;
 
 /// The omitted graph nodes, each with its omission cause.
 type Omitted = HashMap<NodeKey, OmissionCause>;
+
+/// The nodes the package omits and the keys timed-model emission renamed.
+#[derive(Clone, Copy)]
+pub(super) struct Omissions<'a> {
+    pub(super) omitted: &'a Omitted,
+    pub(super) renamed: &'a [(NodeKey, NodeKey)],
+}
 
 /// The record nodes [`append`] writes, by claim, and the record nodes it
 /// omits because their owner function is omitted.
@@ -243,6 +250,8 @@ struct OperationContractKey<'a> {
     model_objects: &'a [NodeKey],
     populations: &'a [fsl_semantics::check::CheckedOperationPopulation],
     extent: &'a ClaimExtent,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 #[implements("FSpec-FR-825-AC-3")]
@@ -257,6 +266,8 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
         model_objects,
         populations,
         extent,
+        bounds,
+        storage,
     } = input;
     // `derived_node_key` writes the `claim`/`operation_contract` prefix.
     let mut operands = vec![
@@ -334,8 +345,10 @@ fn operation_contract_key(input: OperationContractKey<'_>) -> Result<NodeKey, Em
         "operation_contract",
         operands,
         0,
+        bounds,
+        storage,
     )
-    .map_err(encoding)
+    .map_err(EmitRefusal::from)
 }
 
 struct OperationContractAppend<'a> {
@@ -356,6 +369,8 @@ struct OperationContractAppend<'a> {
     text_type: &'a CheckedNodeId,
     integer: &'a CheckedNodeId,
     boolean: &'a CheckedNodeId,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
 }
 
 #[implements("FSpec-FR-825-AC-3")]
@@ -378,6 +393,8 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         text_type,
         integer,
         boolean,
+        bounds,
+        storage,
     } = input;
     let checked_occurrence = checked_occurrence(claim.origin()).ok_or(
         fsl_package_base::EmitRefusal::RequirementNotEmitted {
@@ -402,6 +419,8 @@ fn append_operation_contract(input: OperationContractAppend<'_>) -> Result<(), E
         model_objects: &model_object_keys,
         populations: &population_facts,
         extent: source.requirements().extent(),
+        bounds,
+        storage,
     })?;
     let id = node_id(ids, key);
     let claim_key = claim.node();
@@ -600,9 +619,11 @@ pub(super) fn append(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     regions: &impl Fn(&OccurrenceKey) -> Option<fsl_foundation::source::provenance::SourceRegion>,
-    omitted: &Omitted,
-    renamed: &[(NodeKey, NodeKey)],
+    omissions: Omissions<'_>,
+    admission: Admission<'_>,
 ) -> Result<Appended, EmitRefusal> {
+    let Admission { bounds, storage } = admission;
+    let Omissions { omitted, renamed } = omissions;
     let mut records = HashMap::new();
     let mut operation_records = HashMap::new();
     let mut omissions = Vec::new();
@@ -617,7 +638,7 @@ pub(super) fn append(
         });
     }
     let renumbering = if has_value_validity {
-        ordinals::renumber(ids, graph, nodes, source_map, omitted)?
+        ordinals::renumber(ids, graph, nodes, source_map, omitted, bounds, storage)?
     } else {
         ordinals::Renumbering::default()
     };
@@ -628,11 +649,11 @@ pub(super) fn append(
     };
     let integer = node_id(
         ids,
-        builtin_integer_type_key(graph.checked().package_name()).map_err(encoding)?,
+        builtin_integer_type_key(graph.checked().package_name(), bounds, storage)?,
     );
     let boolean = node_id(
         ids,
-        builtin_boolean_type_key(graph.checked().package_name()).map_err(encoding)?,
+        builtin_boolean_type_key(graph.checked().package_name(), bounds, storage)?,
     );
     let mut types_written = false;
     let mut operation_types_written = false;
@@ -641,7 +662,7 @@ pub(super) fn append(
     let mut owners = HashMap::<String, (NodeKey, CheckedNodeId)>::new();
     let text = node_id(
         ids,
-        builtin_string_type_key(graph.checked().package_name()).map_err(encoding)?,
+        builtin_string_type_key(graph.checked().package_name(), bounds, storage)?,
     );
     // FSpec FR-825 permits the original state-clause claim or operation
     // frame, never an expression to which timed lowering rewrote its key.
@@ -689,6 +710,8 @@ pub(super) fn append(
                 text_type: &text,
                 integer: &integer,
                 boolean: &boolean,
+                bounds,
+                storage,
             })?;
             continue;
         }
@@ -798,8 +821,9 @@ pub(super) fn append(
             "value_validity",
             operands,
             0,
-        )
-        .map_err(encoding)?;
+            bounds,
+            storage,
+        )?;
         let id = node_id(ids, key);
         if owner_omitted {
             omissions.push(fsl_package_base::internal::omitted_node(
@@ -914,9 +938,11 @@ pub(super) fn rows(
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     appended: &Appended,
     existing: &[RequirementItemRow],
-    omitted: &Omitted,
-    renamed: &[(NodeKey, NodeKey)],
+    omissions: Omissions<'_>,
+    admission: Admission<'_>,
 ) -> Result<Vec<RequirementItemRow>, EmitRefusal> {
+    let Admission { bounds, storage } = admission;
+    let Omissions { omitted, renamed } = omissions;
     let Appended {
         records,
         operation_records,
@@ -931,8 +957,13 @@ pub(super) fn rows(
         emitted
             .get(
                 &keys
-                    .key(id)
-                    .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+                    .key(id, bounds, storage)
+                    .map_err(|error| {
+                        super::wire_id_refusal(
+                            error,
+                            fsl_package_base::EmitRefusal::SourceMapInvariant,
+                        )
+                    })?,
             )
             .cloned()
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)
@@ -1142,6 +1173,8 @@ pub(super) fn frame_rows(
     ids: &StructuralIds,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
     frames: &[PathConditionFrame],
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<PathConditionFrame>, EmitRefusal> {
     let mut keys = ids.key_reader();
     frames
@@ -1150,8 +1183,13 @@ pub(super) fn frame_rows(
             let guard = emitted
                 .get(
                     &keys
-                        .key(&frame.guard)
-                        .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
+                        .key(&frame.guard, bounds, storage)
+                        .map_err(|error| {
+                            super::wire_id_refusal(
+                                error,
+                                fsl_package_base::EmitRefusal::SourceMapInvariant,
+                            )
+                        })?,
                 )
                 .cloned()
                 .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?;
@@ -1325,6 +1363,8 @@ pub(super) fn carry_rows(
     base: &filament_contract_model::CheckedPackageV2,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<CarriedRows, EmitRefusal> {
     let rows = base.requirement_items();
     if rows.is_empty() {
@@ -1417,17 +1457,24 @@ pub(super) fn carry_rows(
     // node as an operand (a call of a rekeyed entry), so the rows are put in
     // package order again by their final claim keys.
     let graph =
-        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id)).map_err(|_| {
-            fsl_package_base::EmitRefusal::RequirementRowCarry(
-                "the writer's graph ids do not resolve",
-            )
-        })?;
+        crate::wire_id::WireGraph::new(nodes.iter().map(|node| &node.node_id), bounds, storage)
+            .map_err(|error| {
+                super::wire_id_refusal(
+                    error,
+                    fsl_package_base::EmitRefusal::RequirementRowCarry(
+                        "the writer's graph ids do not resolve",
+                    ),
+                )
+            })?;
     let keyed = rows
         .into_iter()
         .map(|row| {
-            let key = graph.key(&row.claim).map_err(|_| {
-                fsl_package_base::EmitRefusal::RequirementRowCarry(
-                    "a carried row's claim is not a node of the graph",
+            let key = graph.key(&row.claim, bounds, storage).map_err(|error| {
+                super::wire_id_refusal(
+                    error,
+                    fsl_package_base::EmitRefusal::RequirementRowCarry(
+                        "a carried row's claim is not a node of the graph",
+                    ),
                 )
             })?;
             Ok((key, row))

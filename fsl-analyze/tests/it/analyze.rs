@@ -34,6 +34,7 @@ use fsl_replay::{
     InconclusiveCause, ModelCheckLimit, ModelCheckLimits, ModelCheckOutcome, ModelTraceObservation,
     ModelTraceValue, ProofBasis, RunStats, TemporalCounterexample, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use fsl_route::{request::ExtentClassification, routing::RouteDisposition};
 use fsl_route::{Candidate, EvidenceKind, ManifestMembers, Mode, ProviderOrigin};
 use fsl_semantics::check::capability_wire;
@@ -41,19 +42,20 @@ use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::trace;
 
 use crate::closure_certificate::world;
-use crate::counter::{clause_text, CONTRACT, UNLIMITED};
+use crate::counter::{clause_text, CONTRACT};
 use crate::derived_request_support::{counter_body, derived_deadlock};
 use crate::model_settle_support::{case, kernel_case, replay};
 use crate::provider_test_support::CountingUnknownProvider;
+use crate::route::TestRoot;
 
 fn index(at: usize) -> RequestIndex {
     RequestIndex::new(at)
 }
 
-/// The published limits with an unbounded evaluation meter.
+/// The published limits with generous value limits.
 fn unmetered_limits() -> AnalyzeLimits {
     let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    limits.subject.meter = crate::prob_world::UNLIMITED;
+    limits.value = crate::prob_world::UNLIMITED;
     limits
 }
 
@@ -79,7 +81,7 @@ fn value(record: &fsl_analyze::analyze::AnalyzeRecord) -> &TerminalValue {
 fn assert_same_measured_record(
     actual: &fsl_replay::TerminalRecord,
     expected: &fsl_replay::TerminalRecord,
-    output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    bounds: &filament_exact::Bounds,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(
@@ -128,7 +130,7 @@ fn assert_same_measured_record(
     let expected_warnings: Vec<_> = expected_terminal.warnings().collect();
     assert_eq!(actual_warnings.len(), expected_warnings.len());
     for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
-        assert!(actual.equal_using(expected, output_admission).unwrap());
+        assert!(actual.equal_using(expected, bounds).unwrap());
     }
     let (TerminalValue::Measured(actual), TerminalValue::Measured(expected)) =
         (actual_terminal.value(), expected_terminal.value())
@@ -188,10 +190,12 @@ fn a_broken_item_settles_refuted_and_its_counterexample_replays() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &en1(),
             vec![derived_deadlock(case.model_item())],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -238,6 +242,7 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![
@@ -253,7 +258,8 @@ fn three_items_give_three_records_the_first_unsupported_naming_its_kind() {
                 )
                 .expect("a clause run"),
             ],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -302,13 +308,7 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
     );
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = documents.start("binding", &[("c", 0)]);
-    let subject = crate::counter::subject(
-        &package,
-        &documents,
-        vec![initial.clone()],
-        &["c"],
-        UNLIMITED,
-    );
+    let subject = crate::counter::subject(&package, &documents, vec![initial.clone()], &["c"]);
     let mut binding = fsl_analyze::analyze::SubjectBinding {
         universe_selectors: Vec::new(),
         packages: &documents.packages,
@@ -366,7 +366,10 @@ fn analyze_refuses_an_undeclared_population_before_running_items() {
             .next()
             .expect("the unit has a checked node")
             .key(),
-    );
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the generated occurrence fits fixture bounds");
     let items = (0..3)
         .map(|request_index| NegotiatedItem {
             item: ClaimItem {
@@ -428,10 +431,12 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = TestRoot::new();
             analyze_items(
                 &en1(),
                 vec![model_item(index(0), item).expect("a clause run")],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -448,8 +453,7 @@ fn a_rejected_certificate_is_inconclusive_and_an_accepted_one_certified() {
     ));
 
     let mut foreign = invariant.model_item(&world, ModelCheckLimits::default());
-    foreign.certificate =
-        invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom, UNLIMITED);
+    foreign.certificate = invariant.request_with(&world, fsl_replay::CheckItem::DeadlockFreedom);
     let rejected = run(foreign);
     assert!(
         matches!(
@@ -485,10 +489,12 @@ fn a_proof_with_no_core_checker_settles_proved_uncertified_naming_its_engine() {
             );
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = TestRoot::new();
             analyze_items(
                 &en1(),
                 vec![model_item(index(0), item).expect("a clause run")],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -532,6 +538,7 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = crate::route::TestRoot::new();
         settle_model_check(
             ModelCheckOutcome::Violated {
                 counterexample: Box::new(payload),
@@ -543,9 +550,9 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
                 clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                 reading: None,
                 replay: Ok(case.replay_data()),
-                cancel: &Cancel::new(),
             },
             &mut output_admission,
+            &mut root.exec(),
         )
         .expect("the declared analysis output allowance admits this request")
     };
@@ -553,7 +560,8 @@ fn a_counterexample_settles_refuted_only_when_replay_reproduces_it() {
     assert!(matches!(
         run(|payload| {
             payload.prefix.pop();
-        }).value(),
+        })
+        .value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
     assert!(matches!(run(|_| {}).value(), TerminalValue::Refuted));
@@ -581,10 +589,12 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &en1(),
             vec![model_item(index(0), invariant.model_item(&world, limits)).expect("a clause run")],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -607,6 +617,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::with_cancel(&cancel);
         analyze_items(
             &en1(),
             vec![model_item(
@@ -615,6 +626,7 @@ fn a_state_budget_of_one_and_a_cancelled_handle_settle_incomplete() {
             )
             .expect("a clause run")],
             &cancel,
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -658,9 +670,14 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let settled = settle_model_check(
         ModelCheckOutcome::Violated {
-            counterexample: Box::new(counterexample.clone()),
+            counterexample: Box::new(
+                counterexample
+                    .copy_within(fixture_bounds(), fixture_storage())
+                    .expect("a bounded counterexample copy"),
+            ),
             stats: RunStats::default(),
         },
         fsl_replay::ModelSettlementRequest {
@@ -669,19 +686,21 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
             reading: None,
             replay: Ok(case.replay_data()),
-            cancel: &Cancel::new(),
         },
         &mut output_admission,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(settled.value(), TerminalValue::Refuted));
     // The undefined counterexample rides the record `analyze` settles for an
     // EN-1 item whose run violated it and whose replay reproduced it.
     let mut record = only({
+        let root = TestRoot::new();
         analyze_items(
             &en1(),
             vec![derived_deadlock(case.model_item())],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -691,14 +710,15 @@ fn an_undefined_claim_evaluation_settles_refuted_with_the_undefined_cause() {
     let (node, origin, _) = case
         .checked()
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("fixture occurrences admitted")
         .next()
         .expect("the package holds an occurrence");
     record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
         node, origin,
     ));
     let item = record
-        .outcome_item(case.checked(), &mut output_admission)
+        .outcome_item(case.checked(), &root.exec(), &mut output_admission)
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);
@@ -744,10 +764,12 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut record = only({
+        let root = TestRoot::new();
         analyze_items(
             &en1(),
             vec![derived_deadlock(case.model_item())],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -763,7 +785,8 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     let (node, origin, _) = case
         .checked()
         .checker_record()
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("fixture occurrences admitted")
         .next()
         .expect("the package holds an occurrence");
     record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
@@ -771,7 +794,11 @@ fn an_undefined_step_evaluation_settles_refuted_with_its_successor_and_transitio
     ));
 
     let item = record
-        .outcome_item(case.checked(), &mut output_admission)
+        .outcome_item(
+            case.checked(),
+            &TestRoot::new().exec(),
+            &mut output_admission,
+        )
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);
@@ -896,63 +923,70 @@ fn routed_service_items(world: &crate::prob_world::World, count: usize) -> Vec<N
         .collect()
 }
 
-fn run_provider(
+fn run_service_with_checkpoint(
     world: &crate::prob_world::World,
-    items: &[NegotiatedItem],
+    items: Vec<NegotiatedItem>,
     limits: &AnalyzeLimits,
-    cancel: &Cancel,
+    stop_at_second: Option<CancelCause>,
 ) -> Vec<fsl_replay::TerminalRecord> {
-    fsl_analyze::provider::run(
-        &world.package,
-        &world.binding(),
-        &world.extra.provision,
-        items,
-        &Engines::fsl().expect("they register"),
-        limits,
+    use fsl_analyze::analyze::document::{
+        settle_run_with_checkpoint, AnalyzeRun, ResolvedClaim, ResolvedItem, SubjectSelection,
+    };
+    let engines = Engines::fsl().expect("they register");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("a unique backend");
+    }
+    let binding = world.binding();
+    let subject = SubjectSelection::default_over(binding.snapshots);
+    let items = items
+        .into_iter()
+        .map(|routed| {
+            let candidates = registry.candidates_for_evidence(
+                routed.item.kind,
+                &fsl_route::ItemEvidence::Kind(EvidenceKind::Statistical),
+                routed.item.backend.as_ref(),
+            );
+            ResolvedItem::Claim(Box::new(ResolvedClaim {
+                item: routed.item,
+                claim_name: "Two".to_owned(),
+                candidates,
+                subject: subject.clone(),
+                unrouted: false,
+            }))
+        })
+        .collect();
+    let fixture = FixtureContext::new();
+    let cancel = fixture.bounds().cancel();
+    settle_run_with_checkpoint(
+        AnalyzeRun {
+            package: &world.package,
+            binding,
+            provision: world.extra.provision.clone(),
+            items,
+            engines: &engines,
+            limits: *limits,
+            certification: Default::default(),
+            invocation: None,
+            source_observation: None,
+            selections: &[],
+        },
+        &crate::analyze_cli_support::Fr290,
         cancel,
-        Default::default(),
+        fsl_replay::Operation::Analyze,
+        &|request_index| {
+            if request_index == index(1) {
+                if let Some(cause) = stop_at_second {
+                    cancel.cancel(cause);
+                }
+            }
+            cancel.tripped()
+        },
     )
+    .expect("the service analysis settles")
     .records
-}
-
-fn run_one_observed_service_item(
-    world: &crate::prob_world::World,
-    item: &NegotiatedItem,
-    limits: &AnalyzeLimits,
-) -> (Vec<fsl_replay::TerminalRecord>, usize) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-
-    let charges = Arc::new(AtomicUsize::new(0));
-    let observed_charges = Arc::clone(&charges);
-    let cancel = Cancel::observing(move || {
-        observed_charges.fetch_add(1, Ordering::Relaxed);
-    });
-    let records = run_provider(world, std::slice::from_ref(item), limits, &cancel);
-    (records, charges.load(Ordering::Relaxed))
-}
-
-fn cancel_after_charges(charges_before_cancel: usize, cause: CancelCause) -> Cancel {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
-
-    let handle = Arc::new(OnceLock::<Cancel>::new());
-    let handle_for_observer = Arc::clone(&handle);
-    let charges = Arc::new(AtomicUsize::new(0));
-    let observed_charges = Arc::clone(&charges);
-    let cancel = Cancel::observing(move || {
-        let charge = observed_charges.fetch_add(1, Ordering::Relaxed);
-        if charge >= charges_before_cancel {
-            handle_for_observer
-                .get()
-                .expect("the observed handle is initialized")
-                .cancel(cause);
-        }
-    });
-    handle
-        .set(cancel.clone())
-        .expect("the observed handle initializes once");
-    cancel
 }
 
 /// The `analyze` half of FR-280-AC-5 (TC-761 step 4); FR-280-AC-2 stays
@@ -1015,8 +1049,7 @@ fn analyze_and_the_provider_entry_settle_one_record_for_one_en4_item() {
     .records
     .remove(0);
 
-    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    assert_same_measured_record(&analyzed, &served, &mut comparison_output);
+    assert_same_measured_record(&analyzed, &served, &fixture_bounds());
     assert_eq!(analyzed.backend().map(BackendId::as_str), Some("en-4"));
     let TerminalValue::Measured(verdict) = analyzed.value() else {
         panic!("expected measured, got {:?}", analyzed.value());
@@ -1093,8 +1126,6 @@ fn provider_entry_settles_an_incomplete_binding_per_item() {
 fn provider_entry_refuses_undeclared_population_before_running_items_in_input_order() {
     use crate::prob_world::{self, World};
     use fsl_replay::{ProofRefusalCause, TerminalValue};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
 
     let claim = "probabilistic Two using ev on M over (s: M::Server) under Steady on origin \
          with alpha 0.01, beta 0.01, indifference 0.01 \
@@ -1108,7 +1139,7 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
         .push_str("/UndeclaredPopulation");
 
     let first = routed_service_item(&world);
-    let mut second = first.clone();
+    let mut second = routed_service_item(&world);
     second.item.request_index = index(1);
     let first = NegotiatedItem {
         item: ClaimItem {
@@ -1117,11 +1148,7 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
         },
         ..first
     };
-    let engine_charges = Arc::new(AtomicUsize::new(0));
-    let observed_charges = Arc::clone(&engine_charges);
-    let cancel = Cancel::observing(move || {
-        observed_charges.fetch_add(1, Ordering::Relaxed);
-    });
+    let fixture = FixtureContext::new();
     let records = fsl_analyze::provider::run(
         &world.package,
         &binding,
@@ -1129,7 +1156,7 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
         &[second, first],
         &Engines::fsl().expect("they register"),
         &unmetered_limits(),
-        &cancel,
+        fixture.bounds().cancel(),
         Default::default(),
     )
     .records;
@@ -1155,7 +1182,6 @@ fn provider_entry_refuses_undeclared_population_before_running_items_in_input_or
             Some("invalid_runtime_input/wrong-role-mapping".to_owned())
         );
     }
-    assert_eq!(engine_charges.load(Ordering::Relaxed), 0);
 }
 
 /// A zero-millisecond deadline is enforced by the frontend before entry.
@@ -1171,8 +1197,8 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
          { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
          until holds(s.phase = 2) within 10) <= 2 }\n";
     let world = World::new(&prob_world::service(claim));
-    let cancel = Cancel::new();
-    cancel.cancel(CancelCause::Deadline);
+    let fixture = FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel();
     let records = fsl_analyze::provider::run(
         &world.package,
         &world.binding(),
@@ -1183,7 +1209,7 @@ fn provider_entry_settles_a_zero_millisecond_deadline_as_incomplete() {
             deadline: DeadlineSupply::Milliseconds(0),
             ..unmetered_limits()
         },
-        &cancel,
+        cancel,
         Default::default(),
     )
     .records;
@@ -1216,23 +1242,21 @@ fn finite_deadline_preserves_settled_records_and_cancels_each_open_item() {
         deadline: DeadlineSupply::Milliseconds(60_000),
         ..unmetered_limits()
     };
-    let (completed, charges_before_next_item) = run_one_observed_service_item(
+    let completed = run_service_with_checkpoint(
         &world,
-        &items[0],
+        routed_service_items(&world, 1),
         &AnalyzeLimits {
             deadline: DeadlineSupply::Unbounded,
             ..limits
         },
+        None,
     );
-    assert!(charges_before_next_item > 0);
     assert!(matches!(completed[0].value(), TerminalValue::Measured(_)));
 
-    let cancel = cancel_after_charges(charges_before_next_item, CancelCause::Deadline);
-    let records = run_provider(&world, &items, &limits, &cancel);
+    let records = run_service_with_checkpoint(&world, items, &limits, Some(CancelCause::Deadline));
 
     assert_eq!(records.len(), 3);
-    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    assert_same_measured_record(&records[0], &completed[0], &mut comparison_output);
+    assert_same_measured_record(&records[0], &completed[0], &fixture_bounds());
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
@@ -1261,20 +1285,19 @@ fn caller_cancellation_preserves_settled_records_and_cause_for_open_items() {
         deadline: DeadlineSupply::Milliseconds(60_000),
         ..unmetered_limits()
     };
-    let (completed, charges_before_next_item) = run_one_observed_service_item(
+    let completed = run_service_with_checkpoint(
         &world,
-        &items[0],
+        routed_service_items(&world, 1),
         &AnalyzeLimits {
             deadline: DeadlineSupply::Unbounded,
             ..limits
         },
+        None,
     );
-    let cancel = cancel_after_charges(charges_before_next_item, CancelCause::Requested);
-    let records = run_provider(&world, &items, &limits, &cancel);
+    let records = run_service_with_checkpoint(&world, items, &limits, Some(CancelCause::Requested));
 
     assert_eq!(records.len(), 3);
-    let mut comparison_output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    assert_same_measured_record(&records[0], &completed[0], &mut comparison_output);
+    assert_same_measured_record(&records[0], &completed[0], &fixture_bounds());
     for record in &records[1..] {
         assert!(matches!(
             record.value(),
@@ -1299,25 +1322,29 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
          { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
          until holds(s.phase = 2) within 10) <= 2 }\n";
     let world = World::new(&prob_world::service(claim));
-    let mut items = routed_service_items(&world, 3);
-    let Some(ItemForm::Probabilistic(form)) = &mut items[0].item.form else {
-        panic!("a statistical item");
+    let limited_items = |count| {
+        let mut items = routed_service_items(&world, count);
+        let Some(ItemForm::Probabilistic(form)) = &mut items[0].item.form else {
+            panic!("a statistical item");
+        };
+        let ProbabilisticLimits::Statistical(limits) = &mut form.limits else {
+            panic!("statistical budgets");
+        };
+        limits.max_draws = 0;
+        items
     };
-    let ProbabilisticLimits::Statistical(limits) = &mut form.limits else {
-        panic!("statistical budgets");
-    };
-    limits.max_draws = 0;
     let limits = AnalyzeLimits {
         deadline: DeadlineSupply::Milliseconds(60_000),
         ..unmetered_limits()
     };
-    let (limited, charges_before_next_item) = run_one_observed_service_item(
+    let limited = run_service_with_checkpoint(
         &world,
-        &items[0],
+        limited_items(1),
         &AnalyzeLimits {
             deadline: DeadlineSupply::Unbounded,
             ..limits
         },
+        None,
     );
     assert!(matches!(
         limited[0].value(),
@@ -1327,8 +1354,12 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
         })
     ));
 
-    let cancel = cancel_after_charges(charges_before_next_item, CancelCause::Deadline);
-    let records = run_provider(&world, &items, &limits, &cancel);
+    let records = run_service_with_checkpoint(
+        &world,
+        limited_items(3),
+        &limits,
+        Some(CancelCause::Deadline),
+    );
 
     assert_eq!(records.len(), 3);
     assert_same_limited_value(&records[0], &limited[0]);
@@ -1340,47 +1371,6 @@ fn engine_limit_before_deadline_keeps_its_typed_result() {
             })
         ));
     }
-}
-
-/// TC-763: an accounting limit reached before the finite deadline keeps its
-/// typed limit result.
-#[trace("TC-763", "FR-281-AC-12")]
-#[test]
-fn accounting_limit_before_deadline_keeps_its_typed_result() {
-    use crate::prob_world::{self, World};
-    use filament_exact::LimitKind;
-    use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
-
-    let claim = "probabilistic Two using ev on M over (s: M::Server) under Steady on origin \
-         with alpha 0.01, beta 0.01, indifference 0.01 \
-         { quantile 0.95 of (accumulate duration from holds(s.phase = 1) \
-         until holds(s.phase = 2) within 10) <= 2 }\n";
-    let world = World::new(&prob_world::service(claim));
-    let items = routed_service_items(&world, 1);
-    let cancel = Cancel::new();
-    let mut limits = AnalyzeLimits {
-        deadline: DeadlineSupply::Milliseconds(60_000),
-        ..AnalyzeLimits::published(DeadlineSupply::Unbounded)
-    };
-    limits.subject.meter = filament_exact::ScalarLimits {
-        work_units: 1,
-        ..prob_world::UNLIMITED
-    };
-
-    let records = run_provider(&world, &items, &limits, &cancel);
-
-    assert_eq!(records.len(), 1);
-    assert!(matches!(
-        records[0].value(),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: ModelCheckLimit::EvaluationMeter {
-                counter: LimitKind::WorkUnits,
-            },
-            value: 1,
-            required: None,
-        })
-    ));
-    assert_eq!(cancel.cause(), None);
 }
 
 /// FR-507-AC-5 through `analyze`: aggregate availability is joined from the
@@ -1474,7 +1464,7 @@ fn published_limits_hold_the_tabulated_defaults() {
     replaced.subject.expansion = ExpansionLimits { max_candidates: 7 };
     assert_eq!(replaced.simulation, published.simulation);
     assert_eq!(replaced.position_limit, published.position_limit);
-    assert_eq!(replaced.subject.meter, published.subject.meter);
+    assert_eq!(replaced.value, published.value);
     assert_eq!(replaced.engines, published.engines);
     assert_eq!(replaced.deadline, DeadlineSupply::Unbounded);
 }

@@ -483,7 +483,9 @@ impl CompileRefusal {
                 UnitIntakeCause::Refused(refusals) => {
                     MissingSelection::of_model_refusal(&refusals[0])
                 }
-                UnitIntakeCause::Limit(_) | UnitIntakeCause::Invariant => None,
+                UnitIntakeCause::Limit(_)
+                | UnitIntakeCause::Invariant
+                | UnitIntakeCause::Stopped(_) => None,
             },
             Self::Extension(refusal) if refusal.code() == Code::MissingImport => {
                 Some(MissingSelection::ExtensionDefinition)
@@ -589,11 +591,24 @@ impl CompileRefusal {
                 | Setting::RenderOutputBytes
                 | Setting::PrepareCompileWorkUnits
                 | Setting::PrepareCodeBytes
+                // A lifecycle deadline is reported through CancelCause, never a compile limit.
+                | Setting::EvaluationDeadlineMs
                 // S0 extraction preflight limits are represented directly by
                 // OutcomeStage::S0 on the native-fence route, not by a
                 // front-end compile refusal.
                 | Setting::ExtractionSourceBytes
-                | Setting::ExtractionLines => {
+                | Setting::ExtractionLines
+                // Output admission is a request-level refusal, never a compile one.
+                | Setting::OutputProjectedNodes
+                // Kernel value refusals use the typed execution stop record.
+                | Setting::ValueIntegerBits
+                | Setting::ValueDecimalDigits
+                | Setting::ValueScaleExpansion
+                | Setting::ValueTextInputBytes
+                | Setting::ValueTextScalars
+                | Setting::ValueNormalizedScalars
+                | Setting::ValueUnitEdges
+                | Setting::ValueValueOccurrences => {
                     unreachable!(
                         "format, render, export and prepare limits are not compile refusals"
                     )
@@ -711,6 +726,10 @@ impl CompileRefusal {
                 | Setting::ZoneCheckMaxCheckWork
                 | Setting::TaskProductMaxWork
                 | Setting::AnalysisRetainedBytes
+                | Setting::StorageCheckerBytes
+                | Setting::StorageCacheBytes
+                | Setting::StorageSessionBytes
+                | Setting::StorageBuilderBytes
                 | Setting::CertificateCheckMaxCertificateEdges
                 | Setting::CertificateCheckMaxCertificateBytes
                 | Setting::CertificateCheckMaxWorkingBytes
@@ -816,7 +835,7 @@ impl CompileRefusal {
                             entry.code.as_str(),
                             region
                                 .as_ref()
-                                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+                                .map(OutcomeLocus::of_region),
                             intake_entry_message(&refusal.alias, entry),
                         )
                         .with_selection(MissingSelection::of_model_refusal(entry))
@@ -834,7 +853,7 @@ impl CompileRefusal {
                         error.cause.code().as_str(),
                         region
                             .as_ref()
-                            .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+                            .map(OutcomeLocus::of_region),
                         assembly_error_message(&error.cause),
                     )
                     .with_selection(MissingSelection::of_assembly_cause(&error.cause))
@@ -854,7 +873,6 @@ impl CompileRefusal {
             _ => vec![OutcomeDiagnostic::from_compile_refusal(self)],
         }
     }
-
 }
 
 /// Internal operations on [`CompileRefusal`] used by higher replay layers.

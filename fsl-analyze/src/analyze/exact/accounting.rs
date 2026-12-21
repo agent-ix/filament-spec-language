@@ -337,12 +337,17 @@ pub(super) fn bounded_stop(
             ModelCheckLimit::CertificateMaxWorkingBytes,
             limits.document.storage_bytes,
         ),
+        FhError::RationalBits { .. } => reached(
+            capture,
+            ModelCheckLimit::ExactProbMaxRationalBits,
+            limits.max_rational_bits,
+        ),
         FhError::InvalidState
         | FhError::MissingAction
         | FhError::InvalidProbability
         | FhError::Cycle
         | FhError::InvalidPrecision
-        | FhError::Cancelled(_) => {}
+        | FhError::Stopped(_) => {}
     }
 }
 
@@ -373,11 +378,9 @@ pub(super) fn unbounded_stop(
         | UnboundedError::MissingAction
         | UnboundedError::InvalidProbability
         | UnboundedError::Singular
-        | UnboundedError::WorkLimit
-        | UnboundedError::Accounting(_)
+        | UnboundedError::Stopped(_)
         | UnboundedError::MissingReward
-        | UnboundedError::ZeroWeightComponent
-        | UnboundedError::Cancelled(_) => {}
+        | UnboundedError::ZeroWeightComponent => {}
     }
 }
 

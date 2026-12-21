@@ -21,7 +21,7 @@ use fsl_foundation::selection::AuthoredProfileSelection;
 
 /// One `operation-body` the FR-091 assembler admitted: its target resolved
 /// to an operation of an admitted domain package, its body as S2 built it.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct OperationBodyDeclaration {
     /// The resolved operation's `DeclarationKey`: the identity the body is
     /// associated with and the only key anything joins it by.

@@ -15,9 +15,11 @@ use super::{
 };
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{CheckedOperationInterval, CheckedProtocolActivation};
+use filament_exact::{Bounds, StorageBudget};
 use filament_walk::{walk, Arena, Children, Id, Walk};
 use fsl_package::checked_views::{
     temporal_subject, ActivationArgument, FormulaNodeUse, FormulaOperation, OperatorDirection,
+    TemporalSubjectView,
 };
 use fsl_package::{CheckedTimeSourceKind, TimedModelNodes};
 use ix_trace_rs::implements;
@@ -509,14 +511,30 @@ pub(super) fn read(
     position: usize,
     timed_models: &[TimedModelNodes],
     target: Target,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<ClauseRead, super::LowerError> {
+    let node = graph.node(position);
+    let view = temporal_subject(graph.package, &node.node_id, bounds, storage)
+        .map_err(super::LowerError::Stopped)?
+        .map_err(|_| {
+            super::LowerError::Refused(refusal(
+                CONSTRUCT,
+                "a clause the package does not read as a temporal clause",
+            ))
+        })?;
+    read_view(graph, name, position, timed_models, target, view).map_err(Into::into)
+}
+
+fn read_view(
+    graph: &Graph<'_>,
+    name: &str,
+    position: usize,
+    timed_models: &[TimedModelNodes],
+    target: Target,
+    view: TemporalSubjectView<'_>,
 ) -> Lower<ClauseRead> {
     let node = graph.node(position);
-    let view = temporal_subject(graph.package, &node.node_id).map_err(|_| {
-        refusal(
-            CONSTRUCT,
-            "a clause the package does not read as a temporal clause",
-        )
-    })?;
     let activation_rows = graph.package.protocol_activation_relation();
     for protocol in view.requirements() {
         if let Some(row) = activation_rows

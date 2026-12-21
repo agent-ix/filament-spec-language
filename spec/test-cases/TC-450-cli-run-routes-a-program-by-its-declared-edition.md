@@ -32,10 +32,8 @@ Scope: FR-100-AC-1 to FR-100-AC-3 and FR-100-AC-25.
    `snapshots`, `invocations`, `limits.validation_work`,
    `limits.expression_steps`, program `clauses`, program `extraction`, and a
    `native-rule-model/1` model whose file holds malformed bytes added; then
-   with a `call.accounting` member `work_units` of
-   `18446744073709551616`, `-1`, `1.5` and `null`, with an `accounting`
-   member `depth`, with an `accounting` of `5`, and with a top-level
-   a legacy `work_units` member directly in `call`. Run the program
+   with `bounds` containing a negative, fractional or out-of-range limit, an
+   unknown bound name, or a malformed `bounds` value. Run the program
    `extraction` request twice more: through the command built with no
    features and through the command built with `--all-features`.
 5. Submit two native-run/1 requests with none of `call`, `clause` and

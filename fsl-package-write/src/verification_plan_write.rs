@@ -4,6 +4,7 @@
 use alloc::{string::String, vec, vec::Vec};
 use core::marker::PhantomData;
 use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment, CheckedOccurrence};
+use filament_exact::{Bounds, Identifier, SemanticStop, Stop, StorageBudget};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_semantics::check::claim_reads_clock;
 use ix_trace_rs::implements;
@@ -36,11 +37,14 @@ pub fn write_verification_plan(plan: &VerificationPlan) -> Result<Vec<u8>, serde
 /// # Errors
 ///
 /// [`clock_claim_unnamed`] when a step names a clock-reading probability
-/// claim: no plan is written.
+/// claim: no plan is written. The caller's stop when `bounds` or `storage`
+/// stops a lookup.
 #[implements("FR-254-AC-17")]
 #[implements("FR-753-AC-3", "FR-356-AC-14")]
 pub fn emit_verification_plans(
     package: &CheckedPackage,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<VerificationPlan>, EmitRefusal> {
     let graph = package.checker_record();
     if graph
@@ -96,7 +100,9 @@ pub fn emit_verification_plans(
                             &step.claim.segments,
                             &step.method.name,
                             source,
-                        )
+                            bounds,
+                            storage,
+                        )?
                         .ok_or(EmitRefusal::ProtocolResultInvariant)?;
                         let key = package
                             .checker_record()
@@ -161,29 +167,50 @@ fn claim_site(
     claim_segments: &[String],
     method: &str,
     source: &fsl_foundation::source::provenance::RawSourceRef,
-) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<(filament_exact::NodeKey, filament_exact::Origin)>, Stop> {
     let graph = package.checker_record();
     if let [qualifier, imported_name] = claim_segments {
-        let imported = graph.imported_graph_for_source(source, qualifier)?;
-        return claim_site_in_graph(imported, imported_name);
+        let Some(imported) = graph.imported_graph_for_source(source, qualifier) else {
+            return Ok(None);
+        };
+        return claim_site_in_graph(imported, imported_name, bounds, storage);
     }
     if method == "model_based_test" {
         if let [model, object, operation] = claim_segments {
-            let model = filament_exact::Identifier::new(model.clone()).ok()?;
-            let object = filament_exact::Identifier::new(object.clone()).ok()?;
-            let operation = filament_exact::Identifier::new(operation.clone()).ok()?;
-            let selection = graph.resolve_operation(&model, &object, &operation)?;
-            let (_, frame) = graph.operation_frame(&selection)?;
-            return Some((frame.frame(), frame.frame_origin().clone()));
+            let identifier = |text: &String| match Identifier::construct(
+                text.clone(),
+                bounds,
+                storage,
+            ) {
+                Ok(identifier) => Ok(Some(identifier)),
+                Err(Stop::Semantic(SemanticStop::InvalidIdentifier)) => Ok(None),
+                Err(stop) => Err(stop),
+            };
+            let (Some(model), Some(object), Some(operation)) =
+                (identifier(model)?, identifier(object)?, identifier(operation)?)
+            else {
+                return Ok(None);
+            };
+            let Some(selection) = graph.resolve_operation(&model, &object, &operation) else {
+                return Ok(None);
+            };
+            let Some((_, frame)) = graph.operation_frame(&selection, bounds, storage)? else {
+                return Ok(None);
+            };
+            return Ok(Some((frame.frame(), frame.frame_origin().clone())));
         }
     }
-    claim_site_in_graph(graph, claim_name)
+    claim_site_in_graph(graph, claim_name, bounds, storage)
 }
 
 fn claim_site_in_graph(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     name: &str,
-) -> Option<(filament_exact::NodeKey, filament_exact::Origin)> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<(filament_exact::NodeKey, filament_exact::Origin)>, Stop> {
     let split = |key: &filament_semantic_value::provenance::OccurrenceKey| {
         (key.node().clone(), key.origin().clone())
     };
@@ -193,25 +220,25 @@ fn claim_site_in_graph(
         .iter()
         .find(|clause| clause.clause().name() == name)
     {
-        return Some((clause.identity().clone(), clause.claim().clone()));
+        return Ok(Some((clause.identity().clone(), clause.claim().clone())));
     }
     if let Some(clause) = graph.checked().state_clause(name) {
-        return Some((clause.identity().clone(), clause.claim().clone()));
+        return Ok(Some((clause.identity().clone(), clause.claim().clone())));
     }
     if let Some(site) = graph
         .hybrid_claim_sites()
         .iter()
         .find(|site| site.name == name)
     {
-        return Some((site.identity.clone(), site.claim.clone()));
+        return Ok(Some((site.identity.clone(), site.claim.clone())));
     }
     if let Some(callable) = graph.checked().functions().callable(name) {
-        return graph
-            .occurrences()
+        return Ok(graph
+            .occurrences(bounds, storage)?
             .find(|(node, _, _)| node == callable.identity())
-            .map(|(node, origin, _)| (node, origin));
+            .map(|(node, origin, _)| (node, origin)));
     }
-    graph
+    Ok(graph
         .checked()
         .state_graph_claims()
         .iter()
@@ -243,7 +270,7 @@ fn claim_site_in_graph(
                 .find(|claim| claim.name() == name)
                 .and_then(|claim| claim.occurrence())
         })
-        .map(split)
+        .map(split))
 }
 
 #[ix_trace_rs::string_edge]

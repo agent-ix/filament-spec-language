@@ -4,14 +4,17 @@
 //! reader.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    read_checked_package_bounded, CheckedNodeId, CheckedPackageDispatchResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::{Cancel, Integer, Rational};
-use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
+use filament_exact::{Cancel, StorageBudget, StorageClass};
+use fsl_analyze::monitor_root::{
+    emit_plan_root, ModelStepOrder, ModelStepOrderError, PlanRoot, PlanRootRefusal, PlanRootRequest,
+};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::SpineLimits;
 use fsl_replay::{MonitorTarget, TimingObligationSettings};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::check::{CheckCause, TemporalCause};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
@@ -34,13 +37,27 @@ pub(crate) fn target() -> MonitorTarget {
     microsecond_target(ratio(0, 1), 2, 12, 3600)
 }
 
+fn bounded_model_step_order(
+    root: &PlanRoot,
+    limits: filament_canonical::Limits,
+) -> Result<ModelStepOrder, ModelStepOrderError> {
+    let route = crate::route::TestRoot::new();
+    let mut storage = StorageBudget::new(StorageClass::Builder, crate::route::STORAGE_BYTES);
+    root.model_step_order(limits, route.bounds(), &mut storage)
+}
+
 pub(crate) fn root_of(
     unit: &str,
     clause: &str,
     target: &MonitorTarget,
 ) -> Result<PlanRoot, PlanRootRefusal> {
     let domain = Domain::config_version();
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let name = LibraryName::new("fixture").unwrap();
     emit_plan_root(
@@ -54,6 +71,8 @@ pub(crate) fn root_of(
             clause,
             target,
             settings: &TimingObligationSettings::default(),
+            bounds: fixture_bounds(),
+            storage: fixture_storage(),
         },
         &Cancel::new(),
     )
@@ -70,7 +89,13 @@ pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<
     let mut evidence = evidence.clone();
     // A document the evidence already holds is the same document.
     let _ = evidence.insert_domain_package_document(domain.package, domain.document.clone());
-    match read_checked_package(bytes, LIMITS, &evidence) {
+    match read_checked_package_bounded(
+        bytes,
+        LIMITS,
+        &evidence,
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the strict reader did not admit the plan root: {other:?}"),
     }
@@ -103,7 +128,12 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
         "on origin",
     );
     let domain = Domain::config_version();
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let name = LibraryName::new("fixture").unwrap();
     let limits = SpineLimits::default();
@@ -118,21 +148,21 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
             clause: "C",
             target: &target(),
             settings: &TimingObligationSettings::default(),
+            bounds: fixture_bounds(),
+            storage: fixture_storage(),
         },
         &Cancel::new(),
     )
     .expect("the authentic monitor emits");
-    let read_limits = CheckedPackageReadLimits {
-        work: 1_000_000,
-        ..LIMITS
-    };
-    let package = match read_checked_package(
+    let package = match read_checked_package_bounded(
         root.emission().package().bytes(),
-        read_limits,
+        LIMITS,
         root.emission().evidence(),
+        fixture_bounds(),
+        fixture_storage(),
     ) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
-        other => panic!("the complete monitor must read within one million work units: {other:?}"),
+        other => panic!("the complete monitor must admit under fixture bounds: {other:?}"),
     };
     let plan = package.monitor_plans().next().expect("one authentic plan");
     let entries = [
@@ -279,7 +309,13 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
     stale["checked_term_data"]["body_locations"][row_index]["location"]["origin"]["function"] =
         serde_json::to_value(old_function).unwrap();
     let stale_bytes = serde_json::to_vec(&stale).unwrap();
-    match read_checked_package(&stale_bytes, read_limits, root.emission().evidence()) {
+    match read_checked_package_bounded(
+        &stale_bytes,
+        LIMITS,
+        root.emission().evidence(),
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
         CheckedPackageDispatchResult::Refused(refusal) => {
             assert_eq!(
                 refusal.code,
@@ -309,7 +345,14 @@ fn monitor_body_locations_follow_entry_rekeys_and_preserve_helper_origins() {
 
 fn json(root: &PlanRoot) -> serde_json::Value {
     // The resolved form: a node's ids name graph positions, not operand slots.
-    fsl_package::wire_id::resolved_package_value(root.emission().package().bytes()).unwrap()
+    let mut wire = serde_json::from_slice(root.emission().package().bytes()).unwrap();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap();
+    wire
 }
 
 /// The first of each kind of the plan root's keys: the root and its four
@@ -422,8 +465,11 @@ fn the_returned_plan_is_the_one_the_root_carries() {
     let unit = authored(ROOT_SHAPES[0]);
     let root = root_of(&unit, "C", &target()).unwrap();
     let again = root_of(&unit, "C", &target()).unwrap();
-    assert_eq!(root.plan(), again.plan());
-    assert_eq!(root.plan().id(), again.plan().id());
+    assert!(root
+        .plan()
+        .id()
+        .same(&again.plan().id(), fixture_bounds(), fixture_storage())
+        .expect("the original plans compare"));
     assert_eq!(root.plan().root_premises().counter, "counter");
     assert_eq!(root.obligations().len(), 2);
 }
@@ -544,9 +590,10 @@ fn ticks_beyond_the_program_integers_derive_no_plan() {
         "0".repeat(40)
     );
     let tiny_rate = MonitorTarget {
-        max_event_rate: Some(
-            Rational::new(Integer::from(1_i64), Integer::from(10_i128.pow(30))).expect("nonzero"),
-        ),
+        max_event_rate: Some(fsl_replay_base::test_support::fixture_rational(
+            1,
+            10_i128.pow(30),
+        )),
         ..target()
     };
     let refusal = root_of(&authored(&huge), "C", &tiny_rate).unwrap_err();
@@ -716,25 +763,48 @@ fn the_root_key_covers_the_bodies_of_called_helpers() {
     let again = root_of(&helper_unit(1, 2), "C", &target()).expect("base again");
     let atom = root_of(&helper_unit(2, 2), "C", &target()).expect("atom helper body");
     let guard = root_of(&helper_unit(1, 3), "C", &target()).expect("guard helper body");
-    assert_eq!(
-        one.plan().id(),
-        again.plan().id(),
+    assert!(
+        one.plan()
+            .id()
+            .same(&again.plan().id(), fixture_bounds(), fixture_storage())
+            .expect("fixture plans compare"),
         "an equal helper body gives an equal PlanId"
     );
     for (what, other) in [("atom", &atom), ("guard", &guard)] {
-        assert_eq!(
-            other.plan().program().atoms(),
-            one.plan().program().atoms(),
+        let atoms = other.plan().program().atoms();
+        let original_atoms = one.plan().program().atoms();
+        assert_eq!(atoms.len(), original_atoms.len());
+        assert!(
+            atoms.iter().zip(original_atoms).all(|(left, right)| left
+                .same(right, fixture_bounds(), fixture_storage())
+                .expect("fixture atoms compare")),
             "the {what} case keeps every atom body"
         );
-        assert_eq!(
-            other.plan().program().guard(),
-            one.plan().program().guard(),
+        let guard_atom = |program: &fsl_replay::MonitorProgram| {
+            let (body, slots) = program.guard().expect("the original clause has a guard");
+            fsl_replay::MonitorAtom::new(
+                fsl_replay::AtomId::new(0),
+                body.checked_copy(fixture_bounds(), fixture_storage())
+                    .expect("fixture guard fits"),
+                slots,
+            )
+        };
+        assert!(
+            guard_atom(other.plan().program())
+                .same(
+                    &guard_atom(one.plan().program()),
+                    fixture_bounds(),
+                    fixture_storage()
+                )
+                .expect("fixture guard comparisons fit"),
             "the {what} case keeps the guard body"
         );
-        assert_ne!(
-            other.plan().id(),
-            one.plan().id(),
+        assert!(
+            !other
+                .plan()
+                .id()
+                .same(&one.plan().id(), fixture_bounds(), fixture_storage())
+                .expect("fixture plans compare"),
             "a swapped {what} helper body changes the PlanId"
         );
     }
@@ -839,7 +909,12 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
     let emission = root.emission();
 
     let domain = Domain::config_version();
-    let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain.document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let source = SourceIdentity::new("agent-ix", "monitor-root");
     let cancel = Cancel::new();
     let parsed = fsl_replay::spine::parse(
@@ -854,11 +929,17 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
     .map_err(|_| "parses")
     .expect("the stage succeeds")
     .into_value();
-    let selected =
-        fsl_replay::spine::select(&parsed, &packages, SpineLimits::default().model, &cancel)
-            .map_err(|_| "selects")
-            .expect("the stage succeeds")
-            .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let selected = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        SpineLimits::default().model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(|_| "selects")
+    .expect("the stage succeeds")
+    .into_value();
     let acquisition = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -866,7 +947,8 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
             &selected,
             &fsl_replay::spine::DependencyInput::default(),
             SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(|_| "checks")
@@ -906,11 +988,12 @@ fn the_plan_root_retains_the_acquisitions_witness_rows() {
         assert!(known(row.checked_application()), "{row:?}");
         assert!(known(row.structural_node()), "{row:?}");
     }
-    filament_contract_model::SelectedExactIdentities::from_stage_rows(
+    filament_contract_model::SelectedExactIdentities::from_stage_rows_bounded(
         &package,
         emission.selected_exact_declaration_rows().iter().cloned(),
         emission.selected_exact_field_rows().iter().cloned(),
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("IR joins the retained exact rows to the plan-root package");
 }
@@ -952,25 +1035,38 @@ fn ir_source_record_rows(root: &PlanRoot) -> Vec<filament_contract_model::Select
 #[trace("TC-1081", "TC-1331", "FR-251-AC-44", "FR-531-AC-19", "FR-517-AC-23")]
 #[test]
 fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_them() {
-    use filament_contract_model::{ExactTypeProjectionErrorCode, SelectedExactIdentities};
-    let mut native_budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    use filament_contract_model::{
+        ExactTypeProjectionBoundedError, ExactTypeProjectionErrorCode, SelectedExactIdentities,
+    };
+    let bounds = fixture_bounds();
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
 
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).expect("the plan root");
     let package = admitted(&root);
     let rows = ir_source_record_rows(&root);
-    let handoff = fsl_package::identity_rows(&root.emission(), &package, &mut native_budget)
+    let handoff = fsl_package::identity_rows(
+        &root.emission(),
+        &package,
+        bounds,
+        &storage,
+    )
         .expect("the final emission retains required handoff facts");
     let bytes = handoff
-        .to_bytes(&package)
+        .to_bytes(&package, fixture_bounds(), fixture_storage())
         .expect("the source-record handoff encodes");
     let read = fsl_package::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("final renamed source rows join natively");
     assert_eq!(read.source_records(), rows);
-    assert_eq!(read.to_bytes(&package).unwrap(), bytes);
+    assert_eq!(
+        read.to_bytes(&package, fixture_bounds(), fixture_storage())
+            .unwrap(),
+        bytes
+    );
     let named = |record: &str| -> Vec<(String, String)> {
         let row = rows
             .iter()
@@ -1018,12 +1114,12 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
     );
 
     let joined = SelectedExactIdentities::empty()
-        .with_source_record_rows(&package, rows.clone(), &mut native_budget)
+        .with_source_record_rows_bounded(&package, rows.clone(), bounds, &storage)
         .expect("IR joins the retained source record rows");
     assert_eq!(joined.source_record_rows().count(), rows.len());
     for row in &rows {
         let projected = package
-            .project_exact_type(&row.structural_node, &joined, &mut native_budget)
+            .project_exact_type_bounded(&row.structural_node, &joined, bounds, &storage)
             .expect("the record projects");
         assert_eq!(projected.source_record_view(), Some(row));
     }
@@ -1039,8 +1135,11 @@ fn retained_source_record_rows_name_the_final_bindings_and_the_ir_join_accepts_t
         assert_ne!(original, row.members[member].admitted_name);
         row.members[member].admitted_name = original;
         let error = SelectedExactIdentities::empty()
-            .with_source_record_rows(&package, stale, &mut native_budget)
+            .with_source_record_rows_bounded(&package, stale, bounds, &storage)
             .expect_err("a base name is not the final binding name");
+        let ExactTypeProjectionBoundedError::Refused(error) = error else {
+            panic!("expected a mismatched identity witness: {error:?}");
+        };
         assert_eq!(
             error.code,
             ExactTypeProjectionErrorCode::MismatchedIdentityWitness
@@ -1101,8 +1200,11 @@ fn the_subject_occurrence_selects_the_emitted_clause_claim_after_the_writer_reke
 #[trace("TC-1021", "FR-092-AC-22")]
 #[test]
 fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them() {
-    use filament_contract_model::{ExactTypeProjectionErrorCode, SelectedExactIdentities};
-    let mut native_budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
+    use filament_contract_model::{
+        ExactTypeProjectionBoundedError, ExactTypeProjectionErrorCode, SelectedExactIdentities,
+    };
+    let bounds = fixture_bounds();
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000);
 
     let extra = "enum Color { RED, BLUE }\n\
         tuple Pair(Integer, Boolean);\n\
@@ -1119,17 +1221,17 @@ fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them(
     };
     assert!(declared("Pair") && declared("Triple"), "{rows:?}");
     let joined = SelectedExactIdentities::empty()
-        .with_source_tuple_rows(&package, rows.clone(), &mut native_budget)
+        .with_source_tuple_rows_bounded(&package, rows.clone(), bounds, &storage)
         .expect("IR joins the retained source tuple rows");
     for row in &rows {
         let projected = package
-            .project_exact_type(&row.structural_node, &joined, &mut native_budget)
+            .project_exact_type_bounded(&row.structural_node, &joined, bounds, &storage)
             .expect("the tuple projects");
         assert_eq!(projected.source_tuple_view(), Some(row));
     }
     // The enum and collection rows follow the same rekey.
     let enum_rows =
-        fsl_package::test_support::selected_source_enum_rows(root.emission(), &mut native_budget)
+        fsl_package::test_support::selected_source_enum_rows(root.emission(), bounds, &storage)
             .expect("budgeted enum rows");
     let color = enum_rows
         .iter()
@@ -1142,13 +1244,14 @@ fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them(
         })
         .expect("Color's row");
     let joined = SelectedExactIdentities::empty()
-        .with_source_enum_rows(&package, enum_rows.clone(), &mut native_budget)
+        .with_source_enum_rows_bounded(&package, enum_rows.clone(), bounds, &storage)
         .expect("IR joins the retained source enum rows");
     let projected = package
-        .project_exact_type(
+        .project_exact_type_bounded(
             &color.declaration.structural_node,
             &joined,
-            &mut native_budget,
+            bounds,
+            &storage,
         )
         .expect("the enum projects");
     assert_eq!(
@@ -1183,8 +1286,11 @@ fn retained_source_tuple_rows_follow_the_plan_root_and_the_ir_join_accepts_them(
     let mut permuted = triple.clone();
     permuted.positions.swap(0, 2);
     let error = SelectedExactIdentities::empty()
-        .with_source_tuple_rows(&package, [permuted], &mut native_budget)
+        .with_source_tuple_rows_bounded(&package, [permuted], bounds, &storage)
         .expect_err("permuted positions are refused");
+    let ExactTypeProjectionBoundedError::Refused(error) = error else {
+        panic!("expected a mismatched identity witness: {error:?}");
+    };
     assert_eq!(
         error.code,
         ExactTypeProjectionErrorCode::MismatchedIdentityWitness
@@ -1229,10 +1335,14 @@ fn the_actual_combined_checked_unit_retains_its_source_and_time_facts() {
     assert_eq!(source.unit, "ms");
     assert_eq!(
         source.model_node,
-        fsl_semantics::model::key::object_type_node_key(&filament_checked::key::DeclarationKey {
-            package: "example/config-version".to_owned(),
-            node: "ix://example/config-version/ConfigVersion".to_owned(),
-        })
+        fsl_semantics::model::key::object_type_node_key(
+            &filament_checked::key::DeclarationKey {
+                package: "example/config-version".to_owned(),
+                node: "ix://example/config-version/ConfigVersion".to_owned(),
+            },
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("the selected model object key")
     );
     assert_eq!(
@@ -1267,9 +1377,7 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     use fsl_analyze::monitor_root::ModelStepOrderRefusalCode;
     use fsl_package::wire_id::structural_id;
     let root = root_of(&authored(ROOT_SHAPES[0]), "C", &target()).unwrap();
-    let order = root
-        .model_step_order(filament_canonical::Limits::new(1 << 20))
-        .unwrap();
+    let order = bounded_model_step_order(&root, filament_canonical::Limits::new(1 << 20)).unwrap();
     let source = &root
         .checked_unit()
         .package()
@@ -1286,13 +1394,14 @@ fn model_step_order_is_a_complete_canonical_value_with_exact_encoding_limits() {
     assert_eq!(actual, expected);
     let size = u64::try_from(order.bytes().len()).unwrap();
     assert_eq!(
-        root.model_step_order(filament_canonical::Limits::new(size))
-            .unwrap(),
+        bounded_model_step_order(&root, filament_canonical::Limits::new(size)).unwrap(),
         order
     );
-    let error = root
-        .model_step_order(filament_canonical::Limits::new(size - 1))
-        .unwrap_err();
+    let error =
+        bounded_model_step_order(&root, filament_canonical::Limits::new(size - 1)).unwrap_err();
+    let ModelStepOrderError::Refused(error) = error else {
+        panic!("expected the canonical encoding refusal, got {error:?}");
+    };
     assert_eq!(error.code, ModelStepOrderRefusalCode::Encoding);
     let Some(filament_canonical::Error::Limit(limit)) = error.encoding else {
         panic!("the original native canonical limit is retained");
@@ -1325,9 +1434,8 @@ fn model_step_order_retains_digital_operation_and_period_and_distinguishes_sourc
     let mut values = Vec::new();
     for (index, unit) in units.iter().enumerate() {
         let root = root_of(unit, "C", &target()).unwrap();
-        let order = root
-            .model_step_order(filament_canonical::Limits::new(1 << 20))
-            .unwrap();
+        let order =
+            bounded_model_step_order(&root, filament_canonical::Limits::new(1 << 20)).unwrap();
         let source = &root
             .checked_unit()
             .package()
@@ -1390,12 +1498,8 @@ fn source_aliases_are_not_model_step_order_authority() {
         second.checked_unit().source().text()
     );
     assert_eq!(
-        first
-            .model_step_order(filament_canonical::Limits::new(1 << 20))
-            .unwrap(),
-        second
-            .model_step_order(filament_canonical::Limits::new(1 << 20))
-            .unwrap()
+        bounded_model_step_order(&first, filament_canonical::Limits::new(1 << 20)).unwrap(),
+        bounded_model_step_order(&second, filament_canonical::Limits::new(1 << 20)).unwrap()
     );
 }
 
@@ -1440,7 +1544,7 @@ enum ReachedModelType {
 /// Emits a monitor plan whose typed input reaches one model-owned type, then
 /// joins that type through the native selected monitor closure.
 fn reach_model_type(reached: ReachedModelType) {
-    use filament_contract_model::{NativeJoinBudget, SelectedMonitorClosureRows};
+    use filament_contract_model::{SelectedMonitorClosureRows, SelectedMonitorTypeClosureBoundedError};
     use serde_json::json;
 
     let union = !matches!(reached, ReachedModelType::Enum);
@@ -1502,7 +1606,12 @@ fn reach_model_type(reached: ReachedModelType) {
         .unwrap()
         .push(field);
     let bytes = serde_json::to_vec(&document).unwrap();
-    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let function = if union {
         format!("function reads using v({field_name}: M::{type_name}): Boolean pure {{ true }}")
     } else {
@@ -1527,6 +1636,8 @@ fn reach_model_type(reached: ReachedModelType) {
             clause: "C",
             target: &target(),
             settings: &TimingObligationSettings::default(),
+            bounds: fixture_bounds(),
+            storage: fixture_storage(),
         },
         &Cancel::new(),
     )
@@ -1539,7 +1650,7 @@ fn reach_model_type(reached: ReachedModelType) {
         names, render, spec_from_plan, ClauseSource, WIRE_FIELD_NAMES,
     };
     use fsl_replay::spine::{check, parse, select, DependencyInput, ParseRequest};
-    let mut spec = spec_from_plan(root.plan()).unwrap();
+    let mut spec = spec_from_plan(root.plan(), fixture_bounds(), fixture_storage()).unwrap();
     spec.clause = Some(ClauseSource {
         parameters: vec![(field_name.to_owned(), format!("M::{type_name}"))],
         atoms: spec
@@ -1564,7 +1675,8 @@ fn reach_model_type(reached: ReachedModelType) {
     )
     .unwrap()
     .into_value();
-    let models = select(&parsed, &packages, limits.model, &cancel)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
+    let models = select(&parsed, &packages, limits.model, fixture.bounds(), fixture.storage())
         .unwrap()
         .into_value();
     let checked = check(
@@ -1574,7 +1686,8 @@ fn reach_model_type(reached: ReachedModelType) {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .unwrap()
@@ -1628,22 +1741,30 @@ fn reach_model_type(reached: ReachedModelType) {
         },
         limits.imports,
         limits.package.emit(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("genuine typed snapshot plan emits");
-    let package =
-        match read_checked_package(emission.package().bytes(), LIMITS, emission.evidence()) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
-            other => panic!("the genuine custom-domain plan root must read: {other:?}"),
-        };
-    let mut budget = NativeJoinBudget::new(100_000_000, 100_000_000);
-    let identities = fsl_package::identity_rows(&emission, &package, &mut budget)
+    let package = match read_checked_package_bounded(
+        emission.package().bytes(),
+        LIMITS,
+        emission.evidence(),
+        fixture_bounds(),
+        fixture_storage(),
+    ) {
+        CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        other => panic!("the genuine custom-domain plan root must read: {other:?}"),
+    };
+    let bounds = fixture_bounds();
+    let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 100_000_000);
+    let identities = fsl_package::identity_rows(&emission, &package, bounds, &storage)
         .expect("same-emission identity rows");
-    let equality = fsl_package::equality_witness(&emission, &package, &mut budget)
+    let equality = fsl_package::equality_witness(&emission, &package, bounds, &storage)
         .expect("same-emission equality rows");
-    let enums = fsl_package::test_support::selected_source_enum_rows(&emission, &mut budget)
+    let enums = fsl_package::test_support::selected_source_enum_rows(&emission, bounds, &storage)
         .expect("source enum adapter");
     let model_shapes =
-        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, &mut budget)
+        fsl_package::test_support::selected_ir_model_enum_shape_rows(&emission, bounds, &storage)
             .expect("model enum adapter");
     assert_eq!(
         model_shapes.len(),
@@ -1657,7 +1778,8 @@ fn reach_model_type(reached: ReachedModelType) {
         .map(|(index, row)| {
             fsl_package::test_support::selected_source_collection_row_to_ir(
                 row,
-                &mut budget,
+                bounds,
+                &storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::AdapterRow(index),
                     form: "monitor_source_collection_row",
@@ -1666,7 +1788,6 @@ fn reach_model_type(reached: ReachedModelType) {
             .expect("monitor result sequence converts")
         })
         .collect();
-    let prefix = budget.consumed();
     let plan = package
         .monitor_plans()
         .next()
@@ -1674,8 +1795,7 @@ fn reach_model_type(reached: ReachedModelType) {
     // The order value is FSL's model-step order for this root; the progress
     // association is the real observation owner's admitted value for the
     // root's own claim row. IR borrows both without decoding them.
-    let order = root
-        .model_step_order(filament_canonical::Limits::new(1 << 20))
+    let order = bounded_model_step_order(&root, filament_canonical::Limits::new(1 << 20))
         .expect("FSL admits the model-step order");
     let (progress, _subject) =
         crate::monitor_authority::observation::admitted(Some(vec![crate::monitor_authority::row(
@@ -1708,33 +1828,34 @@ fn reach_model_type(reached: ReachedModelType) {
         ReachedModelType::Union => emission.selected_model_union_rows(),
         ReachedModelType::Enum | ReachedModelType::UnionWithoutRows => &[],
     };
-    let closure = plan.project_selected_type_closure(
-        SelectedMonitorClosureRows {
-            declarations: identities.declarations(),
-            fields: identities.fields(),
-            model_tuples: emission.selected_tuple_declaration_rows(),
-            model_unions: union_rows,
-            source_units: emission.selected_source_unit_rows(),
-            model_enum_declarations: emission.selected_model_enum_declaration_rows(),
-            model_enum_members: emission.selected_model_enum_member_rows(),
-            model_enum_shapes: &model_shapes,
-            source_records: identities.source_records(),
-            source_tuples: emission.selected_source_tuple_rows(),
-            source_unions: identities.source_unions(),
-            source_enums: &enums,
-            source_collections: &collections,
-            equality_applications: equality.applications(),
-            equality_facts: equality.facts(),
-            authority: &authority,
-        },
-        &mut budget,
-    );
+    let rows = SelectedMonitorClosureRows {
+        declarations: identities.declarations(),
+        fields: identities.fields(),
+        model_tuples: emission.selected_tuple_declaration_rows(),
+        model_unions: union_rows,
+        source_units: emission.selected_source_unit_rows(),
+        model_enum_declarations: emission.selected_model_enum_declaration_rows(),
+        model_enum_members: emission.selected_model_enum_member_rows(),
+        model_enum_shapes: &model_shapes,
+        source_records: identities.source_records(),
+        source_tuples: emission.selected_source_tuple_rows(),
+        source_unions: identities.source_unions(),
+        source_enums: &enums,
+        source_collections: &collections,
+        equality_applications: equality.applications(),
+        equality_facts: equality.facts(),
+        authority: &authority,
+    };
+    let closure = plan.project_selected_type_closure_bounded(rows, bounds, &storage);
     if matches!(reached, ReachedModelType::UnionWithoutRows) {
         assert!(
             !emission.selected_model_union_rows().is_empty(),
             "the emission produced the union row this control withholds"
         );
         let refusal = closure.expect_err("a reached union with no row is refused");
+        let SelectedMonitorTypeClosureBoundedError::Refused(refusal) = refusal else {
+            panic!("expected a missing identity witness: {refusal:?}");
+        };
         assert_eq!(
             refusal.code,
             filament_contract_model::SelectedMonitorTypeClosureErrorCode::Exact(
@@ -1764,7 +1885,7 @@ fn reach_model_type(reached: ReachedModelType) {
             ]
         ));
         let projected = package
-            .project_exact_type(&row.structural_node, closure.identities(), &mut budget)
+            .project_exact_type_bounded(&row.structural_node, closure.identities(), bounds, &storage)
             .expect("the joined authentic model union projects through native IR");
         assert_eq!(
             projected.value_type(),
@@ -1774,18 +1895,27 @@ fn reach_model_type(reached: ReachedModelType) {
     }
     assert_eq!(closure.model_enums(), model_shapes.as_slice());
     let projected = package
-        .project_exact_type(
+        .project_exact_type_bounded(
             &model_shapes[0].structural_node,
             closure.identities(),
-            &mut budget,
+            bounds,
+            &storage,
         )
         .expect("the joined authentic model enum projects through native IR");
     assert_eq!(
         projected.value_type(),
         &filament_exact::ValueType::Enum(model_shapes[0].shape.clone())
     );
-    assert!(budget.consumed().work > prefix.work);
-    assert!(budget.consumed().storage > prefix.storage);
+    let denied = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 0);
+    let stopped = plan
+        .project_selected_type_closure_bounded(rows, bounds, &denied)
+        .expect_err("the authentic selected closure must admit its caller's storage");
+    assert!(matches!(
+        stopped,
+        SelectedMonitorTypeClosureBoundedError::Stopped(filament_exact::Stop::Physical(
+            filament_exact::PhysicalStop::WorkspaceLimit { bound: 0, .. }
+        ))
+    ));
 }
 
 /// FR-251 "Plan root" / QSL-1824: an atom that calls a helper with a bounded

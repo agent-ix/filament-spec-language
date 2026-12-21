@@ -12,6 +12,9 @@ pub fn model_views_for_test<'a>(
     model_selections: impl Into<ModelSelections<'a>>,
     packages: &ModelPackageInput,
     limits: ModelNormalizationLimits,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Vec<ModelView>, ObservationFixtureRefusal> {
-    model_views(model_selections, packages, limits).map_err(|_| ObservationFixtureRefusal)
+    model_views(model_selections, packages, limits, bounds, storage)
+        .map_err(|_| ObservationFixtureRefusal)
 }

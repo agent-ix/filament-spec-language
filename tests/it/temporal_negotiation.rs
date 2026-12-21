@@ -25,7 +25,12 @@ use ix_trace_rs::trace;
 /// infinite-trace profile.
 fn reaches() -> SourceCheckedGraph {
     let document = crate::support::config_version_spine::spine::DOMAIN_PACKAGE.as_bytes();
-    let packages = fsl_model_intake::package_input([document]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = String::from(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -49,16 +54,26 @@ fn reaches() -> SourceCheckedGraph {
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the model is admitted");
-    PackageDeclarations::assemble(raw, "fixture".to_string(), unit, models, Vec::new())
-        .expect("the unit assembles")
-        .check(
-            CheckMode::Linked,
-            CheckingLimits::default(),
-            &fsl_eval::value::S6aRewardEvaluator,
-        )
-        .expect("the unit checks")
+    PackageDeclarations::assemble(
+        raw,
+        "fixture".to_string(),
+        unit,
+        models,
+        Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the unit assembles")
+    .check(
+        CheckMode::Linked,
+        CheckingLimits::default(),
+        &fsl_eval::value::S6aRewardEvaluator,
+    )
+    .expect("the unit checks")
 }
 
 fn backend(id: &str, mode: Mode) -> BackendDescriptor {
@@ -109,10 +124,35 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
         .next()
         .expect("the clause's requirement record");
     let requirements = record.requirements();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let copy_occurrence = || {
+        let role = filament_exact::Role::construct(
+            occurrence.origin().role().as_str().to_owned(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the requirement role copies within fixture bounds");
+        let origin = filament_exact::Origin::construct(
+            role,
+            occurrence.origin().ordinal(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the requirement origin copies within fixture bounds");
+        filament_semantic_value::provenance::OccurrenceKey::new(
+            fsl_foundation::node_wire::node_key_from_view(
+                occurrence.node().view(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+                .expect("the requirement occurrence copies within fixture bounds"),
+            origin,
+        )
+    };
     assert_eq!(requirements.kind(), Capability::TemporalSatisfaction);
 
     let mut writer = RequestWriter::new();
-    writer.item(occurrence.clone(), requirements);
+    writer.item(copy_occurrence(), requirements);
     let [item] = writer.items() else {
         panic!("one item");
     };
@@ -132,9 +172,10 @@ fn an_infinite_trace_item_is_unbounded_and_refuses_a_bounded_request() {
     let before = writer.items().len();
     let refusal = writer
         .bounded_item(
-            occurrence.clone(),
+            copy_occurrence(),
             requirements,
             BTreeMap::from([(formula.clone(), FiniteBound::cardinality(8))]),
+            (fixture.bounds(), fixture.storage()),
         )
         .expect_err("no finite bound stands for an infinite-trace formula");
     assert!(

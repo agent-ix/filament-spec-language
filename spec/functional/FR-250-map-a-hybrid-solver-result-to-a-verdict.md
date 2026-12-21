@@ -189,8 +189,9 @@ The FR-331 terminal record of the claim.
   FR-751's core checker accepted, and `uncertified` otherwise: with no
   certificate, or from a solver whose method has no certificate form. A
   proof whose certificate FR-751 rejects is not `proved`: it settles
-  `inconclusive`, `CertificateRejected{rule, at}`, and one whose check the
-  work meter stops settles `incomplete`, `LimitReached{limit: work_units}`
+  `inconclusive`, `CertificateRejected{rule, at}`, and one whose check reaches
+  an owner-specific discrete search bound settles `incomplete` with the common
+  `search-limit` stop record, setting, bound and needed count
   (FR-751, ADR-026 CF-4). The
   solver itself is a native engine outside the core (ADR-018 PC-1, ADR-026
   HY-2), so only the core check of its certificate makes the proof

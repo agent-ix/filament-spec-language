@@ -25,6 +25,7 @@
 //! derivations and re-encoded with IR's public encoder, then read by IR's
 //! public reader; nothing of IR is copied.
 
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget, StorageClass};
 use filament_semantic_value::checking::CheckMode;
 use std::{
     fs, io,
@@ -32,14 +33,15 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2, BoundedDomainForm, CheckedNodeId, CheckedNodeKind,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageSidecarsRef,
-    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedPackageV2ReadResult,
+    encode_checked_package_v2, read_checked_package_bounded, BoundedDomainForm, CheckedNodeId,
+    CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_forms::{BuiltinType, Expression, FunctionDeclaration, TypeForm, TypeFormHead};
 use fsl_foundation::{source::provenance::SourceRegion, Span};
+use fsl_model_intake::ReadFailure;
 use fsl_package::{read_import_view, AdmittedPackages, CheckedPackage, V2ReadLimits};
 use fsl_semantics::{
     check::PackageDeclarations, library::LibraryName, model::reward::RewardEvaluator,
@@ -61,8 +63,8 @@ pub const CASES: [&[u64]; 4] = [&[0], &[1], &[3], &[2, 5]];
 /// The canonical byte ceiling one population package is emitted under.
 const PACKAGE_OUTPUT_BYTES: u64 = 1 << 32;
 
-/// The native-join storage ceiling, in logical units, of the read-back.
-const NATIVE_JOIN_STORAGE: u64 = 1 << 24;
+/// The builder storage ceiling, in bytes, for reading the package back.
+const READ_STORAGE_BYTES: u64 = 1 << 24;
 
 /// A TC-453 variant: a package beyond [`CASES`] that Contract IR's
 /// population-binding selection reads.
@@ -165,6 +167,9 @@ pub enum Error {
     /// IR's reader refused the emitted bytes.
     #[error("IR's checked-package v2 reader refused the population fixture package: {0}")]
     Admission(String),
+    /// Package admission stopped under the route's bounded execution context.
+    #[error("population fixture package admission stopped: {0:?}")]
+    Stopped(Stop),
     /// The retargeted package could not be built from the emitted one.
     #[error("the retargeted population package could not be built: {0}")]
     Retarget(RetargetRefusal),
@@ -233,9 +238,11 @@ fn with_population_package<T>(
         None,
         Expression::boolean(true),
     );
-    let packages = fsl_model_intake::package_input([DOMAIN_PACKAGE])
-        .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
-    let mut declarations = assemble(&packages)?;
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Builder, PACKAGE_OUTPUT_BYTES);
+    let packages = fsl_model_intake::package_input([DOMAIN_PACKAGE], &bounds, &storage)
+        .map_err(package_input_failure)?;
+    let mut declarations = assemble(&packages, &bounds, &storage)?;
     declarations.functions.extend([pop]);
     let graph = declarations
         .check(
@@ -251,6 +258,8 @@ fn with_population_package<T>(
 /// assembler, as spine `compile` runs it.
 fn assemble(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<PackageDeclarations, Error> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let stage = |stage| move |detail: String| Error::Assemble { stage, detail };
@@ -269,9 +278,11 @@ fn assemble(
         &unit.selections().models,
         packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        bounds,
+        storage,
     )
     .map_err(|refusal| stage("I1")(format!("{refusal:?}")))?;
-    PackageDeclarations::assemble(raw, "spine-model".into(), unit, models, Vec::new())
+    PackageDeclarations::assemble(raw, "spine-model".into(), unit, models, Vec::new(), bounds, storage)
         .map_err(|refusal| stage("assemble")(format!("{refusal:?}")))
 }
 
@@ -356,8 +367,10 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
     }
     let library = LibraryName::new("spine-model")
         .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
-    let domain_packages = fsl_model_intake::package_input([DOMAIN_PACKAGE])
-        .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Builder, READ_STORAGE_BYTES);
+    let domain_packages = fsl_model_intake::package_input([DOMAIN_PACKAGE], &bounds, &storage)
+        .map_err(package_input_failure)?;
     let mut admitted = AdmittedPackages::default();
     read_import_view(
         package,
@@ -365,10 +378,12 @@ fn emit_and_read(package: &CheckedPackage) -> Result<EmittedRead, Error> {
         library.clone(),
         &domain_packages,
         &mut admitted,
-        V2ReadLimits::bounded(NATIVE_JOIN_STORAGE),
+        V2ReadLimits::bounded(READ_STORAGE_BYTES),
         fsl_package::EmitLimits::new(PACKAGE_OUTPUT_BYTES),
+        &bounds,
+        &storage,
     )
-    .map_err(|refusal| Error::Admission(format!("{refusal:?}")))?;
+    .map_err(import_view_failure)?;
     let admitted = admitted
         .package(&library)
         .ok_or_else(|| Error::Admission("the read recorded no admitted package".to_owned()))?
@@ -482,13 +497,52 @@ fn retarget(
         limits,
     )
     .map_err(|error| refuse(RetargetRefusal::Encode(error.to_string())))?;
-    match CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageV2ReadResult::Admitted(package) => Ok(VariantFixture {
+    let bounds = Bounds::new(fsl_foundation::default_value_limits(), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Builder, READ_STORAGE_BYTES);
+    match read_checked_package_bounded(
+        &bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+        &bounds,
+        &storage,
+    ) {
+        CheckedPackageDispatchResult::AdmittedV2(package) => Ok(VariantFixture {
             bytes,
             package: *package,
         }),
+        CheckedPackageDispatchResult::Stopped(stop) => Err(Error::Stopped(stop)),
         other => Err(Error::Admission(format!("{other:?}"))),
     }
+}
+
+fn package_input_failure(failure: ReadFailure) -> Error {
+    match failure {
+        ReadFailure::Refused(refusal) => Error::Admission(format!("{refusal:?}")),
+        ReadFailure::Stopped(stop) => Error::Stopped(stop),
+    }
+}
+
+fn import_view_failure(failure: fsl_package::ImportViewRefusal) -> Error {
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_package::{EmitRefusal, ImportViewRefusal};
+
+    let stop = match &failure {
+        ImportViewRefusal::RootEmission { refusal }
+        | ImportViewRefusal::Emission {
+            refusal: Some(refusal),
+            ..
+        } => match refusal.as_ref() {
+            EmitRefusal::Stopped(stop) => Some(stop.as_ref().clone()),
+            _ => None,
+        },
+        ImportViewRefusal::Read { refusal, .. } => match refusal.as_ref() {
+            StageFailure::Stopped(stop) => Some(stop.clone()),
+            StageFailure::Cancelled(cause) => Some(Stop::Cancelled { cause: *cause }),
+            _ => None,
+        },
+        _ => None,
+    };
+    stop.map_or_else(|| Error::Admission(format!("{failure:?}")), Error::Stopped)
 }
 
 /// Writes the v2 package of every case of [`CASES`] and variant of

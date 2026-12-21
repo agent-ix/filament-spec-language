@@ -20,6 +20,7 @@
 //! exercised here (FR-1044 "Current system behavior").
 
 use fsl_semantics::check::capability_wire;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use std::path::PathBuf;
 
 use ix_trace_rs::trace;
@@ -27,7 +28,7 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
     analyze, analyze_with_providers, assert_no_nested_node_ids, counter_snapshot, decoded_state,
-    label, package_selection, request_members, Workspace,
+    label, package_selection, package_selection_named, request_members, Workspace,
 };
 use crate::counter::{clause_text, document};
 
@@ -231,10 +232,45 @@ fn a_routed_composition_is_unsupported_beside_its_proved_premises() {
         // the premise item checks.
         let key = &items[0]["request"]["premises"][slot]["key"];
         assert_eq!(key["kind"], "temporal-satisfaction", "{document}");
-        // FSpec FR-322 "Scope": the composition writes the key's ids in the
-        // component's graph, the graph the premise item's own claim indexes, so
-        // the two name one claim in one spelling.
-        assert_eq!(key["claim"], item["request"]["claim"], "{document}");
+        // The composition holds its premise node in the component graph while
+        // the item request carries the expanded structural node key. Compare
+        // their structural identities, which are the same claim even though
+        // the two wire encodings differ.
+        let component_package = key["claim"]["node"]["package"]
+            .as_str()
+            .expect("the held premise names its component package");
+        let component_file = match component_package {
+            "test/part-a" => "part-a.fsl",
+            "test/part-b" => "part-b.fsl",
+            other => panic!("unexpected premise component package {other}"),
+        };
+        let mut component_request = request_members(None);
+        component_request["program"]["source"] = json!({
+            "file": component_file,
+            "authority": "test",
+            "identity": component_file,
+            "document": "Component",
+            "formal_revision": 1
+        });
+        let (_, component_bytes) =
+            package_selection_named(&ws, &component_request, component_package);
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+            &component_bytes,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the component package graph is valid");
+        let held_identity = graph
+            .structural_value_bounded(
+                &key["claim"]["node"],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .expect("the held premise node resolves in its component graph");
+        assert_eq!(
+            held_identity, item["request"]["claim"]["node"],
+            "the held key and premise request name the same structural claim: {document}"
+        );
     }
     assert_eq!(run.exit, 21, "{document}");
 }
@@ -286,7 +322,7 @@ fn fixed(verdict: ProviderVerdict) -> Answer {
                 fsl_analyze::provider::ProviderAnswer::new(
                     item.index(),
                     item.kind(),
-                    verdict.clone(),
+                    crate::provider_test_support::copy_verdict(&verdict),
                 )
                 .expect("a test request index is an FR-331-safe count")
             })
@@ -1329,7 +1365,8 @@ fn mismatch_answer(change: fn(InterfaceMismatch) -> InterfaceMismatch) -> Answer
                 panic!("a composition target");
             };
             let wire = &target.premises()[0]["key"]["claim"]["node"];
-            fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key")
+            fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                .expect("a node key")
         };
         let found = InterfaceMismatch {
             component: "PA".to_owned(),
@@ -1451,7 +1488,8 @@ fn the_provider_witness_is_admitted_in_reason_major_order() {
             };
             let wire = &target.premises()[premise - 3]["key"]["claim"]["node"];
             let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
+                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                    .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1516,7 +1554,8 @@ fn a_well_formed_mismatch_that_differs_from_the_declaration_is_refused() {
             };
             let wire = &target.premises()[slot]["key"]["claim"]["node"];
             let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
+                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                    .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [
@@ -1594,7 +1633,8 @@ fn a_mismatch_without_a_declared_mismatch_is_never_a_refutation() {
             };
             let wire = &target.premises()[0]["key"]["claim"]["node"];
             let interface =
-                fsl_foundation::node_wire::node_key_from_json(wire).expect("a node key");
+                fsl_foundation::node_wire::node_key_from_json(wire, fixture_bounds(), fixture_storage())
+                    .expect("a node key");
             crate::provider_test_support::answers(
                 request,
                 [

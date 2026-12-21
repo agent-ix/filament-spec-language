@@ -2,7 +2,6 @@
 
 use super::*;
 use filament_checked::model::capability::Capability;
-use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::document::{
     settle_run_with_temporal_smt_outcomes, AnalyzeRun, ResolvedClaim, ResolvedItem,
@@ -55,7 +54,6 @@ fn settle_under_statuses(
             letters: &letters,
         },
         Some(&claim),
-        UNLIMITED,
     );
     certificate_request.temporal_clock_selections = &temporal_clock_selections;
 
@@ -75,7 +73,6 @@ fn settle_under_statuses(
     let fsl_route::CandidateOutcome::Candidates(candidates) = &candidates else {
         panic!("the temporal satisfaction item has an engine candidate");
     };
-    let subject = SubjectSelection::default_over(&world.documents.snapshots);
     let source = crate::counter::unit_text("")
         + &crate::counter::clause_text(
             "Bounded",
@@ -86,7 +83,7 @@ fn settle_under_statuses(
         "filament.temporal.infinite-trace/v1",
         "filament.temporal.event-position.false-extension/v1",
     );
-    let item = ClaimItem {
+    let item = || ClaimItem {
         request_index: RequestIndex::new(0),
         claim: claim.clone(),
         kind: Capability::TemporalSatisfaction,
@@ -100,10 +97,12 @@ fn settle_under_statuses(
         form: Some(ItemForm::Temporal(TemporalItem::default())),
     };
     let bound_request = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
-        &item,
+        &item(),
         backend.clone(),
         certificate_request,
+        &TestRoot::new().exec(),
     )
+    .expect("bounded proof-request identity")
     .expect("the proof request binds to the exact claim occurrence");
     let binding = SubjectBinding {
         universe_selectors: Vec::new(),
@@ -127,10 +126,10 @@ fn settle_under_statuses(
         binding: binding.clone(),
         provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
         items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-            item: item.clone(),
+            item: item(),
             claim_name: "Bounded".to_owned(),
             candidates: fsl_route::CandidateOutcome::Candidates(candidates.clone()),
-            subject: subject.clone(),
+            subject: SubjectSelection::default_over(&world.documents.snapshots),
             unrouted: false,
         }))],
         engines: &engines,
@@ -139,14 +138,16 @@ fn settle_under_statuses(
         invocation: None,
     };
 
-    let cancel = Cancel::new();
-    if pre_cancelled {
-        cancel.cancel(CancelCause::Deadline);
-    }
+    let fixture = if pre_cancelled {
+        fsl_replay_base::test_support::FixtureContext::new().with_deadline()
+    } else {
+        fsl_replay_base::test_support::FixtureContext::new()
+    };
+    let cancel = fixture.bounds().cancel();
     let base = settle_run_with_temporal_smt_outcomes(
         make_run(),
         &crate::analyze_cli_support::Fr290,
-        &cancel,
+        cancel,
         Vec::new(),
     )
     .expect("the base temporal run settles");
@@ -165,13 +166,13 @@ fn settle_under_statuses(
             Vec::new(),
             &CertificateCheckLimits::default(),
             &mut output_admission,
-            &cancel,
+            &mut TestRoot::new().exec(),
         )
         .expect("the observed solver status is recorded");
         let result = settle_run_with_temporal_smt_outcomes(
             make_run(),
             &crate::analyze_cli_support::Fr290,
-            &cancel,
+            cancel,
             vec![evidence],
         );
         outcomes.push((

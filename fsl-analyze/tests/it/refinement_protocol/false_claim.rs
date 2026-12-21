@@ -3,7 +3,6 @@
 //! lasso of a strengthened implementation, offered for the refinement whose
 //! assumption is established, is not reproduced.
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
@@ -12,7 +11,8 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use super::{cas_twice, protocol_binding, Variant, World, UNLIMITED};
+use super::{cas_twice, protocol_binding, Variant, World};
+use crate::route::TestRoot;
 
 fn world(strengthened: bool) -> World {
     let mut source = cas_twice(true, false).replace(
@@ -41,7 +41,7 @@ fn safety(world: &World) -> SafetyOutcome {
             concrete_protocol_binding: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -53,7 +53,7 @@ fn safety(world: &World) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the abstract protocol subject is admitted")
     .safety
@@ -92,8 +92,9 @@ fn r61_an_assumption_lasso_offered_for_the_established_refinement_is_not_reprodu
         "the neighbour holds: {neighbour:?}"
     );
     let settled = replay_protocol_assumption_witness(
-        &super::replay_request(&established, &filament_exact::Cancel::new()),
+        &super::replay_request(&established),
         &witness,
+        &mut TestRoot::new().exec(),
     )
     .expect("the replay settles");
     assert!(

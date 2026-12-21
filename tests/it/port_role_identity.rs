@@ -10,10 +10,10 @@ use std::process::Command;
 use std::sync::OnceLock;
 
 use crate::support::lift_document::lift_document;
-use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_model_intake::package_input;
 use fsl_replay::DependencyInput;
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const PACKAGE: &str = "agent-ix/architecture";
@@ -91,8 +91,9 @@ fn lifted_bundle() -> Vec<u8> {
 #[test]
 fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     let bytes = lifted_bundle();
-    let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("the lifted package enters I2");
+    let fixture = FixtureContext::new();
+    let packages = package_input([bytes.as_slice()], fixture.bounds(), fixture.storage())
+        .expect("the lifted package enters I2");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile S = \"filament.value.complete/v1\";\n\
@@ -107,7 +108,6 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
          }}\n"
     );
     let source = SourceIdentity::new("agent-ix", "test:tc-1062-port-role");
-    let cancel = Cancel::new();
     let limits = fsl_replay::spine::SpineLimits::default();
     let failure = |failure| {
         fsl_replay::spine::refusal_or_fault(failure).expect("no internal front-end fault")
@@ -119,15 +119,21 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .map_err(failure)
     .expect("the native unit parses")
     .into_value();
-    let models = fsl_replay::spine::select(&parsed, &packages, limits.model, &cancel)
-        .map_err(failure)
-        .expect("model M is selected")
-        .into_value();
+    let models = fsl_replay::spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(failure)
+    .expect("model M is selected")
+    .into_value();
     let checked = fsl_replay::spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -135,7 +141,8 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(failure)
@@ -174,10 +181,18 @@ fn a_port_role_keeps_its_port_identity_through_emission_and_read_back() {
     .expect("the checked unit emits");
     let read =
         crate::package_inputs_helpers::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
-    let schemas = fsl_package::protocol_occurrence_schemas_from_read(&read)
-        .expect("read-back occurrence schema");
-    let in_process = fsl_package::protocol_occurrence_schemas(checked.package())
-        .expect("in-process occurrence schema");
+    let schemas = fsl_package::protocol_occurrence_schemas_from_read(
+        &read,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("read-back occurrence schema");
+    let in_process = fsl_package::protocol_occurrence_schemas(
+        checked.package(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("in-process occurrence schema");
     assert_eq!(in_process, schemas, "in-process and read-back agree");
     let role = |name: &str| {
         schemas

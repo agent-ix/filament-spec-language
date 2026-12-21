@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Valid unbounded Integer arguments wider than a machine word.
 
-use crate::common::{interpreted, jitted, package_of, prepare, UNLIMITED};
-use filament_exact::{Integer, Value};
+use crate::common::{interpreted, jitted, package_of, prepare, wide, ROOMY};
+use filament_exact::{Integer, Value, ValueLimits};
 use ix_trace_rs::trace;
 
 /// An unbounded Integer argument remains valid beyond machine width.
@@ -12,18 +12,13 @@ fn a_wide_unbounded_integer_argument_matches_the_interpreter() {
     let package = package_of("function echoValue using v(x: Integer): Integer pure { x }\n");
     let prepared = prepare(&package, &["echoValue"]);
     let expected = "9223372036854775808";
-    let arguments = vec![Value::Integer(
-        expected
-            .parse::<Integer>()
-            .expect("a valid unbounded Integer"),
-    )];
+    let arguments = vec![Value::Integer(wide(expected))];
 
-    let reference = interpreted(&package, "echoValue", &arguments, UNLIMITED);
-    let actual = jitted(&prepared, "echoValue", &arguments, UNLIMITED);
+    let reference = interpreted(&package, "echoValue", &arguments, ROOMY);
+    let actual = jitted(&prepared, &package, "echoValue", &arguments, ROOMY);
 
     assert_eq!(actual.result, reference.result);
     assert!(actual.result.contains(expected), "{}", actual.result);
-    assert_eq!(actual.charges, reference.charges);
 }
 
 /// The actual fixed shim sees exact operands even when a machine word would fit.
@@ -46,26 +41,30 @@ fn unbounded_addition_calls_the_exact_kernel_with_full_operands() {
             "-1267650600228229401496703205377",
         ),
     ] {
-        let left = left.parse::<Integer>().expect("integer");
-        let right = right.parse::<Integer>().expect("integer");
-        let arguments = [Value::Integer(left.clone()), Value::Integer(right.clone())];
+        let (left_text, right_text) = (left, right);
+        let left = wide(left_text);
+        let right = wide(right_text);
+        let arguments = [Value::Integer(left), Value::Integer(right)];
         fsl_jit::take_integer_arithmetic_calls_for_test();
-        let reference = interpreted(&package, "add", &arguments, UNLIMITED);
-        let actual = jitted(&prepared, "add", &arguments, UNLIMITED);
+        let reference = interpreted(&package, "add", &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, "add", &arguments, ROOMY);
         assert_eq!(actual.result, reference.result);
         assert!(actual.result.contains(expected), "{}", actual.result);
-        assert_eq!(actual.charges, reference.charges);
         assert_eq!(
             fsl_jit::take_integer_arithmetic_calls_for_test(),
-            vec![(filament_checked::node::Arithmetic::Add, left, right)]
+            vec![(
+                filament_checked::node::Arithmetic::Add,
+                left_text.to_owned(),
+                right_text.to_owned()
+            )]
         );
     }
 }
 
-/// Bounded integer literals use native arithmetic with the interpreter's meter schedule.
+/// Bounded integer addition runs on native registers and still returns the interpreter's outcome.
 #[trace("FR-562-AC-1")]
 #[test]
-fn bounded_integer_addition_uses_native_registers_and_matches_charges() {
+fn bounded_integer_addition_uses_native_registers_and_matches_the_outcome() {
     let package =
         package_of("function add using v(a: Int[0, 4], b: Int[0, 5]): Integer pure { a + b }\n");
     let prepared = prepare(&package, &["add"]);
@@ -74,12 +73,11 @@ fn bounded_integer_addition_uses_native_registers_and_matches_charges() {
         Value::Integer(Integer::from(5_i64)),
     ];
 
-    let reference = interpreted(&package, "add", &arguments, UNLIMITED);
+    let reference = interpreted(&package, "add", &arguments, ROOMY);
     fsl_jit::take_integer_arithmetic_calls_for_test();
-    let actual = jitted(&prepared, "add", &arguments, UNLIMITED);
+    let actual = jitted(&prepared, &package, "add", &arguments, ROOMY);
 
     assert_eq!(actual.result, reference.result);
-    assert_eq!(actual.charges, reference.charges);
     assert!(fsl_jit::take_integer_arithmetic_calls_for_test().is_empty());
 }
 
@@ -94,11 +92,10 @@ fn mixed_integer_conditional_materializes_register_result() {
 
     for argument in [-9_i64, 9_i64] {
         let arguments = [Value::Integer(Integer::from(argument))];
-        let reference = interpreted(&package, "choose", &arguments, UNLIMITED);
-        let actual = jitted(&prepared, "choose", &arguments, UNLIMITED);
+        let reference = interpreted(&package, "choose", &arguments, ROOMY);
+        let actual = jitted(&prepared, &package, "choose", &arguments, ROOMY);
 
         assert_eq!(actual.result, reference.result);
-        assert_eq!(actual.charges, reference.charges);
     }
 }
 
@@ -116,13 +113,12 @@ fn modulo_fast_path_keeps_the_full_interval_for_multiplication() {
         Value::Integer(Integer::from(4_000_000_000_000_000_000_i64)),
     ];
 
-    let reference = interpreted(&package, "rm", &arguments, UNLIMITED);
+    let reference = interpreted(&package, "rm", &arguments, ROOMY);
     fsl_jit::take_integer_arithmetic_calls_for_test();
-    let actual = jitted(&prepared, "rm", &arguments, UNLIMITED);
+    let actual = jitted(&prepared, &package, "rm", &arguments, ROOMY);
 
     assert_eq!(actual.result, reference.result);
     assert!(actual.result.contains("16000000000000000000"));
-    assert_eq!(actual.charges, reference.charges);
     assert_eq!(
         fsl_jit::take_integer_arithmetic_calls_for_test()
             .iter()
@@ -176,14 +172,16 @@ fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
             let arguments = if name == "literal" {
                 vec![]
             } else {
-                vec![Value::Integer(value.parse().expect("integer"))]
+                vec![Value::Integer(wide(value))]
             };
-            for work_units in [0, 1, 2, 10, u64::MAX] {
-                let mut limits = UNLIMITED;
-                limits.work_units = work_units;
+            for integer_bits in [8, 100, 101, 102, 128, ROOMY.integer_bits] {
+                let limits = ValueLimits {
+                    integer_bits,
+                    ..ROOMY
+                };
                 let reference = interpreted(&package, name, &arguments, limits);
-                let actual = jitted(&prepared, name, &arguments, limits);
-                if work_units == u64::MAX {
+                let actual = jitted(&prepared, &package, name, &arguments, limits);
+                if integer_bits == ROOMY.integer_bits {
                     assert!(
                         reference.result.contains("Completed"),
                         "{name}: {}",
@@ -192,9 +190,9 @@ fn wide_integer_producers_consumers_and_calls_match_the_interpreter() {
                 }
                 assert_eq!(
                     actual.result, reference.result,
-                    "{name} {value} work={work_units}"
+                    "{name} {value} integer_bits={integer_bits}"
                 );
-                assert_eq!(actual.charges, reference.charges, "{name} charges");
+                assert!(!actual.cancelled, "{name} {value}");
             }
         }
     }

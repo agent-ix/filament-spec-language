@@ -378,7 +378,7 @@ request carrying an `export` member, or with `ExportSelection::Evidence` an
   this requirement. Its other eleven `request` members are `profile_selections` `[]`,
   `dependencies` `[]`, `source` `{"assignments":[],"invocation":<that document>,"kind":"input"}`,
   `obligation_identity` `{"model":null,"node_id":{"ordinal":0,"package":"example","path":["entry"]},"ordinal":0}`,
-  `backend` `"fsl"`, `state_environment` `[]`, `accounting_limits` `{}`,
+  `backend` `"fsl"`, `state_environment` `[]`, `evaluation_bounds` `{}`,
   `stage_limits` `{}`, `supplied_limits` `null`, `object_environment`
   `null` and `declared_domains` `[]`.
 

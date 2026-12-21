@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Hand-valued dense-time oracle cases for timed analysis regressions.
 
-use filament_exact::{Integer, Meter, Rational};
+use filament_exact::Rational;
+use fsl_eval::context::EvalContext;
 use fsl_eval::temporal::{
     evaluate_timed_at, AtomReading, LetterStop, TemporalLetters, TemporalOutcome, TemporalPosition,
     TimedTrace,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 use crate::timed_world::{self, World};
@@ -27,7 +29,7 @@ const CLAIM: &str = "temporal Dense using tt over (c: M::Call) clock \"model-tim
 }\n";
 
 fn exact(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("rational")
+    fixture_rational(numerator, denominator)
 }
 
 struct GridLetters {
@@ -39,7 +41,7 @@ impl TemporalLetters for GridLetters {
         &mut self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(position.index()).expect("small test position");
         Ok(if self.late[index] {
@@ -52,7 +54,7 @@ impl TemporalLetters for GridLetters {
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         Ok(AtomReading::True)
     }
@@ -68,17 +70,19 @@ fn world() -> World {
 
 fn evaluate(world: &World, stamps: Vec<Rational>, late: Vec<bool>) -> TemporalOutcome {
     assert_eq!(stamps.len(), late.len());
-    let trace = TimedTrace::through(stamps, exact(4, 1)).expect("complete timed trace");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let trace = TimedTrace::through(stamps, exact(4, 1), &exec)
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let clause = world.package.checked().temporal_clauses()[0].clause();
-    let mut meter = Meter::new(world.system().meter_limits());
     evaluate_timed_at(
         &clause,
         &trace,
         TemporalPosition::new(0),
         &mut GridLetters { late },
-        &mut meter,
+        &mut exec,
     )
-    .expect("checked timed formula evaluates")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// A dense falsifier probes several rational grids and compares each reading
@@ -92,7 +96,7 @@ fn bounded_eventually_matches_hand_values_on_multiple_rational_grids() {
         let late = vec![false; stamps.len()];
         assert!(
             matches!(
-                evaluate(&world, stamps.clone(), late),
+                evaluate(&world, stamps.iter().map(FixtureCheckedCopy::fixture_copy).collect(), late),
                 TemporalOutcome::Violated { at } if at == TemporalPosition::new(0)
             ),
             "an all-false trace must falsify eventually on a {divisions}-part grid"

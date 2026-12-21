@@ -18,7 +18,8 @@
 
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Undefined};
+use filament_exact::{Cancel, Undefined};
+use fsl_eval::context::EvalContext;
 use fsl_eval::hyper::{HyperLetters, MatchReading, ParameterBinding, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::temporal::{AtomReading, UndefinedCause};
@@ -415,14 +416,14 @@ impl HyperLetters for UndefinedWhereTheyDiffer<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         if low_of(states[0], KEY) != low_of(states[1], KEY) {
             return Ok(AtomReading::Undefined(UndefinedCause::Kernel(
                 Undefined::DivisionByZero,
             )));
         }
-        self.0.atom(atom, instance, states, meter)
+        self.0.atom(atom, instance, states, exec)
     }
 }
 
@@ -439,7 +440,7 @@ impl HyperLetters for UndefinedForTheCopyAhead<'_> {
         atom: FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&ModelSimState],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
         let source_atom =
             filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index());
@@ -453,7 +454,7 @@ impl HyperLetters for UndefinedForTheCopyAhead<'_> {
                 Undefined::DivisionByZero,
             )));
         }
-        self.world.seams().atom(atom, instance, states, meter)
+        self.world.seams().atom(atom, instance, states, exec)
     }
 }
 
@@ -512,7 +513,7 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
             atom: FormulaNodeId,
             instance: &[ParameterBinding],
             states: &[&ModelSimState],
-            meter: &mut Meter,
+            exec: &mut EvalContext<'_>,
         ) -> Result<AtomReading, fsl_eval::model_subject::AtomStop> {
             let own = ["@ a", "@ b", "@ c"]
                 .iter()
@@ -535,7 +536,7 @@ fn an_undefined_atom_of_three_copies_names_the_atom_of_the_concrete_tuple() {
                     Undefined::DivisionByZero,
                 )));
             }
-            self.0.seams().atom(atom, instance, states, meter)
+            self.0.seams().atom(atom, instance, states, exec)
         }
     }
     let world = World::new(
@@ -997,7 +998,7 @@ impl StepMatch for UndefinedForMixedSteps<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         let resets = steps
             .iter()
@@ -1011,16 +1012,16 @@ impl StepMatch for UndefinedForMixedSteps<'_> {
                 cause: UndefinedCause::Kernel(Undefined::DivisionByZero),
             });
         }
-        self.0.universal(instance, steps, meter)
+        self.0.universal(instance, steps, exec)
     }
 
     fn existential(
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut Meter,
+        exec: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.existential(instance, steps, meter)
+        self.0.existential(instance, steps, exec)
     }
 }
 
@@ -1066,14 +1067,14 @@ fn an_undefined_match_at_a_swapped_state_names_the_copy_that_took_the_step() {
     assert!(matches!(undefined.locus, HyperLocus::Match { .. }));
     assert_eq!(undefined.position, 2);
     let last = |trace: usize| match counterexample.traces[trace].steps.last() {
-        Some(fsl_replay::HyperStep::Model(step)) => step.clone(),
+        Some(fsl_replay::HyperStep::Model(step)) => step,
         other => panic!("a model step, not {other:?}"),
     };
     assert!(last(0).transition.operation().contains("/Vault/reset\""));
     assert!(last(1).transition.operation().contains("/Vault/step\""));
     assert_eq!(
         undefined.state_keys,
-        [last(0).post_state, last(1).post_state]
+        [last(0).post_state.clone(), last(1).post_state.clone()]
     );
     // `a` is at `l = 1` before the joint step that has no value.
     assert_eq!(positions(&world, &counterexample, 0)[1], (0, 1));

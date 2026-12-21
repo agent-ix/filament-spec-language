@@ -9,10 +9,9 @@ use std::fs;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use filament_eval::{CallFailure, Evaluation, ExecutionBackendChoice};
-use filament_exact::{Cancel, Integer, Meter, Outcome, Value};
-use filament_semantic_value::supplied_stop::SuppliedRun;
+use filament_exact::{Cancel, Integer, Outcome, SemanticStop, Stop, Undefined, Value};
 use fsl_eval::execution::{
-    BackendCoverage, CallLimits, CoverageOperation, CoverageOperator, CoverageValueType,
+    BackendCoverage, CoverageOperation, CoverageOperator, CoverageValueType,
     EntrySelection, ExecutionBackend, Interpreter, InterpreterPrepared, PrepareFailure,
     PrepareLimits, PreparedCall, PreparedEntries,
 };
@@ -22,6 +21,7 @@ use fsl_qualification::{
     run_parity, BackendEntry, FindingKind, ParityInputs, ParityLimits, ParityMember, ParityRefusal,
     ParityReport, UnbuildableCause,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::AdmittedObservations;
 use ix_trace_rs::trace;
@@ -198,7 +198,7 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -219,7 +219,7 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let mut evaluation = self.0.call(request)?;
         if matches!(
             &evaluation.outcome,
@@ -236,10 +236,10 @@ impl PreparedEntries for WrongValuePrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, meter, cancel)
+        self.0.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -279,7 +279,7 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -300,7 +300,7 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let mut result = self.inner.call(request)?;
         if matches!(
             &result.outcome,
@@ -322,10 +322,10 @@ impl PreparedEntries for AlternatingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, meter, cancel)
+        self.inner.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -399,6 +399,7 @@ impl ExecutionBackend for LetUnsupportedBackend {
                 result_type: CoverageValueType::Integer,
             }]),
         };
+        let fixture = FixtureContext::new().with_cancel(cancel.clone());
         let unsupported = entries
             .iter()
             .filter(|selection| {
@@ -415,10 +416,11 @@ impl ExecutionBackend for LetUnsupportedBackend {
                         .expect("usesLet is a named entry")
                         .render_double_colon(),
                     &without_let,
-                )
-                .expect("coverage scan succeeds")
+                    fixture.bounds(),
+                    fixture.storage(),
+                )?
                 .expect("usesLet begins with the omitted form");
-                (
+                Ok((
                     entry,
                     filament_eval::UnsupportedEntry {
                         backend: ExecutionBackendChoice::Jit,
@@ -427,9 +429,9 @@ impl ExecutionBackend for LetUnsupportedBackend {
                             location: outside.location,
                         },
                     },
-                )
+                ))
             })
-            .collect();
+            .collect::<Result<_, PrepareFailure>>()?;
         Ok(LetUnsupportedPrepared { inner, unsupported })
     }
 }
@@ -441,7 +443,7 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -462,7 +464,7 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         self.inner.call(request)
     }
 
@@ -470,10 +472,10 @@ impl PreparedEntries for LetUnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, meter, cancel)
+        self.inner.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -484,7 +486,6 @@ enum Mutation {
     OutcomeKind,
     CompletedValue,
     Losses,
-    IncompleteChargePoint,
     CallFailurePayload,
 }
 
@@ -524,7 +525,7 @@ impl PreparedEntries for MutationPrepared<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -545,13 +546,13 @@ impl PreparedEntries for MutationPrepared<'_> {
         self.inner.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             arguments,
             environment,
             limits,
-            meter,
+            ctx,
             run,
             cancel,
         } = request;
@@ -569,23 +570,16 @@ impl PreparedEntries for MutationPrepared<'_> {
                 ),
             ));
         }
-        let mut adjusted_meter = None;
-        if matches!(self.mutation, Mutation::IncompleteChargePoint) {
-            let mut accounting = *meter.limits();
-            accounting.work_units = accounting.work_units.saturating_add(1);
-            adjusted_meter = Some(Meter::new(accounting).with_cancel(cancel.clone()));
-        }
-        let meter = adjusted_meter.as_mut().unwrap_or(meter);
         let mut evaluation = match self.inner.call(PreparedCall {
             entry,
             arguments,
             environment,
             limits,
-            meter,
+            ctx,
             run,
             cancel,
         }) {
-            Err(_) if matches!(self.mutation, Mutation::CallFailurePayload) => {
+            Err(CallFailure::Input(_)) if matches!(self.mutation, Mutation::CallFailurePayload) => {
                 return Err(CallFailure::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "parity-test",
@@ -596,14 +590,16 @@ impl PreparedEntries for MutationPrepared<'_> {
             result => result?,
         };
         match self.mutation {
-            Mutation::Fault
-            | Mutation::FaultOnNine
-            | Mutation::IncompleteChargePoint
-            | Mutation::CallFailurePayload => {}
+            Mutation::Fault | Mutation::FaultOnNine | Mutation::CallFailurePayload => {}
             Mutation::OutcomeKind => {
-                evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Undefined(
-                    filament_exact::Undefined::DivisionByZero,
-                ));
+                if matches!(
+                    &evaluation.outcome,
+                    filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(_))
+                ) {
+                    evaluation.outcome = filament_eval::FamilyOutcome::Evaluated(Outcome::Stopped(
+                        Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero)),
+                    ));
+                }
             }
             Mutation::CompletedValue => {
                 if matches!(
@@ -633,10 +629,10 @@ impl PreparedEntries for MutationPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, meter, cancel)
+        self.inner.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -679,7 +675,7 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -700,7 +696,7 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self.unsupported
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         self.inner.call(request)
     }
 
@@ -708,10 +704,10 @@ impl PreparedEntries for UnsupportedPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.inner.evaluate(clause, input, meter, cancel)
+        self.inner.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -762,95 +758,6 @@ impl ExecutionBackend for NamingBackend {
             })
             .collect();
         Ok(UnsupportedPrepared { inner, unsupported })
-    }
-}
-
-/// The interpreter with no work bound on a call, whatever the runner supplies.
-#[derive(Clone, Copy)]
-struct UnmeteredCallBackend;
-
-struct UnmeteredCallPrepared<'p>(InterpreterPrepared<'p>);
-
-impl ExecutionBackend for UnmeteredCallBackend {
-    fn backend_kind(&self) -> filament_eval::ExecutionBackendChoice {
-        filament_eval::ExecutionBackendChoice::Jit
-    }
-
-    type Prepared<'p> = UnmeteredCallPrepared<'p>;
-
-    fn prepare<'p>(
-        &self,
-        package: &'p CheckedPackage,
-        entries: &[EntrySelection],
-        limits: &PrepareLimits,
-        cancel: &Cancel,
-    ) -> Result<Self::Prepared<'p>, PrepareFailure> {
-        Interpreter
-            .prepare(package, entries, limits, cancel)
-            .map(UnmeteredCallPrepared)
-    }
-}
-
-impl PreparedEntries for UnmeteredCallPrepared<'_> {
-    fn evaluate_expression(
-        &self,
-        _expression: &filament_checked::model::expression::ExpressionRecord,
-        _arguments: &[Value],
-        _environment: &ObjectEnvironment,
-        _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
-        _cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
-            backend: ExecutionBackendChoice::Jit,
-            cause: filament_eval::UnsupportedCause::Untranslatable {
-                construct: filament_eval::UntranslatableConstruct::ExpressionForm(
-                    "standalone-expression-entry".into(),
-                ),
-                location: filament_semantic_value::location::ExpressionLocation::at(
-                    filament_semantic_value::location::ExpressionOwner::Expression,
-                    &[],
-                ),
-            },
-        }))
-    }
-
-    fn unsupported(&self) -> &[(EntrySelection, filament_eval::UnsupportedEntry)] {
-        self.0.unsupported()
-    }
-
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
-        let PreparedCall {
-            entry,
-            arguments,
-            environment,
-            limits,
-            meter,
-            run,
-            cancel,
-        } = request;
-        let mut accounting = *meter.limits();
-        accounting.work_units = u64::MAX;
-        let mut unmetered = Meter::new(accounting).with_cancel(cancel.clone());
-        self.0.call(PreparedCall {
-            entry,
-            arguments,
-            environment,
-            limits,
-            meter: &mut unmetered,
-            run,
-            cancel,
-        })
-    }
-
-    fn evaluate(
-        &self,
-        clause: &QualifiedName,
-        input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
-        cancel: &Cancel,
-    ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, meter, cancel)
     }
 }
 
@@ -1177,12 +1084,6 @@ fn comparison_member_differences_are_named_and_reproducible() {
         ),
         (Mutation::Losses, ParityMember::Losses, inc_corpus(), 0),
         (
-            Mutation::IncompleteChargePoint,
-            ParityMember::IncompleteChargePoint,
-            inc_corpus(),
-            0,
-        ),
-        (
             Mutation::CallFailurePayload,
             ParityMember::CallFailurePayload,
             invalid,
@@ -1192,10 +1093,7 @@ fn comparison_member_differences_are_named_and_reproducible() {
     for (mutation, member, corpus, count) in cases {
         let backend = MutationBackend(mutation);
         let backends: [BackendEntry<'_>; 1] = [(ExecutionBackendChoice::Jit, &backend, None)];
-        let mut limits = ParityLimits::default();
-        if matches!(mutation, Mutation::IncompleteChargePoint) {
-            limits.accounting.work_units = 0;
-        }
+        let limits = ParityLimits::default();
         let inputs = ParityInputs {
             corpus: corpus.path().to_path_buf(),
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
@@ -1546,28 +1444,6 @@ fn reference_preparation_failures_are_findings() {
     assert_eq!(report.exit_code(), 1);
 }
 
-/// Comparing two completed values draws on no call budget, so a run with an
-/// exhausted accounting bound still reaches a verdict.
-#[test]
-fn comparison_is_not_charged_to_the_call_budget() {
-    let corpus = inc_corpus();
-    let backends: [BackendEntry<'_>; 1] =
-        [(ExecutionBackendChoice::Jit, &UnmeteredCallBackend, None)];
-    let mut limits = ParityLimits::default();
-    limits.accounting.work_units = 0;
-    let report = fsl_qualification::run_parity_with_reference(
-        &UnmeteredCallBackend,
-        &backends,
-        &corpus_only(corpus.path()),
-        &limits,
-        &Cancel::new(),
-    )
-    .expect("the comparison completes");
-    assert_eq!(report.backends[0].compared, 1);
-    assert_eq!(report.backends[0].total_findings, 0);
-    assert_eq!(report.exit_code(), 0);
-}
-
 /// A `runtime`/`run` corpus vector over `files`, given as kind and path.
 fn run_vector(id: &str, files: &[(&str, &str)]) -> serde_json::Value {
     let files = files
@@ -1856,19 +1732,18 @@ fn a_document_level_defect_refuses_before_any_unit_runs() {
             None => fs::remove_file(&document_path).expect("remove the corpus"),
         }
         let refusal = run(valid.path()).expect_err("a document-level defect refuses");
-        assert_eq!(
-            refusal,
-            ParityRefusal::UnreadableCorpus(document_path.clone()),
-            "{defect:?}"
+        assert!(
+            matches!(&refusal, ParityRefusal::UnreadableCorpus(path) if path == &document_path),
+            "{defect:?}: {refusal:?}"
         );
         assert_eq!(refusal.exit_code(), 2);
     }
     fs::remove_file(&document_path).expect("remove the corpus");
     fs::create_dir(&document_path).expect("a directory in the corpus's place");
     let refusal = run(valid.path()).expect_err("a directory is no corpus");
-    assert_eq!(
-        refusal,
-        ParityRefusal::UnreadableCorpus(document_path.clone())
+    assert!(
+        matches!(&refusal, ParityRefusal::UnreadableCorpus(path) if path == &document_path),
+        "{refusal:?}"
     );
     assert_eq!(counting.prepares.load(Ordering::Relaxed), 0);
 
@@ -2112,7 +1987,7 @@ impl PreparedEntries for CompletingPrepared<'_> {
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
         _limits: &fsl_eval::execution::CallLimits,
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
         _cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
         Err(CallFailure::Unsupported(filament_eval::UnsupportedEntry {
@@ -2133,12 +2008,12 @@ impl PreparedEntries for CompletingPrepared<'_> {
         self.0.unsupported()
     }
 
-    fn call(&self, request: PreparedCall<'_>) -> Result<Evaluation, CallFailure> {
+    fn call(&self, request: PreparedCall<'_, '_>) -> Result<Evaluation, CallFailure> {
         let PreparedCall {
             entry,
             environment,
             limits,
-            meter,
+            ctx,
             run,
             cancel,
             ..
@@ -2149,7 +2024,7 @@ impl PreparedEntries for CompletingPrepared<'_> {
             arguments: &arguments,
             environment,
             limits,
-            meter,
+            ctx,
             run,
             cancel,
         })
@@ -2159,10 +2034,10 @@ impl PreparedEntries for CompletingPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
-        meter: &mut filament_exact::Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        self.0.evaluate(clause, input, meter, cancel)
+        self.0.evaluate(clause, input, ctx, cancel)
     }
 }
 
@@ -2237,7 +2112,7 @@ fn cancellation_while_a_case_is_built_gives_no_report() {
         &cancel,
     )
     .expect_err("a cancelled run gives no report");
-    assert_eq!(refusal, ParityRefusal::Cancelled);
+    assert!(matches!(refusal, ParityRefusal::Cancelled), "{refusal:?}");
     assert!(charges.load(Ordering::Relaxed) > 0);
     assert_eq!(counting.prepares.load(Ordering::Relaxed), 0);
 }
@@ -2384,7 +2259,7 @@ fn reference_fault_and_preflight_refusals_are_distinct() {
         &Cancel::new(),
     )
     .expect_err("empty backend set refuses");
-    assert_eq!(refusal, ParityRefusal::EmptyScope);
+    assert!(matches!(refusal, ParityRefusal::EmptyScope), "{refusal:?}");
     assert_eq!(refusal.exit_code(), 2);
 
     let missing = corpus.path().join("does-not-exist");

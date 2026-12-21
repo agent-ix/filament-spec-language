@@ -74,6 +74,9 @@ impl<'a> SettleContext<'a> {
 /// Error produced while settling admitted evidence.
 #[derive(Debug, thiserror::Error)]
 pub enum SettlementError {
+    /// The enclosing route stopped before evidence could settle.
+    #[error("route cancelled: {0:?}")]
+    Cancelled(filament_exact::CancelCause),
     /// The admitted artifact or trace failed a closed evidence rule.
     #[error("{reason}")]
     ExportRequest {
@@ -213,7 +216,10 @@ fn settle_reproduction(
 /// Keep physical allocation denial distinct from a semantic disagreement.
 #[implements("FR-262-AC-14")]
 fn replay_disagreement(
-    reproduction: std::result::Result<std::result::Result<(), replay::ReplayMismatch>, fsl_eval::simulation::ExpansionStop>,
+    reproduction: std::result::Result<
+        std::result::Result<(), replay::ReplayMismatch>,
+        fsl_eval::simulation::ExpansionStop,
+    >,
 ) -> std::result::Result<Option<replay::ReplayMismatch>, SettlementError> {
     Ok(match reproduction {
         Ok(Ok(())) => None,
@@ -310,6 +316,7 @@ pub fn settle_tlc(
         std::ffi::OsString::from(format!("{module}.tla")),
     ];
     match budget.run(tool, &args, sandbox) {
+        crate::tools::RunEnd::Cancelled(cause) => Err(SettlementError::Cancelled(cause)),
         crate::tools::RunEnd::WallExceeded => Ok(incomplete!(mapper_version;
             member,
             assembled,
@@ -366,10 +373,11 @@ pub fn settle_tlc(
             if report.contains(" is violated.") {
                 let trace = match input.get("trace").cloned() {
                     Some(trace) => Some(trace),
-                    None => match artifact::read(
+                    None => match artifact::read_with_cancel(
                         sandbox.path(),
                         "counterexample.json",
                         limits.max_artifact,
+                        &assembled.replay().cancel,
                     ) {
                         Ok(trace) => Some(trace),
                         Err(error) if error.limit_reached() => {
@@ -381,7 +389,12 @@ pub fn settle_tlc(
                                 versions,
                             ));
                         }
-                        Err(_) => None,
+                        Err(error) => {
+                            if let Some(cause) = error.cancelled() {
+                                return Err(SettlementError::Cancelled(cause));
+                            }
+                            None
+                        }
                     },
                 };
                 match trace {
@@ -509,6 +522,9 @@ pub fn settle_lean(
                 member, assembled, "sandbox", &reason, versions,
             ))
         }
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::Cancelled(cause)) => {
+            return Err(SettlementError::Cancelled(cause))
+        }
         crate::tools::SandboxRun::Run(crate::tools::RunEnd::WallExceeded) => {
             return Ok(incomplete!(mapper_version;
                 member,
@@ -570,6 +586,9 @@ pub fn settle_lean(
                 member, assembled, "sandbox", &reason, versions,
             ))
         }
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::Cancelled(cause)) => {
+            return Err(SettlementError::Cancelled(cause))
+        }
         crate::tools::SandboxRun::Run(crate::tools::RunEnd::WallExceeded) => {
             return Ok(incomplete!(mapper_version;
                 member,
@@ -606,8 +625,16 @@ pub fn settle_lean(
             ));
         }
     }
-    let admitted = artifact::read(base, "compile/FslArtifact.olean", limits.max_artifact)
-        .map_err(|error| refuse("/artifact", "invalid-value", error.to_string()))?;
+    let admitted = artifact::read_with_cancel(
+        base,
+        "compile/FslArtifact.olean",
+        limits.max_artifact,
+        &assembled.replay().cancel,
+    )
+    .map_err(|error| match error.cancelled() {
+        Some(cause) => SettlementError::Cancelled(cause),
+        None => refuse("/artifact", "invalid-value", error.to_string()),
+    })?;
     let owned_olean = checker.join("FslArtifact.olean");
     std::fs::write(&owned_olean, &admitted).map_err(|error| SettlementError::ExportMapper {
         construct: "export_evidence".to_owned(),
@@ -644,6 +671,9 @@ pub fn settle_lean(
         crate::tools::SandboxRun::Unavailable(reason) => Ok(unavailable!(mapper_version;
             member, assembled, "sandbox", &reason, versions,
         )),
+        crate::tools::SandboxRun::Run(crate::tools::RunEnd::Cancelled(cause)) => {
+            Err(SettlementError::Cancelled(cause))
+        }
         crate::tools::SandboxRun::Run(crate::tools::RunEnd::WallExceeded) => {
             Ok(incomplete!(mapper_version;
                 member,
@@ -740,6 +770,12 @@ mod native_allocation_tests {
     fn native_export_replay_allocation_is_not_a_disagreement() {
         let error = replay_disagreement(Err(fsl_eval::simulation::ExpansionStop::allocation(9191)))
             .expect_err("physical failure precedes inconclusive evidence");
-        assert!(matches!(error, SettlementError::NativeConstruction { requested: 9191, location: None }));
+        assert!(matches!(
+            error,
+            SettlementError::NativeConstruction {
+                requested: 9191,
+                location: None
+            }
+        ));
     }
 }

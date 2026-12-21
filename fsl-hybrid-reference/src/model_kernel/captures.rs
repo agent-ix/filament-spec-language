@@ -6,7 +6,7 @@ use super::expression::{self, Reads, Scalar};
 use super::interval;
 use super::resources::{Resources, Stop};
 use super::source::Source;
-use filament_exact::{Integer, Rational, ValueType};
+use filament_exact::{Rational, ValueType};
 use fsl_replay::{HybridBox, HybridTri};
 use fsl_semantics::check::{CheckedHybridClaim, HybridActivation};
 
@@ -29,10 +29,6 @@ impl Context<'_> {
             captures: &self.values,
         }
     }
-}
-
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
 }
 
 /// Validate the capture declarations and activation guard in their original
@@ -64,56 +60,62 @@ pub(super) fn context<'g, 'a>(
     activation: &'a HybridBox,
     resources: &mut Resources<'_>,
 ) -> Result<(Context<'a>, Status), Stop> {
-    let mut context = Context {
-        activation,
-        values: claim
-            .captures
-            .iter()
-            .map(|capture| {
-                if matches!(capture.ty, ValueType::Boolean)
-                    || interval::numeric_bounds(&capture.ty).is_none()
-                {
-                    Scalar::Boolean(HybridTri::Unknown)
-                } else {
-                    Scalar::Number(interval::whole())
-                }
-            })
-            .collect(),
-    };
+    let mut values = Vec::with_capacity(claim.captures.len());
+    for capture in &claim.captures {
+        values.push(if matches!(capture.ty, ValueType::Boolean)
+            || interval::numeric_bounds(&capture.ty, resources)?.is_none()
+        {
+            Scalar::Boolean(HybridTri::Unknown)
+        } else {
+            Scalar::Number(interval::whole())
+        });
+    }
+    let mut context = Context { activation, values };
     let mut status = Status::Ready;
     for (index, capture) in claim.captures.iter().enumerate() {
         let cursor = source.root(&capture.value);
-        match definedness::read(source, cursor, &context.reads(state), &zero(), resources)? {
+        let zero = resources.numbers().from_integer(&filament_exact::Integer::zero())?;
+        match definedness::read(source, cursor, &context.reads(state), &zero, resources)? {
             Def::No { .. } => return Ok((context, Status::Undefined)),
             Def::Maybe => status = Status::Maybe,
             Def::Yes => {}
         }
-        let value = expression::read(source, cursor, &context.reads(state), &zero(), resources)?;
-        let Some(bound) = interval::numeric_bounds(&capture.ty) else {
+        let value = expression::read(source, cursor, &context.reads(state), &zero, resources)?;
+        let Some(bound) = interval::numeric_bounds(&capture.ty, resources)? else {
             // A Boolean capture's interval-coded native read is exactly its
             // three-valued truth, including the unknown [0,1] case.
             context.values[index] = Scalar::Boolean(value.truth());
             continue;
         };
         let value = value.number();
-        let below =
-            matches!((&bound.lower, &value.upper), (Some(lower), Some(upper)) if upper < lower);
-        let above =
-            matches!((&bound.upper, &value.lower), (Some(upper), Some(lower)) if lower > upper);
+        let numbers = resources.numbers();
+        let below = match (&bound.lower, &value.upper) {
+            (Some(lower), Some(upper)) => numbers.compare(upper, lower, filament_exact::OrderingOperator::Less)?,
+            _ => false,
+        };
+        let above = match (&bound.upper, &value.lower) {
+            (Some(upper), Some(lower)) => numbers.compare(lower, upper, filament_exact::OrderingOperator::Greater)?,
+            _ => false,
+        };
         if below || above {
             return Ok((
                 context,
                 Status::Undefined,
             ));
         }
-        let inside = bound
-            .lower
-            .as_ref()
-            .is_none_or(|lower| value.lower.as_ref().is_some_and(|value| value >= lower))
-            && bound
-                .upper
-                .as_ref()
-                .is_none_or(|upper| value.upper.as_ref().is_some_and(|value| value <= upper));
+        let inside = match bound.lower.as_ref() {
+            None => true,
+            Some(lower) => match value.lower.as_ref() {
+                Some(value) => numbers.compare(value, lower, filament_exact::OrderingOperator::GreaterOrEqual)?,
+                None => false,
+            },
+        } && match bound.upper.as_ref() {
+            None => true,
+            Some(upper) => match value.upper.as_ref() {
+                Some(value) => numbers.compare(value, upper, filament_exact::OrderingOperator::LessOrEqual)?,
+                None => false,
+            },
+        };
         if !inside && matches!(status, Status::Ready) {
             status = Status::Maybe;
         }

@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 use super::{
-    compose, CompileRefusal, ComposedUnit, DependencyInput, DependencyInputRefusal,
+    compose, CompileRefusal, ComposeFailure, ComposedUnit, DependencyInput, DependencyInputRefusal,
     DependencyLimits, ImportRefusal, SourceHolder, SpineLimits, SpineStage, SuppliedLibrary,
 };
 
@@ -44,14 +44,18 @@ fn view_of(
             .through_original_operation(),
     )
     .expect("the package emits");
+    let limits = fsl_package_base::V2ReadLimits::fixture();
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
     read_import_view(
         package,
         &emission,
         lib(identity),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &mut fsl_package::AdmittedPackages::default(),
-        fsl_package_base::V2ReadLimits::fixture(),
+        limits,
         fsl_package_base::EmitLimits::fixture(),
+        &bounds,
+        &storage,
     )
     .map_err(Box::new)
 }
@@ -85,6 +89,10 @@ fn compile_as(
         dependencies,
         SpineLimits::default(),
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a compile refusal: {other:?}"),
+    })
 }
 
 /// The importing unit `u`: the header, then `body`.
@@ -488,6 +496,10 @@ fn compile_under(
             ..SpineLimits::default()
         },
     )
+    .map_err(|failure| match failure {
+        ComposeFailure::Compile(refusal) => refusal,
+        other => panic!("composition stopped before a dependency refusal: {other:?}"),
+    })
 }
 
 /// The dependency limit a compile stopped at, and the identity of the
@@ -640,6 +652,11 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
     )
     .unwrap();
     let unit = fsl_forms::build_unit(&parsed).unwrap();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let refusal = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
@@ -650,6 +667,8 @@ fn the_assembler_refuses_only_the_unadmitted_import() {
             view,
             graph: alone.package.shared_graph(),
         }],
+        &bounds,
+        &storage,
     )
     .expect_err("test/other is not admitted");
     assert_eq!(refusal.errors().len(), 1, "{refusal:?}");
@@ -715,7 +734,12 @@ fn spine_model() -> Vec<u8> {
 #[test]
 fn an_imported_name_whose_signature_is_package_dependent_refuses() {
     let document = spine_model();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let packages = fsl_model_intake::package_input([document.as_slice()], &bounds, &storage).unwrap();
     let body = format!(
         "model M = \"acme/orders\";\n\
          record R {{ datum: Int[0, 9]; }}\n\
@@ -767,8 +791,20 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
         ),
     ] {
         let source = unit(&format!("{declaration}{body}"));
-        let refusal = compile_with(&u, source.as_bytes(), &dependencies)
-            .expect_err("a package-dependent signature is ineligible");
+        let refusal = match compile_with(&u, source.as_bytes(), &dependencies)
+            .expect_err("a package-dependent signature is ineligible")
+        {
+            ComposeFailure::Compile(refusal) => refusal,
+            ComposeFailure::Cancelled(cause) => {
+                panic!("{callee}: composition cancelled unexpectedly: {cause:?}")
+            }
+            ComposeFailure::Stopped(stop) => {
+                panic!("{callee}: composition stopped unexpectedly: {stop:?}")
+            }
+            ComposeFailure::Fault(fault) => {
+                panic!("{callee}: composition faulted unexpectedly: {fault:?}")
+            }
+        };
         assert_eq!(refusal.code(), Code::IllTyped, "{callee}: {refusal}");
         let cause = match &*refusal {
             CompileRefusal::Check { refusals } => refusals[0].cause.cause(),
@@ -795,7 +831,7 @@ fn an_imported_name_whose_signature_is_package_dependent_refuses() {
 #[test]
 fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
     use filament_eval::FamilyOutcome;
-    use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
+    use filament_exact::{Integer, Outcome, Value};
     use fsl_eval::value::CheckedPackageEvaluation;
     use fsl_foundation::QualifiedName;
     use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -813,20 +849,13 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
     ));
     let compiled = compile_as("u", &source, &input(vec![geometry]))
         .unwrap_or_else(|refusal| panic!("p checks: {refusal}"));
-    let limits = ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    let p = QualifiedName::unqualified("p").unwrap();
+    let bounds = crate::route::test_bounds();
+    let exec = crate::route::route_exec(&bounds);
+    let p = QualifiedName::unqualified("p", &bounds, exec.storage().budget()).unwrap();
+    let mut ctx = crate::route::route_ctx(
+        &bounds,
+        filament_eval::StorageLimits::default(),
+    );
     for (y, expected) in [(3_i64, true), (1, false), (7, false)] {
         let evaluation = compiled
             .package
@@ -834,7 +863,7 @@ fn an_imported_call_evaluates_in_the_library_and_returns_to_the_caller() {
                 &p,
                 vec![Value::Integer(Integer::from(y))],
                 &ObjectEnvironment::default(),
-                &mut Meter::new(limits),
+                &mut ctx,
             )
             .expect("the call runs");
         let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {
@@ -894,86 +923,6 @@ fn e3_resolves_an_imported_name_only_through_its_qualifier() {
         }
         assert_eq!(refusals[0].cause.cause(), Some("missing-name"), "{call}");
     }
-}
-
-/// ADR-015 D-5: a halt raised inside an imported function's body is
-/// located at the `ImportedCall` node in the caller's graph, never at a
-/// library node, whose declaration index names another package. Every
-/// work budget from zero until `p` completes stops `p` located at its own
-/// root call `g::f(y)`; the budgets past the call's own charge stop inside
-/// the library body.
-#[trace("FR-099-AC-5", "TC-446")]
-#[test]
-fn a_halt_inside_an_imported_body_is_located_at_the_callers_call() {
-    use filament_eval::FamilyOutcome;
-    use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
-    use filament_semantic_value::location::{
-        ExpressionLocation as Location, ExpressionOwner as Origin,
-    };
-    use fsl_eval::value::CheckedPackageEvaluation;
-    use fsl_foundation::QualifiedName;
-    use fsl_semantics::model::object_environment::ObjectEnvironment;
-
-    let geometry = library(
-        "test/geometry",
-        "geometry",
-        "function f using v(x: Int[0, 9]): Boolean pure \
-         { x < 5 and x < 6 and x < 7 and x < 8 and x < 9 and x < 10 }\n",
-    );
-    let source = unit(&format!(
-        "{}function p using v(y: Int[0, 9]): Boolean pure {{ g::f(y) }}\n",
-        import("test/geometry", "g")
-    ));
-    let compiled = compile_as("u", &source, &input(vec![geometry]))
-        .unwrap_or_else(|refusal| panic!("p checks: {refusal}"));
-    let p = QualifiedName::unqualified("p").unwrap();
-    let mut stops = 0;
-    for work_units in 0.. {
-        let limits = ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        };
-        let evaluation = compiled
-            .package
-            .call(
-                &p,
-                vec![Value::Integer(Integer::from(3_i64))],
-                &ObjectEnvironment::default(),
-                &mut Meter::new(limits),
-            )
-            .expect("the call runs");
-        if let FamilyOutcome::Evaluated(Outcome::Completed(_)) = evaluation.outcome {
-            break;
-        }
-        // The top-level call's own charge is denied before the machine
-        // runs, with no location.
-        let Some(location) = evaluation.location else {
-            assert_eq!(stops, 0, "work_units {work_units}: an unlocated stop");
-            continue;
-        };
-        stops += 1;
-        assert!(
-            matches!(
-                &location,
-                Location { origin: Origin::Body { function, .. }, .. } if function == "p" && location.depth() == 0
-            ),
-            "work_units {work_units}: {location:?}"
-        );
-        assert!(work_units < 1_000, "p never completes");
-    }
-    assert!(
-        stops > 3,
-        "the budgets reach into the library body: {stops}"
-    );
 }
 
 /// ADR-015 D-5 (`is_package_independent`): a library function over each

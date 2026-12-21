@@ -3,7 +3,9 @@
 //! complete-V1 parser. Every parse runs on a 512 KiB thread at the default
 //! ceilings; see `tests/it/nesting_levels.rs` in the root crate for the
 //! native parser.
-use fsl_cst::{CompleteCode, CompleteDiagnostic, SyntaxLimits, ParsedSource, Production, RecoveryKind};
+use fsl_cst::{
+    CompleteCode, CompleteDiagnostic, ParsedSource, Production, RecoveryKind, SyntaxLimits,
+};
 use fsl_foundation::{Phase, SourceIdentity, SyntaxLimit};
 use ix_trace_rs::trace;
 

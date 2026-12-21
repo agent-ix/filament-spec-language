@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use fsl_cst::{
     CompleteCause, CompleteCode, CstElement, ExtensionForms, ExtensionProduction, HostCause,
-    SyntaxLimits, ParsedSource, Production, TokenClass,
+    ParsedSource, Production, SyntaxLimits, TokenClass,
 };
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;

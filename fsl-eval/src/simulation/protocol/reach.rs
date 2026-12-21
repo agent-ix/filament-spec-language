@@ -15,6 +15,7 @@
 //! expansion here.
 
 use std::any::Any;
+use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,12 +26,14 @@ use super::{
     MemoryModel, ProtocolState, ProtocolStateReconstruction, ProtocolSystem, ProtocolTransition,
     Ra, Sc, Tso,
 };
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
-use crate::simulation::explore::TransitionSystem;
+use crate::simulation::explore::{InitialStream, TransitionSystem};
 use crate::simulation::frontier::Limit;
 use crate::simulation::key::{StateKey, StateKeyMap};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::subject::{InitialStateRefusal, SubjectSystem};
+use filament_exact::{StorageBox, StorageLease, Value};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 /// One reachable state: the state, its canonical state key, and each of its
@@ -67,6 +70,7 @@ impl<M: MemoryModel> Reachable<M> {
         &self,
         system: &ProtocolSystem<'_, M>,
         index: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<ProtocolState<M>, ReachRefusal> {
         let Some(node) = self.states.get(index) else {
             return Err(ReachRefusal::Replay("state index is outside the graph"));
@@ -75,8 +79,8 @@ impl<M: MemoryModel> Reachable<M> {
             return Ok(state.clone());
         }
         system
-            .restore_reconstruction(&node.reconstruction)
-            .map_err(|error| ReachRefusal::Reconstruction(error.to_string()))
+            .restore_reconstruction(&node.reconstruction, ctx)
+            .map_err(restore_refusal)
     }
 }
 
@@ -109,6 +113,18 @@ impl From<ExpansionStop> for ReachRefusal {
     }
 }
 
+/// The refusal of a state whose retained metadata did not restore: a stop
+/// stays the expansion stop it is, any other failure names its cause.
+fn restore_refusal(error: crate::simulation::model::ModelRestoreError) -> ReachRefusal {
+    use crate::simulation::model::{ModelKeyError, ModelRestoreError};
+    match error {
+        ModelRestoreError::Key(ModelKeyError::Stopped(stop)) => {
+            ReachRefusal::Expansion(ExpansionStop::from_stop(stop))
+        }
+        error => ReachRefusal::Reconstruction(error.to_string()),
+    }
+}
+
 macro_rules! reachable_under {
     ($($model:ty),+) => {$(
         impl ProtocolSystem<'_, $model> {
@@ -122,6 +138,10 @@ macro_rules! reachable_under {
             /// initial states. Equal keys consume one slot. The search
             /// completes when the frontier is empty, including when the
             /// graph has exactly `max_states` states (FR-126).
+            ///
+            /// `route` builds the route context the search pulls its initial
+            /// states under, and one for each expansion worker: every worker
+            /// expands under its own context.
             ///
             /// # Errors
             ///
@@ -139,12 +159,13 @@ macro_rules! reachable_under {
             // crate rather than in a caller's.
             #[inline(never)]
             #[implements("FR-126-AC-32")]
-            pub fn reachable(
+            pub fn reachable<'r>(
                 &self,
                 worker_limit: NonZeroUsize,
                 max_states: usize,
+                route: &(dyn Fn() -> EvalContext<'r> + Sync),
             ) -> Result<Reachable<$model>, ReachRefusal> {
-                reachable(self, worker_limit, max_states)
+                reachable(self, worker_limit, max_states, route)
             }
         }
     )+};
@@ -157,9 +178,10 @@ reachable_under!(Sc, Tso, Ra);
 fn expand<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     state: &ProtocolState<M>,
+    ctx: &mut EvalContext<'_>,
 ) -> Expanded<ProtocolTransition, ProtocolState<M>> {
     let mut successors = system
-        .successors(state)?
+        .successors(state, ctx)?
         .successors
         .into_iter()
         .map(|(transition, next)| Ok((system.transition_key(&transition)?, transition, next)))
@@ -168,41 +190,46 @@ fn expand<M: MemoryModel>(
     successors
         .into_iter()
         .map(|(_, transition, next)| {
-            let key = system.canonical_state_key(&next)?;
+            let key = system.canonical_state_key(&next, ctx)?;
             Ok((transition, next, key))
         })
         .collect()
 }
 
 /// [`ProtocolSystem::reachable`] for any memory model.
-fn reachable<M>(
+fn reachable<'r, M>(
     system: &ProtocolSystem<'_, M>,
     worker_limit: NonZeroUsize,
     max_states: usize,
+    route: &(dyn Fn() -> EvalContext<'r> + Sync),
 ) -> Result<Reachable<M>, ReachRefusal>
 where
     M: MemoryModel + Sync,
     M::Component: Send + Sync,
 {
-    let initial = system.initial_for_check(max_states).map(|state| {
-        let state = state.map_err(|error| match error {
+    let mut roots = system.initial_for_check(max_states);
+    let initial = |ctx: &mut EvalContext<'r>| {
+        let state = roots.next_with(ctx)?.map_err(|error| match error {
             InitialStateRefusal::OverBudget(limit) => ReachRefusal::Limit(Limit::States(limit)),
             InitialStateRefusal::Encoding(refusal) => ReachRefusal::Encoding(refusal),
             InitialStateRefusal::Expansion(stop) => ReachRefusal::Expansion(stop),
             InitialStateRefusal::Construction(refusal) => ReachRefusal::Initial(refusal),
-        })?;
-        Ok((system.canonical_state_key(&state)?, state))
-    });
+        });
+        Some(state.and_then(|state| Ok((system.canonical_state_key(&state, ctx)?, state))))
+    };
+    let mut records = Records::new();
     let (nodes, workers) = search_with_reconstruction(
         initial,
-        |state| expand(system, state),
+        |state, ctx| expand(system, state, ctx),
         |state| {
             system
                 .reconstruction(state)
                 .map_err(|error| ReachRefusal::Reconstruction(error.to_string()))
         },
+        |transition, ctx| share_equal_record(system, &mut records, transition, ctx),
         worker_limit,
         max_states,
+        route,
     )?;
     let states = nodes
         .into_iter()
@@ -215,6 +242,51 @@ where
         })
         .collect();
     Ok(Reachable { states, workers })
+}
+
+/// The binder records the graph's edges retain, one per distinct value by its
+/// typed canonical bytes, each with the reservation of its table entry.
+type Records = BTreeMap<Vec<u8>, (StorageBox<Value>, StorageLease)>;
+
+/// Keep one retained binder record per distinct value across the graph's
+/// edges. A step builds a fresh record for every successor, and the edge keeps
+/// it as diagnostic data even when its target is an equal state already
+/// retained, so without sharing each edge charges its own copy of one of few
+/// values. An equal record already retained replaces the edge's copy, which
+/// the dropped successor then releases; a new record's table entry is reserved
+/// under `ctx` before the table grows.
+///
+/// # Errors
+/// [`ReachRefusal::Expansion`] when the record has no typed canonical bytes
+/// or its entry's reservation stops.
+#[implements("FR-126-AC-32")]
+fn share_equal_record<M: MemoryModel>(
+    system: &ProtocolSystem<'_, M>,
+    records: &mut Records,
+    transition: &mut ProtocolTransition,
+    ctx: &mut EvalContext<'_>,
+) -> Result<(), ReachRefusal> {
+    let Some(bytes) = system.binder_record_bytes(transition)? else {
+        return Ok(());
+    };
+    let Some(record) = transition.binder_record_box_mut() else {
+        return Ok(());
+    };
+    if let Some((shared, _)) = records.get(&bytes) {
+        *record = shared.clone();
+        return Ok(());
+    }
+    let entry = bytes.len().saturating_add(std::mem::size_of::<(
+        Vec<u8>,
+        StorageBox<Value>,
+        StorageLease,
+    )>());
+    let lease = ctx
+        .builder()
+        .reserve(u64::try_from(entry).unwrap_or(u64::MAX))
+        .map_err(ExpansionStop::from_stop)?;
+    records.insert(bytes, (record.clone(), lease));
+    Ok(())
 }
 
 /// One expanded state's successors, each with its canonical state key, in
@@ -255,23 +327,30 @@ type Searched<S, T, R> = Result<(Vec<Node<S, T, R>>, usize), ReachRefusal>;
 /// keys and `expand` a state's successors in admission order. Returns the
 /// reached states and the greatest number of workers one chunk used.
 ///
+/// Every edge passes through `retain` under the admitting context before the
+/// graph keeps it, as its step and as its target's first-discovery parent.
+///
 /// The workers are spawned once for the whole search. Each chunk is claimed
 /// position by position and finished before admission takes the nodes for
 /// writing, so a chunk costs two channel hand-offs per worker, not a thread
 /// spawn.
 #[implements("FR-126-AC-25", "FR-126-AC-26", "FR-126-AC-32")]
-fn search_with_reconstruction<S, T, F, C, R>(
-    initial: impl IntoIterator<Item = Result<(StateKey, S), ReachRefusal>>,
+fn search_with_reconstruction<S, T, W, I, F, C, D, R>(
+    mut initial: I,
     expand: F,
     capture: C,
+    mut retain: D,
     worker_limit: NonZeroUsize,
     max_states: usize,
+    route: &(dyn Fn() -> W + Sync),
 ) -> Searched<S, T, R>
 where
     S: Sync + Send,
     T: Clone + Send + Sync,
-    F: Fn(&S) -> Expanded<T, S> + Sync,
+    I: FnMut(&mut W) -> Option<Result<(StateKey, S), ReachRefusal>>,
+    F: Fn(&S, &mut W) -> Expanded<T, S> + Sync,
     C: Fn(&S) -> Result<R, ReachRefusal> + Sync,
+    D: FnMut(&mut T, &mut W) -> Result<(), ReachRefusal>,
     R: Send + Sync,
 {
     // State identity is the full canonical key. The identity map owns the
@@ -306,7 +385,8 @@ where
         frontier.push(index);
         Ok(index)
     };
-    for entry in initial {
+    let mut ctx = route();
+    while let Some(entry) = initial(&mut ctx) {
         let (key, state) = entry?;
         let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
         admit(
@@ -336,6 +416,7 @@ where
                 let results = results.clone();
                 let (expand, nodes) = (&expand, &nodes);
                 scope.spawn(move || {
+                    let mut ctx = route();
                     while let Ok((positions, next)) = job_rx.recv() {
                         loop {
                             let position = next.fetch_add(1, Ordering::Relaxed);
@@ -347,6 +428,7 @@ where
                                 catch_unwind(AssertUnwindSafe(|| {
                                     expand(
                                         nodes[at].state.as_ref().expect("frontier payload exists"),
+                                        &mut ctx,
                                     )
                                 }))
                             };
@@ -370,7 +452,8 @@ where
                     positions
                         .iter()
                         .map(|&at| {
-                            expand(nodes[at].state.as_ref().expect("frontier payload exists"))
+                            let state = nodes[at].state.as_ref().expect("frontier payload exists");
+                            expand(state, &mut ctx)
                         })
                         .collect()
                 } else {
@@ -405,7 +488,8 @@ where
                 let mut guard = nodes.write().unwrap_or_else(PoisonError::into_inner);
                 for (&at, successors) in positions.iter().zip(expanded) {
                     guard[at].state.take();
-                    for (transition, state, key) in successors? {
+                    for (mut transition, state, key) in successors? {
+                        retain(&mut transition, &mut ctx)?;
                         let next = admit(
                             state,
                             key,
@@ -438,12 +522,15 @@ where
     T: Clone + Send + Sync,
     F: Fn(&S) -> Expanded<T, S> + Sync,
 {
+    let mut initial = initial.into_iter();
     search_with_reconstruction(
-        initial,
-        expand,
+        move |_: &mut ()| initial.next(),
+        |state: &S, _: &mut ()| expand(state),
         |state| Ok(state.clone()),
+        |_: &mut T, _: &mut ()| Ok(()),
         worker_limit,
         max_states,
+        &|| (),
     )
 }
 
@@ -510,6 +597,61 @@ mod tests {
         }
     }
 
+    /// FR-126-AC-32: every edge the graph keeps, as a step and as its
+    /// target's first-discovery parent, passed through `retain` first, and a
+    /// stop of `retain` is the search's refusal.
+    #[trace("FR-126-AC-32")]
+    #[test]
+    fn every_kept_edge_passes_through_retain_and_its_stop_refuses() {
+        let expand = |state: &u64, _: &mut ()| {
+            successors(*state).map(|steps| {
+                steps
+                    .into_iter()
+                    .map(|(target, next, key)| ((target, false), next, key))
+                    .collect()
+            })
+        };
+        let mut roots = initial().into_iter();
+        let (nodes, _) = search_with_reconstruction(
+            move |_: &mut ()| roots.next(),
+            expand,
+            |state: &u64| Ok(*state),
+            |transition: &mut (u64, bool), _: &mut ()| {
+                transition.1 = true;
+                Ok(())
+            },
+            workers(1),
+            64,
+            &|| (),
+        )
+        .expect("the finite search completes");
+        assert_eq!(nodes.len(), usize::try_from(STATES).expect("a small count"));
+        assert!(nodes
+            .iter()
+            .flat_map(|node| node.steps.iter().map(|(transition, _)| transition))
+            .chain(
+                nodes
+                    .iter()
+                    .filter_map(|node| node.parent.as_ref().map(|(_, t)| t))
+            )
+            .all(|(_, retained)| *retained));
+
+        let mut roots = initial().into_iter();
+        let refused = search_with_reconstruction(
+            move |_: &mut ()| roots.next(),
+            expand,
+            |state: &u64| Ok(*state),
+            |_: &mut (u64, bool), _: &mut ()| Err(broken()),
+            workers(1),
+            64,
+            &|| (),
+        );
+        assert!(
+            matches!(&refused, Err(refusal) if *refusal == broken()),
+            "a stopped edge refuses the search"
+        );
+    }
+
     /// FR-126-AC-32: a completed reach search releases expanded state
     /// payloads while retaining metadata that restores their states.
     #[trace("FR-126-AC-32")]
@@ -540,9 +682,17 @@ mod tests {
                 Vec::new()
             })
         };
-        let (nodes, _) =
-            search_with_reconstruction(initial, expand, |state| Ok(state.value), workers(1), 2)
-                .expect("the two-state chain fits its limit");
+        let mut initial = initial.into_iter();
+        let (nodes, _) = search_with_reconstruction(
+            move |_: &mut ()| initial.next(),
+            |state: &DropState, _: &mut ()| expand(state),
+            |state| Ok(state.value),
+            |_: &mut u8, _: &mut ()| Ok(()),
+            workers(1),
+            2,
+            &|| (),
+        )
+        .expect("the two-state chain fits its limit");
 
         assert_eq!(nodes.len(), 2);
         assert_eq!(nodes[0].reconstruction, 0);
@@ -691,15 +841,16 @@ mod tests {
     #[trace("TC-668")]
     #[test]
     fn the_first_refusal_in_breadth_first_order_is_the_result() {
-        let stop = ExpansionStop {
+        let stop = || ExpansionStop {
             allocation_requested: None,
             cause: EXHAUSTED,
             limit: Some(ExpansionLimit::MaxCandidates),
+            kernel: None,
         };
         let refusing = |state: &u64| match *state {
             4 => {
                 std::thread::sleep(Duration::from_millis(50));
-                Err(ReachRefusal::Expansion(stop))
+                Err(ReachRefusal::Expansion(stop()))
             }
             5 => Err(EncodingRefusal::NoEncoding("state 5".to_owned()).into()),
             9 => Err(EncodingRefusal::NoEncoding("state 9".to_owned()).into()),
@@ -709,7 +860,7 @@ mod tests {
             let refusal = search(initial(), refusing, workers(limit), 15)
                 .err()
                 .expect("the search refuses");
-            assert_eq!(refusal, ReachRefusal::Expansion(stop), "{limit} workers");
+            assert_eq!(refusal, ReachRefusal::Expansion(stop()), "{limit} workers");
         }
         let encoding = |state: &u64| match *state {
             5 => Err(EncodingRefusal::NoEncoding("state 5".to_owned()).into()),

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole temporal monitor assertions above clause and outcome owners.
 use crate::temporal_input_fixture::{
-    assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, Unit,
+    assert_temporal_metadata, assert_undecided, finite, ghost, lasso, outcome, report, timestamped,
+    Unit,
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::TemporalVerdict;
-use fsl_replay_spine::spine::default_accounting;
 use ix_trace_rs::trace;
 fn monitor_json(runs: &[(&str, &ClauseRunReport)]) -> (crate::OutcomeDocument, serde_json::Value) {
     let document = crate::OutcomeDocument::from_clause_runs(None, runs.iter().copied())
@@ -254,13 +254,17 @@ fn violated_undefined_and_insufficient_data_items_carry_their_record_members() {
 #[test]
 fn incomplete_unsupported_and_declined_rows_carry_their_labels_and_causes() {
     let mut starved = lasso(Unit::Infinite, "Reaches", 0, &[0, 1, 2]);
-    starved.accounting = default_accounting(0);
+    // The trace's value 2 needs two integer bits; the run allows one.
+    starved.accounting = filament_exact::ValueLimits {
+        integer_bits: 1,
+        ..crate::limits::default_value_limits()
+    };
     let starved = item_json("Reaches", &report(starved));
     assert_eq!(starved["result"], "incomplete");
     assert_eq!(starved["category"], "incomplete");
     assert_eq!(starved["cause"]["kind"], "limit-reached");
-    assert_eq!(starved["cause"]["limit"], "work_units");
-    assert_eq!(starved["cause"]["setting"], "accounting.work_units");
+    assert_eq!(starved["cause"]["bound"], "1");
+    assert_eq!(starved["cause"]["setting"], "value.integer_bits");
 
     let fair = report(lasso(Unit::Infinite, "Fair", 0, &[0, 1, 2]));
     assert_eq!(fair.disposition.exit_code(), 21);
@@ -405,7 +409,10 @@ fn a_violated_item_carries_a_witness_exactly_when_the_report_holds_one() {
     assert_eq!(item.get("cause"), Some(&serde_json::Value::Null));
 
     let mut pending = report(finite(Unit::Infinite, "Reaches", &[0, 1]));
-    pending.witness = run.witness.clone();
+    pending.witness = run
+        .witness
+        .as_ref()
+        .map(fsl_replay_base::test_support::FixtureCheckedCopy::fixture_copy);
     assert!(item_json("Reaches", &pending).get("witness").is_none());
 }
 
@@ -617,7 +624,14 @@ fn a_temporal_violation_carries_its_decisive_information() {
     assert_eq!(*position, 2);
     let decoded_verdict = record
         .temporal()
-        .and_then(fsl_replay_spine::spine::TemporalRecord::verdict)
+        .and_then(|record| {
+            record
+                .verdict(
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("bounded temporal verdict")
+        })
         .expect("the violated record retains its verdict");
     assert_temporal_metadata(&decoded_verdict, outcome(&forall));
     let Some(fsl_replay_spine::spine::TemporalRecord::Violated { counterexample, .. }) =

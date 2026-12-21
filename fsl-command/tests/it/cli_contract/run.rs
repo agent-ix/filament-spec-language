@@ -7,7 +7,6 @@
 
 use crate::config_version_spine::spine as config_domain;
 use fsl_command::command::{RequestOverrides, RunLimits};
-use fsl_foundation::AccountingSetting;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
@@ -59,58 +58,6 @@ fn with_provider_context(path: &std::path::Path, overrides: &RequestOverrides<'_
             None => Outcome::from_value(result.value.as_value(), result.exit_code),
         },
         Err(error) => Outcome::refusal(&error),
-    }
-}
-
-/// The caller override naming `accounting.work_units` at zero.
-fn no_work() -> std::collections::BTreeMap<AccountingSetting, u64> {
-    std::collections::BTreeMap::from([(AccountingSetting::WorkUnits, 0)])
-}
-
-/// A driver's named accounting counters are used by calls and each item.
-#[test]
-#[trace("FR-100-AC-1", "FR-651-AC-1")]
-fn caller_overrides_reach_call_and_items_accounting() {
-    let (case, _) = remaining();
-    let mut job = request(
-        "packing.fsl",
-        "Remaining",
-        &[
-            ("total", json!({"type":"integer","value":"17"})),
-            ("held", json!({"type":"integer","value":"5"})),
-        ],
-    );
-    job["request"]["call"]["accounting"] = json!({"work_units":u64::MAX});
-    let path = case.json("accounting.json", &job);
-    assert_eq!(plain(&path).exit, 0);
-    let accounting = no_work();
-    let overrides = RequestOverrides {
-        accounting: Some(&accounting),
-        ..Default::default()
-    };
-    let call = with_provider_context(&path, &overrides);
-    call.expect("execute", "incomplete", 22);
-    assert!(
-        call.document.to_string().contains("work_units"),
-        "{}",
-        call.document
-    );
-
-    let selected = job["request"]
-        .as_object_mut()
-        .unwrap()
-        .remove("call")
-        .unwrap();
-    job["request"]["items"] = json!({"selections":[{"call":selected.clone()},{"call":selected}]});
-    let path = case.json("accounting-items.json", &job);
-    assert_eq!(plain(&path).exit, 0);
-    let items = with_provider_context(&path, &overrides);
-    assert_eq!(items.exit, 22, "{}", items.document);
-    let rows = items.document["items"].as_array().unwrap();
-    assert_eq!(rows.len(), 2);
-    for (index, row) in rows.iter().enumerate() {
-        assert_eq!(row["selection"], index);
-        assert!(row["result"].to_string().contains("work_units"), "{row}");
     }
 }
 
@@ -219,28 +166,6 @@ fn canonical_run_values_refuse_legacy_and_malformed_inputs() {
     }
     let (_case, path) = packing("IsPacked", &[("n", json!({"type":"integer","value":"11"}))]);
     assert_eq!(plain(&path).exit, 20);
-}
-
-/// A value-only call has no model work to charge, even when its result is
-/// emitted through the borrowed canonical writer.
-#[test]
-#[trace("FR-650-AC-23")]
-fn canonical_run_without_models_preserves_zero_model_work_limit() {
-    let (_case, path) = remaining();
-    let limits = std::collections::BTreeMap::from([(fsl_foundation::Setting::ModelWorkUnits, 0)]);
-    let outcome = run(
-        &path,
-        RunLimits::default(),
-        &RequestOverrides {
-            limits: Some(&limits),
-            ..RequestOverrides::default()
-        },
-    );
-    let document = outcome.expect("execute", "success", 0);
-    assert_eq!(
-        document["result"]["value"],
-        json!({"type":"integer","value":"12"})
-    );
 }
 
 /// Native selections retain their index and order through the owned runner.
@@ -465,21 +390,6 @@ fn caller_overrides_reach_plan_clocks_stages_and_observations() {
     let mut executing = job.clone();
     executing["request"]["verification_plan"]["execute"] = json!(true);
     executing["request"]["requirements"] = json!({"backend":"en-1"});
-    let accounting = no_work();
-    let budgeted = with_provider_context(
-        &case.json("plan-accounting.json", &executing),
-        &RequestOverrides {
-            accounting: Some(&accounting),
-            ..Default::default()
-        },
-    );
-    assert_eq!(budgeted.exit, 22, "{}", budgeted.document);
-    assert!(
-        budgeted.document.to_string().contains("work_units"),
-        "{}",
-        budgeted.document
-    );
-
     job["request"]["clocks"] = json!({});
     let clocks = RawValue::from_string("{}".to_owned()).unwrap();
     run(
@@ -555,7 +465,7 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
     compile.as_object_mut().unwrap().remove("call");
     compile["output"] = json!({"package":"package.json"});
     compile["handoff"] = json!({"directory":"handoff","package_name":"canonical-world",
-        "native_join":{"work_units":1_000_000,"storage":16_777_216}});
+        "native_join":{"storage":16_777_216}});
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&case.json(
         "compile.json",
         &json!({
@@ -954,25 +864,6 @@ fn call_defects_refuse_invalid_runtime_input() {
     }
 }
 
-/// FR-100-AC-6: a call budget of zero work units ends `incomplete`, exit 22.
-#[test]
-#[trace("FR-100-AC-6", "FR-285-AC-6")]
-fn an_exhausted_call_budget_exits_22() {
-    let case = Case::new();
-    case.write("packing.fsl", SOURCE.as_bytes());
-    let mut exhausted = request(
-        "packing.fsl",
-        "Remaining",
-        &[
-            ("total", json!({"type":"integer", "value": "17"})),
-            ("held", json!({"type":"integer", "value": "5"})),
-        ],
-    );
-    exhausted["request"]["call"]["accounting"] = json!({"work_units": 0});
-    let outcome = plain(&case.json("run.json", &exhausted));
-    outcome.expect("execute", "incomplete", 22);
-}
-
 /// `--request-bytes` and `--dependent-bytes` (FR-026-AC-4): one byte under the
 /// request or source size stops at intake with exit 22 naming the ceiling;
 /// the exact size runs.
@@ -1016,6 +907,7 @@ fn request_and_dependent_byte_ceilings_are_reached_and_raised() {
         RunLimits {
             request_bytes: request_size,
             dependent_bytes: SOURCE.len(),
+            ..RunLimits::default()
         },
         &RequestOverrides::default(),
     );
@@ -1172,27 +1064,11 @@ fn spine_clause(case: &Case, extracted: bool) -> (Value, std::path::PathBuf) {
     (job, path)
 }
 
-fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
+fn clause_overrides_reach_stages_and_clocks(extracted: bool) {
     let case = Case::new();
     let (job, path) = spine_clause(&case, extracted);
     let control = plain(&path);
     assert_eq!(control.exit, 0, "{}", control.document);
-
-    let accounting = no_work();
-    let limited = run(
-        &path,
-        RunLimits::default(),
-        &RequestOverrides {
-            accounting: Some(&accounting),
-            ..Default::default()
-        },
-    );
-    let document = limited.expect("monitor", "incomplete", 22);
-    let cause = &document["items"][0]["cause"];
-    assert_eq!(cause["code"], "resource_exhausted", "{document}");
-    assert_eq!(cause["setting"], "accounting.work_units", "{document}");
-    assert_eq!(cause["field"], "work_units", "{document}");
-    assert_eq!(cause["bound"], "0", "{document}");
 
     let stages = std::collections::BTreeMap::from([(fsl_foundation::Setting::S1InputBytes, 1)]);
     let staged = run(
@@ -1226,25 +1102,6 @@ fn clause_overrides_reach_accounting_and_stages(extracted: bool) {
         },
     )
     .refused("monitor", 20, "invalid-request");
-
-    // Just-enough caller limits (the published defaults, supplied explicitly)
-    // leave the result exactly as it is without overrides.
-    let enough = std::collections::BTreeMap::from([(
-        AccountingSetting::WorkUnits,
-        fsl_replay::AccountingLimits::default().0.work_units,
-    )]);
-    let stages = std::collections::BTreeMap::new();
-    let with = run(
-        &path,
-        RunLimits::default(),
-        &RequestOverrides {
-            accounting: Some(&enough),
-            limits: Some(&stages),
-            ..Default::default()
-        },
-    );
-    assert_eq!(with.exit, control.exit, "{}", with.document);
-    assert_eq!(with.document, control.document);
 }
 
 /// FR-312-AC-9: the request's observation document limit is reported as
@@ -1292,18 +1149,18 @@ fn clause_observation_document_limit_names_input_bytes() {
     );
 }
 
-/// FR-640-AC-14, FR-651-AC-1: an ordinary clause run honors the caller's
-/// accounting, S1 stage limits and clocks, and a just-enough limit completes.
+/// FR-640-AC-14: an ordinary clause run honors the caller's S1 stage limit
+/// and clocks override.
 #[test]
-#[trace("FR-640-AC-14", "FR-651-AC-1", "FR-287-AC-15")]
+#[trace("FR-640-AC-14", "FR-287-AC-15")]
 fn caller_overrides_reach_ordinary_clause_runs() {
-    clause_overrides_reach_accounting_and_stages(false);
+    clause_overrides_reach_stages_and_clocks(false);
 }
 
 /// The same caller overrides reach an extracted Markdown clause run.
 #[cfg(feature = "filament-extraction")]
 #[test]
-#[trace("FR-640-AC-14", "FR-651-AC-1", "FR-287-AC-15")]
+#[trace("FR-640-AC-14", "FR-287-AC-15")]
 fn caller_overrides_reach_extracted_clause_runs() {
-    clause_overrides_reach_accounting_and_stages(true);
+    clause_overrides_reach_stages_and_clocks(true);
 }

@@ -7,6 +7,7 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::source_map::{Layout, Segment, SourceMap};
 use fsl_foundation::{Setting, Source, SourceIdentity, Span};
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 
 use super::{check_fences, CheckLimits, FenceArtifact, FenceCheckRequest, FilamentFenceCheckCause};
@@ -95,6 +96,9 @@ fn run_with_alias(
         fsl_model_intake::InventoryPackageFailure::Cancelled(cause) => {
             fsl_foundation::diagnostic::StageFailure::Cancelled(cause)
         }
+        fsl_model_intake::InventoryPackageFailure::Stopped(stop) => {
+            fsl_foundation::diagnostic::StageFailure::Stopped(stop)
+        }
         failure => {
             fsl_foundation::diagnostic::StageFailure::Refused(FilamentFenceCheckCause::Intake {
                 code: fsl_foundation::Code::InvalidModelBinding,
@@ -138,7 +142,9 @@ fn check_admitted_inventory(
         artifacts: &metadata,
         alias,
     };
-    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, cancel)
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let context = crate::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default());
+    check_fences::<fsl_package::UseEmissionBudget>(&request, limits, &context)
         .map(|staged| staged.into_value())
 }
 
@@ -147,6 +153,7 @@ fn admit(
     limits: CheckLimits,
     cancel: &Cancel,
 ) -> Result<fsl_model_intake::InventoryPackage, Box<fsl_model_intake::InventoryPackageFailure>> {
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let inventory: Vec<_> = entries
         .iter()
         .map(|entry| fsl_model_intake::ArtifactInput {
@@ -160,6 +167,8 @@ fn admit(
         &[PathBuf::from(MODULE)],
         limits.spine.model.intake.input_bytes,
         cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .map_err(Box::new)
 }
@@ -442,6 +451,7 @@ fn check_carried_package(
     crate::spine::FrontEndFailure,
 > {
     use crate::spine::{check, parse, select, DependencyInput, ParseRequest, UnitCheckOptions};
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nmodel {alias} = \"fixture/domain\";\n"
     );
@@ -456,7 +466,14 @@ fn check_carried_package(
         cancel,
     )?
     .into_value();
-    let models = select(&parsed, input, limits.spine.model, cancel)?.into_value();
+    let models = select(
+        &parsed,
+        input,
+        limits.spine.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )?
+    .into_value();
     check::<fsl_package::UseEmissionBudget>(
         &parsed,
         UnitCheckOptions::new(
@@ -464,7 +481,8 @@ fn check_carried_package(
             &models,
             &DependencyInput::default(),
             limits.spine,
-            cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
 }
@@ -516,7 +534,13 @@ fn package_owned_unit_and_type_argument_keep_their_meaning_under_importer_aliase
         "target": "ix://filament/unit/s",
     }));
     let bytes = serde_json::to_vec(&document).expect("neutral bytes");
-    admitted.input = fsl_model_intake::package_input([bytes.as_slice()]).expect("neutral intake");
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    admitted.input = fsl_model_intake::package_input(
+        [bytes.as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("neutral intake");
 
     for alias in ["Accounts", "Shop", "External"] {
         let checked = check_carried_package(&admitted.input, alias, limits, &cancel)
@@ -1001,44 +1025,57 @@ fn inventory_extraction_and_check_limits_are_whole_operation_failures() {
 
 #[test]
 #[trace("TC-901", "FR-355-AC-7")]
-fn cancellation_during_inventory_preflight_and_intake_is_a_typed_failure() {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
+fn pre_cancelled_inventory_preflight_and_intake_return_typed_failures() {
+    let entries = inventory(account(&clauses(), false), None);
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let preflight = admit(&entries, CheckLimits::default(), &cancel)
+        .expect_err("pre-cancelled inventory preflight stops");
+    assert!(matches!(
+        *preflight,
+        fsl_model_intake::InventoryPackageFailure::Cancelled(CancelCause::Requested)
+    ));
 
-    // Poll 1 is the first per-artifact preflight charge; poll 3 follows Bundle intake.
-    for cancel_poll in [1, 3] {
-        let handle = Arc::new(OnceLock::<Cancel>::new());
-        let observed_polls = Arc::new(AtomicUsize::new(0));
-        let callback_handle = Arc::clone(&handle);
-        let callback_polls = Arc::clone(&observed_polls);
-        let cancel = Cancel::observing(move || {
-            if callback_polls.fetch_add(1, Ordering::Relaxed) == cancel_poll {
-                callback_handle
-                    .get()
-                    .expect("cancel handle installed")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        assert!(handle.set(cancel.clone()).is_ok());
+    let admitted = admit(&entries, CheckLimits::default(), &Cancel::new())
+        .expect("live inventory admission completes");
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let intake = check_admitted_inventory(
+        &entries,
+        &admitted,
+        CheckLimits::default(),
+        &cancel,
+        "Shop",
+    );
+    assert!(matches!(
+        intake,
+        Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
+            CancelCause::Requested
+        ))
+    ));
+}
 
-        let result = run(
-            &inventory(account(&clauses(), false), None),
-            CheckLimits::default(),
-            &cancel,
-        );
-        assert!(
-            matches!(
-                &result,
-                Err(fsl_foundation::diagnostic::StageFailure::Cancelled(
-                    CancelCause::Requested
-                ))
-            ),
-            "poll {cancel_poll} did not stop inventory intake with a typed cancellation: {result:#?}"
-        );
-        assert_eq!(
-            observed_polls.load(Ordering::Relaxed),
-            cancel_poll + 1,
-            "cancellation should return at the poll where it was requested"
-        );
-    }
+#[test]
+#[trace("FR-355-AC-6", "FR-355-AC-7", "FR-286-AC-5")]
+fn whole_failure_ref_preserves_raw_stop_and_reports_incomplete() {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_replay_base::outcome::label::Operation;
+
+    let stop = Stop::Physical(PhysicalStop::Allocation {
+        requested_bytes: 23,
+    });
+    let failure: crate::spine::FrontEndFailure = StageFailure::Stopped(stop.clone());
+    let whole = super::whole_failure_ref(&failure)
+        .expect("a raw Stop applies to the whole inventory operation");
+    assert!(matches!(
+        whole,
+        StageFailure::Stopped(actual) if actual == stop
+    ));
+
+    let report = crate::spine::front_end_report::front_end_failure_report(
+        Operation::CheckFences,
+        &failure,
+    );
+    assert_eq!(report.category, Category::Incomplete);
 }

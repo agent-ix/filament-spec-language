@@ -86,11 +86,11 @@ contract, this requirement is.
   obligation identity (FR-186).
 - For either engine's model subject, the native adapter SHALL use the
   finite local `expansion.max_candidates` default of 1,000,000 and the
-  cumulative `accounting.work_units` default of 1,000,000 under
+  stage-owned discrete visit bounds under
   [FR-120](FR-120-simulate-a-checked-package-s-state-family.md) and
   [FR-255](FR-255-name-the-setting-that-raises-a-reached-limit.md).
-  The adapter SHALL preserve the caller's accounting limits instead of
-  replacing them with defaults or an unlimited allowance.
+  The adapter SHALL preserve caller bounds and finite defaults instead of
+  replacing them with an unlimited allowance.
 
 ## Outputs
 
@@ -167,13 +167,12 @@ bindings, each with its own test row or entry.
   forms with `statistical` evidence settles `unsupported` `exact-only-form`
   with no sample drawn (FR-195), and with `exact` evidence runs on EN-5.
 - **Budgets.** A run that reaches a limit stops and settles `incomplete` with
-  `LimitReached` naming the limit, its value and the `statistical.<member>` or
-  `exact_prob.<member>` setting that raises it, or `expansion.max_candidates`
-  for the independent local candidate ceiling or `accounting.<counter>`
-  for an accounting stop. Candidate and clause work SHALL consume one
-  cumulative allowance for the item, rather than a renewed allowance per
-  expansion or clause. A denied charge SHALL stop before that work is
-  performed and retain the actual typed bound through
+  a stop record naming the limit, bound, needed count and the
+  `statistical.<member>` or `exact_prob.<member>` setting that raises it, or
+  `expansion.max_candidates` for the independent local candidate ceiling.
+  Candidate generation, state visits and clause invocations SHALL consume
+  their own discrete stage counts. A denial SHALL stop before the next visit
+  and preserve the typed bound through
   [FR-192](FR-192-settle-a-statistical-result-on-the-measured-axis.md) or
   [FR-203](FR-203-bound-an-exact-run-and-settle-its-verdict.md) to the native
   result, with no truth value or additional wall-clock cutoff.
@@ -203,7 +202,7 @@ bindings, each with its own test row or entry.
 | FR-741-AC-3 | An exact item for a claim whose exact value is below its threshold settles `refuted` with a `counterexample` and an item-level `replay` that is present and reproduced; FSpec FR-421-AC-1's timed claim settles through digital clocks with an accepted certificate; FR-203-AC-5's undefined claim settles `refuted` with an FSpec FR-413 `undefined-path` `counterexample` whose `replay` is present and reproduced, at either threshold. | Test (TC-2066) |
 | FR-741-AC-4 | `probability >= 0.99 [eventually holds(p.done)]` under the infinite-trace profile with `statistical` evidence settles `unsupported` `exact-only-form` with no sample drawn; a `mean of` claim requested with the method `sprt` settles `invalid-request` `not-statistical`; a bounded claim requested with Okamoto and `statistical.max_samples` 10, below its required `N`, settles `incomplete` before sampling, naming `statistical.max_samples`, required N and configured value 10, with zero samples and draws. | Test (TC-2066) |
 | FR-741-AC-5 | Through `fsl analyze` over the `Link` model under `Even`, with a start snapshot holding `m` undelivered and `n` delivered, FR-875's claim `E` at `rational(9, 10)` settles `proved` with a `certificate` of kind `conditional`, mode `ratio`, whose numerator is `391/400` and denominator 1 at `m`'s initial key, `n`'s confirmed vacuous, and whose `document` `fsl-probability-check` accepts in a separate process; at `rational(99, 100)` it settles `refuted` with a `counterexample` whose `instance` is `m`'s reference and whose `binding` is null. | Test (TC-3062) |
-| FR-741-AC-6 | For each engine, a source-model probability item requiring more than 1000000 cumulative candidate and clause work units under otherwise sufficient limits settles `incomplete`, `LimitReached{work_units, 1000000, accounting.work_units}` before the first unpaid charge, even though each expansion fits the local ceiling. Omitting the two limits and explicitly selecting their defaults through caller limits give equal item results. A caller accounting bound B is preserved and reported as B when reached; a local candidate denial instead reports `max_candidates`, its local bound and `expansion.max_candidates`. Neither stop carries truth or a measured decision. | Test |
+| FR-741-AC-6 | For each engine, candidate generation, state visits and clause invocations are bounded by their own discrete stage counts. Exceeding one returns a `search-limit` stop naming that stage's setting, bound and needed count; the stop has no truth value or measured decision. A local candidate denial names `expansion.max_candidates` and its local bound. | Test |
 | FR-741-AC-7 | Each of these object references an analyze item or a plan synthesis run writes, other than the graph-evidence key that FR-628-AC-4 owns, is FSpec FR-181's typed reference `{"type": "reference", "universe", "object_type", "identity"}` with the universe a node id, the object type its effective declaration identity and the identity the lowercase hexadecimal of the key's UTF-8 bytes (FSpec FR-181-AC-21, FR-322), never the engine's text spelling: the `over` binding and the `on each` instance of a counterexample or an exact entry, the protocol subject's `over`, the receiver and reference arguments of a scheduled identity, the receiver, actor, reference arguments and send-record references of a step of a protocol subject's temporal counterexample (FSpec FR-433; FSpec FR-822's recommendation `receiver` and `actor` among them), and the receiver and reference arguments of a plan synthesis step. For `over (b: M::Base)` refuted at the key `m` whose admitted record is a `Msg`, the `over` binding validates against FSpec's `TypedValue` and its `identity` is `"6d"`; a protocol recommendation on the object `counter` writes the receiver identity `"636f756e746572"`. The steps of a protocol-analysis counterexample (FR-331 and FR-286 plays) are written in this form by FR-286-AC-41. | Test (TC-2066) |
 | FR-741-AC-8 | An item whose `probabilistic` member is present is present for item selection whatever its content. FSL never applies the absent-member defaults to it (Inputs, “Absent means ...”). An item selection that carries the member without its admitted typed value settles that item `invalid-request` with `invalid_runtime_input`/`invalid-value`, detail member `probabilistic`, and runs no engine. A `proved` result or accepted FR-1041/1043 certificate for such an item is not evidence of selection. | Test |
 | FR-741-AC-9 | In one request with items 0..3, where item 3 names `P95` with a typed-invalid `probabilistic` value, item 3 settles at `request_index` 3 with claim `P95`, disposition `invalid-request`, `settled_by` `disposition`, `invalid_runtime_input`/`invalid-value` naming member `probabilistic`, and no result, artifact or accounting stream. Items 0..2 settle byte-equal to the same request without item 3, apart from request identity. | Test |

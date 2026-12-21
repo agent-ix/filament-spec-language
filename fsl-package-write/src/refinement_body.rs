@@ -15,7 +15,7 @@ use filament_contract_model::{
     RefinementPopulation, RefinementStep, RefinementStepArgument, RefinementStepTarget,
     RefinementTsoModel,
 };
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_semantics::check::{
@@ -61,6 +61,8 @@ pub(crate) struct RefinementNode {
 pub(crate) fn refinement_body(
     refinement: &CheckedRefinement,
     facts: &RefinementFacts,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<RefinementNode, EmitRefusal> {
     let (Some(abstract_subject), Some(_)) =
         (refinement.abstract_subject(), refinement.concrete_subject())
@@ -97,7 +99,7 @@ pub(crate) fn refinement_body(
             .iter()
             .map(|argument| match argument {
                 Some(leaf) => Ok(RefinementStepArgument::Term(Box::new(leaf_checked_term(
-                    leaf,
+                    leaf, bounds, storage,
                 )?))),
                 None => Ok(RefinementStepArgument::Open(RefinementOpen {
                     term: "open".into(),
@@ -126,7 +128,7 @@ pub(crate) fn refinement_body(
                 .map(|(name, expression)| {
                     Ok(RefinementField {
                         name: name.as_str().into(),
-                        expression: leaf_checked_term(expression)?,
+                        expression: leaf_checked_term(expression, bounds, storage)?,
                     })
                 })
                 .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -153,7 +155,7 @@ pub(crate) fn refinement_body(
                 .map(|(operation, expression)| {
                     Ok(RefinementHistoryUpdate {
                         operation: structural_id(operation),
-                        expression: leaf_checked_term(expression)?,
+                        expression: leaf_checked_term(expression, bounds, storage)?,
                     })
                 })
                 .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -162,7 +164,7 @@ pub(crate) fn refinement_body(
                 concrete_type: structural_id(&row.concrete_type),
                 name: row.name.as_str().into(),
                 type_id: structural_id(&row.type_node),
-                initial: leaf_checked_term(&row.initial)?,
+                initial: leaf_checked_term(&row.initial, bounds, storage)?,
                 updates,
             })
         })
@@ -179,7 +181,7 @@ pub(crate) fn refinement_body(
             } => RefinementStepTarget::Operation {
                 operation: local(operation),
                 target_type: local(target_type),
-                receiver: Box::new(leaf_checked_term(receiver)?),
+                receiver: Box::new(leaf_checked_term(receiver, bounds, storage)?),
                 arguments: arguments(written)?,
             },
             KeyedStepTarget::ProtocolStep {
@@ -412,33 +414,44 @@ fn granularity_label(granularity: RefinementGranularity) -> &'static str {
 /// A leaf's typed V2 term, built from its structural node references and
 /// literal spelling (FSpec FR-322 "Scalar literal values").
 #[implements("FSpec-FR-322-AC-36")]
-fn leaf_checked_term(leaf: &LeafTerm) -> Result<CheckedTerm, EmitRefusal> {
+fn leaf_checked_term(
+    leaf: &LeafTerm,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<CheckedTerm, EmitRefusal> {
     let admitted = |node: &NodeRef| {
         node.admitted()
             .map(structural_id)
             .ok_or(fsl_package_base::EmitRefusal::RefinementIdentityEncoding)
     };
-    let spelled = |value: &filament_exact::Rational| {
+    let spelled = |value: &filament_exact::Rational| -> Result<String, Stop> {
+        let numerator = value.numerator().to_decimal_text(bounds, storage)?;
         if value.is_integer() {
-            value.numerator().to_string()
-        } else {
-            format!("{}/{}", value.numerator(), value.denominator())
+            return Ok(numerator.as_str().into());
         }
+        let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+        Ok(format!("{}/{}", numerator.as_str(), denominator.as_str()))
     };
     let term = match leaf {
         LeafTerm::Literal { ty, value } => {
             let (kind, value): (&str, Value) = match value {
                 LiteralValue::Boolean(value) => ("boolean", json!(value)),
-                LiteralValue::Integer(value) => ("integer", json!(value.to_string())),
+                LiteralValue::Integer(value) => (
+                    "integer",
+                    json!(value.to_decimal_text(bounds, storage)?.as_str()),
+                ),
                 LiteralValue::Count(value) => ("integer", json!(value)),
-                LiteralValue::Rational(value) => ("rational", json!(spelled(value))),
+                LiteralValue::Rational(value) => ("rational", json!(spelled(value)?)),
                 LiteralValue::Decimal(value) => ("decimal", json!(value)),
                 LiteralValue::Float32Bits(value) => ("float32_bits", json!(format!("{value:08x}"))),
                 LiteralValue::Float64Bits(value) => {
                     ("float64_bits", json!(format!("{value:016x}")))
                 }
-                LiteralValue::Quantity(value) => ("quantity", json!(spelled(value))),
-                LiteralValue::ClockBound(value) => ("quantity", json!(quantity_spelling(value))),
+                LiteralValue::Quantity(value) => ("quantity", json!(spelled(value)?)),
+                LiteralValue::ClockBound(value) => (
+                    "quantity",
+                    json!(quantity_spelling(value, bounds, storage)?),
+                ),
                 LiteralValue::Text(value) => ("text", json!(value)),
                 LiteralValue::String(value) => ("string", json!(value)),
                 LiteralValue::Reference(value) => ("reference", json!(value)),

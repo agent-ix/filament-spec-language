@@ -9,6 +9,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::SourceIdentity;
 use ix_trace_rs::trace;
+use crate::check::test_exact::{bounds, copy_hybrid_formula, copy_hybrid_interval, copy_hybrid_term, exact, identifier, rational_of, storage};
 
 use crate::check::{
     ArithmeticOp, CaptureIndex, CheckCause, CheckedFunctionRef, CheckedHybridClaim,
@@ -78,6 +79,8 @@ fn assemble(declarations: &str) -> (String, PackageDeclarations) {
         unit,
         crate::model::intake::SelectedModels::default(),
         Vec::new(),
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("{text}: the unit assembles: {refusal:?}"));
     (text, package)
@@ -111,7 +114,9 @@ fn model(declarations: &str) -> CheckedHybridModel {
     let [model] = graph.hybrid_models() else {
         panic!("one model: {:?}", graph.hybrid_models());
     };
-    model.clone()
+    model
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
 }
 
 /// The one refusal of a unit that must not check: its code, cause tag and the
@@ -149,7 +154,7 @@ fn spanned(declarations: &str, span: fsl_foundation::Span) -> String {
 }
 
 fn constant(value: i64) -> HybridTerm {
-    HybridTerm::Constant(Rational::from_integer(value.into()))
+    HybridTerm::Constant(rational_of(value, 1))
 }
 
 fn variable(index: usize) -> HybridTerm {
@@ -515,7 +520,7 @@ fn model_of(declarations: &str) -> CheckedHybridModel {
 fn expression_forms_lower_to_their_terms_without_folding() {
     let rate = |flow: &str| -> HybridTerm {
         let source = braking(INVARIANT, flow, TRANSITION, STOPPED_FLOW);
-        model(&source).modes[0].rates[0].clone()
+        copy_hybrid_term(&model(&source).modes[0].rates[0])
     };
     assert_eq!(
         rate("v' = -a * v; a' = 0; t' = 1;"),
@@ -539,9 +544,10 @@ fn expression_forms_lower_to_their_terms_without_folding() {
     ));
     let guard = |guard: &str| -> HybridTerm {
         let transition = format!("transition to Stopped when {{ {guard} }} reset {{ v = 0 }};");
-        model(&braking(INVARIANT, FLOW, &transition, STOPPED_FLOW)).modes[0].transitions[0]
-            .guard
-            .clone()
+        copy_hybrid_term(
+            &model(&braking(INVARIANT, FLOW, &transition, STOPPED_FLOW)).modes[0].transitions[0]
+                .guard,
+        )
     };
     assert_eq!(
         guard("v * v >= 2"),
@@ -569,9 +575,16 @@ fn expression_forms_lower_to_their_terms_without_folding() {
 fn resets_check_to_conjuncts_over_the_pre_jump_state() {
     let resets = |reset: &str| -> Vec<ResetConstraint> {
         let transition = format!("transition to Stopped when {{ v = 0 }} reset {{ {reset} }};");
-        model(&braking(INVARIANT, FLOW, &transition, STOPPED_FLOW)).modes[0].transitions[0]
+        let model = model(&braking(INVARIANT, FLOW, &transition, STOPPED_FLOW));
+        model.modes[0].transitions[0]
             .resets
-            .clone()
+            .iter()
+            .map(|reset| ResetConstraint {
+                variable: reset.variable,
+                relation: reset.relation,
+                value: copy_hybrid_term(&reset.value),
+            })
+            .collect()
     };
     assert_eq!(
         resets("v = pre(v) / 2 and a >= 1 and a <= 2"),
@@ -672,7 +685,9 @@ fn claim_of(declarations: &str) -> CheckedHybridClaim {
     let [claim] = claims else {
         panic!("one claim: {claims:?}");
     };
-    claim.clone()
+    claim
+        .checked_copy(bounds(), storage())
+        .expect("within the fixture limits")
 }
 
 fn claim_refusal(declarations: &str) -> (Code, &'static str, String) {
@@ -680,7 +695,7 @@ fn claim_refusal(declarations: &str) -> (Code, &'static str, String) {
 }
 
 fn rational(numerator: i64, denominator: i64) -> filament_exact::Rational {
-    filament_exact::Rational::new(numerator.into(), denominator.into()).expect("a denominator")
+    rational_of(numerator, denominator)
 }
 
 fn closed(lower: i64, upper: i64) -> HybridInterval {
@@ -939,7 +954,9 @@ fn timed_intervals_check_to_exact_rational_seconds_by_profile() {
         let claim = claim_of(&timed_claim(text));
         match &claim.formula {
             HybridFormula::Eventually(Some(interval), _)
-            | HybridFormula::Always(Some(interval), _) => interval.clone(),
+            | HybridFormula::Always(Some(interval), _) => interval
+                .checked_copy(bounds(), storage())
+                .expect("within the fixture limits"),
             other => panic!("an interval: {other:?}"),
         }
     };
@@ -1248,7 +1265,7 @@ fn mirror_term(term: &HybridTerm) -> MirrorTerm {
         HybridTerm::Variable(index) => MirrorTerm::Variable(*index),
         HybridTerm::ActivationVariable(index) => MirrorTerm::ActivationVariable(*index),
         HybridTerm::Capture(index) => MirrorTerm::Capture(*index),
-        HybridTerm::Constant(value) => MirrorTerm::Constant(value.clone()),
+        HybridTerm::Constant(value) => MirrorTerm::Constant(exact().copy_rational(value).expect("within the fixture limits")),
         HybridTerm::Boolean(value) => MirrorTerm::Boolean(*value),
         HybridTerm::Negate(a) => MirrorTerm::Negate(boxed(a)),
         HybridTerm::Arithmetic(op, a, b) => MirrorTerm::Arithmetic(*op, boxed(a), boxed(b)),
@@ -1268,15 +1285,15 @@ fn mirror_formula(formula: &HybridFormula) -> MirrorFormula {
         HybridFormula::Holds(term) => MirrorFormula::Holds(mirror_term(term)),
         HybridFormula::Not(a) => MirrorFormula::Not(boxed(a)),
         HybridFormula::Logic(op, a, b) => MirrorFormula::Logic(*op, boxed(a), boxed(b)),
-        HybridFormula::Always(i, a) => MirrorFormula::Always(i.clone(), boxed(a)),
-        HybridFormula::Eventually(i, a) => MirrorFormula::Eventually(i.clone(), boxed(a)),
-        HybridFormula::Until(i, a, b) => MirrorFormula::Until(i.clone(), boxed(a), boxed(b)),
-        HybridFormula::Release(i, a, b) => MirrorFormula::Release(i.clone(), boxed(a), boxed(b)),
-        HybridFormula::Historically(i, a) => MirrorFormula::Historically(i.clone(), boxed(a)),
-        HybridFormula::Once(i, a) => MirrorFormula::Once(i.clone(), boxed(a)),
-        HybridFormula::Since(i, a, b) => MirrorFormula::Since(i.clone(), boxed(a), boxed(b)),
+        HybridFormula::Always(i, a) => MirrorFormula::Always(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Eventually(i, a) => MirrorFormula::Eventually(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Until(i, a, b) => MirrorFormula::Until(copy_hybrid_interval(i), boxed(a), boxed(b)),
+        HybridFormula::Release(i, a, b) => MirrorFormula::Release(copy_hybrid_interval(i), boxed(a), boxed(b)),
+        HybridFormula::Historically(i, a) => MirrorFormula::Historically(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Once(i, a) => MirrorFormula::Once(copy_hybrid_interval(i), boxed(a)),
+        HybridFormula::Since(i, a, b) => MirrorFormula::Since(copy_hybrid_interval(i), boxed(a), boxed(b)),
         HybridFormula::Triggered(i, a, b) => {
-            MirrorFormula::Triggered(i.clone(), boxed(a), boxed(b))
+            MirrorFormula::Triggered(copy_hybrid_interval(i), boxed(a), boxed(b))
         }
     }
 }
@@ -1307,7 +1324,7 @@ fn every_term() -> Vec<HybridTerm> {
         HybridTerm::Call(CheckedFunctionRef::new(4), vec![variable(0), constant(1)]),
         HybridTerm::Call(CheckedFunctionRef::new(5), Vec::new()),
     ];
-    let mut all = base.clone();
+    let mut all: Vec<HybridTerm> = base.iter().map(copy_hybrid_term).collect();
     all.extend(
         base.into_iter()
             .map(|inner| HybridTerm::Negate(Box::new(inner))),
@@ -1333,7 +1350,7 @@ fn every_formula() -> Vec<HybridFormula> {
     ]);
     let nested: Vec<_> = all
         .iter()
-        .map(|inner| HybridFormula::Always(interval(), Box::new(inner.clone())))
+        .map(|inner| HybridFormula::Always(interval(), Box::new(copy_hybrid_formula(inner))))
         .collect();
     all.extend(nested);
     all
@@ -1403,10 +1420,10 @@ fn stack_safe_debug_hybrid() {
 #[test]
 fn stack_safe_hybrid_clone_matches_the_original() {
     for term in every_term() {
-        assert_eq!(term.clone(), term);
+        assert_eq!(copy_hybrid_term(&term), term);
     }
     for formula in every_formula() {
-        assert_eq!(formula.clone(), formula);
+        assert_eq!(copy_hybrid_formula(&formula), formula);
     }
 }
 
@@ -1421,17 +1438,19 @@ fn stack_safe_hybrid_claim_clone() {
         let claim = CheckedHybridClaim {
             formula: deep_formula(100_000),
             activation: HybridActivation::Each {
-                parameter: filament_exact::Identifier::new("q").expect("an identifier"),
+                parameter: identifier("q"),
                 guard: Some(deep_term(100_000)),
             },
             captures: vec![crate::check::HybridCapture {
-                name: filament_exact::Identifier::new("c").expect("an identifier"),
+                name: identifier("c"),
                 ty: filament_exact::ValueType::Boolean,
                 value: deep_term(100_000),
             }],
             ..claim
         };
-        let copy = claim.clone();
+        let copy = claim
+            .checked_copy(bounds(), storage())
+            .expect("within the fixture limits");
         assert_eq!(copy.captures.len(), 1);
         assert!(matches!(copy.formula, HybridFormula::Not(_)));
     });

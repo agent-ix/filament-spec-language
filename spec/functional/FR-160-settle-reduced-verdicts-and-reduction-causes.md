@@ -107,12 +107,13 @@ contract.
   that produced no certificate is `Uncertified`.
 - **Category.** `TerminalValue::category` SHALL map every `Reduced` basis to
   success.
-- **Limits.** When a limit stops a run under any reduction before the run
-  completes its method (`max_states`, `max_transitions`,
-  `max_automaton_states` or the evaluation meter), the map SHALL settle
-  ADR-018 V-7: `incomplete`, `Incomplete(LimitReached{limit, value,
-  setting})`, FSpec cause `limit-reached`, never `failed`. A cancelled run
-  settles as V-7 states.
+- **Limits.** When a model limit (`max_states`, `max_transitions`,
+  `max_automaton_states`) or the finite default deadline stops a run under
+  any reduction before it completes its method, the map SHALL settle ADR-018
+  V-7: `incomplete`, `Incomplete(LimitReached{limit, value, setting})`,
+  FSpec cause `limit-reached`, never `failed`. A caller value/storage bound
+  stop carries FR-277's common `StopRecord` and settles as an incomplete
+  resource outcome. A cancelled run settles as V-7 states.
 - **Precedence.** When a run completes with no counterexample, reached a
   boundary state and reached `max_depth`, it SHALL settle
   `ConstraintReached`.

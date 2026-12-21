@@ -83,7 +83,7 @@ pub fn check_refinement(
 ## Behavior
 
 - The engine SHALL pass `check_initial` and `check_step` the refinement's concrete `ModelSystem` (the system whose states it explores) and its abstract system.
-- A `StepVerdict::Fault` from FR-141 SHALL end the run with a fault outcome that FR-144 settles `failed` (FSpec FR-383), and writes no counterexample for it. A `StepVerdict::Stopped` SHALL end the run with `Stopped{ResourceExhausted, limit}` naming that `EvaluationMeter` or `MaxCandidates` limit and its value, which FR-144 settles by FR-127's V-7 row (execution `resource-incomplete`, `Incomplete(LimitReached)`, category incomplete); it writes no counterexample.
+- A `StepVerdict::Fault` from FR-141 SHALL end the run with a fault outcome that FR-144 settles `failed` (FSpec FR-383), and writes no counterexample for it. A `StepVerdict::Stopped` SHALL end the run with the same FR-126 stop shape: a search bound in `limit`, or the common `StopRecord` in `evaluation_stop`. FR-144 settles it by FR-127's V-7 row (execution `resource-incomplete`, `Incomplete`, category incomplete); it writes no counterexample.
 
 ### Subjects and pre-check
 
@@ -134,11 +134,12 @@ pub fn check_refinement(
   cause.
 - A concrete subject with no initial state SHALL return
   `Undecided(NoInitialState)`.
-- The checker SHALL apply FR-126's limits, and check `cancel` at every
-  charge, with FR-126's outcomes:
+- The checker SHALL apply FR-126's search limits and the common value and
+  storage limits used by FR-141. It SHALL observe `cancel` at each search
+  dispatch boundary, with FR-126's outcomes:
   `BoundReached{depth}` at `max_depth` with no failure, and `Stopped`
-  naming the limit and its value for `max_states`, `max_transitions`,
-  `max_candidates` or the evaluation meter, or `Cancelled` when `cancel`
+  naming the limit, its value and setting for `max_states`, `max_transitions`,
+  `max_candidates`, a value-size limit or a storage limit, or `Cancelled` when `cancel`
   is cancelled. `max_transitions` SHALL also count the abstract successors that
   `StepResult.abstract_successors` reports.
 - A phase that explores every reachable product state with no failure

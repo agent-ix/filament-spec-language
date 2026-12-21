@@ -5,7 +5,7 @@
 //! (TC-811, the S1 half). The Rust positions are quoted strings: an unquoted
 //! one is refused at its token. FR-304-AC-8 also needs the compile path, which
 //! this test does not exercise.
-use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 
 fn source(declarations: &str) -> String {

@@ -3,9 +3,9 @@
 
 use super::{fault, refused};
 use crate::execute::ReplayRefusal;
+use filament_exact::{StorageBudget, StorageLease};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::automaton::PolicyStateError;
-use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolRefusal, ProtocolState, ProtocolSystem, ProtocolTransition,
@@ -36,8 +36,9 @@ type SubjectExpansion<S> = Expansion<
 pub(super) fn expand<S: SubjectSystem>(
     system: &S,
     state: &S::State,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<SubjectExpansion<S>, ExpansionStop>, ReplayRefusal> {
-    match system.successors(state) {
+    match system.successors(state, ctx) {
         Ok(expansion) => Ok(Ok(expansion)),
         Err(stop) if stop.is_internal_failure() => Err(fault("model-expansion")),
         Err(stop) => Ok(Err(stop)),
@@ -59,11 +60,11 @@ pub(super) const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
     result: |_, _, _| None,
 };
 
-/// Only a producer protocol prefix checks scalar denials carried as findings.
+/// Only a producer protocol prefix checks value or storage stops carried as
+/// findings, and reserves its retained positions.
 pub(super) enum ProtocolStop {
     Expansion(ExpansionStop),
-    Accounting(filament_exact::Incomplete),
-    Reconstruction(PolicyStateError),
+    Stopped(filament_exact::Stop),
 }
 
 impl From<ExpansionStop> for ProtocolStop {
@@ -77,7 +78,7 @@ impl From<ExpansionStop> for ProtocolStop {
 pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition, ProtocolStop> = StepRules {
     finding_stop: |findings| {
         fsl_eval::simulation::model::ModelSystem::finite_replay_denial(findings)
-            .map(ProtocolStop::Accounting)
+            .map(ProtocolStop::Stopped)
     },
     // Transition equality omits the actor, which the typed prefix also supplies.
     same_identity: |actual, supplied| actual.actor() == supplied.actor() && actual == supplied,
@@ -91,8 +92,9 @@ pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition, ProtocolStop> = S
 pub(super) fn protocol_initial<M: MemoryModel>(
     system: &ProtocolSystem<'_, M>,
     index: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<ProtocolState<M>, ProtocolStop>, ReplayRefusal> {
-    match system.finite_replay_initial(index) {
+    match system.finite_replay_initial(index, ctx) {
         Err(ProtocolRefusal::InitialStop(stop)) => Ok(Err(ProtocolStop::Expansion(stop))),
         Err(refusal) => Err(refused(ModelTraceRefusal::Protocol(refusal))),
         Ok(Err(count)) => Err(refused(ModelTraceRefusal::InitialState { index, count })),
@@ -105,9 +107,10 @@ pub(super) fn protocol_initial<M: MemoryModel>(
 pub(super) fn model_initial<S: SubjectSystem>(
     system: &S,
     index: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<S::State, ExpansionStop>, ReplayRefusal> {
     let initial = system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(|error| refused(ModelTraceRefusal::Protocol(error.into())))?;
     let count = initial.len();
     initial
@@ -117,38 +120,59 @@ pub(super) fn model_initial<S: SubjectSystem>(
         .ok_or_else(|| refused(ModelTraceRefusal::InitialState { index, count }))
 }
 
-/// Protocol reconstruction retains positions on the caller's ledger. The
-/// model route keeps its own canonical keys and ordinary vector growth.
-pub(super) struct Reconstruction<'a, S: SubjectSystem, Stop> {
-    ledger: &'a PlanLedger,
-    dynamic: fn(&S, &S::State) -> usize,
-    denied: fn(PolicyStateError) -> Stop,
+/// Protocol reconstruction reserves its retained positions in the route's
+/// builder storage before each growth, on one lease the caller holds while
+/// the positions live. The model route keeps its own canonical keys and
+/// ordinary vector growth.
+pub(super) struct Reconstruction<S: SubjectSystem, Stop> {
+    lease: StorageLease,
+    dynamic: fn(&S, &S::State, &EvalContext<'_>) -> Result<usize, filament_exact::Stop>,
+    denied: fn(filament_exact::Stop) -> Stop,
 }
 
 #[implements("FR-941-AC-16")]
-pub(super) fn protocol_storage<'a, 's, M: MemoryModel>(
-    ledger: &'a PlanLedger,
-) -> Reconstruction<'a, ProtocolSystem<'s, M>, ProtocolStop> {
-    Reconstruction {
-        ledger,
+pub(super) fn protocol_storage<'s, M: MemoryModel>(
+    storage: &StorageBudget,
+) -> Result<Reconstruction<ProtocolSystem<'s, M>, ProtocolStop>, ProtocolStop> {
+    Ok(Reconstruction {
+        lease: storage.reserve(0).map_err(ProtocolStop::Stopped)?,
         // The position slot already includes the state itself. Its newly
         // owned instance records and memory component survive expansion.
-        dynamic: |system, state| {
-            state
-                .retained_bytes(system.memory())
+        dynamic: |system, state, ctx| {
+            Ok(state
+                .retained_bytes(system.memory(), ctx.bounds(), ctx.builder())?
                 .saturating_sub(std::mem::size_of_val(state))
-                .saturating_add(state.over().retained_bytes())
+                .saturating_add(
+                    state
+                        .over()
+                        .checked_retained_bytes(ctx.bounds(), ctx.builder())?,
+                ))
         },
-        denied: ProtocolStop::Reconstruction,
-    }
+        denied: ProtocolStop::Stopped,
+    })
 }
 
-impl<S: SubjectSystem, Stop> Reconstruction<'_, S, Stop> {
+impl<S: SubjectSystem, Stop> Reconstruction<S, Stop> {
+    /// Reserve `bytes` more retained storage before the growth they fund.
     #[implements("FR-941-AC-16")]
-    fn pay(&self, work: usize, bytes: usize) -> Result<(), Stop> {
-        self.ledger
-            .finite_replay_charge(work, bytes)
-            .map_err(self.denied)
+    fn reserve(&mut self, bytes: usize) -> Result<(), Stop> {
+        let more = u64::try_from(bytes).unwrap_or(u64::MAX);
+        let total = self.lease.bytes().saturating_add(more);
+        self.lease.resize(total).map_err(self.denied)
+    }
+
+    /// Reserve what `state` newly retains, and `extra` bytes with it, before
+    /// the growth that keeps it; a stop of measuring it is the reservation's.
+    #[implements("FR-941-AC-16")]
+    fn reserve_state(
+        &mut self,
+        system: &S,
+        state: &S::State,
+        extra: usize,
+        ctx: &EvalContext<'_>,
+    ) -> Result<(), Stop> {
+        let bytes = (self.dynamic)(system, state, ctx).map_err(self.denied)?;
+        self.reserve(bytes.saturating_add(extra))
     }
 }
 
@@ -169,9 +193,15 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
     system: &S,
     payload: &TemporalCounterexample<S::TransitionId>,
     rules: &StepRules<S::TransitionId, Stop>,
-    select_initial: impl FnOnce(&S, usize) -> Result<Result<S::State, Stop>, ReplayRefusal>,
-    funding: Option<Reconstruction<'_, S, Stop>>,
+    select_initial: impl FnOnce(
+        &S,
+        usize,
+        &mut EvalContext<'_>,
+    ) -> Result<Result<S::State, Stop>, ReplayRefusal>,
+    mut funding: Option<&mut Reconstruction<S, Stop>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Result<Vec<Position<S::State>>, Stop>, ReplayRefusal> {
+    super::checkpoint(ctx)?;
     if let Some(step) = payload.prefix.iter().position(|step| step.delay.is_some()) {
         return Err(refused(ModelTraceRefusal::UntimedDelay {
             step: Some(step),
@@ -183,20 +213,20 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
     // The initial position and one successor per step survive until the
     // temporal read. Admit their slots before reconstructing even the root.
     let count = payload.prefix.len().saturating_add(1);
-    if let Some(owner) = &funding {
+    if let Some(owner) = funding.as_deref_mut() {
         let bytes = count.saturating_mul(std::mem::size_of::<Position<S::State>>());
-        if let Err(stop) = owner.pay(count, bytes) {
+        if let Err(stop) = owner.reserve(bytes) {
             return Ok(Err(stop));
         }
     }
-    let state = match select_initial(system, payload.initial_state)? {
+    let state = match select_initial(system, payload.initial_state, ctx)? {
         Ok(state) => state,
         Err(stop) => return Ok(Err(stop)),
     };
-    let state_key = state_key_of(system, &state)?;
-    let mut positions = if let Some(owner) = &funding {
-        let bytes = (owner.dynamic)(system, &state).saturating_add(key_bytes(&state_key));
-        if let Err(stop) = owner.pay(0, bytes) {
+    super::checkpoint(ctx)?;
+    let state_key = state_key_of(system, &state, ctx)?;
+    let mut positions = if let Some(owner) = funding.as_deref_mut() {
+        if let Err(stop) = owner.reserve_state(system, &state, key_bytes(&state_key), ctx) {
             return Ok(Err(stop));
         }
         let mut positions = Vec::with_capacity(count);
@@ -206,8 +236,11 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         vec![Position { state, state_key }]
     };
     for (index, step) in payload.prefix.iter().enumerate() {
+        super::checkpoint(ctx)?;
         let current = positions.last().ok_or_else(|| fault("a-position-exists"))?;
-        let expansion = match expand(system, &current.state)? {
+        let expanded = expand(system, &current.state, ctx);
+        super::checkpoint(ctx)?;
+        let expansion = match expanded? {
             Ok(expansion) => expansion,
             Err(stop) => return Ok(Err(stop.into())),
         };
@@ -218,11 +251,12 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         let mut reached = None;
         let mut state_keys = Vec::new();
         for (transition, next) in expansion.successors {
+            super::checkpoint(ctx)?;
             if !(rules.same_identity)(&transition, &step.transition) {
                 continue;
             }
             enabled = true;
-            let state_key = state_key_of(system, &next)?;
+            let state_key = state_key_of(system, &next, ctx)?;
             if state_key == step.post_state {
                 reached = Some((
                     Position {
@@ -235,7 +269,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
             }
             // Alternative successors are retained only for a stale-key
             // diagnostic. Admit each growth before keeping another key.
-            if let Some(owner) = &funding {
+            if let Some(owner) = funding.as_deref_mut() {
                 let slots = if state_keys.len() == state_keys.capacity() {
                     state_keys.len().max(1)
                 } else {
@@ -244,7 +278,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
                 let bytes = slots
                     .saturating_mul(std::mem::size_of::<StateKey>())
                     .saturating_add(key_bytes(&state_key));
-                if let Err(stop) = owner.pay(1, bytes) {
+                if let Err(stop) = owner.reserve(bytes) {
                     return Ok(Err(stop));
                 }
                 state_keys.reserve_exact(slots);
@@ -272,8 +306,8 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         if let Some(refusal) = (rules.result)(index, &step.transition, &replayed) {
             return Err(refused(refusal));
         }
-        if let Some(owner) = &funding {
-            if let Err(stop) = owner.pay(0, (owner.dynamic)(system, &next.state)) {
+        if let Some(owner) = funding.as_deref_mut() {
+            if let Err(stop) = owner.reserve_state(system, &next.state, 0, ctx) {
                 return Ok(Err(stop));
             }
             // Equality and result checks succeeded. Reuse the original key's
@@ -282,6 +316,7 @@ pub(super) fn replay_prefix_stopped<S: SubjectSystem, Stop: From<ExpansionStop>>
         }
         positions.push(next);
     }
+    super::checkpoint(ctx)?;
     Ok(Ok(positions))
 }
 
@@ -331,8 +366,10 @@ fn protocol_result(
 pub(super) fn state_key_of<S: SubjectSystem>(
     system: &S,
     state: &S::State,
+    ctx: &EvalContext<'_>,
 ) -> Result<fsl_eval::simulation::StateKey, ReplayRefusal> {
-    SubjectSystem::canonical_state_key(system, state).map_err(|_| fault("replayed-state-encodes"))
+    SubjectSystem::canonical_state_key(system, state, ctx)
+        .map_err(|error| super::key_refusal(ctx, error, "replayed-state-encodes"))
 }
 
 fn same_source_transition(left: &ModelTransition, right: &ModelTransition) -> bool {

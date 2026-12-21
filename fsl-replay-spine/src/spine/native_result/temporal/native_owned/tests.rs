@@ -147,14 +147,16 @@ fn binding(identity: Value) -> Value {
         package: "test/counters".into(),
         node: "test/counters/Counter".into(),
     };
-    let node = fsl_semantics::model::key::object_type_node_key(&declaration).unwrap();
-    let reference = filament_exact::ObjectReference::new(
-        filament_exact::UniverseId::new(node),
-        filament_exact::EffectiveId::new(
-            None,
-            filament_exact::OriginalDeclarationKey::new(declaration.package, declaration.node),
-        ),
-        filament_exact::ObjectId::new("a").unwrap(),
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
+    let node = fsl_semantics::model::key::object_type_node_key(&declaration, &bounds, &storage).unwrap();
+    let reference = crate::spine::fixture_ids::object_reference(
+        crate::spine::fixture_ids::universe_of(node),
+        crate::spine::fixture_ids::effective_of(&declaration.package, &declaration.node),
+        "a",
     );
     let mut value =
         fsl_eval::simulation::model::value_json(&filament_exact::Value::Reference(reference))
@@ -180,7 +182,7 @@ fn counterexample(identity: Value, in_binding: bool, undefined: bool) -> Value {
 fn envelope(temporal: Value, model: bool, undefined: bool) -> Value {
     let mut value = json!({
         "format": "native-run-result/2", "basis": if model { "closed-scope" } else { "unavailable" },
-        "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}, "evaluation_admissions": 0, "evaluation_consumed": []},
+        "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}},
         "axes": {"activation": "unavailable", "execution": null, "truth": null, "settlement": "unavailable"},
         "disposition": {"stage": "evaluate", "category": if model { "violation" } else { "unsupported" }, "temporal": temporal},
     });
@@ -372,6 +374,11 @@ fn positional_paths(case: Ancestors) -> Vec<String> {
 }
 
 fn check_owner(record: &crate::spine::ClauseRunRecord, case: Ancestors, depth: usize) {
+    let bounds = crate::route::test_bounds();
+    let storage = filament_exact::StorageBudget::new(
+        filament_exact::StorageClass::Builder,
+        crate::route::DEFAULT_BUILDER_BYTES,
+    );
     let identity = match record.temporal().unwrap() {
         TemporalRecord::MissingFairnessPremise { constraint } => {
             &constraint.operation.declaring_type
@@ -379,7 +386,7 @@ fn check_owner(record: &crate::spine::ClauseRunRecord, case: Ancestors, depth: u
         TemporalRecord::Violated { counterexample, .. }
         | TemporalRecord::Undefined { counterexample, .. } => {
             if case.binding {
-                let typed = counterexample.model_over_binding().unwrap().typed();
+                let typed = counterexample.model_over_binding().unwrap().typed(&bounds, &storage).unwrap();
                 assert_eq!(typed.object_type().owner_chain().len(), depth + 1);
                 counterexample
                     .model_over_binding()
@@ -399,7 +406,7 @@ fn check_owner(record: &crate::spine::ClauseRunRecord, case: Ancestors, depth: u
     }
     assert_eq!(levels, depth, "{case:?}");
     assert_eq!(leaf.fixture_original().node, "sentinel-leaf", "{case:?}");
-    let typed = identity.typed();
+    let typed = identity.typed(&bounds, &storage).unwrap();
     assert_eq!(typed.owner_chain().len(), depth + 1, "{case:?}");
     assert_eq!(typed.owner_chain()[0].node(), "sentinel-leaf", "{case:?}");
     let mut count = Count(0);
@@ -580,7 +587,12 @@ fn native_result_actual_temporal_identity_owners_read_format_restore_and_drop_on
                     TemporalRecord::Violated { counterexample, .. }
                     | TemporalRecord::Undefined { counterexample, .. } => {
                         if in_binding {
-                            let typed = counterexample.model_over_binding().unwrap().typed();
+                            let bounds = crate::route::test_bounds();
+                            let storage = filament_exact::StorageBudget::new(
+                                filament_exact::StorageClass::Builder,
+                                crate::route::DEFAULT_BUILDER_BYTES,
+                            );
+                            let typed = counterexample.model_over_binding().unwrap().typed(&bounds, &storage).unwrap();
                             assert_eq!(typed.object_type().owner_chain().len(), DEPTH + 1);
                             // The binding owns the exact same EffectiveIdRead type.
                             counterexample
@@ -601,7 +613,12 @@ fn native_result_actual_temporal_identity_owners_read_format_restore_and_drop_on
                 }
                 assert_eq!(levels, DEPTH);
                 assert_eq!(leaf.fixture_original().node, "sentinel-leaf");
-                let typed = identity.typed();
+                let bounds = crate::route::test_bounds();
+                let storage = filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    crate::route::DEFAULT_BUILDER_BYTES,
+                );
+                let typed = identity.typed(&bounds, &storage).unwrap();
                 assert_eq!(typed.owner_chain().len(), DEPTH + 1);
                 assert_eq!(typed.owner_chain()[0].node(), "sentinel-leaf");
                 let mut count = Count(0);

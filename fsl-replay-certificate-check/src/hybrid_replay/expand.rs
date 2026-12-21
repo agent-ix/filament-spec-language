@@ -23,7 +23,7 @@ use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTe
 use ix_trace_rs::implements;
 
 use super::counterexample::TermLocus;
-use super::{HybridReplayMeter, HybridReplayRefusal};
+use super::{HybridCheck, HybridReplayRefusal};
 
 fn child_locus(locus: &TermLocus, position: usize) -> TermLocus {
     let mut child = locus.clone();
@@ -48,7 +48,7 @@ fn node_locus(locus: &TermLocus, node: usize) -> TermLocus {
 }
 
 /// The value range of a numeric type, either end absent when unbounded.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) struct ValueRange {
     pub(crate) lower: Option<Rational>,
     pub(crate) upper: Option<Rational>,
@@ -65,6 +65,15 @@ impl ValueRange {
     fn is_unbounded(&self) -> bool {
         self.lower.is_none() && self.upper.is_none()
     }
+
+    /// A copy under the check's bounds and storage.
+    pub(crate) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
+        let end = |end: &Option<Rational>| end.as_ref().map(|q| meter.copy(q)).transpose();
+        Ok(Self {
+            lower: end(&self.lower)?,
+            upper: end(&self.upper)?,
+        })
+    }
 }
 
 /// Whose range a [`Exp::Ranged`] checks.
@@ -80,10 +89,20 @@ pub(crate) enum RangeRole {
 }
 
 /// What a value of a type ranges over: a Boolean, or a number in a range.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub(crate) enum ResultKind {
     Boolean,
-    Number(ValueRange),
+    Number(Box<ValueRange>),
+}
+
+impl ResultKind {
+    /// A copy under the check's bounds and storage.
+    pub(crate) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
+        Ok(match self {
+            Self::Boolean => Self::Boolean,
+            Self::Number(range) => Self::Number(Box::new(range.copy(meter)?)),
+        })
+    }
 }
 
 /// A call of a recursive function, kept unexpanded.
@@ -115,7 +134,7 @@ pub(crate) enum Exp {
     Conditional(Box<Exp>, Box<Exp>, Box<Exp>, TermLocus),
     Ranged {
         value: Box<Exp>,
-        range: ValueRange,
+        range: Box<ValueRange>,
         role: RangeRole,
         locus: TermLocus,
     },
@@ -144,13 +163,13 @@ impl Exp {
     }
 }
 
-struct CopyExp<'a>(PhantomData<&'a Exp>);
+struct CopyExp<'a, 'm, 'c>(PhantomData<&'a Exp>, &'m HybridCheck<'c>);
 
-impl<'a> Fold for CopyExp<'a> {
+impl<'a> Fold for CopyExp<'a, '_, '_> {
     type Node = &'a Exp;
     type Frame = &'a Exp;
     type Out = Exp;
-    type Err = std::convert::Infallible;
+    type Err = HybridReplayRefusal;
 
     #[implements("FR-356-AC-14")]
     fn enter(
@@ -158,6 +177,7 @@ impl<'a> Fold for CopyExp<'a> {
         node: Self::Node,
         kids: &mut Kids<'_, '_, Self::Node>,
     ) -> Result<Entered<Self::Frame, Self::Out>, Self::Err> {
+        self.1.visit()?;
         kids.extend(node.operands());
         Ok(Entered::Open(node))
     }
@@ -173,7 +193,7 @@ impl<'a> Fold for CopyExp<'a> {
             Exp::Activation(index) => Exp::Activation(*index),
             Exp::Capture(index) => Exp::Capture(*index),
             Exp::Parameter(index) => Exp::Parameter(*index),
-            Exp::Number(value) => Exp::Number(value.clone()),
+            Exp::Number(value) => Exp::Number(self.1.copy(value)?),
             Exp::Boolean(value) => Exp::Boolean(*value),
             Exp::Negate(_) => Exp::Negate(next()),
             Exp::Not(_) => Exp::Not(next()),
@@ -187,7 +207,7 @@ impl<'a> Fold for CopyExp<'a> {
                 range, role, locus, ..
             } => Exp::Ranged {
                 value: next(),
-                range: range.clone(),
+                range: Box::new(range.copy(self.1)?),
                 role: *role,
                 locus: locus.clone(),
             },
@@ -195,31 +215,38 @@ impl<'a> Fold for CopyExp<'a> {
                 function: call.function,
                 arguments: kids.collect(),
                 measured: call.measured.clone(),
-                result: call.result.clone(),
+                result: call.result.copy(self.1)?,
                 locus: call.locus.clone(),
             }),
         })
     }
 }
 
-impl Clone for Exp {
+impl Exp {
+    /// A copy under the check's bounds and storage, built without
+    /// recursion.
     #[implements("FR-356-AC-14")]
-    fn clone(&self) -> Self {
-        let Ok(copy) = fold(&mut CopyExp(PhantomData), self);
-        copy
+    pub(crate) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
+        fold(&mut CopyExp(PhantomData, meter), self)
     }
 }
 
-impl Clone for RecursiveCall {
+impl RecursiveCall {
+    /// A copy under the check's bounds and storage.
     #[implements("FR-356-AC-14")]
-    fn clone(&self) -> Self {
-        Self {
-            function: self.function,
-            arguments: self.arguments.clone(),
-            measured: self.measured.clone(),
-            result: self.result.clone(),
-            locus: self.locus.clone(),
+    pub(crate) fn copy(&self, meter: &HybridCheck<'_>) -> Result<Self, HybridReplayRefusal> {
+        let mut arguments = Vec::new();
+        meter.growth(&mut arguments, self.arguments.len())?;
+        for argument in &self.arguments {
+            arguments.push(argument.copy(meter)?);
         }
+        Ok(Self {
+            function: self.function,
+            arguments,
+            measured: self.measured.clone(),
+            result: self.result.copy(meter)?,
+            locus: self.locus.clone(),
+        })
     }
 }
 
@@ -397,67 +424,45 @@ impl Exp {
 
     /// `self` with each variable read replaced by `replace`'s expression,
     /// where it gives one.
-    pub(crate) fn map_variables(&self, replace: &impl Fn(usize) -> Option<Self>) -> Self {
-        let map = |e: &Self| Box::new(e.map_variables(replace));
-        match self {
-            Self::Variable(i) => replace(*i).unwrap_or_else(|| self.clone()),
-            Self::Activation(_)
-            | Self::Capture(_)
-            | Self::Parameter(_)
-            | Self::Number(_)
-            | Self::Boolean(_) => self.clone(),
-            Self::Negate(a) => Self::Negate(map(a)),
-            Self::Not(a) => Self::Not(map(a)),
-            Self::Arithmetic(op, a, b, locus) => {
-                Self::Arithmetic(*op, map(a), map(b), locus.clone())
-            }
-            Self::Compare(op, a, b) => Self::Compare(*op, map(a), map(b)),
-            Self::Logic(op, a, b) => Self::Logic(*op, map(a), map(b)),
-            Self::Conditional(a, b, c, locus) => {
-                Self::Conditional(map(a), map(b), map(c), locus.clone())
-            }
-            Self::Ranged {
-                value,
-                range,
-                role,
-                locus,
-            } => Self::Ranged {
-                value: map(value),
-                range: range.clone(),
-                role: *role,
-                locus: locus.clone(),
+    pub(crate) fn map_variables(
+        &self,
+        replace: &impl Fn(usize) -> Result<Option<Self>, HybridReplayRefusal>,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Self, HybridReplayRefusal> {
+        self.map_reads(
+            &|read| match read {
+                Self::Variable(i) => replace(*i),
+                _ => Ok(None),
             },
-            Self::Recursive(call) => Self::Recursive(RecursiveCall {
-                arguments: call
-                    .arguments
-                    .iter()
-                    .map(|argument| argument.map_variables(replace))
-                    .collect(),
-                ..call.clone()
-            }),
-        }
+            meter,
+        )
     }
 
     /// `self` with each variable, activation variable and capture read
-    /// replaced by `replace`'s expression, where it gives one.
+    /// replaced by `replace`'s expression, where it gives one; every other
+    /// leaf is copied under the check's bounds and storage.
     #[implements("FR-356-AC-5")]
-    pub(crate) fn map_reads(&self, replace: &impl Fn(&Self) -> Option<Self>) -> Self {
+    pub(crate) fn map_reads(
+        &self,
+        replace: &impl Fn(&Self) -> Result<Option<Self>, HybridReplayRefusal>,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Self, HybridReplayRefusal> {
         use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-        use std::convert::Infallible;
 
-        struct MapReads<'e, F>(F, std::marker::PhantomData<&'e Exp>);
+        struct MapReads<'e, 'm, 'c, F>(F, &'m HybridCheck<'c>, std::marker::PhantomData<&'e Exp>);
 
-        impl<'e, F: Fn(&Exp) -> Option<Exp>> Fold for MapReads<'e, F> {
+        impl<'e, F: Fn(&Exp) -> Result<Option<Exp>, HybridReplayRefusal>> Fold for MapReads<'e, '_, '_, F> {
             type Node = &'e Exp;
             type Frame = &'e Exp;
             type Out = Exp;
-            type Err = Infallible;
+            type Err = HybridReplayRefusal;
 
             fn enter(
                 &mut self,
                 node: Self::Node,
                 kids: &mut Kids<'_, '_, Self::Node>,
-            ) -> Result<Entered<Self::Frame, Exp>, Infallible> {
+            ) -> Result<Entered<Self::Frame, Exp>, HybridReplayRefusal> {
+                self.1.visit()?;
                 match node {
                     Exp::Negate(a) | Exp::Not(a) | Exp::Ranged { value: a, .. } => kids.push(a),
                     Exp::Arithmetic(_, a, b, _) | Exp::Compare(_, a, b) | Exp::Logic(_, a, b) => {
@@ -468,18 +473,23 @@ impl Exp {
                     }
                     Exp::Recursive(call) => kids.extend(call.arguments.iter()),
                     Exp::Variable(_) | Exp::Activation(_) | Exp::Capture(_) => {
-                        return Ok(Entered::Done(
-                            (self.0)(node).unwrap_or_else(|| node.clone()),
-                        ));
+                        return Ok(Entered::Done(match (self.0)(node)? {
+                            Some(replaced) => replaced,
+                            None => node.copy(self.1)?,
+                        }));
                     }
                     Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => {
-                        return Ok(Entered::Done(node.clone()));
+                        return Ok(Entered::Done(node.copy(self.1)?));
                     }
                 }
                 Ok(Entered::Open(node))
             }
 
-            fn exit(&mut self, node: Self::Frame, kids: &mut [Exp]) -> Result<Exp, Infallible> {
+            fn exit(
+                &mut self,
+                node: Self::Frame,
+                kids: &mut [Exp],
+            ) -> Result<Exp, HybridReplayRefusal> {
                 let mut children = kids.iter_mut();
                 let mut next = || {
                     Box::new(std::mem::replace(
@@ -502,7 +512,7 @@ impl Exp {
                         range, role, locus, ..
                     } => Exp::Ranged {
                         value: next(),
-                        range: range.clone(),
+                        range: Box::new(range.copy(self.1)?),
                         role: *role,
                         locus: locus.clone(),
                     },
@@ -513,7 +523,7 @@ impl Exp {
                             .map(|child| std::mem::replace(child, Exp::Boolean(false)))
                             .collect(),
                         measured: call.measured.clone(),
-                        result: call.result.clone(),
+                        result: call.result.copy(self.1)?,
                         locus: call.locus.clone(),
                     }),
                     Exp::Variable(_)
@@ -526,76 +536,57 @@ impl Exp {
             }
         }
 
-        match fold(&mut MapReads(replace, std::marker::PhantomData), self) {
-            Ok(mapped) => mapped,
-            Err(never) => match never {},
-        }
+        fold(
+            &mut MapReads(replace, meter, std::marker::PhantomData),
+            self,
+        )
     }
 
     /// `self` with every activation variable read as the current variable.
-    pub(crate) fn activation_as_current(&self) -> Self {
-        let map = |e: &Self| Box::new(e.activation_as_current());
-        match self {
-            Self::Activation(i) => Self::Variable(*i),
-            Self::Variable(_)
-            | Self::Capture(_)
-            | Self::Parameter(_)
-            | Self::Number(_)
-            | Self::Boolean(_) => self.clone(),
-            Self::Negate(a) => Self::Negate(map(a)),
-            Self::Not(a) => Self::Not(map(a)),
-            Self::Ranged {
-                value,
-                range,
-                role,
-                locus,
-            } => Self::Ranged {
-                value: map(value),
-                range: range.clone(),
-                role: *role,
-                locus: locus.clone(),
+    pub(crate) fn activation_as_current(
+        &self,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Self, HybridReplayRefusal> {
+        self.map_reads(
+            &|read| {
+                Ok(match read {
+                    Self::Activation(i) => Some(Self::Variable(*i)),
+                    _ => None,
+                })
             },
-            Self::Arithmetic(op, a, b, locus) => {
-                Self::Arithmetic(*op, map(a), map(b), locus.clone())
-            }
-            Self::Compare(op, a, b) => Self::Compare(*op, map(a), map(b)),
-            Self::Logic(op, a, b) => Self::Logic(*op, map(a), map(b)),
-            Self::Conditional(a, b, c, locus) => {
-                Self::Conditional(map(a), map(b), map(c), locus.clone())
-            }
-            Self::Recursive(call) => Self::Recursive(RecursiveCall {
-                arguments: call
-                    .arguments
-                    .iter()
-                    .map(Self::activation_as_current)
-                    .collect(),
-                ..call.clone()
-            }),
-        }
+            meter,
+        )
     }
 }
 
 #[cfg(test)]
 mod map_reads_tests {
+    use super::super::q;
     use super::*;
     use ix_trace_rs::trace;
     use std::cell::RefCell;
 
     // The former recursive mapping body is an oracle only for shallow trees.
-    fn recursive_map(exp: &Exp, replace: &impl Fn(&Exp) -> Option<Exp>) -> Exp {
-        let map = |child: &Exp| Box::new(recursive_map(child, replace));
-        match exp {
+    fn recursive_map(
+        exp: &Exp,
+        replace: &impl Fn(&Exp) -> Result<Option<Exp>, HybridReplayRefusal>,
+        meter: &HybridCheck<'_>,
+    ) -> Result<Exp, HybridReplayRefusal> {
+        let map = |child: &Exp| recursive_map(child, replace, meter).map(Box::new);
+        Ok(match exp {
             Exp::Variable(_) | Exp::Activation(_) | Exp::Capture(_) => {
-                replace(exp).unwrap_or_else(|| exp.clone())
+                replace(exp)?.map_or_else(|| exp.copy(meter), Ok)?
             }
-            Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => exp.clone(),
-            Exp::Negate(a) => Exp::Negate(map(a)),
-            Exp::Not(a) => Exp::Not(map(a)),
-            Exp::Arithmetic(op, a, b, locus) => Exp::Arithmetic(*op, map(a), map(b), locus.clone()),
-            Exp::Compare(op, a, b) => Exp::Compare(*op, map(a), map(b)),
-            Exp::Logic(op, a, b) => Exp::Logic(*op, map(a), map(b)),
+            Exp::Parameter(_) | Exp::Number(_) | Exp::Boolean(_) => exp.copy(meter)?,
+            Exp::Negate(a) => Exp::Negate(map(a)?),
+            Exp::Not(a) => Exp::Not(map(a)?),
+            Exp::Arithmetic(op, a, b, locus) => {
+                Exp::Arithmetic(*op, map(a)?, map(b)?, locus.clone())
+            }
+            Exp::Compare(op, a, b) => Exp::Compare(*op, map(a)?, map(b)?),
+            Exp::Logic(op, a, b) => Exp::Logic(*op, map(a)?, map(b)?),
             Exp::Conditional(a, b, c, locus) => {
-                Exp::Conditional(map(a), map(b), map(c), locus.clone())
+                Exp::Conditional(map(a)?, map(b)?, map(c)?, locus.clone())
             }
             Exp::Ranged {
                 value,
@@ -603,8 +594,8 @@ mod map_reads_tests {
                 role,
                 locus,
             } => Exp::Ranged {
-                value: map(value),
-                range: range.clone(),
+                value: map(value)?,
+                range: Box::new(range.copy(meter)?),
                 role: *role,
                 locus: locus.clone(),
             },
@@ -612,11 +603,14 @@ mod map_reads_tests {
                 arguments: call
                     .arguments
                     .iter()
-                    .map(|arg| recursive_map(arg, replace))
-                    .collect(),
-                ..call.clone()
+                    .map(|arg| recursive_map(arg, replace, meter))
+                    .collect::<Result<_, _>>()?,
+                function: call.function,
+                measured: call.measured.clone(),
+                result: call.result.copy(meter)?,
+                locus: call.locus.clone(),
             }),
-        }
+        })
     }
 
     fn call(arguments: Vec<Exp>) -> Exp {
@@ -624,10 +618,10 @@ mod map_reads_tests {
             function: CheckedFunctionRef::new(7),
             arguments,
             measured: vec![true, false],
-            result: ResultKind::Number(ValueRange {
-                lower: Some(Rational::from_integer(3_i64.into())),
+            result: ResultKind::Number(Box::new(ValueRange {
+                lower: Some(q(3)),
                 upper: None,
-            }),
+            })),
             locus: TermLocus {
                 term: vec![2, 1],
                 body: vec![(CheckedFunctionRef::new(4), 9)],
@@ -650,7 +644,7 @@ mod map_reads_tests {
         let then_value = Exp::Arithmetic(
             ArithmeticOp::Sub,
             Box::new(Exp::Negate(Box::new(Exp::Variable(2)))),
-            Box::new(Exp::Number(Rational::from_integer(5_i64.into()))),
+            Box::new(Exp::Number(q(5))),
             locus.clone(),
         );
         let else_value = Exp::Compare(
@@ -667,10 +661,10 @@ mod map_reads_tests {
             ),
             Exp::Ranged {
                 value: Box::new(Exp::Variable(5)),
-                range: ValueRange {
+                range: Box::new(ValueRange {
                     lower: None,
-                    upper: Some(Rational::from_integer(8_i64.into())),
-                },
+                    upper: Some(q(8)),
+                }),
                 role: RangeRole::Parameter {
                     function: CheckedFunctionRef::new(7),
                     parameter: 1,
@@ -689,9 +683,13 @@ mod map_reads_tests {
             }
         };
         let oracle_reads = RefCell::new(Vec::new());
-        let expected = recursive_map(&input, &|read| map(&oracle_reads, read));
+        let bounds = super::super::HybridReplayBounds::unlimited();
+        let meter = HybridCheck::replay(&bounds);
+        let expected = recursive_map(&input, &|read| Ok(map(&oracle_reads, read)), &meter).unwrap();
         let actual_reads = RefCell::new(Vec::new());
-        let actual = input.map_reads(&|read| map(&actual_reads, read));
+        let actual = input
+            .map_reads(&|read| Ok(map(&actual_reads, read)), &meter)
+            .unwrap();
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
         assert_eq!(*actual_reads.borrow(), *oracle_reads.borrow());
         assert_eq!(
@@ -712,14 +710,21 @@ mod map_reads_tests {
             }
             let input = call(vec![argument]);
             let visits = RefCell::new(Vec::new());
-            let mapped = input.map_reads(&|read| {
-                if let Exp::Activation(i) = read {
-                    visits.borrow_mut().push(*i);
-                    Some(Exp::Variable(*i + 1))
-                } else {
-                    None
-                }
-            });
+            let bounds = super::super::HybridReplayBounds::unlimited();
+            let meter = HybridCheck::replay(&bounds);
+            let mapped = input
+                .map_reads(
+                    &|read| {
+                        Ok(if let Exp::Activation(i) = read {
+                            visits.borrow_mut().push(*i);
+                            Some(Exp::Variable(*i + 1))
+                        } else {
+                            None
+                        })
+                    },
+                    &meter,
+                )
+                .unwrap();
             let Exp::Recursive(mapped_call) = &mapped else {
                 panic!("the recursive call is retained")
             };
@@ -760,6 +765,29 @@ struct Frame {
     slots: Vec<Option<Exp>>,
 }
 
+/// A function frame's slots: the arguments first, then empty slots up to
+/// `count`.
+fn argument_slots(
+    count: usize,
+    arguments: Vec<Exp>,
+    meter: &HybridCheck<'_>,
+) -> Result<Vec<Option<Exp>>, HybridReplayRefusal> {
+    let total = count.max(arguments.len());
+    let mut slots = Vec::new();
+    meter.growth(&mut slots, total)?;
+    slots.extend(arguments.into_iter().map(Some));
+    slots.resize_with(total, || None);
+    Ok(slots)
+}
+
+/// The expansion's value stack, function frames and pending tasks, lent to
+/// a call's expansion.
+struct Pending<'p, 't, 'g> {
+    values: &'p mut Vec<Exp>,
+    frames: &'p mut Vec<Frame>,
+    tasks: &'p mut Vec<Task<'t, 'g>>,
+}
+
 enum Build {
     Negate,
     Not,
@@ -788,7 +816,7 @@ enum Task<'t, 'g> {
         locus: TermLocus,
     },
     WrapRange {
-        range: ValueRange,
+        range: Box<ValueRange>,
         function: CheckedFunctionRef,
         locus: TermLocus,
     },
@@ -826,14 +854,14 @@ impl<'g> Expander<'g> {
         }
     }
 
-    fn charge(meter: &mut HybridReplayMeter) -> Result<(), HybridReplayRefusal> {
-        meter.charge()
+    fn charge(meter: &HybridCheck<'_>) -> Result<(), HybridReplayRefusal> {
+        meter.visit()
     }
 
     fn expand<'t>(
         &mut self,
         initial: Task<'t, 'g>,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
         mut frames: Vec<Frame>,
     ) -> Result<Exp, HybridReplayRefusal> {
         let mut pending = vec![initial];
@@ -848,7 +876,7 @@ impl<'g> Expander<'g> {
                             values.push(Exp::Activation(index.get()));
                         }
                         HybridTerm::Capture(index) => values.push(Exp::Capture(index.get())),
-                        HybridTerm::Constant(value) => values.push(Exp::Number(value.clone())),
+                        HybridTerm::Constant(value) => values.push(Exp::Number(meter.copy(value)?)),
                         HybridTerm::Boolean(value) => values.push(Exp::Boolean(*value)),
                         HybridTerm::Negate(child) | HybridTerm::Not(child) => {
                             pending.push(Task::Build(if matches!(term, HybridTerm::Negate(_)) {
@@ -937,11 +965,11 @@ impl<'g> Expander<'g> {
                     match node.kind() {
                         NodeKind::Literal(literal) => values.push(match &literal.0 {
                             Value::Boolean(value) => Exp::Boolean(*value),
-                            Value::Integer(value) => {
-                                Exp::Number(Rational::from_integer(value.clone()))
+                            Value::Integer(value) => Exp::Number(meter.integer(value)?),
+                            Value::Rational(value) => Exp::Number(meter.copy(value)?),
+                            Value::Decimal(value) => {
+                                Exp::Number(meter.decimal(value.normalized())?)
                             }
-                            Value::Rational(value) => Exp::Number(value.clone()),
-                            Value::Decimal(value) => Exp::Number(value.normalized().to_rational()),
                             _ => return Err(unsupported.into()),
                         }),
                         NodeKind::Local(slot) => {
@@ -950,7 +978,7 @@ impl<'g> Expander<'g> {
                                 .and_then(|frame| frame.slots.get(*slot))
                                 .and_then(Option::as_ref)
                                 .ok_or(unsupported)?;
-                            values.push(value.clone());
+                            values.push(value.copy(meter)?);
                         }
                         NodeKind::Let {
                             slot, value, body, ..
@@ -1084,9 +1112,12 @@ impl<'g> Expander<'g> {
                         function,
                         count,
                         locus,
-                        &mut values,
-                        &mut frames,
-                        &mut pending,
+                        Pending {
+                            values: &mut values,
+                            frames: &mut frames,
+                            tasks: &mut pending,
+                        },
+                        meter,
                     )?;
                 }
                 Task::WrapRange {
@@ -1152,10 +1183,14 @@ impl<'g> Expander<'g> {
         function: CheckedFunctionRef,
         count: usize,
         locus: TermLocus,
-        values: &mut Vec<Exp>,
-        frames: &mut Vec<Frame>,
-        pending: &mut Vec<Task<'t, 'g>>,
+        pending: Pending<'_, 't, 'g>,
+        meter: &HybridCheck<'_>,
     ) -> Result<(), HybridReplayRefusal> {
+        let Pending {
+            values,
+            frames,
+            tasks: pending,
+        } = pending;
         let start = values.len().checked_sub(count).expect("call arguments");
         let arguments = values.split_off(start);
         let unreachable = ExpansionGap::UnreachableFunction(function);
@@ -1167,11 +1202,14 @@ impl<'g> Expander<'g> {
             .callable(state.name())
             .filter(|signature| signature.parameters().len() == arguments.len())
             .ok_or_else(|| unreachable.clone())?;
-        let arguments = arguments
+        let mut ranged = Vec::new();
+        meter.growth(&mut ranged, arguments.len())?;
+        for (parameter, (argument, (_, ty))) in arguments
             .into_iter()
             .zip(signature.parameters())
             .enumerate()
-            .map(|(parameter, (argument, (_, ty)))| match result_kind(ty) {
+        {
+            ranged.push(match result_kind(ty, meter)? {
                 Some(ResultKind::Number(range)) if !range.is_unbounded() => Exp::Ranged {
                     value: Box::new(argument),
                     range,
@@ -1182,12 +1220,14 @@ impl<'g> Expander<'g> {
                     locus: locus.clone(),
                 },
                 _ => argument,
-            })
-            .collect::<Vec<_>>();
-        let result = result_kind(signature.result()).ok_or(ExpansionGap::UnsupportedBodyForm {
-            function,
-            node: state.body().id().index(),
-        })?;
+            });
+        }
+        let arguments = ranged;
+        let result =
+            result_kind(signature.result(), meter)?.ok_or(ExpansionGap::UnsupportedBodyForm {
+                function,
+                node: state.body().id().index(),
+            })?;
         if self.is_recursive(function.get()) {
             let measured = signature
                 .parameters()
@@ -1203,11 +1243,7 @@ impl<'g> Expander<'g> {
             }));
             return Ok(());
         }
-        let slots = state.slots().max(arguments.len());
-        let mut frame_slots = vec![None; slots];
-        for (slot, argument) in frame_slots.iter_mut().zip(arguments) {
-            *slot = Some(argument);
-        }
+        let frame_slots = argument_slots(state.slots(), arguments, meter)?;
         let frame = frames.len();
         frames.push(Frame { slots: frame_slots });
         if let ResultKind::Number(range) = result {
@@ -1273,7 +1309,7 @@ impl<'g> Expander<'g> {
     pub(crate) fn term(
         &mut self,
         term: &HybridTerm,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Exp, HybridReplayRefusal> {
         self.expand(
             Task::Term {
@@ -1291,16 +1327,13 @@ impl<'g> Expander<'g> {
         function: CheckedFunctionRef,
         arguments: Vec<Exp>,
         locus: &TermLocus,
-        meter: &mut HybridReplayMeter,
+        meter: &HybridCheck<'_>,
     ) -> Result<Exp, HybridReplayRefusal> {
         let state = self
             .functions
             .and_then(|functions| functions.function_state(function.get()))
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
-        let mut slots = vec![None; state.slots().max(arguments.len())];
-        for (slot, argument) in slots.iter_mut().zip(arguments) {
-            *slot = Some(argument);
-        }
+        let slots = argument_slots(state.slots(), arguments, meter)?;
         self.expand(
             Task::Node {
                 function,
@@ -1318,16 +1351,28 @@ impl<'g> Expander<'g> {
 /// Boolean nor numeric. A numeric type's value range is the interval between
 /// its least and greatest members; its precision components do not apply
 /// (FSpec FR-193 "Continuous values and expressions").
-pub(crate) fn result_kind(ty: &ValueType) -> Option<ResultKind> {
+///
+/// # Errors
+///
+/// A stop record when the range's ends exceed the coefficient cap, or a
+/// cancel or deadline stops the check.
+pub(crate) fn result_kind(
+    ty: &ValueType,
+    meter: &HybridCheck<'_>,
+) -> Result<Option<ResultKind>, HybridReplayRefusal> {
     let ratio = |numerator: &Integer, denominator: &Integer| {
-        Rational::new(numerator.clone(), denominator.clone()).ok()
+        if denominator.is_zero() {
+            Ok(None)
+        } else {
+            meter.ratio(numerator, denominator).map(Some)
+        }
     };
     let range = match ty {
-        ValueType::Boolean => return Some(ResultKind::Boolean),
+        ValueType::Boolean => return Ok(Some(ResultKind::Boolean)),
         ValueType::Integer | ValueType::Float(_) => ValueRange::unbounded(),
         ValueType::Int(interval) => ValueRange {
-            lower: Some(Rational::from_integer(interval.lower().clone())),
-            upper: Some(Rational::from_integer(interval.upper().clone())),
+            lower: Some(meter.integer(interval.lower())?),
+            upper: Some(meter.integer(interval.upper())?),
         },
         ValueType::Rational(domain) => {
             let (numerator, denominator) = (domain.numerator(), domain.denominator());
@@ -1342,14 +1387,13 @@ pub(crate) fn result_kind(ty: &ValueType) -> Option<ResultKind> {
                 denominator.lower()
             };
             ValueRange {
-                lower: ratio(numerator.lower(), lower),
-                upper: ratio(numerator.upper(), upper),
+                lower: ratio(numerator.lower(), lower)?,
+                upper: ratio(numerator.upper(), upper)?,
             }
         }
         ValueType::Decimal(decimal) => {
             let scaled = |coefficient: &Integer, scale: u32| {
-                Rational::from_integer(coefficient.clone())
-                    .divided_by_power_of_ten(u64::from(scale))
+                meter.divided_by_power_of_ten(&meter.integer(coefficient)?, u64::from(scale))
             };
             let lower_scale = if decimal.lower().is_negative() {
                 decimal.min_scale()
@@ -1362,11 +1406,11 @@ pub(crate) fn result_kind(ty: &ValueType) -> Option<ResultKind> {
                 decimal.min_scale()
             };
             ValueRange {
-                lower: Some(scaled(decimal.lower(), lower_scale)),
-                upper: Some(scaled(decimal.upper(), upper_scale)),
+                lower: Some(scaled(decimal.lower(), lower_scale)?),
+                upper: Some(scaled(decimal.upper(), upper_scale)?),
             }
         }
-        _ => return None,
+        _ => return Ok(None),
     };
-    Some(ResultKind::Number(range))
+    Ok(Some(ResultKind::Number(Box::new(range))))
 }

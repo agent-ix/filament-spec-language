@@ -22,7 +22,7 @@ use crate::value::identity::NodeRef;
 use filament_contract_model::ExecutionPoint;
 use filament_exact::Identifier;
 use filament_exact::NodeKey;
-use filament_exact::Rational;
+use filament_exact::{Bounds, Rational, Stop, StorageBox, StorageBudget};
 use filament_semantic_value::bound::TemporalInterval;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug};
@@ -401,14 +401,40 @@ impl std::fmt::Debug for Member {
 /// `upper` is `None`, with an open upper end, for `[q, *]`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct TimedMember {
-    /// The lower bound.
-    pub lower: Rational,
+    /// The lower bound, a shared retained payload.
+    pub lower: StorageBox<Rational>,
     /// Whether the lower end is closed.
     pub lower_closed: bool,
     /// The upper bound; `None` for `*`.
-    pub upper: Option<Rational>,
+    pub upper: Option<StorageBox<Rational>>,
     /// Whether the upper end is closed.
     pub upper_closed: bool,
+}
+
+impl TimedMember {
+    /// The interval of `lower` and `upper`, each bound retained as one shared
+    /// allocation under the caller's bounds and storage.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] for cancellation, a limit or storage.
+    pub fn new(
+        lower: Rational,
+        lower_closed: bool,
+        upper: Option<Rational>,
+        upper_closed: bool,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
+            lower: StorageBox::admitted(lower, bounds, storage)?,
+            lower_closed,
+            upper: upper
+                .map(|upper| StorageBox::admitted(upper, bounds, storage))
+                .transpose()?,
+            upper_closed,
+        })
+    }
 }
 
 impl Member {
@@ -498,12 +524,7 @@ mod tests {
     use super::*;
 
     fn node(fill: u8) -> NodeKey {
-        NodeKey::new(
-            "test",
-            vec![filament_exact::PathSegment::Text(fill.to_string())],
-            0,
-        )
-        .expect("a test node key")
+        crate::test_context::simple_key("test", &fill.to_string())
     }
 
     /// A field and an operation of one name on one declaration are unequal:
@@ -513,13 +534,13 @@ mod tests {
     fn field_and_operation_of_the_same_name_are_unequal() {
         let field = Member::Field {
             declaration: node(7),
-            name: Identifier::new("same").unwrap(),
+            name: crate::test_context::identifier("same"),
             explicit_deref: None,
             population: None,
         };
         let operation = Member::Operation {
             declaration: node(7),
-            name: Identifier::new("same").unwrap(),
+            name: crate::test_context::identifier("same"),
         };
         assert_ne!(field, operation);
     }
@@ -528,7 +549,7 @@ mod tests {
     fn field_debug_reports_explicit_deref() {
         let field = Member::Field {
             declaration: node(7),
-            name: Identifier::new("same").unwrap(),
+            name: crate::test_context::identifier("same"),
             explicit_deref: Some(true),
             population: None,
         };

@@ -5,7 +5,6 @@
 use super::admission_corpus::config_version_unit;
 use super::*;
 use filament_semantic_value::checking::CheckMode;
-use fsl_semantics::check::{CheckCause, CheckingLimitKind};
 
 const PROTOCOL_PROFILE: &str = "filament.protocol.finite-global/v1";
 
@@ -84,7 +83,7 @@ fn check_result(
     (fsl_semantics::check::SourceCheckedGraph, String),
     Vec<fsl_semantics::check::SemanticCheckRefusal>,
 > {
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
     let declarations = assemble_with_models(text.as_bytes(), &packages).expect("unit assembles");
@@ -105,6 +104,7 @@ fn declaration_is_idle(node: &fsl_semantics::check::SemanticNode) -> bool {
 #[trace("FR-383-AC-24", "FR-383-AC-25")]
 #[test]
 fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let cyclic_text = package_text(&protocol_declarations(true));
     let (graph, model_digest) = checked(&cyclic_text);
     let cycle_nodes: Vec<_> = graph
@@ -184,12 +184,12 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
     assert!(members
         .iter()
         .all(|node| node["recursion_group"] == members[0]["recursion_group"]));
-    let wire_graph = WireGraph::of_package_value(&wire).expect("the emitted wire graph parses");
+    let wire_graph = WireGraph::of_package_value(&wire, &bounds, &storage).expect("the emitted wire graph parses");
     let group_keys: BTreeSet<_> = members
         .iter()
         .map(|member| {
             wire_graph
-                .key_of_value(&member["node_id"])
+                .key_of_value(&member["node_id"], &bounds, &storage)
                 .expect("group member id is structural")
         })
         .collect();
@@ -199,11 +199,12 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
         value: &Value,
         found: &mut BTreeSet<NodeKey>,
     ) {
+        let (bounds, storage) = crate::emit::tests::execution();
         match value {
             Value::Object(fields) => {
                 if fields.get("term") == Some(&json!("reference")) {
                     if let Some(target) = fields.get("target") {
-                        if let Ok(key) = graph.key_of_value(target) {
+                        if let Ok(key) = graph.key_of_value(target, &bounds, &storage) {
                             if group.contains(&key) {
                                 found.insert(key);
                             }
@@ -265,7 +266,7 @@ fn a_cyclic_predicate_join_protocol_is_grouped_and_reads_back() {
     }
     assert_eq!(
         wire_graph
-            .key_of_value(&idle["node_id"])
+            .key_of_value(&idle["node_id"], &bounds, &storage)
             .expect("acyclic protocol has a structural identity"),
         idle_acyclic,
         "the acyclic protocol key inputs and identity are unchanged"
@@ -305,11 +306,7 @@ fn a_clause_that_is_its_groups_only_declaration_reads_back() {
     };
     assert_eq!(clause["semantic_form"], "protocol_clause");
     assert!(members.len() > 1);
-    let wire_graph = WireGraph::of_package_value(&wire).expect("the emitted wire graph parses");
-    let path = |node: &Value| {
-        let key = wire_graph.key_of_value(&node["node_id"]).expect("a key");
-        key.path()
-    };
+    let path = |node: &Value| node["node_id"]["path"].clone();
     for member in &members {
         assert_eq!(path(member), path(clause), "{member}");
     }
@@ -329,9 +326,10 @@ fn a_clause_that_is_its_groups_only_declaration_reads_back() {
 #[trace("FR-880-AC-13", "TC-2501")]
 #[test]
 fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let document = config_version_unit::DOMAIN_PACKAGE.as_bytes();
     let packages =
-        fsl_model_intake::package_input([document]).expect("the ConfigVersion model admits");
+        crate::emit::tests::model_input([document]).expect("the ConfigVersion model admits");
     let text = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -462,13 +460,13 @@ fn an_attempt_contract_state_clause_cycle_is_key_ordered_and_reads_back() {
         !grouped.is_empty(),
         "the emitted recursion group has members"
     );
-    let wire_graph = crate::wire_id::WireGraph::of_package_value(&wire)
+    let wire_graph = crate::wire_id::WireGraph::of_package_value(&wire, &bounds, &storage)
         .expect("the package graph has node identities");
     let keys: Vec<_> = grouped
         .iter()
         .map(|node| {
             wire_graph
-                .key_of_value(&node["node_id"])
+                .key_of_value(&node["node_id"], &bounds, &storage)
                 .expect("a recursion member has a key")
         })
         .collect();
@@ -520,8 +518,9 @@ fn checked_large_text(
     text: &str,
     limits: CheckingLimits,
 ) -> (fsl_semantics::check::SourceCheckedGraph, String) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let packages = fsl_model_intake::package_input([SPINE_MODEL_DOCUMENT])
+    let packages = crate::emit::tests::model_input([SPINE_MODEL_DOCUMENT])
         .expect("the spine model document admits");
     let identity = package_identity(SPINE_MODEL_DOCUMENT);
     let mut parse_limits = fsl_cst::SyntaxLimits::default();
@@ -547,9 +546,9 @@ fn checked_large_text(
         &unit.selections().models,
         &packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-    )
+     &bounds, &storage)
     .expect("the spine model admits");
-    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, models, Vec::new())
+    let graph = PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, models, Vec::new(), &bounds, &storage)
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -570,49 +569,9 @@ fn recursion_group(
         .collect()
 }
 
-fn minimum_mixed_cycle_work(calls: usize) -> u64 {
-    let text = mixed_cycle_text(calls, false);
-    let limits = CheckingLimits::default();
-    assert!(check_result(&text, limits.with_work_budget(0)).is_err());
-    let mut upper = 1_024_u64;
-    loop {
-        match check_result(&text, limits.with_work_budget(upper)) {
-            Ok(_) => break,
-            Err(refusals) if upper == u64::MAX => {
-                panic!("the mixed cycle refuses even at unlimited work: {refusals:?}")
-            }
-            Err(_) => upper = upper.saturating_mul(2),
-        }
-    }
-    let mut lower = 0_u64;
-    while upper - lower > 1 {
-        let middle = lower + (upper - lower) / 2;
-        if check_result(&text, limits.with_work_budget(middle)).is_ok() {
-            upper = middle;
-        } else {
-            lower = middle;
-        }
-    }
-    upper
-}
-
 #[trace("FR-383-AC-25")]
 #[test]
-fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
-    let measured = [32, 64, 128].map(minimum_mixed_cycle_work);
-    println!("minimum mixed-cycle S3 work for 32/64/128 controls: {measured:?}");
-    // Each control's application also retains one selected occurrence and
-    // one leaf capture edge, charged once each by the shared S3 allowance.
-    assert_eq!(measured, [483, 867, 1_635]);
-    let first_increment = measured[1] - measured[0];
-    let second_increment = measured[2] - measured[1];
-    assert!(first_increment > 0 && second_increment > 0);
-    assert!(
-        second_increment <= first_increment.saturating_mul(2)
-            && first_increment <= second_increment.saturating_mul(2),
-        "doubling cycle nodes doubles charged work within a factor of two: {measured:?}"
-    );
-
+fn mixed_protocol_cycle_identity_is_independent_of_declaration_order() {
     let (function_first, _) = checked(&mixed_cycle_text(128, false));
     let (protocol_first, _) = checked(&mixed_cycle_text(128, true));
     let identity = |graph: &fsl_semantics::check::SourceCheckedGraph| {
@@ -626,53 +585,15 @@ fn mixed_protocol_cycle_work_is_linear_and_uses_the_exact_budget() {
         identity(&protocol_first),
         "permuting authored declaration order leaves the SCC identity unchanged"
     );
-
-    let calls = 64;
-    let text = mixed_cycle_text(calls, false);
-    let exact = measured[1];
-    let limits = CheckingLimits::default();
-    for (bound, label) in [(0, "zero units"), (exact - 1, "one unit short")] {
-        let refusals = check_result(&text, limits.with_work_budget(bound))
-            .expect_err("the insufficient S3 work budget refuses");
-        let refusal = refusals
-            .iter()
-            .find(|refusal| matches!(refusal.cause.as_ref(), CheckCause::ResourceExhausted(_)))
-            .unwrap_or_else(|| panic!("typed S3 work refusal for {label}: {refusals:?}"));
-        assert_eq!(
-            refusal.cause.code(),
-            fsl_foundation::Code::StageLimitExceeded,
-            "{label} uses the typed stage-limit cause"
-        );
-        let CheckCause::ResourceExhausted(limit) = &*refusal.cause else {
-            panic!("a typed resource-exhaustion cause for {label}: {refusal:?}");
-        };
-        assert_eq!(limit.kind, CheckingLimitKind::WorkBudget, "{label}");
-        assert_eq!(
-            limit.kind.setting(),
-            fsl_foundation::Setting::S3WorkUnits,
-            "{label} names the S3 work-unit setting"
-        );
-        assert_eq!(limit.limit, bound, "{label}");
-    }
-    assert!(check_result(&text, limits.with_work_budget(exact)).is_ok());
 }
 
 /// The 100,000-control mixed function/protocol cycle, checked within its
 /// measured S3 charge and emitted.
 fn emitted_100000_member_cycle() -> (Emission, String) {
     const CHECKS: usize = 100_000;
-    // The measured mixed-cycle charge is exactly 12 units per control plus
-    // 99 fixed units (94, plus 3 for the unused `Rock` object, which FR-094
-    // "Model declaration nodes" roots, plus 2 for the reference-argument
-    // upcast nodes FR-093-AC-79 lowers, #4448) at 32, 64 and 128 controls; use
-    // that measured linear charge at full scale rather than an unlimited ceiling.
-    // Two of the per-control units retain the application's selected
-    // occurrence and its consuming-use capture edge.
-    const S3_WORK: u64 = 12 * CHECKS as u64 + 99;
     let text = mixed_cycle_text(CHECKS, false);
     let limits = CheckingLimits::new(500_000)
-        .with_input_bytes(8_000_000)
-        .with_work_budget(S3_WORK);
+        .with_input_bytes(8_000_000);
     let (graph, model_digest) = checked_large_text(&text, limits);
     let group = recursion_group(&graph);
     assert!(
@@ -782,8 +703,7 @@ fn large_protocol_controls_observe_i2_node_limit_and_emit_at_depth() {
     };
     let check_large = |text: &str| {
         let limits = CheckingLimits::new(500_000)
-            .with_input_bytes(8_000_000)
-            .with_work_budget(2_000_000);
+            .with_input_bytes(8_000_000);
         let (graph, model_digest) = checked_large_text(text, limits);
         let emission = emit_checked(&CheckedPackage::link(graph)).expect("S4 emits the protocol");
         assert!(emission.omitted().is_empty());

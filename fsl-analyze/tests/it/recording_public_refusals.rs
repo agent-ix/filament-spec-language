@@ -144,13 +144,15 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
                     workflow_bindings: None,
                 },
                 budget,
-                cancel,
+                &mut crate::route::TestRoot::with_cancel(cancel).exec(),
                 NativeJoinLocus {
                     source: NativeJoinLocusSource::PreparationOutput(0),
                     form: "public-recording-refusal-original-oracle",
                 },
             )
-            .unwrap_or_else(|error| panic!("{route}/{case}: raw recording must admit: {error}"));
+            .unwrap_or_else(|error| {
+                std::panic::panic_any((route.to_owned(), case, error))
+            });
             let native = assessment
                 .native_facts()
                 .expect("original assessment owner");
@@ -192,7 +194,6 @@ fn source_and_package_lifecycle_refusals_publish_original_rows_and_document_diag
             let run = analyze_under(
                 &path,
                 &[
-                    (fsl_foundation::Setting::I2WorkUnits, 1_000_000_000),
                     (fsl_foundation::Setting::I2NativeJoinStorage, 1_000_000_000),
                     (fsl_foundation::Setting::I2ReadStorageBytes, 1_000_000_000),
                 ],

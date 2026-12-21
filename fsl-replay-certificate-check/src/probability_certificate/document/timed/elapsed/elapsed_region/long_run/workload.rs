@@ -6,7 +6,7 @@ use super::*;
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
 fn arithmetic(
     operation: filament_exact::RationalArithmetic<'_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Rational, Error> {
     let value = crate::probability_certificate::document::arithmetic(
         operation,
@@ -18,7 +18,7 @@ fn arithmetic(
 }
 
 #[implements("FR-204-AC-20", "FR-921-AC-33", "FSpec-FR-725-AC-20")]
-fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
+fn buffer<T>(len: usize, budget: &mut Budget<'_, '_>) -> Result<Vec<T>, Error> {
     budget.work(len)?;
     let bytes = len
         .checked_mul(std::mem::size_of::<T>())
@@ -26,7 +26,9 @@ fn buffer<T>(len: usize, budget: &mut Budget<'_>) -> Result<Vec<T>, Error> {
     budget.retain(bytes)?;
     let mut result = Vec::new();
     result.try_reserve_exact(len).map_err(|_| {
-        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes })
+        Error::KeyEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+            requested: bytes,
+        })
     })?;
     Ok(result)
 }
@@ -38,7 +40,7 @@ pub(super) fn note_choices(
     current: &SourceNode,
     claim: &CheckedProbabilisticClaim,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     if !matches!(claim.scheduler(), ProbScheduler::Workload(_)) || graph.residual_choice {
         return Ok(());
@@ -91,7 +93,7 @@ fn same_data_effect(
     left: &GuardedStep,
     right: &GuardedStep,
     timed: &TimedSystem<'_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     Ok(
         discrete_key(timed, left.post(), budget)? == discrete_key(timed, right.post(), budget)?
@@ -118,7 +120,7 @@ fn same_effect(
     right: &GuardedStep,
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     if !same_data_effect(left, right, timed, budget)? {
         return Ok(false);
@@ -202,7 +204,7 @@ pub(super) fn qualify_post_effects(
     actual: Option<&TimedState>,
     choices: &[PhysicalChoice],
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     for choice in choices {
         for draw in &choice.draws {
@@ -251,7 +253,7 @@ pub(super) fn qualify_post_effects_in_cell<
     pre_live: &[bool],
     choice: &PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     let mut cells = budget.vector(1)?;
     cells.push(cell);
@@ -289,7 +291,7 @@ fn same_effect_in_cells(
     left: &GuardedStep,
     right: &GuardedStep,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     if cells.is_empty() || !same_data_effect(left, right, source.timed, budget)? {
         return Ok(Vec::new());
@@ -350,7 +352,7 @@ pub(super) fn selection_probabilities<
     choices: &[PhysicalChoice<Post, ScheduleMetadata, Identity, Probability, Pending>],
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Rational>, Error> {
     let SourceContext { timed, .. } = *source;
     let workload = timed
@@ -400,7 +402,7 @@ pub(super) fn selection_probabilities<
         }
     }
     let mut shares = buffer(choices.len(), budget)?;
-    let mut total = Rational::from_integer(Integer::from(0_u64));
+    let mut total = budget.meter.integer(0)?;
     for choice in choices {
         budget.work(1)?;
         let schedule: &Schedule = choice.schedule.borrow();
@@ -434,8 +436,7 @@ pub(super) fn selection_probabilities<
                     candidate.declaring(),
                     candidate.name(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
-                    &mut admission,
-                    budget.cancel,
+                    &admission.meter().ctx(),
                 )
                 .map_err(|error| admission.refusal(error))?;
             if text == Some(operation) {
@@ -450,9 +451,9 @@ pub(super) fn selection_probabilities<
         let share = arithmetic(
             filament_exact::RationalArithmetic::Divide(
                 weight,
-                &Rational::from_integer(Integer::from(
+                &budget.meter.from_integer(&Integer::from(
                     u64::try_from(count).map_err(|_| Error::KeySizeOverflow)?,
-                )),
+                ))?,
             ),
             budget,
         )?;
@@ -474,10 +475,10 @@ pub(super) fn selection_probabilities<
                 .ok_or_else(unavailable)?;
             *share = arithmetic(
                 filament_exact::RationalArithmetic::Divide(
-                    &Rational::from_integer(Integer::from(1_u64)),
-                    &Rational::from_integer(Integer::from(
+                    &budget.meter.integer(1)?,
+                    &budget.meter.from_integer(&Integer::from(
                         u64::try_from(count).map_err(|_| Error::KeySizeOverflow)?,
-                    )),
+                    ))?,
                 ),
                 budget,
             )?;
@@ -512,7 +513,7 @@ pub(super) fn dispatch(
     choices: Vec<PhysicalChoice>,
     workload_name: &str,
     source: &SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let (fire, remaining) = match &current.control {
         GeneralLongRunControl::Fire { tie, .. } => (key, tie.as_slice()),
@@ -604,7 +605,7 @@ pub(super) fn dispatch(
         SourceAction {
             choice: ProductAction::Identity(representative),
             successors,
-            elapsed: Rational::from_integer(Integer::from(0_u64)),
+            elapsed: budget.meter.integer(0)?,
             taken: None,
             observed: false,
         },
@@ -614,12 +615,24 @@ pub(super) fn dispatch(
 
 #[cfg(test)]
 pub(in crate::probability_certificate) mod tests {
-use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use super::*;
+    use crate::probability_certificate::ProbabilityBounds;
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
     fn fraction(n: u64, d: u64) -> Rational {
-        Rational::new(n.into(), d.into()).unwrap()
+        fixture_rational(i128::from(n), i128::from(d))
+    }
+
+    fn fixture_eval(fixture: &FixtureContext) -> fsl_eval::context::EvalContext<'_> {
+        fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "fixture.builder",
+                pending: "fixture.pending",
+            },
+        )
     }
 
     #[trace(
@@ -675,16 +688,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             );
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+            let fixture = FixtureContext::new();
+            let mut eval = fixture_eval(&fixture);
+            let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -732,7 +748,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .filter(|choice| !choice.identity.operation.contains("Call/later"))
                 .map(|choice| choice.schedule.clone())
                 .collect::<Vec<_>>();
-            let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+            let fire = timed
+                .delay(&initial, &fraction(1, 1), &mut eval)
+                .unwrap()
+                .unwrap();
             let physical =
                 physical_choices_at_point(&fire, &inventory, &timed, &mut budget).unwrap();
             assert_eq!(physical.iter().any(|choice|choice.identity.operation.contains("Call/later")),outside_positive,
@@ -766,7 +785,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 }
                 assert_eq!(first_mass, &fraction(1, 4));
                 let reached = timed
-                    .steps_over_candidates(vec![chosen.draws[0].posts[0].clone()], &fire)
+                    .steps_over_candidates(vec![chosen.draws[0].posts[0].clone()], &fire, &mut eval)
                     .unwrap()
                     .remove(0)
                     .1;
@@ -828,7 +847,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                     "B0 keeps zero-as-one divided by original N_B=1"
                 );
                 let after_a = timed
-                    .steps_over_candidates(vec![second[a].draws[0].posts[0].clone()], &reached)
+                    .steps_over_candidates(
+                        vec![second[a].draws[0].posts[0].clone()],
+                        &reached,
+                        &mut eval,
+                    )
                     .unwrap()
                     .remove(0)
                     .1;
@@ -859,7 +882,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 )
                 .unwrap();
                 assert_eq!(last_mass, vec![fraction(1, 1)]);
-                b_last = b_last.add(&first_mass.mul(&probabilities[a]).mul(&last_mass[0]));
+                b_last = fixture_add(
+                    &b_last,
+                    &fixture_mul(&fixture_mul(first_mass, &probabilities[a]), &last_mass[0]),
+                );
             }
             assert_eq!(
                 b_last,
@@ -905,16 +931,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         );
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -943,7 +972,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .iter()
             .map(|choice| choice.schedule.clone())
             .collect::<Vec<_>>();
-        let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+        let fire = timed
+            .delay(&initial, &fraction(1, 1), &mut eval)
+            .unwrap()
+            .unwrap();
         let (first, _) =
             given::remaining_choices(&ready, Some(&fire), &due, &due, true, &source, &mut budget)
                 .unwrap();
@@ -965,7 +997,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|choice| choice.identity.operation.contains("Call/p"))
             .unwrap();
         let after_p = timed
-            .steps_over_candidates(vec![p.draws[0].posts[0].clone()], &fire)
+            .steps_over_candidates(vec![p.draws[0].posts[0].clone()], &fire, &mut eval)
             .unwrap()
             .remove(0)
             .1;
@@ -1001,7 +1033,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .find(|choice| choice.identity.operation.contains("Call/resume"))
             .unwrap();
         let after_resume = timed
-            .steps_over_candidates(vec![resume.draws[0].posts[0].clone()], &after_p)
+            .steps_over_candidates(vec![resume.draws[0].posts[0].clone()], &after_p, &mut eval)
             .unwrap()
             .remove(0)
             .1;
@@ -1040,7 +1072,11 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         );
         assert_eq!(probabilities[z], fraction(0, 1));
         let exhausted = timed
-            .steps_over_candidates(vec![reenabled[p].draws[0].posts[0].clone()], &after_resume)
+            .steps_over_candidates(
+                vec![reenabled[p].draws[0].posts[0].clone()],
+                &after_resume,
+                &mut eval,
+            )
             .unwrap()
             .remove(0)
             .1;
@@ -1087,16 +1123,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1117,7 +1156,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .iter()
             .map(|choice| choice.schedule.clone())
             .collect::<Vec<_>>();
-        let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+        let fire = timed
+            .delay(&initial, &fraction(1, 1), &mut eval)
+            .unwrap()
+            .unwrap();
         let choices = physical_choices_at_point(&fire, &inventory, &timed, &mut budget).unwrap();
         let shares =
             selection_probabilities(&inventory, &due, &choices, "Shares", &source, &mut budget)
@@ -1131,7 +1173,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             assert_eq!(first, &fraction(1, 4));
             let step = choice.draws[0].posts[0].clone();
             let reached = timed
-                .steps_over_candidates(vec![step], &fire)
+                .steps_over_candidates(vec![step], &fire, &mut eval)
                 .unwrap()
                 .remove(0)
                 .1;
@@ -1147,8 +1189,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                     fire.clocks().values(),
                     &grid.caps,
                     grid.scale,
+                    budget.meter,
                 )
-                .unwrap(),
+                .unwrap()
+                .expect("the fire region is representable"),
                 corner: vec![grid.scale],
                 commit: None,
             };
@@ -1185,7 +1229,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             );
             let second_post = remaining[a].draws[0].posts[0].clone();
             let after_second = timed
-                .steps_over_candidates(vec![second_post], &reached)
+                .steps_over_candidates(vec![second_post], &reached, &mut eval)
                 .unwrap()
                 .remove(0)
                 .1;
@@ -1218,7 +1262,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             )
             .unwrap();
             assert_eq!(last_share, vec![fraction(1, 1)]);
-            b_last = b_last.add(&first.mul(&second[a]).mul(&last_share[0]));
+            b_last = fixture_add(
+                &b_last,
+                &fixture_mul(&fixture_mul(first, &second[a]), &last_share[0]),
+            );
         }
         assert_eq!(
             b_last,
@@ -1254,16 +1301,19 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1299,7 +1349,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .draws[0]
             .posts[0];
         let after_off = timed
-            .steps_over_candidates(vec![off_post.clone()], &initial)
+            .steps_over_candidates(vec![off_post.clone()], &initial, &mut eval)
             .unwrap()
             .remove(0)
             .1;
@@ -1379,7 +1429,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         );
         let next = &enabled[0].draws[0].posts[0];
         let after_on = timed
-            .steps_over_candidates(vec![next.clone()], &after_off)
+            .steps_over_candidates(vec![next.clone()], &after_off, &mut eval)
             .unwrap()
             .remove(0)
             .1;
@@ -1447,23 +1497,29 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
         let caps = [2];
         let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
         let source = SourceContext::new(&timed, &caps, 1);
-        let point = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+        let point = timed
+            .delay(&initial, &fraction(1, 2), &mut eval)
+            .unwrap()
+            .unwrap();
         let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
         let choices = physical_choices_at_point(&point, &templates, &timed, &mut budget).unwrap();
         assert_eq!(choices.len(), 2);
@@ -1490,7 +1546,18 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         );
         let mut effects = [left, right]
             .iter()
-            .map(|post| post.reset(point.clocks()).values().to_vec())
+            .map(|post| {
+                post.reset(
+                    point.clocks(),
+                    budget.meter.bounds(),
+                    budget.meter.storage(),
+                )
+                .expect("reset values are admitted")
+                .values()
+                .iter()
+                .map(|value| budget.meter.copy(value).expect("clock copy is admitted"))
+                .collect::<Vec<_>>()
+            })
             .collect::<Vec<_>>();
         // There are exactly two effects: adjacent dedup keeps the same distinct
         // count without using cached Exact numbers as ordered collection keys.
@@ -1529,23 +1596,29 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
         let caps = [2];
         let frame = Frame::initial(&timed, &initial, &caps, &mut budget).unwrap();
         let source = SourceContext::new(&timed, &caps, 1);
-        let point = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+        let point = timed
+            .delay(&initial, &fraction(1, 2), &mut eval)
+            .unwrap()
+            .unwrap();
         let templates = physical_templates(&frame, &timed, &mut budget).unwrap();
         let choices = physical_choices_at_point(&point, &templates, &timed, &mut budget).unwrap();
         assert_eq!(choices.len(), 2);
@@ -1613,7 +1686,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
     ) -> Rational {
         let node = &graph.nodes[key];
         if matches!(node.control, GeneralLongRunControl::Ready { .. }) {
-            return Rational::from_integer(u64::from(node.control.held()).into());
+            return fixture_rational(i128::from(u64::from(node.control.held())), 1);
         }
         assert!(
             path.insert(key.clone()),
@@ -1629,7 +1702,10 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .successors
                 .iter()
                 .fold(fraction(0, 1), |sum, (target, probability)| {
-                    sum.add(&probability.mul(&terminal_mass(graph, target, path)))
+                    fixture_add(
+                        &sum,
+                        &fixture_mul(probability, &terminal_mass(graph, target, path)),
+                    )
                 });
         path.remove(key);
         value
@@ -1652,19 +1728,22 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let fixture = FixtureContext::new();
+        let mut eval = fixture_eval(&fixture);
+        let timed = TimedSystem::for_subject(&system, claim.subject(), &eval).unwrap();
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
         limits.states = 16384;
         limits.edges = 65536;
         limits.storage_bytes = 512_000_000;
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1695,7 +1774,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             };
             if a.contains(identity.as_ref()) {
                 assert_eq!(probability, &fraction(1, 4));
-                initial_a = initial_a.add(probability);
+                initial_a = fixture_add(&initial_a, probability);
             } else {
                 assert_eq!(
                     probability,
@@ -1717,7 +1796,9 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 continue;
             }
             let mass = node.actions[0].successors.iter().filter(|(target, _)| matches!(&graph.nodes[target].control, GeneralLongRunControl::Operation { identity, .. } if a.contains(identity.as_ref())))
-                .fold(fraction(0, 1), |sum, (_, probability)| sum.add(probability));
+                .fold(fraction(0, 1), |sum, (_, probability)| {
+                    fixture_add(&sum, probability)
+                });
             assert_eq!(
                 mass,
                 fraction(1, 3),
@@ -1730,7 +1811,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
             terminal_mass(&graph, &fire_key, &mut BTreeSet::new()),
             fraction(1, 6)
         );
-        let mut corrupt = fire.actions[0].clone();
+        let mut corrupt = fire.actions[0].fork(&mut budget).unwrap();
         for (target, probability) in &mut corrupt.successors {
             let GeneralLongRunControl::Operation { identity, .. } = &graph.nodes[target].control
             else {
@@ -1742,7 +1823,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 fraction(1, 6)
             };
         }
-        let original = graph.nodes.get_mut(&fire_key).unwrap().actions[0].clone();
+        let original = graph.nodes[&fire_key].actions[0].fork(&mut budget).unwrap();
         graph.nodes.get_mut(&fire_key).unwrap().actions[0] = corrupt;
         assert_ne!(
             terminal_mass(&graph, &fire_key, &mut BTreeSet::new()),
@@ -1769,19 +1850,22 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 .iter()
                 .find(|claim| claim.name() == "Lower")
                 .unwrap();
-            let timed = TimedSystem::for_subject(&system, original.subject()).unwrap();
+            let fixture = FixtureContext::new();
+            let mut eval = fixture_eval(&fixture);
+            let timed = TimedSystem::for_subject(&system, original.subject(), &eval).unwrap();
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
             limits.states = 16384;
             limits.edges = 65536;
             limits.storage_bytes = 512_000_000;
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();

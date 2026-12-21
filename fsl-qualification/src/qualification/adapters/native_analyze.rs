@@ -116,7 +116,7 @@ pub(super) fn command_limits(operands: &[String]) -> Result<CommandLimits, Failu
     for (setting, bound) in parsed {
         // As with other subjects, a setting for a stage this operation does
         // not run does not select that stage.
-        if matches!(setting, fsl_foundation::SettingName::Stage(stage) if !limits.exposes(stage)) {
+        if !limits.exposes(setting) {
             continue;
         }
         limits

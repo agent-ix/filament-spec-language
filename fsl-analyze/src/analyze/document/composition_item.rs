@@ -28,10 +28,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_contract_model::NativeJoinBudget;
-use filament_exact::NodeKey;
+use filament_exact::{Bounds, NodeKey, StorageBudget};
 use filament_semantic_value::catalog::CatalogCode;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
 use fsl_foundation::RequestIndex;
 use fsl_package::{BarePackage, CheckedPackage, CompositionMemberValue, CompositionView};
@@ -57,6 +55,7 @@ use crate::analyze::{
     AnalyzeLimits, ClaimItem, CompositionItem, DispositionDiagnostic, GraphUnavailable, ItemForm,
     ItemOptions, Payload, SubjectBinding,
 };
+use fsl_eval::context::EvalContext;
 
 /// A claim item the composition selection derives or settles (FR-1044),
 /// beside the ordinary [`ResolvedItem::Claim`].
@@ -241,11 +240,12 @@ impl CompositionFacts {
     pub(super) fn of_admitted(
         root: &BarePackage<'_>,
         view: &CompositionView<'_>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, Box<PackageCompositionRefusal>> {
-        let projected = PackageComposition::from_view(root, view, budget)?;
+        let projected = PackageComposition::from_view(root, view, bounds, storage)?;
         let declared_mismatch = if projected.cycles().is_empty() {
-            projected.interface_mismatch_with_budget(budget)?
+            projected.interface_mismatch_bounded(bounds, storage)?
         } else {
             None
         };
@@ -291,7 +291,7 @@ impl CompositionFacts {
             Err(())
         };
         let mut by_name = BTreeMap::new();
-        for member in view.members_with_budget(budget) {
+        for member in view.members(bounds, storage) {
             if let CompositionMemberValue::Component(component) =
                 member.map_err(PackageCompositionRefusal::from)?.value()
             {
@@ -316,7 +316,7 @@ impl CompositionFacts {
                 // The declaration moves the admitted facts; a native denial or
                 // an authenticated refusal refuses the request as the
                 // projection's own refusal does.
-                match PlannerDeclaration::from_admitted(projected, budget) {
+                match PlannerDeclaration::from_admitted(projected, bounds, storage) {
                     Ok(declaration) => Settlement::Native(Box::new(declaration)),
                     Err(AdmittedDeclarationRefusal::Composition(refusal)) => return Err(refusal),
                     Err(_) => Settlement::Unavailable,
@@ -374,6 +374,10 @@ impl CompositionFacts {
 pub(super) trait CompositionFront {
     /// Why a premise item could not be resolved over the route's package.
     type Error;
+
+    /// The route's execution context: the bounds and storage owner the
+    /// identities a composition item builds are retained under.
+    fn exec(&self) -> &EvalContext<'_>;
 
     /// The request's registry.
     fn registry(&self) -> &Registry;
@@ -455,10 +459,16 @@ pub(super) struct Context<'a> {
     pub registry: &'a Registry,
     pub binding: &'a SubjectBinding<'a>,
     pub limits: &'a AnalyzeLimits,
+    /// The route's execution context the guarantee items resolve under.
+    pub exec: &'a EvalContext<'a>,
 }
 
 impl CompositionFront for Context<'_> {
     type Error = std::convert::Infallible;
+
+    fn exec(&self) -> &EvalContext<'_> {
+        self.exec
+    }
 
     fn registry(&self) -> &Registry {
         self.registry
@@ -481,14 +491,24 @@ impl CompositionFront for Context<'_> {
             self.limits.subject.emit,
             self.limits.read,
         ) {
-            Ok(read) => crate::analyze::DocumentGraphs::of_bytes(read.emission().package().bytes())
-                .map_err(Unavailable::Emission),
+            Ok(read) => crate::analyze::DocumentGraphs::of_bytes(
+                read.emission().package().bytes(),
+                super::super::reference_output::identity_limits(self.limits),
+                self.exec.bounds(),
+                self.exec.builder(),
+            )
+            .map_err(|error| match error {
+                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                    Unavailable::Stopped(stop)
+                }
+                fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                    Unavailable::Emission(GraphUnavailable::Unreadable(error.to_string()))
+                }
+            }),
             Err(crate::provider::NotAdmitted::Refused(refusal)) => {
                 Err(Unavailable::Refused(refusal))
             }
-            Err(crate::provider::NotAdmitted::HostAllocationFailed(failure)) => {
-                Err(Unavailable::HostAllocationFailed(failure))
-            }
+            Err(crate::provider::NotAdmitted::Stopped(stop)) => Err(Unavailable::Stopped(stop)),
             Err(crate::provider::NotAdmitted::Other(refusal)) => Err(Unavailable::Emission(
                 GraphUnavailable::of_not_admitted(refusal),
             )),
@@ -515,6 +535,7 @@ impl CompositionFront for Context<'_> {
             &guarantee_selection(clause),
             self.registry,
             self.binding,
+            self.exec,
         );
         let ResolvedItem::Claim(claim) = resolved else {
             return Ok(GuaranteeResolution::Settled(resolved));
@@ -586,13 +607,6 @@ pub(super) fn composition_at<'p>(
         .compositions()
         .iter()
         .find(|composition| composition.node() == node)
-}
-
-fn occurrence(node: &filament_exact::NodeKey) -> OccurrenceKey {
-    OccurrenceKey::new(
-        node.clone(),
-        filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-    )
 }
 
 pub(super) fn failed(index: RequestIndex, name: &str) -> ResolvedItem {
@@ -882,13 +896,17 @@ fn claim_item<F: CompositionFront>(
     form: CompositionItem,
     unrouted: bool,
 ) -> ResolvedItem {
+    let claim = match super::occurrence_key(node.clone(), "claim", 0, front.exec()) {
+        Ok(claim) => claim,
+        Err(stop) => return ResolvedItem::SelectionStopped(stop.into(), None),
+    };
     let candidates = front
         .registry()
         .candidates(Capability::Composition, named.as_ref());
     let components = form.components.clone();
     let item = ClaimItem {
         request_index: index,
-        claim: occurrence(node),
+        claim,
         kind: Capability::Composition,
         extent: ExtentClassification::Unbounded {
             finite_bound_available: false,
@@ -1066,7 +1084,7 @@ pub(super) enum Unavailable {
     /// The strict reader refused the package the run emitted for it.
     Refused(fsl_package::PackageAdmissionRefusal),
     /// The host refused memory the reader had already admitted.
-    HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    Stopped(filament_exact::Stop),
     /// The package emitted no complete admitted bytes, or they hold no
     /// readable graph.
     Emission(GraphUnavailable),
@@ -1099,27 +1117,9 @@ fn unavailable(index: RequestIndex, name: &str, failure: &Unavailable) -> Box<Re
             // its catalog cause.
             CatalogCode::new(refusal.code.as_str(), refusal.catalog_cause()),
         ),
-        Unavailable::HostAllocationFailed(failure) => TerminalRecord::disposition_failed(
-            index,
-            CatalogCode::new(
-                Code::RuntimeInvariant.as_str(),
-                "established-invariant-broken",
-            ),
-        )
-        .with_diagnostic_detail(serde_json::Map::from_iter([
-            (
-                "stage".to_owned(),
-                serde_json::Value::String(format!("{:?}", failure.stage)),
-            ),
-            (
-                "requested".to_owned(),
-                serde_json::Value::String(failure.requested.to_string()),
-            ),
-            (
-                "consumed".to_owned(),
-                serde_json::Value::String(failure.consumed.to_string()),
-            ),
-        ])),
+        Unavailable::Stopped(stop) => {
+            return Box::new(ResolvedItem::SelectionStopped(stop.clone().into(), None));
+        }
         Unavailable::Emission(GraphUnavailable::EmitRefused(refusal)) => {
             TerminalRecord::disposition_declined(
                 index,
@@ -1188,8 +1188,7 @@ fn restate<F: CompositionFront>(
     caller: &Value,
 ) -> Result<Value, Box<ResolvedItem>> {
     use fsl_package_base::wire_id::{
-        check_component_key_package, component_key_structural, key_holds_index_segment,
-        ComponentKeyRefusal,
+        check_component_key_package, component_key_structural_bounded, key_holds_index_segment,
     };
     let Value::Array(entries) = caller else {
         return Ok(caller.clone());
@@ -1247,17 +1246,24 @@ fn restate<F: CompositionFront>(
         let Some(graph) = graph_of(package)? else {
             return Err(invalid());
         };
-        match component_key_structural(graph, Some(package), key, assumed) {
-            Ok(structural) => *key = structural,
-            Err(ComponentKeyRefusal::IndexOutOfRange { pointer, .. }) => {
-                // FSpec FR-272: `malformed_wire` carries no cause.
-                return Err(refuse(
-                    without_cause("malformed_wire"),
-                    format!("{key_pointer}{pointer}"),
-                ));
-            }
-            Err(_) => return Err(invalid()),
+        let expected: Vec<Value> = assumed.iter().map(|slot| (*slot).into()).collect();
+        if key.pointer("/assumptions") != Some(&Value::Array(expected)) {
+            return Err(invalid());
         }
+        *key = component_key_structural_bounded(
+            graph,
+            Some(package),
+            key,
+            assumed,
+            front.exec().bounds(),
+            front.exec().builder(),
+        )
+        .map_err(|error| match error {
+            fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                unavailable(index, &facts.name, &Unavailable::Stopped(stop))
+            }
+            _ => invalid(),
+        })?;
     }
     Ok(Value::Array(restated))
 }

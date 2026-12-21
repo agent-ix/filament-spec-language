@@ -19,8 +19,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::node::NodeKind;
-use filament_exact::{Meter, NodeKey, ScalarLimits, ValueType};
+use filament_exact::{NodeKey, ValueLimits, ValueType};
 use filament_semantic_value::value_path::ObservationIdentity;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest, ModelSystem};
 use fsl_eval::temporal::{
     evaluate_package_positions_decisive_for_use, DecisiveAtom, PackagePositions,
@@ -74,7 +75,7 @@ pub struct PackageSnapshotRequest<'a, 'p> {
     /// FR-106's observation limits.
     pub observation_limits: ObservationLimits,
     /// The evaluation meter's accounting limits.
-    pub accounting: ScalarLimits,
+    pub accounting: ValueLimits,
     /// The trace: a finite or lasso trace of snapshots, or a model-arm
     /// behaviour.
     pub trace: &'a TraceInput,
@@ -86,6 +87,8 @@ pub struct PackageSnapshotRequest<'a, 'p> {
     /// The ceiling on the bytes of each package emission the run makes
     /// (`emit.output_bytes`).
     pub emit: fsl_package_base::EmitLimits,
+    /// Cancellation inherited from the owning route.
+    pub cancel: &'a filament_exact::Cancel,
 }
 
 fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunReport {
@@ -101,6 +104,7 @@ fn report(disposition: ClauseDisposition, usage: ClauseRunUsage) -> ClauseRunRep
 fn named_populations(
     context: &PackageSubjectContext<'_, '_>,
     clause: &CheckedTemporalClause,
+    ctx: &EvalContext<'_>,
 ) -> Result<Vec<String>, PackageSelectionNotRead> {
     let mut named = BTreeSet::new();
     let mut collect = |projection: &fsl_package::ReaderProtocolProjection| {
@@ -114,11 +118,11 @@ fn named_populations(
     };
     for (index, node) in clause.formula().nodes().iter().enumerate() {
         if matches!(node, FormulaNode::Holds) {
-            let term = context.project_holds(index)?;
+            let term = context.project_holds(index, ctx)?;
             collect(term.projection());
         }
     }
-    if let Some(term) = context.project_guard()? {
+    if let Some(term) = context.project_guard(ctx)? {
         collect(term.projection());
     }
     Ok(named.into_iter().collect())
@@ -130,16 +134,29 @@ fn named_populations(
 ///
 /// [`PackageSelectionNotRead`] for a trace the package route does not read,
 /// and for a violation, whose decisive atom a package cannot report.
-#[implements("FR-267-AC-42")]
+#[implements("FR-267-AC-42", "FR-276-AC-7")]
 pub fn run_package_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
-    let mut report = evaluate_snapshots(request)?;
+    let bounds = fsl_replay_spine::route::route_bounds(request.accounting, request.cancel);
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let mut report = evaluate_snapshots(request, &mut ctx)?;
+    // Cancellation is already the typed outcome of this route. Binding the
+    // report would perform more bounded work through the same cancelled
+    // context and turn that outcome into a top-level stop.
+    if matches!(
+        &report.disposition,
+        ClauseDisposition::Temporal(TemporalVerdict::Cancelled(_))
+    ) {
+        return Ok(report);
+    }
     super::bind_admitted(
         &mut report,
         request.package.package(),
         request.name,
         request.clause.map(|(_, key)| key),
+        &ctx,
     )?;
     Ok(report)
 }
@@ -147,6 +164,7 @@ pub fn run_package_snapshots(
 #[implements("FR-330-AC-3", "FR-350-AC-35")]
 fn evaluate_snapshots(
     request: &PackageSnapshotRequest<'_, '_>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
     let PackageSnapshotRequest {
         package,
@@ -157,16 +175,20 @@ fn evaluate_snapshots(
         model_limits,
         snapshots,
         observation_limits,
-        accounting,
+        accounting: _,
         trace,
         over,
         ledger,
         sources,
         progress_capacity,
         emit: _,
+        cancel,
     } = *request;
     let input = input.as_inner();
     let early = |disposition| Ok(report(disposition, ClauseRunUsage::default()));
+    if let Some(cause) = cancel.cause() {
+        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)));
+    }
     let Some((clause, key)) = clause else {
         return early(ClauseDisposition::MissingName {
             name: name.to_owned(),
@@ -180,7 +202,7 @@ fn evaluate_snapshots(
             site.kind_mismatch(trace.kind()),
         )));
     }
-    let authenticated = match super::authenticate_bare_timed(package.package(), name, trace) {
+    let authenticated = match super::authenticate_bare_timed(package.package(), name, trace, ctx) {
         Ok(selection) => selection,
         Err(disposition) => return early(*disposition),
     };
@@ -200,7 +222,7 @@ fn evaluate_snapshots(
         ));
     };
     if let TraceInput::Model { .. } = trace {
-        return run_model(request, clause, key);
+        return run_model(request, clause, key, ctx);
     }
     let Some(shape) = trace.shape() else {
         return early(refused("invalid-value", BTreeMap::new()));
@@ -212,8 +234,11 @@ fn evaluate_snapshots(
         return early(ClauseDisposition::TraceRefused(Box::new(refusal)));
     }
 
-    let mut meter = Meter::new(accounting);
-    let progressed = match super::package_window::progressed(clause, trace, &mut meter) {
+    let progressed = super::package_window::progressed(clause, trace, ctx);
+    if let Some(cause) = cancel.tripped() {
+        return early(ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)));
+    }
+    let progressed = match progressed {
         Ok(progressed) => progressed,
         Err(disposition) => return early(*disposition),
     };
@@ -221,19 +246,30 @@ fn evaluate_snapshots(
         .reference_budget()
         .map(|(budget, _)| std::sync::Arc::clone(budget));
     let context = PackageSubjectContext::new(
-        package,
-        input.evaluator,
-        clause,
-        key,
-        name,
-        sources,
-        native_join_budget,
+        fsl_replay_engine::package_finite_subject::PackageSubjectSelection {
+            package,
+            evaluator: input.evaluator,
+            clause,
+            key,
+            name,
+            sources,
+            native_join_budget,
+        },
+        ctx,
     )?;
-    let named = named_populations(&context, clause)?;
+    let named = named_populations(&context, clause, ctx)?;
     let mut admitted = AdmissionUsage::default();
     let mut environments = Vec::new();
     let mut admitted_over = None;
     for (position, document) in trace.documents().enumerate() {
+        if let Some(cause) = cancel.cause() {
+            return Ok(finished(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+                None,
+                Some(u64::try_from(position).unwrap_or(u64::MAX)),
+            ));
+        }
         match admit_trace_snapshot(
             ModelSelections::new(input.model_selections, input.source_packages),
             input.types,
@@ -243,6 +279,8 @@ fn evaluate_snapshots(
             document,
             observation_limits,
             &named,
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             Ok((environment, usage)) => {
                 admitted.document_bytes =
@@ -257,6 +295,7 @@ fn evaluate_snapshots(
                         type_identity,
                         over,
                         Some(&environment),
+                        ctx,
                     ));
                 } else if matches!(admitted_over.as_ref(), Some(Ok(_))) {
                     if let Some(failure) = complete_population_over_failure_from_resolution(
@@ -267,6 +306,7 @@ fn evaluate_snapshots(
                             type_identity,
                             over,
                             Some(&environment),
+                            ctx,
                         ),
                         over,
                         &environment,
@@ -297,6 +337,14 @@ fn evaluate_snapshots(
             }
         }
     }
+    if let Some(cause) = cancel.cause() {
+        return Ok(finished(
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            admitted,
+            None,
+            None,
+        ));
+    }
     let resolved = match admitted_over.unwrap_or_else(|| {
         resolve_over_in(
             ModelSelections::new(input.model_selections, input.source_packages),
@@ -305,6 +353,7 @@ fn evaluate_snapshots(
             type_identity,
             over,
             environments.first(),
+            ctx,
         )
     }) {
         Ok(reference) => reference,
@@ -323,7 +372,7 @@ fn evaluate_snapshots(
         over: &resolved,
     };
     if trace.carries_progress() {
-        let mut finished = super::package_window::run(
+        let result = super::package_window::run(
             &context,
             positions,
             trace,
@@ -332,8 +381,17 @@ fn evaluate_snapshots(
             ledger,
             progress_capacity,
             admitted,
-            &mut meter,
-        )?;
+            ctx,
+        );
+        if let Some(cause) = cancel.tripped() {
+            return Ok(finished(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+                None,
+                None,
+            ));
+        }
+        let mut finished = result?;
         finished.authenticated_temporal_selection = authenticated;
         return Ok(finished);
     }
@@ -346,30 +404,27 @@ fn evaluate_snapshots(
     } = trace
     {
         let evaluator_clause = clause;
-        let timing = (
-            prefix
-                .iter()
-                .chain(repeat)
-                .map(|p| p.stamp.clone())
-                .collect(),
-            period.as_ref().map(|period| {
-                (
-                    u64::try_from(prefix.len()).unwrap_or(u64::MAX),
-                    period.clone(),
-                )
-            }),
-            through.clone(),
-        );
+        let timing =
+            match super::timed_timing(prefix, repeat, period.as_ref(), through.as_ref(), ctx) {
+                Ok(timing) => timing,
+                Err(stop) => {
+                    return Ok(finished(
+                        super::carried_stop(ctx, stop),
+                        admitted,
+                        None,
+                        None,
+                    ));
+                }
+            };
         match context.native_join_budget.as_ref() {
-            Some(shared) => fsl_eval::temporal::evaluate_package_timed_for_use(
+            Some(_) => fsl_eval::temporal::evaluate_package_timed_for_use(
                 input.evaluator,
                 evaluator_clause,
                 key,
                 positions,
                 timing,
-                &mut meter,
+                ctx,
                 &context.claim,
-                shared,
             ),
             None => fsl_eval::temporal::evaluate_package_timed(
                 input.evaluator,
@@ -377,24 +432,23 @@ fn evaluate_snapshots(
                 key,
                 positions,
                 timing,
-                &mut meter,
+                ctx,
             ),
         }
     } else {
         let evaluator_clause = clause;
         match context.native_join_budget.as_ref() {
-            Some(shared) => evaluate_package_positions_decisive_for_use(
+            Some(_) => evaluate_package_positions_decisive_for_use(
                 fsl_eval::temporal::PackagePositionsInput {
                     evaluator: input.evaluator,
                     clause: evaluator_clause,
                     key,
                     positions,
                     trace: shape,
-                    meter: &mut meter,
+                    ctx: &mut *ctx,
                 },
                 fsl_eval::temporal::PackageUseContext {
                     claim: &context.claim,
-                    budget: shared,
                 },
             ),
             None => fsl_eval::temporal::evaluate_package_positions_decisive(
@@ -403,10 +457,18 @@ fn evaluate_snapshots(
                 key,
                 positions,
                 shape,
-                &mut meter,
+                ctx,
             ),
         }
     };
+    if let Some(cause) = cancel.tripped() {
+        return Ok(finished(
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            admitted,
+            None,
+            None,
+        ));
+    }
     let inactive = observed.inactive;
     // FR-330 Outputs: a violation carries the decisive record of the atom the
     // search found; the package reads a search that found none, and a search
@@ -414,21 +476,26 @@ fn evaluate_snapshots(
     let decisive = observed.decisive;
     let (disposition, refused_at) = match observed.stopped {
         Some(fsl_eval::temporal::HoldsStop::Use(reason)) => return Err(context.use_failure(reason)),
-        Some(fsl_eval::temporal::HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation, &mut meter).map(ClauseDisposition::Evaluate)?, Some(at.index()))
-        }
+        Some(fsl_eval::temporal::HoldsStop::Refused { at, evaluation }) => (
+            context
+                .refused(evaluation, ctx)
+                .map(ClauseDisposition::Evaluate)?,
+            Some(at.index()),
+        ),
         Some(fsl_eval::temporal::HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot, &mut meter).map(ClauseDisposition::Evaluate)?,
+            context
+                .refused_at_slot(evaluation, &slot, ctx)
+                .map(ClauseDisposition::Evaluate)?,
             Some(at.index()),
         ),
         Some(fsl_eval::temporal::HoldsStop::UseAt { failure, slot }) => {
             return Err(context.use_failure_at_slot(failure, &slot));
         }
-        stopped => super::package_disposition(stopped, observed.result, inactive, &mut meter),
+        stopped => super::package_disposition(stopped, observed.result, inactive, ctx),
     };
     let violated = matches!(
         disposition,
@@ -441,7 +508,7 @@ fn evaluate_snapshots(
         violated.then_some(decisive).flatten(),
         disposition,
         counterexample,
-        |atom, meter| {
+        |atom, ctx| {
             let slot = usize::try_from(atom.position.index())
                 .ok()
                 .and_then(|at| super::observation_slot(trace, at))
@@ -463,17 +530,17 @@ fn evaluate_snapshots(
                         authority: document.authority.clone(),
                         identity: document.identity.clone(),
                     },
-                    meter,
+                    ctx,
                 ),
                 &mut use_failure,
             )
         },
-        &mut meter,
+        ctx,
     );
     if let Some(failure) = use_failure {
         return Err(failure);
     }
-    let mut finished = finished(disposition, (&meter, admitted), counterexample, refused_at);
+    let mut finished = finished(disposition, admitted, counterexample, refused_at);
     finished.decisive = decisive;
     finished.authenticated_temporal_selection = authenticated;
     Ok(finished)
@@ -492,13 +559,13 @@ fn ledger_progress_refusal(
 
 fn finished(
     disposition: ClauseDisposition,
-    (meter, admitted): (&Meter, AdmissionUsage),
+    admitted: AdmissionUsage,
     counterexample: Option<
         fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample,
     >,
     refused_at: Option<u64>,
 ) -> ClauseRunReport {
-    let mut finished = report(disposition, ClauseRunUsage::from_meter(meter, admitted));
+    let mut finished = report(disposition, ClauseRunUsage::from_admission(admitted));
     finished.counterexample = counterexample.map(Into::into);
     finished.refused_at = refused_at;
     finished
@@ -513,6 +580,7 @@ fn run_model(
     request: &PackageSnapshotRequest<'_, '_>,
     clause: &CheckedTemporalClause,
     key: &NodeKey,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ClauseRunReport, PackageSelectionNotRead> {
     let PackageSnapshotRequest {
         input,
@@ -520,7 +588,6 @@ fn run_model(
         model_limits,
         snapshots,
         observation_limits,
-        accounting,
         trace,
         over,
         emit,
@@ -528,15 +595,18 @@ fn run_model(
     } = *request;
     let input = input.as_inner();
     let context = PackageSubjectContext::new(
-        request.package,
-        input.evaluator,
-        clause,
-        key,
-        request.name,
-        request.sources,
-        input
-            .reference_budget()
-            .map(|(budget, _)| std::sync::Arc::clone(budget)),
+        fsl_replay_engine::package_finite_subject::PackageSubjectSelection {
+            package: request.package,
+            evaluator: input.evaluator,
+            clause,
+            key,
+            name: request.name,
+            sources: request.sources,
+            native_join_budget: input
+                .reference_budget()
+                .map(|(budget, _)| std::sync::Arc::clone(budget)),
+        },
+        ctx,
     )?;
     let TraceInput::Model {
         initial,
@@ -562,6 +632,12 @@ fn run_model(
             },
         ))
     };
+    if let Some(cause) = ctx.bounds().cancel().cause() {
+        return stopped(
+            ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+            admitted,
+        );
+    }
     // FR-645: a model behaviour whose loop holds no step is refused, as a
     // lasso with an empty loop is (FR-329-AC-3).
     if repeat.is_empty() && !*terminal_stutter {
@@ -573,6 +649,12 @@ fn run_model(
     // FR-330: the universe snapshots are observations of the trace, admitted
     // by FR-106 before the behaviour is simulated over their populations.
     for document in universe_documents {
+        if let Some(cause) = ctx.bounds().cancel().cause() {
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+            );
+        }
         match admit_trace_snapshot(
             ModelSelections::new(input.model_selections, input.source_packages),
             input.types,
@@ -582,6 +664,8 @@ fn run_model(
             document,
             observation_limits,
             &[],
+            ctx.bounds(),
+            ctx.builder(),
         ) {
             Ok((_, usage)) => {
                 admitted.document_bytes =
@@ -603,26 +687,35 @@ fn run_model(
     let Some(universes) = universes(snapshots, universe_documents) else {
         return fault("admitted-universe-snapshot-reads");
     };
-    let system = match ModelSystem::new(ModelSimulationRequest {
-        input: input.clone(),
-        packages,
-        snapshots,
-        initial: vec![initial.clone()],
-        universes,
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: model_limits,
-            observation: observation_limits,
-            expansion: ExpansionLimits {
-                max_candidates: *max_candidates,
+    let built = ModelSystem::new(
+        ModelSimulationRequest {
+            input: input.clone(),
+            packages,
+            snapshots,
+            initial: vec![initial.clone()],
+            universes,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: model_limits,
+                observation: observation_limits,
+                expansion: ExpansionLimits {
+                    max_candidates: *max_candidates,
+                },
+                emit,
             },
-            meter: accounting,
-            emit,
         },
-    }) {
-        Ok(system) => system,
-        Err(failure) => return stopped(ClauseDisposition::Admit(failure), admitted),
+        ctx,
+    );
+    let system = match (ctx.bounds().cancel().cause(), built) {
+        (Some(cause), _) => {
+            return stopped(
+                ClauseDisposition::Temporal(TemporalVerdict::Cancelled(cause)),
+                admitted,
+            );
+        }
+        (None, Ok(system)) => system,
+        (None, Err(failure)) => return stopped(ClauseDisposition::Admit(failure), admitted),
     };
-    let instances = match claim_instances(&system, &clause.over().1) {
+    let instances = match claim_instances(&system, &clause.over().1, ctx) {
         Ok(instances) => instances,
         Err(disposition) => return stopped(*disposition, admitted),
     };
@@ -644,26 +737,31 @@ fn run_model(
         );
     };
     let prepared_letters = match context.native_join_budget.as_ref() {
-        Some(_) => system.package_clause_letters_for_use(clause, &context.claim),
-        None => system.package_clause_letters(clause, key),
+        Some(_) => system.package_clause_letters_for_use(clause, &context.claim, ctx),
+        None => system.package_clause_letters(clause, key, ctx),
     };
     let letters = match prepared_letters {
         Ok(letters) => letters,
         Err(fsl_eval::simulation::model::LettersRefusal::ReferenceBindingsAdmission(failure)) => {
             return stopped(ClauseDisposition::Admit(failure), admitted);
         }
+        Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+            return stopped(super::carried_stop(ctx, stop), admitted);
+        }
         Err(_) => return fault("model-clause-has-letters"),
     };
-    let payload = behaviour_payload(prefix, repeat, *terminal_stutter, instance);
+    let payload = match behaviour_payload(prefix, repeat, *terminal_stutter, instance, ctx) {
+        Ok(payload) => payload,
+        Err(stop) => return stopped(super::carried_stop(ctx, stop), admitted),
+    };
     let evaluator_clause = clause;
-    let evaluated =
-        match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, accounting) {
-            Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
-            Ok(ModelTraceEnd::Stopped(stop)) => {
-                return stopped(expansion_stop(&stop, accounting, *max_candidates), admitted);
-            }
-            Err(refusal) => return stopped(replay_refusal(refusal), admitted),
-        };
+    let evaluated = match evaluate_model_trace(&system, &payload, evaluator_clause, &letters, ctx) {
+        Ok(ModelTraceEnd::Evaluated(evaluated)) => *evaluated,
+        Ok(ModelTraceEnd::Stopped(stop)) => {
+            return stopped(expansion_stop(stop, *max_candidates, ctx), admitted);
+        }
+        Err(refusal) => return stopped(replay_refusal(refusal, ctx), admitted),
+    };
     let ModelTraceRun {
         bound_over,
         terminal_state,
@@ -671,7 +769,6 @@ fn run_model(
         use_failure: projection_failure,
         outcome,
         decisive,
-        mut meter,
         observation,
         undefined,
         ..
@@ -681,14 +778,14 @@ fn run_model(
     }
     if let Some(failure) = call_failure {
         return Ok(finished(
-            super::package_call_disposition(failure),
-            (&meter, admitted),
+            super::package_call_disposition(failure, ctx),
+            admitted,
             None,
             None,
         ));
     }
     let undefined = super::super::model_trace::undefined_evaluation(&outcome, undefined);
-    let (disposition, _) = super::package_disposition(None, outcome, false, &mut meter);
+    let (disposition, _) = super::package_disposition(None, outcome, false, ctx);
     let violated = matches!(
         disposition,
         ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
@@ -698,7 +795,7 @@ fn run_model(
         violated.then_some(decisive).flatten(),
         disposition,
         None::<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
-        |atom, meter| {
+        |atom, ctx| {
             // A state with no object conforming to the parameter under the key
             // gives no reference to read the atom over, so there is no
             // decisive record, as on the source route.
@@ -715,12 +812,12 @@ fn run_model(
                         authority: observed.identity.authority.clone(),
                         identity: observed.identity.identity.clone(),
                     },
-                    meter,
+                    ctx,
                 ),
                 &mut use_failure,
             )
         },
-        &mut meter,
+        ctx,
     );
     if let Some(failure) = use_failure {
         return Err(failure);
@@ -733,7 +830,7 @@ fn run_model(
         terminal_state,
         undefined,
     );
-    let mut report = finished(disposition, (&meter, admitted), None, None);
+    let mut report = finished(disposition, admitted, None, None);
     report.counterexample = counterexample
         .map(Box::new)
         .map(fsl_replay_base::model_check::counterexample::ClauseRunCounterexample::Model);
@@ -758,7 +855,7 @@ pub(super) fn decisive_over(
     over: &filament_exact::ObjectReference,
     objects: &fsl_semantics::model::object_environment::ObjectEnvironment,
     observation: ObservationIdentity,
-    meter: &mut Meter,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<fsl_replay_base::result::TemporalDecisive>, DecisiveUseRefusal> {
     use filament_eval::FamilyOutcome;
     use filament_exact::{Outcome, Value};
@@ -772,13 +869,7 @@ pub(super) fn decisive_over(
         clause: context.key.clone(),
         position: atom.atom.index(),
     };
-    let evaluation = if let Some(owner) = context.native_join_budget.as_ref() {
-        let mut budget = owner.lock().map_err(|_| {
-            PackageSelectionNotRead::selection(
-                "clause.selection.native_join_budget",
-                "the caller's original native join budget is unavailable",
-            )
-        })?;
+    let mut evaluation = if context.native_join_budget.is_some() {
         context
             .package
             .evaluate_holds_traced_for_use(
@@ -789,14 +880,13 @@ pub(super) fn decisive_over(
                 },
                 objects,
                 observation,
-                meter,
+                ctx,
                 &context.claim,
-                &mut budget,
             )
             .map_err(|failure| match failure {
                 fsl_eval::value::TemporalUseFailure::Call(failure) => {
                     DecisiveUseRefusal::Disposition(Box::new(super::package_call_disposition(
-                        failure,
+                        failure, ctx,
                     )))
                 }
                 fsl_eval::value::TemporalUseFailure::Use(reason) => {
@@ -814,38 +904,53 @@ pub(super) fn decisive_over(
                 },
                 objects,
                 observation,
-                meter,
+                ctx,
             )
             .map_err(|failure| {
-                DecisiveUseRefusal::Disposition(Box::new(super::package_call_disposition(failure)))
+                DecisiveUseRefusal::Disposition(Box::new(super::package_call_disposition(
+                    failure, ctx,
+                )))
             })?
     };
     match &evaluation.evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false))) => {}
-        FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-            return Err(
-                Box::new(ClauseDisposition::Temporal(TemporalVerdict::Incomplete(
-                    incomplete.clone(),
-                )))
-                .into(),
-            );
+        // The evaluator's stop is carried with its own record of where it
+        // stopped; a cancellation stays the run's cancellation.
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => {
+            let disposition = match stop {
+                filament_exact::Stop::Cancelled { cause } => {
+                    ClauseDisposition::Temporal(TemporalVerdict::Cancelled(*cause))
+                }
+                stop @ (filament_exact::Stop::ValueLimit { .. }
+                | filament_exact::Stop::Semantic(_)
+                | filament_exact::Stop::Physical(_)) => {
+                    match ctx.portable_stop_of(&evaluation.evaluation) {
+                        Some(record) => {
+                            ClauseDisposition::Temporal(TemporalVerdict::Incomplete(record))
+                        }
+                        None => super::carried_stop(ctx, stop.clone()),
+                    }
+                }
+            };
+            return Err(Box::new(disposition).into());
         }
         FamilyOutcome::Evaluated(_) | FamilyOutcome::FamilyEvaluated(_) => {
             return Err(decisive_fault("decisive-atom-reads-false-again").into());
         }
     }
-    let term = context.project_holds(atom.atom.index())?;
-    let stop = fsl_replay_engine::model_check::derivation::decisive_package_stop(
+    let term = context.project_holds(atom.atom.index(), ctx)?;
+    // The run owns the evaluation, so the deciding report and the root path
+    // move out of it rather than being copied.
+    let at = fsl_replay_engine::model_check::derivation::decisive_package_stop_at(
         term.projection(),
         &evaluation,
     )
     .map_err(|internal| Box::new(ClauseDisposition::EvaluateFault(internal)))?;
-    let decisive = match stop {
+    let decisive = match at.and_then(|at| evaluation.take_stop(at)) {
         Some(report) => fsl_replay_base::result::TemporalDecisive::from_stop(report),
         None => fsl_replay_base::result::TemporalDecisive::undecided(
             evaluation
-                .receiver_path()
-                .cloned()
+                .take_receiver_path()
                 .ok_or_else(|| decisive_fault("decisive-atom-has-a-root-path"))?,
         ),
     };

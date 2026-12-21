@@ -7,7 +7,7 @@ use filament_contract_model::{
 use filament_exact::{ValueType, VariantId};
 use serde::{Deserialize, Serialize};
 
-use super::{malformed, IdentityFileRefusal, IdentityMember};
+use super::{malformed, original, IdentityFileRefusal, IdentityMember};
 use crate::equality_file::{OriginalNodeKey, OriginalValueType};
 
 #[derive(Deserialize, Serialize)]
@@ -49,7 +49,11 @@ struct VariantJson {
 }
 
 impl SourceEnumJson {
-    pub(super) fn of(row: &SelectedSourceEnumRow) -> Result<Self, IdentityFileRefusal> {
+    pub(super) fn of(
+        row: &SelectedSourceEnumRow,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, IdentityFileRefusal> {
         let declaration = &row.declaration;
         Ok(Self {
             declaration: DeclarationJson {
@@ -61,10 +65,10 @@ impl SourceEnumJson {
                     .iter()
                     .map(ToString::to_string)
                     .collect(),
-                node_key: OriginalNodeKey::of(&declaration.node_key)
-                    .map_err(|_| malformed(IdentityMember::SourceEnums))?,
-                shape: OriginalValueType::of_enum_shape(&declaration.shape)
-                    .map_err(|_| malformed(IdentityMember::SourceEnums))?,
+                node_key: OriginalNodeKey::of(&declaration.node_key, bounds, storage)
+                    .map_err(original(IdentityMember::SourceEnums))?,
+                shape: OriginalValueType::of_enum_shape(&declaration.shape, bounds, storage)
+                    .map_err(original(IdentityMember::SourceEnums))?,
             },
             members: row
                 .members
@@ -81,11 +85,11 @@ impl SourceEnumJson {
                             .map(ToString::to_string)
                             .collect(),
                         case: member.case.to_string(),
-                        member_key: OriginalNodeKey::of(&member.member_key)
-                            .map_err(|_| malformed(IdentityMember::SourceEnums))?,
+                        member_key: OriginalNodeKey::of(&member.member_key, bounds, storage)
+                            .map_err(original(IdentityMember::SourceEnums))?,
                         variant: VariantJson {
-                            owner: OriginalNodeKey::of(member.variant.owner())
-                                .map_err(|_| malformed(IdentityMember::SourceEnums))?,
+                            owner: OriginalNodeKey::of(member.variant.owner(), bounds, storage)
+                                .map_err(original(IdentityMember::SourceEnums))?,
                             case: member.variant.case().to_owned(),
                         },
                     })
@@ -94,16 +98,21 @@ impl SourceEnumJson {
         })
     }
 
-    pub(super) fn row(self) -> Result<SelectedSourceEnumRow, IdentityFileRefusal> {
-        let mut value_type = self
+    pub(super) fn row(
+        self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<SelectedSourceEnumRow, IdentityFileRefusal> {
+        let value_type = self
             .declaration
             .shape
-            .value()
-            .map_err(|_| malformed(IdentityMember::SourceEnums))?;
-        let ValueType::Enum(shape) = &mut value_type else {
+            .value(bounds, storage)
+            .map_err(original(IdentityMember::SourceEnums))?;
+        let ValueType::Enum(shape) = &value_type else {
             return Err(malformed(IdentityMember::SourceEnums));
         };
-        let shape = std::mem::replace(shape, filament_exact::EnumShape::new(false, []));
+        // The shape shares its leased variant buffer; no unbounded copy is made.
+        let shape = shape.clone();
         Ok(SelectedSourceEnumRow {
             declaration: SelectedEnumDeclarationRow::new(
                 self.declaration.structural_node,
@@ -116,8 +125,8 @@ impl SourceEnumJson {
                     .collect(),
                 self.declaration
                     .node_key
-                    .key()
-                    .map_err(|_| malformed(IdentityMember::SourceEnums))?,
+                    .key(bounds, storage)
+                    .map_err(original(IdentityMember::SourceEnums))?,
                 shape,
             ),
             members: self
@@ -137,17 +146,21 @@ impl SourceEnumJson {
                         member.case,
                         member
                             .member_key
-                            .key()
-                            .map_err(|_| malformed(IdentityMember::SourceEnums))?,
-                        VariantId::new(
-                            member
-                                .variant
-                                .owner
-                                .key()
-                                .map_err(|_| malformed(IdentityMember::SourceEnums))?,
-                            member.variant.case,
-                        )
-                        .map_err(|_| malformed(IdentityMember::SourceEnums))?,
+                            .key(bounds, storage)
+                            .map_err(original(IdentityMember::SourceEnums))?,
+                        super::admitted_name(
+                            VariantId::construct(
+                                member
+                                    .variant
+                                    .owner
+                                    .key(bounds, storage)
+                                    .map_err(original(IdentityMember::SourceEnums))?,
+                                member.variant.case,
+                                bounds,
+                                storage,
+                            ),
+                            IdentityMember::SourceEnums,
+                        )?,
                     ))
                 })
                 .collect::<Result<_, IdentityFileRefusal>>()?,
@@ -158,7 +171,7 @@ impl SourceEnumJson {
 /// Pay the owned iterator consumed by IR before cloning its producer rows.
 pub(super) fn copy_rows(
     rows: &[SelectedSourceEnumRow],
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    budget: &mut crate::native_row::NativeLedger<'_>,
 ) -> Result<Vec<SelectedSourceEnumRow>, crate::NativeRowError> {
     use crate::native_row as charge;
     let locus = charge::start(budget, "identity_source_enum_input")?;

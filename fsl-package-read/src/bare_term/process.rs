@@ -41,6 +41,8 @@ impl BarePackage<'_> {
         graph: &WireGraph,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Vec<super::BareStateClauseDeclaration>, ImportedClauseFailure> {
+        let bounds = preparation.bounds();
+        let storage = preparation.storage_owner();
         let preparation = RefCell::new(preparation);
         let native = LookupPreparation::new(&preparation);
         let source_objects = self.prepared_source_object_ids(&native.types());
@@ -50,15 +52,19 @@ impl BarePackage<'_> {
         let source_objects = source_objects?;
         self.witness()?;
         let rows = clause_inventory::prepared_rows(self.package(), &mut preparation.borrow_mut())?;
-        let result = self.read_state_clause_declarations(Some((
-            PreparedStateClauseTypes {
-                graph,
-                model,
-                native: &native,
-                source_objects: &source_objects,
-            },
-            rows,
-        )));
+        let result = self.read_state_clause_declarations(
+            Some((
+                PreparedStateClauseTypes {
+                    graph,
+                    model,
+                    native: &native,
+                    source_objects: &source_objects,
+                },
+                rows,
+            )),
+            bounds,
+            storage,
+        );
         if let Some(stop) = native.take_failure() {
             return Err(stop.into());
         }
@@ -78,10 +84,9 @@ impl BarePackage<'_> {
             prepared.graph,
             self.exact_type_projections(),
             Some(source_objects),
-            Some((prepared.model, prepared.native)),
-            None,
             Some(prepared.native),
         )
+        .with_process_model(Some((prepared.model, prepared.native)))
     }
 
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
@@ -130,6 +135,11 @@ impl BarePackage<'_> {
     ) -> BareSelectionFailure {
         match error {
             TypeError::Fault(failure) => SlotSelectionFailure::Fault(failure).into(),
+            TypeError::Stopped(stop) => BareSelectionFailure::NativeJoin(Box::new(
+                fsl_package_base::NativeJoinFailure::Rows(crate::row_ledger::stopped(
+                    "prepared-state-clause-type",
+                )(stop)),
+            )),
             TypeError::Unsupported => {
                 let Some(native) = types.native_preparation else {
                     return fault("prepared-state-clause-retains-the-native-owner");

@@ -9,6 +9,7 @@ use fsl_eval::simulation::model::{
     PopulationUniverse,
 };
 use fsl_eval::simulation::ExplorationLimits;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 
 const PROGRAM: &str = r#"language "ix:native" edition "1-draft";
 profile p = "filament.temporal.infinite-trace/v1";
@@ -101,7 +102,6 @@ fn direct_request<'a>(
             universes: binding.universes.clone(),
         }),
         expansion: limits.subject.expansion,
-        accounting: limits.subject.meter,
         normalization: limits.subject.normalization,
         observation: limits.subject.observation,
         emit: limits.subject.emit,
@@ -143,18 +143,24 @@ fn paired(
 ) {
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
-    let plans = emit_verification_plans(package).expect("the checked plan emits");
+    let plans = emit_verification_plans(
+        package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the checked plan emits");
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), &plans[0], &limits, &cancel)
         .expect("the plan's references are admitted");
-    let consumers = plan_consumers(&plan, inputs, &limits).expect("the subject is admitted");
+    let consumers =
+        plan_consumers(&plan, inputs, &limits, &cancel).expect("the subject is admitted");
     assert_eq!(consumers.max_trace_length, ["tested"]);
     let mut request = direct_request(package, &plans[0], inputs, &limits);
     let direct = |request: &ModelBasedTestRequest<'_>| {
         run_model_based_test(
-            ModelBasedTestInput::Source(ModelCheckInput::source(package)),
+            ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(package))),
             request,
             &NativeAdmission,
-            &cancel,
+            &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
     };
     let negotiate = SingleCandidate::default();
@@ -401,9 +407,15 @@ fn assert_gauge_value_bound(record: &ModelBasedTestRecord, with_integer: bool) {
     );
     if with_integer {
         assert_three_values(record, &[0, 0]);
-        let integer_owner =
-            fsl_semantics::model::key::model_node_key(MODEL_ID, "model", "object_type", WIDGET)
-                .expect("the selected Widget has a structural model identity");
+        let integer_owner = fsl_semantics::model::key::model_node_key(
+            MODEL_ID,
+            "model",
+            "object_type",
+            WIDGET,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the selected Widget has a structural model identity");
         assert_eq!(record.provenance.size_bounded[0].node, integer_owner);
     } else {
         assert!(record.provenance.size_bounded.is_empty());
@@ -480,12 +492,17 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
     });
 
     inputs.bindings.get_mut("tested").unwrap().initial = vec![out_of_range];
-    let plans = emit_verification_plans(&package).unwrap();
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
         .expect("the plan's input identities are admitted");
-    let failure = plan_consumers(&plan, &inputs, &limits)
+    let failure = plan_consumers(&plan, &inputs, &limits, &cancel)
         .expect_err("the magnitude is outside the declared interval");
     use fsl_semantics::model::observation::AdmissionFailure;
     let StageFailure::Refused(PlanRefusal::Initial(AdmissionFailure::Refused(record))) = failure
@@ -570,9 +587,16 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
         "model",
         "object_type",
         &gauge.node,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the source Gauge has a structural model identity");
-    let plans = emit_verification_plans(&package).expect("the checked plan emits");
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the checked plan emits");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
@@ -590,10 +614,10 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
     for bits in [None, Some(1)] {
         inputs.max_value_bits = bits;
         let direct = run_model_based_test(
-            ModelBasedTestInput::Source(ModelCheckInput::source(&package)),
+            ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&package))),
             &direct_request(&package, &plans[0], &inputs, &limits),
             &NativeAdmission,
-            &cancel,
+            &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
         .expect_err("a rational interval has no indexed native generator");
         assert_root(&direct);
@@ -637,35 +661,50 @@ fn assert_unsupported_quantity_root(amount_type: &str) {
 #[trace("FSpec-FR-824-AC-7")]
 fn only_the_unbounded_string_consumes_a_value_bound() {
     use filament_exact::{
-        BoundedQuantityType, CollectionKind, CollectionType, Integer, Quantity, Rational, UnitId,
+        BoundedQuantityType, CollectionKind, CollectionType, Quantity, StorageBox, UnitId,
         ValueType,
     };
     use filament_semantic_value::declaration::TypeEnvironment;
     use fsl_eval::simulation::model::model_based_test_types_need_value_bits;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
 
-    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
-    let unit = UnitId::compound(Vec::new());
-    let quantity = |integer| Quantity::new(Rational::from_integer(integer), unit.clone());
-    let finite_quantity = ValueType::BoundedQuantity(
-        BoundedQuantityType::new(
-            unit.clone(),
-            Some(quantity(Integer::one())),
-            Some(quantity(Integer::one())),
+    let bounds = fixture_bounds();
+    let storage = fixture_storage();
+    let types = TypeEnvironment::bounded([], [], Default::default(), bounds, storage)
+        .expect("an empty environment admits");
+    let unit = || {
+        UnitId::Compound(
+            StorageBox::admitted(Vec::new(), bounds, storage).expect("dimensionless unit fits"),
         )
-        .expect("singleton quantity bounds")
-        .into(),
-    );
-    let clocks = ValueType::Collection(
-        CollectionType::new(CollectionKind::Set, ValueType::ClockReference, None).into(),
-    );
-    assert!(
-        !model_based_test_types_need_value_bits(vec![finite_quantity, clocks], &types)
-            .expect("finite quantity and clock classification")
-    );
-    assert!(
-        model_based_test_types_need_value_bits(vec![ValueType::String], &types)
-            .expect("String is class S")
-    );
+    };
+    let quantity = || Quantity::new(fixture_rational(1, 1), unit());
+    let finite_quantity = ValueType::bounded_quantity(
+        BoundedQuantityType::construct(unit(), Some(quantity()), Some(quantity()), bounds, storage)
+            .expect("singleton quantity bounds"),
+        bounds,
+        storage,
+    )
+    .expect("finite quantity fits");
+    let clocks = ValueType::collection(
+        CollectionType::new(CollectionKind::Set, ValueType::ClockReference, None),
+        bounds,
+        storage,
+    )
+    .expect("clock collection fits");
+    assert!(!model_based_test_types_need_value_bits(
+        vec![finite_quantity, clocks],
+        &types,
+        bounds,
+        storage
+    )
+    .expect("finite quantity and clock classification"));
+    assert!(model_based_test_types_need_value_bits(
+        vec![ValueType::String],
+        &types,
+        bounds,
+        storage
+    )
+    .expect("String is class S"));
 }
 
 #[test]
@@ -678,9 +717,12 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
     selected["fields"][0]["typeRef"] = json!("ix://filament/native/Boolean");
     selected["operations"] = json!([]);
     let mut documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
-    documents.packages =
-        fsl_model_intake::package_input([documents.document.as_slice(), foreign_model.as_bytes()])
-            .expect("both domain packages are admitted");
+    documents.packages = fsl_model_intake::package_input(
+        [documents.document.as_slice(), foreign_model.as_bytes()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("both domain packages are admitted");
     let selected = documents.write(
         "selected",
         MODEL_ID,
@@ -705,7 +747,12 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
         &format!("model Config = \"{MODEL_ID}\";\nmodel Foreign = \"{FOREIGN_ID}\";"),
     );
     let package = checked(&source, &documents.packages);
-    let plans = emit_verification_plans(&package).expect("the two-model plan emits");
+    let plans = emit_verification_plans(
+        &package,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the two-model plan emits");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
     let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
@@ -724,11 +771,11 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
     };
     let direct = |inputs: &PlanInputs<'_>| {
         run_model_based_test_in_model(
-            ModelBasedTestInput::Source(ModelCheckInput::source(&package)),
+            ModelBasedTestInput::Source(Box::new(ModelCheckInput::source(&package))),
             &direct_request(&package, &plans[0], inputs, &limits),
             MODEL_ID,
             &NativeAdmission,
-            &cancel,
+            &mut crate::route::TestRoot::with_limits(limits.value, &cancel).exec(),
         )
     };
     assert!(matches!(
@@ -750,7 +797,7 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
         binding.initial = initial;
         binding.snapshots = &selected_provision;
         let consumers =
-            plan_consumers(&plan, &inputs, &limits).expect("selected input is admitted");
+            plan_consumers(&plan, &inputs, &limits, &cancel).expect("selected input is admitted");
         assert!(
             consumers.max_value_bits.is_empty(),
             "the foreign Integer roots cannot demand the bound"

@@ -5,11 +5,12 @@ pub(crate) mod accounting;
 
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
+use crate::exact_probabilistic::ItemExec;
 use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
-use filament_semantic_value::catalog::CatalogCode;
+use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use fsl_eval::simulation::NotSimulated;
-use fsl_replay::settle::zone_check::ZoneSettleRefusal;
 use fsl_replay::settle::settle_value_outcome;
+use fsl_replay::settle::zone_check::ZoneSettleRefusal;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
@@ -39,12 +40,14 @@ pub(super) fn zone_settle_refusal(refusal: ZoneSettleRefusal) -> Result<Refusal,
 pub(crate) fn settle_product_refusal(
     refusal: ProductRefusal,
     subject: SubjectLimits<'_>,
+    item: &ItemExec<'_>,
 ) -> Result<ExactProbBuildRecord, ProductRefusal> {
     let issue = match refusal {
         ProductRefusal::NotMarkovOutput(cause, output) => {
             return Ok(settle_exact_prob_build_issue(
                 ExactProbBuildIssue::NotMarkov(cause),
                 subject,
+                item.ctx().route(),
             )
             .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))?
             .with_backend_transition(*output));
@@ -58,6 +61,15 @@ pub(crate) fn settle_product_refusal(
             | NotSimulated::ConflictingIdentity(_)
             | NotSimulated::ProtocolInitial(_),
         ) => return Err(request),
+        ProductRefusal::NotSimulated(NotSimulated::Stopped(stop)) => {
+            return match item.stop_record(stop) {
+                Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
+                Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
+                    "exact-probability",
+                    "subject-stop-record-is-not-a-stop",
+                ))),
+            };
+        }
         // FR-204's digital product exposes these recognized unsupported
         // forms as typed EN-5 terminal causes.
         ProductRefusal::StrictClockConstraint { span } => {
@@ -67,11 +79,24 @@ pub(crate) fn settle_product_refusal(
             ExactProbBuildIssue::Unsupported(UnavailabilityCause::DelayDistribution { operation })
         }
         ProductRefusal::ZeroDelayCycle { states } => {
-            let states = states
-                .iter()
-                .map(crate::exact_probabilistic::ProbKey::digital_cycle_identity)
-                .collect();
-            ExactProbBuildIssue::Unsupported(UnavailabilityCause::ZeroDelayCycle { states })
+            let mut identities = Vec::with_capacity(states.len());
+            for key in &states {
+                match key.digital_cycle_identity(item) {
+                    Ok(identity) => identities.push(identity),
+                    Err(crate::exact_probabilistic::Fail::Stopped(record)) => {
+                        return Err(ProductRefusal::Stopped(ProductStop::Record(record)));
+                    }
+                    Err(crate::exact_probabilistic::Fail::Kernel(_)) => {
+                        return Err(ProductRefusal::Internal(InternalFault::new(
+                            "exact-probability",
+                            "digital-cycle-identity-kernel-failure",
+                        )));
+                    }
+                }
+            }
+            ExactProbBuildIssue::Unsupported(UnavailabilityCause::ZeroDelayCycle {
+                states: identities,
+            })
         }
         ProductRefusal::TimedFormShape {
             span,
@@ -100,6 +125,15 @@ pub(crate) fn settle_product_refusal(
                     ExactProbBuildIssue::ResourceExhausted
                 }
                 ExtentFailureDisposition::Failed(code) => ExactProbBuildIssue::Failed(code),
+                ExtentFailureDisposition::Stopped(stop) => {
+                    return match item.stop_record(stop) {
+                        Ok(record) => Err(ProductRefusal::Stopped(ProductStop::Record(record))),
+                        Err(_) => Err(ProductRefusal::Internal(InternalFault::new(
+                            "exact-probability",
+                            "extent-stop-record-is-not-a-stop",
+                        ))),
+                    };
+                }
             }
         }
         ProductRefusal::NotSimulated(
@@ -127,8 +161,9 @@ pub(crate) fn settle_product_refusal(
         ProductRefusal::Stopped(ProductStop::Cancelled(source)) => {
             ExactProbBuildIssue::Cancelled(source)
         }
+        request @ ProductRefusal::Stopped(ProductStop::Record(_)) => return Err(request),
     };
-    settle_exact_prob_build_issue(issue, subject)
+    settle_exact_prob_build_issue(issue, subject, item.ctx().route())
         .map_err(|issue| ProductRefusal::BuildIssue(Box::new(issue)))
 }
 
@@ -159,7 +194,6 @@ pub(crate) fn value(
 mod tests {
     use super::*;
     use crate::value_check::{ValueOutcome, ValueReport};
-    use filament_exact::ScalarLimits;
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_eval::simulation::model::ExpansionLimits;
     use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue, UnavailabilityCause};
@@ -170,14 +204,21 @@ mod tests {
     fn value_undecided_and_parity_settle_inconclusive_without_a_counterexample() {
         use filament_semantic_value::catalog::Category;
 
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let claim = filament_exact::Origin::construct(
+            filament_exact::Role::construct("claim".to_owned(), exec.bounds(), exec.builder())
+                .expect("the claim role"),
+            0,
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("the claim origin");
         let settle_one = |outcome| {
             let report = ValueReport::Found(
                 outcome,
                 Vec::new(),
-                fsl_replay::OccurrenceKey::new(
-                    crate::test_ids::node_key([1]),
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-                ),
+                fsl_replay::OccurrenceKey::new(crate::test_ids::node_key([1]), claim.clone()),
             );
             value(
                 report,
@@ -198,22 +239,11 @@ mod tests {
     #[trace("TC-1166", "FR-203-AC-7")]
     #[test]
     fn product_stops_settle_exact_limits_and_expansion_limits() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
+            meter: item.bounds().limits(),
         };
         let product_limit = settle_product_refusal(
             ProductRefusal::Stopped(ProductStop::Limit {
@@ -221,6 +251,7 @@ mod tests {
                 value: 1_000,
             }),
             subject,
+            &item,
         )
         .expect("a reached budget settles");
         assert!(matches!(
@@ -237,8 +268,10 @@ mod tests {
                 allocation_requested: None,
                 cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
                 limit: Some(fsl_eval::simulation::ExpansionLimit::MaxCandidates),
+                kernel: None,
             }),
             subject,
+            &item,
         )
         .expect("a named expansion budget settles");
         assert!(matches!(
@@ -254,22 +287,11 @@ mod tests {
     #[trace("TC-638", "FR-203-AC-2")]
     #[test]
     fn product_extent_limit_settles_as_resource_exhausted() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
+            meter: item.bounds().limits(),
         };
         let record = settle_product_refusal(
             ProductRefusal::NotSimulated(NotSimulated::Extent(
@@ -282,6 +304,7 @@ mod tests {
                 ),
             )),
             subject,
+            &item,
         )
         .expect("an extent limit settles as a terminal record");
 
@@ -295,22 +318,11 @@ mod tests {
     #[trace("TC-639", "FR-204-AC-2", "FR-204-AC-4")]
     #[test]
     fn digital_product_refusals_settle_as_typed_unsupported_causes() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
+            meter: item.bounds().limits(),
         };
         let cases = [
             (
@@ -344,7 +356,7 @@ mod tests {
         ];
 
         for (refusal, cause) in cases {
-            let settled = settle_product_refusal(refusal, subject)
+            let settled = settle_product_refusal(refusal, subject, &item)
                 .expect("a recognized digital refusal settles");
             let TerminalValue::Unsupported(actual) = settled.value() else {
                 panic!("the original refusal must retain its typed unsupported cause");
@@ -359,22 +371,11 @@ mod tests {
     #[trace("FR-203-AC-16")]
     #[test]
     fn zero_delay_cycle_settles_with_its_product_state_identities() {
-        let meter = ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units: 4_096,
-            result_units: 64,
-            projection_bytes: 64,
-        };
+        let root = crate::test_context::TestRoot::new();
+        let item = ItemExec::new(root.exec(), u64::MAX);
         let subject = SubjectLimits {
             expansion: ExpansionLimits { max_candidates: 2 },
-            meter: &meter,
+            meter: item.bounds().limits(),
         };
         let first = crate::exact_probabilistic::ProbKey {
             binding: None,
@@ -395,8 +396,8 @@ mod tests {
             activation_binding: None,
         };
         let identities = vec![
-            first.digital_cycle_identity(),
-            second.digital_cycle_identity(),
+            first.digital_cycle_identity(&item).expect("identity fits"),
+            second.digital_cycle_identity(&item).expect("identity fits"),
         ];
         assert!(
             identities[0] > identities[1],
@@ -408,6 +409,7 @@ mod tests {
                 states: vec![first, second],
             },
             subject,
+            &item,
         )
         .expect("a recognized zero-delay cycle settles");
 
@@ -423,25 +425,34 @@ mod tests {
 
 #[cfg(test)]
 mod zone_document_tests {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-128-AC-20")]
     fn replay_materialization_denial_keeps_the_analyzer_document() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
-        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &mut owner)
-            .expect_err("the request owner denies the first replay document visit");
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
+            },
+        );
+        let original = crate::analyze::copy_replay_documents([b"x".as_slice()], &exec)
+            .expect_err("the route's builder bound denies replay document storage");
         assert!(matches!(
-            original.output_admission_failure(),
-            Some(fsl_foundation::budget::OutputAdmissionFailure::Work {
-                limit: 0,
-                consumed: 0,
-                requested: 1
-            })
+            &original,
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+                if matches!(
+                    stop,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
         ));
         let error = crate::analyze::AnalyzeRefusal::ReplayMaterialization(Box::new(original));
         let document: serde_json::Value = serde_json::from_slice(
@@ -452,16 +463,11 @@ mod zone_document_tests {
         )
         .expect("the replay denial serializes through the canonical analyzer writer");
         assert_eq!(document["last_stage"], "S6c");
-        assert_eq!(document["diagnostics"][0]["code"], "stage_limit_exceeded");
-        assert_eq!(document["diagnostics"][0]["cause"], "work-budget-exceeded");
+        assert_eq!(document["diagnostics"][0]["code"], "resource_exhausted");
         assert_eq!(
-            document["diagnostics"][0]["details"],
-            serde_json::json!({
-                "kind": "work-budget-exceeded", "bound": "0", "actual": "1",
-                "setting": "accounting.work_units",
-            }),
+            document["diagnostics"][0]["cause"],
+            "insufficient-next-charge"
         );
-        assert_eq!((owner.work_units(), owner.output_bytes()), (0, 0));
     }
 
     #[test]
@@ -472,7 +478,14 @@ mod zone_document_tests {
         use fsl_foundation::diagnostic::Code;
 
         let cases = [
-            (ModelKeyError::Denied, Code::ResourceExhausted),
+            (
+                ModelKeyError::Stopped(filament_exact::Stop::ValueLimit {
+                    limit: filament_exact::LimitKind::ValueOccurrences,
+                    bound: 1,
+                    needed: filament_exact::Needed::AtLeast(2),
+                }),
+                Code::ResourceExhausted,
+            ),
             (ModelKeyError::SizeOverflow, Code::ResourceExhausted),
             (
                 ModelKeyError::Unsupported("retained-type"),

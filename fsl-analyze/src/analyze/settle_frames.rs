@@ -47,17 +47,7 @@ pub(super) fn task_product(
     proof_value: Option<TerminalValue>,
 ) -> AnalyzeRecord {
     let settlement = if let Some(stop) = &report.readmission_stop {
-        TerminalRecord::incomplete(
-            index,
-            backend.clone(),
-            IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                    counter: stop.limit_kind,
-                },
-                value: stop.limit,
-                required: None,
-            },
-        )
+        TerminalRecord::incomplete(index, backend.clone(), super::stop_cause(stop))
     } else if report.counterexample.is_some() {
         report
             .native_refutation

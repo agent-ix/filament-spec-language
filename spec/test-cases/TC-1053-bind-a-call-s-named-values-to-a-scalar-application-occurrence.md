@@ -59,8 +59,8 @@ once with `read_checked_package` under `admission_evidence`, then call
 6. `function big using v(a: Int[0, 100000000000000000000]): Int[0, 100000000000000000001] pure { a + 1 }`
    with `a = 9223372036854775807` and `a = 9223372036854775808`, and
    `a + 9223372036854775808` over `a: Int[0, 9]`.
-7. `a + 1` with a `work_units` of 0, which `run` reports `Incomplete`, binding
-   its `+` occurrence.
+7. `a + 1` with finite execution limits that stop evaluation at its `+`
+   occurrence; bind the same occurrence while the run returns its typed stop.
    An `undefined` evaluation is not exercised for division by an unproved
    divisor, `reduce` over an unproved nonempty source and `sum` outside its
    domain, which the checker refuses statically. Not covered: none-value,
@@ -98,6 +98,8 @@ once with `read_checked_package` under `admission_evidence`, then call
 - Step 6: `[9223372036854775807, 1]` binds despite the range endpoint beyond
   `i64`; the next value and the literal `9223372036854775808` return
   `Refused(OperandNotNative)` at their ordinals.
-- Step 7: `Bound` with `[4, 1]` though `run` is `Incomplete` at `work_units`.
+- Step 7: `Bound` with `[4, 1]` though `run` returns the typed value or
+  storage-limit stop at `+`, naming its setting, bound, needed amount and
+  location.
 - Step 8: equal results; `values()` equals the claim's ordered operand values.
 - Step 9: `[7, 2]`, bound with no emitted byte left to read.

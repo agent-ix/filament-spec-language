@@ -7,7 +7,7 @@ use filament_exact::{Cancel, FieldValue, Value, ValueType};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::monitor::{
-    monitor, MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
+    MonitorClause, MonitorLimits, MonitorOutcome, MonitorRefusal, MonitorRequest,
     MonitorTrace, MonitorVerdict,
 };
 use fsl_foundation::diagnostic::StageFailure;
@@ -19,16 +19,18 @@ use fsl_replay::spine::{
     ClauseDisposition, DependencyInput, ParseRequest, SpineLimits, StateClauseExecutionPoints,
     TemporalVerdict,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay_clause::spine::clause::{
-    render_clause_atom, run_package_temporal, PackageTemporalRequest, RenderedClauseAtom,
+    render_clause_atom, PackageTemporalRequest, RenderedClauseAtom,
 };
 use fsl_replay_spine::spine::{self, TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
 use serde_json::json;
+use crate::{monitor, run_package_temporal};
 
-use crate::counter::{document, UNLIMITED};
+use crate::counter::document;
 
 const PATH: &str = "aggregate-rendering.native";
 const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
@@ -71,9 +73,16 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
     )
     .expect("the actual source parses")
     .into_value();
-    let models = spine::select(&parsed, &documents.packages, limits.model, &cancel)
-        .expect("the model selects")
-        .into_value();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let models = spine::select(
+        &parsed,
+        &documents.packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the model selects")
+    .into_value();
     let cst = fsl_cst::parse(
         &qsl3309_parser_context,
         source,
@@ -106,7 +115,8 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture.bounds(),
+                fixture.storage(),
             )
         },
     )
@@ -179,8 +189,10 @@ fn authored_uses(
         }
     }
     assert_eq!(expected.len(), expected_uses, "independent authored sites");
+    let fixture = FixtureContext::new();
     let candidates = graph
-        .occurrences()
+        .occurrences(fixture.bounds(), fixture.storage())
+        .expect("bounded occurrence traversal")
         .filter(|(identity, origin, _)| identity == key && origin.role().as_str() == "expression")
         .filter_map(|(_, _, location)| graph.region(location))
         .collect::<Vec<_>>();
@@ -241,14 +253,21 @@ fn monitor_samples(
         .find(|declaration| declaration.name() == "Sample")
         .expect("the checked record type")
         .key();
-    let samples = [filament_exact::from_admitted_slots(
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let samples = [crate::expect_completed(filament_exact::from_admitted_slots(
         sample_type.clone(),
         vec![
-            FieldValue::Present(Value::Integer(0_i64.into())),
-            FieldValue::Present(Value::Integer(1_i64.into())),
+            FieldValue::Present(Value::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(0),
+            )),
+            FieldValue::Present(Value::Integer(
+                fsl_replay_base::test_support::fixture_integer_value(1),
+            )),
         ]
         .into_boxed_slice(),
-    )];
+        fixture.bounds(),
+        fixture.storage(),
+    ))];
     monitor(
         package,
         &MonitorRequest {
@@ -269,7 +288,6 @@ fn monitor_samples(
             clause: fsl_replay::spine::CarriedClauseLimits {
                 observation: ObservationLimits::default(),
                 model: ModelNormalizationLimits::default(),
-                accounting: UNLIMITED,
                 max_window_values: 1 << 20,
                 covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
             },
@@ -569,14 +587,12 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &documents.snapshots,
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name: "Window",
         trace: &trace,
         over: None,
         ledger: None,
         sources: &compiled.sources,
         authentication: None,
-        cancel: &Cancel::new(),
     });
     let ClauseDisposition::Temporal(TemporalVerdict::Undefined {
         at,

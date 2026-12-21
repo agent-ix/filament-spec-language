@@ -2,18 +2,21 @@
 //! Shared original-wire package and trace replay inputs for integration fixtures.
 
 use std::borrow::Borrow;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-pub(super) type ReplayReferenceBudget = Option<(
-    Arc<Mutex<filament_contract_model::NativeJoinBudget>>,
-    filament_semantic_value::identity_limits::IdentityLimits,
-)>;
+pub(super) type ReplayReferenceBudget =
+    Option<fsl_eval::simulation::model::ReferenceBudget>;
 
 pub(crate) fn packages_for_wire(
     wire: &fsl_replay::ReplayRequestWire,
 ) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture domain-package documents admit")
 }
 
 pub(crate) fn replay_model_trace<P>(
@@ -53,6 +56,7 @@ where
         >,
 {
     let packages = packages_for_wire(&wire);
+    let cancel = filament_exact::Cancel::new();
     fsl_replay::replay_protocol_trace_with_temporal_selections(
         wire,
         fsl_replay::ProtocolReplayEvidence {
@@ -63,6 +67,6 @@ where
         reference_budget,
         &[],
         limits,
-        &filament_exact::Cancel::new(),
+        &cancel,
     )
 }

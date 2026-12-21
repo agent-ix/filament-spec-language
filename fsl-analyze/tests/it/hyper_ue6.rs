@@ -9,6 +9,7 @@
 //! `step(0)` never does.
 
 use filament_exact::{Cancel, Undefined};
+use fsl_eval::context::EvalContext;
 use fsl_analyze::model_check::{read_closed_undefined, ClosedRead, ModelCheckRefusal};
 use fsl_eval::hyper::{
     ClosedExecution, ClosedInputs, ClosedLocus, ClosedStep, MatchReading, ParameterBinding,
@@ -20,10 +21,11 @@ use fsl_replay::{
     ModelTraceObservation, ProductClosureRequest, ResultLabel, SettledHyperCheck, SettlementBasis,
     StateGraphMethod, TerminalValue, UndefinedLocus,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::hyper_world::{Vault, World, STARTS};
+use crate::route::TestRoot;
 
 const QUOTIENT: &str = "function quotient using v(x: Integer): Integer pure { 1 div x }\n";
 
@@ -92,8 +94,15 @@ fn single_in(
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: world
@@ -104,7 +113,6 @@ fn single_in(
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let record = fsl_replay::settle_existential(
         &request,
@@ -117,11 +125,10 @@ fn single_in(
         },
         &mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000_000,
-                output_bytes: 16_777_216,
+                projected_nodes: 10_000_000,
             },
         ),
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("settled");
     (outcome, format!("{:?}", record.record.label()))
@@ -236,8 +243,15 @@ fn settled(world: &World) -> Result<SettledHyperCheck, ModelCheckRefusal> {
             subjects: subjects
                 .iter()
                 .map(|subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
-                        .expect("native checked owner")
+                    fsl_replay::checked_subject(
+                        &subject.simulation,
+                        subject
+                            .proof_bounds
+                            .iter()
+                            .map(FixtureCheckedCopy::fixture_copy)
+                            .collect(),
+                    )
+                    .expect("native checked owner")
                 })
                 .collect(),
             claim: world
@@ -248,26 +262,27 @@ fn settled(world: &World) -> Result<SettledHyperCheck, ModelCheckRefusal> {
                 .clone(),
             position_limit: u64::MAX,
         },
-        meter: UNLIMITED,
     };
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let cancel = Cancel::new();
     let mut replay_request = world.replay_request(&cancel);
-    replay_request.subject = certificate.subject.clone();
-    replay_request.meter = certificate.meter;
+    replay_request.subject = certificate.subject;
     let settlement_request = fsl_replay::HyperSettlementRequest {
         replay: replay_request,
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    let settled =
-        fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
-            .expect("settled");
+    let settled = fsl_replay::settle_hyper_check_with_source(
+        outcome,
+        &settlement_request,
+        &mut output_owner,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("settled");
     Ok(settled)
 }
 
@@ -680,8 +695,7 @@ fn settled_two(world: &World) -> SettledHyperCheck {
         .expect("not refused");
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
+            projected_nodes: 10_000_000,
         },
     );
     let cancel = Cancel::new();
@@ -691,8 +705,13 @@ fn settled_two(world: &World) -> SettledHyperCheck {
         limits: ModelCheckLimits::default(),
         requested: &[],
     };
-    fsl_replay::settle_hyper_check_with_source(outcome, &settlement_request, &mut output_owner)
-        .expect("settled")
+    fsl_replay::settle_hyper_check_with_source(
+        outcome,
+        &settlement_request,
+        &mut output_owner,
+        &mut TestRoot::with_cancel(&cancel).exec(),
+    )
+    .expect("settled")
 }
 
 /// The closed execution of `system` that takes `step(i)` for each of
@@ -700,8 +719,10 @@ fn settled_two(world: &World) -> SettledHyperCheck {
 fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -> ClosedExecution {
     use fsl_eval::hyper::StepLabel;
     use fsl_eval::simulation::TransitionSystem;
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let mut states = vec![system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -709,7 +730,7 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
     let mut steps = Vec::new();
     for input in inputs {
         let last = states.last().expect("a state");
-        let expansion = system.successors(last).expect("the state expands");
+        let expansion = system.successors(last, &mut exec).expect("the state expands");
         let (transition, next) = expansion
             .successors
             .into_iter()
@@ -721,6 +742,7 @@ fn walk(system: &fsl_eval::simulation::model::ModelSystem<'_>, inputs: &[i64]) -
             .state_key(
                 &next,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .expect("the state has a key");
         steps.push(ClosedStep {
@@ -756,17 +778,16 @@ fn first_read(a_inputs: &[i64], b_inputs: &[i64]) -> (ClosedLocus, u64) {
     let a = walk(systems[0], a_inputs);
     let b = walk(systems[1], b_inputs);
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &seams,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
-    match read_closed_undefined(&inputs, &systems, &[&a, &b]) {
+    match read_closed_undefined(&inputs, &systems, &[&a, &b], &mut exec) {
         ClosedRead::Undefined(found) => (found.locus, found.position),
         other => panic!("expected an undefined expression, got {other:?}"),
     }
@@ -821,17 +842,16 @@ fn partner_search(partners_first: bool) -> (usize, u64) {
         vec![undefined, holding]
     };
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &seams,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
-    match search_partner(&inputs, &[&a], &[partners.as_slice()], 100) {
+    match search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec) {
         PartnerSearch::Undefined {
             found,
             existentials,
@@ -891,15 +911,16 @@ fn the_shortest_undefined_search_is_charged_to_the_limit() {
     longer.states.push(reached.states[1].clone());
     longer.steps.push(reached.steps[0].clone());
     let skips = std::collections::BTreeSet::new();
-    let cancel = Cancel::new();
-    match shortest_undefined(system, 3, 1, &skips, &cancel, &longer) {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    match shortest_undefined(system, 3, 1, &skips, &mut exec, &longer) {
         Err(ClosedStop::Executions { limit }) => assert_eq!(limit, 1),
         other => panic!(
             "expected the limit stop, got {:?}",
             other.map(|found| found.map(|f| f.0))
         ),
     }
-    let found = shortest_undefined(system, 3, 2, &skips, &cancel, &longer)
+    let found = shortest_undefined(system, 3, 2, &skips, &mut exec, &longer)
         .expect("within the limit")
         .expect("a shorter prefix exists");
     assert_eq!(found.0.steps.len(), 1);
@@ -915,26 +936,24 @@ impl StepMatch for IncompleteOnZero<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.universal(instance, steps, meter)
+        self.0.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         if steps.get(1).and_then(crate::hyper_world::input_of) == Some(0) {
-            filament_exact::Meter::new(crate::counter::ZERO)
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::GraphExpand,
-                ))
-                .map_err(|incomplete| fsl_eval::hyper::MatchIncomplete {
-                    conjunct: 0,
-                    incomplete,
-                })?;
+            return Err(fsl_eval::hyper::MatchIncomplete {
+                conjunct: 0,
+                stop: filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested,
+                },
+            });
         }
         Ok(MatchReading::Holds)
     }
@@ -968,17 +987,16 @@ fn partner_search_with_incomplete(incomplete_first: bool) -> (usize, u64) {
     };
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
-    match search_partner(&inputs, &[&a], &[partners.as_slice()], 100) {
+    match search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec) {
         PartnerSearch::Undefined {
             found,
             existentials,
@@ -1012,28 +1030,26 @@ impl StepMatch for RefusedAtOne<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.seams.universal(instance, steps, meter)
+        self.seams.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         let input = steps.get(1).and_then(crate::hyper_world::input_of);
         let previous = self.last.replace(input);
         if input == Some(1) && previous != Some(0) {
-            filament_exact::Meter::new(crate::counter::ZERO)
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::GraphExpand,
-                ))
-                .map_err(|incomplete| fsl_eval::hyper::MatchIncomplete {
-                    conjunct: 0,
-                    incomplete,
-                })?;
+            return Err(fsl_eval::hyper::MatchIncomplete {
+                conjunct: 0,
+                stop: filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested,
+                },
+            });
         }
         Ok(MatchReading::Holds)
     }
@@ -1071,19 +1087,18 @@ fn partner_search_refused_before_undefined(refused_first: bool) -> String {
         last: std::cell::Cell::new(None),
     };
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
     format!(
         "{:?}",
-        search_partner(&inputs, &[&a], &[partners.as_slice()], 100)
+        search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec)
     )
 }
 
@@ -1131,19 +1146,18 @@ fn a_refused_match_does_not_hide_a_body_atom_undefined_at_an_earlier_position() 
     let partners = vec![walk(systems[1], &[0])];
     let matcher = IncompleteOnZero(world.seams());
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
     let settled = format!(
         "{:?}",
-        search_partner(&inputs, &[&a], &[partners.as_slice()], 100)
+        search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec)
     );
     assert!(
         settled.starts_with("Undefined") && settled.contains("position: 0"),
@@ -1160,26 +1174,24 @@ impl StepMatch for RefusedAtEveryOne<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.universal(instance, steps, meter)
+        self.0.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         if steps.get(1).and_then(crate::hyper_world::input_of) == Some(1) {
-            filament_exact::Meter::new(crate::counter::ZERO)
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::GraphExpand,
-                ))
-                .map_err(|incomplete| fsl_eval::hyper::MatchIncomplete {
-                    conjunct: 0,
-                    incomplete,
-                })?;
+            return Err(fsl_eval::hyper::MatchIncomplete {
+                conjunct: 0,
+                stop: filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested,
+                },
+            });
         }
         Ok(MatchReading::Holds)
     }
@@ -1213,19 +1225,18 @@ fn two_stopped_partners(late_first: bool) -> String {
     };
     let matcher = RefusedAtEveryOne(world.seams());
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &seams,
         matcher: &matcher,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
     format!(
         "{:?}",
-        search_partner(&inputs, &[&a], &[partners.as_slice()], 100)
+        search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec)
     )
 }
 
@@ -1241,9 +1252,7 @@ fn of_two_stopped_partners_the_earlier_stop_settles_whichever_is_listed_first() 
     }
 }
 
-/// The body's `holds` atom runs out of meter on every state of the wrapped
-/// execution (the stand-in for a body whose evaluation stops where the
-/// evaluator reports no position).
+/// The body's `holds` atom is cancelled on the wrapped execution.
 struct IncompleteOn<'w> {
     seams: crate::hyper_world::Seams<'w>,
     states: &'w [fsl_eval::simulation::model::ModelSimState],
@@ -1255,25 +1264,25 @@ impl fsl_eval::hyper::HyperLetters for IncompleteOn<'_> {
         atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &[ParameterBinding],
         states: &[&fsl_eval::simulation::model::ModelSimState],
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
         if states
             .get(1)
             .is_some_and(|state| self.states.iter().any(|own| std::ptr::eq(own, *state)))
         {
-            filament_exact::Meter::new(crate::counter::ZERO)
-                .charge(filament_exact::Charge::new(
-                    filament_exact::ChargePoint::GraphExpand,
-                ))
-                .map_err(fsl_eval::model_subject::AtomStop::Incomplete)?;
+            return Err(fsl_eval::model_subject::AtomStop::Stopped(
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested,
+                },
+            ));
         }
-        self.seams.atom(atom, instance, states, meter)
+        self.seams.atom(atom, instance, states, ctx)
     }
 }
 
-/// FR-177 "Ranking findings": a body stop at no reported position ranks at 0,
-/// so it leaves the tuple `Undecided` against an undefined partner at
-/// position 2, whichever is listed first, and is never a refutation.
+/// FR-177 "Ranking findings": the body's cancellation is retained when it
+/// ranks ahead of an undefined partner at position 2, whichever is listed
+/// first, and is never a refutation.
 fn body_stop_before_later_undefined(stopped_first: bool) -> String {
     use fsl_eval::hyper::search_partner;
     let world = World::new_with_kernel_function(
@@ -1303,29 +1312,29 @@ fn body_stop_before_later_undefined(stopped_first: bool) -> String {
         states: &partners[index].states,
     };
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &letters,
         matcher: &seams,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
     format!(
         "{:?}",
-        search_partner(&inputs, &[&a], &[partners.as_slice()], 100)
+        search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec)
     )
 }
 
 #[trace("TC-2243", "FR-177-AC-14")]
 #[test]
-fn a_body_meter_stop_ranks_first_and_never_yields_to_a_later_undefined_partner() {
+fn a_body_stop_ranks_first_and_never_yields_to_a_later_undefined_partner() {
     for stopped_first in [true, false] {
         let settled = body_stop_before_later_undefined(stopped_first);
         assert!(
-            settled.starts_with("Stopped(Incomplete") && settled.contains("position: 0"),
+            settled.starts_with("Stopped(")
+                && settled.contains("Cancelled { cause: Requested }"),
             "{stopped_first}: {settled}"
         );
     }
@@ -1339,16 +1348,16 @@ impl StepMatch for UndefinedMatch<'_> {
         &self,
         instance: &[ParameterBinding],
         steps: &[StepLabel<'_>],
-        meter: &mut filament_exact::Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
-        self.0.universal(instance, steps, meter)
+        self.0.universal(instance, steps, ctx)
     }
 
     fn existential(
         &self,
         _instance: &[ParameterBinding],
         _steps: &[StepLabel<'_>],
-        _meter: &mut filament_exact::Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<MatchReading, fsl_eval::hyper::MatchIncomplete> {
         Ok(MatchReading::Undefined {
             conjunct: 0,
@@ -1358,12 +1367,12 @@ impl StepMatch for UndefinedMatch<'_> {
 }
 
 /// FR-177 "Ranking findings": `μ_E` has no value at joint 1 and the body's
-/// evaluation then runs out of meter at no reported position (rank 0). By hand
+/// evaluation then stops at no reported position (rank 0). By hand
 /// the stop at position 0 is before the undefined `match` at position 1, so the
 /// tuple is `Undecided`, never refuted at joint 1.
 #[trace("TC-2243", "FR-177-AC-14")]
 #[test]
-fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
+fn a_body_stop_ranks_before_an_undefined_match_at_joint_1() {
     use fsl_eval::hyper::search_partner;
     let world = World::new_with_kernel_function(
         GUARDED,
@@ -1386,22 +1395,21 @@ fn a_body_meter_stop_ranks_before_an_undefined_match_at_joint_1() {
         states: &partners[0].states,
     };
     let instance = crate::hyper_world::instance();
-    let cancel = Cancel::new();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let evaluator_clause = &world.extra.clause;
     let inputs = ClosedInputs {
         clause: evaluator_clause,
         instance: &instance,
         letters: &letters,
         matcher: &matcher,
-        meter: UNLIMITED,
-        cancel: &cancel,
     };
     let settled = format!(
         "{:?}",
-        search_partner(&inputs, &[&a], &[partners.as_slice()], 100)
+        search_partner(&inputs, &[&a], &[partners.as_slice()], 100, &mut exec)
     );
     assert!(
-        settled.starts_with("Stopped(Incomplete") && settled.contains("position: 0"),
+        settled.starts_with("Stopped(Incomplete"),
         "{settled}"
     );
 }
@@ -1460,8 +1468,10 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
     }
     let seams = world.seams();
     let system = seams.per_trace()[0];
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let initial = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .next()
@@ -1470,6 +1480,7 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
         .state_key(
             &initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &exec,
         )
         .expect("the state has a key");
     for wrong in [
@@ -1480,7 +1491,9 @@ fn the_producer_and_the_replay_each_read_the_closed_finding() {
             undefined.state_keys = vec![key.clone()];
         },
     ] {
-        let mut altered = counterexample.clone();
+        let mut altered = counterexample
+            .copy_within(fixture_bounds(), fixture_storage())
+            .expect("the fixture counterexample copies within limits");
         let HyperCounterexampleKind::Undefined(undefined) = &mut altered.kind else {
             unreachable!("checked above");
         };

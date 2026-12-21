@@ -2,7 +2,7 @@
 //! External consumer compile surface for the FR-127 SMT proof handoff.
 
 use fsl_replay::{
-    settle_smt_proof, Cancel, CertificateCheckLimits, CertificateRequest, SmtProofBasis,
+    settle_smt_proof, CertificateCheckLimits, CertificateRequest, SmtProofBasis,
     SmtProofCertificate, SmtProofOutcome, TerminalValue,
 };
 
@@ -11,11 +11,10 @@ pub fn settle(
     request: &CertificateRequest<'_>,
     outcome: &SmtProofOutcome,
     limits: &CertificateCheckLimits,
-    cancel: &Cancel,
-) {
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
+) -> Result<TerminalValue, fsl_replay::ModelCheckSettlementError> {
     let _: SmtProofBasis = outcome.basis;
     let _: Option<&SmtProofCertificate> = outcome.certificate.as_ref();
-    let _settle_with_inferred_output_owner = |output_owner: &mut _| -> Option<TerminalValue> {
-        settle_smt_proof(request, outcome, limits, output_owner, cancel).ok()
-    };
+    settle_smt_proof(request, outcome, limits, output_owner, ctx)
 }

@@ -6,13 +6,11 @@ use std::sync::Arc;
 
 type OptionalIndexes = (Option<Arc<FieldOriginIndex>>, Option<Arc<FieldOriginIndex>>);
 
-use filament_exact::{EffectiveId, IdentityCopyError, IntegerDecimalBudget, NodeKey};
+use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget};
 use filament_semantic_value::declaration::FieldRef;
-use fsl_foundation::budget::DiagnosticPreparationBudget;
-use fsl_foundation::node_wire::{project_node_key, NodeIdentitySink};
 use ix_trace_rs::implements;
 
-use super::projection::{copy_text, items};
+use super::projection::{copy_text, OriginAdmission};
 use super::{
     FieldOriginIndex, ObjectEnvironment, ReferenceOriginIndices, ReferenceOriginLocus,
     ReferenceOriginProjectionError, ReferenceOrigins,
@@ -31,20 +29,21 @@ impl ObjectEnvironment {
     /// overrides, never discarded or replaced by an earlier target origin.
     ///
     /// # Errors
-    /// The original caller denial or native copy/allocation/size refusal,
-    /// before the denied map, String, identity or Arc grows.
+    /// The caller's cancellation or storage stop, or a native
+    /// allocation/size refusal, before the denied map, String or Arc grows.
     #[implements("FR-226-AC-13")]
     pub fn with_field_reference_origin_delta(
         self,
         base: &Self,
         rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
-        budget: &mut (impl IntegerDecimalBudget + ?Sized),
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ReferenceOriginProjectionError> {
         let (fields, delta) = delta_using(
             &base.field_origins,
             &base.field_origin_delta,
             rows,
-            &mut Primitive(budget),
+            &mut Admitted(&mut OriginAdmission::new(bounds, storage)?),
         )?;
         let mut candidate = self;
         candidate.field_origin_delta = delta;
@@ -52,33 +51,18 @@ impl ObjectEnvironment {
         Ok(candidate)
     }
 
-    /// Install shadows over the exact original admitted index product. This
-    /// ordinary native route preserves its infallible metadata copy policy.
-    #[implements("FR-226-AC-13")]
-    pub(crate) fn with_reference_origin_indices_delta(
-        self,
-        base: &ReferenceOriginIndices,
-        rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
-    ) -> Self {
-        self.with_reference_origin_indices(base.with_delta(rows))
-    }
-
     /// Share original admitted base/context/catalog roots and move actual
-    /// assigned-field rows through the same flat delta engine. The caller
-    /// retains the original index payloads in its SAME ledger before this
-    /// operation; each actual copied handle remains this operation's expense.
-    /// Native field identity copy errors, including Capacity, stay original.
+    /// assigned-field rows through the same flat delta engine, admitting each
+    /// copied entry under the caller's bounds and storage owner.
     #[implements("FR-226-AC-13")]
-    pub(crate) fn with_reference_origin_indices_delta_with_budget<B>(
+    pub(crate) fn with_reference_origin_indices_delta_with_budget(
         self,
         base: &ReferenceOriginIndices,
         rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
-        budget: &mut B,
-    ) -> Result<Self, ObservationPreparationError>
-    where
-        B: DiagnosticPreparationBudget + crate::model::footprint::FootprintBudget + ?Sized,
-    {
-        Ok(self.with_reference_origin_indices(base.with_delta_with_budget(rows, budget)?))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ObservationPreparationError> {
+        Ok(self.with_reference_origin_indices(base.with_delta_with_budget(rows, bounds, storage)?))
     }
 }
 
@@ -101,23 +85,21 @@ impl ReferenceOriginIndices {
         }
     }
 
-    /// Apply those original rows through the caller's same retention owner.
-    /// Original base/context/catalog payload is registered before this call;
-    /// their actual new handles and every new copied delta field remain paid.
+    /// Apply those original rows under the caller's bounds and storage owner.
+    /// Every new copied delta entry, text and handle is admitted first.
     ///
     /// # Errors
-    /// The original caller denial/native identity copy/projection failure.
-    /// No partially copied product is published and no native cause is cloned.
+    /// The caller's cancellation or storage stop, or a native allocation or
+    /// size refusal. No partially copied product is published.
     #[implements("FR-226-AC-13")]
-    pub fn with_delta_with_budget<B>(
+    pub fn with_delta_with_budget(
         &self,
         rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
-        budget: &mut B,
-    ) -> Result<Self, ObservationPreparationError>
-    where
-        B: DiagnosticPreparationBudget + crate::model::footprint::FootprintBudget + ?Sized,
-    {
-        let mut provision = Funded(budget);
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, ObservationPreparationError> {
+        let admission = &mut OriginAdmission::new(bounds, storage)?;
+        let mut provision = Admitted(admission);
         let (fields, delta) = delta_using(&self.fields, &self.delta, rows, &mut provision)?;
         if self.contexts.is_some() {
             provision.reference()?;
@@ -141,7 +123,7 @@ fn delta_using<P: Provision>(
     rows: Vec<(NodeKey, String, FieldRef, ReferenceOrigins)>,
     provision: &mut P,
 ) -> Result<OptionalIndexes, P::Error> {
-    provision.items(rows.len())?;
+    provision.step()?;
     if base.is_some() {
         provision.reference()?;
     }
@@ -153,12 +135,10 @@ fn delta_using<P: Provision>(
     }
     let mut delta = FieldOriginIndex::new();
     if let Some(previous) = previous {
-        provision.items(previous.len())?;
         for (population, owners) in previous.iter() {
-            provision.items(owners.len())?;
             for (owner, fields) in owners {
-                provision.items(fields.len())?;
                 for (field, origins) in fields {
+                    provision.step()?;
                     let population = provision.node(population)?;
                     let owner = provision.text(owner)?;
                     let field = provision.field(field)?;
@@ -169,6 +149,7 @@ fn delta_using<P: Provision>(
         }
     }
     for (population, owner, field, mut origins) in rows {
+        provision.step()?;
         if !origins.is_empty() {
             let locus_population = provision.node(&population)?;
             let locus_owner = provision.text(&owner)?;
@@ -189,7 +170,7 @@ fn delta_using<P: Provision>(
 
 trait Provision {
     type Error;
-    fn items(&mut self, len: usize) -> Result<(), Self::Error>;
+    fn step(&mut self) -> Result<(), Self::Error>;
     fn reference(&mut self) -> Result<(), Self::Error>;
     fn arc_payload(&mut self) -> Result<(), Self::Error>;
     fn entry(&mut self) -> Result<(), Self::Error>;
@@ -197,20 +178,13 @@ trait Provision {
     fn text(&mut self, text: &str) -> Result<String, Self::Error>;
     fn field(&mut self, field: &FieldRef) -> Result<FieldRef, Self::Error>;
     fn origins(&mut self, origins: &ReferenceOrigins) -> Result<ReferenceOrigins, Self::Error>;
-    fn population_lookup(
-        &mut self,
-        index: &FieldOriginIndex,
-        key: &NodeKey,
-    ) -> Result<(), Self::Error>;
-    fn owner_lookup(&mut self, len: usize, key: &str) -> Result<(), Self::Error>;
-    fn field_lookup(&mut self, len: usize, key: &FieldRef) -> Result<(), Self::Error>;
 }
 
 struct Plain;
 impl Provision for Plain {
     type Error = Infallible;
     #[implements("FR-226-AC-13")]
-    fn items(&mut self, _: usize) -> Result<(), Infallible> {
+    fn step(&mut self) -> Result<(), Infallible> {
         Ok(())
     }
     #[implements("FR-226-AC-13")]
@@ -241,41 +215,28 @@ impl Provision for Plain {
     fn origins(&mut self, origins: &ReferenceOrigins) -> Result<ReferenceOrigins, Infallible> {
         Ok(origins.clone())
     }
-    #[implements("FR-226-AC-13")]
-    fn population_lookup(&mut self, _: &FieldOriginIndex, _: &NodeKey) -> Result<(), Infallible> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn owner_lookup(&mut self, _: usize, _: &str) -> Result<(), Infallible> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn field_lookup(&mut self, _: usize, _: &FieldRef) -> Result<(), Infallible> {
-        Ok(())
-    }
 }
 
-/// The original public primitive's exact policy/copy/error behavior remains
-/// separate from the canonical diagnostic capability. In particular it does
-/// not gain authority over input backings from a bare byte reservation.
-struct Primitive<'a, B: ?Sized>(&'a mut B);
-impl<B: IntegerDecimalBudget + ?Sized> Provision for Primitive<'_, B> {
+/// Copies admitted under the caller's bounds and storage owner: each new
+/// handle, map entry, shared root and owned text is reserved before it grows.
+struct Admitted<'a, 'b>(&'a mut OriginAdmission<'b>);
+impl Provision for Admitted<'_, '_> {
     type Error = ReferenceOriginProjectionError;
     #[implements("FR-226-AC-13")]
-    fn items(&mut self, len: usize) -> Result<(), Self::Error> {
-        items(self.0, len)
+    fn step(&mut self) -> Result<(), Self::Error> {
+        Ok(self.0.poll()?)
     }
     #[implements("FR-226-AC-13")]
     fn reference(&mut self) -> Result<(), Self::Error> {
-        admit(self.0, 8)
+        Ok(self.0.reserve(8)?)
     }
     #[implements("FR-226-AC-13")]
     fn arc_payload(&mut self) -> Result<(), Self::Error> {
-        admit(self.0, 256 + 8)
+        Ok(self.0.reserve(256 + 8)?)
     }
     #[implements("FR-226-AC-13")]
     fn entry(&mut self) -> Result<(), Self::Error> {
-        admit(self.0, 256)
+        Ok(self.0.reserve(256)?)
     }
     #[implements("FR-226-AC-13")]
     fn node(&mut self, node: &NodeKey) -> Result<NodeKey, Self::Error> {
@@ -288,7 +249,7 @@ impl<B: IntegerDecimalBudget + ?Sized> Provision for Primitive<'_, B> {
     }
     #[implements("FR-226-AC-13")]
     fn field(&mut self, field: &FieldRef) -> Result<FieldRef, Self::Error> {
-        copy_field(field, self.0)
+        copy_field(&field.owner, &field.name, self.0)
     }
     #[implements("FR-226-AC-13")]
     fn origins(&mut self, origins: &ReferenceOrigins) -> Result<ReferenceOrigins, Self::Error> {
@@ -300,155 +261,39 @@ impl<B: IntegerDecimalBudget + ?Sized> Provision for Primitive<'_, B> {
         }
         Ok(origins.clone())
     }
-    #[implements("FR-226-AC-13")]
-    fn population_lookup(
-        &mut self,
-        index: &FieldOriginIndex,
-        key: &NodeKey,
-    ) -> Result<(), Self::Error> {
-        let work = key_work(key, self.0)?;
-        comparisons(self.0, index.len(), work)
-    }
-    #[implements("FR-226-AC-13")]
-    fn owner_lookup(&mut self, len: usize, key: &str) -> Result<(), Self::Error> {
-        comparisons(self.0, len, key.len())
-    }
-    #[implements("FR-226-AC-13")]
-    fn field_lookup(&mut self, len: usize, key: &FieldRef) -> Result<(), Self::Error> {
-        field_comparisons(self.0, len, key)
-    }
-}
-
-struct Funded<'a, B: ?Sized>(&'a mut B);
-impl<B: DiagnosticPreparationBudget + crate::model::footprint::FootprintBudget + ?Sized> Provision
-    for Funded<'_, B>
-{
-    type Error = ObservationPreparationError;
-    #[implements("FR-226-AC-13")]
-    fn items(&mut self, len: usize) -> Result<(), Self::Error> {
-        Ok(items(self.0, len)?)
-    }
-    #[implements("FR-226-AC-13")]
-    fn reference(&mut self) -> Result<(), Self::Error> {
-        self.0
-            .work(1)
-            .map_err(|_| ObservationPreparationError::Denied)?;
-        Ok(admit(self.0, 8)?)
-    }
-    #[implements("FR-226-AC-13")]
-    fn arc_payload(&mut self) -> Result<(), Self::Error> {
-        self.0
-            .work(1)
-            .map_err(|_| ObservationPreparationError::Denied)?;
-        Ok(admit(self.0, 256 + 8)?)
-    }
-    #[implements("FR-226-AC-13")]
-    fn entry(&mut self) -> Result<(), Self::Error> {
-        Ok(admit(self.0, 256)?)
-    }
-    #[implements("FR-226-AC-13")]
-    fn node(&mut self, node: &NodeKey) -> Result<NodeKey, Self::Error> {
-        self.0
-            .retain_node_input(node)
-            .map_err(|_| ObservationPreparationError::Denied)?;
-        self.reference()?;
-        Ok(node.clone())
-    }
-    #[implements("FR-226-AC-13")]
-    fn text(&mut self, text: &str) -> Result<String, Self::Error> {
-        copy_text_prepared(text, self.0)
-    }
-    #[implements("FR-226-AC-13")]
-    fn field(&mut self, field: &FieldRef) -> Result<FieldRef, Self::Error> {
-        copy_field_identity_parts_with_budget(&field.owner, &field.name, self.0)
-    }
-    #[implements("FR-226-AC-13")]
-    fn origins(&mut self, origins: &ReferenceOrigins) -> Result<ReferenceOrigins, Self::Error> {
-        origins
-            .try_clone_with_budget(self.0)
-            .map_err(|_| ObservationPreparationError::Denied)
-    }
-    #[implements("FR-226-AC-13")]
-    fn population_lookup(
-        &mut self,
-        index: &FieldOriginIndex,
-        key: &NodeKey,
-    ) -> Result<(), Self::Error> {
-        items(self.0, index.len())?;
-        for candidate in index.keys() {
-            self.0
-                .admit_node_comparisons(key, candidate, 2)
-                .map_err(|_| ObservationPreparationError::Denied)?;
-        }
-        self.0
-            .work(2)
-            .map_err(|_| ObservationPreparationError::Denied)
-    }
-    #[implements("FR-226-AC-13")]
-    fn owner_lookup(&mut self, len: usize, key: &str) -> Result<(), Self::Error> {
-        Ok(comparisons(self.0, len, key.len())?)
-    }
-    #[implements("FR-226-AC-13")]
-    fn field_lookup(&mut self, len: usize, key: &FieldRef) -> Result<(), Self::Error> {
-        Ok(field_comparisons(self.0, len, key)?)
-    }
 }
 
 /// Copy the SAME native identity/name used by both field projection and the
-/// flat delta. The input hook admits its logical owned fields exactly once;
-/// the original native copy receives physical permission only. Actual copy
-/// dispatch/owner/text work is prepaid from the original flat native recipe.
+/// flat delta, under the caller's bounds and storage owner. The identity is
+/// a shallow share; the name is owned text admitted before it is allocated.
+///
+/// # Errors
+/// The caller's cancellation or storage stop, or a native allocation refusal.
 #[implements("FR-226-AC-13")]
 pub(crate) fn copy_field_identity_parts_with_budget(
     owner: &EffectiveId,
     name: &str,
-    budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<FieldRef, ObservationPreparationError> {
-    budget
-        .retain_effective_input(owner)
-        .map_err(|_| ObservationPreparationError::Denied)?;
-    budget
-        .work(1)
-        .map_err(|_| ObservationPreparationError::Denied)?;
-    for original in owner.owner_chain() {
-        let units = u64::try_from(original.package().len())
-            .ok()
-            .and_then(|n| {
-                u64::try_from(original.node().len())
-                    .ok()
-                    .and_then(|m| n.checked_add(m))
-            })
-            .and_then(|n| n.checked_add(1))
-            .ok_or(ObservationPreparationError::SizeOverflow)?;
-        budget
-            .work(units)
-            .map_err(|_| ObservationPreparationError::Denied)?;
-    }
-    let owner = owner.try_clone_with(&mut |requested| budget.permit_allocation(requested))?;
-    Ok(FieldRef {
+    Ok(copy_field(
         owner,
-        name: copy_text_prepared(name, budget)?,
-    })
+        name,
+        &mut OriginAdmission::new(bounds, storage)?,
+    )?)
 }
 
 #[implements("FR-226-AC-13")]
-fn copy_text_prepared(
-    text: &str,
-    budget: &mut (impl DiagnosticPreparationBudget + ?Sized),
-) -> Result<String, ObservationPreparationError> {
-    items(budget, text.len())?;
-    admit(budget, text.len())?;
-    budget
-        .permit_allocation(text.len())
-        .map_err(|_| ObservationPreparationError::Denied)?;
-    let mut copied = String::new();
-    copied
-        .try_reserve_exact(text.len())
-        .map_err(|_| ObservationPreparationError::Allocation {
-            requested: text.len(),
-        })?;
-    copied.push_str(text);
-    Ok(copied)
+fn copy_field(
+    owner: &EffectiveId,
+    name: &str,
+    admission: &mut OriginAdmission<'_>,
+) -> Result<FieldRef, ReferenceOriginProjectionError> {
+    admission.reserve(8)?;
+    Ok(FieldRef {
+        owner: owner.clone(),
+        name: copy_text(name, admission)?,
+    })
 }
 
 #[implements("FR-226-AC-13")]
@@ -460,258 +305,55 @@ fn insert<P: Provision>(
     origins: ReferenceOrigins,
     provision: &mut P,
 ) -> Result<(), P::Error> {
-    provision.population_lookup(index, &population)?;
+    provision.step()?;
     if !index.contains_key(&population) {
         provision.entry()?;
     }
     let owners = index.entry(population).or_default();
-    provision.owner_lookup(owners.len(), &owner)?;
     if !owners.contains_key(&owner) {
         provision.entry()?;
     }
     let fields = owners.entry(owner).or_default();
-    provision.field_lookup(fields.len(), &field)?;
     if !fields.contains_key(&field) {
         provision.entry()?;
     }
     fields.insert(field, origins);
     Ok(())
 }
-
-#[implements("FR-226-AC-13")]
-fn field_comparisons(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    len: usize,
-    field: &FieldRef,
-) -> Result<(), ReferenceOriginProjectionError> {
-    let mut work = field.name.len();
-    items(budget, field.owner.owner_chain().len())?;
-    for original in field.owner.owner_chain() {
-        work = work
-            .checked_add(std::mem::size_of_val(original))
-            .and_then(|n| n.checked_add(original.package().len()))
-            .and_then(|n| n.checked_add(original.node().len()))
-            .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-    }
-    comparisons(budget, len, work)
-}
-
-#[implements("FR-226-AC-13")]
-fn copy_field(
-    field: &FieldRef,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-) -> Result<FieldRef, ReferenceOriginProjectionError> {
-    let owner = field
-        .owner
-        .try_clone_with(&mut |bytes| {
-            items(budget, bytes)?;
-            admit(budget, bytes)
-        })
-        .map_err(|error| match error {
-            IdentityCopyError::Policy(original) => original,
-            IdentityCopyError::Allocation { requested } => {
-                ReferenceOriginProjectionError::Allocation { requested }
-            }
-            IdentityCopyError::Capacity { .. } => ReferenceOriginProjectionError::SizeOverflow,
-        })?;
-    Ok(FieldRef {
-        owner,
-        name: copy_text(&field.name, budget)?,
-    })
-}
-
-#[implements("FR-226-AC-13")]
-fn comparisons(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    len: usize,
-    key_work: usize,
-) -> Result<(), ReferenceOriginProjectionError> {
-    // A linear upper bound funds BOTH contains_key and entry/insert before
-    // either search. Text/flat-effective comparisons cannot visit more than
-    // the new key's complete structural representation per comparison.
-    let units = len
-        .checked_add(1)
-        .and_then(|n| n.checked_mul(2))
-        .and_then(|n| key_work.checked_add(1).and_then(|key| n.checked_mul(key)))
-        .and_then(|n| u64::try_from(n).ok())
-        .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-    budget
-        .work(units)
-        .map_err(|_| ReferenceOriginProjectionError::Denied)
-}
-
-#[implements("FR-226-AC-13")]
-fn key_work(
-    key: &NodeKey,
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-) -> Result<usize, ReferenceOriginProjectionError> {
-    let mut sink = KeyWork {
-        budget,
-        structure: 0,
-        text: 0,
-    };
-    project_node_key(key, &mut sink)?;
-    sink.structure
-        .checked_add(sink.text)
-        .and_then(|n| n.checked_mul(sink.structure))
-        .ok_or(ReferenceOriginProjectionError::SizeOverflow)
-}
-
-struct KeyWork<'budget, B: ?Sized> {
-    budget: &'budget mut B,
-    structure: usize,
-    text: usize,
-}
-
-impl<B: IntegerDecimalBudget + ?Sized> NodeIdentitySink for KeyWork<'_, B> {
-    type Error = ReferenceOriginProjectionError;
-    #[implements("FR-226-AC-13")]
-    fn visit(&mut self) -> Result<(), Self::Error> {
-        self.budget
-            .work(1)
-            .map_err(|_| ReferenceOriginProjectionError::Denied)?;
-        // Two structural comparison tokens per projection visit bound the
-        // native package/path/ordinal/end recipe. The indexed fallback can
-        // revisit a prefix per token: T*(T+owned_text_bytes) bounds it without
-        // squaring a single large flat text buffer.
-        self.structure = self
-            .structure
-            .checked_add(2)
-            .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn begin_object(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn name(&mut self, _: &'static str) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn ordinal(&mut self, _: u64) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn text(&mut self, text: &str) -> Result<(), Self::Error> {
-        self.text = self
-            .text
-            .checked_add(text.len())
-            .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn begin_array(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn end_array(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn end_object(&mut self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    #[implements("FR-226-AC-13")]
-    fn push_path<'path>(
-        &mut self,
-        stack: &mut Vec<filament_exact::NodePathIter<'path>>,
-        path: filament_exact::NodePathIter<'path>,
-    ) -> Result<(), Self::Error> {
-        let requested = stack
-            .len()
-            .checked_add(1)
-            .and_then(|n| n.checked_mul(std::mem::size_of::<filament_exact::NodePathIter<'path>>()))
-            .ok_or(ReferenceOriginProjectionError::SizeOverflow)?;
-        admit(
-            self.budget,
-            std::mem::size_of::<filament_exact::NodePathIter<'path>>(),
-        )?;
-        stack
-            .try_reserve_exact(1)
-            .map_err(|_| ReferenceOriginProjectionError::Allocation { requested })?;
-        stack.push(path);
-        Ok(())
-    }
-}
-
-#[implements("FR-226-AC-13")]
-fn admit(
-    budget: &mut (impl IntegerDecimalBudget + ?Sized),
-    bytes: usize,
-) -> Result<(), ReferenceOriginProjectionError> {
-    budget
-        .reserve(bytes)
-        .map_err(|_| ReferenceOriginProjectionError::Denied)
-}
 #[cfg(test)]
 mod tests {
     use filament_exact::{
-        Cancel, Charge, ChargePoint, EffectiveId, Integer, OriginalDeclarationKey, PathSegment,
-        Reservation, ReservationDenied, ScalarLimits,
+        CancelCause, Needed, OriginalDeclarationKey, PathSegment, PhysicalStop, Stop, StorageClass,
     };
-    use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
-    use fsl_foundation::Setting;
+    use fsl_semantics_value::test_context::{context, node_key};
     use ix_trace_rs::trace;
 
     use super::super::ReferenceOccurrence;
     use super::*;
 
-    struct Admission<'owner> {
-        owner: &'owner DiagnosticBudget,
-        denied: Option<BudgetStop>,
-    }
-    impl Admission<'_> {
-        fn admit(&mut self, result: Result<(), BudgetStop>) -> Result<(), ReservationDenied> {
-            result.map_err(|stop| {
-                if self.denied.is_none() {
-                    self.denied = Some(stop);
-                }
-                ReservationDenied
-            })
-        }
-    }
-    impl Reservation for Admission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .retain(u64::try_from(bytes).expect("fixture reservation")),
-            )
-        }
-    }
-    impl IntegerDecimalBudget for Admission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.admit(
-                self.owner
-                    .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units))),
-            )
-        }
-    }
-    fn limits(work_units: u64) -> ScalarLimits {
-        ScalarLimits {
-            integer_bits: 64,
-            decimal_digits: 64,
-            scale_expansion: 64,
-            text_input_bytes: 64,
-            text_scalars: 64,
-            normalized_scalars: 64,
-            unit_edges: 64,
-            value_occurrences: 64,
-            work_units,
-            result_units: 64,
-            projection_bytes: 1_000_000,
-        }
+    /// Test bounds and a workspace owner of `bound` live bytes.
+    fn owner(bound: u64) -> (Bounds, StorageBudget) {
+        let (bounds, _) = context();
+        (bounds, StorageBudget::new(StorageClass::Workspace, bound))
     }
     fn node(name: &str) -> NodeKey {
-        NodeKey::new("origin-overlay", vec![PathSegment::Text(name.into())], 0)
+        node_key("origin-overlay", vec![PathSegment::Text(name.into())], 0)
             .expect("supplied native key")
+    }
+    fn holder_identity() -> EffectiveId {
+        let (bounds, storage) = context();
+        let original = OriginalDeclarationKey::construct(
+            "origin-overlay".into(),
+            "Holder".into(),
+            &bounds,
+            &storage,
+        )
+        .expect("test declaration key");
+        EffectiveId::construct(None, original, &bounds, &storage).expect("test identity")
     }
     fn field(name: &str) -> FieldRef {
         FieldRef {
-            owner: EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new("origin-overlay", "Holder"),
-            ),
+            owner: holder_identity(),
             name: name.into(),
         }
     }
@@ -761,13 +403,9 @@ mod tests {
         ];
         let candidate = ObjectEnvironment::default();
         let original_objects = candidate.objects() as *const _;
-        let owner = DiagnosticBudget::new(100_000, limits(1_000_000), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(100_000);
         let overlaid = candidate
-            .with_field_reference_origin_delta(&base, rows, &mut budget)
+            .with_field_reference_origin_delta(&base, rows, &bounds, &storage)
             .expect("funded native metadata overlay");
         assert!(
             std::ptr::eq(original_objects, overlaid.objects()),
@@ -810,7 +448,6 @@ mod tests {
         let old = node("old");
         let chosen = node("chosen");
         let assigned = field("assigned");
-        let mut costs = Vec::new();
         for name in ["b".to_owned(), "unchanged".repeat(128)] {
             let untouched = field(&name);
             let base = ObjectEnvironment::default().with_field_reference_origins([
@@ -833,15 +470,10 @@ mod tests {
                 assigned.clone(),
                 ReferenceOrigins::default(),
             )];
-            let owner = DiagnosticBudget::new(100_000, limits(1_000_000), &Cancel::new());
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
+            let (bounds, storage) = owner(100_000);
             let first = ObjectEnvironment::default()
-                .with_field_reference_origin_delta(&base, first_rows, &mut budget)
+                .with_field_reference_origin_delta(&base, first_rows, &bounds, &storage)
                 .expect("first actual assignment");
-            costs.push(owner.usage());
             let second_rows = vec![(
                 holder.clone(),
                 "owner".into(),
@@ -849,7 +481,7 @@ mod tests {
                 origin(&chosen),
             )];
             let second = ObjectEnvironment::default()
-                .with_field_reference_origin_delta(&first, second_rows, &mut budget)
+                .with_field_reference_origin_delta(&first, second_rows, &bounds, &storage)
                 .expect("funded previous-delta merge");
             assert!(second
                 .field_reference_origins(&holder, "owner", &assigned)
@@ -879,10 +511,6 @@ mod tests {
                 2
             );
         }
-        assert_eq!(
-            costs[0], costs[1],
-            "the unrelated original base field text is shared without inspection/copy"
-        );
     }
 
     #[trace("FR-226-AC-13")]
@@ -897,28 +525,22 @@ mod tests {
             origin(&node("target")),
         )]);
         for bound in [0, 7, 8, 9] {
-            let owner = DiagnosticBudget::new(bound, limits(64), &Cancel::new());
-            let mut budget = Admission {
-                owner: &owner,
-                denied: None,
-            };
+            let (bounds, storage) = owner(bound);
             let result = ObjectEnvironment::default().with_field_reference_origin_delta(
                 &base,
                 Vec::new(),
-                &mut budget,
+                &bounds,
+                &storage,
             );
             if bound < 8 {
                 assert!(matches!(
                     result,
-                    Err(ReferenceOriginProjectionError::Denied)
+                    Err(ReferenceOriginProjectionError::Stopped(Stop::Physical(
+                        PhysicalStop::WorkspaceLimit { bound: denied, .. }
+                    ))) if denied == bound
                 ));
-                assert!(
-                    matches!(budget.denied,Some(BudgetStop::Limit(stop)) if stop.setting()==Setting::AnalysisRetainedBytes && stop.configured_bound()==bound)
-                );
-                assert_eq!(owner.usage().retained_bytes, 0);
             } else {
                 let shared = result.expect("one exact shared base reference");
-                assert_eq!(owner.usage().retained_bytes, 8);
                 assert!(Arc::ptr_eq(
                     shared.field_origins.as_ref().expect("shared"),
                     base.field_origins.as_ref().expect("base")
@@ -926,15 +548,10 @@ mod tests {
             }
         }
         let empty = ObjectEnvironment::default();
-        let owner = DiagnosticBudget::new(0, limits(64), &Cancel::new());
-        let mut budget = Admission {
-            owner: &owner,
-            denied: None,
-        };
+        let (bounds, storage) = owner(0);
         assert!(ObjectEnvironment::default()
-            .with_field_reference_origin_delta(&empty, Vec::new(), &mut budget)
+            .with_field_reference_origin_delta(&empty, Vec::new(), &bounds, &storage)
             .is_ok());
-        assert_eq!(owner.usage().retained_bytes, 0);
     }
     /// Supplied native facts exercise the ORIGINAL ordinary index engine;
     /// custody/field-population production is qualified by its actual caller.
@@ -951,12 +568,18 @@ mod tests {
             (holder.clone(), "o".into(), field_b.clone(), origin(&old)),
         ]);
         let base = environment.into_reference_origin_indices();
-        let first = ObjectEnvironment::default().with_reference_origin_indices_delta(
-            &base,
-            vec![(holder.clone(), "o".into(), field_a.clone(), origin(&chosen))],
-        );
+        let (bounds, storage) = fsl_semantics_value::test_context::context();
+        let first = ObjectEnvironment::default()
+            .with_reference_origin_indices_delta_with_budget(
+                &base,
+                vec![(holder.clone(), "o".into(), field_a.clone(), origin(&chosen))],
+                &bounds,
+                &storage,
+            )
+            .unwrap();
         let first = first.into_reference_origin_indices();
-        let overlaid = ObjectEnvironment::default().with_reference_origin_indices_delta(
+        let overlaid = ObjectEnvironment::default()
+            .with_reference_origin_indices_delta_with_budget(
             &first,
             vec![
                 (holder.clone(), "o".into(), field_a.clone(), origin(&chosen)),
@@ -967,7 +590,10 @@ mod tests {
                     ReferenceOrigins::default(),
                 ),
             ],
-        );
+            &bounds,
+            &storage,
+        )
+        .unwrap();
         assert!(Arc::ptr_eq(
             overlaid.field_origins.as_ref().expect("original base"),
             base.fields.as_ref().expect("base")
@@ -1015,272 +641,41 @@ mod tests {
         );
     }
 
-    /// This standalone native EffectiveId owns only its flat chain/text,
-    /// with no shared type/node backing. The fixture derives its exact logical
-    /// initialization from the REAL native copier before measurement, then
-    /// lends the actual request owner to the production copier. This does not
-    /// stand in for the H retainer or claim first-observation authority.
-    struct FieldAdmission<'a> {
-        base: Admission<'a>,
-        expected: &'a EffectiveId,
-        logical_effective: usize,
-        physical: usize,
-        fail_allocation: bool,
-    }
-    impl Reservation for FieldAdmission<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.base.reserve(bytes)
-        }
-    }
-    impl IntegerDecimalBudget for FieldAdmission<'_> {
-        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
-            self.base.work(units)
-        }
-    }
-    impl DiagnosticPreparationBudget for FieldAdmission<'_> {
-        fn construct_type_input(
-            &mut self,
-            _: &mut dyn FnMut(
-                &mut dyn fsl_foundation::budget::DiagnosticPreparationBudget,
-            ) -> Result<
-                filament_exact::ValueType,
-                filament_exact::ReservationDenied,
-            >,
-        ) -> Result<filament_exact::ValueType, filament_exact::ReservationDenied> {
-            unreachable!("this fixture never invokes an original fresh descriptor factory")
-        }
-        fn retain_effective_input(
-            &mut self,
-            identity: &EffectiveId,
-        ) -> Result<(), ReservationDenied> {
-            assert!(
-                std::ptr::eq(identity, self.expected),
-                "the original borrowed identity reaches admission"
-            );
-            self.reserve(self.logical_effective)
-        }
-        fn permit_allocation(&mut self, requested: usize) -> Result<(), ReservationDenied> {
-            self.work(0)?;
-            self.physical += 1;
-            if self.fail_allocation {
-                self.fail_allocation = false;
-                fsv_failing_allocator::arm(0);
-            }
-            // requested is physical permission, never another retained debit.
-            assert!(requested != 0, "fixture native buffers are nonempty");
-            Ok(())
-        }
-        fn retain_value_input(
-            &mut self,
-            _: &filament_exact::Value,
-        ) -> Result<(), ReservationDenied> {
-            panic!("field copier has no Value input")
-        }
-        fn retain_reference_input(
-            &mut self,
-            _: &filament_exact::ObjectReference,
-        ) -> Result<(), ReservationDenied> {
-            panic!("field copier has no reference input")
-        }
-        fn retain_enum_members_input(
-            &mut self,
-            _: &filament_semantic_value::enumeration::EnumMemberIndex,
-        ) -> Result<(), filament_exact::ReservationDenied> {
-            unreachable!("this exact native component does not copy an equality enum index")
-        }
-
-        fn retain_type_input(
-            &mut self,
-            _: &filament_exact::ValueType,
-        ) -> Result<(), ReservationDenied> {
-            panic!("field copier has no type input")
-        }
-        fn retain_node_input(&mut self, _: &NodeKey) -> Result<(), ReservationDenied> {
-            panic!("field copier has no NodeKey input")
-        }
-        fn retain_unit_input(
-            &mut self,
-            _: &filament_exact::UnitId,
-        ) -> Result<(), ReservationDenied> {
-            panic!("field copier has no unit input")
-        }
-        fn construct_node_input(
-            &mut self,
-            _: &mut dyn FnMut(
-                &mut dyn FnMut(usize) -> Result<(), ReservationDenied>,
-            ) -> Result<
-                NodeKey,
-                filament_exact::NodeKeyConstructionError<ReservationDenied>,
-            >,
-        ) -> Result<NodeKey, filament_exact::NodeKeyConstructionError<ReservationDenied>> {
-            panic!("field copier constructs no node")
-        }
-    }
-    fn field_fixture() -> (EffectiveId, usize, u64) {
-        let owner = EffectiveId::new(
-            Some(EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new("p🌱", "outer"),
-            )),
-            OriginalDeclarationKey::new("p🌱", "inner"),
-        );
-        let mut logical = 0usize;
-        let mut work = 0u64;
-        let copied = owner
-            .try_clone_with_funding(&mut |request| {
-                match request {
-                    filament_exact::ValueFundingRequest::Work { units } => work += units,
-                    filament_exact::ValueFundingRequest::InitializePayload {
-                        retention: filament_exact::ValueRetention::Temporary,
-                        initialized_bytes,
-                    } => {
-                        work += u64::try_from(initialized_bytes)
-                            .expect("fixture temporary text work fits its counter")
-                    }
-                    filament_exact::ValueFundingRequest::InitializePayload {
-                        retention: filament_exact::ValueRetention::Kept,
-                        initialized_bytes,
-                    } => logical += initialized_bytes,
-                    filament_exact::ValueFundingRequest::Reserve { .. } => {}
-                    filament_exact::ValueFundingRequest::InitializeInteger { .. } => {
-                        panic!("native EffectiveId has no numeric buffer")
-                    }
-                }
-                Ok::<_, Infallible>(())
-            })
-            .expect("REAL native copy event oracle outside measured action");
-        assert_eq!(copied, owner);
-        (owner, logical, work)
-    }
-
     #[trace("FR-226-AC-13", "FR-226-AC-16")]
     #[test]
-    fn prepared_field_copy_preserves_native_data_and_exact_work_storage_boundaries() {
-        let (identity, logical, native_work) = field_fixture();
+    fn prepared_field_copy_shares_the_identity_and_admits_the_name() {
+        let identity = holder_identity();
         let name = "f🌱";
-        let storage = u64::try_from(logical + name.len()).expect("fixture logical lengths");
-        let work = native_work + u64::try_from(name.len()).expect("fixture text") + 1;
-        for memory in [0, storage - 1, storage, storage + 1] {
-            let owner = DiagnosticBudget::new(memory, limits(work + 1), &Cancel::new());
-            let mut budget = FieldAdmission {
-                base: Admission {
-                    owner: &owner,
-                    denied: None,
-                },
-                expected: &identity,
-                logical_effective: logical,
-                physical: 0,
-                fail_allocation: false,
-            };
-            let actual = copy_field_identity_parts_with_budget(&identity, name, &mut budget);
-            if memory < storage {
+        let exact = 8 + u64::try_from(name.len()).expect("fixture name");
+        for bound in [0, exact - 1, exact, exact + 1] {
+            let (bounds, storage) = owner(bound);
+            let actual = copy_field_identity_parts_with_budget(&identity, name, &bounds, &storage);
+            if bound < exact {
+                let requested = if bound < 8 { 8 } else { exact };
                 assert!(matches!(
                     actual,
-                    Err(ObservationPreparationError::Denied
-                        | ObservationPreparationError::Origins(
-                            ReferenceOriginProjectionError::Denied
+                    Err(ObservationPreparationError::Origins(
+                        ReferenceOriginProjectionError::Stopped(Stop::Physical(
+                            PhysicalStop::WorkspaceLimit { bound: denied, requested: Needed::Exact(needed), .. }
                         ))
+                    )) if denied == bound && needed == requested
                 ));
-                assert!(
-                    matches!(budget.base.denied, Some(BudgetStop::Limit(original)) if original.setting()==Setting::AnalysisRetainedBytes && original.configured_bound()==memory)
-                );
-                assert!(owner.usage().retained_bytes <= memory);
-                if memory == 0 {
-                    assert_eq!(budget.physical, 0);
-                }
             } else {
                 let actual = actual.expect("actual original metadata copy");
                 assert_eq!(actual.owner, identity);
                 assert_eq!(actual.name, name);
-                assert_eq!(
-                    owner.usage().retained_bytes,
-                    storage,
-                    "physical requests do not duplicate initialized payload"
-                );
-                assert_eq!(
-                    owner.usage().work_units,
-                    work,
-                    "native fixed dispatch/per-owner work is included exactly once"
-                );
             }
+            assert_eq!(storage.live(), 0);
         }
-        for units in [0, work - 1, work, work + 1] {
-            let owner = DiagnosticBudget::new(storage, limits(units), &Cancel::new());
-            let mut budget = FieldAdmission {
-                base: Admission {
-                    owner: &owner,
-                    denied: None,
-                },
-                expected: &identity,
-                logical_effective: logical,
-                physical: 0,
-                fail_allocation: false,
-            };
-            let result = copy_field_identity_parts_with_budget(&identity, name, &mut budget);
-            assert_eq!(result.is_ok(), units >= work);
-            if units < work {
-                assert!(matches!(
-                    budget.base.denied,
-                    Some(BudgetStop::Accounting(_))
-                ));
-                assert!(owner.usage().work_units <= units);
-            }
-        }
-        let owner = DiagnosticBudget::new(storage, limits(work), &Cancel::new());
-        owner.cancel(filament_exact::CancelCause::Requested);
-        let mut budget = FieldAdmission {
-            base: Admission {
-                owner: &owner,
-                denied: None,
-            },
-            expected: &identity,
-            logical_effective: logical,
-            physical: 0,
-            fail_allocation: false,
-        };
+        let (bounds, storage) = owner(exact);
+        bounds.cancel().cancel(CancelCause::Requested);
         assert!(matches!(
-            copy_field_identity_parts_with_budget(&identity, name, &mut budget),
-            Err(ObservationPreparationError::Denied)
-        ));
-        assert!(matches!(
-            budget.base.denied,
-            Some(BudgetStop::Cancelled(
-                filament_exact::CancelCause::Requested
+            copy_field_identity_parts_with_budget(&identity, name, &bounds, &storage),
+            Err(ObservationPreparationError::Origins(
+                ReferenceOriginProjectionError::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                })
             ))
         ));
-        assert_eq!(budget.physical, 0);
-    }
-
-    #[cfg(not(feature = "allocation-counter-tests"))]
-    #[trace("FR-226-AC-13")]
-    #[test]
-    fn prepared_field_copy_keeps_original_native_allocation_request_and_owner_prefix() {
-        let (identity, logical, work) = field_fixture();
-        let owner = DiagnosticBudget::new(100_000, limits(work + 100), &Cancel::new());
-        let mut budget = FieldAdmission {
-            base: Admission {
-                owner: &owner,
-                denied: None,
-            },
-            expected: &identity,
-            logical_effective: logical,
-            physical: 0,
-            fail_allocation: true,
-        };
-        let actual = copy_field_identity_parts_with_budget(&identity, "name", &mut budget);
-        let failed = fsv_failing_allocator::disarm()
-            .expect("original native identity buffer allocation failed");
-        assert!(
-            matches!(actual, Err(ObservationPreparationError::IdentityCopy(IdentityCopyError::Allocation{requested})) if requested == failed)
-        );
-        assert!(
-            budget.base.denied.is_none(),
-            "allocator failure does not mint a quota cause"
-        );
-        assert_eq!(budget.physical, 1);
-        assert_eq!(
-            owner.usage().retained_bytes,
-            u64::try_from(logical).expect("fixture logical prefix")
-        );
     }
 }

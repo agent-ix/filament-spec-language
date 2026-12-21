@@ -18,7 +18,7 @@ use filament_semantic_value::checking::CheckMode;
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{ObjectId, ObjectReference, ScalarLimits, Value};
+use filament_exact::{ObjectId, ObjectReference, Value};
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_analyze::model_check::{StateGraphItem, StateGraphRequest};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject};
@@ -32,6 +32,7 @@ use fsl_replay::{
     ModelTraceSubject, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource,
     RequestTargetWire, StateEnvironment, WitnessPath, WitnessSource,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 
 use fsl_semantics::check::admit_integer_division;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -221,16 +222,16 @@ pub(crate) type Object<'a> = (&'a str, &'a [(&'a str, i64)]);
 pub(crate) struct GraphExtra {
     pub(crate) model: Model,
     source: Vec<u8>,
+    replay_storage: std::cell::RefCell<Vec<filament_exact::StorageLease>>,
 }
 
 /// A checked world: the model, its package with `body`'s contract and
 /// claims, and the provisioned documents and initial snapshots.
 pub(crate) type World = crate::shared_world::World<GraphExtra>;
 
-/// The original replay limits and output owner for one evidence read.
-pub(crate) struct GraphReplayControls<'owner> {
+/// The original replay limits for one evidence read.
+pub(crate) struct GraphReplayControls {
     pub(crate) limits: ReplayLimits,
-    pub(crate) output_owner: &'owner mut fsl_foundation::budget::OutputAdmission,
 }
 
 impl World {
@@ -279,7 +280,12 @@ impl World {
         starts: &[&[Object<'_>]],
         mode: CheckMode,
     ) -> Self {
-        let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+        let packages = fsl_model_intake::package_input(
+            [document.as_slice()],
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n{profiles}\
@@ -316,7 +322,7 @@ impl World {
             .unwrap_or_else(|refusals| panic!("{body}: the unit checks: {refusals:?}"));
         let package = CheckedPackage::link(graph);
         let mut world = Self {
-            package,
+            package: std::sync::Arc::new(package),
             documents: ModelDocuments {
                 document,
                 packages,
@@ -326,6 +332,7 @@ impl World {
             extra: GraphExtra {
                 model,
                 source: text.into_bytes(),
+                replay_storage: std::cell::RefCell::new(Vec::new()),
             },
         };
         world.initial = starts
@@ -372,7 +379,7 @@ impl World {
     }
 
     /// The subject over the world's initial snapshots with universe `keys`.
-    pub(crate) fn subject(&self, keys: &[&str], meter: ScalarLimits) -> ModelSubject<'_> {
+    pub(crate) fn subject(&self, keys: &[&str]) -> ModelSubject<'_> {
         ModelSubject {
             simulation: ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -389,7 +396,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -446,7 +452,6 @@ impl World {
         path: ModelPath,
         source: WitnessSource,
         keys: &[&str],
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> GraphReplayResult {
         self.replay_evidence(
             claim,
@@ -456,9 +461,8 @@ impl World {
             },
             keys,
             ReplayLimits::default(),
-            output_owner,
         )
-        .expect("the state-graph witness replays")
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal))
     }
 
     /// Recompile and replay returned graph evidence, preserving typed refusals
@@ -469,15 +473,14 @@ impl World {
         evidence: GraphEvidence,
         keys: &[&str],
         limits: ReplayLimits,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let document = crate::fixture_ids::evidence_document(
             &self.package,
-            self.subject(keys, UNLIMITED).simulation,
+            self.subject(keys).simulation,
             claim,
             &evidence,
         );
-        self.replay_document(claim, document, keys, limits, output_owner)
+        self.replay_document(claim, document, keys, limits)
     }
 
     /// Raw evidence and original source data for checker-owned settlement replay.
@@ -487,15 +490,8 @@ impl World {
         evidence: &GraphEvidence,
         keys: &[&str],
         limits: ReplayLimits,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
-        self.replay_data_for_subject(
-            claim,
-            evidence,
-            &self.subject(keys, UNLIMITED),
-            limits,
-            owner,
-        )
+        self.replay_data_for_subject(claim, evidence, &self.subject(keys), limits)
     }
 
     fn replay_data_for_subject(
@@ -504,7 +500,6 @@ impl World {
         evidence: &GraphEvidence,
         subject: &ModelSubject<'_>,
         limits: ReplayLimits,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<fsl_replay::GraphReplayData<'static>, ReplayRefusal> {
         let occurrence = claim.occurrence().expect("the original checked claim");
         let document = crate::fixture_ids::evidence_document(
@@ -514,17 +509,24 @@ impl World {
             evidence,
         );
         let source = self.package.checker_record().source();
-        let mut original_bytes = fsl_analyze::analyze::copy_replay_documents(
+        let root = crate::route::TestRoot::new();
+        let (mut original_bytes, lease) = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
-            owner,
+            &root.exec(),
         )?;
+        self.extra.replay_storage.borrow_mut().push(lease);
         let bytes = original_bytes.pop().expect("one original source document");
         Ok(fsl_replay::GraphReplayData {
             expected_over: None,
             envelope: GraphEvidenceEnvelope::new(
                 crate::fixture_ids::obligation_identity(),
                 fsl_route::deadlock::ItemObligation {
-                    subject: fsl_replay::SubjectIdentity::of(subject),
+                    subject: fsl_replay::SubjectIdentity::of(
+                        subject,
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                     kind: fsl_route::deadlock::ObligationKind::StateGraphAuthored(
                         occurrence.clone(),
                     ),
@@ -533,7 +535,7 @@ impl World {
                 occurrence.clone(),
                 occurrence.node().clone(),
                 Vec::new(),
-                subject.simulation.limits.meter,
+                UNLIMITED,
                 Vec::new(),
                 BackendId::new("fsl-en-1"),
                 document,
@@ -569,17 +571,27 @@ impl World {
     > {
         let selected = fsl_replay::checked_subject(
             &request.subject.simulation,
-            request.subject.proof_bounds.clone(),
+            request
+                .subject
+                .proof_bounds
+                .iter()
+                .map(FixtureCheckedCopy::fixture_copy)
+                .collect(),
         )
         .expect("the original source owner");
         let simulation = request.subject.simulation.clone();
-        let proof_bounds = request.subject.proof_bounds.clone();
+        let proof_bounds = request
+            .subject
+            .proof_bounds
+            .iter()
+            .map(FixtureCheckedCopy::fixture_copy)
+            .collect::<Vec<_>>();
         let claims = request
             .items
             .iter()
             .map(|item| item.claim)
             .collect::<Vec<_>>();
-        let clocks = request.temporal_clock_selections.clone();
+        let clocks = request.temporal_clock_selections.to_vec();
         let mut method = fsl_replay::StateGraphMethod {
             limits: request.limits,
             max_depth: request
@@ -592,7 +604,9 @@ impl World {
             seed: fsl_replay::DEFAULT_WITNESS_SEED,
             state_constraint: request.reductions.constraint.is_some(),
         };
-        let run = fsl_analyze::model_check::check_state_graph(request, owner, cancel)?;
+        let root = crate::route::TestRoot::with_cancel(cancel);
+        let mut exec = root.exec();
+        let run = fsl_analyze::model_check::check_state_graph(request, &mut exec)?;
         method.seed = run.seed;
         let mut replay = Vec::new();
         for (claim, instances) in claims.iter().zip(&run.items) {
@@ -616,12 +630,23 @@ impl World {
                     } => Some(GraphEvidence::Witness {
                         paths: paths
                             .iter()
-                            .map(|path| (WitnessPath::Path(path.path.clone()), path.source.clone()))
+                            .map(|path| {
+                                (
+                                    WitnessPath::Path(
+                                        path.path
+                                            .copy_within(fixture_bounds(), fixture_storage())
+                                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+                                    ),
+                                    path.source.clone(),
+                                )
+                            })
                             .collect(),
                         over,
                     }),
                     fsl_replay::StateGraphOutcome::Trapped { stem } => Some(GraphEvidence::Trap {
-                        stem: stem.clone(),
+                        stem: stem
+                            .copy_within(fixture_bounds(), fixture_storage())
+                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                         closure: fsl_replay::TrapClosure::StateGraph,
                         over,
                     }),
@@ -630,14 +655,30 @@ impl World {
                         first,
                         second,
                     } => Some(GraphEvidence::PathPair {
-                        stem: stem.clone(),
-                        first: first.clone(),
-                        second: second.clone(),
+                        stem: stem
+                            .copy_within(fixture_bounds(), fixture_storage())
+                            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+                        first: first
+                            .iter()
+                            .map(|step| {
+                                step.copy_within(fixture_bounds(), fixture_storage())
+                                    .unwrap_or_else(|stop| std::panic::panic_any(stop))
+                            })
+                            .collect(),
+                        second: second
+                            .iter()
+                            .map(|step| {
+                                step.copy_within(fixture_bounds(), fixture_storage())
+                                    .unwrap_or_else(|stop| std::panic::panic_any(stop))
+                            })
+                            .collect(),
                         over,
                     }),
                     fsl_replay::StateGraphOutcome::Undefined { stem, undefined } => {
                         Some(GraphEvidence::Undefined {
-                            stem: stem.clone(),
+                            stem: stem
+                                .copy_within(fixture_bounds(), fixture_storage())
+                                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
                             undefined: undefined.clone(),
                             over,
                         })
@@ -650,10 +691,12 @@ impl World {
                         &evidence,
                         &ModelSubject {
                             simulation: simulation.clone(),
-                            proof_bounds: proof_bounds.clone(),
+                            proof_bounds: proof_bounds
+                                .iter()
+                                .map(FixtureCheckedCopy::fixture_copy)
+                                .collect(),
                         },
                         ReplayLimits::default(),
-                        owner,
                     ),
                     None => Err(ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
@@ -675,7 +718,7 @@ impl World {
                 replay,
             },
             owner,
-            cancel,
+            &mut exec,
             None,
         )
     }
@@ -688,7 +731,6 @@ impl World {
         document: Vec<u8>,
         keys: &[&str],
         limits: ReplayLimits,
-        output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let occurrence = claim
             .occurrence()
@@ -699,10 +741,7 @@ impl World {
             keys,
             document,
             keys,
-            GraphReplayControls {
-                limits,
-                output_owner,
-            },
+            GraphReplayControls { limits },
         )
     }
 
@@ -742,35 +781,42 @@ impl World {
         identity_keys: &[&str],
         document: Vec<u8>,
         keys: &[&str],
-        controls: GraphReplayControls<'_>,
+        controls: GraphReplayControls,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
-        let GraphReplayControls {
-            limits,
-            output_owner,
-        } = controls;
+        let GraphReplayControls { limits } = controls;
         let original_source = self.package.checker_record().source();
-        let source_bytes = fsl_analyze::analyze::copy_replay_documents(
+        let root = crate::route::TestRoot::new();
+        let (mut source_documents, source_lease) = fsl_analyze::analyze::copy_replay_documents(
             std::iter::once(self.extra.source.as_slice()),
-            output_owner,
-        )?
-        .into_iter()
-        .next()
-        .expect("one original source document");
+            &root.exec(),
+        )?;
+        let source_bytes = source_documents
+            .pop()
+            .expect("one original source document");
+        let (documents, document_lease) = fsl_analyze::analyze::copy_replay_documents(
+            std::iter::once(self.documents.document.as_slice())
+                .chain(self.documents.snapshots.values().map(Vec::as_slice)),
+            &root.exec(),
+        )?;
+        self.extra
+            .replay_storage
+            .borrow_mut()
+            .extend([source_lease, document_lease]);
         let byte_provision = vec![(
             original_source.authority().to_owned(),
             original_source.identity().to_owned(),
             source_bytes,
         )];
-        let documents = fsl_analyze::analyze::copy_replay_documents(
-            std::iter::once(self.documents.document.as_slice())
-                .chain(self.documents.snapshots.values().map(Vec::as_slice)),
-            output_owner,
-        )?;
         let obligation = crate::fixture_ids::obligation_identity();
         let envelope = GraphEvidenceEnvelope::new(
             obligation.clone(),
             fsl_route::deadlock::ItemObligation {
-                subject: fsl_replay::SubjectIdentity::of(&self.subject(identity_keys, UNLIMITED)),
+                subject: fsl_replay::SubjectIdentity::of(
+                    &self.subject(identity_keys),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture identity fits"),
                 kind,
                 reductions: Default::default(),
             },
@@ -790,14 +836,14 @@ impl World {
                 ..fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
             },
         )
-        .unwrap_or_else(|error| panic!("the original checked graph package emits: {error:?}"));
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let package_provision = fsl_package::provide_package(
             &self.package,
             &temporal_clock_selections,
             fsl_package::EmitLimits::fixture(),
             &filament_exact::Cancel::new(),
         )
-        .expect("the fixture package provision emits under its clock selections");
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         match &package_provision.emission {
             fsl_package_base::AnalysisEmission::Complete(_) => {}
             fsl_package_base::AnalysisEmission::GraphOnly { refusal, .. }
@@ -811,18 +857,18 @@ impl World {
                 emission.package().bytes(),
                 limits.input_bytes,
             )
-            .expect("the emitted package is bounded JSON"),
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
             profile_selections: Vec::new(),
             dependencies: Vec::new(),
             replay_target: RequestTargetWire::default(),
-            source: ReplaySource::ModelGraph(Box::new(envelope)),
+            source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             invocation: None,
             observation: None,
             source_invocation: None,
             obligation_identity: obligation,
             backend: "fsl-en-1".to_owned(),
             state_environment: StateEnvironment::new(Vec::new()),
-            accounting_limits: UNLIMITED,
+            value_limits: UNLIMITED,
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -844,9 +890,11 @@ impl World {
         };
         let packages = fsl_model_intake::package_input_from_documents(
             wire.documents.iter().map(Vec::as_slice),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("model documents admit");
-        let native = self.subject(keys, UNLIMITED);
+        let native = self.subject(keys);
         let reference_budget = native
             .simulation
             .input
@@ -866,6 +914,7 @@ impl World {
                 reference_budget,
                 identity,
                 limits,
+                fixture_bounds().cancel(),
             )?
         else {
             panic!("state-graph replay returns its typed result arm")
@@ -880,10 +929,20 @@ impl World {
             &self.documents.packages,
             ModelNormalizationLimits::default(),
             &self.extra.model.key(self.extra.model.object),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the universe derives")
         .expect("the type is declared");
-        ObjectReference::new(universe, effective, ObjectId::new(key).expect("an id"))
+        ObjectReference::construct(
+            universe,
+            effective,
+            ObjectId::construct(key.to_owned(), fixture_bounds(), fixture_storage())
+                .expect("an id"),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the reference fits")
     }
 
     /// The checked claim `name`.
@@ -912,7 +971,7 @@ impl World {
         StateGraphRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            subject: self.subject(keys, UNLIMITED),
+            subject: self.subject(keys),
             temporal_clock_selections: crate::fill::tcb_01_event_position_selection(&self.package),
             items,
             reductions: Default::default(),
@@ -934,8 +993,12 @@ impl World {
                     .extra
                     .model
                     .key(&format!("{}/{field}", self.extra.model.object)),
-            ) {
-            Some(Value::Integer(value)) => value.to_string().parse().expect("a small value"),
+            )
+            .map(AsRef::as_ref)
+        {
+            Some(Value::Integer(value)) => {
+                value.fixture_to_string().parse().expect("a small value")
+            }
             other => panic!("{key}.{field} is not an integer: {other:?}"),
         }
     }

@@ -23,7 +23,7 @@ Scope: FR-563-AC-1, FR-563-AC-2, FR-563-AC-3, FR-563-AC-7 and FR-563-AC-9.
 2. Run it once with each of eight test backends that alter exactly one
    compared member on one chosen entry: `Ok` to `Err`, outcome kind,
    completed value, typed cause, `Location`, loss records, `Incomplete`
-   charge point, `CallFailure` payload. Run it with a backend that returns
+   stop kind or bound, `CallFailure` payload. Run it with a backend that returns
    `Fault` on one entry.
 3. Run it with a backend whose result alternates on repeated calls for one
    entry.

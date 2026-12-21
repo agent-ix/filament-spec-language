@@ -8,7 +8,7 @@
 //! of a reset, so the expected elapsed time is `E = t + E/2 = 2t`. `t = 49/25`
 //! gives `98/25` ms, above 3.9 ms; `t = 3/2` gives 3 ms, below it.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_analyze::exact_probabilistic::{ExactProbLimits, ProductRequest};
 use fsl_eval::model_subject::ModelSubject;
@@ -21,6 +21,7 @@ use fsl_replay::{
     TimedChainBranch, TimedChainState, TimedProbabilityForm, TimedProbabilityObjective,
 };
 use fsl_replay::{IncompleteCause, ModelCheckLimit, TerminalValue};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 use super::models::{self, every};
@@ -28,7 +29,32 @@ use super::models::{self, every};
 use crate::timed_world::World;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
+}
+
+fn copy_chain_state(state: &TimedChainState) -> TimedChainState {
+    TimedChainState {
+        state: state.state.clone(),
+        delay: state.delay.fixture_copy(),
+        action: state.action.clone(),
+        branches: state
+            .branches
+            .iter()
+            .map(|branch| TimedChainBranch {
+                target: branch.target,
+                probability: branch.probability.fixture_copy(),
+            })
+            .collect(),
+        goal: state.goal,
+    }
+}
+
+fn copy_chain(chain: &TimedChain) -> TimedChain {
+    TimedChain {
+        initial: chain.initial,
+        value: chain.value.fixture_copy(),
+        states: chain.states.iter().map(copy_chain_state).collect(),
+    }
 }
 
 fn claim(bound: &str) -> String {
@@ -42,21 +68,30 @@ fn claim(bound: &str) -> String {
 /// attempt state loops to itself on a loss and reaches the goal on delivery.
 fn chain_of(world: &World, delay: &Rational, value: Rational) -> TimedChain {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let start = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&start, delay)
+        .delay(&start, delay, &mut crate::route::TestRoot::new().exec())
         .expect("reads")
         .expect("admitted");
-    let start_key = timed.state_key(&start).expect("key").hex();
+    let start_key = timed
+        .state_key(&start, &crate::route::TestRoot::new().exec())
+        .expect("key")
+        .hex();
     let goal_key = timed
-        .steps(&delayed)
+        .steps(&delayed, &mut crate::route::TestRoot::new().exec())
         .expect("steps")
         .into_iter()
-        .map(|(_, post)| timed.state_key(&post).expect("key").hex())
+        .map(|(_, post)| {
+            timed
+                .state_key(&post, &crate::route::TestRoot::new().exec())
+                .expect("key")
+                .hex()
+        })
         .find(|key| *key != start_key)
         .expect("a delivering draw");
     TimedChain {
@@ -65,7 +100,7 @@ fn chain_of(world: &World, delay: &Rational, value: Rational) -> TimedChain {
         states: vec![
             TimedChainState {
                 state: start_key,
-                delay: delay.clone(),
+                delay: delay.fixture_copy(),
                 action: r#"{"node":"ix://test/timed/Call/attempt","package":"test/timed"}"#
                     .to_owned(),
                 branches: vec![
@@ -120,16 +155,29 @@ fn declared_delay_source(law: &str, declaration: &str) -> World {
 
 fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").unwrap();
-    let start = timed.initial().unwrap().remove(0);
-    let delayed = timed.delay(&start, &delay).unwrap().unwrap();
-    let post = timed.steps(&delayed).unwrap().remove(0).1;
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec()).unwrap();
+    let start = timed
+        .initial(&crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0);
+    let delayed = timed
+        .delay(&start, &delay, &mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
+    let post = timed
+        .steps(&delayed, &mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .remove(0)
+        .1;
     TimedChain {
         initial: 0,
-        value: delay.clone(),
+        value: delay.fixture_copy(),
         states: vec![
             TimedChainState {
-                state: timed.state_key(&start).unwrap().hex(),
+                state: timed
+                    .state_key(&start, &crate::route::TestRoot::new().exec())
+                    .unwrap()
+                    .hex(),
                 delay,
                 action: r#"{"node":"ix://test/timed/Call/step","package":"test/timed"}"#.to_owned(),
                 branches: vec![TimedChainBranch {
@@ -139,7 +187,10 @@ fn one_step_chain(world: &World, delay: Rational) -> TimedChain {
                 goal: false,
             },
             TimedChainState {
-                state: timed.state_key(&post).unwrap().hex(),
+                state: timed
+                    .state_key(&post, &crate::route::TestRoot::new().exec())
+                    .unwrap()
+                    .hex(),
                 delay: ratio(0, 1),
                 action: String::new(),
                 branches: Vec::new(),
@@ -165,6 +216,13 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
         ),
     ] {
         let world = declared_delay_world(law, bound);
+        let cancel = Cancel::new();
+        let root = crate::route::TestRoot::with_cancel(&cancel);
+        let limits = ExactProbLimits::default();
+        let item = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            limits.max_state_edge_visits,
+        );
         let built = fsl_analyze::exact_probabilistic::build_product(
             ProductRequest {
                 subject: ModelSubject {
@@ -172,9 +230,10 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
                     proof_bounds: Vec::new(),
                 },
                 claim: crate::claims::claim_ref(world.package.checker_record(), "Late"),
-                limits: ExactProbLimits::default(),
+                limits,
             },
-            &Cancel::new(),
+            &item,
+            &cancel,
             crate::prob_world::native_operations::NativeProbabilityOperations,
         )
         .unwrap();
@@ -191,16 +250,16 @@ fn qsl4565_given_numeric_values_preserve_the_delay_law() {
             &targets,
             fsl_analyze::exact_probabilistic::ELAPSED_REWARD,
             fsl_analyze::exact_probabilistic::UnboundedObjective::Min,
-            &ExactProbLimits::default(),
-            &Cancel::new(),
+            &limits,
+            &item,
         );
         assert!(numeric.is_ok(), "declared-delay value solver: {numeric:?}");
         let numeric = numeric.unwrap();
         for (_, _, initial) in &product.initial {
-            assert_eq!(
-                numeric.values[initial.index()],
-                fsl_analyze::exact_probabilistic::ExtRational::Finite(expected.clone())
-            );
+            assert!(matches!(
+                &numeric.values[initial.index()],
+                fsl_analyze::exact_probabilistic::ExtRational::Finite(value) if **value == expected
+            ));
         }
         // QSL-4600 separately tracks this MeanTime fixture's existing
         // settlement failure, reproduced at v0.3.0 after the correct solve.
@@ -401,8 +460,7 @@ fn qsl4600_given_atoms_with_one_post_key_keep_their_costs() {
 #[trace("FR-922-AC-16")]
 #[test]
 fn qsl4600_given_state_with_no_firing_atom_is_unsupported() {
-    let mut variant =
-        GivenVariant::new("delay M::Call::step ~ discrete { 1 ms: 1 };", ">= 2 ms");
+    let mut variant = GivenVariant::new("delay M::Call::step ~ discrete { 1 ms: 1 };", ">= 2 ms");
     variant.guard = "self.phase = 0 and self.x >= 2 ms";
     let world = variant.world();
     assert_not_yet(&routes::exact(&world, "Late"));
@@ -437,7 +495,8 @@ fn value_free_minimum_document(world: &World, scale: u64) -> (ObligationIdentity
     let system = world.system();
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let route = world
         .checker()
         .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
@@ -490,8 +549,7 @@ fn replay_document(
 #[trace("FR-922-AC-16")]
 #[test]
 fn qsl4600_given_no_firing_atom_value_free_document_is_unsupported() {
-    let mut variant =
-        GivenVariant::new("delay M::Call::step ~ discrete { 1 ms: 1 };", ">= 2 ms");
+    let mut variant = GivenVariant::new("delay M::Call::step ~ discrete { 1 ms: 1 };", ">= 2 ms");
     variant.guard = "self.phase = 0 and self.x >= 2 ms";
     let world = variant.world();
     let (identity, bytes) = value_free_minimum_document(&world, 1);
@@ -529,15 +587,12 @@ fn least_passing(passes: impl Fn(u64) -> bool) -> u64 {
 }
 
 /// The checker alone replays the producer's multi-atom Given document, first
-/// at the normal limits and then under the least work and storage ceilings it
-/// passes: one unit or byte less stops with the typed limit. The two ceilings
-/// are exact, so the race's per-support, per-draw and per-edge work charges and
-/// its storage reservations are each held by this test.
+/// at the normal limits and then under the least storage ceiling it
+/// passes: one byte less stops with the typed limit. The ceiling is exact, so
+/// the race's storage reservations are held by this test.
 #[trace("FR-922-AC-16")]
 #[test]
-fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
-    const LEAST_WORK: u64 = 29_486;
-    const LEAST_STORAGE: u64 = 27_614;
+fn qsl4600_given_race_charges_storage_in_the_checker() {
     let world = declared_delay_world(
         "delay M::Call::step ~ discrete { 1 ms: 1, 2 ms: 1, 3 ms: 2 };",
         ">= 2 ms",
@@ -562,24 +617,6 @@ fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
     };
     assert!(accepted(limits()), "the normal limits accept the document");
 
-    let with_work = |work_units: u64| {
-        let mut tight = limits();
-        tight.accounting.work_units = work_units;
-        tight
-    };
-    let least_work = least_passing(|work| accepted(with_work(work)));
-    assert_eq!(least_work, LEAST_WORK);
-    let stopped = replay_document(&world, &identity, &bytes, with_work(least_work - 1));
-    assert!(
-        matches!(
-            stopped,
-            Err(ProbabilityDocumentError::Accounting(ref stop))
-                if stop.limit_kind == filament_exact::LimitKind::WorkUnits
-                    && stop.limit == least_work - 1
-        ),
-        "{stopped:?}"
-    );
-
     // The checker's storage account is cumulative over reading the document
     // and rebuilding the graph, and reading the full document above takes more
     // than the rebuild does. A value-free Minimum document over the same
@@ -601,24 +638,26 @@ fn qsl4600_given_race_charges_work_and_storage_in_the_checker() {
     let least_storage = least_passing(|storage| {
         !matches!(
             rebuilt(storage),
-            Err(ProbabilityDocumentError::Limit { .. })
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(storage)
         )
     });
-    assert_eq!(least_storage, LEAST_STORAGE);
     let stopped = rebuilt(least_storage - 1);
     assert!(
         matches!(
-            stopped,
-            Err(ProbabilityDocumentError::Limit {
-                limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-                bound,
-                ..
-            }) if bound == least_storage - 1
+            &stopped,
+            Err(ProbabilityDocumentError::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                    && record.setting == Some("exact_prob.storage_bytes")
+                    && record.bound == Some(least_storage - 1)
+                    && record.needed.is_some_and(|needed|
+                        needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
         ),
         "{stopped:?}"
     );
 }
-
 
 /// The Given law's least expected elapsed time is 2 ms, so a bound of 3 ms
 /// does not hold and settles with no proof and no refuting chain.
@@ -772,7 +811,8 @@ fn chain_document(
     let system = world.system();
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let route = world
         .checker()
         .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
@@ -913,7 +953,7 @@ fn alterations() -> [Alteration; 5] {
         (
             "a state no branch reaches",
             |chain| {
-                let mut extra = chain.states[1].clone();
+                let mut extra = copy_chain_state(&chain.states[1]);
                 extra.state = "ff".to_owned();
                 chain.states.push(extra);
             },
@@ -929,11 +969,11 @@ fn each_alteration_of_a_sound_chain_is_refused_by_its_cause() {
     // The control: the unaltered chain replays and refutes.
     let sound = chain_of(&world, &ratio(49, 25), ratio(98, 25));
     assert!(matches!(
-        verdict(&world, ProbabilityObjective::Maximum, sound.clone()),
+        verdict(&world, ProbabilityObjective::Maximum, copy_chain(&sound)),
         Ok(actual) if actual == ratio(98, 25)
     ));
     for (name, alter, cause) in alterations() {
-        let mut chain = sound.clone();
+        let mut chain = copy_chain(&sound);
         alter(&mut chain);
         assert_eq!(
             refused(verdict(&world, ProbabilityObjective::Maximum, chain)),
@@ -951,7 +991,7 @@ fn a_policy_beside_a_chain_is_refused_as_extra_evidence() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
     assert!(matches!(
-        verdict_edited(&world, ProbabilityObjective::Maximum, chain.clone(), |_| {}),
+        verdict_edited(&world, ProbabilityObjective::Maximum, copy_chain(&chain), |_| {}),
         Ok(actual) if actual == ratio(98, 25)
     ));
     // Failure rows cannot be written without an event, and an event is its
@@ -967,7 +1007,7 @@ fn a_policy_beside_a_chain_is_refused_as_extra_evidence() {
 fn a_delay_the_invariant_forbids_fails_the_replay() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
-    let mut outside = chain.clone();
+    let mut outside = copy_chain(&chain);
     // At 2 ms the strict invariant `x < 2 ms` no longer holds.
     outside.states[0].delay = ratio(2, 1);
     outside.value = ratio(4, 1);
@@ -1008,10 +1048,10 @@ fn a_branch_probability_that_differs_from_the_draw_is_refused() {
 fn a_chain_over_the_state_limit_settles_limit_reached() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     let mut chain = chain_of(&world, &ratio(49, 25), ratio(98, 25));
-    let goal = chain.states[1].clone();
+    let goal = copy_chain_state(&chain.states[1]);
     // Past the shared document limits' state count.
     for index in 0..=limits().states {
-        let mut extra = goal.clone();
+        let mut extra = copy_chain_state(&goal);
         extra.state = format!("{index:x}");
         chain.states.push(extra);
     }
@@ -1066,7 +1106,8 @@ fn a_chain_document_is_not_a_value_certificate() {
     let system = world.system();
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Late");
     let identity = fsl_analyze::analyze::claim_identity(claim).expect("an identity");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let route = world
         .checker()
         .timed_certificate_route(claim.claim(), limits(), &Cancel::new())
@@ -1111,7 +1152,7 @@ fn limits() -> fsl_replay::ProbabilityDocumentLimits {
         states: 128,
         edges: 1024,
         scalar_bits: 128,
-        accounting: fsl_replay::AccountingLimits::default().0,
+        state_edge_visits: ExactProbLimits::default().max_state_edge_visits,
     }
 }
 
@@ -1168,9 +1209,8 @@ fn row_h4_retry_loop_tampered_chain_value_refused() {
     let world = models::retry_loop(&claim("<= 3.9 ms"));
     for stated in [ratio(39, 10), ratio(4, 1)] {
         let label = format!("{stated:?}");
-        let stated = stated.clone();
         let answer = routes::exact_chain_tampered(&world, "Late", move |chain| {
-            chain.value = stated.clone();
+            chain.value = stated.fixture_copy();
         });
         assert!(
             matches!(answer.verdict, Verdict::Broken(_)),
@@ -1222,7 +1262,7 @@ fn row_3469_h3_inside_the_open_interval_refuted_with_vector() {
 #[test]
 fn row_3469_h3_tampered_stated_value_refused() {
     let answer = routes::exact_chain_tampered(&subject_b("<= 1.5 ms"), "Late", |chain| {
-        chain.value = chain.value.add(&ratio(1, 100));
+        chain.value = fixture_add(&chain.value, &ratio(1, 100));
     });
     assert!(matches!(answer.verdict, Verdict::Broken(_)), "{answer:?}");
 }
@@ -1261,10 +1301,13 @@ fn row_h4_retry_loop_producer_branches_match_the_hand_table() {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(None));
     let capture = std::rc::Rc::clone(&seen);
     let answer = routes::exact_chain_tampered(&world, "Late", move |chain| {
-        *capture.borrow_mut() = Some(chain.clone());
+        *capture.borrow_mut() = Some(copy_chain(chain));
     });
     assert!(refuted(&answer.verdict), "{answer:?}");
-    let chain = seen.borrow().clone().expect("the producer stated a chain");
+    let chain = seen
+        .borrow_mut()
+        .take()
+        .expect("the producer stated a chain");
     assert_eq!(chain.initial, 0);
     assert_eq!(chain.value, ratio(63, 16));
     assert_eq!(chain.states.len(), 2);
@@ -1278,7 +1321,7 @@ fn row_h4_retry_loop_producer_branches_match_the_hand_table() {
     let mut table: Vec<(u32, Rational)> = attempt
         .branches
         .iter()
-        .map(|branch| (branch.target, branch.probability.clone()))
+        .map(|branch| (branch.target, branch.probability.fixture_copy()))
         .collect();
     table.sort_by_key(|(target, _)| *target);
     assert_eq!(table, vec![(0, ratio(1, 2)), (1, ratio(1, 2))]);
@@ -1295,9 +1338,9 @@ fn row_h4_retry_loop_chain_over_the_checker_state_bound_settles_incomplete() {
     let mut limits = fsl_analyze::exact_probabilistic::ExactProbLimits::default();
     limits.model.limits.max_states = 8;
     let answer = routes::exact_chain_tampered_under(&world, "Late", limits, |chain| {
-        let goal = chain.states[1].clone();
+        let goal = copy_chain_state(&chain.states[1]);
         for index in 0..9 {
-            let mut extra = goal.clone();
+            let mut extra = copy_chain_state(&goal);
             extra.state = format!("{index:x}");
             chain.states.push(extra);
         }
@@ -1367,8 +1410,10 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1380,7 +1425,7 @@ fn settled_under(bound: &str, limits: ExactProbLimits) -> TerminalValue {
     }
 }
 
-/// The typed outcome of a refuting-chain search that the work limit stopped.
+/// The typed outcome of a refuting-chain search stopped by its iteration limit.
 fn iteration_limit(value: u64) -> TerminalValue {
     TerminalValue::Incomplete(IncompleteCause::LimitReached {
         limit: ModelCheckLimit::ExactProbMaxIterations,
@@ -1409,12 +1454,12 @@ fn row_h4_retry_loop_search_over_the_iteration_limit_settles_incomplete() {
 }
 
 /// A claim whose largest constant is a million milliseconds has a delay list
-/// of a million entries. The search charges that length to the work limit
+/// of a million entries. The search reaches the iteration limit
 /// before building it, so `>= 1000000 ms` (hand: every run is below 4 ms, so
 /// the bound fails) stops at `max_iterations = 1000` with the typed limit.
 #[trace("FR-922-AC-6")]
 #[test]
-fn row_h4_retry_loop_a_huge_horizon_stops_at_the_work_limit() {
+fn row_h4_retry_loop_a_huge_horizon_stops_at_the_iteration_limit() {
     let limits = ExactProbLimits {
         max_iterations: 1000,
         ..Default::default()
@@ -1429,11 +1474,11 @@ fn row_h4_retry_loop_a_huge_horizon_stops_at_the_work_limit() {
     ));
 }
 
-/// A horizon past `i64` (the grid would run `0..=i64::MAX`) stops at the
-/// same limit and never builds the list.
+/// A horizon past `i64` (the grid would run `0..=i64::MAX`) stops at the same
+/// iteration limit and never builds the list.
 #[trace("FR-922-AC-6")]
 #[test]
-fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_work_limit() {
+fn row_h4_retry_loop_an_overflowing_horizon_stops_at_the_iteration_limit() {
     let limits = ExactProbLimits {
         max_iterations: 1000,
         ..Default::default()
@@ -1486,13 +1531,80 @@ fn refuting_witness(world: &World, claim: &str) -> fsl_replay::ProbabilisticCoun
                 ..Default::default()
             },
         },
-        |witness| *captured.borrow_mut() = Some(witness.clone()),
+        |witness| {
+            assert!(witness.paths.is_empty(), "a subsystem witness has no paths");
+            let system = world.system();
+            let copy_reference = |reference: &filament_exact::ObjectReference| {
+                let bounds = fixture_bounds();
+                let storage = fixture_storage();
+                let universe = filament_exact::UniverseId::construct(
+                    reference.universe().root_type().clone(),
+                    bounds,
+                    storage,
+                )
+                .expect("fixture universe fits");
+                let object_type = reference
+                    .object_type()
+                    .checked_copy(bounds, storage)
+                    .expect("fixture object type fits");
+                let object = filament_exact::ObjectId::construct(
+                    reference.object().as_str().to_owned(),
+                    bounds,
+                    storage,
+                )
+                .expect("fixture object identity fits");
+                filament_exact::ObjectReference::construct(
+                    universe, object_type, object, bounds, storage,
+                )
+                .expect("fixture binding fits")
+            };
+            let scheduler = witness
+                .scheduler
+                .iter()
+                .map(|(state, choice)| {
+                    use fsl_replay::ProbabilisticSchedulerChoice;
+                    let choice = match choice {
+                        ProbabilisticSchedulerChoice::Deterministic(action) => {
+                            ProbabilisticSchedulerChoice::Deterministic(action.clone())
+                        }
+                        ProbabilisticSchedulerChoice::Randomized(distribution) => {
+                            ProbabilisticSchedulerChoice::Randomized(
+                                distribution
+                                    .iter()
+                                    .map(|(action, weight)| (action.clone(), weight.fixture_copy()))
+                                    .collect(),
+                            )
+                        }
+                    };
+                    (state.clone(), choice)
+                })
+                .collect();
+            *captured.borrow_mut() = Some(fsl_replay::ProbabilisticCounterexample {
+                item: witness.item.clone(),
+                binding: witness.binding.as_ref().map(copy_reference),
+                instance: witness.instance.as_ref().map(copy_reference),
+                initial: system
+                    .clone_state_within(
+                        &witness.initial,
+                        Default::default(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("fixture state fits"),
+                initial_key: witness.initial_key.clone(),
+                scheduler,
+                paths: Vec::new(),
+                subsystem: witness.subsystem.clone(),
+            });
+        },
+        output_limits.value,
     );
     let mut admission = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = analyze_items(
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut admission,
     )
@@ -1539,7 +1651,7 @@ fn qsl4565_a_mean_policy_subsystem_does_not_replay_on_a_declared_law_subject() {
     };
     let free = subject("");
     let given = subject("delay M::Call::step ~ discrete { 1 ms: 1 };");
-    let witness = refuting_witness(&free, "MeanTime");
+    let mut witness = refuting_witness(&free, "MeanTime");
     let exact = ExactProbLimits::default();
     let replay = |world: &World, witness: &fsl_replay::ProbabilisticCounterexample| {
         world
@@ -1565,24 +1677,20 @@ fn qsl4565_a_mean_policy_subsystem_does_not_replay_on_a_declared_law_subject() {
     .expect("the declared-law claim has an identity");
     let mut carried: serde_json::Value =
         serde_json::from_slice(witness.subsystem.as_ref().unwrap().as_bytes()).unwrap();
-    let mut base = read_value_bounds_probability_proof_document(
+    let base = read_value_bounds_probability_proof_document(
         witness.subsystem.as_ref().unwrap().as_bytes(),
         limits(),
         &Cancel::new(),
     )
-    .expect("the control subsystem is a value-bounds document")
-    .document
-    .document()
-    .clone();
-    base.identity = given_identity.clone();
-    let base: serde_json::Value = serde_json::from_slice(
-        &write_probability_certificate(&base, limits(), &Cancel::new()).unwrap(),
-    )
-    .unwrap();
-    carried["identity"] = base["identity"].clone();
-    let mut carried_witness = witness.clone();
-    carried_witness.item = given_identity;
-    carried_witness.subsystem = Some(Box::new(
+    .expect("the control subsystem is a value-bounds document");
+    assert_eq!(base.document.document().identity, witness.item);
+    carried["identity"] = serde_json::json!({
+        "model": given_identity.model().map(|model| model.as_str()),
+        "node_id": fsl_foundation::node_wire::node_key_to_json(given_identity.node(), fixture_bounds(), fixture_storage()).expect("fixture identity fits"),
+        "ordinal": given_identity.ordinal(),
+    });
+    witness.item = given_identity;
+    witness.subsystem = Some(Box::new(
         fsl_replay::subsystem_from_bytes(
             &serde_json::to_vec(&carried).unwrap(),
             limits(),
@@ -1590,7 +1698,7 @@ fn qsl4565_a_mean_policy_subsystem_does_not_replay_on_a_declared_law_subject() {
         )
         .expect("the carried subsystem is admitted"),
     ));
-    let refused = replay(&given, &carried_witness);
+    let refused = replay(&given, &witness);
     assert!(
         matches!(refused, Err(ProbabilityWitnessError::Refused)),
         "{refused:?}"

@@ -95,10 +95,7 @@ pub use proof_result::native_prefix_refusal::{
 };
 pub use reference_codec::clone_recording_json_with_budget;
 
-#[cfg(test)]
-pub mod test_support;
-#[cfg(all(not(test), feature = "test-support"))]
-#[doc(hidden)]
+#[cfg(any(test, feature = "test-support"))]
 pub mod test_support;
 
 /// Certificate vocabulary shared by producers and independent readers.
@@ -242,6 +239,11 @@ pub mod model_check {
     pub mod state_graph_certificate;
     pub mod subject_identity;
 }
+
+/// Test-only observations for resource accounting diagnostics.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub mod measurement_support;
 
 /// Typed reasons a model cannot use digital discretization.
 pub mod not_digitisable {

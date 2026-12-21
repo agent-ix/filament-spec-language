@@ -118,7 +118,6 @@ impl NativeAnalysis for Host {
             providers: Vec::new(),
             options: ProviderOptions::default(),
             cancel: Some(cancel),
-            execution_cancel: Some(cancel),
             ..fsl_command::command::RunRequest::new(path, self)
         })
     }
@@ -284,7 +283,7 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
             }
         }
         compile.insert("output".to_owned(), json!({"package":"compiled.json"}));
-        compile.insert("handoff".to_owned(), json!({"directory":"handoff", "package_name":"residual-refinement", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}));
+        compile.insert("handoff".to_owned(), json!({"directory":"handoff", "package_name":"residual-refinement", "native_join":{"storage":16777216_u64}}));
         let compile_path = directory.path().join("compile-package.json");
         std::fs::write(
             &compile_path,

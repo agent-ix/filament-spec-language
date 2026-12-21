@@ -13,6 +13,7 @@ use fsl_analyze::zone_check::{ZoneCheckLimits, ZoneCheckOutcome};
 use fsl_replay::{
     CertificateCheckLimits, CertificateRejection, CertificateRule, ZoneCertificateVerdict,
 };
+use fsl_replay_base::test_support::FixtureCheckedCopy;
 use fsl_route::deadlock::ObligationKind;
 use ix_trace_rs::trace;
 
@@ -98,10 +99,12 @@ fn r23_a_deadlock_freedom_certificate_capped_below_the_deadlock_is_rejected_init
     assert!(never_holds(&deadlock(&guarded)));
     let mut certificate = proved(claim(&guarded, ZoneCheckLimits::default(), &Cancel::new()));
     certificate.obligation.kind = ObligationKind::DeadlockFreedom;
-    let scale = certificate.scale.clone();
+    let scale = certificate.scale.fixture_copy();
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     for listed in &mut certificate.nodes {
         crate::timed_zone_checker::edit_zone(&mut listed.zone, |zone| {
-            zone.constrain(1, 0, &scale, false).expect("a clock");
+            zone.constrain(1, 0, &scale, false, &exec).expect("a clock");
         });
     }
     let checked = verdict(&guarded, &certificate);
@@ -184,8 +187,7 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
     use crate::task_product_certificate::{
         correctness_limits, forged_deadline_miss_certificate, rejected, verdict, world_for,
     };
-    use crate::task_product_producer::budget;
-    use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop};
+    use fsl_analyze::zone_check::{explore_task_symbolic, SymbolicStop, ZoneCheckLimits};
     use fsl_eval::simulation::model::{TaskAutomaton, TaskProductSystem, TimedSystem};
     let world = world_for(
         "O",
@@ -199,13 +201,16 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
     // Analysis does not settle it proved: the symbolic pass stops at the miss
     // and no certificate is built.
     let model = world.system();
-    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
-    let product = TaskProductSystem::new(timed, "OFp").expect("checked task product");
-    let automaton = TaskAutomaton::new(&product);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let timed = TimedSystem::new(&model, "M", &exec).expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OFp", &exec).expect("checked task product");
+    let automaton = TaskAutomaton::new(&product, &exec).expect("checked task automaton");
     assert!(matches!(
         explore_task_symbolic(
             &automaton,
-            &budget(&[], &Cancel::new()),
+            ZoneCheckLimits::default(),
+            &mut exec,
             <fsl_replay::TaskTransitionTemplate as fsl_replay::TaskTransitionTemplateWire>::same_identity,
         ),
         Err(SymbolicStop::Missed)
@@ -229,32 +234,40 @@ fn r31_a_task_product_closure_over_a_reachable_deadline_miss_is_rejected_bad_sta
 #[test]
 fn r30_a_free_delay_certificate_forged_for_a_guard_that_fails_at_delay_zero_is_rejected() {
     use crate::timed_refinement::{
-        certificate_request, free_delay_world, obligation, safety_request,
+        certificate_request, free_delay_world, obligation, refinement_provisions, safety_request,
     };
     use fsl_analyze::zone_check::{check_free_delay_refinement, TimedSafetyOutcome};
     use fsl_replay::check_free_delay_zone_certificate;
     let holding = free_delay_world("self.y >= 0 ms");
-    let certificate = match check_free_delay_refinement(safety_request(&holding), &Cancel::new())
-        .expect("the free-delay refinement is admitted")
-        .safety
+    let certificate = match check_free_delay_refinement(
+        safety_request(&holding),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the free-delay refinement is admitted")
+    .safety
     {
         TimedSafetyOutcome::Holds { certificate, .. } => *certificate,
         other => panic!("the guard always holds: {other:?}"),
     };
     let false_world = free_delay_world("self.y > 0 ms");
-    let violated = check_free_delay_refinement(safety_request(&false_world), &Cancel::new())
-        .expect("the free-delay refinement is admitted")
-        .safety;
+    let violated = check_free_delay_refinement(
+        safety_request(&false_world),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the free-delay refinement is admitted")
+    .safety;
     assert!(
         matches!(violated, TimedSafetyOutcome::Violated { .. }),
         "the zero-delay send violates the guard: {violated:?}"
     );
+    let (provision, abstract_package) = refinement_provisions(&false_world);
     let checked = check_free_delay_zone_certificate(
-        certificate_request(&false_world),
+        certificate_request(&false_world, &provision, abstract_package),
         &obligation(&false_world),
-        &fsl_replay::read_stored_certificate(&certificate).expect("a matrix"),
+        &fsl_replay::read_stored_certificate(&certificate, &crate::route::TestRoot::new().exec())
+            .expect("a matrix"),
         CertificateCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the forged certificate is checked");
     let ZoneCertificateVerdict::Rejected(rejection) = checked else {

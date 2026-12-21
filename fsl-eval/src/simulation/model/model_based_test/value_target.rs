@@ -15,7 +15,6 @@ enum Owner<'a> {
     },
 }
 
-#[derive(Clone)]
 pub(super) struct ValueTarget<'a> {
     owner: Owner<'a>,
     name: String,
@@ -28,22 +27,35 @@ impl<'a> ValueTarget<'a> {
     pub(super) fn source(
         package: &'a fsl_package_base::CheckedPackage,
         identity: &NodeKey,
-    ) -> Option<Self> {
-        let function = package
-            .checked()
-            .functions()
-            .callable_by_identity(identity)?;
-        Some(Self {
-            owner: Owner::Source(package),
-            name: function_name(package, identity)?,
-            parameters: function.parameters().to_vec(),
-            parameter_nodes: package
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
+        let Some(function) = package.checked().functions().callable_by_identity(identity) else {
+            return Ok(None);
+        };
+        let (Some(name), Some(parameter_nodes)) = (
+            function_name(package, identity),
+            package
                 .checked()
                 .semantic_graph()
-                .node(identity)?
-                .function_parameters()?
-                .to_vec(),
-        })
+                .node(identity)
+                .and_then(|node| node.function_parameters()),
+        ) else {
+            return Ok(None);
+        };
+        let parameters = function
+            .parameters()
+            .iter()
+            .map(|(name, value_type)| {
+                Ok((name.clone(), value_type.checked_copy(bounds, storage)?))
+            })
+            .collect::<Result<Vec<_>, Stop>>()?;
+        Ok(Some(Self {
+            owner: Owner::Source(package),
+            name,
+            parameters,
+            parameter_nodes: parameter_nodes.to_vec(),
+        }))
     }
 
     #[implements("FR-1039-AC-20", "FR-752-AC-26")]
@@ -53,39 +65,26 @@ impl<'a> ValueTarget<'a> {
         function: &fsl_package_read::analysis_view::ValueFunction,
         declaration: &OccurrenceKey,
         max_value_bits: Option<u64>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, ModelBasedTestError> {
         let identity = declaration.node();
         let parameters = input
-            .value_parameters_for(bare, function, declaration)
-            .map_err(|failure| ModelBasedTestError::PackageValueInput {
-                node: identity.clone(),
-                failure: Box::new(failure),
-            })?
+            .value_parameters_for(bare, function, declaration, bounds, storage)
+            .map_err(|failure| super::package_input(identity, failure))?
             .ok_or(ModelBasedTestError::Unspelled)?;
         super::validate_value_bound(
             parameters.iter().map(|parameter| &parameter.value_type),
             max_value_bits,
         )
         .map_err(super::entry_error)?;
-        let world = input.value_world_for(bare).map_err(|failure| {
-            ModelBasedTestError::PackageValueInput {
-                node: identity.clone(),
-                failure: Box::new(failure),
-            }
-        })?;
+        let world = input
+            .value_world_for(bare, bounds, storage)
+            .map_err(|failure| super::package_input(identity, failure))?;
         let projection = {
-            let (original, _) = input
-                .model_test_reference_budget()
-                .ok_or_else(|| super::request_error(super::refuse_binding("package")))?;
-            let mut budget = original.lock().map_err(|original| {
-                ModelBasedTestError::Fault(super::super::input::poisoned_input_lock(
-                    "reference-budget",
-                    original,
-                ))
-            })?;
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
-                Some(&mut budget),
-                input.preparation_cancel(),
+                bounds,
+                storage,
                 filament_contract_model::NativeJoinLocus {
                     source: filament_contract_model::NativeJoinLocusSource::Package,
                     form: "model-test-value-body",
@@ -93,19 +92,24 @@ impl<'a> ValueTarget<'a> {
             );
             let projection = bare
                 .project_value_function_in_world(function, declaration, &world, &mut preparation)
-                .map_err(|failure| ModelBasedTestError::PackageValueInput {
-                    node: identity.clone(),
-                    failure: Box::new(match failure {
-                        fsl_package_read::CallableReadFailure::InvalidBinding => {
-                            super::super::PendingPackageForm::InvalidBinding
-                        }
-                        fsl_package_read::CallableReadFailure::Preparation(original) => {
-                            super::super::PendingPackageForm::from(original)
-                        }
-                        fsl_package_read::CallableReadFailure::Selection(original) => {
-                            super::super::PendingPackageForm::World(Box::new(original))
-                        }
-                    }),
+                .map_err(|failure| {
+                    super::package_input(
+                        identity,
+                        match failure {
+                            fsl_package_read::CallableReadFailure::InvalidBinding => {
+                                super::super::PendingPackageForm::InvalidBinding
+                            }
+                            fsl_package_read::CallableReadFailure::Preparation(original) => {
+                                super::super::PendingPackageForm::from(original)
+                            }
+                            fsl_package_read::CallableReadFailure::Selection(original) => {
+                                if let Some(stop) = crate::value::selection_stop(&original) {
+                                    return stop.into();
+                                }
+                                super::super::PendingPackageForm::World(Box::new(original))
+                            }
+                        },
+                    )
                 })?
                 .ok_or(ModelBasedTestError::Unspelled)?;
             projection
@@ -113,24 +117,7 @@ impl<'a> ValueTarget<'a> {
                 .ok_or(ModelBasedTestError::Unspelled)?;
             let bytes =
                 std::mem::size_of::<ReaderProtocolProjection>() + 2 * std::mem::size_of::<usize>();
-            let retain = preparation.storage(1, bytes as u128).and_then(|()| {
-                filament_contract_model::CheckedTraversalBudget::charge(
-                    &mut preparation,
-                    filament_contract_model::CheckedTraversalCharge::AllocationReservation {
-                        bytes,
-                        locus: filament_contract_model::NativeJoinLocus {
-                            source: filament_contract_model::NativeJoinLocusSource::Package,
-                            form: "model-test-value-body",
-                        },
-                    },
-                )
-            });
-            retain.map_err(|failure| ModelBasedTestError::PackageValueInput {
-                node: identity.clone(),
-                failure: Box::new(super::super::PendingPackageForm::from(
-                    fsl_package_read::input_preparation::InputPreparationFailure::from(failure),
-                )),
-            })?;
+            preparation.storage(1, bytes as u128)?;
             std::sync::Arc::new(projection)
         };
         Ok(Self {
@@ -197,20 +184,18 @@ impl<'a> ValueTarget<'a> {
         &self,
         function: &QualifiedName,
         assignment: &[Value],
-        limits: filament_exact::ScalarLimits,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<filament_eval::Evaluation, ModelBasedTestError> {
-        let mut meter = Meter::new(limits);
         let objects = ObjectEnvironment::default();
+        let arguments = super::copied_values(assignment, ctx)?;
         match &self.owner {
-            Owner::Source(package) => {
-                package.call(function, assignment.to_vec(), &objects, &mut meter)
-            }
+            Owner::Source(package) => package.call(function, arguments, &objects, ctx),
             Owner::Package { world, projection } => crate::value::call_prepared_package_function(
                 world,
                 projection,
-                assignment.to_vec(),
+                arguments,
                 &objects,
-                &mut meter,
+                ctx,
             ),
         }
         .map_err(Into::into)

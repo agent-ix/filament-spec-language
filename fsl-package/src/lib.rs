@@ -26,6 +26,8 @@ pub use fsl_package_read::source_read::identity_rows;
 pub use fsl_package_write::temporal_clock_selection;
 
 #[cfg(feature = "std")]
+pub use fsl_package_read::occurrence_source::OccurrenceSourceRefusal;
+#[cfg(feature = "std")]
 pub use fsl_package_read::reference_catalog::{
     ReferenceCatalog, ReferenceCatalogError, ReferenceDeclaration,
 };
@@ -76,7 +78,7 @@ pub use fsl_package_read::checked_views;
 pub use fsl_package_read::clock_authority::{ClockDeclarationTableError, ClockDeclarations};
 #[cfg(feature = "std")]
 pub use fsl_package_read::composition_context::{
-    CompositionModelContext, CompositionModelContextRefusal,
+    BoundedCompositionModelContext, CompositionModelContext, CompositionModelContextRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::composition_view::{
@@ -118,16 +120,15 @@ pub use fsl_package_read::{
 };
 
 #[cfg(feature = "std")]
-pub use fsl_package_base::NativeJoinLimitError;
 pub use fsl_package_base::{CheckedPackage, ResolvedDependency};
 #[cfg(feature = "std")]
-pub use fsl_package_base::{EmitLimits, EmittedPackage, NativeJoinLimits, V2ReadLimits};
+pub use fsl_package_base::{EmitLimits, EmittedPackage, V2ReadLimits};
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare::{
     state_model_with_population_domains, state_model_with_population_domains_and_type_owner,
     BareCallRequirement, BarePackage, BareSupply, IdentityFileRefusal, IdentityJoinFailure,
-    IdentityMember, IdentityWitnessRefusal, PreparedProtocolModel, ReadIdentityRows,
-    IDENTITIES_FORMAT,
+    IdentityMember, IdentityWitnessRefusal, ModelDocuments, PreparedProtocolModel,
+    ReadIdentityRows, SnapshotProvision, IDENTITIES_FORMAT,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_slot::{
@@ -239,8 +240,6 @@ pub use fsl_package_read::protocol_occurrence_key::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::protocol_selection::{ProtocolSlotDescriptor, SlotSelectionFailure};
-#[cfg(feature = "std")]
-pub use fsl_package_read::reader_protocol_projection::admit_exact_type_copy;
 #[cfg(feature = "test-support")]
 pub use fsl_package_read::reader_protocol_projection::{
     projected_operation_identities, projects_operation,
@@ -269,7 +268,7 @@ pub use filament_contract_model::{
     CheckedArtifactRef, CheckedIntervalEnd, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
     CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationRational, CheckedPackageV2,
     CheckedSelection, CheckedSourceMapEntry, ClockConfiguration, ClockExactNumber,
-    ExactTypeProjection, ExactTypeProjectionError, ExactTypeProjectionErrorCode, NativeJoinBudget,
+    ExactTypeProjection, ExactTypeProjectionError, ExactTypeProjectionErrorCode,
     ProtocolCorrelationReadError, ProtocolCorrelationRow, SelectedExactIdentities,
     SelectedModelUnionPayload, SelectedModelUnionRow, TemporalBinding,
     UnavailableCorrelationProvenance, CHECKED_PACKAGE_V2,
@@ -299,14 +298,14 @@ pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinCause, NativeJoinFai
 pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, DependencyArtifact};
 #[cfg(feature = "std")]
 pub use fsl_package_read::internal::package_admission::{
-    admit_checked_package_with_catalog, admit_checked_package_with_evidence,
-    checked_package_evidence, incomplete_limit, read_checked_package_with_extensions,
-    PackageAdmissionReaderFailure, PackageAdmissionRefusal,
+    admit_checked_package_with_catalog, admit_checked_package_with_evidence_bounded,
+    checked_package_evidence, incomplete_limit, read_checked_package_with_extensions_bounded,
+    PackageAdmissionReaderFailure,
+    PackageAdmissionRefusal,
 };
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_read::internal::test_support::package_admission::{
-    admit_checked_package, admit_checked_package_with_budget,
-    admit_checked_package_with_dependencies, PackageDocumentSource,
+    admit_checked_package, admit_checked_package_with_dependencies, PackageDocumentSource,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_operation::select_source_operation_clause;

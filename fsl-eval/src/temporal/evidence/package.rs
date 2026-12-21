@@ -14,29 +14,31 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::context::EvalContext;
+use crate::temporal::numbers::Numbers;
 use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, TemporalProfile,
     UnaryTemporal,
 };
+use filament_contract_model::{
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
+    ExactTypeProjection, ExactTypeProjectionBoundedError, ExactTypeProjectionError,
+    SelectedExactIdentities, TemporalBinding,
+};
 use filament_eval::CallFailure;
-use filament_exact::Meter;
+use filament_exact::{Bounds, Stop, StorageBox, StorageBudget};
+use fsl_package_base::Emission;
+use fsl_package_base::TemporalClauseRef;
 use fsl_package_read::checked_views::{
     activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
     ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
     TemporalSubjectView, ViewRefusal,
 };
-use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
-    ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget, SelectedExactIdentities,
-    TemporalBinding,
-};
-use fsl_package_base::Emission;
-use fsl_package_read::BarePackage;
 use fsl_package_read::source_read::AdmittedPackageRead;
-use fsl_package_base::TemporalClauseRef;
+use fsl_package_read::BarePackage;
 
 use super::call::{
-    evaluate_temporal_evidence, fault, refusal, select_occurrence, EvaluatedEvidence,
+    evaluate_temporal_evidence, fault, refusal, select_occurrence, subject_stop, EvaluatedEvidence,
 };
 use super::request::{
     ActivationRow, ClockScale, EvidenceRequest, EvidenceSubject, SubjectOccurrence,
@@ -144,11 +146,9 @@ pub enum PackageMismatch {
     /// to one clause occurrence.
     #[error("a clause name does not pair one name row to one clause")]
     AmbiguousName,
-    /// The caller's native join work or storage budget was consumed while the
-    /// package joined the source's selected identities (FR-358). IR's own
-    /// refusal; the identities are neither empty nor unknown.
-    #[error("the native join budget was consumed: {0}")]
-    Exhausted(Box<fsl_package_base::NativeJoinFailure>),
+    /// A bound or an interruption stopped reading the package.
+    #[error("reading the package stopped")]
+    Stopped(Stop),
 }
 
 /// The source a route that holds one keeps for the cross-check of FR-515:
@@ -197,7 +197,13 @@ fn collect_time_unit_scales(
     rows: &PackageRows,
     source: Option<&SourceCheck<'_>>,
     bare: Option<&BarePackage<'_>>,
-) -> BTreeMap<Box<str>, ClockScale> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeMap<Box<str>, ClockScale>, Stop> {
+    let held = |scale: &filament_exact::Rational| -> Result<ClockScale, Stop> {
+        let scale = scale.checked_copy(bounds, storage)?;
+        Ok(ClockScale::PerSecond(StorageBox::admitted(scale, bounds, storage)?))
+    };
     use filament_checked::model::time_unit::TimeUnitScale;
     let mut scales = BTreeMap::new();
     for binding in &rows.bindings {
@@ -207,7 +213,7 @@ fn collect_time_unit_scales(
         let declared = || package_declares_unit(package, unit);
         let scale = match (source, bare) {
             (Some(source), _) => match source.read.source().checked().time_unit_scale(unit) {
-                TimeUnitScale::Scale(scale) => ClockScale::PerSecond(scale.clone()),
+                TimeUnitScale::Scale(scale) => held(scale)?,
                 TimeUnitScale::Unknown => ClockScale::Count,
                 TimeUnitScale::NoTimeDimension if !declared() => ClockScale::Count,
                 TimeUnitScale::NoTimeDimension | TimeUnitScale::Unreadable => {
@@ -215,7 +221,7 @@ fn collect_time_unit_scales(
                 }
             },
             (None, Some(bare)) => match bare.time_unit_scale(unit) {
-                Some(scale) => ClockScale::PerSecond(scale),
+                Some(scale) => held(scale)?,
                 None if declared() => ClockScale::Unreadable,
                 None => ClockScale::Count,
             },
@@ -223,7 +229,7 @@ fn collect_time_unit_scales(
         };
         scales.insert(unit.into(), scale);
     }
-    scales
+    Ok(scales)
 }
 
 /// The evaluation package of one checked package, whichever route built it.
@@ -239,7 +245,7 @@ pub struct EvidencePackage<'p> {
     package: &'p CheckedPackageV2,
     canonical_package_bytes: Option<&'p [u8]>,
     source: Option<SourceCheck<'p>>,
-    /// Capture types projected once under the admission entry's native budget.
+    /// Capture types projected once under the admission entry's bounds.
     /// The bare route borrows the projections retained by its owner.
     projections: std::borrow::Cow<
         'p,
@@ -260,12 +266,12 @@ impl<'p> EvidencePackage<'p> {
     /// # Errors
     ///
     /// [`PackageMismatch`] when `emission` is not the one `read` was read
-    /// from, or [`PackageMismatch::Exhausted`] when `budget`, the caller's one
-    /// native allowance for the pass, runs out.
+    /// from, or [`PackageMismatch::Stopped`] when bounded execution stops.
     pub fn from_emission(
         emission: &Emission,
         read: &'p AdmittedPackageRead<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
         let rows = PackageRows::of_read(read)?;
         let held = emission.temporal_rows();
@@ -275,7 +281,9 @@ impl<'p> EvidencePackage<'p> {
                 fsl_package_base::internal::temporal_clause_ref_fields(found);
             let source_name = graph
                 .temporal_clauses()
-                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
+                .get(fsl_package_base::internal::temporal_clause_ref_position(
+                    found,
+                ))
                 .map(|node| node.clause().name());
             rows.names.iter().any(|row| {
                 row.declaration == *declaration
@@ -297,7 +305,8 @@ impl<'p> EvidencePackage<'p> {
             Some(read.canonical_bytes()),
             Some(SourceCheck { read, clauses }),
             rows,
-            budget,
+            bounds,
+            storage,
         )
     }
 
@@ -311,16 +320,18 @@ impl<'p> EvidencePackage<'p> {
     ///
     /// [`PackageMismatch::AmbiguousName`] when two clauses of the checked
     /// graph carry one name or two name rows pair to one occurrence, and
-    /// [`PackageMismatch::Exhausted`] when `budget`, the caller's one native
-    /// allowance for the pass, runs out.
+    /// [`PackageMismatch::Stopped`] when bounded execution stops.
     pub fn from_read(
         read: &'p AdmittedPackageRead<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
+        bounds.poll().map_err(PackageMismatch::Stopped)?;
         let rows = PackageRows::of_read(read)?;
         let graph = read.source().checked();
         let mut clauses: Vec<TemporalClauseRef> = Vec::new();
         for row in &rows.names {
+            bounds.poll().map_err(PackageMismatch::Stopped)?;
             let mut named = graph
                 .temporal_clauses()
                 .iter()
@@ -347,7 +358,8 @@ impl<'p> EvidencePackage<'p> {
             Some(read.canonical_bytes()),
             Some(SourceCheck { read, clauses }),
             rows,
-            budget,
+            bounds,
+            storage,
         )
     }
 
@@ -356,31 +368,42 @@ impl<'p> EvidencePackage<'p> {
     /// the package is evaluated as admitted. The temporal call reads nothing
     /// but the package and its owner type projections. Projections the bare
     /// package already retained are borrowed. Otherwise capture types are
-    /// projected once under `budget`, the caller's native allowance for the
-    /// pass; evaluation neither projects nor copies them again.
+    /// projected once under the caller's bounds and storage owner.
     ///
     /// # Errors
     ///
     /// [`PackageMismatch::AmbiguousName`] when two `temporal_clause_names`
     /// rows pair to one `{ declaration, occurrence }`, or
-    /// [`PackageMismatch::Exhausted`] when a capture projection consumes
-    /// `budget`.
+    /// [`PackageMismatch::Stopped`] when bounded execution stops.
     pub fn from_package(
         bare: &'p BarePackage<'p>,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
+        bounds.poll().map_err(PackageMismatch::Stopped)?;
         let rows = PackageRows::of_bare(bare)?;
         let retained = bare.exact_type_projections();
-        let complete = rows.names.iter().all(|row| {
-            match temporal_subject(bare.package(), &row.declaration) {
-                Ok(view) => view
+        let mut complete = true;
+        for row in &rows.names {
+            let subject = temporal_subject(
+                bare.package(),
+                &row.declaration,
+                bounds,
+                storage,
+            )
+            .map_err(PackageMismatch::Stopped)?;
+            // Unreadable clauses keep their existing subject-stage refusal.
+            if let Ok(view) = subject {
+                if !view
                     .captures()
                     .iter()
-                    .all(|initializer| retained.contains_key(initializer)),
-                // Unreadable clauses keep their existing subject-stage refusal.
-                Err(_) => true,
+                    .all(|initializer| retained.contains_key(initializer))
+                {
+                    complete = false;
+                    break;
+                }
             }
-        });
+        }
         let projections = if complete {
             std::borrow::Cow::Borrowed(retained)
         } else {
@@ -390,10 +413,19 @@ impl<'p> EvidencePackage<'p> {
                 bare.package(),
                 &rows,
                 identities,
-                budget,
+                bounds,
+                storage,
             )?)
         };
-        let time_unit_scales = collect_time_unit_scales(bare.package(), &rows, None, Some(bare));
+        let time_unit_scales = collect_time_unit_scales(
+            bare.package(),
+            &rows,
+            None,
+            Some(bare),
+            bounds,
+            storage,
+        )
+        .map_err(PackageMismatch::Stopped)?;
         Ok(Self::assemble(
             bare.package(),
             bare.canonical_bytes(),
@@ -409,24 +441,31 @@ impl<'p> EvidencePackage<'p> {
         canonical_package_bytes: Option<&'p [u8]>,
         source: Option<SourceCheck<'p>>,
         rows: PackageRows,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, PackageMismatch> {
         let identities = match source.as_ref().map(|held| {
             fsl_package_base::CheckedPackage::selected_rows(held.read.source())
-                .exact_identities(held.read.admitted(), budget)
+                .exact_identities(held.read.admitted(), bounds, storage)
         }) {
             Some(Ok(identities)) => identities,
-            Some(Err(refusal))
-                if fsl_semantics::model::intake::is_native_budget_denial(&refusal) =>
-            {
-                return Err(PackageMismatch::Exhausted(Box::new(
-                    fsl_package_base::NativeJoinFailure::from(refusal).with_budget(budget),
-                )));
+            Some(Err(ExactTypeProjectionBoundedError::Stopped(stop))) => {
+                return Err(PackageMismatch::Stopped(stop));
             }
-            Some(Err(_)) | None => SelectedExactIdentities::empty(),
+            Some(Err(ExactTypeProjectionBoundedError::Refused(_))) | None => {
+                SelectedExactIdentities::empty()
+            }
         };
-        let projections = Self::project_captures(package, &rows, &identities, budget)?;
-        let time_unit_scales = collect_time_unit_scales(package, &rows, source.as_ref(), None);
+        let projections = Self::project_captures(package, &rows, &identities, bounds, storage)?;
+        let time_unit_scales = collect_time_unit_scales(
+            package,
+            &rows,
+            source.as_ref(),
+            None,
+            bounds,
+            storage,
+        )
+        .map_err(PackageMismatch::Stopped)?;
         Ok(Self::assemble(
             package,
             canonical_package_bytes,
@@ -441,14 +480,18 @@ impl<'p> EvidencePackage<'p> {
         package: &CheckedPackageV2,
         rows: &PackageRows,
         identities: &SelectedExactIdentities,
-        budget: &mut NativeJoinBudget,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<
         BTreeMap<CheckedNodeId, Result<ExactTypeProjection, ExactTypeProjectionError>>,
         PackageMismatch,
     > {
         let mut projections = BTreeMap::new();
         for row in &rows.names {
-            let Ok(view) = temporal_subject(package, &row.declaration) else {
+            let subject =
+                temporal_subject(package, &row.declaration, bounds, storage)
+                    .map_err(PackageMismatch::Stopped)?;
+            let Ok(view) = subject else {
                 // Unreadable clauses keep their existing subject-stage refusal.
                 continue;
             };
@@ -456,16 +499,14 @@ impl<'p> EvidencePackage<'p> {
                 if projections.contains_key(initializer) {
                     continue;
                 }
-                let projection = package.project_exact_type(initializer, identities, budget);
-                let projection = match projection {
-                    Err(denial)
-                        if fsl_semantics::model::intake::is_native_budget_denial(&denial) =>
-                    {
-                        return Err(PackageMismatch::Exhausted(Box::new(
-                            fsl_package_base::NativeJoinFailure::from(denial).with_budget(budget),
-                        )));
+                let projection = match package.project_exact_type_bounded(
+                    initializer, identities, bounds, storage,
+                ) {
+                    Ok(projection) => Ok(projection),
+                    Err(ExactTypeProjectionBoundedError::Refused(refusal)) => Err(refusal),
+                    Err(ExactTypeProjectionBoundedError::Stopped(stop)) => {
+                        return Err(PackageMismatch::Stopped(stop));
                     }
-                    projection => projection,
                 };
                 projections.insert(initializer.clone(), projection);
             }
@@ -525,12 +566,15 @@ impl<'p> EvidencePackage<'p> {
     ///
     /// # Errors
     ///
-    /// [`ViewRefusal`] as `temporal_subject` states.
+    /// [`ViewRefusal`] as `temporal_subject` states, inside the stop of
+    /// reading the view under `bounds` and `storage`.
     pub fn temporal_subject(
         &self,
         clause: &CheckedNodeId,
-    ) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
-        temporal_subject(self.package, clause)
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Result<TemporalSubjectView<'p>, ViewRefusal>, Stop> {
+        temporal_subject(self.package, clause, bounds, storage)
     }
 
     /// The held `profile_selections` row `view`'s clause selects.
@@ -574,6 +618,7 @@ impl<'p> EvidencePackage<'p> {
         &self,
         clause: &CheckedNodeId,
         occurrence: Option<&CheckedOccurrence>,
+        ctx: &EvalContext<'_>,
     ) -> Result<EvidenceSubject<'_>, CallFailure> {
         let unresolved = || refusal("clause-root-unresolved", "clause", &[]);
         let unreadable = |reason: &'static str| {
@@ -583,7 +628,10 @@ impl<'p> EvidencePackage<'p> {
                 &[("reason", reason.to_owned())],
             )
         };
-        let view = self.temporal_subject(clause).map_err(|_| unresolved())?;
+        let view = self
+            .temporal_subject(clause, ctx.bounds(), ctx.builder())
+            .map_err(subject_stop)?
+            .map_err(|_| unresolved())?;
         let occurrences: Vec<SubjectOccurrence<'_>> = view
             .occurrences()
             .iter()
@@ -626,26 +674,26 @@ impl<'p> EvidencePackage<'p> {
         let profile = finite_window_profile(profile_row.definition.identity.as_ref())
             .ok_or_else(|| unreadable("profile-unknown"))?;
         let graph = view.formula_graph();
-        let formula = ClauseFormula::of_graph(graph);
-        let reads = view_bound_atoms(&view).map_err(|_| unreadable("atom-count"))?;
+        let formula = ClauseFormula::of_graph(graph, ctx).map_err(subject_stop)?;
+        let reads = view_bound_atoms(&view, ctx.bounds(), ctx.builder())
+            .map_err(subject_stop)?
+            .map_err(|_| unreadable("atom-count"))?;
         let instance_bound =
             bound_atom_indices(graph, &reads).ok_or_else(|| unreadable("atom-count"))?;
-        let captures: Vec<(Box<str>, filament_exact::ValueType)> = view
-            .captures()
-            .iter()
-            .map(|initializer| {
-                self.projections
-                    .get(initializer)?
-                    .as_ref()
-                    .ok()
-                    .map(|projected| projected.value_type().clone())
-            })
-            .collect::<Option<Vec<_>>>()
-            .ok_or_else(|| unreadable("capture-type"))?
-            .into_iter()
-            .zip(view.capture_names())
-            .map(|(declared, name)| (name.as_str().into(), declared))
-            .collect();
+        let mut captures: Vec<(Box<str>, StorageBox<filament_exact::ValueType>)> = Vec::new();
+        for (initializer, name) in view.captures().iter().zip(view.capture_names()) {
+            let projected = self
+                .projections
+                .get(initializer)
+                .and_then(|projection| projection.as_ref().ok())
+                .ok_or_else(|| unreadable("capture-type"))?;
+            let declared = projected
+                .value_type()
+                .checked_copy(ctx.bounds(), ctx.builder())
+                .and_then(|declared| StorageBox::admitted(declared, ctx.bounds(), ctx.builder()))
+                .map_err(subject_stop)?;
+            captures.push((name.as_str().into(), declared));
+        }
         if let Some(source) = &self.source {
             let found = source
                 .clauses
@@ -661,10 +709,14 @@ impl<'p> EvidencePackage<'p> {
                 .source()
                 .checked()
                 .temporal_clauses()
-                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
+                .get(fsl_package_base::internal::temporal_clause_ref_position(
+                    found,
+                ))
                 .ok_or_else(unresolved)?;
             let evaluator_clause = node.clause();
-            if !same_formula(graph, evaluator_clause.formula()) {
+            let same = same_formula(graph, evaluator_clause.formula(), &Numbers::of(ctx))
+                .map_err(subject_stop)?;
+            if !same {
                 return Err(unreadable("formula-differs"));
             }
         }
@@ -682,7 +734,10 @@ impl<'p> EvidencePackage<'p> {
             captures,
             formula,
         );
-        let key = view.declaration_key().ok_or_else(unresolved)?;
+        let key = view
+            .declaration_key(ctx.bounds(), ctx.builder())
+            .map_err(subject_stop)?
+            .ok_or_else(unresolved)?;
         let time_unit_scale = chosen
             .clock
             .and_then(|clock| {
@@ -726,10 +781,10 @@ impl<'p> EvidencePackage<'p> {
         producer: &filament_observation::AdmittedStaticBundle,
         clause: &CheckedNodeId,
         request: &EvidenceRequest,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<EvaluatedEvidence, CallFailure> {
-        let subject = self.subject(clause, request.occurrence.as_ref())?;
-        evaluate_temporal_evidence(producer, &subject, request, meter)
+        let subject = self.subject(clause, request.occurrence.as_ref(), &*ctx)?;
+        evaluate_temporal_evidence(producer, &subject, request, ctx)
     }
 }
 
@@ -783,35 +838,40 @@ enum IntervalKey {
 }
 
 /// The operation identity of `node` and its interval.
-fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>)> {
+fn operation_of(
+    node: &FormulaNode,
+    numbers: &Numbers<'_>,
+) -> Result<Option<(&'static str, Option<IntervalKey>)>, Stop> {
     use filament_semantic_value::bound::TemporalUpper;
-    let key = |interval: &Option<CheckedInterval>| {
-        interval.as_ref().map(|interval| match interval {
-            CheckedInterval::Steps(steps) => IntervalKey::Steps {
+    let pair = |ratio: &filament_exact::Rational| -> Result<(String, String), Stop> {
+        Ok((
+            numbers.decimal(ratio.numerator())?,
+            numbers.decimal(ratio.denominator())?,
+        ))
+    };
+    let key = |interval: &Option<CheckedInterval>| -> Result<Option<IntervalKey>, Stop> {
+        Ok(match interval {
+            None => None,
+            Some(CheckedInterval::Steps(steps)) => Some(IntervalKey::Steps {
                 lower: steps.lower(),
                 upper: match steps.upper() {
                     TemporalUpper::Finite(upper) => Some(upper),
                     TemporalUpper::Open => None,
                 },
-            },
+            }),
             // A finite-window clause holds only step intervals (FR-326): a
             // timed interval is the timed profile's, in its rational form.
-            CheckedInterval::Timed(timed) => IntervalKey::Timed {
-                lower: (
-                    timed.lower().numerator().to_string(),
-                    timed.lower().denominator().to_string(),
-                ),
-                upper: timed.upper().map(|upper| {
-                    (
-                        upper.numerator().to_string(),
-                        upper.denominator().to_string(),
-                    )
-                }),
+            Some(CheckedInterval::Timed(timed)) => Some(IntervalKey::Timed {
+                lower: pair(timed.lower())?,
+                upper: match timed.upper() {
+                    Some(upper) => Some(pair(upper)?),
+                    None => None,
+                },
                 closed: (timed.lower_closed(), timed.upper_closed()),
-            },
+            }),
         })
     };
-    Some(match node {
+    Ok(Some(match node {
         FormulaNode::Constant(true) => ("filament.op.temporal.true", None),
         FormulaNode::Constant(false) => ("filament.op.temporal.false", None),
         FormulaNode::Holds => ("filament.op.temporal.holds", None),
@@ -829,7 +889,7 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
                 UnaryTemporal::Once => "filament.op.temporal.once",
                 UnaryTemporal::Historically => "filament.op.temporal.historically",
             },
-            key(interval),
+            key(interval)?,
         ),
         FormulaNode::Binary {
             operator, interval, ..
@@ -840,27 +900,41 @@ fn operation_of(node: &FormulaNode) -> Option<(&'static str, Option<IntervalKey>
                 BinaryTemporal::Since => "filament.op.temporal.since",
                 BinaryTemporal::Triggered => "filament.op.temporal.triggered",
             },
-            key(interval),
+            key(interval)?,
         ),
-    })
+    }))
 }
 
-/// The interval of a package entry as [`operation_of`] keys the checked one.
-fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
+/// The interval of a package entry as [`operation_of`] keys the checked one;
+/// `None` for a bound that is no step count.
+fn graph_key(
+    node: &FormulaNodeUse<'_>,
+    numbers: &Numbers<'_>,
+) -> Result<Option<Option<IntervalKey>>, Stop> {
     use filament_contract_model::CheckedIntervalEnd::Closed;
     use filament_contract_model::CheckedOperationInterval as Interval;
     let pair = |bound: &filament_contract_model::CheckedOperationRational| {
-        (bound.numerator.to_string(), bound.denominator.to_string())
+        Ok::<_, Stop>((
+            numbers.decimal(&bound.numerator)?,
+            numbers.decimal(&bound.denominator)?,
+        ))
     };
-    Some(match node.interval.as_ref() {
+    let count = |value: &filament_exact::Integer| value.to_u64();
+    Ok(Some(match node.interval.as_ref() {
         None => None,
-        Some(Interval::Integer { lower, upper }) => Some(IntervalKey::Steps {
-            lower: lower.to_u64()?,
-            upper: match upper {
+        Some(Interval::Integer { lower, upper }) => {
+            let Some(lower) = count(lower) else {
+                return Ok(None);
+            };
+            let upper = match upper {
                 None => None,
-                Some(upper) => Some(upper.to_u64()?),
-            },
-        }),
+                Some(upper) => match count(upper) {
+                    Some(upper) => Some(upper),
+                    None => return Ok(None),
+                },
+            };
+            Some(IntervalKey::Steps { lower, upper })
+        }
         Some(Interval::Timed {
             lower,
             upper,
@@ -868,18 +942,24 @@ fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
             upper_end,
         }) => match upper {
             Some(upper) if counts_ticks(lower, upper, lower_end, upper_end) => {
-                Some(IntervalKey::Steps {
-                    lower: lower.numerator.to_u64()?,
-                    upper: Some(upper.numerator.to_u64()?),
-                })
+                match (count(&lower.numerator), count(&upper.numerator)) {
+                    (Some(lower), Some(upper)) => Some(IntervalKey::Steps {
+                        lower,
+                        upper: Some(upper),
+                    }),
+                    _ => return Ok(None),
+                }
             }
             _ => Some(IntervalKey::Timed {
-                lower: pair(lower),
-                upper: upper.as_ref().map(pair),
+                lower: pair(lower)?,
+                upper: match upper.as_ref() {
+                    Some(upper) => Some(pair(upper)?),
+                    None => None,
+                },
                 closed: (*lower_end == Closed, *upper_end == Closed),
             }),
         },
-    })
+    }))
 }
 
 /// Whether the package's `graph` and the in-process `formula` are the same
@@ -888,25 +968,30 @@ fn graph_key(node: &FormulaNodeUse<'_>) -> Option<Option<IntervalKey>> {
 /// same length. The evaluator's truth is computed on the in-process formula
 /// and its work counters and atom mapping on the package's, so the two must
 /// agree for the call to assess the clause the package holds (FR-515 "One
-/// evaluator formula").
-fn same_formula(graph: &[FormulaNodeUse<'_>], formula: &CheckedFormula) -> bool {
+/// evaluator formula"). A bound or an interruption of rendering an interval
+/// is the stop.
+fn same_formula(
+    graph: &[FormulaNodeUse<'_>],
+    formula: &CheckedFormula,
+    numbers: &Numbers<'_>,
+) -> Result<bool, Stop> {
     let mut position = 0_usize;
     let mut operands: Vec<Vec<usize>> = vec![Vec::new(); graph.len()];
     let mut pending = vec![(formula.root(), None::<usize>)];
     while let Some((id, parent)) = pending.pop() {
         let (Some(entry), Some(node)) = (graph.get(position), formula.nodes().get(id.index()))
         else {
-            return false;
+            return Ok(false);
         };
-        let Some((operation, interval)) = operation_of(node) else {
-            return false;
+        let Some((operation, interval)) = operation_of(node, numbers)? else {
+            return Ok(false);
         };
-        if entry.operation != operation || graph_key(entry) != Some(interval) {
-            return false;
+        if entry.operation != operation || graph_key(entry, numbers)? != Some(interval) {
+            return Ok(false);
         }
         if let Some(parent) = parent {
             let Some(listed) = operands.get_mut(parent) else {
-                return false;
+                return Ok(false);
             };
             listed.push(position);
         }
@@ -918,11 +1003,11 @@ fn same_formula(graph: &[FormulaNodeUse<'_>], formula: &CheckedFormula) -> bool 
         );
         position += 1;
     }
-    position == graph.len()
+    Ok(position == graph.len()
         && graph
             .iter()
             .zip(&operands)
-            .all(|(entry, listed)| entry.operands == *listed)
+            .all(|(entry, listed)| entry.operands == *listed))
 }
 
 /// The checked `holds` operand for each native atom index. Aggregate atoms
@@ -952,7 +1037,7 @@ pub fn native_atom_operands(view: &TemporalSubjectView<'_>) -> Vec<Option<Checke
 
 #[cfg(test)]
 mod tests {
-    use super::{finite_window_profile, operation_of};
+    use super::{finite_window_profile, operation_of, Numbers};
     use filament_checked::model::temporal::{FormulaNode, TemporalProfile};
 
     /// FR-516 "Window aggregate atoms": the package cross-check reads no
@@ -963,14 +1048,19 @@ mod tests {
         // source spans are read from `TemporalClauseFacts`, asserted in
         // `an_aggregate_and_a_holds_atom_read_their_source_spans_from_the_clause_facts`
         // (tests/it/package_aggregate_route.rs).
-        assert_eq!(
-            operation_of(&FormulaNode::Aggregate),
-            Some(("filament.op.temporal.aggregate", None))
-        );
-        assert_eq!(
-            operation_of(&FormulaNode::Holds).map(|(identity, _)| identity),
-            Some("filament.op.temporal.holds")
-        );
+        let bounds = crate::temporal::testing::bounds();
+        crate::temporal::testing::with_context(&bounds, |ctx| {
+            let numbers = Numbers::of(&*ctx);
+            assert_eq!(
+                operation_of(&FormulaNode::Aggregate, &numbers),
+                Ok(Some(("filament.op.temporal.aggregate", None)))
+            );
+            assert_eq!(
+                operation_of(&FormulaNode::Holds, &numbers)
+                    .map(|operation| operation.map(|(identity, _)| identity)),
+                Ok(Some("filament.op.temporal.holds"))
+            );
+        });
     }
 
     /// FR-532 `profile`, FR-531-AC-6: the closed table of the finite-window

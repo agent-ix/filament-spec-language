@@ -3,14 +3,22 @@
 //! package bytes the spine emits, and refuses as the spine does. As an
 //! integration test it reaches only the crate's public API.
 
-use filament_exact::Cancel;
 use fsl_foundation::Setting;
 use fsl_replay::spine::{self, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{
     compile_package, Code, DependencyInput, ReplayLimits, ReplayRefusal, SourceIdentity,
     StageLimits, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
+use fsl_replay_spine::route::{route_exec, test_bounds, test_limits};
 use ix_trace_rs::trace;
+
+/// `compile_package` over a route that is never cancelled.
+fn emit(request: fsl_replay::CompileRequest<'_>) -> Result<fsl_replay::EmittedUnit, ReplayRefusal> {
+    let route = test_bounds();
+    let exec = route_exec(&route);
+    compile_package(request, &exec)
+}
 
 const HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n";
@@ -34,7 +42,7 @@ fn spine_run(
 ) -> Result<Vec<u8>, Box<CompileRefusal>> {
     let source = identity();
     let limits = SpineLimits::default();
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let refusal = |failure| {
         spine::refusal_or_fault(failure).expect("the front end does not fault on this source")
     };
@@ -45,13 +53,19 @@ fn spine_run(
             bytes: text.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .map_err(refusal)?
     .into_value();
-    let models = spine::select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .map_err(refusal)?
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -59,19 +73,20 @@ fn spine_run(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .map_err(refusal)?
     .into_value();
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &cancel)
+    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), cancel)
         .map_err(refusal)?
         .into_value();
     Ok(emitted.package().bytes().to_vec())
 }
 
 fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::EmittedUnit, ReplayRefusal> {
-    compile_package(fsl_replay::CompileRequest::new(
+    emit(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -83,6 +98,86 @@ fn compile(text: &str, stages: StageLimits) -> Result<fsl_replay::EmittedUnit, R
         stages,
         ReplayLimits::default(),
     ))
+}
+
+#[trace("FSpec-FR-322-AC-666")]
+#[test]
+fn a_foreign_prepared_source_owner_cannot_resume_a_spine_check() {
+    let fixture = FixtureContext::new().with_limits(test_limits());
+    let bounds = fixture.bounds();
+    let storage = fixture.storage();
+    let limits = SpineLimits::default();
+    let source = identity();
+    let text = format!("{HEADER}{LIST}");
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &source,
+            path: "unit.native",
+            bytes: text.as_bytes(),
+        },
+        limits.source,
+        bounds.cancel(),
+    )
+    .expect("the source parses")
+    .into_value();
+    let models = spine::select(&parsed, &Default::default(), limits.model, bounds, storage)
+        .expect("the source models select")
+        .into_value();
+    let checked = spine::check(
+        &parsed,
+        spine::UnitCheckOptions::new(
+            "fixture".to_owned(),
+            &models,
+            &DependencyInput::default(),
+            limits,
+            bounds,
+            storage,
+        ),
+    )
+    .expect("the original source checks under the caller's bounds")
+    .into_value();
+    fsl_package::original_source_operation(checked.package())
+        .expect("the original prepared operation is retained");
+
+    // An independent check of the same bytes under the same resources still
+    // owns a different preparation.
+    let foreign = fsl_cst::parse_with_cancel(
+        &fsl_cst::ParserContext::new(),
+        source,
+        "unit.native",
+        text.as_bytes(),
+        limits.source,
+        bounds.cancel(),
+    )
+    .expect("the second source parses");
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+        foreign.source().reference().clone(),
+        "fixture".to_owned(),
+        fsl_forms::build_unit(&foreign).expect("the second unit forms"),
+        Vec::new(),
+        Vec::new(),
+        bounds,
+        storage,
+    )
+    .expect("the second unit assembles");
+    let mut owner =
+        fsl_package::UseEmissionBudget::for_execution(limits.package.emit(), bounds, storage);
+    let graph = owner
+        .check_source_with_execution(
+            declarations,
+            filament_semantic_value::checking::CheckMode::Linked,
+            limits.checking,
+            &fsl_eval::value::S6aRewardEvaluator,
+            bounds,
+            storage,
+            false,
+        )
+        .expect("the second source independently checks");
+    assert!(matches!(
+        fsl_package::source_emission_operation(checked.package(), &mut owner),
+        Err(fsl_package::EmitRefusal::SourceUseOwnerRequired)
+    ));
+    fsl_package::link_prepared(graph, owner).expect("the second owner's own graph still links");
 }
 
 /// FR-092's recursive `List` and `Tree` compile through the facade to the
@@ -135,7 +230,7 @@ fn a_library_with_the_units_owner_refuses() {
         bytes: HEADER.as_bytes().to_vec(),
     };
     let dependencies = DependencyInput::new([library]).unwrap();
-    let refusal = compile_package(fsl_replay::CompileRequest::new(
+    let refusal = emit(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
@@ -175,7 +270,7 @@ fn a_raised_replay_input_bound_admits_an_s1_limit_the_default_refuses() {
     let text = format!("{HEADER}{LIST}");
     let above = fsl_replay::DEFAULT_REPLAY_INPUT_BYTES * 2;
     let compile_with = |replay: ReplayLimits| {
-        compile_package(fsl_replay::CompileRequest::new(
+        emit(fsl_replay::CompileRequest::new(
             fsl_replay::CompileUnit {
                 source: identity(),
                 package_name: "fixture".to_owned(),
@@ -206,21 +301,30 @@ fn a_domain_package_is_the_i1_input_as_in_the_spine() {
         "/../tests/fixtures/spine-model.semantic-ir.json"
     ))
     .unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let text = format!(
         "{HEADER}model M = \"acme/orders\";\n\
          function small using v(x: Int[0, 9]): Boolean pure {{ x < 5 }}\n"
     );
     let bytes = spine_run(&text, &packages).expect("the spine compiles the unit");
-    let compiled = compile_package(fsl_replay::CompileRequest::new(
+    let compiled = emit(fsl_replay::CompileRequest::new(
         fsl_replay::CompileUnit {
             source: identity(),
             package_name: "fixture".to_owned(),
             path: "unit.native",
             bytes: text.as_bytes(),
         },
-        &fsl_model_intake::package_input([document.as_slice()])
-            .expect("fixture model packages admit"),
+        &fsl_model_intake::package_input(
+            [document.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("fixture model packages admit"),
         &DependencyInput::default(),
         limits(1 << 20),
         ReplayLimits::default(),

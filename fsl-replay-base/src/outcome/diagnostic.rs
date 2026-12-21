@@ -3,7 +3,7 @@
 //! forms of it.
 
 use filament_semantic_value::location::ExpressionLocation;
-use fsl_foundation::diagnostic::{Code, Locus, RequestKind};
+use fsl_foundation::diagnostic::{Code, RequestKind};
 use fsl_foundation::source::{SourceLabel, SourceReadCause};
 use ix_trace_rs::implements;
 use serde::Serialize;
@@ -15,6 +15,7 @@ use crate::outcome::hint;
 use crate::outcome::label::Operation;
 use crate::outcome::locus::{snapshot_admission_locus, OutcomeLocus};
 use crate::outcome::recording_header::{RecordingHeaderDetail, RecordingHeaderScalar, FIELDS};
+use crate::proof_result::SharedOutput;
 
 /// The diagnostic a disposition-settled item carries: its catalog code and
 /// cause, and its `detail` keyed by FR-272 payload names (FSpec FR-331).
@@ -114,7 +115,6 @@ impl RecordingDiagnostic {
     pub fn catalog(&self) -> filament_semantic_value::catalog::CatalogCode {
         filament_semantic_value::catalog::CatalogCode::new(self.item().code, self.item().cause)
     }
-
 }
 
 /// Internal operations on [`RecordingDiagnostic`] used by higher replay layers.
@@ -179,7 +179,7 @@ pub struct OutcomeDiagnostic {
     declaration: Option<String>,
     /// FR-286 "Diagnostic details": `null`, or the closed object that locates
     /// the refusal inside the request and the call.
-    details: Option<serde_json::Map<String, serde_json::Value>>,
+    details: Option<DiagnosticDetails>,
     /// FR-286's catalog hint for the diagnostic's code and cause.
     pub(super) hint: Option<&'static str>,
     label: Option<SourceLabel>,
@@ -191,6 +191,40 @@ pub struct OutcomeDiagnostic {
     pub(super) selection: Option<hint::MissingSelection>,
     text: Option<String>,
 }
+
+type DetailMap = serde_json::Map<String, serde_json::Value>;
+
+#[derive(Debug)]
+enum DiagnosticDetails {
+    Owned(DetailMap),
+    Shared(SharedOutput<DetailMap>),
+}
+
+impl DiagnosticDetails {
+    fn members(&self) -> &DetailMap {
+        match self {
+            Self::Owned(details) => details,
+            Self::Shared(details) => details.as_ref().as_ref(),
+        }
+    }
+}
+
+impl Clone for DiagnosticDetails {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Owned(details) => Self::Owned(details.clone()),
+            Self::Shared(details) => Self::Shared(std::sync::Arc::clone(details)),
+        }
+    }
+}
+
+impl PartialEq for DiagnosticDetails {
+    fn eq(&self, other: &Self) -> bool {
+        self.members() == other.members()
+    }
+}
+
+impl Eq for DiagnosticDetails {}
 
 impl Serialize for OutcomeDiagnostic {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -211,7 +245,7 @@ impl Serialize for OutcomeDiagnostic {
                 .expect("shared details have their original diagnostic");
             output.serialize_entry("details", &actual.item().detail)?;
         } else {
-            output.serialize_entry("details", &self.details)?;
+            output.serialize_entry("details", &self.details())?;
         }
         if let Some(value) = &self.hint {
             output.serialize_entry("hint", value)?;
@@ -237,7 +271,7 @@ impl Serialize for OutcomeDiagnostic {
 impl OutcomeDiagnostic {
     /// The actual stored diagnostic detail members.
     pub fn details(&self) -> Option<&serde_json::Map<String, serde_json::Value>> {
-        self.details.as_ref()
+        self.details.as_ref().map(DiagnosticDetails::members)
     }
     /// The original construct name.
     pub fn construct(&self) -> Option<&str> {
@@ -408,7 +442,16 @@ impl OutcomeDiagnostic {
         details: Option<serde_json::Map<String, serde_json::Value>>,
     ) -> Self {
         self.use_shared_recording_details = false;
-        self.details = details.filter(|members| !members.is_empty());
+        self.details = details.filter(|members| !members.is_empty()).map(DiagnosticDetails::Owned);
+        self
+    }
+
+    /// Retain details and their reservation through every published diagnostic.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn with_retained_details(mut self, details: SharedOutput<DetailMap>) -> Self {
+        self.use_shared_recording_details = false;
+        self.details = (!details.is_empty()).then_some(DiagnosticDetails::Shared(details));
         self
     }
 
@@ -422,9 +465,7 @@ impl OutcomeDiagnostic {
         let mut diagnostic = Self::new(
             refusal.cause(),
             refusal.code().as_str(),
-            refusal
-                .region()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+            refusal.region().map(OutcomeLocus::of_region),
             refusal.to_string(),
         );
         if refusal
@@ -471,7 +512,6 @@ impl OutcomeDiagnostic {
         }
         diagnostic.with_selection(refusal.selection())
     }
-
 
     fn for_operation(operation: Operation, refusal: &CompileRefusal, mut diagnostic: Self) -> Self {
         if operation == Operation::Replay && refusal.limit().is_some() {
@@ -563,16 +603,11 @@ pub trait OutcomeDiagnosticExt: Sized {
     ///
     /// Retains the typed cause, optional region and human message. A blank
     /// label retains the source owner's exact label; other causes omit it.
-    fn project_source_diagnostic(
-        diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic,
-    ) -> Self;
+    fn project_source_diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Self;
     /// Project a compile refusal with the limit advice of the request the
     /// named operation takes: replay also names its `stage_limits` entry,
     /// every other operation only the CLI `--limit` option.
-    fn from_compile_refusal_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Self;
+    fn from_compile_refusal_for_operation(operation: Operation, refusal: &CompileRefusal) -> Self;
     /// Project every retained compile diagnostic with the limit advice of
     /// the request the named operation takes.
     fn from_compile_refusal_diagnostics_for_operation(
@@ -582,16 +617,11 @@ pub trait OutcomeDiagnosticExt: Sized {
 }
 
 impl OutcomeDiagnosticExt for OutcomeDiagnostic {
-    fn project_source_diagnostic(
-        diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic,
-    ) -> Self {
+    fn project_source_diagnostic(diagnostic: &fsl_cst::diagnostic::CompleteDiagnostic) -> Self {
         let mut projected = Self::new(
             Some(diagnostic.cause.as_str()),
             diagnostic.code.as_str(),
-            diagnostic
-                .region
-                .as_ref()
-                .map(|region| OutcomeLocus::from(&Locus::Region(region.clone()))),
+            diagnostic.region.as_ref().map(OutcomeLocus::of_region),
             diagnostic.message.clone(),
         );
         projected.label = match diagnostic.cause.identity_cause() {
@@ -600,10 +630,7 @@ impl OutcomeDiagnosticExt for OutcomeDiagnostic {
         };
         projected
     }
-    fn from_compile_refusal_for_operation(
-        operation: Operation,
-        refusal: &CompileRefusal,
-    ) -> Self {
+    fn from_compile_refusal_for_operation(operation: Operation, refusal: &CompileRefusal) -> Self {
         let diagnostic = Self::from_compile_refusal(refusal);
         Self::for_operation(operation, refusal, diagnostic)
     }
@@ -656,11 +683,21 @@ pub fn prepared_item(
 }
 
 #[doc(hidden)]
-pub fn item_diagnostic(code: &'static str, cause: &'static str, detail: ItemDiagnosticDetail) -> ItemDiagnostic {
-    ItemDiagnostic { code, cause, detail }
+pub fn item_diagnostic(
+    code: &'static str,
+    cause: &'static str,
+    detail: ItemDiagnosticDetail,
+) -> ItemDiagnostic {
+    ItemDiagnostic {
+        code,
+        cause,
+        detail,
+    }
 }
 #[doc(hidden)]
-pub fn item_parts(diagnostic: &ItemDiagnostic) -> (&'static str, &'static str, &ItemDiagnosticDetail) {
+pub fn item_parts(
+    diagnostic: &ItemDiagnostic,
+) -> (&'static str, &'static str, &ItemDiagnosticDetail) {
     (diagnostic.code, diagnostic.cause, &diagnostic.detail)
 }
 #[doc(hidden)]

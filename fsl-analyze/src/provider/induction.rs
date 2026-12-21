@@ -5,7 +5,7 @@ use super::{
     ProviderAnswer, ProviderRequest, ProviderTarget, ProviderVerdict, ScalarQuerySelection,
     ScalarQuerySelectionRefusal, WorkPackage,
 };
-use filament_exact::{NodeKey, Value};
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget, Value};
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::AccountingError;
 use fsl_replay::value_check::{InductionObligation, ValueTarget};
@@ -29,46 +29,56 @@ pub(super) fn bindings(
     indices: &[RequestIndex],
     package: &WorkPackage<'_>,
     source: Option<&fsl_package::BarePackage<'_>>,
-) -> Bindings {
-    targets
-        .iter()
-        .zip(indices)
-        .enumerate()
-        .filter_map(|(position, (target, &original))| {
-            let ProviderTarget::Value(target) = target else {
-                return None;
-            };
-            let obligation = target.induction()?;
-            let admitted = match (package, source) {
-                (WorkPackage::Checked(checked), Some(view)) => {
-                    let graph = checked.checker_record();
-                    let declaration = graph
-                        .inductions()
-                        .iter()
-                        .find(|i| i.property() == obligation.property())?;
-                    let property = graph
-                        .checked()
-                        .functions()
-                        .function_by_identity(declaration.property())?;
-                    let [(_, domain)] = property.parameters() else {
-                        return None;
-                    };
-                    domain == obligation.domain()
-                        && graph
-                            .induction_identity(declaration)
-                            .ok()?
-                            .eq(obligation.identity())
-                        && declaration.base() == obligation.base()
-                        && declaration.step() == obligation.step()
-                        && declaration.order() == obligation.order()
-                        && target.matches_admitted_induction(view)
-                }
-                (WorkPackage::Admitted(_), None) => target.matches_package_induction(),
-                _ => false,
-            };
-            admitted.then(|| (RequestIndex::new(position), Arc::new(Binding { original })))
-        })
-        .collect()
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Bindings, Stop> {
+    let mut bindings = Bindings::new();
+    for (position, (target, &original)) in targets.iter().zip(indices).enumerate() {
+        let ProviderTarget::Value(target) = target else {
+            continue;
+        };
+        let Some(obligation) = target.induction() else {
+            continue;
+        };
+        let admitted = match (package, source) {
+            (WorkPackage::Checked(checked), Some(view)) => {
+                let graph = checked.checker_record();
+                let Some(declaration) = graph
+                    .inductions()
+                    .iter()
+                    .find(|i| i.property() == obligation.property())
+                else {
+                    continue;
+                };
+                let Some(property) = graph
+                    .checked()
+                    .functions()
+                    .function_by_identity(declaration.property())
+                else {
+                    continue;
+                };
+                let [(_, domain)] = property.parameters() else {
+                    continue;
+                };
+                domain == obligation.domain()
+                    && graph
+                        .induction_identity(declaration, bounds, storage)?
+                        .eq(obligation.identity())
+                    && declaration.base() == obligation.base()
+                    && declaration.step() == obligation.step()
+                    && declaration.order() == obligation.order()
+                    && target.matches_admitted_induction(view, bounds, storage)?
+            }
+            (WorkPackage::Admitted(_), None) => {
+                target.matches_package_induction(bounds, storage)?
+            }
+            _ => false,
+        };
+        if admitted {
+            bindings.insert(RequestIndex::new(position), Arc::new(Binding { original }));
+        }
+    }
+    Ok(bindings)
 }
 
 /// Why a routed value cannot supply an induction query.

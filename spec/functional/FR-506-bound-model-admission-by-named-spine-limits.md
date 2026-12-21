@@ -45,7 +45,7 @@ spine equivalent, the declared collection maximum.
 | Legacy limit (code) | Spine limit for the same resource | Disposition |
 | --- | --- | --- |
 | roles (`model roles limit exceeded`) | `model.declaration_records` | deleted with the carrier |
-| entries (scalar sites, parameters, frame fields, created, deleted) | `model.declaration_records` | deleted with the carrier, provided the charge rule below holds |
+| entries (scalar sites, parameters, frame fields, created, deleted) | `model.declaration_records` | deleted with the carrier, provided the declaration-record count below holds |
 | formal nodes (types, values, fields, variants) | `s3.nodes` and `model.declaration_records` | deleted with the carrier |
 | artifact bytes: input document | `intake.input_bytes` | deleted with the carrier |
 | artifact bytes: string content bound | `s3.input_bytes` and `identity.input_bytes` | deleted with the carrier |
@@ -60,25 +60,25 @@ specifies. They do not make a model structural node or package key a byte
 preimage: FR-259-AC-2 and AC-4 retire those preimages, so model admission does
 not use those keys to exercise `identity.input_bytes`.
 
-- Model normalization SHALL charge `model.declaration_records` once for each
-  declaration record intake builds from a domain-package IR node: object type,
+- Model normalization SHALL increment the discrete `model.declaration_records`
+  count once for each declaration record intake builds from a domain-package IR node: object type,
   field, relationship, operation, clause, population, part, port, interface,
   connection or allocation. Operation parameters, operation results, frame
   entries (`modifies`, `creates`, `deletes`) and nested variant cases do not
-  each add a declaration-record charge.
+  each add a declaration-record count.
 - `model.sequence_maximum` is a member of FSL's model intake limits, an FSL-owned
   member beside the intake limits type of FR-260 (not a field of FSpec's
   `ModelNormalizationLimitsV1`, which FSL cannot extend), set through the library
   limits builder method of that name, the replay request's `stage_limits`
   entry `model.sequence_maximum` and the settings operation operand
   `model.sequence_maximum=<value>` (FR-255-AC-4).
-- Intake SHALL refuse a declared collection maximum above
+- Intake SHALL stop before admitting a declared collection maximum above
   `model.sequence_maximum` (default 10,000; a `u32` that the caller raises or
   lowers and that is used as given, so its bound is `u32::MAX`, the width of
   a declared collection maximum; never disabled by zero) with
-  `resource_exhausted`/`intake-limit-exceeded`, carrying `kind`, `bound` (the
-  setting), `actual` (the declared maximum) and `setting`
-  `model.sequence_maximum` as FR-255 Behavior 1 states for an intake size
+  the common `StopRecord` with cause `intake-limit-exceeded`, setting
+  `model.sequence_maximum`, the configured bound and the declared maximum as
+  the needed amount, as FR-255 Behavior 1 states for an intake size
   ceiling, before any declaration is published. The limit applies to every
   collection wrapper in used or unused declarations, including nested options
   and sequences, and is independent of any runtime length (FR-015's wording,
@@ -94,13 +94,13 @@ not use those keys to exercise `identity.input_bytes`.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-506-AC-1 | A package with three top-level declaration records (two types and one population), two fields and one operation charges `model.declaration_records` exactly 6; its one parameter, one result and three frame entries do not add charges. With the limit set to 6 the package admits, with 5 it is `resource_exhausted` at `model.declaration_records` and nothing is published, and with 0 it is `resource_exhausted` (zero never disables). | Test (TC-1301) |
-| FR-506-AC-2 | A field with multiplicity upper bound 10,000, a nested option of a sequence of maximum 10,000, and an unused declaration with maximum 10,000 all admit at the default; the same shapes with maximum 10,001 each refuse `resource_exhausted` naming `model.sequence_maximum`, 10,000 and 10,001, the unused one included; setting `model.sequence_maximum` to 10,001 admits all three. The refusal exits 22. | Test (TC-1301) |
-| FR-506-AC-3 | `model.sequence_maximum` 0 refuses every package that declares any collection; a limit of 3 admits a maximum 3 and refuses 4 at the exact boundary. | Test (TC-1301) |
+| FR-506-AC-1 | A package with three top-level declaration records (two types and one population), two fields and one operation uses exactly 6 `model.declaration_records`; its one parameter, one result and three frame entries do not add to that count. With the limit set to 6 the package admits; with 5 it returns a `StopRecord` at `model.declaration_records` naming the bound and needed count and publishes nothing; with 0 it also stops (zero never disables). | Test (TC-1301) |
+| FR-506-AC-2 | A field with multiplicity upper bound 10,000, a nested option of a sequence of maximum 10,000, and an unused declaration with maximum 10,000 all admit at the default; the same shapes with maximum 10,001 each stop with a `StopRecord` naming `model.sequence_maximum`, bound 10,000 and needed maximum 10,001, including the unused declaration; setting `model.sequence_maximum` to 10,001 admits all three. The stop exits 22. | Test (TC-1301) |
+| FR-506-AC-3 | `model.sequence_maximum` 0 stops every package that declares any collection; a limit of 3 admits a maximum 3 and stops a maximum 4 at the exact boundary with the common stop record. | Test (TC-1301) |
 | FR-506-AC-4 | A Text value type with `maxLength` 1,048,576 admits and with 1,048,577 refuses `unsupported_construct`/`declaration-form` naming the bound, whatever the limits. | Test (TC-1301) |
-| FR-506-AC-5 | For model admission, at each of `intake.input_bytes` (document bytes) and `s3.nodes` (formal nodes), usage equal to the setting admits, usage one over refuses naming the setting, and zero refuses; none of the legacy messages (`model roles limit exceeded`, `model entries limit exceeded`, `model nodes limit exceeded`) is produced. The structural model keys have no `identity.input_bytes` preimage; identity-byte boundaries are tested by requirements that produce actual identity inputs, as FR-259 specifies. | Test (TC-1301) |
+| FR-506-AC-5 | For model admission, at each of `intake.input_bytes` (document bytes) and `s3.nodes` (formal nodes), usage equal to the setting admits, usage one over and zero return a common `StopRecord` naming the setting, bound and needed count; none of the legacy messages (`model roles limit exceeded`, `model entries limit exceeded`, `model nodes limit exceeded`) is produced. The structural model keys have no `identity.input_bytes` preimage; identity-byte boundaries are tested by requirements that produce actual identity inputs, as FR-259 specifies. | Test (TC-1301) |
 | FR-506-AC-6 | A model nested 200 levels deep in option and sequence value types admits under default limits (ADR-030 D-1: depth is not a limit). | Test (TC-1301) |
-| FR-506-AC-7 | `model.sequence_maximum` set to 3 through the library limits builder, through a replay request's `stage_limits` entry and through the settings operand `model.sequence_maximum=3` each refuse a declared maximum 4 with `resource_exhausted`/`intake-limit-exceeded` carrying `kind`, `bound` 3, `actual` 4 and `setting` `model.sequence_maximum`, and each admits maximum 3. | Test (TC-1301) |
+| FR-506-AC-7 | `model.sequence_maximum` set to 3 through the library limits builder, a replay request's `stage_limits` entry and the settings operand `model.sequence_maximum=3` each stop a declared maximum 4 with the common `StopRecord` naming bound 3 and needed maximum 4, and each admits maximum 3. | Test (TC-1301) |
 | FR-506-AC-8 | `model.sequence_maximum` set to 4294967295 (`u32::MAX`) admits a declared maximum 4294967295; the settings operand `model.sequence_maximum=4294967296` is refused with the settings operation's usage refusal naming the operand and the cause `not an integer that fits a bound` (FR-255 Behavior 6), and no limit changes. | Test (TC-1301) |
 
 ## Dependencies
@@ -116,7 +116,7 @@ not use those keys to exercise `identity.input_bytes`.
   `identity.input_bytes`, all raisable without ceiling (FR-255), and depth is
   no limit (ADR-030 D-1). This requirement therefore loosens those legacy hard
   caps, as the planner ruled.
-- **Spec/code note:** FR-015's text says the sequence limit is `resource_exhausted`
-  and raisable; the deleted code refused with `unrepresentable_constraint` at
+- **Spec/code note:** FR-015's earlier text described the sequence limit as
+  `resource_exhausted` and raisable; the deleted code refused with `unrepresentable_constraint` at
   exit 20, not raisable. This requirement keeps FR-015's text and amends FR-015 to the setting name
   `model.sequence_maximum`. The planner ruled to keep FR-015's text.

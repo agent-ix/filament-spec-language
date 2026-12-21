@@ -4,7 +4,7 @@
 use fsl_semantics::check::{SourceCheckedGraph, SourceUseLocus};
 use ix_trace_rs::implements;
 
-use super::use_locations::{reserve_slot, UseProducerBudget};
+use super::use_locations::{admit_text, reserve_slot};
 use super::{EmitRefusal, UseEmissionBudget};
 
 #[implements("FR-531-AC-84", "FR-531-AC-68")]
@@ -29,7 +29,7 @@ fn copy_text(
     budget: &mut UseEmissionBudget,
     locus: SourceUseLocus,
 ) -> Result<String, EmitRefusal> {
-    budget.text_copy(text, locus)?;
+    admit_text(budget, text)?;
     let mut owned = String::new();
     owned
         .try_reserve_exact(text.len())

@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared request wire inputs for checker and facade tests.
 #![cfg(test)]
-use fsl_replay_base::identity::{ProfileSelection, SourceRefWire};
-use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::target::RequestTargetWire;
-use fsl_replay_base::result::ReplaySource;
-use filament_exact::{Identifier, ScalarLimits};
+use filament_exact::{Bounds, Cancel, Identifier, StorageBudget, StorageClass, ValueLimits};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::identity::{ProfileSelection, SourceRefWire};
+use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
+use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::target::RequestTargetWire;
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use std::collections::BTreeMap;
 
 /// Partial JSON descriptor for decoder and claim-receipt tests only; never native authority.
@@ -21,8 +21,8 @@ pub(crate) fn raw_package_descriptor(name: &str, sources: &[SourceRefWire]) -> R
     ReplayPackage::read(&bytes, u64::MAX).unwrap()
 }
 
-fn scalar_limits(seed: u64) -> ScalarLimits {
-    ScalarLimits {
+fn scalar_limits(seed: u64) -> ValueLimits {
+    ValueLimits {
         integer_bits: seed,
         decimal_digits: seed,
         scale_expansion: seed,
@@ -31,9 +31,6 @@ fn scalar_limits(seed: u64) -> ScalarLimits {
         normalized_scalars: seed,
         unit_edges: seed,
         value_occurrences: seed,
-        work_units: seed,
-        result_units: seed,
-        projection_bytes: seed,
     }
 }
 
@@ -48,7 +45,6 @@ pub(crate) fn source_bytes(fill: u8, len: usize) -> Vec<u8> {
     vec![fill; len]
 }
 
-
 pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
     let source_bytes = source_bytes(0xAB, 64);
     let invocation = fsl_replay_base::test_support::test_invocation_ref();
@@ -56,7 +52,14 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         authority: "test".to_owned(),
         identity: "request-test-observation".to_owned(),
     };
-    let documents = fsl_replay_base::test_support::function_source_documents(&invocation, &observation);
+    let documents =
+        fsl_replay_base::test_support::function_source_documents(&invocation, &observation);
+    let bounds = Bounds::new(scalar_limits(1 << 20), Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 30);
+    let identifier = |text: &str| {
+        Identifier::construct(text.to_owned(), &bounds, &storage)
+            .expect("fixture identifiers fit their bounded context")
+    };
     ReplayRequestWire {
         certificate: None,
         package: raw_package_descriptor("fixture", &[("registry".to_owned(), "pkg-a".to_owned())]),
@@ -66,29 +69,25 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         )],
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(
-            QualifiedName::new(vec![
-                Identifier::new("module").unwrap(),
-                Identifier::new("f").unwrap(),
-            ])
-            .unwrap(),
+            QualifiedName::new(vec![identifier("module"), identifier("f")]).unwrap(),
             fsl_replay_base::target::test_key(),
         ),
         source: ReplaySource::Input(vec![fsl_replay_base::witness::CanonicalAssignment {
-            parameter: filament_exact::NodeKey::new(
-                "fixture",
-                vec![filament_exact::PathSegment::Text("node".into())],
-                9,
-            )
-            .expect("a fixture key"),
+            parameter: fsl_replay_base::test_support::fixture_node(9),
             value: fsl_replay_base::witness::WitnessValue::Integer(42),
-        }]),
+        }])
+        .into(),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),
-        obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
+        obligation_identity: fsl_package_base::ObligationIdentity::new(
+            fsl_replay_base::test_support::fixture_node(1),
+            None,
+            0,
+        ),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
-        accounting_limits: scalar_limits(128),
+        value_limits: scalar_limits(128),
         stage_limits: stage_limits(stage_seed),
         supplied_limits: None,
         object_environment: None,

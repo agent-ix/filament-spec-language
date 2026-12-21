@@ -6,11 +6,26 @@
 
 use fsl_analyze::analyze::document::ItemSelection;
 use fsl_eval::simulation::TransitionSystem;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze, label, request_over, Run, Workspace};
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
+
+/// The actual declared identity under the fixture's bounded storage owner.
+fn fixture_declared_type(object: &filament_exact::EffectiveId) -> filament_exact::EffectiveId {
+    let owner = object
+        .checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop));
+    filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        object.original().clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .unwrap_or_else(|stop| std::panic::panic_any(stop))
+}
 
 const CLAIMS: &str = "possible ReplyPossible using v over (c: M::Call) { c.phase = 2 }\n\
     possible LatePossible using v over (c: M::Call) { c.phase = 3 }\n\
@@ -188,10 +203,6 @@ fn a_timed_possible_claim_proves_on_zones_and_refutes() {
     }
     let checker = fsl_replay::CertificateCheckLimits::default();
     assert_eq!(
-        proved["accounting"]["limits"]["max_check_work"],
-        checker.max_check_work
-    );
-    assert_eq!(
         proved["accounting"]["limits"]["max_certificate_bytes"],
         checker.max_certificate_bytes
     );
@@ -316,12 +327,20 @@ fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
     );
     let item = limited.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
+    assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+    assert_eq!(
+        item["record"]["cause"]["setting"],
+        "model_check.max_states",
+        "{item}"
+    );
     assert_eq!(item["accounting"]["limits"]["max_symbolic_states"], 1);
     assert_eq!(item["accounting"]["limits"]["max_states"], 1);
-    assert_eq!(item["accounting"]["reached"], json!(["max_states"]));
     assert!(
-        item["accounting"]["limits"].get("max_check_work").is_none(),
+        item["accounting"]["limits"]
+            .get("max_certificate_bytes")
+            .is_none(),
         "no proof checker ran after search stopped: {item}"
     );
 }
@@ -540,14 +559,18 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         String::from_utf8_lossy(&world.extra.unit)
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
-    let zones = zones.expect("the zone graph keeps the undefined finding");
+    let zones = zones.unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!(zones.undefined.len(), 1, "{zones:?}");
     assert_eq!(
         zones.undefined[0].reading.site,
@@ -567,15 +590,23 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -583,9 +614,9 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         claim,
         Some(&over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("decide the claim over the graph");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             decision,
@@ -603,7 +634,13 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             .unwrap_or_else(|| panic!("the source package has the {name} claim"));
         let parameter = claim.over().expect("the claim is over a call");
         let over = system
-            .bound_reference(parameter.object().clone(), &instance)
+            .bound_reference(
+                fixture_declared_type(parameter.object()),
+                &instance,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("bind the claim instance");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph(
             &timed,
@@ -611,9 +648,9 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
             claim,
             Some(&over),
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .unwrap_or_else(|error| panic!("decide {name}: {error:?}"));
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert!(
             matches!(
                 decision,
@@ -631,7 +668,13 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the fixture has an earlier trap claim");
     let never_parameter = never.over().expect("the claim is over a call");
     let never_over = system
-        .bound_reference(never_parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(never_parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the never claim instance");
     let never_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -639,9 +682,9 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         never,
         Some(&never_over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("decide the earlier trap");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             never_decision,
@@ -658,7 +701,13 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         .expect("the fixture has a claim predicate undefined at the same node");
     let target_parameter = undefined_target.over().expect("the claim is over a call");
     let target_over = system
-        .bound_reference(target_parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(target_parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the undefined target instance");
     let target_decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -666,7 +715,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         undefined_target,
         Some(&target_over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the undefined predicate");
     assert!(
@@ -686,23 +735,27 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.to_string() == "2"))
+                .any(|value| matches!(&**value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         })
         .expect("phase 2 is explored");
-    let clocks = fsl_eval::simulation::model::ClockValuation::new(vec![
-            filament_exact::Rational::from_integer(filament_exact::Integer::zero());
-            timed.places().len()
-        ]);
+    let clocks = fsl_eval::simulation::model::ClockValuation::new(
+        (0..timed.places().len())
+            .map(|_| fixture_rational(0, 1))
+            .collect(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the zero clock valuation fits");
     let phase_two_timed =
         fsl_eval::simulation::model::TimedState::new(phase_two.state.clone(), clocks);
     let expansion = system
-        .successors(&phase_two.state)
+        .successors(&phase_two.state, &mut crate::route::TestRoot::new().exec())
         .expect("expand phase two");
     assert!(expansion
         .findings
         .iter()
         .any(|finding| finding.undefined_contract().is_some()));
-    let phase_two_steps = timed.steps(&phase_two_timed);
+    let phase_two_steps = timed.steps(&phase_two_timed, &mut crate::route::TestRoot::new().exec());
     assert!(
         matches!(
             phase_two_steps,
@@ -718,7 +771,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.to_string() == "2"))
+                .any(|value| matches!(&**value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         }),
         "phase 2 is explored: {zones:?}"
     );
@@ -726,9 +779,9 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
         &timed,
         10_000,
         100_000,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
-    let digital = digital.expect("the digital graph keeps the undefined finding");
+    let digital = digital.unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(!digital.undefined.is_empty(), "{digital:?}");
     assert!(
         digital.undefined[0].reading.location.is_some(),
@@ -742,7 +795,7 @@ fn timed_state_graph_routes_refute_an_undefined_guard() {
                 .values()
                 .flat_map(|objects| objects.values())
                 .flat_map(|object| object.fields.values())
-                .any(|value| matches!(value, filament_exact::Value::Integer(value) if value.to_string() == "2"))
+                .any(|value| matches!(&**value, filament_exact::Value::Integer(value) if value.fixture_to_string() == "2"))
         }),
         "phase 2 is explored: {digital:?}"
     );
@@ -773,14 +826,18 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("zone exploration retains the terminal undefined reading");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         zones.undefined.iter().any(|entry| {
             matches!(
@@ -800,15 +857,23 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -816,9 +881,9 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         claim,
         Some(&over),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("decide the claim over terminal undefined evidence");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(&decision, fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. }
             if reading.transition.is_none() && reading.locus.is_some()),
@@ -828,7 +893,7 @@ fn timed_state_graph_routes_retain_undefined_terminal_readings() {
         &timed,
         10_000,
         100_000,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("digital exploration retains the terminal undefined reading");
     assert!(
@@ -870,14 +935,18 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let zones = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("zone exploration reaches the undefined constraint state");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = world
         .package
         .checked()
@@ -887,15 +956,23 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         .expect("the source package has the state-graph claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(
         &timed,
@@ -904,12 +981,17 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         Some(&over),
         Some("C"),
         fsl_analyze::zone_check::ZoneCheckLimits::default(),
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decide the selected constraint");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let expected_locus = system
+        .state_clause_locus("C", &exec)
+        .expect("the source locus fits");
     assert!(
         matches!(&decision, fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. }
-            if reading.locus == system.state_clause_locus("C")
+            if reading.locus == expected_locus
                 && format!("{:?}", reading.cause).contains("DivisionByZero")),
         "{decision:?}"
     );
@@ -917,12 +999,12 @@ fn timed_state_graph_routes_refute_an_undefined_state_constraint() {
         &timed,
         10_000,
         100_000,
-        &filament_exact::Cancel::new(),
+        &mut exec,
     )
     .expect("digital exploration reaches the undefined constraint state");
     assert!(digital.nodes.iter().any(|node| {
         matches!(
-            system.constraint_value(node.discrete(), "C"),
+            system.constraint_value(node.discrete(), "C", &mut exec),
             Ok(fsl_eval::simulation::ConstraintValue::Undefined { .. })
         )
     }));
@@ -1229,6 +1311,8 @@ fn settle_over_base_with(
     }
     let selections = vec![item];
     let source = world.package.checker_record().source().clone();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let items = resolve_items(
         &world.package,
         &SubjectSelection::default_over(&snapshots),
@@ -1237,6 +1321,7 @@ fn settle_over_base_with(
         std::slice::from_ref(&source),
         &binding,
         &limits,
+        &mut exec,
     );
     analyze_document(
         AnalyzeRun {
@@ -1252,7 +1337,7 @@ fn settle_over_base_with(
             invocation: None,
         },
         &crate::analyze_cli_support::Fr290,
-        &filament_exact::Cancel::new(),
+        &Cancel::new(),
     )
 }
 
@@ -1811,7 +1896,6 @@ fn decide_listing(
     fsl_replay::ZoneCertificateVerdict,
     Option<fsl_replay::StateGraphCertificateDecision>,
 ) {
-    use filament_exact::{Cancel, Integer};
     use fsl_analyze::zone_check::{explore_timed_state_graph, Bound, ZoneCheckLimits};
     use fsl_eval::simulation::model::TimedSystem;
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -1822,9 +1906,14 @@ fn decide_listing(
         &trap_body(one_guard, claim),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
-    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-        .expect("closed graph");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
+    let graph = explore_timed_state_graph(
+        &timed,
+        ZoneCheckLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     // Phase 0 holds every time up to 1 ms, in units of 1 ms.
     for clock in 1..3 {
         assert_eq!(
@@ -1841,7 +1930,7 @@ fn decide_listing(
                 for j in 0..3 {
                     bounds.push(match node.zone.bound(i, j).expect("a clock") {
                         Bound::Finite { value, strict } => {
-                            Some((Integer::from_big(value.clone()), *strict))
+                            Some((fixture_integer(&value.to_string()), *strict))
                         }
                         Bound::Infinite => None,
                     });
@@ -1853,12 +1942,18 @@ fn decide_listing(
                         .state_key(
                             &node.state,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
                         .expect("state key")
                         .0,
                 ),
                 automaton_state: 0,
-                zone: fsl_replay::Zone::from_matrix(3, bounds).expect("a node zone"),
+                zone: fsl_replay::Zone::from_matrix(
+                    3,
+                    bounds,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("a node zone"),
                 locked: false,
                 product: None,
             }
@@ -1889,7 +1984,13 @@ fn decide_listing(
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bound c");
     let mut certificate = fsl_replay::ZoneCertificate {
         obligation: ItemObligation {
@@ -1899,10 +2000,16 @@ fn decide_listing(
             ),
             reductions: Default::default(),
         },
-        scale: Integer::one(),
+        scale: fixture_integer_value(1),
         lu_bounds: fsl_replay::LuBounds {
-            lower: vec![Some(Integer::from_big(10.into())); 2],
-            upper: vec![Some(Integer::from_big(10.into())); 2],
+            lower: vec![
+                Some(fixture_integer_value(10)),
+                Some(fixture_integer_value(10)),
+            ],
+            upper: vec![
+                Some(fixture_integer_value(10)),
+                Some(fixture_integer_value(10)),
+            ],
         },
         nodes,
         edges,
@@ -1928,7 +2035,7 @@ fn decide_listing(
             identity: world.system().identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
+            package_provision: Ok(Some(&crate::timed_world::package_provision(
                 &world.package,
                 world.request().limits.emit,
             ))),
@@ -1945,7 +2052,7 @@ fn decide_listing(
             max_certificate_edges,
             ..fsl_replay::CertificateCheckLimits::default()
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .map(|checked| checked.into_observations())
     .expect("a checked certificate")
@@ -2052,7 +2159,6 @@ fn the_checker_decides_unique_path_and_possible_on_valuations() {
 #[trace("TC-2412", "FSpec-FR-712-AC-10")]
 #[test]
 fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
-    use filament_exact::Cancel;
     use fsl_analyze::zone_check::{
         decide_timed_state_graph, explore_timed_state_graph, TimedStateGraphDecision,
         ZoneCheckLimits,
@@ -2065,9 +2171,14 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         &trap_body("false", ALWAYS_DONE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
-    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-        .expect("closed graph");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
+    let graph = explore_timed_state_graph(
+        &timed,
+        ZoneCheckLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
     let claim = world
         .package
@@ -2081,7 +2192,13 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bound c");
     let decision = decide_timed_state_graph(
         &timed,
@@ -2089,7 +2206,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         claim,
         Some(&over),
         ZoneCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("decided");
     let TimedStateGraphDecision::Refuted {
@@ -2109,7 +2226,7 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
         stem.steps[0]
             .delay
             .as_ref()
-            .is_some_and(|delay| delay != &filament_exact::Rational::from_integer(0_i64.into())),
+            .is_some_and(|delay| delay != &fixture_rational(0, 1)),
         "{stem:?}"
     );
     assert_eq!(paths, None);
@@ -2121,7 +2238,6 @@ fn the_decision_lists_whole_nodes_of_e_p_and_a_trapped_node() {
 #[trace("TC-2412", "FR-852-AC-33")]
 #[test]
 fn a_budget_the_graph_fills_stops_the_decision() {
-    use filament_exact::Cancel;
     use fsl_analyze::zone_check::{
         decide_timed_state_graph, explore_timed_state_graph, ZoneCheckLimit, ZoneCheckLimits,
         ZoneCheckRefusal, ZoneStop,
@@ -2134,7 +2250,8 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         &trap_body("false", ALWAYS_DONE),
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("timed subject");
     let claim = world
         .package
         .checked()
@@ -2147,7 +2264,13 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         key: "c".to_owned(),
     };
     let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(claim.over().expect("over").object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bound c");
     // The graph holds three nodes and two edges.
     for (limits, limit) in [
@@ -2167,10 +2290,17 @@ fn a_budget_the_graph_fills_stops_the_decision() {
         ),
     ] {
         let graph =
-            explore_timed_state_graph(&timed, limits, &Cancel::new()).expect("the graph fits");
+            explore_timed_state_graph(&timed, limits, &mut crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!((graph.nodes.len(), graph.edges.len()), (3, 2));
-        let decided =
-            decide_timed_state_graph(&timed, &graph, claim, Some(&over), limits, &Cancel::new());
+        let decided = decide_timed_state_graph(
+            &timed,
+            &graph,
+            claim,
+            Some(&over),
+            limits,
+            &mut crate::route::TestRoot::new().exec(),
+        );
         assert!(matches!(
             decided,
             Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(actual))) if actual == limit
@@ -2186,61 +2316,6 @@ fn a_budget_the_graph_fills_stops_the_decision() {
     let item = run.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
     assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
-}
-
-/// Each zone pair a subtraction reads is charged to
-/// `max_symbolic_transitions` by the producer: on the trap subject the
-/// decision completes at `TOTAL` transitions, the two of the graph's edges
-/// and the work of the decision, and stops at one fewer.
-#[trace("TC-2412", "FR-852-AC-33")]
-#[test]
-fn the_producer_charges_each_pair_a_subtraction_reads() {
-    use filament_exact::Cancel;
-    use fsl_analyze::zone_check::{
-        decide_timed_state_graph, explore_timed_state_graph, ZoneCheckLimit, ZoneCheckLimits,
-        ZoneCheckRefusal, ZoneStop,
-    };
-    use fsl_eval::simulation::model::TimedSystem;
-
-    const TOTAL: u64 = 9;
-
-    let world = crate::timed_world::world(
-        &crate::timed_world::document(&["x", "y"], &PHASE_OPS),
-        crate::zone_search::TIMED,
-        &trap_body("false", ALWAYS_DONE),
-    );
-    let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("timed subject");
-    let graph = explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-        .expect("closed graph");
-    let claim = world
-        .package
-        .checked()
-        .state_graph_claims()
-        .iter()
-        .find(|claim| claim.name() == "Done")
-        .expect("Done");
-    let instance = fsl_eval::model_subject::ModelInstance {
-        population: world.request().universes[0].population.clone(),
-        key: "c".to_owned(),
-    };
-    let over = system
-        .bound_reference(claim.over().expect("over").object().clone(), &instance)
-        .expect("bound c");
-    let decide = |budget: u64| {
-        let limits = ZoneCheckLimits {
-            max_symbolic_transitions: budget,
-            ..ZoneCheckLimits::default()
-        };
-        decide_timed_state_graph(&timed, &graph, claim, Some(&over), limits, &Cancel::new())
-    };
-    assert!(decide(TOTAL).is_ok());
-    assert!(matches!(
-        decide(TOTAL - 1),
-        Err(ZoneCheckRefusal::Stopped(ZoneStop::LimitReached(
-            ZoneCheckLimit::MaxSymbolicTransitions(actual)
-        ))) if actual == TOTAL - 1
-    ));
 }
 
 /// The subject of the trap-before-pair order: phase 0 has two steps, `a` and
@@ -2284,15 +2359,19 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let limits = fsl_analyze::zone_check::ZoneCheckLimits::default();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the zone graph is explored");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = world
         .package
         .checked()
@@ -2302,15 +2381,23 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         .expect("the source package has the claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2318,9 +2405,9 @@ fn trap_and_pair_decision(guard: &str) -> fsl_analyze::zone_check::TimedStateGra
         claim,
         Some(&over),
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the claim is decided")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// For `unique path` a trap is taken before a path pair, and the evidence is
@@ -2402,15 +2489,19 @@ fn pair_order_decision(
         filament_semantic_value::checking::CheckMode::Kernel,
     );
     let system = world.system();
-    let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-        .expect("the source selects a timed model");
+    let timed = fsl_eval::simulation::model::TimedSystem::new(
+        &system,
+        "M",
+        &crate::route::TestRoot::new().exec(),
+    )
+    .expect("the source selects a timed model");
     let limits = fsl_analyze::zone_check::ZoneCheckLimits::default();
     let graph = fsl_analyze::zone_check::explore_timed_state_graph(
         &timed,
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the zone graph is explored");
+    .unwrap_or_else(|error| std::panic::panic_any(error));
     let claim = world
         .package
         .checked()
@@ -2420,15 +2511,23 @@ fn pair_order_decision(
         .expect("the source package has the claim");
     let parameter = claim.over().expect("the claim is over a call");
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+            fixture_bounds(),
+            fixture_storage(),
+        )
         .expect("enumerate claim instances")
         .into_iter()
         .next()
         .expect("one call instance");
     let over = system
-        .bound_reference(parameter.object().clone(), &instance)
+        .bound_reference(
+            fixture_declared_type(parameter.object()),
+            &instance,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("bind the claim instance");
     fsl_analyze::zone_check::decide_timed_state_graph(
         &timed,
@@ -2436,9 +2535,9 @@ fn pair_order_decision(
         claim,
         Some(&over),
         limits,
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
-    .expect("the claim is decided")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// A `unique path` pair is taken at the earliest node that has one, with that
@@ -2684,6 +2783,8 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
     let provision = SourceProvision::single(source_ref, &world.extra.unit);
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission = crate::analyze_cli_support::output_admission_for_limits(&limits);
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let engines = Engines::fsl().expect("the layer-A engines register");
     let selections = items
         .as_array()
@@ -2702,7 +2803,11 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                 .expect("the checked package contains the selected claim");
             let occurrence = claim.occurrence().expect("the claim has an occurrence");
             json!({
-                "node": fsl_foundation::node_wire::node_key_to_json(occurrence.node())
+                "node": fsl_foundation::node_wire::node_key_to_json(
+                    occurrence.node(),
+                    exec.bounds(),
+                    exec.builder(),
+                )
                     .expect("the claim node has an FR-364 wire spelling"),
                 "occurrence": {
                     "role": occurrence.origin().role().as_str(),
@@ -2744,10 +2849,11 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     form: &form,
                     method,
                 },
-                &filament_exact::Cancel::new(),
+                &Cancel::new(),
+                &exec,
                 &mut output_admission,
             )
-            .expect("the state-graph analysis request admits its output")
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("the selected state-graph claim builds an item")
         })
         .collect::<Vec<_>>();
@@ -2765,7 +2871,7 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                     .backend()
                     .expect("the graph item names its backend");
                 output_admission
-                    .admit_output_materialization(backend.as_str().len())
+                    .admit_projected_nodes(1)
                     .expect("the original request admits its output association identity");
                 let backend = backend.clone();
                 fsl_analyze::analyze::analyze_item(
@@ -2776,16 +2882,15 @@ fn fr852_gap_analyze(_name: &str, source: &str, items: Value) -> Fr852GapRun {
                         counterexample: fsl_analyze::analyze::Counterexample::StateGraph(graph),
                         wire: Ok(Value::Null),
                     }],
+                    &exec,
                     &mut output_admission,
                 )
-                .expect("the analyzed graph writes FR-286 and FR-393 evidence")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
             } else {
                 record
-                    .outcome_item(package, &mut output_admission)
+                    .outcome_item(package, &exec, &mut output_admission)
                     .expect("the analyzed claim writes an outcome")
-                    .unwrap_or_else(|error| {
-                        panic!("the outcome carries FR-286 and FR-393 evidence: {error}; {facts:?}")
-                    })
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
             };
             (
                 serde_json::to_value(outcome).expect("the outcome serializes"),
@@ -3076,14 +3181,18 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             filament_semantic_value::checking::CheckMode::Kernel,
         );
         let system = world.system();
-        let timed = fsl_eval::simulation::model::TimedSystem::new(&system, "M")
-            .expect("the source selects a timed model");
+        let timed = fsl_eval::simulation::model::TimedSystem::new(
+            &system,
+            "M",
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the source selects a timed model");
         let zones = fsl_analyze::zone_check::explore_timed_state_graph(
             &timed,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("zone exploration reaches the undefined state");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let claim = world
             .package
             .checked()
@@ -3093,15 +3202,23 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             .expect("the source package has the requested state-graph claim");
         let parameter = claim.over().expect("the claim is over a call");
         let instance = system
-            .instances(&filament_exact::ValueType::Reference(
-                parameter.object().clone(),
-            ))
+            .instances(
+                &filament_exact::ValueType::Reference(fixture_declared_type(parameter.object())),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("enumerate claim instances")
             .into_iter()
             .next()
             .expect("one call instance");
         let over = system
-            .bound_reference(parameter.object().clone(), &instance)
+            .bound_reference(
+                fixture_declared_type(parameter.object()),
+                &instance,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap_or_else(|error| std::panic::panic_any(error))
             .expect("bind the claim instance");
         let constraint = (variant == "U-C").then_some("C");
         let decision = fsl_analyze::zone_check::decide_timed_state_graph_with_constraint(
@@ -3111,9 +3228,9 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
             Some(&over),
             constraint,
             fsl_analyze::zone_check::ZoneCheckLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
-        .expect("decide the state-graph item");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         let fsl_analyze::zone_check::TimedStateGraphDecision::Undefined { reading, .. } = decision
         else {
             panic!("the undefined source refutes the item: {decision:?}");
@@ -3132,7 +3249,9 @@ fn fr852_gap_zone_decision_distinguishes_terminal_and_constraint_loci() {
                 .with_ordinal(terminal.ordinal);
                 system.terminal_locus(&model)
             }
-            "constraint" => system.state_clause_locus("C"),
+            "constraint" => system
+                .state_clause_locus("C", &crate::route::TestRoot::new().exec())
+                .expect("the source locus fits"),
             _ => panic!("known source locus: {source_locus}"),
         };
         if source_locus == "terminal" {
@@ -3206,57 +3325,3 @@ fn fr852_gap_digital_clocks_declines_with_invalid_input_for_all_sources() {
         );
     }
 }
-
-/// A terminal reading that exhausts the evaluation meter returns no graph,
-/// naming the stop, and never a graph that reads the state as defined.
-#[trace("TC-2412", "FR-852-AC-35")]
-#[test]
-fn a_stopped_terminal_reading_refuses_the_graph() {
-    use filament_exact::{Cancel, ScalarLimits};
-    use fsl_analyze::zone_check::{explore_timed_state_graph, ZoneCheckLimits, ZoneCheckRefusal};
-    use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
-
-    // Every conjunct is true, so the whole predicate is read at each
-    // terminal state, at far more work than any guard or invariant.
-    let costly = vec!["self.phase >= 0"; 64].join(" and ");
-    let terminal = format!("\nterminal Done using v on M when {{ {costly} }};\n");
-    let explore = |declarations: &str, work_units| {
-        let source = unit(false) + declarations;
-        let body = source
-            .split_once("model M = \"test/timed\";\n")
-            .map(|(_, body)| body)
-            .expect("the timed fixture has a model declaration");
-        let world = crate::timed_world::world(
-            &crate::zone_search::rpc_document(),
-            crate::zone_search::TIMED,
-            body,
-        );
-        let mut request = world.request();
-        request.limits.meter = ScalarLimits {
-            work_units,
-            ..crate::timed_world::METER
-        };
-        let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::new(&system, "M").expect("timed subject");
-        explore_timed_state_graph(&timed, ZoneCheckLimits::default(), &Cancel::new())
-            .map(|graph| graph.nodes.len())
-            .map_err(Box::new)
-    };
-    assert!(explore(&terminal, crate::timed_world::METER.work_units).is_ok());
-    // The budget covers the subject without the declaration, so the stop
-    // below is the terminal reading's.
-    assert!(explore("", COSTLY_TERMINAL_BUDGET).is_ok());
-    let refused = explore(&terminal, COSTLY_TERMINAL_BUDGET);
-    let Some(ZoneCheckRefusal::NativeConstruction(stop)) = refused.as_ref().err().map(Box::as_ref)
-    else {
-        panic!("the stopped reading refuses the exploration: {refused:?}");
-    };
-    assert_eq!(
-        stop.cause.to_string(),
-        "resource_exhausted/insufficient-next-charge"
-    );
-}
-
-/// Work units that cover every step of the subject above but not its terminal
-/// predicate.
-const COSTLY_TERMINAL_BUDGET: u64 = 100;

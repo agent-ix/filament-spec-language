@@ -3,7 +3,7 @@
 //! replay from an `Input` assignment and from a witness value text, and
 //! refuse by kind, by domain and at the request's limits.
 
-use filament_exact::{Integer, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::supplied_stop::{
     AttemptedCount, SuppliedEvent, SuppliedLimitKind, SuppliedPhase, SuppliedStop,
@@ -13,6 +13,7 @@ use ix_trace_rs::trace;
 use super::*;
 use crate::replay_composite::{fixture, fixture_with_raised_limits, int, model_fixture, Fixture};
 use fsl_replay_base::witness::{QuantityMagnitude, WitnessBinding, WitnessField, WitnessSlot};
+use fsl_replay_base::test_support::prelude::*;
 
 fn field(name: &str, slot: WitnessSlot) -> WitnessField {
     WitnessField {
@@ -85,8 +86,7 @@ fn outer(fixture: &Fixture, a: WitnessValue, s: Vec<WitnessValue>) -> WitnessVal
 fn tc_906_a_nested_composite_counterexample_replays_on_both_arms() {
     let fixture = fixture(NESTED);
     for result in fixture.both("p", outer(&fixture, int(7), vec![int(1), int(2)])) {
-        let result = assert_reproduced(result);
-        assert!(result.charges().work_units > 0);
+        assert_reproduced(result);
     }
     for result in fixture.both("p", outer(&fixture, int(3), vec![int(1), int(2)])) {
         let result = result.expect("the replay runs");
@@ -180,7 +180,7 @@ fn tc_906_a_value_the_declared_type_does_not_admit_refuses_by_kind() {
         ),
     ];
     for (what, value) in cases {
-        for result in fixture.both("p", value.clone()) {
+        for result in fixture.both("p", value) {
             assert_wrong_kind(result, what);
         }
     }
@@ -195,10 +195,10 @@ fn tc_906_a_set_holding_numerically_equal_decimals_refuses() {
         "function g using v(v: Set<Decimal[0, 100; 0, 2; exact]>[0, 3]): Boolean pure { false }\n",
     );
     let decimal = |coefficient: i64, scale: i64| WitnessValue::Decimal {
-        coefficient: Integer::from(coefficient),
-        scale: Integer::from(scale),
+        coefficient: fixture_integer_value(i128::from(coefficient)),
+        scale: fixture_integer_value(i128::from(scale)),
     };
-    let texts = |set: WitnessValue| set.to_value_text().unwrap();
+    let texts = |set: WitnessValue| super::bounded_witness_text(&set);
     let duplicated = WitnessValue::Set(vec![decimal(10, 1), decimal(100, 2)]);
     assert_ne!(
         texts(WitnessValue::Set(vec![decimal(10, 1)])),
@@ -219,10 +219,16 @@ fn tc_906_a_set_holding_numerically_equal_decimals_refuses() {
 /// The smallest `value_occurrences` limit under which `value`'s replay makes
 /// its call, and the result it settles at one below.
 fn occurrence_boundary(fixture: &Fixture, value: &WitnessValue) -> (u64, ReplayResult) {
+    let context = FixtureContext::new();
     let mut below = None;
     for limit in 0..200_u64 {
-        let mut wire = fixture.input("p", value.clone());
-        wire.accounting_limits.value_occurrences = limit;
+        let mut wire = fixture.input(
+            "p",
+            value
+                .checked_copy(context.bounds(), context.storage())
+                .expect("the fixture value copies within bounds"),
+        );
+        wire.value_limits.value_occurrences = limit;
         let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
         let pre_call = result
             .pre_call_limit()
@@ -255,104 +261,16 @@ fn tc_906_the_occurrence_limit_stops_the_replay_before_the_call() {
     assert_eq!(limit.limit_kind, SuppliedLimitKind::ValueOccurrences);
     assert_eq!(limit.limit, fits - 1);
     assert_eq!(limit.next_charge, fits, "the count reached");
-    assert!(
-        below.limit().is_none(),
-        "no kernel Incomplete, no FunctionCall"
-    );
     assert_eq!(below.category(), Category::Incomplete);
     assert!(matches!(
         below.disagreement(),
         Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
     ));
-    assert_eq!(below.charges().work_units, 0, "no call, no charge");
-
-    let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.value_occurrences = fits;
+    let mut raised = fixture.input("p", outer(&fixture, int(7), vec![int(1), int(2)]));
+    raised.value_limits.value_occurrences = fits;
     let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
+    assert_eq!(raised.category(), Category::Success);
 }
-
-/// FR-098-AC-9 (TC-906): a request whose `work_units` is below the
-/// argument's node count settles the same way, naming `work_units`.
-#[trace("TC-906", "FR-098-AC-9")]
-#[test]
-fn tc_906_the_node_limit_stops_the_replay_before_the_call() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    // Outer, i, a, b, o and its payload, s and its two elements.
-    let nodes = 9_u64;
-    let mut wire = fixture.input("p", value.clone());
-    wire.accounting_limits.work_units = nodes - 1;
-    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
-    let stop = result.pre_call_limit().expect("the pre-call limit record");
-    let limit = stop.limit().expect("a limit");
-    assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
-    assert_eq!(stop.context.event, Some(SuppliedEvent::ConvertedNode));
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert_eq!(limit.counter, AttemptedCount::Count(nodes));
-    assert!(
-        result.limit().is_none(),
-        "no kernel Incomplete, no FunctionCall"
-    );
-    assert_eq!(result.category(), Category::Incomplete);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-    assert_eq!(result.charges().work_units, 0);
-
-    let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.work_units = 10_000;
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
-}
-
-/// FR-255-AC-10 (TC-921): a `stage_limits` entry `accounting.work_units` is the
-/// call's `work_units` whatever the request's accounting limits give it,
-/// and every other counter keeps the request's value; for FR-098-AC-9's
-/// counterexample the entry one below the node count settles `NoValue`
-/// naming `work_units`, and raised to fit the replay runs.
-#[trace("TC-921", "FR-255-AC-10")]
-#[test]
-fn tc_921_a_stage_limits_counter_entry_sets_the_budget() {
-    let fixture = fixture(NESTED);
-    let value = outer(&fixture, int(7), vec![int(1), int(2)]);
-    let nodes = 9_u64;
-    let mut wire = fixture.input("p", value.clone());
-    wire.accounting_limits.work_units = 10_000;
-    wire.stage_limits
-        .insert("accounting.work_units".to_owned(), nodes - 1);
-    let request = fsl_replay_certificate_check::request::decoder::decode(wire.clone(), ReplayLimits::default()).expect("decodes");
-    assert_eq!(request.accounting_limits().work_units, nodes - 1);
-    assert_eq!(
-        request.accounting_limits().value_occurrences,
-        wire.accounting_limits.value_occurrences
-    );
-    let result = replay(wire, ReplayLimits::default()).expect("the replay runs");
-    let limit = result
-        .pre_call_limit()
-        .and_then(SuppliedStop::limit)
-        .expect("the pre-call limit");
-    assert_eq!(limit.limit_kind, SuppliedLimitKind::WorkUnits);
-    assert_eq!(limit.limit, nodes - 1);
-    assert!(matches!(
-        result.disagreement(),
-        Some(fsl_replay_base::result::DisagreementCause::NoValue { .. })
-    ));
-
-    let mut raised = fixture.input("p", value.clone());
-    raised.accounting_limits.work_units = 0;
-    raised
-        .stage_limits
-        .insert("accounting.work_units".to_owned(), 10_000);
-    let raised = assert_reproduced(replay(raised, ReplayLimits::default()));
-    let unlimited = assert_reproduced(replay(fixture.input("p", value), ReplayLimits::default()));
-    assert_eq!(raised.charges(), unlimited.charges());
-}
-
 
 const LEAVES: &str = "enum Color { BLUE, GREEN, RED }\n\
      enum Shade { DARK, LIGHT }\n\
@@ -377,12 +295,12 @@ fn tc_906_leaf_families_replay_and_refuse_by_kind_and_domain() {
     };
     let text = |value: &str| WitnessValue::Text(value.to_owned());
     let rational = |numerator: i64, denominator: i64| WitnessValue::Rational {
-        numerator: Integer::from(numerator),
-        denominator: Integer::from(denominator),
+        numerator: fixture_integer_value(i128::from(numerator)),
+        denominator: fixture_integer_value(i128::from(denominator)),
     };
     let decimal = |coefficient: i64, scale: i64| WitnessValue::Decimal {
-        coefficient: Integer::from(coefficient),
-        scale: Integer::from(scale),
+        coefficient: fixture_integer_value(i128::from(coefficient)),
+        scale: fixture_integer_value(i128::from(scale)),
     };
 
     let witness = |function: &str, value: WitnessValue| {
@@ -426,15 +344,21 @@ fn tc_906_leaf_families_replay_and_refuse_by_kind_and_domain() {
 fn convert_one(
     declared: &ValueType,
     value: &WitnessValue,
-    limits: &ScalarLimits,
+    limits: &ValueLimits,
 ) -> Result<filament_exact::Value, argument::Stopped> {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
+    let context = FixtureContext::new().with_limits(*limits);
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
+    )
+    .expect("a bounded supplied run");
     let converted = argument::convert_arguments(
         &fixture.compiled.package,
         std::slice::from_ref(declared),
         std::slice::from_ref(value),
-        limits,
-        &mut default_run(),
+        &mut run,
         &argument::ReferenceModel::unselected(),
     );
     converted.map(|mut converted| converted.values.remove(0))
@@ -447,30 +371,30 @@ fn convert_one(
 #[trace("TC-906", "FR-098-AC-10")]
 #[test]
 fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
-    let declared_unit = filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(7));
+    let declared_unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
     let declared = ValueType::Quantity(declared_unit.clone());
     let quantity = |unit: filament_exact::UnitId| WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
-            coefficient: Integer::from(15_i64),
-            scale: Integer::from(1_i64),
+            coefficient: fixture_integer_value(15),
+            scale: fixture_integer_value(1),
         },
         unit,
     };
     let converted =
-        convert_one(&declared, &quantity(declared_unit.clone()), &UNLIMITED).expect("converts");
+        convert_one(&declared, &quantity(declared_unit.clone()), &fsl_replay_base::limits::default_value_limits()).expect("converts");
     let filament_exact::Value::Quantity(converted) = converted else {
         panic!("a quantity");
     };
     assert_eq!(
         converted.magnitude(),
-        &filament_exact::Rational::new(Integer::from(3_i64), Integer::from(2_i64)).unwrap(),
+        &fixture_rational(3, 2),
         "1.5 converts exactly"
     );
     assert_eq!(converted.unit(), &declared_unit);
     let refused = convert_one(
         &declared,
-        &quantity(filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(8))),
-        &UNLIMITED,
+        &quantity(filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(8))),
+        &fsl_replay_base::limits::default_value_limits(),
     );
     assert_eq!(
         refused.as_ref().err().and_then(refused_parameter),
@@ -486,24 +410,30 @@ fn tc_906_a_quantity_converts_in_its_declared_unit_only() {
 #[test]
 fn tc_906_a_decimal_magnitude_scale_stops_at_the_request_limit() {
     let fixture = fixture("function t using v(b: Boolean): Boolean pure { b }\n");
-    let declared_unit = filament_exact::UnitId::declared(fsl_replay_base::test_support::fixture_node(7));
+    let declared_unit = filament_exact::UnitId::Declared(fsl_replay_base::test_support::fixture_node(7));
     let value = WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
-            coefficient: Integer::from(1_i64),
-            scale: Integer::from(1_000_000_000_i64),
+            coefficient: fixture_integer_value(1),
+            scale: fixture_integer_value(1_000_000_000),
         },
         unit: declared_unit.clone(),
     };
-    let limits = ScalarLimits {
+    let limits = ValueLimits {
         scale_expansion: 64,
-        ..UNLIMITED
+        ..fsl_replay_base::limits::default_value_limits()
     };
+    let context = FixtureContext::new().with_limits(limits);
+    let mut run = filament_semantic_value::supplied_stop::SuppliedRun::new(
+        filament_semantic_value::supplied_stop::SuppliedLimits::default(),
+        context.bounds().clone(),
+        context.storage().clone(),
+    )
+    .expect("a bounded supplied run");
     let stopped = argument::convert_arguments(
         &fixture.compiled.package,
         &[ValueType::Quantity(declared_unit)],
         &[value],
-        &limits,
-        &mut default_run(),
+        &mut run,
         &argument::ReferenceModel::unselected(),
     );
     let Err(argument::Stopped::Supplied(
@@ -613,7 +543,7 @@ impl DeepSum {
             package: fsl_replay_base::request::package::ReplayPackage::read(&self.package_bytes, 1 << 30)
                 .expect("actual emitted replay package"),
             replay_target: self.target.clone(),
-            source,
+            source: std::sync::Arc::new(source),
             invocation,
             observation,
             source_invocation,
@@ -623,7 +553,7 @@ impl DeepSum {
             obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(2), None, 0),
             backend: "kani-backend-1".to_owned(),
             state_environment: StateEnvironment::new(vec![]),
-            accounting_limits: UNLIMITED,
+            value_limits: fsl_replay_base::limits::default_value_limits(),
             stage_limits: BTreeMap::new(),
             supplied_limits: None,
             object_environment: None,
@@ -640,7 +570,7 @@ impl DeepSum {
     /// A request carrying the 100,000-long list as a witness entry.
     fn witness(&self) -> ReplayRequestWire {
         let value = list(self.record.clone(), DEEP_TERMS);
-        let text = value.to_value_text().unwrap();
+        let text = super::bounded_witness_text(&value);
         let transcript = format!(
             "<<<assertion|small|c|{}={text}>>>",
             fsl_replay_base::test_support::pn(&self.parameter)
@@ -691,7 +621,7 @@ fn tc_736_a_100000_term_source_is_refused_at_the_default_stage_limits() {
 /// request whose source holds a function with a 100,000-term sum over a
 /// recursive list parameter, whose assignment (and witness entry) carries a
 /// 100,000-long recursive list, whose `stage_limits` carries raised `s1.*`,
-/// `s3.*`, `i2.*` and `emit.output_bytes` settings, and whose
+/// `s3.*` and `i2.*` input-admission settings, and whose
 /// `replay.input_bytes` is raised to fit, replays to the proving run's
 /// verdict.
 #[trace("TC-736", "FR-263-AC-1")]
@@ -707,16 +637,12 @@ fn tc_736_a_100000_term_source_and_list_replay_to_the_proving_verdict() {
                 "s1.input_bytes",
                 "s1.tokens",
                 "s1.nodes",
-                "s1.work_units",
                 "s3.nodes",
                 "s3.input_bytes",
-                "s3.work_units",
-                "emit.output_bytes",
                 "i2.input_bytes",
                 "i2.nodes",
                 "i2.edges",
                 "i2.occurrences",
-                "i2.work_units",
             ]
             .map(|name| {
                 let bound = if name == "s1.input_bytes" {
@@ -758,14 +684,14 @@ fn tc_736_a_100000_long_list_replays_under_the_raised_input_bound() {
         let value = list(fixture.record_id("List"), 100_000);
         let witness = fixture.witness("big", &value);
         assert!(matches!(
-            replay(witness.clone(), ReplayLimits::default()),
+            replay(witness.fixture_copy(), ReplayLimits::default()),
             Err(ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(exceeded)))
                 if exceeded.bound == fsl_replay_base::bounds::DEFAULT_REPLAY_INPUT_BYTES
         ));
         assert_reproduced(replay(witness, raised));
         let input = fixture.input("big", value);
         assert!(matches!(
-            replay(input.clone(), ReplayLimits::default()),
+            replay(input.fixture_copy(), ReplayLimits::default()),
             Err(ReplayRefusal::Request(ReplayRequestRefusal::BoundExceeded(
                 _
             )))
@@ -797,20 +723,23 @@ fn tc_906_a_reference_replays_by_identity_and_a_dereference_completes_no_value()
     };
     // The universe of the declared `Reference<M::Widget>`; a reference is
     // foreign when its universe is not that one (FR-098).
+    let package_bytes = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../tests/fixtures/spine-model.semantic-ir.json"
+    ))
+    .unwrap();
+    let packages = super::bounded_package_input([package_bytes.as_slice()]);
+    let context = FixtureContext::new();
     let universe = fsl_semantics::model::observation::population_universe_for(
         fixture.compiled.package.checked().model_selections(),
-        &fsl_model_intake::package_input([std::fs::read(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../tests/fixtures/spine-model.semantic-ir.json"
-        ))
-        .unwrap()
-        .as_slice()])
-        .unwrap(),
+        &packages,
         SpineLimits::default().model,
         match fixture.declared("rw") {
             ValueType::Reference(ref object_type) => object_type.clone(),
             other => panic!("rw takes a reference, not {other:?}"),
         },
+        context.bounds(),
+        context.storage(),
     )
     .expect("the declared object type has a universe");
     let reference =
@@ -883,13 +812,11 @@ fn convert_via_witness(
     let transcript = format!(
         "<<<assertion|h|c|{}={}>>>",
         fsl_replay_base::test_support::pn(&parameter),
-        value.to_value_text().unwrap()
+        super::bounded_witness_text(&value)
     );
-    let decoded = Witness::parse(transcript)
-        .unwrap()
-        .decode(&[binding])
+    let decoded = super::decode_test_witness(&Witness::parse(transcript).unwrap(), &[binding])
         .expect("the entry decodes");
-    convert_one(declared, &decoded[0], &UNLIMITED)
+    convert_one(declared, &decoded[0], &fsl_replay_base::limits::default_value_limits())
 }
 
 /// The typed refusal a native payload carries: its parameter, its catalog
@@ -915,6 +842,7 @@ fn payload_refusal(
             ),
             other => panic!("expected a native payload refusal, got {other:?}"),
         },
+        argument::Stopped::Kernel(_) => panic!("expected a native payload refusal, not a kernel stop"),
         other @ argument::Stopped::Supplied(_) => {
             panic!("expected a native payload refusal, got {other:?}")
         }
@@ -928,7 +856,7 @@ fn both_arms(
     value: &WitnessValue,
 ) -> [Result<filament_exact::Value, argument::Stopped>; 2] {
     [
-        convert_one(declared, value, &UNLIMITED),
+        convert_one(declared, value, &fsl_replay_base::limits::default_value_limits()),
         convert_via_witness(declared, value),
     ]
 }
@@ -1067,11 +995,33 @@ fn tc_1028_another_kind_at_a_native_parameter_is_wrong_value_kind() {
         (ValueType::Integer, timestamp("0")),
         (ValueType::Boolean, uuid(UUID_TEXT)),
     ] {
-        let Err(stopped) = convert_one(&declared, &value, &UNLIMITED) else {
+        let Err(stopped) = convert_one(&declared, &value, &fsl_replay_base::limits::default_value_limits()) else {
             panic!("{declared:?}: expected a refusal");
         };
         assert_eq!(refused_parameter(&stopped), Some(0), "{declared:?}");
     }
+}
+
+fn compile_admitted_fixture(
+    source: &str,
+) -> fsl_replay_spine::spine::EmittedUnit<fsl_replay_spine::admitted::AdmittedContext> {
+    let exec = fsl_replay_spine::route::route_exec(fsl_replay_base::test_support::fixture_bounds());
+    crate::compile_entry::compile_admitted(
+        fsl_replay_spine::spine::compile::CompileRequest::new(
+            fsl_replay_spine::spine::compile::CompileUnit {
+                source: SourceIdentity::new(AUTHORITY, IDENTITY),
+                package_name: "fixture".to_owned(),
+                path: IDENTITY,
+                bytes: source.as_bytes(),
+            },
+            &Default::default(),
+            &fsl_replay_spine::spine::DependencyInput::default(),
+            fsl_replay_base::limits::spine_limits::StageLimits::default(),
+            ReplayLimits::default(),
+        ),
+        &exec,
+    )
+    .expect("the unit compiles")
 }
 
 /// FR-396-AC-5 (TC-1090): the record and tuple keys `compile_admitted`
@@ -1085,30 +1035,17 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
          record Holder { flag: Boolean; pair: Pair; }\n\
          function p using v(x: Holder): Boolean pure { x.flag }\n",
     );
-    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: fixture.source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        ReplayLimits::default(),
-    ))
-    .expect("the unit compiles");
+    let admitted = compile_admitted_fixture(&fixture.source);
     let find = |name: &str| {
         admitted
             .context()
             .composites()
             .find(|composite| composite.qualified_name().last().map(String::as_str) == Some(name))
-            .cloned()
             .expect("an admitted composite")
     };
     let (pair, holder) = (find("Pair"), find("Holder"));
-    let id = |key: filament_exact::NodeKey| key.clone();
-    assert_eq!(id(holder.key().clone()), fixture.record_id("Holder"));
+    let holder_key = holder.key().clone();
+    assert_eq!(holder_key, fixture.record_id("Holder"));
     let value = |pair: NodeKey, holder: NodeKey| WitnessValue::Record {
         declaration: holder,
         fields: vec![
@@ -1122,7 +1059,8 @@ fn admitted_composite_keys_are_the_keys_replay_converts_against() {
             ),
         ],
     };
-    for result in fixture.both("p", value(id(pair.key().clone()), id(holder.key().clone()))) {
+    let pair_key = pair.key().clone();
+    for result in fixture.both("p", value(pair_key, holder_key)) {
         assert_reproduced(result);
     }
 }
@@ -1138,35 +1076,22 @@ fn admitted_union_node_is_what_replay_converts_a_union_witness_against() {
          function p using v(x: Shape): Boolean pure \
          { case x { Empty: false; Circle(r): r > 3; } }\n",
     );
-    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: fixture.source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        ReplayLimits::default(),
-    ))
-    .expect("the unit compiles");
+    let admitted = compile_admitted_fixture(&fixture.source);
     let shape = admitted
         .context()
         .composites()
         .find(|composite| composite.qualified_name().last().map(String::as_str) == Some("Shape"))
-        .cloned()
         .expect("the admitted union");
     let member = shape.union_members().expect("members")[1]
         .identifier()
         .to_owned();
-    let id = |key: filament_exact::NodeKey| key.clone();
+    let shape_node = shape.node().clone();
     let value = |declaration: NodeKey| WitnessValue::Union {
         declaration,
         member: member.clone(),
         components: vec![int(2)],
     };
-    for result in fixture.both("p", value(id(shape.node().clone()))) {
+    for result in fixture.both("p", value(shape_node)) {
         assert_reproduced(result);
     }
 }
@@ -1184,32 +1109,24 @@ fn admitted_unit_ids_are_the_units_replay_converts_against() {
          unit km : Length = rational(1000, 1) * m;\n\
          function p using v(x: Quantity<m>): Boolean pure { false }\n",
     );
-    let admitted = crate::compile_entry::compile_admitted(fsl_replay_spine::spine::compile::CompileRequest::new(
-        fsl_replay_spine::spine::compile::CompileUnit {
-            source: SourceIdentity::new(AUTHORITY, IDENTITY),
-            package_name: "fixture".to_owned(),
-            path: IDENTITY,
-            bytes: fixture.source.as_bytes(),
-        },
-        &Default::default(),
-        &fsl_replay_spine::spine::DependencyInput::default(),
-        fsl_replay_base::limits::spine_limits::StageLimits::default(),
-        ReplayLimits::default(),
-    ))
-    .expect("the unit compiles");
+    let admitted = compile_admitted_fixture(&fixture.source);
     let unit_id = |name: &str| {
-        admitted
-            .context()
-            .units()
-            .find(|unit| unit.qualified_name().last().map(Identifier::as_str) == Some(name))
-            .expect("an admitted unit")
-            .id()
-            .clone()
+        filament_exact::UnitId::Declared(
+            admitted
+                .context()
+                .units()
+                .find(|unit| unit.qualified_name().last().map(Identifier::as_str) == Some(name))
+                .expect("an admitted unit")
+                .id()
+                .declared_key()
+                .expect("the admitted unit is declared")
+                .clone(),
+        )
     };
     let quantity = |unit: filament_exact::UnitId| WitnessValue::Quantity {
         magnitude: QuantityMagnitude::Decimal {
-            coefficient: Integer::from(15_i64),
-            scale: Integer::from(1_i64),
+            coefficient: fixture_integer_value(15),
+            scale: fixture_integer_value(1),
         },
         unit,
     };
@@ -1244,7 +1161,12 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
     };
     let types = fixture.compiled.package.checked().scope().types();
     let shape = types
-        .composite(span.clone())
+        .composite(
+            span,
+            &fsl_replay_base::test_support::fixture_bounds(),
+            &fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("composite lookup is bounded")
         .expect("a declared record")
         .shape();
     let filament_semantic_value::declaration::CompositeShape::Record(fields) = shape else {
@@ -1259,8 +1181,8 @@ fn tc_906_a_replayed_value_beyond_a_unit_bound_refuses_before_the_call() {
             "d",
             WitnessValue::Quantity {
                 magnitude: QuantityMagnitude::Rational {
-                    numerator: Integer::from(magnitude),
-                    denominator: Integer::from(1_i64),
+                    numerator: fixture_integer_value(i128::from(magnitude)),
+                    denominator: fixture_integer_value(1),
                 },
                 unit: ms.clone(),
             },

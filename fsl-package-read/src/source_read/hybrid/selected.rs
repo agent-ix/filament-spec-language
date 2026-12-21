@@ -4,7 +4,6 @@
 use std::cell::{OnceCell, RefCell};
 
 use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource, TemporalClauseName};
-use filament_exact::{Origin, Role};
 use ix_trace_rs::implements;
 
 use super::*;
@@ -244,7 +243,7 @@ impl PackageHybridReader<'_> {
             graph: prepared_wire,
             positions: BTreeMap::new(),
             functions: None,
-            native: Some(native),
+            route: Route::Native(native),
             limit: 0,
             used: std::cell::Cell::new(0),
         };
@@ -259,7 +258,9 @@ impl PackageHybridReader<'_> {
         reader.native_result(native.storage(1, std::mem::size_of::<SelectedHybrid>()))?;
         let occurrence = OccurrenceKey::new(
             reader.key(&row.declaration)?,
-            Origin::new(Role::new("claim"), row.occurrence),
+            reader.exact(|bounds, storage| {
+                crate::exact::origin("claim", row.occurrence, bounds, storage)
+            })?,
         );
         let model = ReadHybridModel {
             node: reader.key(&model_node.node_id)?,

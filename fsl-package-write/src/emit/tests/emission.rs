@@ -37,6 +37,7 @@ pub(super) fn emit_checked_with_typed_graph(
     let emission = {
         let probe = std::cell::RefCell::new(crate::test_support::EmissionProbe::new(&mut observer));
         crate::emit(package, &crate::EmitRequest::new(ceiling()).probe(&probe))
+            .map(owned)
             .expect("the package emits")
     };
     (
@@ -50,12 +51,25 @@ pub(super) fn emit_checked_with_limits(
     package: &CheckedPackage,
     limits: crate::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    if crate::has_original_source_operation(package) {
-        crate::original_source_operation(package)?
-            .emit(&crate::EmitRequest::new(limits))
-    } else {
-        crate::emit(package, &crate::EmitRequest::new(limits))
-    }
+    let emit = |request: &crate::EmitRequest<'_>| {
+        if crate::has_original_source_operation(package) {
+            crate::original_source_operation(package)?.emit(request)
+        } else {
+            crate::emit(package, request)
+        }
+    };
+    // The ordinary request remembers its emission on the package, as a test
+    // after this one may read; an observed request is not remembered, so the
+    // caller holds the only owner of the emission returned.
+    emit(&crate::EmitRequest::new(limits))?;
+    let mut observer = |_: crate::test_support::EmitProbeEvent<'_>| {};
+    let probe = std::cell::RefCell::new(crate::test_support::EmissionProbe::new(&mut observer));
+    emit(&crate::EmitRequest::new(limits).probe(&probe)).map(owned)
+}
+
+/// The emission itself, which nothing else holds.
+fn owned(emission: std::sync::Arc<Emission>) -> Emission {
+    std::sync::Arc::into_inner(emission).expect("an unremembered emission has one owner")
 }
 
 pub(super) fn protocol_results(
@@ -73,7 +87,7 @@ pub(super) fn emit_package(
     package: &CheckedPackage,
     regions: impl Fn(&Location) -> Option<SourceRegion>,
 ) -> Result<Emission, EmitRefusal> {
-    if crate::has_original_source_operation(package) {
+    let emission = if crate::has_original_source_operation(package) {
         crate::original_source_operation(package)?
             .emit(&crate::EmitRequest::new(ceiling()).regions(&regions))
     } else {
@@ -81,5 +95,6 @@ pub(super) fn emit_package(
             package,
             &crate::EmitRequest::new(ceiling()).regions(&regions),
         )
-    }
+    };
+    emission.map(owned)
 }

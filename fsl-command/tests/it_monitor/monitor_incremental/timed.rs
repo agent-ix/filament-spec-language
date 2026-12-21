@@ -3,8 +3,9 @@
 
 use super::*;
 use fsl_package::number::ExactRational;
-use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay::spine::TimedObservation;
+use fsl_replay_base::test_support::prelude::*;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 
 #[path = "../../../../fsl-analyze/tests/support/timed_world.rs"]
 mod timed_world;
@@ -27,7 +28,36 @@ temporal Fraction using t over (r: Reading) clock "plant" on origin {
 "#;
 
 fn stamp(n: i64, d: i64) -> ExactRational {
-    ExactRational::new(n, d).unwrap()
+    ExactRational::new(n, d).expect("the test stamp is reduced with a positive denominator")
+}
+
+#[test]
+#[trace("FR-643-AC-15")]
+fn a_deadline_at_a_through_commit_leaves_the_timed_session_unchanged() {
+    let world = world_source(SOURCE);
+    let mut session = world
+        .open(&["Ack"], MonitorTraceKind::Timed, None, 2)
+        .unwrap();
+    feed(&mut session, true, false, stamp(0, 1)).unwrap();
+    let saved = session.checkpoint().unwrap();
+    let cancel = Cancel::new();
+    let result = session.assert_through_with_checkpoint(stamp(250, 1), &cancel, &|| {
+        cancel.cancel(filament_exact::CancelCause::Deadline)
+    });
+    assert!(matches!(
+        result,
+        Err(StageFailure::Cancelled(
+            filament_exact::CancelCause::Deadline
+        ))
+    ));
+    assert_eq!(session.checkpoint().unwrap().as_bytes(), saved.as_bytes());
+    let step = session
+        .assert_through(stamp(250, 1), &Cancel::new())
+        .unwrap();
+    assert_eq!(
+        step.statuses[0].1.record().verdict,
+        MonitorVerdict::Violated
+    );
 }
 
 fn sample(req: bool, ack: bool) -> String {
@@ -58,9 +88,7 @@ fn batch(
     positions: &[(bool, bool, ExactRational)],
     through: Option<ExactRational>,
 ) -> fsl_replay_clause::spine::clause::ClauseRunReport {
-    let rational = |value: ExactRational| {
-        filament_exact::Rational::new(value.numerator().into(), value.denominator().into()).unwrap()
-    };
+    let rational = |value: ExactRational| fixture_rational(value.numerator(), value.denominator());
     let trace = TraceInput::Timed {
         prefix: positions
             .iter()
@@ -89,14 +117,12 @@ fn batch(
         model_limits: ModelNormalizationLimits::default(),
         snapshots: &DocumentProvision::new(),
         observation_limits: ObservationLimits::default(),
-        accounting: UNLIMITED,
         name,
         trace: &trace,
         over: None,
         ledger: None,
         sources: &world.sources,
         authentication: Some(authentication.temporal()),
-        cancel: &Cancel::new(),
     })
 }
 
@@ -160,10 +186,8 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[test]
 #[trace("TC-2320", "FR-820-AC-3")]
 fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
-    use fsl_replay::spine::{
-        CarriedClauseLimits, ClauseTraceKind, OverObject,
-    };
-    use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+    use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
+    use fsl_replay_clause::spine::clause::ClauseOpen;
 
     let document = timed_world::document(&[], &[]);
     let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";
@@ -216,12 +240,8 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         limits: CarriedClauseLimits {
             model: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
-            accounting: filament_exact::ScalarLimits {
-                work_units: 3,
-                ..UNLIMITED
-            },
-            max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+            max_window_values: 0,
+            covered_positions: 0,
         },
     };
     let cancel = Cancel::new();
@@ -241,7 +261,11 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         .expect("advances");
     assert!(matches!(
         advance.report.disposition,
-        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::Incomplete(_))
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::WindowLimitReached {
+            limit: "max_window_values",
+            value: 0,
+            setting: "monitor.max_window_values",
+        })
     ));
 
     let bytes = state.to_bytes().expect("writes");
@@ -249,7 +273,6 @@ fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
         ClauseState::from_bytes(&world.package, node, &open, &bytes, &cancel).expect("reads back");
     assert_eq!(members(&resumed.report()), members(&state.report()));
 }
-
 #[test]
 #[trace("FR-643-AC-10", "FR-643-AC-4")]
 fn through_decides_a_deadline_and_resumes_with_the_same_counted_call() {
@@ -305,6 +328,98 @@ fn through_decides_a_deadline_and_resumes_with_the_same_counted_call() {
         original.statuses[0].1.record().verdict,
         MonitorVerdict::Violated
     );
+}
+
+/// FR-820-AC-3: a timed window-bound checkpoint keeps its result on readback.
+#[test]
+#[trace("TC-2320", "FR-820-AC-3", "FR-194-AC-1")]
+fn a_timed_window_limited_snapshot_reads_back_from_its_checkpoint() {
+    use fsl_replay::spine::{CarriedClauseLimits, ClauseTraceKind, OverObject};
+    use fsl_replay_clause::spine::clause::ClauseOpen;
+
+    let document = timed_world::document(&[], &[]);
+    let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";
+    let body = "dimension Time;\n\
+        unit ms : Time = rational(1, 1);\n\
+        time M dense unit ms;\n\
+        temporal Timed using tt over (c: M::Call) clock \"model-time\" on origin { \
+            always (count over past[0 ms, 10 ms] min_count 0 <= 1) }\n";
+    let world = timed_world::world(&document, profiles, body);
+    let text = timed_world::unit_text(timed_world::PACKAGE, profiles, body);
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        SourceIdentity::new("test", "fr-239"),
+        "fr-239.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .expect("the unit parses");
+    let sources = [parsed.source().clone()];
+    let request = world.request();
+    let (reference, snapshot) = world
+        .documents
+        .snapshots
+        .iter()
+        .next()
+        .expect("initial snapshot is provisioned");
+    let node = world
+        .package
+        .checked()
+        .temporal_clauses()
+        .iter()
+        .find(|node| node.clause().name() == "Timed")
+        .expect("the timed clause is declared");
+    let open = ClauseOpen {
+        kind: ClauseTraceKind::Timed,
+        lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+        binding: None,
+        cover: None,
+        ledger: None,
+        sources: &sources,
+        authentication: None,
+        packages: request.packages,
+        over: Some(OverObject {
+            population: fsl_semantics::model::key::PopulationKey::decode(timed_world::ident(
+                "calls",
+            )),
+            key: "c".to_owned(),
+        }),
+        limits: CarriedClauseLimits {
+            model: ModelNormalizationLimits::default(),
+            observation: ObservationLimits::default(),
+            max_window_values: 0,
+            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
+        },
+    };
+    let cancel = Cancel::new();
+    let mut state = ClauseState::open(&world.package, node, &open).expect("opens");
+    let advance = state
+        .advance_timed(
+            AdmittedPosition {
+                reference: reference.clone(),
+                stamp: 0,
+                order_key: None,
+                absent: Vec::new(),
+                value: AdmittedValue::Snapshot(snapshot),
+            },
+            stamp(0, 1),
+            &cancel,
+        )
+        .expect("advances to the window bound");
+    assert!(matches!(
+        advance.report.disposition,
+        spine::ClauseDisposition::Temporal(spine::TemporalVerdict::WindowLimitReached {
+            limit: "max_window_values",
+            value: 0,
+            ..
+        })
+    ));
+
+    let bytes = state.to_bytes().expect("writes");
+    let resumed =
+        ClauseState::from_bytes(&world.package, node, &open, &bytes, &cancel).expect("reads back");
+    assert_eq!(members(&resumed.report()), members(&state.report()));
+    assert_eq!(resumed.to_bytes().expect("writes again"), bytes);
 }
 
 #[test]

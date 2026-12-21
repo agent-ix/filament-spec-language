@@ -32,9 +32,10 @@ use super::{
     StepRowDraft, StepTargetDraft, UnsupportedFeature,
 };
 use crate::check::check::ScopedHistory;
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::AdmittedModel;
 use crate::check::protocol_clause::{BoundAttempt, ProtocolDraft};
-use crate::check::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
+use crate::check::refusal::{CheckCause, SemanticCheckRefusal};
 use crate::check::state_clause::ClauseDeclarations;
 use crate::family::CheckContext;
 use filament_checked::key::DeclarationKey;
@@ -44,9 +45,6 @@ use filament_checked::model::protocol::CheckedActivation;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::refinement::{
     CheckedChannelStepKind, CheckedMemoryStepKind, CheckedProtocolStepKind, CheckedRoleStepKind,
-};
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 
 /// What the refinement checker knows of a provider memory step kind.
@@ -719,22 +717,17 @@ impl ProtocolRefinement<'_> {
             declarations,
             protocols: protocol_views,
             has_abstract_protocol: typing.protocol_subject && typing.abstract_classes.is_some(),
+            exact: Exact::new(cx.exec.bounds(), cx.exec.storage()),
         }) {
             Ok(catalog) => catalog,
-            Err(fault) => {
-                return (
-                    Err(vec![SemanticCheckRefusal {
-                        location: Location::root(Origin::Expression),
-                        cause: Box::new(CheckCause::InternalFault(Box::new(KeyFault::StageFault(
-                            fault,
-                        )))),
-                    }]),
-                    nodes,
-                );
+            Err(failure) => {
+                return (Err(vec![super::catalog_refusal(failure)]), nodes);
             }
         };
         let mut checker = Checker {
             declarations,
+            bounds: cx.exec.bounds().clone(),
+            storage: cx.exec.storage().clone(),
             // A protocol subject's rows are completed with the clause; a
             // clock place is still found by its path (FSpec FR-430).
             clock_reading: &[],
@@ -964,11 +957,15 @@ impl<'a> Checker<'_, 'a> {
                                 row.span,
                                 node,
                                 arguments,
-                                (object, &concrete_operation),
+                                (object, concrete_operation),
                                 cx,
                             ) {
-                                Some(target) => target,
-                                None => continue,
+                                Ok(Some(target)) => target,
+                                Ok(None) => continue,
+                                Err(stop) => {
+                                    self.findings.stopped(&stop);
+                                    return None;
+                                }
                             }
                         }
                         None => {
@@ -1004,12 +1001,16 @@ impl<'a> Checker<'_, 'a> {
                                 row.span,
                                 operation,
                                 arguments,
-                                (object, &concrete_operation),
+                                (object, concrete_operation),
                                 &abstract_types,
                                 cx,
                             ) {
-                                Some((target, _)) => target,
-                                None => continue,
+                                Ok(Some((target, _))) => target,
+                                Ok(None) => continue,
+                                Err(stop) => {
+                                    self.findings.stopped(&stop);
+                                    return None;
+                                }
                             }
                         }
                         None => {
@@ -1072,10 +1073,10 @@ impl<'a> Checker<'_, 'a> {
 /// The receiver's type and the operation the concrete step of an attempt
 /// node or a template's `cattempt` applies; `None` for a step with no
 /// operation.
-fn applied_operation(
+fn applied_operation<'c>(
     class: &CheckedStepClass,
-    clause: &ProtocolClause<'_>,
-) -> Option<(EffectiveId, OperationDeclaration)> {
+    clause: &ProtocolClause<'c>,
+) -> Option<(EffectiveId, &'c OperationDeclaration)> {
     match class {
         CheckedStepClass::AttemptNode(node) => {
             let bound = clause
@@ -1084,7 +1085,7 @@ fn applied_operation(
                 .find(|bound| bound.declaration == node.index())?;
             Some((
                 bound.receiver.clone(),
-                bound.operation.declaration().clone(),
+                bound.operation.declaration(),
             ))
         }
         CheckedStepClass::CompensationAttempt(name) => {
@@ -1096,7 +1097,7 @@ fn applied_operation(
                 .find(|template| template.name() == *name)?;
             Some((
                 template.operation().declaring().clone(),
-                template.operation().declaration().clone(),
+                template.operation().declaration(),
             ))
         }
         _ => None,

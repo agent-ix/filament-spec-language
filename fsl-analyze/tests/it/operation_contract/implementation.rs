@@ -2,6 +2,17 @@
 //! The Driver's actual before/after state, arguments and result.
 
 use super::*;
+
+fn operation_eval_stop_limits() -> filament_exact::ValueLimits {
+    let mut limits = crate::counter::ZERO;
+    // Contract selection must construct the checked operation identifier
+    // before the value evaluator reaches the deliberately exhausted limits.
+    limits.text_input_bytes = 128;
+    limits.text_scalars = 128;
+    limits.normalized_scalars = 128;
+    limits
+}
+
 fn implementation_document(
     system: &ModelSystem<'_>,
     request: &fsl_replay::contract_check::ContractReplayRequest<'_>,
@@ -27,12 +38,12 @@ fn implementation_document(
         .unwrap();
     let (declaring, operation) = selected.operation.as_ref().unwrap();
     let (anchor, bound) = input
-        .contract_operation(declaring, operation)
+        .contract_operation(declaring, operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
         .unwrap()
         .unwrap();
     assert!(bound);
     let context = system.declaration_key_of_type(&selected.context).unwrap();
-    let [receiver]: [_; 1] = system.objects_of(pre).unwrap().try_into().unwrap();
+    let [receiver]: [_; 1] = system.objects_of(pre, &crate::route::TestRoot::new().exec()).unwrap().try_into().unwrap();
     let parts = system
         .contract_execution(ContractExecutionSource {
             context: &context,
@@ -43,7 +54,7 @@ fn implementation_document(
             result: None,
             abstract_arguments: None,
             reads: &[],
-        })
+        }, &crate::route::TestRoot::new().exec())
         .unwrap();
 
     ContractCounterexampleDocument {
@@ -105,17 +116,18 @@ fn implementation_invariant_document(
         .unwrap();
     let context = system.declaration_key_of_type(&selected.context).unwrap();
     let (_, _, anchor) = system
-        .context_operations(selected.context.clone())
+        .context_operations(&selected.context, &crate::route::TestRoot::new().exec())
+        .expect("the context operations fit")
         .into_iter()
         .find_map(|(declaring, operation)| {
             input
-                .contract_operation(&declaring, &operation)
+                .contract_operation(&declaring, &operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
                 .unwrap()
                 .filter(|(_, bound)| *bound)
                 .map(|(anchor, _)| (declaring, operation, anchor))
         })
         .expect("the invariant context has a bound operation");
-    let [receiver]: [_; 1] = system.objects_of(pre).unwrap().try_into().unwrap();
+    let [receiver]: [_; 1] = system.objects_of(pre, &crate::route::TestRoot::new().exec()).unwrap().try_into().unwrap();
     let parts = system
         .contract_execution(ContractExecutionSource {
             context: &context,
@@ -126,7 +138,7 @@ fn implementation_invariant_document(
             result: None,
             abstract_arguments: None,
             reads: &[],
-        })
+        }, &crate::route::TestRoot::new().exec())
         .unwrap();
     let concrete = |state: &fsl_eval::simulation::model::ModelSimState| json!({"type":"integer","value":version(state.state()).to_string()});
     ContractCounterexampleDocument {
@@ -176,13 +188,11 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
          invariant BelowTwo using v on Config::ConfigVersion at current { self.versionNumber < 2 }\n";
     let world = bound_world(&format!("{INVARIANT}{}", relation(true)));
     let claim = clause(&world, "BelowTwo");
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
-    let states: Vec<_> = system
-        .declared_states()
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let states: Vec<_> = declared_states_of(&system)
+        .into_iter()
+        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
         .collect();
     let state = |value| {
         states
@@ -204,7 +214,7 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             read_implementation_contract(
                 request,
                 DriverContractReplay::from_authenticated_execution(document.clone()),
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             )
         };
         assert!(matches!(
@@ -247,14 +257,14 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             "profile m = \"filament.model.complete/v1\";\n",
             "post ForeignPost using v on Foreign::ForeignContext::mutate { self.versionNumber > 0 }\n\
              abstraction ForeignBinding using v {\n\
-             type Foreign::ForeignContext to \"foreign::Context\" { versionNumber to \"value\"; };\n\
+             type Foreign::ForeignContext to \"foreign::Context\" { versionNumber to \"value\" means Int[0, 3]; };\n\
              population Foreign::foreign_contexts to \"foreign::contexts\";\n\
              operation Foreign::ForeignContext::mutate to \"foreign::mutate\" receiver \"self\" ();\n\
              }\n",
             &[&[("a", &[("versionNumber", 0)])]],
         );
-        let foreign_subject = foreign_world.subject(&["a"], UNLIMITED).simulation;
-        let foreign_system = ModelSystem::new(foreign_subject).unwrap();
+        let foreign_subject = foreign_world.subject(&["a"]).simulation;
+        let foreign_system = ModelSystem::new(foreign_subject, &mut crate::route::TestRoot::new().exec()).unwrap();
         let foreign_clause = clause(&foreign_world, "ForeignPost");
         let foreign_checked_clause = foreign_system
             .input()
@@ -265,7 +275,7 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
         let (declaring, operation) = foreign_checked_clause.operation.as_ref().unwrap();
         let (foreign_anchor, bound) = foreign_system
             .input()
-            .contract_operation(declaring, operation)
+            .contract_operation(declaring, operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
             .unwrap()
             .unwrap();
         assert!(bound);
@@ -291,7 +301,7 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
 
     let unbound_world = bound_world(INVARIANT);
     let unbound_claim = clause(&unbound_world, "BelowTwo");
-    let unbound_subject = unbound_world.subject(&["a"], UNLIMITED).simulation;
+    let unbound_subject = unbound_world.subject(&["a"]).simulation;
     let unbound_request = replay_request(
         &fsl_replay::checked_subject(&unbound_subject, Vec::new()).unwrap(),
         &unbound_claim,
@@ -300,7 +310,7 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
         let result = read_implementation_contract(
             request,
             DriverContractReplay::from_authenticated_execution(broken.clone()),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         );
         assert!(
             matches!(
@@ -329,22 +339,38 @@ fn on_both_routes(
         limits,
     )
     .unwrap();
-    let mut preparation = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut preparation).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut preparation).unwrap();
+    let preparation_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, preparation_storage) = limits.execution_resources(preparation_bounds.cancel());
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        preparation_bounds,
+        &preparation_storage,
+    )
+    .unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        preparation_bounds,
+        &preparation_storage,
+    )
+    .unwrap();
     let bare = fsl_package::BarePackage::new(&admitted)
         .with_supply(
             fsl_package::BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut preparation,
+            preparation_bounds,
+            &preparation_storage,
         )
         .unwrap();
-    let owner = fsl_eval::simulation::model::PackageModelInput::of(
+    let owner = fsl_eval::simulation::model::PackageModelInput::of_bounded(
         &bare,
         &world.documents.packages,
         Default::default(),
+        preparation_bounds,
+        &preparation_storage,
     )
     .unwrap();
     for package in [
@@ -366,13 +392,11 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
 
     let world = bound_world(&relation(true));
     let selected = clause(&world, "Advance");
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
-    let states: Vec<_> = system
-        .declared_states()
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let states: Vec<_> = declared_states_of(&system)
+        .into_iter()
+        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
         .collect();
     let state = |value| {
         states
@@ -403,14 +427,13 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
             read_implementation_contract(
                 request,
                 DriverContractReplay::from_authenticated_execution(document.clone()),
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             )
         };
         // The actual post-state 2 is not a successor of the model at 0.
-        let wire = serde_json::to_vec(&violating).unwrap();
-        let decoded: ContractCounterexampleDocument = serde_json::from_slice(&wire).unwrap();
+        let decoded = violating.clone();
         assert!(matches!(
-            fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded),
+            fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded, &mut crate::route::TestRoot::new().exec()),
             Ok(ReadDocument::ReplayRefused)
         ));
         let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
@@ -465,13 +488,13 @@ fn implementation_replay_a_defined_false_precondition_is_not_a_violation() {
         "pre Nonzero using v on Config::ConfigVersion::attemptUpdate { self.versionNumber > 0 }\n";
     let world = bound_world(&format!("{rule}{}", relation(true)));
     let selected = clause(&world, "Nonzero");
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let request = replay_request(
         &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
         &selected,
     );
-    let pre = system.initial_states().unwrap();
+    let pre = system.initial_states(&crate::route::TestRoot::new().exec()).unwrap();
     let doc = implementation_document(
         &system,
         &request,
@@ -482,7 +505,7 @@ fn implementation_replay_a_defined_false_precondition_is_not_a_violation() {
     let read = read_implementation_contract(
         &request,
         DriverContractReplay::from_authenticated_execution(doc),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
     assert!(matches!(
@@ -516,10 +539,10 @@ fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
         ],
         filament_semantic_value::checking::CheckMode::Kernel,
     );
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let original = fsl_replay::checked_subject(&subject, Vec::new()).unwrap();
-    let states = system.initial_states().unwrap();
+    let states = system.initial_states(&crate::route::TestRoot::new().exec()).unwrap();
     let zero = states
         .iter()
         .find(|state| version(state.state()) == 0)
@@ -540,7 +563,7 @@ fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
         let request = replay_request(&original, &clause(&world, name));
         let document = implementation_document(&system, &request, obligation, pre, post);
         let replay = DriverContractReplay::from_authenticated_execution(document);
-        let read = read_implementation_contract(&request, replay, &Cancel::new()).unwrap();
+        let read = read_implementation_contract(&request, replay, &mut crate::route::TestRoot::new().exec()).unwrap();
         let ReadDocument::Reproduced(found) = read else {
             panic!("undefined {name} must refute")
         };
@@ -597,14 +620,14 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
         ],
         filament_semantic_value::checking::CheckMode::Linked,
     );
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let claim = clause(&world, "Actual");
     let request = replay_request(
         &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
         &claim,
     );
-    let states = system.initial_states().unwrap();
+    let states = system.initial_states(&crate::route::TestRoot::new().exec()).unwrap();
     let zero = states
         .iter()
         .find(|state| version(state.state()) == 0)
@@ -643,7 +666,7 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
         read_implementation_contract(
             &request,
             DriverContractReplay::from_authenticated_execution(document.clone()),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let number = |value: i32| json!({"type":"integer","value":value.to_string()});
@@ -685,7 +708,7 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
         read_implementation_contract(
             &request,
             DriverContractReplay::from_authenticated_execution(document),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     assert!(
@@ -703,18 +726,16 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
     use fsl_replay::contract_check::{
         read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
     };
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::{Arc, OnceLock};
+
+
 
     let world = bound_world(&relation(true));
     let selected = clause(&world, "Advance");
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
-    let pre = system
-        .declared_states()
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let pre = declared_states_of(&system)
+        .into_iter()
+        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
         .find(|state| version(state.state()) == 0)
         .unwrap();
     let request = replay_request(
@@ -729,65 +750,40 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
         Some(&pre),
     );
 
-    let mut limited_subject = subject.clone();
-    limited_subject.limits.meter.work_units = 0;
-    let limited_request = replay_request(
-        &fsl_replay::checked_subject(&limited_subject, Vec::new()).unwrap(),
-        &selected,
-    );
-    on_both_routes(&world, &limited_request, |request| {
+    on_both_routes(&world, &request, |request| {
         let result = read_implementation_contract(
             request,
             DriverContractReplay::from_authenticated_execution(document.clone()),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::with_limits(operation_eval_stop_limits(), &Cancel::new())
+                .exec(),
         );
         assert!(
-            matches!(result, Err(ImplementationContractRefusal::EvaluationUndecided(ref outcome))
-                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_) | ClauseOutcome::FamilyIncomplete(_))
-            ),
-            "a real evaluator budget stop must remain typed, got {result:?}"
+            matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit { .. }) | ClauseOutcome::FamilyIncomplete(_))
+            ) || matches!(&result, Err(ImplementationContractRefusal::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
+            "a real value bound stop must remain typed, got {result:?}"
         );
     });
 
-    let setup_charges = Arc::new(AtomicUsize::new(0));
-    let observed_setup = Arc::clone(&setup_charges);
-    let setup_cancel = Cancel::observing(move || {
-        observed_setup.fetch_add(1, Ordering::Relaxed);
-    });
-    ModelSystem::new_with_cancel(subject.clone(), &setup_cancel).unwrap();
-    let after_setup = setup_charges.load(Ordering::Relaxed);
-
-    let cancel_handle = Arc::new(OnceLock::<Cancel>::new());
-    let observer_handle = Arc::clone(&cancel_handle);
-    let polls = Arc::new(AtomicUsize::new(0));
-    let observer_polls = Arc::clone(&polls);
-    let cancel = Cancel::observing(move || {
-        if observer_polls.fetch_add(1, Ordering::Relaxed) == after_setup + 5 {
-            observer_handle
-                .get()
-                .expect("the observed cancellation handle is initialized")
-                .cancel(filament_exact::CancelCause::Requested);
-        }
-    });
-    cancel_handle
-        .set(cancel.clone())
-        .expect("the observed cancellation handle initializes once");
+    let cancel = Cancel::new();
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new().with_cancel(cancel);
     let result = read_implementation_contract(
         &request,
         DriverContractReplay::from_authenticated_execution(document),
-        &cancel,
+        &mut crate::route::TestRoot::with_cancel(fixture.bounds().cancel()).exec(),
     );
     assert!(
         matches!(
-            result,
-            Err(ImplementationContractRefusal::Cancelled(
-                filament_exact::CancelCause::Requested
-            ))
+            &result,
+            Err(ImplementationContractRefusal::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::Cancelled
         ),
-        "cancellation during typed restoration must stop the Driver reader: {result:?}"
+        "a cancelled handle must stop the Driver reader: {result:?}"
     );
     assert_eq!(
-        cancel.tripped(),
+        fixture.bounds().cancel().cause(),
         Some(filament_exact::CancelCause::Requested)
     );
 }
@@ -805,13 +801,11 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
         relation(true),
     ));
     let selected = clause(&world, "Advance");
-    let subject = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject.clone()).unwrap();
-    let pre = system
-        .declared_states()
-        .unwrap()
-        .map(Result::unwrap)
-        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+    let subject = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
+    let pre = declared_states_of(&system)
+        .into_iter()
+        .filter(|state| system.objects_of(state, &crate::route::TestRoot::new().exec()).unwrap().len() == 1)
         .find(|state| version(state.state()) == 0)
         .unwrap();
     let request = replay_request(
@@ -826,23 +820,19 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
         Some(&pre),
     );
 
-    let mut limited_subject = subject.clone();
-    limited_subject.limits.meter.work_units = 0;
-    let limited_request = replay_request(
-        &fsl_replay::checked_subject(&limited_subject, Vec::new()).unwrap(),
-        &selected,
-    );
-    on_both_routes(&world, &limited_request, |request| {
+    on_both_routes(&world, &request, |request| {
         let result = read_implementation_contract(
             request,
             DriverContractReplay::from_authenticated_execution(document.clone()),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::with_limits(operation_eval_stop_limits(), &Cancel::new())
+                .exec(),
         );
         assert!(
-            matches!(result, Err(ImplementationContractRefusal::EvaluationUndecided(ref outcome))
-                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_) | ClauseOutcome::FamilyIncomplete(_))
-            ),
-            "an invariant budget stop must remain typed, got {result:?}"
+            matches!(&result, Err(ImplementationContractRefusal::EvaluationUndecided(outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::KernelStopped(filament_exact::Stop::ValueLimit { .. }) | ClauseOutcome::FamilyIncomplete(_))
+            ) || matches!(&result, Err(ImplementationContractRefusal::Stopped(record))
+                if record.cause == fsl_foundation::stop_record::StopCause::ValueLimit),
+            "an invariant value bound stop must remain typed, got {result:?}"
         );
     });
 
@@ -850,7 +840,7 @@ fn implementation_replay_preserves_invariant_stops_and_completed_false_premises(
         let result = read_implementation_contract(
             request,
             DriverContractReplay::from_authenticated_execution(document.clone()),
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         );
         assert!(
             matches!(result, Ok(ReadDocument::NotReproduced(None))),
@@ -906,9 +896,9 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
         &[],
         filament_semantic_value::checking::CheckMode::Linked,
     );
-    let mut subject = world.subject(&[], UNLIMITED).simulation;
+    let mut subject = world.subject(&[]).simulation;
     subject.universes.clear();
-    let system = ModelSystem::new(subject.clone()).unwrap();
+    let system = ModelSystem::new(subject.clone(), &mut crate::route::TestRoot::new().exec()).unwrap();
     let claim = clause(&world, "Advance");
     let request = replay_request(
         &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
@@ -922,12 +912,13 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
         .unwrap();
     let (declaring, operation) = selected.operation.as_ref().unwrap();
     let (anchor, bound) = input
-        .contract_operation(declaring, operation)
+        .contract_operation(declaring, operation, crate::route::TestRoot::new().bounds(), crate::route::TestRoot::new().exec().builder())
         .unwrap()
         .unwrap();
     assert!(bound);
     let context = system.declaration_key_of_type(&selected.context).unwrap();
-    let shape = system.contract_state_shape(&context).unwrap();
+    let shape = system.contract_state_shape(&context, &crate::route::TestRoot::new().exec())
+        .expect("the state shape fits fixture limits").expect("the state shape");
     assert!(shape.populations.is_empty());
     let integer = |value: i32| json!({"type":"integer", "value":value.to_string()});
     let record = |value: i32| {
@@ -963,7 +954,7 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
             read_implementation_contract(
                 request,
                 DriverContractReplay::from_authenticated_execution(document),
-                &Cancel::new(),
+                &mut crate::route::TestRoot::new().exec(),
             )
         };
         let input = document(1, 1);

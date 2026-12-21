@@ -73,7 +73,9 @@ fn a_second_induction_in_another_unit_names_both_declarations() {
             name: "induction J".to_owned(),
         },
     );
-    let region = declarations.region(&location).expect("the later declaration");
+    let region = declarations
+        .region(&location)
+        .expect("the later declaration");
     assert_eq!(region.source().identity(), "secondary");
     let errors = declarations
         .check(

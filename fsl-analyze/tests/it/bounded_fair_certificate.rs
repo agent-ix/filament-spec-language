@@ -3,12 +3,14 @@
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, World};
+use crate::route::TestRoot;
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, DispositionKind, Engines};
-use fsl_analyze::analyze::{claim_binding, claim_identity, monitor_context};
+use fsl_analyze::analyze::{claim_identity, monitor_context};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_replay::{
     read_probability_proof_document, BoundedFairProbabilityPhase, ExactProbabilityCertificateCheck,
     ModelCheckLimits, PhaseProbe, ProbabilityDocumentError,
@@ -44,16 +46,20 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         source.replace("holds(m.delivered)", "holds(zero_mod(m.attempts))")
     );
     let undefined = World::new_with_mode(&prob_world::link(&undefined_source), CheckMode::Kernel);
-    let system = ModelSystem::new(undefined.subject().simulation).unwrap();
+    let system =
+        ModelSystem::new(undefined.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = undefined.checker();
     let claim = undefined.claim("Likely");
     let item = claim_identity(claim).unwrap();
     assert_ne!(item, claim_identity(valid.claim("Likely")).unwrap());
-    let mut document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let mut document = read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
     document.document_mut().identity = item.clone();
     let bytes =
-        fsl_replay::write_probability_proof_document(&document, limits(), &Cancel::new()).unwrap();
-    let binding = claim_binding(&system, claim).unwrap().unwrap();
+        fsl_replay::write_probability_proof_document(&document, limits(), root.bounds().cancel()).unwrap();
+    let binding = crate::prob_world::fixture_claim_binding(&system, claim)
+        .expect("the fixture has an `over` binding");
     let ProbForm::Probability {
         event: Event::Formula { formula, .. },
         ..
@@ -67,12 +73,14 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         fsl_eval::automaton::QualifiedBoundedMonitor::new(evaluator_formula, &context, u64::MAX)
             .unwrap();
     let predicate = formula.condition(monitor.atom().index()).unwrap();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the fixture native initial domain constructs");
     let reading = system
         .state_predicates(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
+            &initial[0],
             &[(predicate, Some(&binding.reference))],
+            &mut exec,
         )
         .unwrap()
         .remove(0);
@@ -84,7 +92,7 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
         &item,
         &bytes,
         limits(),
-        &Cancel::new(),
+        root.bounds().cancel(),
     );
     let Err(ProbabilityDocumentError::UndefinedPredicate(actual)) = result else {
         panic!("the exact undefined predicate cause is returned: {result:?}");
@@ -97,11 +105,10 @@ fn in_horizon_undefined_preserves_the_actual_owner_predicate_cause() {
 fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     let world = World::new(&prob_world::link(CLAIM));
     let bytes = produce(&world, "Likely");
-    assert!(
-        read_probability_proof_document(&bytes, limits(), &Cancel::new())
-            .unwrap()
-            .is_bounded_fair()
-    );
+    let fixture = FixtureContext::new();
+    assert!(read_probability_proof_document(&bytes, limits(), fixture.bounds().cancel())
+        .unwrap()
+        .is_bounded_fair());
     let subject = world.checker();
     let item = claim_identity(world.claim("Likely")).unwrap();
     let claims = world.package.checked().probabilistic_model().claims();
@@ -114,14 +121,7 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
     ] {
         let mut probe = PhaseProbe::watching();
         let control = subject
-            .check_bounded_fair_observing(
-                claims,
-                &item,
-                &bytes,
-                limits(),
-                &Cancel::new(),
-                &mut probe,
-            )
+            .check_bounded_fair_observing(claims, &item, &bytes, limits(), fixture.bounds().cancel(), &mut probe)
             .unwrap();
         assert!(probe.has_reached(phase));
         assert!(matches!(
@@ -129,38 +129,36 @@ fn actual_fairness_stages_preserve_requested_deadline_and_caller_ceilings() {
             ExactProbabilityCertificateCheck::Accepted(_)
         ));
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
-            let cancel = Cancel::new();
+            let cancelled = FixtureContext::new();
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_bounded_fair_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                cancelled.bounds().cancel(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "phase {phase:?}");
             assert_cancelled(stopped, cause);
         }
     }
-    for cap in 0..7 {
+    for cap in 0..5 {
         let mut narrow = limits();
         match cap {
             0 => narrow.bytes = 0,
             1 => narrow.storage_bytes = 0,
             2 => narrow.states = 0,
             3 => narrow.edges = 0,
-            4 => narrow.accounting.work_units = 0,
-            5 => narrow.scalar_bits = 0,
-            6 => narrow.accounting.integer_bits = 0,
+            4 => narrow.scalar_bits = 0,
             _ => unreachable!(),
         }
-        let stopped = subject.check_document(claims, &item, &bytes, narrow, &Cancel::new());
+        let stopped = subject.check_document(claims, &item, &bytes, narrow, fixture.bounds().cancel());
         assert!(
             matches!(
                 stopped,
                 Err(ProbabilityDocumentError::Limit { .. }
-                    | ProbabilityDocumentError::Accounting(_)
+                    | ProbabilityDocumentError::Stopped(_)
                     | ProbabilityDocumentError::IntegerText { .. })
             ),
             "cap {cap}: {stopped:?}"
@@ -185,8 +183,10 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 empty.request("Likely", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -216,8 +216,10 @@ fn empty_multiple_bindings_and_refuted_fair_bound_never_emit_new_profile_proofs(
                 vec![exact_probabilistic_item(
                     RequestIndex::new(0),
                     world.request("Likely", ModelCheckLimits::default()),
+                    output_limits.value,
                 )],
                 &Cancel::new(),
+                &crate::route::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -241,13 +243,15 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         .replace("over (m: M::Msg) ", "")
         .replace("holds(m.delivered)", "holds(true)");
     let invalid = World::with_objects(&prob_world::link(&global), &["a", "b"]);
-    let invalid_system = ModelSystem::new(invalid.subject().simulation).unwrap();
+    let invalid_system =
+        ModelSystem::new(invalid.subject().simulation, &mut TestRoot::new().exec()).unwrap();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = invalid_system
+        .try_initial(&mut exec)
+        .expect("the fixture native initial domain constructs");
     let actions = invalid_system
-        .actions(
-            &invalid_system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-        )
+        .actions(&initial[0], &mut exec)
         .unwrap()
         .unwrap();
     assert!(
@@ -268,8 +272,10 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 invalid.request("Likely", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -299,8 +305,10 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
             vec![exact_probabilistic_item(
                 RequestIndex::new(0),
                 world.request("Likely", ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -313,14 +321,15 @@ fn multiple_receivers_require_actual_markov_draws_and_keep_each_identity() {
         )
     });
     let bytes = terminal.exact_certificate_document().unwrap().to_vec();
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(world.subject().simulation, &mut TestRoot::new().exec()).unwrap();
     let subject = world.checker();
+    let root = TestRoot::new();
+    let mut exec = root.exec();
+    let initial = system
+        .try_initial(&mut exec)
+        .expect("the fixture native initial domain constructs");
     let actions = system
-        .actions(
-            &system
-                .try_initial()
-                .expect("the fixture native initial domain constructs")[0],
-        )
+        .actions(&initial[0], &mut exec)
         .unwrap()
         .unwrap();
     assert_eq!(actions.len(), 4);

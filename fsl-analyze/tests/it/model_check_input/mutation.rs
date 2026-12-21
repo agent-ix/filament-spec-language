@@ -2,7 +2,6 @@
 //! FR-1051 mutation registration for package-byte model-trace replay.
 
 use super::*;
-use filament_exact::Cancel;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::analyze::{
     deadlock_model_item, AnalyzeLimits, DeadlineSupply, PackageDeadlockSubject, RunInput,
@@ -19,8 +18,11 @@ use serde_json::Value;
 #[test]
 fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
     let world = counter_with(CONTRACT);
+    let subject = world.subject(&["c"]);
+    let subject_context = crate::derived_request_support::subject_context(&subject);
     let written = crate::derived_request_support::written(
-        &world.subject(&["c"], UNLIMITED),
+        &subject,
+        &subject_context,
         &DerivedLimits::default(),
     );
     let item = &written.items()[1];
@@ -31,6 +33,8 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         ..TemporalItem::default()
     };
     let binding = world.binding(&["c"]);
+    let source_root = crate::route::TestRoot::new();
+    let mut source_context = source_root.exec();
     let source_item = deadlock_model_item(
         &RunInput::source(&world.package),
         &binding,
@@ -38,9 +42,11 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
         &world.extra.provision,
         occurrence,
         &form,
+        &source_context,
     )
+    .expect("the derived target fits the source bounds")
     .expect("the derived target is formed");
-    let outcome = fsl_analyze::model_check::check_model(source_item.request, &Cancel::new())
+    let outcome = fsl_analyze::model_check::check_model(source_item.request, &mut source_context)
         .expect("the source model check runs");
     let ModelCheckOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the fixture has a deadlock counterexample: {outcome:?}");
@@ -50,8 +56,19 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
 
     let handoff = world.handoff();
     let bare = handoff.bare();
-    let input = PackageModelInput::of(&bare, binding.packages, ModelNormalizationLimits::default())
-        .expect("the package route reads every form");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let context = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    let input = PackageModelInput::of_bounded(
+        &bare,
+        binding.packages,
+        ModelNormalizationLimits::default(),
+        context.bounds(),
+        context.builder(),
+    )
+    .expect("the package route reads every form");
     let package_item = || {
         PackageDeadlockSubject::new(
             &input,
@@ -61,7 +78,9 @@ fn counterexample_replay_from_package_bytes_rejects_single_mutations() {
             AnalyzeLimits::published(DeadlineSupply::Unbounded),
             occurrence,
             &form,
+            &context,
         )
+        .expect("the package deadlock subject fits the fixture bounds")
         .model_item()
     };
     let mut parseable_document = document.clone();

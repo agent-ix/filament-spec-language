@@ -5,6 +5,7 @@ use ix_trace_rs::implements;
 
 use filament_eval::SessionLimits;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::protocol::{
     LoadBufferingDiagnostics, MemoryModel, OwnedDiagnosticStream, ProtocolPreparation,
     ProtocolSystem,
@@ -276,10 +277,12 @@ pub(in crate::analyze) fn consume_protocol_system<M: MemoryModel>(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    exec: &EvalContext<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = system.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(system.model().source_package(), output_owner);
+    let outcome =
+        record.outcome_item_using(system.model().source_package(), exec, output_owner);
     let mut observation_reservation =
         (record.recording_identity.is_some() && applicable).then(|| {
             DiagnosticStreamReservation::new_for_recording_observation(
@@ -317,10 +320,12 @@ pub(in crate::analyze) fn consume_protocol_preparation(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    exec: &EvalContext<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = preparation.model().native_protocol_session_policy();
-    let outcome = record.outcome_item_using(preparation.model().source_package(), output_owner);
+    let outcome =
+        record.outcome_item_using(preparation.model().source_package(), exec, output_owner);
     let mut observation_reservation =
         (record.recording_identity.is_some() && applicable).then(|| {
             DiagnosticStreamReservation::new_for_recording_observation(
@@ -358,10 +363,11 @@ pub(in crate::analyze) fn consume_model_prepared_protocol(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    exec: &EvalContext<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
     let session = model.native_protocol_session_policy();
-    let outcome = record.outcome_item_using(model.source_package(), output_owner);
+    let outcome = record.outcome_item_using(model.source_package(), exec, output_owner);
     let observation_reservation = (record.recording_identity.is_some() && applicable).then(|| {
         DiagnosticStreamReservation::new_for_recording_observation(diagnostics.diagnostic_budget())
     });
@@ -385,9 +391,10 @@ pub(in crate::analyze) fn consume_unprepared_protocol(
     identity: IdentityLimits,
     diagnostics: &LoadBufferingDiagnostics<'_>,
     applicable: bool,
+    exec: &EvalContext<'_>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> NativeProtocolRecord {
-    let outcome = record.outcome_item_using(None, output_owner);
+    let outcome = record.outcome_item_using(None, exec, output_owner);
     let observation_reservation = (record.recording_identity.is_some() && applicable).then(|| {
         DiagnosticStreamReservation::new_for_recording_observation(diagnostics.diagnostic_budget())
     });
@@ -443,7 +450,7 @@ mod tests {
         let index = RequestIndex::new(0);
         let grant = fsl_foundation::budget::DiagnosticGrant {
             retained_bytes: 0,
-            scalar_limits: fsl_replay::spine::default_accounting(0),
+            scalar_limits: crate::test_context::value_limits(),
             max_candidates: 0,
         };
         for incomplete in [false, true] {
@@ -464,7 +471,6 @@ mod tests {
                 warnings: Vec::new(),
                 cause,
                 usage: DiagnosticUsage {
-                    work_units: 0,
                     retained_bytes: 0,
                 },
             };

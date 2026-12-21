@@ -1,28 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Native source identity, effective certification, and byte-read cap refusal.
+//! Native source identity, effective certification, and bounded retention.
 
 use super::*;
-#[cfg(test)]
-use crate::proof_result::TerminalRecord;
 use crate::model_check::outcome::AppliedReduction;
 #[cfg(test)]
 use crate::proof_result::retention::RetainedUncertifiedProofExt as _;
 #[cfg(test)]
 use crate::proof_result::InconclusiveCause;
 #[cfg(test)]
+use crate::proof_result::TerminalRecord;
+#[cfg(test)]
 use crate::result::terminal_data::IncompleteCause;
 #[cfg(test)]
 use crate::{BackendId, RequestIndex};
+#[cfg(test)]
+use filament_exact::{StorageBudget, StorageClass};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 #[cfg(test)]
 use ix_trace_rs::trace;
+#[cfg(test)]
+use std::sync::Arc;
 
-/// Create the fixture's output owner with the supplied byte ceiling.
-pub fn owner(bytes: u64) -> OutputAdmission {
-    OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: bytes,
-    })
+/// Create the fixture's output owner with the supplied projected-node bound.
+pub fn owner(projected_nodes: u64) -> OutputAdmission {
+    OutputAdmission::new(OutputAdmissionLimits { projected_nodes })
 }
 
 /// Build the original reduction-basis proof with this certification.
@@ -46,11 +47,13 @@ pub fn basis_buffer(value: &TerminalValue) -> *const AppliedReduction {
 }
 
 /// Attach the fixture's original diagnostic stream to the record.
-pub fn with_stream<A>(record: crate::proof_result::TerminalStorage<A>) -> crate::proof_result::TerminalStorage<A> {
+pub fn with_stream<A>(
+    record: crate::proof_result::TerminalStorage<A>,
+) -> crate::proof_result::TerminalStorage<A> {
     use fsl_foundation::budget::{DiagnosticGrant, DiagnosticWarningStream};
     let grant = DiagnosticGrant {
         retained_bytes: 4096,
-        scalar_limits: filament_exact::ScalarLimits {
+        scalar_limits: filament_exact::ValueLimits {
             integer_bits: 1024,
             decimal_digits: 1024,
             scale_expansion: 1024,
@@ -59,9 +62,6 @@ pub fn with_stream<A>(record: crate::proof_result::TerminalStorage<A>) -> crate:
             normalized_scalars: 1024,
             unit_edges: 1024,
             value_occurrences: 1024,
-            work_units: 1024,
-            result_units: 1024,
-            projection_bytes: 1024,
         },
         max_candidates: 8,
     };
@@ -94,8 +94,6 @@ fn read_proof_cap_owned_zero_grant_moves_basis_and_preserves_record_metadata() {
         panic!("original owned warning vector");
     };
     let warning_buffer = warnings.as_ptr();
-    let output = owner(0);
-    let before = (output.work_units(), output.output_bytes());
     let _ = allocation_counter::measure(|| {});
     let mut result = None;
     let measured = allocation_counter::measure(|| {
@@ -107,7 +105,6 @@ fn read_proof_cap_owned_zero_grant_moves_basis_and_preserves_record_metadata() {
         returned.load_buffering_diagnostics().unwrap().native(),
         stream
     ));
-    assert_eq!((output.work_units(), output.output_bytes()), before);
     assert!(matches!(
         returned.storage_value(),
         TerminalValue::Proved { .. }
@@ -133,13 +130,14 @@ fn read_proof_cap_owned_zero_grant_moves_basis_and_preserves_record_metadata() {
 fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
     let native = proof(Certification::Certified);
     let original_basis = basis_buffer(&native);
-    let mut output = owner(200_000);
-    let (native, certified_sibling) = native.try_split_for_retention(&mut output).unwrap();
+    let bounds = crate::test_support::fixture_bounds();
+    let output = StorageBudget::new(StorageClass::Builder, 200_000);
+    let (native, certified_sibling) = native.try_split_for_retention(bounds, &output).unwrap();
     let capped = native.cap_certification_from_bytes();
-    assert!(output.output_bytes() > 0);
-    let before = (output.work_units(), output.output_bytes());
-    let (left, right) = capped.try_split_for_retention(&mut output).unwrap();
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    let before = output.live();
+    assert!(before > 0);
+    let (left, right) = capped.try_split_for_retention(bounds, &output).unwrap();
+    assert_eq!(output.live(), before);
     let (TerminalValue::ProofView(left_view), TerminalValue::ProofView(right_view)) =
         (&left, &right)
     else {
@@ -153,9 +151,9 @@ fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
         left,
     ));
     let box_pointer = std::ptr::from_ref(record.as_ref());
-    let withheld = record.require_certified(&mut output).unwrap();
+    let withheld = record.require_certified(bounds, &output).unwrap();
     assert_eq!(std::ptr::from_ref(withheld.as_ref()), box_pointer);
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert_eq!(output.live(), before);
     let TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof)) =
         withheld.value()
     else {
@@ -174,15 +172,12 @@ fn read_proof_cap_retention_and_withholding_reuse_one_original_source() {
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-331-AC-8")]
 fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
-    let mut output = owner(200_000);
     for certification in [Certification::Trusted, Certification::Uncertified] {
         let native = proof(certification);
         let original_basis = basis_buffer(&native);
-        let before = (output.work_units(), output.output_bytes());
         let unchanged = native.cap_certification_from_bytes();
         assert_eq!(unchanged.certification(), Some(certification));
         assert_eq!(basis_buffer(&unchanged), original_basis);
-        assert_eq!((output.work_units(), output.output_bytes()), before);
     }
     for native in [
         TerminalValue::Tested,
@@ -191,11 +186,9 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
     ] {
         let category = native.category();
         let label = crate::ItemLabel::of(&native);
-        let before = (output.work_units(), output.output_bytes());
         let unchanged = native.cap_certification_from_bytes();
         assert_eq!(unchanged.category(), category);
         assert_eq!(crate::ItemLabel::of(&unchanged), label);
-        assert_eq!((output.work_units(), output.output_bytes()), before);
     }
     let native = TerminalValue::Proved {
         basis: ProofBasis::Checks { success_checks: 0 },
@@ -212,10 +205,11 @@ fn read_proof_cap_preserves_other_certifications_nonproofs_and_vacuity() {
     );
     assert!(capped.vacuous_proof_cause().is_some());
     assert!(capped.inconclusive_cause().is_some());
-    let before = (output.work_units(), output.output_bytes());
+    let bounds = crate::test_support::fixture_bounds();
+    let output = StorageBudget::new(StorageClass::Builder, 0);
     let unchanged = Box::new(TerminalRecord::from_value(RequestIndex::new(17), capped))
-        .require_certified(&mut output)
+        .require_certified(bounds, &output)
         .unwrap();
     assert!(unchanged.value().vacuous_proof_cause().is_some());
-    assert_eq!((output.work_units(), output.output_bytes()), before);
+    assert_eq!(output.live(), 0);
 }

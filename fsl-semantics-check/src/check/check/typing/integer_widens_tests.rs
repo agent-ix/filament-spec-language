@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::integer_widens;
-use filament_exact::{Integer, IntegerInterval, ValueType};
+use crate::check::test_exact::exact;
+use filament_exact::{Integer, ValueType};
 use ix_trace_rs::trace;
 
 #[trace("FR-065-AC-9", "FR-065-AC-10")]
@@ -9,10 +10,11 @@ fn integer_widening_is_irreflexive_and_transitive_over_small_intervals() {
     let values: Vec<_> = (-4_i64..=4)
         .flat_map(|lower| {
             (lower..=4).map(move |upper| {
-                ValueType::Int(IntegerInterval::spanning(
-                    Integer::from(lower),
-                    Integer::from(upper),
-                ))
+                ValueType::Int(
+                    exact()
+                        .interval(Integer::from(lower), Integer::from(upper))
+                        .expect("an ordered fixture interval"),
+                )
             })
         })
         .collect();

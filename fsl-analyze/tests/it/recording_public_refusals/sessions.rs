@@ -22,7 +22,6 @@ const READ_LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
 fn caller_limits() -> CommandLimits {
     let mut caller = CommandLimits::analyze();
     for setting in [
-        fsl_foundation::Setting::I2WorkUnits,
         fsl_foundation::Setting::I2NativeJoinStorage,
         fsl_foundation::Setting::I2ReadStorageBytes,
     ] {
@@ -97,7 +96,7 @@ fn source_and_package_same_session_read_supplied_recording_bytes_and_preserve_wr
                 let original = fresh.value.as_value().clone();
                 let bytes = fresh.value.to_bytes().expect("the original public writer");
                 let read = reader.read_recording_result(&bytes, READ_LIMITS)
-                    .unwrap_or_else(|error| panic!("{route}: same original completion must read: {error:?}"));
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 assert_eq!(read.items()[0], original["items"][0], "{route}");
                 assert_eq!(read.items()[0]["recording"], recording["identity"], "{route}");
                 assert_eq!(read.items()[0]["instance_recovery"][0]["outcome"], "recovered", "{route}");
@@ -217,7 +216,7 @@ fn source_and_package_recording_reads_require_execution_and_the_original_selecti
                 let bytes = fresh.value.to_bytes().expect("the original public writer");
                 let read = reader
                     .read_recording_result(&bytes, READ_LIMITS)
-                    .expect("the same actual session reads its output");
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 assert_eq!(read.items()[0]["recording"], original_recording["identity"]);
                 bytes
             },
@@ -350,7 +349,7 @@ fn source_and_package_mixed_session_retains_ordinary_numbers_and_protects_origin
                 assert_eq!(original_items[1]["instance_recovery"][0]["outcome"], "recovered", "{route}: {original}");
                 let original_bytes = fresh.value.to_bytes().expect("the actual public mixed writer");
                 let read = reader.read_recording_result(&original_bytes, READ_LIMITS)
-                    .unwrap_or_else(|error| panic!("{route}: original mixed result reads: {error:?}"));
+                    .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                 assert_eq!(read.items(), original_items.as_slice(), "{route}");
                 let mut changed = original.clone();
                 for detail in [
@@ -364,7 +363,7 @@ fn source_and_package_mixed_session_retains_ordinary_numbers_and_protects_origin
                         .expect("the existing ordinary item contract admits these numeric values");
                     assert_eq!(generic.items()[0]["ordinary_detail"], detail, "{route}");
                     let read = reader.read_recording_result(&bytes, READ_LIMITS)
-                        .unwrap_or_else(|error| panic!("{route}: original ordinary policy retains supplied numbers: {error:?}"));
+                        .unwrap_or_else(|error| std::panic::panic_any((route.to_owned(), error)));
                     assert_eq!(read.items()[0]["ordinary_detail"], detail, "{route}");
                     assert_eq!(read.items()[1], original_items[1], "{route}: recording rows, summaries and terminal remain original");
                 }
@@ -434,12 +433,12 @@ fn source_and_package_postexecution_read_preserves_actual_requested_and_deadline
                 cancel.cancel(cause);
                 let stopped = reader.read_recording_result(&bytes, AnalyzeReadLimits{bytes:1,..READ_LIMITS})
                     .expect_err("actual original cancellation precedes a candidate byte limit");
-                assert!(matches!(&stopped, AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if *actual==cause), "{route}: {stopped:?}");
+                assert!(matches!(&stopped, AnalyzeReadError::NativePrefix(refusal) if refusal.cancellation() == Some(cause)), "{route}: {stopped:?}");
                 let original = std::error::Error::source(&stopped).expect("original typed lower source");
-                assert!(matches!(original.downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>(), Some(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if *actual==cause));
+                assert!(matches!(original.downcast_ref::<fsl_replay::NativeProtocolPrefixRefusal>(), Some(refusal) if refusal.cancellation() == Some(cause)));
                 cancel.cancel(if cause == CancelCause::Requested {CancelCause::Deadline} else {CancelCause::Requested});
                 let again = reader.read_recording_result(&bytes, READ_LIMITS).expect_err("original first cancellation remains authoritative");
-                assert!(matches!(again, AnalyzeReadError::NativePrefix(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(actual)) if actual==cause));
+                assert!(matches!(again, AnalyzeReadError::NativePrefix(refusal) if refusal.cancellation() == Some(cause)));
             }).expect("the original Source/package recording operation exists");
         }
     });

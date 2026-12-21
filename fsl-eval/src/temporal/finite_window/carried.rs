@@ -17,9 +17,9 @@
 //! the activations, readings and identity blocks it combines are the ones
 //! the batch run computes, in the same order.
 
+use crate::context::EvalContext;
 use std::collections::BTreeMap;
 
-use filament_exact::Meter;
 use filament_semantic_value::catalog::InternalFault;
 
 use super::identity::IdentityStream;
@@ -206,7 +206,7 @@ impl WindowState {
         progress: WindowProgress,
         asserted: WindowProgress,
         letters: &mut L,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<super::outcome::WindowEvaluationView, TemporalRefusal> {
         if let Some(terminal) = self.terminal.as_ref() {
             return Ok(super::outcome::WindowEvaluationView::Shared(
@@ -259,7 +259,7 @@ impl WindowState {
             clause,
             &trace,
             letters,
-            meter,
+            ctx,
             None,
             Anchors {
                 range: range.clone(),

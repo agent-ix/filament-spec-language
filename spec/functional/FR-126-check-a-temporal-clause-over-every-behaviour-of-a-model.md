@@ -181,9 +181,8 @@ settles, and FR-215 specifies how this engine checks a protocol subject.
 `max_store_buffer` and `max_messages` are method bounds of the same kind
 for a subject with a weak `parallel`; FR-225 specifies their meaning, their
 published defaults and the `MemoryBoundReached` outcome they settle.
-The behaviour below is stated for a model subject. The subject's
-FR-120 evaluation meter budget and `ExpansionLimits` travel in the
-`ModelSubject` (FR-125).
+The behaviour below is stated for a model subject. The subject's caller
+evaluation bounds and `ExpansionLimits` travel in the `ModelSubject` (FR-125).
 
 `fingerprint` is absent for exact state-key identity and is present for opt-in
 inexact exploration. The reader refuses any width other than 64 or 128 before
@@ -256,26 +255,14 @@ refused before exploration.
   `max_depth`, `depth` being that horizon, with no counterexample (V-5);
 - `Undecided(InconclusiveCause)`: `UndecidedSuccessor`, `NoInitialState` or `NoInstance`
   (V-6);
-- `Stopped { cause: IncompleteCause, limit: Option<ReachedLimit> }`: a run
-  budget or cancellation stopped the run before it completed its method
-  (both settle V-7, `incomplete`, FR-127). `ReachedLimit{limit: ModelCheckLimit, value: u64}` names the limit
-  and its configured value. `ModelCheckLimit` is `MaxStates`, `MaxTransitions` or
-  `MaxAutomatonStates` (members of `ModelCheckLimits`), `SpillMemoryBytes` for
-  `spill_memory_ceiling_bytes`, or
-  `EvaluationMeter { counter }` or `MaxCandidates` (the subject's FR-120
-  meter budget and `ExpansionLimits`). `counter` is the
-  `filament.value.accounting/v1` counter whose next charge the evaluation
-  denied (one of the ten of FR-255's accounting table), and `value` is that
-  counter's configured bound in the subject's meter budget, whichever
-  counter ran out. Each limit has exactly one FR-255 setting that raises it,
+- `Stopped { cause: IncompleteCause, limit: Option<ReachedLimit>, evaluation_stop: Option<StopRecord> }`: a model-check bound, evaluator bound or cancellation stopped the run before it completed its method (all settle V-7, `incomplete`, FR-127). `ReachedLimit{limit: ModelCheckLimit, value: u64}` names a model-check or expansion limit and its configured value. `ModelCheckLimit` is `MaxStates`, `MaxTransitions` or `MaxAutomatonStates` (members of `ModelCheckLimits`), `SpillMemoryBytes` for `spill_memory_ceiling_bytes`, or `MaxCandidates` from `ExpansionLimits`. Evaluation stops use FR-286's common `StopRecord`; it identifies the reached value, search, live-frame, storage or deadline bound, carries its setting and bound, and contains no kernel counter or charge point. Each model-check limit has exactly one FR-255 setting that raises it,
   which FR-127 writes in the record: `model_check.max_states`,
   `model_check.max_transitions` and `model_check.max_automaton_states` for
   the three `ModelCheckLimits` members, `model_check.spill_memory_ceiling_bytes`
-  for `SpillMemoryBytes`, `accounting.<counter>` for
-  `EvaluationMeter { counter }` (FR-255 Behavior 9), and
-  `expansion.max_candidates` for `MaxCandidates`. No limit is named by a
-  setting `meter`, a bare counter name or a bare `max_candidates`.
-  Cancellation has `limit: None`.
+  for `SpillMemoryBytes`, and `expansion.max_candidates` for `MaxCandidates`.
+  Evaluation stops retain the setting carried by the common `StopRecord`;
+  model-check and candidate bounds retain their named settings. Cancellation
+  has `limit: None`.
 - `FingerprintComplete { fingerprint_bits, fingerprint_seed,
   fingerprint_key_inputs }`: the inexact search completed without finding
   route evidence that can settle the item: a counterexample, witness, trap or
@@ -479,26 +466,20 @@ zero, the first distinct initial state causes the limit refusal.
   `Undecided(UndecidedSuccessor)`.
 - When the subject has no initial state, the engine SHALL return
   `Undecided(NoInitialState)`.
-- If an expansion stops because a clause evaluation exhausted the
-  subject's evaluation meter, or because it reached `max_candidates`, then
-  the engine SHALL return `Stopped{cause: ResourceExhausted, limit:
-  Some({EvaluationMeter { counter } | MaxCandidates, value})}`. For a meter
-  stop, `counter` SHALL be the counter FR-120's
-  `ExpansionLimit::EvaluationMeter { counter }` carries and `value` that
-  counter's configured bound in the subject's meter budget; for a
-  `max_candidates` stop, `value` SHALL be the configured `max_candidates`.
+- If an expansion stops because a clause evaluation reaches a caller value,
+  search or storage bound, or because it reaches `max_candidates`, then the
+  engine SHALL return `Stopped{cause: ResourceExhausted}` with the common
+  `evaluation_stop` record for the evaluator bound, or the configured
+  `MaxCandidates` limit for that expansion bound.
 - If the evaluation of a letter atom, of an `on each` activation's `when`
-  condition or of a `terminal when` predicate returns `Incomplete` naming
-  an exhausted accounting counter, then the engine SHALL return
-  `Stopped{cause: ResourceExhausted, limit: Some({EvaluationMeter {
-  counter }, value})}` with `counter` the counter the `Incomplete` names
-  and `value` that counter's configured bound in the subject's meter
-  budget. The position's letter is then not known, so the run reports no
-  violation and no proof.
+  condition or of a `terminal when` predicate returns a stopped outcome, then
+  the engine SHALL preserve its common `StopRecord` in `evaluation_stop`.
+  The position's letter is then not known, so the run reports no violation
+  and no proof.
 - When the exploration reaches `max_states` or `max_transitions`, the
   engine SHALL return `Stopped{cause: ResourceExhausted, limit:
   Some({MaxStates | MaxTransitions, value})}`. When the `Cancel` handle is
-  cancelled, checked at every charge of the run's meter (ADR-029 FR-276),
+  cancelled, checked at each bounded evaluation checkpoint (ADR-029 FR-276),
   the engine SHALL return `Stopped{cause: Cancelled, limit: None}`.
 - The engine SHALL take the worker count of FR-101 "Workers" from
   `workers`, setting `model_check.workers`.
@@ -510,8 +491,8 @@ zero, the first distinct initial state causes the limit refusal.
   catalog code `invalid_runtime_input`/`invalid-value`, before any check.
   It SHALL accept `workers` above 1 for every claim kind and engine of this
   requirement, over every subject.
-- The engine SHALL charge every budget (`max_states`, `max_transitions`,
-  `max_automaton_states`, the evaluation meter and the system's
+- The engine SHALL apply every bound (`max_states`, `max_transitions`,
+  `max_automaton_states`, caller evaluation bounds and the system's
   `max_candidates`) in the merge order of FR-101, so a run stops at the
   state a one-worker run stops at.
 - When `cancel` is cancelled, the engine SHALL return the one-worker
@@ -604,8 +585,8 @@ outcomes, which precede every product, are the item's.
   instance-limited and constraint-boundary states settle that binding only
   (ADR-025 MB-4 within a binding), and another binding's refutation SHALL be
   reported past them.
-- The run-level ends are exactly `max_states`, `max_transitions`, the
-  evaluation meter, `analysis.retained_bytes` (FR-255) and cancellation; the
+- The run-level ends are exactly `max_states`, `max_transitions`, caller
+  evaluation bounds, `analysis.retained_bytes` (FR-255) and cancellation; the
   digital-clock route (FR-243) adds its subject-level `model_check.max_clocks`.
   When one stops a binding, the engine SHALL decide no later binding. After an
   earlier binding that is not proved, a run-level end other than cancellation
@@ -767,7 +748,7 @@ outcomes, which precede every product, are the item's.
 | FR-126-AC-2 | `eventually[0,5] holds(c.versionNumber = 2)` under event-position false-extension, `on origin` (TP-2), over the example subject returns `Violated` with a five-step finite prefix bound to `a` (both bindings give five steps), on which its version is never 2. `always holds(c.versionNumber <= 1000)` (TP-1) returns `Holds{Exhaustive}`. Over the `Counter` subject (FR-124-AC-1, no `terminal` declaration), `eventually[0,3] holds(c.value = 3)` under event-position false-extension `on each` returns `Holds{Exhaustive}`, and `eventually[0,1] holds(c.value = 3)` `on each` returns `Violated` with the prefix `0 -inc-> 1`. | Test (TC-521) |
 | FR-126-AC-3 | Over the `Counter` subject with no `terminal` declaration, the `DeadlockFreedom` item returns `Violated` with `kind: Deadlock` and the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3`; with a `When` declaration covering value 3 it returns `Holds{Exhaustive}`. Under infinite-trace, `always eventually holds(c.value = 0)` returns `Violated` whose loop is the terminal stutter step at value 3, with the stutter marker set. | Test (TC-521) |
 | FR-126-AC-4 | Over the `Health` subject (object `s`, fields `healthy: Boolean` and `failures: Int[0, 1]`; operation `fail` with precondition `self.failures = 0` setting `healthy` false and `failures` 1; operation `recover` with precondition `not self.healthy` setting `healthy` true; `terminal any`; initial `healthy` true and `failures` 0), the recovery-stability formula `always (holds(not s.healthy) implies eventually always[0,2] holds(s.healthy))` returns `Holds{Exhaustive}`. In the `Restless` variant, where `fail` has no precondition, it returns `Violated` with a lasso on which `healthy` never holds at three consecutive positions. | Test (TC-521) |
-| FR-126-AC-5 | Limits over the example subject and the TP-4 claim of AC-1 with no granularity: `max_depth` 2 returns `BoundReached{depth: 2}`, since the length-3 loop needs an edge out of depth 2; `max_depth` 3 returns `Violated` with the AC-1 loop, found by the second phase over the retained graph although depth 3 left a frontier; `max_states` 2 returns `Stopped{ResourceExhausted, {MaxStates, 2}}`; `max_transitions` 3 returns `Stopped{ResourceExhausted, {MaxTransitions, 3}}`; an already-cancelled `Cancel` handle returns `Stopped{Cancelled, None}`. Over the `Counter` subject, the `DeadlockFreedom` claim with an evaluation meter budget of zero stops at the `inc` precondition's evaluation with `Stopped{ResourceExhausted, {EvaluationMeter{work_units}, 0}}`. | Test (TC-521) |
+| FR-126-AC-5 | Limits over the example subject and the TP-4 claim of AC-1 with no granularity: `max_depth` 2 returns `BoundReached{depth: 2}`, since the length-3 loop needs an edge out of depth 2; `max_depth` 3 returns `Violated` with the AC-1 loop, found by the second phase over the retained graph although depth 3 left a frontier; `max_states` 2 returns `Stopped{ResourceExhausted, {MaxStates, 2}}`; `max_transitions` 3 returns `Stopped{ResourceExhausted, {MaxTransitions, 3}}`; an already-cancelled `Cancel` handle returns `Stopped{Cancelled, None}`. Over the `Counter` subject, the `DeadlockFreedom` claim with a caller value or search bound that stops evaluation at the `inc` precondition returns `Stopped` with the common `evaluation_stop` record. | Test (TC-521) |
 | FR-126-AC-6 | `always (holds(not s.healthy) implies eventually[0,100] holds(s.healthy))` over the `Restless` subject, where `fail` can repeat forever, with `max_automaton_states` 50 returns `Stopped{ResourceExhausted, {MaxAutomatonStates, 50}}` with an automaton-state count of 50 and no counterexample; with the default limit it returns `Violated`, a finite prefix with at least 101 consecutive unhealthy positions. A test `TransitionSystem` (FR-101) over the `Counter` subject, whose initial state (value 0) and expansions of values 0, 2 and 3 are the `Counter` subject's own (`0 -inc-> 1`, `2 -inc-> 3`, no successor from 3) and whose expansion of value 1, reached by `inc` from 0, records FR-120's `ContractUndetermined` for `inc` with one `Refused` evaluation (`wrong_snapshot`/`wrong-anchor`) and no `Undefined` one, with no clause false and none undefined, returns `Undecided(UndecidedSuccessor)` for `always holds(true)` (no checked clause evaluates to a kernel `Refused` in `CheckMode::Linked`, FR-107, so the refusal is supplied by the system); over the `Counter` subject with `pre CanInc { q(2 - self.value) >= 0 }`, `q` the function `q using v(x: Integer): Integer pure { 6 mod x }` whose body is checked under `Kernel` (FR-495-AC-3), from value 2, whose `pre` evaluates undefined, `always holds(true)` returns `Violated` with the empty prefix at value 2 and `kind: UndefinedEvaluation` with cause `DivisionByZero` at position 0; and one with an unbounded population root returns `RequiresBound` before exploring. | Test (TC-521) |
 | FR-126-AC-7 | Running AC-1's two requests twice each gives equal outcomes and byte-equal counterexamples. | Test (TC-521) |
 | FR-126-AC-8 | `ModelCheckLimits::default()` has `limits` equal to FR-101's `Limits::default()` (`max_states` 10,000,000, `max_transitions` 100,000,000) and `max_automaton_states` 1,048,576, with no depth member; a request with `max_depth: None` sets no horizon, `max_live_instances: None`, so FR-209's published default applies, and `max_store_buffer` and `max_messages` `None`, so FR-225's published defaults apply. AC-1's requests with the default limits return the AC-1 outcomes. A run stopped by `max_states` 2 with the other members at their defaults returns `Stopped{ResourceExhausted, {MaxStates, 2}}`, naming the `ModelCheckLimits` member that raises it. | Test (TC-536) |
@@ -781,7 +762,7 @@ outcomes, which precede every product, are the item's.
 | FR-126-AC-16 | Given to the engine directly as a checked package of the unit that carries each guarded clause's `temporal`/`temporal_clause` node in the shape S4 emits (FR-337-AC-6: activation `kind` `each`, `trigger` the `on each` parameter's node, `guard` the clause's guard term), built by the test so that its letters can supply readings no checked source guard gives (a condition undefined at a chosen value, a misread condition) and so that the clause root a certificate key names resolves in that package, and with each condition the reading the test's letter seam returns rather than source text (FR-125-AC-18 reads source guards through the production seam), over the `Counter` subject, `eventually[0,1] holds(c.value = 3)` under event-position false-extension `on each` with a `when` condition returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2` when the condition is `c.value = 1`, and `Holds{Exhaustive}` when it is `c.value >= 2`; `always holds(c.value <= 1)` under infinite-trace `on each` with the condition `c.value >= 3` returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3`, and with the condition `c.value = 7` returns `Holds{Exhaustive}` with the `ClosureCertificate` of its explored product states, keyed with activation `"each-when"` (FR-338-AC-10); `eventually[0,3] holds(c.value = 3)` `on each` with a condition undefined at value 2 returns `Violated` with `kind: UndefinedEvaluation` at position 2 and the prefix `0 -inc-> 1 -inc-> 2`, its site naming the activation. Over ADR-018 §6's example unit (universe `{a, b}`, both versions 0) with the same fixture form, the TP-4 clause `eventually holds(c.versionNumber = 2)` under infinite-trace `on each` with the condition `c.versionNumber = 1` returns `Holds{Exhaustive}` with a `ComponentCertificate` FR-339's checker accepts under a weak `each` constraint on `attemptUpdate`; under a weak constraint with no granularity it returns `Violated` bound to `a`, the first binding, since both bindings give length 4, with the stem `(0,0) -upd(a)-> (1,0)`, at whose end the activation is selected, and the loop `(1,0) -upd(b)-> (1,1) -upd(b)-> (1,2) -upd(b)-> (1,0)`, which FR-128 replays to `reproduced-with-evaluated-witness`, while the same lasso replayed with the condition's letters reading false at every position settles `inconclusive`, `ReplayParity` (a replay that read the clause `on origin` would reproduce it); with the condition `c.versionNumber = 7` and no fairness constraint it returns `Holds{Exhaustive}`; with the condition undefined at version 1 it returns `Violated` bound to `a` with `kind: UndefinedEvaluation` at position 1 and the prefix `(0,0) -upd(a)-> (1,0)`, its site naming the activation. Over the `Counter` subject under infinite-trace, the TP-4 clause `always eventually holds(c.value = 0)` `on each` with the condition `c.value = 3` returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3` and the terminal stutter loop at value 3, the stutter marker set, which replays to `reproduced-with-evaluated-witness`, and with the condition `c.value = 7` returns `Holds{Exhaustive}`. A partial-order run of such a clause asks the letter seam for the condition's footprint: a footprint with no rule refuses the run `Footprint`, and the transitions the footprint meets are visible. | Test (TC-521) |
 | FR-126-AC-17 | Over the `Counter` subject under infinite-trace, `always (holds(c.value = 3) implies eventually[1,1] not holds(c.value = 3))` `on origin`, violated only at the stutter position after value 3, returns `Violated` with the prefix `0 -inc-> 1 -inc-> 2 -inc-> 3`, a loop at position 3 with the terminal stutter marker set, and length 4; the counterexample replays to `reproduced-with-evaluated-witness`. | Test (TC-521) |
 | FR-126-AC-18 | Certificate order. AC-1's weak `each` proof returns a `ComponentCertificate` whose closure `states` are ascending by `ProductStateRef` with no duplicate, every component of binding `a` listed before every component of binding `b`, each component's `states` ascending by `ProductStateRef`, and each binding's components in the order the "Components within a binding" rule computes from the retained product graph; running the request twice gives byte-equal certificates. The `Fork` unit (population `forks`, field `phase: Int[0, 2]`, universe `{f}`, initial phase 0, operations `left` from phase 0 to 1, `right` from phase 0 to 2 and `back` from phase 2 to 1, no `terminal` declaration) with `always eventually holds(f.phase = 1)` and no fairness constraint returns `Holds{Exhaustive}` over the five product states `(0,q0)`, `(0,q1)`, `(1,q0)`, `(2,q0)`, `(2,q1)` (the negation automaton's `q0` reads any letter, its accepting `q1` reads only letters in which `f.phase = 1` is false, and a product state reads the letter of its own model state), with canonical breadth-first indices 0, 1, 2, 3, 4 in that order, and a certificate whose five singleton components are listed `(0,q0)`, `(0,q1)`, `(2,q0)`, `(1,q0)`, `(2,q1)`: the edge `(2,q0)` to `(1,q0)` lists `(2,q0)` before `(1,q0)` although `(1,q0)` has the smaller vertex index, and `(2,q1)`, which no edge leaves, is listed last, after the phase-1 component. The only component with a self-edge, `(1,q0)` (the terminal stutter edge), carries `MissingAcceptance`, every other component carries `Trivial`, and FR-339's checker accepts it. FR-130-AC-5's entry lists `acq(1)` before `acq(2)`. | Test (TC-521) |
-| FR-126-AC-19 | Over the `Counter` subject and the `DeadlockFreedom` claim, a meter budget whose `work_units` is 0 and every other counter at its FR-255 accounting-table default stops the run with `Stopped{ResourceExhausted, {EvaluationMeter{work_units}, 0}}` at the `inc` precondition's evaluation, the counter the precondition's `Incomplete` names. Over a `Counter` variant whose `inc` has no precondition, under `work_units` 0, `always holds(c.value <= 3)` stops with `Stopped{ResourceExhausted, {EvaluationMeter{work_units}, 0}}` at the letter of position 0, with no counterexample and no certificate. Over the example subject of AC-1 and the `DeadlockFreedom` claim with `max_candidates` 1, the run stops with `Stopped{ResourceExhausted, {MaxCandidates, 1}}`. Each `ReachedLimit` names its limit's FR-255 setting: `accounting.work_units` for the meter stops and `expansion.max_candidates` for the candidate stop, and the settings operation given `accounting.work_units=1000000` or `expansion.max_candidates=1000000` raises the bound that stopped the run. | Test (TC-521) |
+| FR-126-AC-19 | Over the `Counter` subject and the `DeadlockFreedom` claim, a caller value or search bound that stops evaluation at the `inc` precondition returns `Stopped` with the common `evaluation_stop` record. Over a `Counter` variant whose `inc` has no precondition, a search bound that stops `always holds(c.value <= 3)` at the letter of position 0 returns the common stop record, with no counterexample and no certificate. Over the example subject of AC-1 and the `DeadlockFreedom` claim with `max_candidates` 1, the run stops with `Stopped{ResourceExhausted, {MaxCandidates, 1}}`. Evaluation stops name the applicable bound in the StopRecord; the candidate stop names `expansion.max_candidates`. Raising a bound permits the corresponding search to proceed. | Test (TC-521) |
 | FR-126-AC-20 | Over a `Counter` subject whose product has at least 50 states, `check_model` with `workers` 1, 2, 4 and 64 returns, for a `Violated` claim, a `Holds` claim with a certificate and a claim stopped by `max_states` 5, the same verdict, the same counterexample states and loop in the same order, byte-equal certificates and, for the stopped claim, `Stopped{ResourceExhausted, {MaxStates, 5}}` with equal counts. With `max_candidates` set to the first charge that the one-worker run's seventh expanded state exceeds, every `workers` value stops at that same seventh state with the same `MaxCandidates` limit, equal states and transitions counts and an equal frontier, although a later state's expansion is made to finish first. A run whose `Cancel` handle is cancelled after a delay, with `workers` 4, returns `Stopped{Cancelled, None}` whose counts and frontier equal the one-worker run cancelled after the merge of the same number `n` of states, for some `n`. `workers` 0 returns `ModelCheckRefusal::Workers`. | Test (TC-1417) |
 | FR-126-AC-21 | `ProtocolSystem::reachable(worker_limit, max_states)` requires an explicit `usize` state budget at every caller and reuses `simulation::frontier::Limit`; there is no overload or default that omits the budget. | Inspection |
 | FR-126-AC-22 | In the direct reachable-state search, a nonempty initial set with `max_states` 0 returns `ReachRefusal::Limit(Limit::States(0))`, and two distinct initial keys with budget 1 return the corresponding limit refusal before the second key is admitted. Repeated initial or successor keys consume one slot per distinct full canonical key. No limit refusal returns a partial successful graph. | Test |
@@ -810,7 +791,7 @@ outcomes, which precede every product, are the item's.
 - [FR-101](FR-101-explore-finite-models-with-canonical-order-and-the-fspec-sampler.md)
   (engine, canonical order, state key, limits),
   [FR-120](FR-120-simulate-a-checked-package-s-state-family.md)
-  (`ModelSystem`, evaluation meter, `ExpansionLimits`),
+  (`ModelSystem`, caller evaluation bounds, `ExpansionLimits`),
   [FR-123](FR-123-check-fairness-and-interval-operators-of-infinite-trace-clauses.md),
   [FR-124](FR-124-declare-intended-terminal-states-and-derive-deadlock-freedom.md),
   [FR-125](FR-125-read-a-model-subject-s-behaviours-as-temporal-traces.md),

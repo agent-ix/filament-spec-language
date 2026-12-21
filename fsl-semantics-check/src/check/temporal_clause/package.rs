@@ -9,11 +9,13 @@ use super::*;
 use filament_checked::construct;
 use filament_checked::model::temporal::ModelTimeBinding;
 
-/// Rebuild the shared package formula arena without retaining source bodies.
+/// Rebuild the shared package formula arena without retaining source bodies,
+/// its intervals copied under `exact`.
 pub(crate) fn package_formula(
     formula: &[PackageFormulaNode],
+    exact: Exact<'_>,
 ) -> Result<(CheckedFormula, Vec<CheckedOperator>), PackageClauseRefusal> {
-    package_formula_with_provision(formula, &mut UnmeteredProperty)
+    package_formula_with_provision(formula, &mut UnmeteredFormula { exact })
 }
 
 /// The span of each `holds` and aggregate atom of a package formula, by
@@ -32,7 +34,7 @@ pub(crate) fn package_atom_spans(formula: &[PackageFormulaNode]) -> BTreeMap<usi
 }
 
 #[implements("FR-531-AC-76")]
-pub(super) fn package_formula_with_provision<P: PropertyProvision>(
+pub(super) fn package_formula_with_provision<P: FormulaProvision>(
     formula: &[PackageFormulaNode],
     provision: &mut P,
 ) -> Result<(CheckedFormula, Vec<CheckedOperator>), P::Error> {
@@ -70,7 +72,7 @@ pub(super) fn package_formula_with_provision<P: PropertyProvision>(
             } => (
                 FormulaNode::Unary {
                     operator: *operator,
-                    interval: provision.interval(interval, index)?,
+                    interval: provision.interval(interval.as_ref(), index)?,
                     operand: id(operand),
                 },
                 Some(match operator {
@@ -88,7 +90,7 @@ pub(super) fn package_formula_with_provision<P: PropertyProvision>(
             } => (
                 FormulaNode::Binary {
                     operator: *operator,
-                    interval: provision.interval(interval, index)?,
+                    interval: provision.interval(interval.as_ref(), index)?,
                     left: id(left),
                     right: id(right),
                 },
@@ -110,7 +112,7 @@ pub(super) fn package_formula_with_provision<P: PropertyProvision>(
             provision.room(&mut operators, 1, Some(index))?;
             let interval = match &checked {
                 FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-                    provision.interval(interval, index)?
+                    provision.interval(interval.as_ref(), index)?
                 }
                 _ => None,
             };
@@ -143,13 +145,16 @@ pub fn model_time_binding(model: String, source: TimeSourceKind, unit: String) -
 ///
 /// # Errors
 /// Returns the ordinary package-form refusal for malformed facts, a
-/// mismatched profile or clock, or an unavailable punctual source span.
+/// mismatched profile or clock, or an unavailable punctual source span, and
+/// the stop of rebuilding the clause under `bounds` and `storage`.
 #[implements("FR-234-AC-1", "FR-234-AC-3", "FR-940-AC-6", "FSpec-FR-322-AC-664")]
 pub fn package_model_time_clause(
     form: PackageClauseForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     position_limit: u64,
     binding: ModelTimeBinding,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ClauseCheck, PackageClauseRefusal> {
     if form.profile != TemporalProfile::Timed {
         return Err(PackageClauseRefusal::Profile(form.profile));
@@ -188,6 +193,7 @@ pub fn package_model_time_clause(
         types,
         position_limit,
         Some((binding, first_punctual.map(|(_, span)| span))),
+        Exact::new(bounds, storage),
     )
 }
 
@@ -208,11 +214,13 @@ pub fn package_clause(
     form: PackageClauseForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     position_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ClauseCheck, PackageClauseRefusal> {
     if form.profile == TemporalProfile::Timed {
         return Err(PackageClauseRefusal::Profile(form.profile));
     }
-    package_run_clause(form, types, position_limit)
+    package_run_clause(form, types, position_limit, bounds, storage)
 }
 
 /// Rebuild a clause for reference evaluation over supplied traces.
@@ -226,21 +234,31 @@ pub fn package_run_clause(
     form: PackageClauseForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     position_limit: u64,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ClauseCheck, PackageClauseRefusal> {
-    package_clause_over(form, types, position_limit, None)
+    package_clause_over(
+        form,
+        types,
+        position_limit,
+        None,
+        Exact::new(bounds, storage),
+    )
 }
 
 /// The clause of `form`; with `model_time`, the clause bound to a model's
 /// time (its binding and the span of its first unadmitted punctual interval).
+/// The clause is rebuilt under `exact`.
 fn package_clause_over(
     form: PackageClauseForm,
     types: &filament_semantic_value::declaration::TypeEnvironment,
     position_limit: u64,
     model_time: Option<(ModelTimeBinding, Option<Span>)>,
+    exact: Exact<'_>,
 ) -> Result<ClauseCheck, PackageClauseRefusal> {
     let bounded = form.profile.is_bounded();
     check_package_fairness(form.profile, &form.fairness)?;
-    let (formula, operators) = package_formula(&form.formula)?;
+    let (formula, operators) = package_formula(&form.formula, exact)?;
     let atom_spans = package_atom_spans(&form.formula);
     let aggregates = form
         .formula
@@ -257,8 +275,17 @@ fn package_clause_over(
     let mut roots: Vec<&ValueType> = vec![&form.over.1];
     roots.extend(form.trigger.iter().map(|(_, value_type)| value_type));
     roots.extend(form.captures.iter().map(|(_, value_type)| value_type));
-    let parameter_domains =
-        classify_domains(&roots, types, position_limit).map_err(PackageClauseRefusal::Domains)?;
+    let parameter_domains = classify_domains(
+        &roots,
+        types,
+        position_limit,
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(|failure| match failure {
+        ClassifyFailure::Stopped(stop) => PackageClauseRefusal::Stopped(stop),
+        failure => PackageClauseRefusal::Domains(failure),
+    })?;
     let model_subject = matches!(form.over.1, ValueType::Reference(_));
     if model_subject
         && formula
@@ -269,8 +296,9 @@ fn package_clause_over(
         return Err(PackageClauseRefusal::Shape);
     }
     let property_form = property_form(form.profile, model_subject, &formula);
-    let mut clock_binding = clock_binding(&form.package_name, &form.clock, MODEL_STEPS, None)
-        .map_err(|_| PackageClauseRefusal::ClockBinding)?;
+    let mut clock_binding =
+        clock_binding(&form.package_name, &form.clock, MODEL_STEPS, None, exact)
+            .map_err(PackageClauseRefusal::Stopped)?;
     let profile_ref = DefinitionRef::new(
         crate::check::profile::CLAUSE_PROFILE_AUTHORITY,
         form.profile.identity(),
@@ -279,7 +307,9 @@ fn package_clause_over(
     let mut punctual = None;
     let mut time_binding = None;
     if let Some((binding, first_punctual)) = model_time {
-        let form_of = TimedPropertyForm::of(&formula, form.activation);
+        let form_of =
+            TimedPropertyForm::of(&formula, form.activation, exact.bounds(), exact.storage())
+                .map_err(PackageClauseRefusal::Stopped)?;
         let has_punctual = operators.iter().any(|operator| {
             matches!(&operator.interval, Some(CheckedInterval::Timed(interval)) if interval.is_punctual())
         });
@@ -291,8 +321,9 @@ fn package_clause_over(
             &form.clock,
             timed::MODEL_TIME,
             Some(binding.unit()),
+            exact,
         )
-        .map_err(|_| PackageClauseRefusal::ClockBinding)?;
+        .map_err(PackageClauseRefusal::Stopped)?;
         time_binding = Some(binding);
     }
     let fairness_order = form
@@ -355,6 +386,9 @@ fn package_clause_over(
         aggregates,
         property_form,
         facts.time_binding.is_some(),
-    );
+        exact.bounds(),
+        exact.storage(),
+    )
+    .map_err(PackageClauseRefusal::Stopped)?;
     Ok((clause, facts))
 }

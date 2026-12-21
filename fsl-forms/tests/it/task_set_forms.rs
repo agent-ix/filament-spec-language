@@ -5,7 +5,7 @@
 //! names and policy) to S3, run on real source through `fsl_cst::parse` and
 //! `build_unit`.
 
-use filament_exact::Integer;
+use fsl_forms::IntegerLiteral;
 use fsl_forms::{
     build_unit, ArrivalForm, CriticalityForm, DeclarationForm, ExactValueKind, PolicyForm,
     SignedQuantityForm,
@@ -80,7 +80,7 @@ fn s2_builds_task_sets_and_claims_as_written() {
     );
     assert_eq!(
         a.priority.as_ref().map(|p| p.value.clone()),
-        Some(Integer::from(1_i64))
+        Some(IntegerLiteral::from(1_i64))
     );
     assert_eq!(a.criticality, CriticalityForm::Lo);
     assert!(a.jitter.is_none() && a.blocking.is_none() && a.wcet_hi.is_none());
@@ -182,7 +182,7 @@ fn a_task_named_by_a_member_word_keeps_its_members() {
     );
     assert_eq!(
         wcet_hi.priority.as_ref().map(|p| p.value.clone()),
-        Some(Integer::from(3_i64))
+        Some(IntegerLiteral::from(3_i64))
     );
     assert_eq!(periodic.arrival, ArrivalForm::Periodic);
     assert_eq!(quantity(&periodic.interval), (false, 9, "ms"));

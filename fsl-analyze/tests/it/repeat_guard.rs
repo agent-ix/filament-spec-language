@@ -4,7 +4,8 @@
 //! checked-package writer refuses explicitly.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter};
+use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
@@ -25,7 +26,7 @@ struct ReadsValue(i64);
 impl ModelLetters for ReadsValue {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -34,7 +35,7 @@ impl ModelLetters for ReadsValue {
         _atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(if field(state, "cores", &instance.key, "r1") == self.0 {
             AtomReading::True
@@ -104,6 +105,8 @@ impl Fixture {
 #[test]
 fn a_guard_over_an_entry_binder_is_pre_test_and_skips_the_body() {
     let fixture = Fixture::entry_guard();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let outcome = check_protocol(
         ProtocolCheckRequest {
             fingerprint: None,
@@ -120,7 +123,7 @@ fn a_guard_over_an_entry_binder_is_pre_test_and_skips_the_body() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("the checked request runs");
     assert!(
@@ -177,13 +180,15 @@ fn a_repeat_visible_and_guard_read_the_latest_body_attempt_result() {
         "the repeat owned by role c reads both the visibility and guard binder"
     );
 
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut root.exec()).expect("the subject admits");
     let system =
-        ProtocolSystem::new(model, &subject, Tso::new(4)).expect("the TSO protocol system builds");
+        ProtocolSystem::new(model, &subject, Tso::new(4), &mut root.exec()).expect("the TSO protocol system builds");
     let reached = system
         .reachable(
             std::num::NonZeroUsize::new(1).expect("one is nonzero"),
             10_000,
+            &|| root.exec(),
         )
         .expect("the bounded litmus state graph is finite");
     let paths = protocol_paths(&reached.states);

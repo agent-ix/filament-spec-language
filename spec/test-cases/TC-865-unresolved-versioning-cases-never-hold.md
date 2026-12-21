@@ -28,13 +28,11 @@ Scope: FR-343-AC-5, FR-344-AC-4.
    with `unsupported_construct`/`not-yet-implemented`. Keep the original
    healthy-parent clause and case unchanged. The `prior` unit has no
    supplement. Run the gate.
-2. A pair whose `superseding` clause adds conjuncts to the prior's, so its
-   evaluation charges more work. Run the healthy-parent case once with
-   default limits and read each run's evaluation charge from its usage.
-   Set the case's `accounting` work budget to the prior run's charge and
-   run the gate.
-3. The same pair with the case's work budget set to one unit less than the
-   prior run's charge. Run the gate.
+2. A pair whose `superseding` model requires more than one state to explore.
+   Run the healthy-parent case with `model_limits.max_states` set to 1.
+3. Run the same pair with the same finite state bound and confirm that the
+   prior side's incomplete result is preserved as unresolved, not treated as
+   not applicable.
 4. Move step 1's protocol supplement to the `prior` unit; the `superseding`
    unit is the original ConfigVersion unit. Supply the same genuine package
    documents and unchanged healthy-parent case.
@@ -49,8 +47,9 @@ Each expected result is a literal in the test. Tag the tests
   code `unsupported_construct` and cause `not-yet-implemented`; the case
   is `unresolved (unsupported)`; verdict unsupported, exit 21.
 - Step 2: prior `admitted`, superseding `incomplete`; the case is
-  `unresolved (incomplete)`, its entry naming `work_units`, the budget's
-  value and the member `accounting`; verdict incomplete, exit 22.
+  `unresolved (incomplete)`, its entry naming `cause: search-limit`,
+  `model_check.max_states`, the bound and needed count, and member
+  `model_limits`; verdict incomplete, exit 22.
 - Step 3: prior `incomplete` at `evaluate`; the case is `unresolved
   (incomplete)`, not `not applicable`.
 - Step 4: prior `unsupported` at `compile`; the case is `unresolved

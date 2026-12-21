@@ -5,13 +5,14 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use filament_checked::node::NodeId;
 use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, Visit,
 };
 use filament_checked::CheckedNode;
 use filament_exact::IeeeWidth;
-use filament_exact::{CollectionKind, Integer, NodeKey, Value, ValueType};
+use filament_exact::{
+    Bounds, CollectionKind, Integer, NodeKey, Stop, StorageBudget, Value, ValueType,
+};
 use filament_semantic_value::declaration::EqualityOperator;
 
 /// A checked-expression shape the printer refuses as malformed.
@@ -127,12 +128,22 @@ pub enum CanonicalAtomError {
     /// A text literal does not encode as JSON.
     #[error("{0}")]
     Json(serde_json::Error),
+    /// The route's bounds or cancellation stopped the printer.
+    #[error("the route stopped while printing a canonical atom")]
+    Stopped(Stop),
 }
 
-#[derive(Clone)]
-struct ExpressionNode {
-    kind: NodeKind<usize, CheckedLiteral>,
-    value_type: ValueType,
+impl From<Stop> for CanonicalAtomError {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+/// One node of the arena: its kind with children remapped to arena indices,
+/// borrowing the checked literal and type it was admitted with.
+struct ExpressionNode<'a> {
+    kind: NodeKind<usize, &'a CheckedLiteral>,
+    value_type: &'a ValueType,
     /// The declaration key of the alias the source wrote as the type argument.
     type_argument: Option<String>,
 }
@@ -157,15 +168,23 @@ impl CanonicalRows {
     }
     /// Build the declaration and function spellings a package-backed
     /// expression needs from its FR-940 read projection and the package's declared composites.
+    ///
+    /// # Errors
+    ///
+    /// A broken invariant of the projection, or [`CanonicalAtomError::Stopped`]
+    /// when the route's bounds or cancellation stop the reading.
     pub fn from_projection(
         projection: &fsl_package::ReaderProtocolProjection,
         declared: &[fsl_package::DeclaredComposite],
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, CanonicalAtomError> {
-        let expression = CanonicalExpression::from_projection(projection)?;
+        let expression = CanonicalExpression::from_projection(projection, bounds, storage)?;
         let mut rows = Self::default();
         // The names the package's own declaration nodes list, for a declaration
         // no identity row selects.
         for composite in declared {
+            bounds.poll()?;
             let key = composite.key.clone();
             if !rows.declarations.contains_key(&key) {
                 rows.declarations
@@ -186,6 +205,7 @@ impl CanonicalRows {
             }
         }
         for node in &expression.nodes {
+            bounds.poll()?;
             match &node.kind {
                 NodeKind::Call {
                     function: function_index,
@@ -219,22 +239,25 @@ impl CanonicalRows {
 }
 
 /// A checked expression arena with children remapped to its own indices.
-pub(super) struct CanonicalExpression {
-    nodes: Vec<ExpressionNode>,
+pub(super) struct CanonicalExpression<'a> {
+    nodes: Vec<ExpressionNode<'a>>,
     root: usize,
 }
 
-impl CanonicalExpression {
+impl<'a> CanonicalExpression<'a> {
     /// Normalize a source condition from the checked tree, without reading
     /// the expression's source span.
     pub(super) fn from_source(
-        root: CheckedNode<'_>,
+        root: CheckedNode<'a>,
         facts: &fsl_semantics::source::SourceFactsCell,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, CanonicalAtomError> {
         let mut pending = vec![(root, false)];
         let mut visited = HashSet::new();
         let mut postorder = Vec::new();
         while let Some((node, exiting)) = pending.pop() {
+            bounds.poll()?;
             let id = node.id();
             if exiting {
                 postorder.push(node);
@@ -244,28 +267,36 @@ impl CanonicalExpression {
                 continue;
             }
             pending.push((node, true));
-            let children = checked_children(node);
-            pending.extend(children.into_iter().rev().map(|child| (child, false)));
+            for child in node.children_iter().rev() {
+                bounds.poll()?;
+                pending.push((child, false));
+            }
         }
         let indices = postorder
             .iter()
             .enumerate()
-            .map(|(index, node)| (node.id(), index))
-            .collect::<HashMap<_, _>>();
+            .map(|(index, node)| {
+                bounds.poll()?;
+                Ok((node.id(), index))
+            })
+            .collect::<Result<HashMap<_, _>, Stop>>()?;
         let nodes = postorder
             .iter()
             .map(|node| {
+                bounds.poll()?;
                 let kind = node.kind().map_ref(
                     |child| indices.get(child).copied().unwrap_or(usize::MAX),
-                    Clone::clone,
-                );
-                ExpressionNode {
+                    |literal| literal,
+                    bounds,
+                    storage,
+                )?;
+                Ok(ExpressionNode {
                     kind,
-                    value_type: node.value_type().clone(),
+                    value_type: node.value_type(),
                     type_argument: facts.type_argument(*node).map(|alias| alias.node),
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<_>, CanonicalAtomError>>()?;
         let root = *indices
             .get(&root.id())
             .ok_or(CanonicalAtomError::RootRetained)?;
@@ -277,13 +308,16 @@ impl CanonicalExpression {
     /// of the printer, so both routes render the exact checked node forms
     /// through one implementation.
     pub(super) fn from_projection(
-        projection: &fsl_package::ReaderProtocolProjection,
+        projection: &'a fsl_package::ReaderProtocolProjection,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<Self, CanonicalAtomError> {
         let root = projection.root();
         let mut pending = vec![(root, false)];
         let mut visited = HashSet::new();
         let mut postorder = Vec::new();
         while let Some((index, exiting)) = pending.pop() {
+            bounds.poll()?;
             if exiting {
                 postorder.push(index);
                 continue;
@@ -295,27 +329,35 @@ impl CanonicalExpression {
                 .children(index)
                 .ok_or(CanonicalAtomError::ReaderChildren)?;
             pending.push((index, true));
-            pending.extend(children.iter().rev().map(|child| (*child, false)));
+            for child in children.iter().rev() {
+                bounds.poll()?;
+                pending.push((*child, false));
+            }
         }
         let indices = postorder
             .iter()
             .enumerate()
-            .map(|(index, node)| (*node, index))
-            .collect::<HashMap<_, _>>();
+            .map(|(index, node)| {
+                bounds.poll()?;
+                Ok((*node, index))
+            })
+            .collect::<Result<HashMap<_, _>, Stop>>()?;
         let nodes = postorder
             .iter()
             .map(|index| {
+                bounds.poll()?;
                 let kind = projection
                     .kind(*index)
                     .ok_or(CanonicalAtomError::ReaderNode)?
                     .map_ref(
                         |child| indices.get(child).copied().unwrap_or(usize::MAX),
-                        Clone::clone,
-                    );
+                        |literal| literal,
+                        bounds,
+                        storage,
+                    )?;
                 let value_type = projection
                     .value_type(*index)
-                    .ok_or(CanonicalAtomError::ReaderType)?
-                    .clone();
+                    .ok_or(CanonicalAtomError::ReaderType)?;
                 Ok(ExpressionNode {
                     kind,
                     value_type,
@@ -340,13 +382,15 @@ impl CanonicalExpression {
         &self,
         binders: &[String],
         rows: &CanonicalRows,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<String, CanonicalAtomError> {
         let binders = binders
             .iter()
             .enumerate()
             .map(|(slot, name)| (slot, name.clone()))
             .collect::<Vec<_>>();
-        self.render_with_slots(&binders, rows)
+        self.render_with_slots(&binders, rows, bounds, storage)
     }
 
     /// Render with the reader projection's explicit local-slot mapping.
@@ -356,10 +400,13 @@ impl CanonicalExpression {
         &self,
         binders: &[(usize, String)],
         rows: &CanonicalRows,
+        bounds: &Bounds,
+        storage: &StorageBudget,
     ) -> Result<String, CanonicalAtomError> {
         let mut scopes = Vec::<Scope>::new();
         let mut root_env: Env = None;
         for (slot, name) in binders {
+            bounds.poll()?;
             scopes.push(Scope {
                 parent: root_env,
                 slot: *slot,
@@ -370,6 +417,8 @@ impl CanonicalExpression {
         let mut printer = Printer {
             expression: self,
             rows,
+            bounds,
+            storage,
             scopes,
             memo: HashMap::new(),
             plans: HashMap::new(),
@@ -377,6 +426,7 @@ impl CanonicalExpression {
         };
         let mut pending = vec![Step::Enter(self.root, root_env)];
         while let Some(step) = pending.pop() {
+            bounds.poll()?;
             match step {
                 Step::Enter(index, env) => {
                     let key = (index, env);
@@ -385,11 +435,10 @@ impl CanonicalExpression {
                     }
                     let plan = printer.plan(index, env)?;
                     pending.push(Step::Exit(index, env));
-                    pending.extend(
-                        plan.iter()
-                            .rev()
-                            .map(|(child, child_env)| Step::Enter(*child, *child_env)),
-                    );
+                    for (child, child_env) in plan.iter().rev() {
+                        bounds.poll()?;
+                        pending.push(Step::Enter(*child, *child_env));
+                    }
                     printer.plans.insert(key, plan);
                 }
                 Step::Exit(index, env) => {
@@ -414,23 +463,30 @@ impl CanonicalExpression {
 }
 
 impl CanonicalRows {
-    fn aggregate_type_argument(&self, node: &ExpressionNode) -> String {
-        node.type_argument
-            .clone()
-            .unwrap_or_else(|| self.type_argument(&node.value_type))
+    fn aggregate_type_argument(
+        &self,
+        node: &ExpressionNode<'_>,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
+        match &node.type_argument {
+            Some(argument) => Ok(argument.clone()),
+            None => self.type_argument(node.value_type, bounds, storage),
+        }
     }
 
-    fn type_argument(&self, value_type: &ValueType) -> String {
+    fn type_argument(
+        &self,
+        value_type: &ValueType,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<String, Stop> {
         let mut spellings = fsl_semantics::model::spelling::SourceSpellings::default();
         for (key, declaration) in &self.declarations {
             spellings.name_node(key.clone(), declaration.clone());
         }
-        fsl_semantics::model::spelling::fsl_spelling(
-            &fsl_semantics::model::domain_package::ValueTypeRef::Resolved(Box::new(
-                value_type.clone(),
-            )),
-            &spellings,
-            None,
+        fsl_semantics::model::spelling::resolved_fsl_spelling(
+            value_type, &spellings, bounds, storage,
         )
     }
 }
@@ -449,6 +505,10 @@ enum Entry {
     /// expression it holds (FR-931 "Binders").
     Operand { value: Key },
 }
+
+/// A checker IEEE ordering composition: its lesser and greater operands,
+/// whether it is strict, and for each operand the three other reads of it.
+type CompositionShape = (usize, usize, bool, [(usize, usize, usize, usize); 2]);
 
 /// The innermost enclosing scope, `None` outside every binding site.
 type Env = Option<usize>;
@@ -472,8 +532,10 @@ struct Printed {
 }
 
 struct Printer<'a> {
-    expression: &'a CanonicalExpression,
+    expression: &'a CanonicalExpression<'a>,
     rows: &'a CanonicalRows,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
     scopes: Vec<Scope>,
     memo: HashMap<Key, (String, u8)>,
     plans: HashMap<Key, Vec<Key>>,
@@ -515,7 +577,7 @@ impl Printer<'_> {
             .ok_or(CanonicalAtomError::OperandsRetained)?;
         // FR-931 "Binders": the checker's ordering composition prints as one
         // comparison, so only its two operands are rendered.
-        if let Some((lesser, greater, _)) = self.composition(index, env) {
+        if let Some((lesser, greater, _)) = self.composition(index, env)? {
             return Ok(vec![(lesser, env), (greater, env)]);
         }
         Ok(match &node.kind {
@@ -576,11 +638,13 @@ impl Printer<'_> {
             } => {
                 let mut plan = vec![(*scrutinee, env)];
                 for arm in arms {
+                    self.bounds.poll()?;
                     if arm.names.len() != arm.binders.len() {
                         return Err(CanonicalAtomError::CaseArmBinders);
                     }
                     let mut inner = env;
                     for (slot, name) in arm.binders.iter().zip(&arm.names) {
+                        self.bounds.poll()?;
                         inner = self.bind(inner, *slot, Entry::Name(name.clone()));
                     }
                     plan.push((arm.body, inner));
@@ -589,12 +653,14 @@ impl Printer<'_> {
             }
             kind => {
                 let mut children = Vec::new();
-                let _ = kind.map_ref(
+                kind.map_ref(
                     |child| {
                         children.push(*child);
                     },
-                    Clone::clone,
-                );
+                    |_| (),
+                    self.bounds,
+                    self.storage,
+                )?;
                 children.into_iter().map(|child| (child, env)).collect()
             }
         })
@@ -614,7 +680,28 @@ impl Printer<'_> {
     /// `C(l, g)` / `C=(l, g)` of FR-931 "Binders": the operands `l` and `g`
     /// and whether the composition is strict, when `index` is the checker's
     /// IEEE ordering composition over locals and literals.
-    fn composition(&self, index: usize, env: Env) -> Option<(usize, usize, bool)> {
+    fn composition(
+        &self,
+        index: usize,
+        env: Env,
+    ) -> Result<Option<(usize, usize, bool)>, CanonicalAtomError> {
+        let Some((lesser, greater, strict, operands)) = self.composition_shape(index) else {
+            return Ok(None);
+        };
+        for (a, b, c, d) in operands {
+            for other in [b, c, d] {
+                if !self.same_operand(a, other, env)? {
+                    return Ok(None);
+                }
+            }
+        }
+        Ok(Some((lesser, greater, strict)))
+    }
+
+    /// The node shape of a checker IEEE ordering composition at `index`: its
+    /// lesser and greater operands, whether it is strict, and for each
+    /// operand the three other reads [`Self::composition`] checks are it.
+    fn composition_shape(&self, index: usize) -> Option<CompositionShape> {
         let nodes = &self.expression.nodes;
         let kind = |index: usize| nodes.get(index).map(|node| &node.kind);
         let NodeKind::Connective(Connective::And, _, ordinary, relation) = kind(index)? else {
@@ -653,26 +740,23 @@ impl Printer<'_> {
             return None;
         }
         let operands = [(*l0, *l1, *l2, *l3), (*g0, *g1, *g2, *g3)];
-        for (a, b, c, d) in operands {
-            for other in [b, c, d] {
-                if !self.same_operand(a, other, env) {
-                    return None;
-                }
-            }
-        }
-        Some((*l0, *g0, strict))
+        Some((*l0, *g0, strict, operands))
     }
 
     /// Whether `a` and `b` are the same local read or the same literal.
-    fn same_operand(&self, a: usize, b: usize, env: Env) -> bool {
+    fn same_operand(&self, a: usize, b: usize, env: Env) -> Result<bool, Stop> {
         let nodes = &self.expression.nodes;
-        match (nodes.get(a).map(|n| &n.kind), nodes.get(b).map(|n| &n.kind)) {
-            (Some(NodeKind::Local(x)), Some(NodeKind::Local(y))) => {
-                self.lookup(env, *x) == self.lookup(env, *y)
-            }
-            (Some(NodeKind::Literal(x)), Some(NodeKind::Literal(y))) => x == y,
-            _ => false,
-        }
+        Ok(
+            match (nodes.get(a).map(|n| &n.kind), nodes.get(b).map(|n| &n.kind)) {
+                (Some(NodeKind::Local(x)), Some(NodeKind::Local(y))) => {
+                    self.lookup(env, *x) == self.lookup(env, *y)
+                }
+                (Some(NodeKind::Literal(x)), Some(NodeKind::Literal(y))) => {
+                    x.equals(y, self.bounds, self.storage)?
+                }
+                _ => false,
+            },
+        )
     }
 
     /// The checker binder a local read reads, if it reads one.
@@ -779,7 +863,10 @@ impl Printer<'_> {
         };
         let mut reads = None;
         let printed = match &node.kind {
-            NodeKind::Literal(literal) => (literal_text(&literal.0, &rows.declarations)?, 10),
+            NodeKind::Literal(literal) => (
+                literal_text(&literal.0, &rows.declarations, self.bounds, self.storage)?,
+                10,
+            ),
             NodeKind::Coerce(operand, _) => (child(*operand)?, child_prec(*operand)?),
             // A bounded integer widened to `Integer` is the same value, so the
             // conversion the checker inserts prints as its operand.
@@ -895,7 +982,10 @@ impl Printer<'_> {
                 };
                 let prefix = match visit {
                     Visit::Count | Visit::Sum | Visit::Only => {
-                        format!("{keyword}<{}>", rows.aggregate_type_argument(node))
+                        format!(
+                            "{keyword}<{}>",
+                            rows.aggregate_type_argument(node, self.bounds, self.storage)?
+                        )
                     }
                     _ => keyword.to_owned(),
                 };
@@ -934,7 +1024,8 @@ impl Printer<'_> {
             } => {
                 let (source, _) = planned(0)?;
                 let (step, _) = planned(if identity.is_some() { 2 } else { 1 })?;
-                let type_argument = rows.aggregate_type_argument(node);
+                let type_argument =
+                    rows.aggregate_type_argument(node, self.bounds, self.storage)?;
                 match identity {
                     Some(_) => {
                         let (identity, _) = planned(1)?;
@@ -1124,7 +1215,7 @@ impl Printer<'_> {
                 false,
             ),
             NodeKind::Connective(operator, _, left, right) => {
-                if let Some((lesser, greater, strict)) = self.composition(index, env) {
+                if let Some((lesser, greater, strict)) = self.composition(index, env)? {
                     return self.print_composition(env, lesser, greater, strict);
                 }
                 let (operator, precedence, right_associative) = match operator {
@@ -1269,8 +1360,16 @@ pub(crate) fn unit_identity(key: &NodeKey) -> Result<String, CanonicalAtomError>
 
 /// Build labels solely from the retained checked source conditions and their
 /// positional clause binders. Source slices are deliberately not involved.
+///
+/// # Errors
+///
+/// A broken invariant of a checked condition, or
+/// [`CanonicalAtomError::Stopped`] when the route's bounds or cancellation
+/// stop the printer.
 pub fn source_labels(
     valuation: &crate::spine::clause::TemporalValuation,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<BTreeMap<filament_checked::model::temporal::FormulaNodeId, String>, CanonicalAtomError>
 {
     let clause = &valuation.clause;
@@ -1284,8 +1383,8 @@ pub fn source_labels(
         .checked_conditions
         .iter()
         .map(|(atom, body)| {
-            CanonicalExpression::from_source(body.root(), &valuation.source_facts)
-                .and_then(|expression| expression.render(&binders, &rows))
+            CanonicalExpression::from_source(body.root(), &valuation.source_facts, bounds, storage)
+                .and_then(|expression| expression.render(&binders, &rows, bounds, storage))
                 .map(|label| (*atom, format!("holds({label})")))
         })
         .collect()
@@ -1295,30 +1394,23 @@ pub fn source_labels(
 /// Binder names and slot identities come only from the admitted package
 /// projection and clause form; the caller supplies the package-derived type
 /// rows used by the shared printer.
+///
+/// # Errors
+///
+/// As [`source_labels`].
 pub fn package_label(
     term: &fsl_package::BareClauseTerm,
     rows: &CanonicalRows,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<String, CanonicalAtomError> {
     let slots = term
         .named_binders()
         .map(|(slot, name)| (slot, name.to_owned()))
         .collect::<Vec<_>>();
-    CanonicalExpression::from_projection(term.projection())?
-        .render_with_slots(&slots, rows)
+    CanonicalExpression::from_projection(term.projection(), bounds, storage)?
+        .render_with_slots(&slots, rows, bounds, storage)
         .map(|label| format!("holds({label})"))
-}
-
-fn checked_children(node: CheckedNode<'_>) -> Vec<CheckedNode<'_>> {
-    let mut ids = Vec::<NodeId>::new();
-    let _ = node.kind().map_ref(
-        |child| {
-            let index = ids.len();
-            ids.push(*child);
-            index
-        },
-        Clone::clone,
-    );
-    ids.into_iter().map(|id| node.at(id)).collect()
 }
 
 fn binary(
@@ -1385,18 +1477,21 @@ fn declaration_uri(package: &str, node: &str) -> String {
 fn literal_text(
     value: &Value,
     declarations: &BTreeMap<NodeKey, String>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<String, CanonicalAtomError> {
+    let decimal = |integer: &Integer| integer.to_decimal_text(bounds, storage);
     match value {
         Value::Boolean(value) => Ok(value.to_string()),
         Value::Float(value) => Ok(match value.width() {
             IeeeWidth::Binary32 => format!("float32(bits: 0x{:08x})", value.bits()),
             IeeeWidth::Binary64 => format!("float64(bits: 0x{:016x})", value.bits()),
         }),
-        Value::Integer(value) => Ok(value.to_string()),
+        Value::Integer(value) => Ok(decimal(value)?.as_str().to_owned()),
         Value::Rational(value) => Ok(format!(
             "rational({}, {})",
-            value.numerator(),
-            value.denominator()
+            decimal(value.numerator())?,
+            decimal(value.denominator())?
         )),
         Value::Quantity(value) => {
             let unit = value
@@ -1405,20 +1500,22 @@ fn literal_text(
                 .ok_or(CanonicalAtomError::LiteralSpelling)?;
             Ok(format!(
                 "rational({}, {}) {}",
-                value.magnitude().numerator(),
-                value.magnitude().denominator(),
+                decimal(value.magnitude().numerator())?,
+                decimal(value.magnitude().denominator())?,
                 unit_identity(unit)?
             ))
         }
         Value::Decimal(value) => Ok(format!(
             "decimal({}, {})",
-            value.representation().coefficient(),
+            decimal(value.representation().coefficient())?,
             value.representation().scale()
         )),
         Value::Text(value) => {
             serde_json::to_string(value.retained()).map_err(CanonicalAtomError::Json)
         }
-        Value::String(value) => serde_json::to_string(value).map_err(CanonicalAtomError::Json),
+        Value::String(value) => {
+            serde_json::to_string::<str>(value).map_err(CanonicalAtomError::Json)
+        }
         Value::Enum(member) => {
             let owner = member.variant().owner();
             let identity = declarations
@@ -1435,23 +1532,38 @@ fn literal_text(
 mod tests {
     use super::*;
     use filament_checked::node::ConnectiveOrigin;
-    use filament_exact::{IeeeValue, Integer, IntegerInterval, Quantity, Rational, UnitId};
-    use fsl_semantics::value::{ModelSubject, NodeOwner, OwnerSubject};
+    use filament_exact::{IeeeValue, Integer, IntegerInterval, Quantity, UnitId};
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+    use fsl_replay_base::test_support::prelude::*;
     use ix_trace_rs::trace;
 
-    fn ordinary(nodes: &mut Vec<ExpressionNode>, kind: NodeKind<usize, CheckedLiteral>) -> usize {
+    static BOOLEAN_TYPE: ValueType = ValueType::Boolean;
+    static INTEGER_TYPE: ValueType = ValueType::Integer;
+    static TRUE_LITERAL: CheckedLiteral = CheckedLiteral(Value::Boolean(true));
+    static FALSE_LITERAL: CheckedLiteral = CheckedLiteral(Value::Boolean(false));
+    fn static_float_literal(bits: u64) -> &'static CheckedLiteral {
+        use std::sync::OnceLock;
+        static FLOATS: OnceLock<[CheckedLiteral; 2]> = OnceLock::new();
+        let literals = FLOATS.get_or_init(|| [float_literal(A), float_literal(0)]);
+        if bits == 0 { &literals[1] } else { &literals[0] }
+    }
+
+    fn ordinary<'a>(
+        nodes: &mut Vec<ExpressionNode<'a>>,
+        kind: NodeKind<usize, &'a CheckedLiteral>,
+    ) -> usize {
         nodes.push(ExpressionNode {
             kind,
-            value_type: ValueType::Boolean,
+            value_type: &BOOLEAN_TYPE,
             type_argument: None,
         });
         nodes.len() - 1
     }
 
-    fn typed(
-        nodes: &mut Vec<ExpressionNode>,
-        kind: NodeKind<usize, CheckedLiteral>,
-        value_type: ValueType,
+    fn typed<'a>(
+        nodes: &mut Vec<ExpressionNode<'a>>,
+        kind: NodeKind<usize, &'a CheckedLiteral>,
+        value_type: &'a ValueType,
     ) -> usize {
         nodes.push(ExpressionNode {
             kind,
@@ -1461,11 +1573,75 @@ mod tests {
         nodes.len() - 1
     }
 
-    fn float(nodes: &mut Vec<ExpressionNode>, bits: u64) -> usize {
-        ordinary(
-            nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Float(IeeeValue::binary64(bits)))),
+    fn float<'a>(nodes: &mut Vec<ExpressionNode<'a>>, literal: &'a CheckedLiteral) -> usize {
+        ordinary(nodes, NodeKind::Literal(literal))
+    }
+
+    fn float_literal(bits: u64) -> CheckedLiteral {
+        CheckedLiteral(Value::Float(IeeeValue::binary64(bits)))
+    }
+
+    fn interval(lower: i64, upper: i64) -> IntegerInterval {
+        IntegerInterval::construct(
+            Integer::from(lower),
+            Integer::from(upper),
+            fixture_bounds(),
+            fixture_storage(),
         )
+        .expect("the fixture integer interval is admissible")
+    }
+
+    fn copy_type(value_type: &ValueType) -> ValueType {
+        value_type
+            .checked_copy(fixture_bounds(), fixture_storage())
+            .expect("the fixture type copies within bounds")
+    }
+
+    fn admitted_unit(owner: serde_json::Value, qualified: &[&str]) -> UnitId {
+        use fsl_semantics::value::{
+            admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
+        };
+        let dimension = DimensionPreimage::from_json(serde_json::json!({
+            "version": "filament.dimension-node/v1",
+            "owner": owner.clone(),
+            "qualified_declaration": ["Fixture", "Length"],
+            "terms": [],
+        }), fixture_bounds(), fixture_storage())
+        .expect("a fixture base dimension");
+        let dimension_key = dimension
+            .key(fixture_bounds(), fixture_storage())
+            .expect("the dimension key admits");
+        let unit = UnitPreimage::from_json(serde_json::json!({
+            "version": "filament.unit-node/v1",
+            "owner": owner.clone(),
+            "qualified_declaration": qualified,
+            "dimension_node_id": fsl_foundation::node_wire::node_key_to_json(
+                &dimension_key,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+                .expect("the dimension key serializes"),
+            "target_unit_node_id": null,
+            "scale": {"numerator": "1", "denominator": "1"},
+            "offset": {"numerator": "0", "denominator": "1"},
+        }), fixture_bounds(), fixture_storage())
+        .expect("a fixture unit");
+        let unit_key = unit
+            .key(fixture_bounds(), fixture_storage())
+            .expect("the unit key admits");
+        let owner: NodeOwner = serde_json::from_value(owner).expect("a source owner");
+        let selection = OwnerSelection::new([owner]);
+        let graph = admit_unit_graph(
+            [(dimension, dimension_key)],
+            [(unit, unit_key.clone())],
+            &selection,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the fixture unit graph admits");
+        graph
+            .declared_unit_id(unit_key)
+            .expect("the admitted unit has an id")
     }
 
     /// FR-931 package projections retain their reader slot ids and map each
@@ -1478,7 +1654,12 @@ mod tests {
         let expression = CanonicalExpression { nodes, root };
         assert_eq!(
             expression
-                .render_with_slots(&[(7, "clock".to_owned())], &CanonicalRows::default())
+                .render_with_slots(
+                    &[(7, "clock".to_owned())],
+                    &CanonicalRows::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
                 .unwrap(),
             "clock"
         );
@@ -1487,12 +1668,12 @@ mod tests {
     /// The checker's FR-397 composition of `lesser < greater` (strict) or
     /// `lesser <= greater` over two operand nodes.
     fn composition(
-        nodes: &mut Vec<ExpressionNode>,
+        nodes: &mut Vec<ExpressionNode<'_>>,
         lesser: usize,
         greater: usize,
         strict: bool,
     ) -> usize {
-        let and = |nodes: &mut Vec<ExpressionNode>, left, right| {
+        let and = |nodes: &mut Vec<ExpressionNode<'_>>, left, right| {
             ordinary(
                 nodes,
                 NodeKind::Connective(Connective::And, ConnectiveOrigin::Synthesized, left, right),
@@ -1519,7 +1700,7 @@ mod tests {
     }
 
     fn operand_let(
-        nodes: &mut Vec<ExpressionNode>,
+        nodes: &mut Vec<ExpressionNode<'_>>,
         slot: usize,
         value: usize,
         body: usize,
@@ -1535,8 +1716,13 @@ mod tests {
         )
     }
 
-    fn render(nodes: Vec<ExpressionNode>, root: usize) -> Result<String, CanonicalAtomError> {
-        CanonicalExpression { nodes, root }.render(&[], &CanonicalRows::default())
+    fn render(nodes: Vec<ExpressionNode<'_>>, root: usize) -> Result<String, CanonicalAtomError> {
+        CanonicalExpression { nodes, root }.render(
+            &[],
+            &CanonicalRows::default(),
+            fixture_bounds(),
+            fixture_storage(),
+        )
     }
 
     #[test]
@@ -1568,20 +1754,26 @@ mod tests {
                 "rational(3000, 1) ix://another/clock/unit/ms",
             ),
         ] {
-            let owner = NodeOwner::Model(ModelSubject {
-                identity: package.to_owned(),
-                node: format!("ix://{package}/unit/ms"),
-            });
-            let unit = UnitId::declared(owner.nominal_key("unit", &["ms".to_owned()], 2).unwrap());
+            let unit = admitted_unit(
+                serde_json::json!({
+                    "kind": "source",
+                    "authority": "agent-ix",
+                    "identity": package,
+                    "package_name": package,
+                }),
+                &["unit", "ms"],
+            );
             let quantity = Quantity::new(
-                Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap(),
+                fixture_rational(numerator, denominator),
                 unit.clone(),
             );
             let mut nodes = Vec::new();
+            let literal = CheckedLiteral(Value::Quantity(quantity));
+            let value_type = ValueType::Quantity(unit);
             let root = typed(
                 &mut nodes,
-                NodeKind::Literal(CheckedLiteral(Value::Quantity(quantity))),
-                ValueType::Quantity(unit),
+                NodeKind::Literal(&literal),
+                &value_type,
             );
             assert_eq!(render(nodes, root).unwrap(), expected);
         }
@@ -1590,22 +1782,27 @@ mod tests {
     #[test]
     #[trace("TC-3039", "FR-931-AC-11", "FR-931-AC-12")]
     fn a_source_unit_path_is_not_a_model_unit_identity() {
-        let owner = NodeOwner::Source(OwnerSubject::new("agent-ix", "clock", "clock"));
-        let unit = UnitId::declared(
-            owner
-                .nominal_key(
-                    "unit",
-                    &["scalar_type".to_owned(), "unit".to_owned(), "ms".to_owned()],
-                    2,
-                )
-                .unwrap(),
+        let unit = admitted_unit(
+            serde_json::json!({
+                "kind": "source",
+                "authority": "agent-ix",
+                "identity": "clock",
+                "package_name": "clock",
+            }),
+            &["scalar_type", "unit", "ms"],
         );
         let value = Value::Quantity(Quantity::new(
-            Rational::from_integer(Integer::from(3_i64)),
+            fixture_rational(3_i64, 1_i64),
             unit,
         ));
         assert_eq!(
-            literal_text(&value, &BTreeMap::new()).unwrap(),
+            literal_text(
+                &value,
+                &BTreeMap::new(),
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap(),
             "rational(3, 1) ix://clock/scalar_type/unit/ms"
         );
     }
@@ -1620,9 +1817,11 @@ mod tests {
     #[trace("TC-3039", "FR-931-AC-14")]
     fn one_operand_binder_prints_the_lesser_operand_left() {
         let mut nodes = Vec::new();
-        let a = float(&mut nodes, A);
+        let a_value = float_literal(A);
+        let zero_value = float_literal(0);
+        let a = float(&mut nodes, &a_value);
         let negated = ordinary(&mut nodes, NodeKind::Negate(a));
-        let zero = float(&mut nodes, 0);
+        let zero = float(&mut nodes, &zero_value);
         let bound = ordinary(&mut nodes, NodeKind::Local(0));
         // `-A < Z`: the left operand is bound, the right is a literal.
         let body = composition(&mut nodes, bound, zero, true);
@@ -1634,9 +1833,11 @@ mod tests {
 
         // `Z >= -A` is the same tree, non-strict, with the operands read the other way.
         let mut nodes = Vec::new();
-        let a = float(&mut nodes, A);
+        let a_value = float_literal(A);
+        let zero_value = float_literal(0);
+        let a = float(&mut nodes, &a_value);
         let negated = ordinary(&mut nodes, NodeKind::Negate(a));
-        let zero = float(&mut nodes, 0);
+        let zero = float(&mut nodes, &zero_value);
         let bound = ordinary(&mut nodes, NodeKind::Local(0));
         let body = composition(&mut nodes, bound, zero, false);
         let root = operand_let(&mut nodes, 0, negated, body);
@@ -1653,9 +1854,11 @@ mod tests {
     fn two_operand_binders_keep_the_source_orientation() {
         let two = |greater_first: bool| {
             let mut nodes = Vec::new();
-            let a = float(&mut nodes, A);
+            let a_value = float_literal(A);
+            let zero_value = float_literal(0);
+            let a = float(&mut nodes, &a_value);
             let left = ordinary(&mut nodes, NodeKind::Negate(a));
-            let z = float(&mut nodes, 0);
+            let z = float(&mut nodes, &zero_value);
             let right = ordinary(&mut nodes, NodeKind::Negate(z));
             let outer = ordinary(&mut nodes, NodeKind::Local(0));
             let inner = ordinary(&mut nodes, NodeKind::Local(1));
@@ -1680,10 +1883,12 @@ mod tests {
     #[trace("TC-3039", "FR-931-AC-14")]
     fn a_stray_checker_operand_let_is_malformed() {
         let mut nodes = Vec::new();
-        let value = float(&mut nodes, A);
+        let literal = float_literal(A);
+        let value = float(&mut nodes, &literal);
+        let truth = CheckedLiteral(Value::Boolean(true));
         let body = ordinary(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            NodeKind::Literal(&truth),
         );
         let root = operand_let(&mut nodes, 0, value, body);
         assert!(matches!(
@@ -1697,8 +1902,14 @@ mod tests {
     /// FR-931 "Parenthesisation": a `case` or `let` under a field read is
     /// A two-member union `U` (`A`, `B`) with its declaration rows.
     fn union_rows() -> (NodeKey, CanonicalRows) {
-        let key =
-            NodeKey::new("p", vec![filament_exact::PathSegment::Text("U".into())], 0).unwrap();
+        let key = NodeKey::construct(
+            "p".to_owned(),
+            vec![filament_exact::PathSegment::Text("U".into())],
+            0,
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the union key is admitted");
         let mut rows = CanonicalRows::default();
         rows.declarations.insert(key.clone(), "ix://p/U".to_owned());
         rows.union_members
@@ -1723,7 +1934,7 @@ mod tests {
         );
         let truth = ordinary(
             nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            NodeKind::Literal(&TRUE_LITERAL),
         );
         let arm = |member| filament_checked::node::CaseArm {
             member,
@@ -1760,7 +1971,7 @@ mod tests {
                 },
             );
             CanonicalExpression { nodes, root }
-                .render(&[], &rows)
+                .render(&[], &rows, fixture_bounds(), fixture_storage())
                 .unwrap()
         };
         assert_eq!(
@@ -1769,7 +1980,7 @@ mod tests {
         );
         assert_eq!(
             field_of(&|nodes| {
-                let value = float(nodes, A);
+                let value = float(nodes, static_float_literal(A));
                 let body = ordinary(nodes, NodeKind::Local(0));
                 ordinary(
                     nodes,
@@ -1787,10 +1998,10 @@ mod tests {
             field_of(&|nodes| {
                 let condition = ordinary(
                     nodes,
-                    NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+                    NodeKind::Literal(&TRUE_LITERAL),
                 );
-                let then = float(nodes, A);
-                let otherwise = float(nodes, 0);
+                let then = float(nodes, static_float_literal(A));
+                let otherwise = float(nodes, static_float_literal(0));
                 ordinary(
                     nodes,
                     NodeKind::If {
@@ -1813,7 +2024,7 @@ mod tests {
         let mut nodes = Vec::new();
         let root = case_over(&mut nodes, &key, 1, 0);
         let fault = CanonicalExpression { nodes, root }
-            .render(&[], &rows)
+            .render(&[], &rows, fixture_bounds(), fixture_storage())
             .unwrap_err();
         assert!(matches!(fault, CanonicalAtomError::CaseArmOrder), "{fault}");
     }
@@ -1824,7 +2035,8 @@ mod tests {
     #[trace("TC-3039", "FR-931-AC-14")]
     fn an_authors_let_prints_under_its_declared_name() {
         let mut nodes = Vec::new();
-        let value = float(&mut nodes, A);
+        let literal = float_literal(A);
+        let value = float(&mut nodes, &literal);
         let read = ordinary(&mut nodes, NodeKind::Local(0));
         let root = ordinary(
             &mut nodes,
@@ -1847,13 +2059,13 @@ mod tests {
     #[trace("TC-2601", "FR-931-AC-16")]
     fn count_sum_and_only_print_the_checked_result_type() {
         let bounded = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(4_i64)).unwrap(),
+            interval(0, 4),
         );
         for (visit, integer_body, result_type, expected) in [
             (
                 Visit::Count,
                 false,
-                bounded.clone(),
+                copy_type(&bounded),
                 "count<Int[0, 4]>(x in xs: true)",
             ),
             (
@@ -1865,23 +2077,25 @@ mod tests {
             (
                 Visit::Only,
                 true,
-                bounded.clone(),
+                copy_type(&bounded),
                 "only<Int[0, 4]>(x in xs: 0)",
             ),
         ] {
             let mut nodes = Vec::new();
             let source = ordinary(&mut nodes, NodeKind::Local(0));
+            let zero_literal = CheckedLiteral(Value::Integer(Integer::zero()));
+            let true_literal = CheckedLiteral(Value::Boolean(true));
             let body = if integer_body {
                 typed(
                     &mut nodes,
-                    NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::zero()))),
-                    ValueType::Integer,
+                    NodeKind::Literal(&zero_literal),
+                    &INTEGER_TYPE,
                 )
             } else {
                 typed(
                     &mut nodes,
-                    NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-                    ValueType::Boolean,
+                    NodeKind::Literal(&true_literal),
+                    &BOOLEAN_TYPE,
                 )
             };
             let root = typed(
@@ -1893,12 +2107,17 @@ mod tests {
                     source,
                     body,
                 },
-                result_type,
+                &result_type,
             );
             let expression = CanonicalExpression { nodes, root };
             assert_eq!(
                 expression
-                    .render(&["xs".to_owned()], &CanonicalRows::default())
+                    .render(
+                        &["xs".to_owned()],
+                        &CanonicalRows::default(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                     .unwrap(),
                 expected
             );
@@ -1911,14 +2130,15 @@ mod tests {
     #[trace("TC-2601", "FR-931-AC-16")]
     fn aggregate_type_alias_keeps_its_source_identity() {
         let bounded = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(4_i64)).unwrap(),
+            interval(0, 4),
         );
         let mut nodes = Vec::new();
         let source = ordinary(&mut nodes, NodeKind::Local(0));
+        let literal = CheckedLiteral(Value::Boolean(true));
         let body = typed(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-            ValueType::Boolean,
+            NodeKind::Literal(&literal),
+            &BOOLEAN_TYPE,
         );
         let root = typed(
             &mut nodes,
@@ -1929,13 +2149,15 @@ mod tests {
                 source,
                 body,
             },
-            bounded,
+            &bounded,
         );
         nodes[root].type_argument = Some("ix://I/Small".to_owned());
         let expression = CanonicalExpression { nodes, root };
         let rows = CanonicalRows::default();
         assert_eq!(
-            expression.render(&["xs".to_owned()], &rows).unwrap(),
+            expression
+                .render(&["xs".to_owned()], &rows, fixture_bounds(), fixture_storage())
+                .unwrap(),
             "count<ix://I/Small>(x in xs: true)"
         );
     }
@@ -1951,11 +2173,12 @@ mod tests {
         ] {
             let mut nodes = Vec::new();
             let source = ordinary(&mut nodes, NodeKind::Local(0));
+            let identity_literal = CheckedLiteral(Value::Integer(Integer::zero()));
             let identity_node = identity.map(|_| {
                 typed(
                     &mut nodes,
-                    NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::zero()))),
-                    ValueType::Integer,
+                    NodeKind::Literal(&identity_literal),
+                    &INTEGER_TYPE,
                 )
             });
             let step = ordinary(&mut nodes, NodeKind::Local(1));
@@ -1970,12 +2193,17 @@ mod tests {
                     step,
                     identity: identity_node,
                 },
-                ValueType::Integer,
+                &INTEGER_TYPE,
             );
             let expression = CanonicalExpression { nodes, root };
             assert_eq!(
                 expression
-                    .render(&["xs".to_owned()], &CanonicalRows::default())
+                    .render(
+                        &["xs".to_owned()],
+                        &CanonicalRows::default(),
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
                     .unwrap(),
                 expected
             );
@@ -1999,9 +2227,10 @@ mod tests {
                 members: Vec::new(),
             },
         );
+        let condition_literal = CheckedLiteral(Value::Boolean(true));
         let condition = ordinary(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            NodeKind::Literal(&condition_literal),
         );
         let filtered_population = ordinary(
             &mut nodes,
@@ -2013,10 +2242,11 @@ mod tests {
                 body: condition,
             },
         );
+        let result_literal = CheckedLiteral(Value::Integer(Integer::zero()));
         let result = typed(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::zero()))),
-            ValueType::Integer,
+            NodeKind::Literal(&result_literal),
+            &INTEGER_TYPE,
         );
         let only = typed(
             &mut nodes,
@@ -2027,32 +2257,48 @@ mod tests {
                 source: filtered_population,
                 body: result,
             },
-            ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression {
-                nodes: nodes.clone(),
+                nodes,
                 root: only,
             }
-            .render(&[], &CanonicalRows::default())
+            .render(&[], &CanonicalRows::default(), fixture_bounds(), fixture_storage())
             .unwrap(),
             "only<Integer>(x in ix://p/P where true: 0)"
         );
 
+        let mut count_nodes = Vec::new();
+        let count_population = ordinary(
+            &mut count_nodes,
+            NodeKind::NamedPopulation {
+                population,
+                members: Vec::new(),
+            },
+        );
+        let count_condition_literal = CheckedLiteral(Value::Boolean(true));
+        let count_condition = ordinary(
+            &mut count_nodes,
+            NodeKind::Literal(&count_condition_literal),
+        );
         let count = typed(
-            &mut nodes,
+            &mut count_nodes,
             NodeKind::Query {
                 visit: Visit::Count,
                 slot: 1,
                 name: "x".to_owned(),
-                source: population_node,
-                body: condition,
+                source: count_population,
+                body: count_condition,
             },
-            ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
-            CanonicalExpression { nodes, root: count }
-                .render(&[], &CanonicalRows::default())
+            CanonicalExpression {
+                nodes: count_nodes,
+                root: count,
+            }
+                .render(&[], &CanonicalRows::default(), fixture_bounds(), fixture_storage())
                 .unwrap(),
             "count<Integer>(x in ix://p/P)"
         );
@@ -2075,19 +2321,22 @@ mod tests {
                 members: Vec::new(),
             },
         );
+        let condition_literal = CheckedLiteral(Value::Boolean(true));
         let condition = ordinary(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            NodeKind::Literal(&condition_literal),
         );
+        let summand_literal = CheckedLiteral(Value::Integer(Integer::from(3u64)));
         let summand = typed(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::from(3u64)))),
-            ValueType::Integer,
+            NodeKind::Literal(&summand_literal),
+            &INTEGER_TYPE,
         );
+        let zero_literal = CheckedLiteral(Value::Integer(Integer::zero()));
         let zero = typed(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Integer(Integer::zero()))),
-            ValueType::Integer,
+            NodeKind::Literal(&zero_literal),
+            &INTEGER_TYPE,
         );
         let guarded = typed(
             &mut nodes,
@@ -2096,7 +2345,7 @@ mod tests {
                 then: summand,
                 otherwise: zero,
             },
-            ValueType::Integer,
+            &INTEGER_TYPE,
         );
         let sum = typed(
             &mut nodes,
@@ -2107,11 +2356,11 @@ mod tests {
                 source,
                 body: guarded,
             },
-            ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression { nodes, root: sum }
-                .render(&[], &CanonicalRows::default())
+                .render(&[], &CanonicalRows::default(), fixture_bounds(), fixture_storage())
                 .unwrap(),
             "sum<Integer>(x in ix://p/P where true: 3)"
         );
@@ -2134,9 +2383,10 @@ mod tests {
                 members: Vec::new(),
             },
         );
+        let condition_literal = CheckedLiteral(Value::Boolean(false));
         let condition = ordinary(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(false))),
+            NodeKind::Literal(&condition_literal),
         );
         let count = typed(
             &mut nodes,
@@ -2147,11 +2397,11 @@ mod tests {
                 source,
                 body: condition,
             },
-            ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression { nodes, root: count }
-                .render(&[], &CanonicalRows::default())
+                .render(&[], &CanonicalRows::default(), fixture_bounds(), fixture_storage())
                 .unwrap(),
             "count<Integer>(x in ix://p/P where false)"
         );
@@ -2164,9 +2414,10 @@ mod tests {
     fn a_collection_filter_source_keeps_its_body() {
         let mut nodes = Vec::new();
         let collection = ordinary(&mut nodes, NodeKind::Local(0));
+        let kept_literal = CheckedLiteral(Value::Boolean(true));
         let kept = ordinary(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
+            NodeKind::Literal(&kept_literal),
         );
         let filtered = ordinary(
             &mut nodes,
@@ -2178,9 +2429,10 @@ mod tests {
                 body: kept,
             },
         );
+        let body_literal = CheckedLiteral(Value::Boolean(false));
         let body = ordinary(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(false))),
+            NodeKind::Literal(&body_literal),
         );
         let count = typed(
             &mut nodes,
@@ -2191,11 +2443,16 @@ mod tests {
                 source: filtered,
                 body,
             },
-            ValueType::Integer,
+            &INTEGER_TYPE,
         );
         assert_eq!(
             CanonicalExpression { nodes, root: count }
-                .render(&["xs".to_owned()], &CanonicalRows::default())
+                .render(
+                    &["xs".to_owned()],
+                    &CanonicalRows::default(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
                 .unwrap(),
             "count<Integer>(x in filter(y in xs: true): false)"
         );
@@ -2208,14 +2465,15 @@ mod tests {
     #[trace("TC-2601", "FR-931-AC-16")]
     fn a_dependency_alias_prints_its_declaration_key() {
         let bounded = ValueType::Int(
-            IntegerInterval::new(Integer::from(0_i64), Integer::from(4_i64)).unwrap(),
+            interval(0, 4),
         );
         let mut nodes = Vec::new();
         let source = ordinary(&mut nodes, NodeKind::Local(0));
+        let body_literal = CheckedLiteral(Value::Boolean(true));
         let body = typed(
             &mut nodes,
-            NodeKind::Literal(CheckedLiteral(Value::Boolean(true))),
-            ValueType::Boolean,
+            NodeKind::Literal(&body_literal),
+            &BOOLEAN_TYPE,
         );
         let root = typed(
             &mut nodes,
@@ -2226,13 +2484,13 @@ mod tests {
                 source,
                 body,
             },
-            bounded,
+            &bounded,
         );
         nodes[root].type_argument = Some("ix://D/Lib/Small".to_owned());
         let rows = CanonicalRows::default();
         assert_eq!(
             CanonicalExpression { nodes, root }
-                .render(&["xs".to_owned()], &rows)
+                .render(&["xs".to_owned()], &rows, fixture_bounds(), fixture_storage())
                 .unwrap(),
             "count<ix://D/Lib/Small>(x in xs: true)"
         );

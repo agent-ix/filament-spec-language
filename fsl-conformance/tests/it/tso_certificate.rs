@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::{Cancel, Meter, ScalarLimits, Value};
+use filament_exact::{Bounds, Cancel, StorageBudget, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
@@ -28,9 +28,10 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelCheckOutcome, ProofCertificate,
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::footprint::{FootprintRefusal, SymbolicLocation};
+use fsl_semantics::model::footprint::{FootprintDerivationError, SymbolicLocation};
 use fsl_semantics::model::intake::{admit_unit, meaning};
 use fsl_semantics::model::observation::{DocumentProvision, DocumentRef, ObservationLimits};
 use fsl_semantics::model::reward::{RewardEvaluationFailure, RewardEvaluator};
@@ -77,9 +78,10 @@ impl RewardEvaluator for ZeroReward {
         _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<Value>,
-        _meter: &mut Meter,
-    ) -> Result<Value, RewardEvaluationFailure> {
-        Ok(Value::Integer(filament_exact::Integer::from(0_i64)))
+        _bounds: &Bounds,
+        _storage: &StorageBudget,
+    ) -> Result<Result<Value, RewardEvaluationFailure>, filament_exact::Stop> {
+        Ok(Ok(Value::Integer(filament_exact::Integer::from(0_i64))))
     }
 }
 
@@ -204,8 +206,13 @@ impl Documents {
         let bytes = snapshot.to_string().into_bytes();
         let initial = fsl_semantics::model::observation::document_reference(&bytes)
             .expect("snapshot names itself");
-        let packages =
-            fsl_model_intake::package_input([document().as_slice()]).expect("the model admits");
+        let fixture = FixtureContext::new();
+        let packages = fsl_model_intake::package_input(
+            [document().as_slice()],
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the model admits");
         let snapshots = BTreeMap::from([(initial.clone(), bytes)]);
         let universes = [("cells", vec!["x"]), ("cores", vec!["core"])]
             .into_iter()
@@ -245,19 +252,6 @@ impl Documents {
                         expansion: ExpansionLimits {
                             max_candidates: 1_000_000,
                         },
-                        meter: ScalarLimits {
-                            integer_bits: 1 << 20,
-                            decimal_digits: 1 << 20,
-                            scale_expansion: 1 << 20,
-                            text_input_bytes: 1 << 20,
-                            text_scalars: 1 << 20,
-                            normalized_scalars: 1 << 20,
-                            unit_edges: 1 << 20,
-                            value_occurrences: 1 << 20,
-                            work_units: 1 << 30,
-                            result_units: 1 << 30,
-                            projection_bytes: 1 << 30,
-                        },
                         emit: EmitLimits::new(1 << 32),
                     },
                 },
@@ -286,9 +280,14 @@ impl Documents {
 }
 
 fn checked_package() -> CheckedPackage {
+    let fixture = FixtureContext::new();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let models =
-        fsl_model_intake::package_input([document().as_slice()]).expect("model package input");
+    let models = fsl_model_intake::package_input(
+        [document().as_slice()],
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("model package input");
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
         SourceIdentity::new("agent-ix", "test:tso-certificate"),
@@ -303,6 +302,8 @@ fn checked_package() -> CheckedPackage {
         &unit.selections().models,
         &models,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("model selected");
     let declarations = PackageDeclarations::assemble(
@@ -311,6 +312,8 @@ fn checked_package() -> CheckedPackage {
         unit,
         admitted,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("I1 assembles");
     let graph = declarations
@@ -327,7 +330,7 @@ impl ModelLetters for ReadOne {
         _atom: filament_checked::model::temporal::FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let field_key = filament_checked::key::DeclarationKey {
             package: PACKAGE.to_owned(),
@@ -342,14 +345,15 @@ impl ModelLetters for ReadOne {
             .ok_or_else(|| {
                 AtomStop::Fault(InternalFault::new("tso-certificate", "missing-core-r1"))
             })?;
-        let Value::Integer(value) = value else {
+        let Value::Integer(value) = value.as_ref() else {
             return Err(AtomStop::Fault(InternalFault::new(
                 "tso-certificate",
                 "core-r1-is-not-an-integer",
             )));
         };
-        let value = value
-            .to_string()
+        let text = value.to_decimal_text(ctx.bounds(), ctx.builder())?;
+        let value = text
+            .as_str()
             .parse::<i64>()
             .expect("the finite model value fits i64");
         Ok(if value == 1 {
@@ -363,19 +367,25 @@ impl ModelLetters for ReadOne {
         &self,
         _instance: &ModelInstance,
         _state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut fsl_eval::context::EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         Ok(AtomReading::True)
     }
 
-    fn activation_reads(&self) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+    fn activation_reads(
+        &self,
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        ctx.bounds().poll()?;
         Ok(BTreeSet::new())
     }
 
     fn reads(
         &self,
         _atom: filament_checked::model::temporal::FormulaNodeId,
-    ) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+        ctx.bounds().poll()?;
         Ok(BTreeSet::new())
     }
 }
@@ -429,8 +439,17 @@ fn certificate_request<'a>(
     package: &'a CheckedPackage,
     selection: &'a [MemorySelection],
 ) -> ProtocolCertificateRequest<'a> {
+    let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits {
+            pending_bytes: 256 << 20,
+            builder_bytes: 256 << 20,
+        },
+    );
     let mut request = fsl_analyze::model_check::protocol_certificate_request(
         documents.subject(package, selection),
+        &exec,
         &[],
         item(package),
         None,
@@ -438,6 +457,7 @@ fn certificate_request<'a>(
         None,
         None,
     )
+    .expect("the protocol certificate route remains bounded")
     .expect("the protocol item names its package");
     request.package_provision = fsl_package::provide_package(
         package,
@@ -453,6 +473,10 @@ fn flush(branch: &str) -> ProtocolFairness {
     ProtocolFairness::memory_step(MemoryModelName::Tso, "flush", "Both", branch)
 }
 
+fn fixture_context(fixture: &FixtureContext) -> fsl_eval::context::EvalContext<'_> {
+    fsl_replay_spine::route::route_ctx(fixture.bounds(), filament_eval::StorageLimits::default())
+}
+
 /// The diagnostic outcome has no component-certificate variant and cannot
 /// enter replay. The normal request checks the original complete TSO set.
 #[trace("TC-673", "FR-228-AC-10", "FR-339-AC-9")]
@@ -461,9 +485,11 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     let package = checked_package();
     let documents = Documents::new();
     let selection = selection();
+    let fixture = FixtureContext::new();
+    let mut ctx = fixture_context(&fixture);
     let diagnostic = check_protocol(
         protocol_request(&documents, &package, &selection, true),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("diagnostic request checks");
     assert!(matches!(
@@ -473,8 +499,7 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
 
     let request = certificate_request(&documents, &package, &selection);
     let mut output_owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 10_000_000,
+        projected_nodes: 10_000_000,
     });
     let record = settle_protocol_check(
         diagnostic,
@@ -486,9 +511,9 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
                 "tso-certificate",
                 "diagnostic-lasso-must-not-demand-replay",
             ))),
-            cancel: &Cancel::new(),
         },
         &mut output_owner,
+        &mut ctx,
     )
     .expect("the complete TSO fixture settles");
     assert!(matches!(
@@ -499,9 +524,10 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     ));
     assert!(record.counterexample().is_none());
 
+    let mut ctx = fixture_context(&fixture);
     let full = check_protocol(
         protocol_request(&documents, &package, &selection, false),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("the original TSO request checks");
     let ModelCheckOutcome::Holds {
@@ -516,7 +542,7 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("all original fairness constraints are checked");
     assert!(
@@ -525,9 +551,12 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     );
 
     let subject = documents.subject(&package, &selection);
-    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
-        .expect("the subject model admits");
-    let system = ProtocolSystem::new(model, &subject, Tso::new(4)).expect("TSO builds");
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut ctx,
+    )
+    .expect("the subject model admits");
+    let system = ProtocolSystem::new(model, &subject, Tso::new(4), &mut ctx).expect("TSO builds");
     let memory: Vec<_> = system
         .fairness_set(clause(&package).fairness())
         .expect("the complete fairness set resolves")
@@ -552,9 +581,11 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
     let package = checked_package();
     let documents = Documents::new();
     let selection = selection();
+    let fixture = FixtureContext::new();
+    let mut ctx = fixture_context(&fixture);
     let outcome = check_protocol(
         protocol_request(&documents, &package, &selection, false),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("the full TSO request checks");
     let ModelCheckOutcome::Holds {
@@ -569,7 +600,7 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut ctx,
     )
     .expect("the component request is valid");
     assert!(
@@ -578,9 +609,12 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
     );
 
     let subject = documents.subject(&package, &selection);
-    let model = fsl_eval::simulation::model::ModelSystem::new(subject.model.simulation.clone())
-        .expect("the subject model admits");
-    let system = ProtocolSystem::new(model, &subject, Tso::new(4)).expect("TSO builds");
+    let model = fsl_eval::simulation::model::ModelSystem::new(
+        subject.model.simulation.clone(),
+        &mut ctx,
+    )
+    .expect("the subject model admits");
+    let system = ProtocolSystem::new(model, &subject, Tso::new(4), &mut ctx).expect("TSO builds");
     let resolved = system
         .fairness_set(clause(&package).fairness())
         .expect("the full fairness set resolves");
@@ -734,11 +768,12 @@ fn tso_component_certificate_names_the_exact_unfair_classes() {
     assert_eq!(scheduler_w_member, 3);
 
     let assert_witness_fails = |mutated| {
+        let mut ctx = fixture_context(&fixture);
         let TemporalCertificateCheck::Rejected(rejection) = check_protocol_components(
             &request,
             &mutated,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut ctx,
         )
         .expect("a well-shaped mutation is checked") else {
             panic!("the substituted component witness must fail");

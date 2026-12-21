@@ -708,25 +708,7 @@ fn a_state_model_run_writes_partition_entries_and_skipped_counts() {
     assert!(skipped.values().all(Value::is_u64), "{value}");
 }
 
-/// The Huge value clause of FR-190-AC-22, whose count table is past
-/// `accounting.work_units`.
-fn huge_run() -> (u8, Value) {
-    let unit = format!(
-        "{VALUE_HEADER}predicate Huge using v (t: Text[0, 1099511627776; nfc]): Boolean \
-         {{ size(t) >= 0 }}\n"
-    );
-    run(
-        &unit,
-        false,
-        (
-            "model_based_test",
-            json!({"clause": "Huge", "seed": 7, "max_cases": 30}),
-        ),
-    )
-}
-
-/// FSpec FR-190-AC-35: a written `cause` is a `type`-keyed object, for the
-/// `jam` run and for the run past `accounting.work_units`.
+/// FSpec FR-190-AC-35: a written `cause` is a `type`-keyed object.
 #[test]
 #[trace("FSpec-TC-1600", "FSpec-FR-190-AC-35")]
 fn a_written_cause_is_a_type_keyed_object() {
@@ -738,19 +720,6 @@ fn a_written_cause_is_a_type_keyed_object() {
         json!({"type": "no-evaluated-case"}),
         "{value}"
     );
-
-    let (code, value) = huge_run();
-    assert_eq!(code, 22, "{value}");
-    read_back(&value, read_model_based_test_result);
-    let record = &value["model_based_test"];
-    assert_eq!(record["result"], "incomplete", "{value}");
-    assert_eq!(
-        record["cause"],
-        json!({"type": "limit-reached", "limit": "work_units",
-            "setting": "accounting.work_units", "value": 1_000_000}),
-        "{value}"
-    );
-    assert_eq!(record["cases"]["generated"], 0, "{value}");
 }
 
 /// FSpec FR-190-AC-24: the reader refuses the `Nonneg` record with `cases` or

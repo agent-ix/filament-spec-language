@@ -13,7 +13,7 @@ use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::contract_check::{ContractClaim, ContractSelection};
-use fsl_replay::{Cancel, DeclineCode, ModelCheckLimit, ProofRefusalCause};
+use fsl_replay::{DeclineCode, ModelCheckLimit, ProofRefusalCause};
 use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use ix_trace_rs::implements;
@@ -87,6 +87,7 @@ pub fn contract_item<'a>(
     claim: &OccurrenceKey,
     selection: Result<ContractRequest<'a>, ContractSelection>,
     universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -94,7 +95,9 @@ pub fn contract_item<'a>(
         claim_family(package, ItemKind::Formula, claim),
         Mode::Bounded,
         contract_check::manifest::BACKEND_ID,
-        move |cancel, _, _, _, output| {
+        move |cancel, _, _, _, _| {
+            let root = super::RouteRoot::new(value, cancel);
+            let mut exec = root.exec();
             let request = match selection {
                 Ok(request) => request,
                 Err(ContractSelection::NoForm) => {
@@ -110,7 +113,7 @@ pub fn contract_item<'a>(
                     return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code())));
                 }
             };
-            check_item(index, request, None, universe_selectors, cancel, output)
+            check_item(index, request, None, universe_selectors, &mut exec)
         },
     )
 }
@@ -124,6 +127,7 @@ pub(crate) fn package_contract_item<'a>(
     subject: ModelSimulationRequest<'a>,
     max_cases: Option<NonZeroU64>,
     universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
         index,
@@ -133,25 +137,34 @@ pub(crate) fn package_contract_item<'a>(
         contract_check::manifest::BACKEND_ID,
         {
             let claim = claim.clone();
-            move |cancel, _, _, _, output| {
-                let selected =
-                    match fsl_engine_arms::contract_check::select_package_contract(owner, &claim) {
-                        Ok(claim) => claim,
-                        Err(ContractSelection::NoForm) => {
-                            return Ok(EngineReport::Refused(invalid_input()))
-                        }
-                        Err(ContractSelection::Unbound(element)) => {
-                            return Ok(EngineReport::Refused(unbound_input(element)));
-                        }
-                        Err(ContractSelection::MissingNode) => {
-                            return Ok(EngineReport::Refused(incomplete_input()));
-                        }
-                        Err(ContractSelection::Fault(fault)) => {
-                            return Ok(EngineReport::Refused(Refusal::Failed(
-                                fault.catalog_code(),
-                            )));
-                        }
-                    };
+            move |cancel, _, _, _, _| {
+                let root = super::RouteRoot::new(value, cancel);
+                let mut exec = root.exec();
+                let selected = match fsl_engine_arms::contract_check::select_package_contract(
+                    owner,
+                    &claim,
+                    exec.bounds(),
+                    exec.builder(),
+                ) {
+                    Ok(Ok(claim)) => claim,
+                    Ok(Err(ContractSelection::NoForm)) => {
+                        return Ok(EngineReport::Refused(invalid_input()))
+                    }
+                    Ok(Err(ContractSelection::Unbound(element))) => {
+                        return Ok(EngineReport::Refused(unbound_input(element)));
+                    }
+                    Ok(Err(ContractSelection::MissingNode)) => {
+                        return Ok(EngineReport::Refused(incomplete_input()));
+                    }
+                    Ok(Err(ContractSelection::Fault(fault))) => {
+                        return Ok(EngineReport::Refused(Refusal::Failed(
+                            fault.catalog_code(),
+                        )));
+                    }
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(stop)))
+                    }
+                };
                 check_item(
                     index,
                     ContractRequest {
@@ -164,8 +177,7 @@ pub(crate) fn package_contract_item<'a>(
                     },
                     None,
                     universe_selectors,
-                    cancel,
-                    output,
+                    &mut exec,
                 )
             }
         },
@@ -239,6 +251,7 @@ pub(crate) fn package_simulation_item<'a>(
     subject: ModelSimulationRequest<'a>,
     max_cases: Option<NonZeroU64>,
     universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+    value: filament_exact::ValueLimits,
 ) -> AnalyzeItem<'a> {
     let expected_claim = claim.clone();
     AnalyzeItem::new_with_output_admission(
@@ -247,7 +260,9 @@ pub(crate) fn package_simulation_item<'a>(
         Some(filament_checked::model::capability::DeclarationFamily::RelationClaim),
         Mode::Bounded,
         contract_check::manifest::BACKEND_ID,
-        move |cancel, _, _, _, output| {
+        move |cancel, _, _, _, _| {
+            let root = super::RouteRoot::new(value, cancel);
+            let mut exec = root.exec();
             let selected = match selection {
                 Ok(claim) => claim,
                 Err(ContractSelection::NoForm) => {
@@ -279,8 +294,7 @@ pub(crate) fn package_simulation_item<'a>(
                 },
                 Some(&simulation),
                 universe_selectors,
-                cancel,
-                output,
+                &mut exec,
             )
         },
     )
@@ -296,8 +310,7 @@ fn check_item(
     request: ContractRequest<'_>,
     simulation: Option<&PackageSimulationInput<'_, '_>>,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
-    cancel: &Cancel,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     complete_item(
         index,
@@ -306,8 +319,7 @@ fn check_item(
         universe_selectors,
         None,
         fsl_foundation::BackendId::new(contract_check::manifest::BACKEND_ID),
-        cancel,
-        output,
+        exec,
     )
 }
 
@@ -318,8 +330,7 @@ pub(crate) fn read_item(
     request: ContractRequest<'_>,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
-    cancel: &Cancel,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     complete_item(
         index,
@@ -328,8 +339,7 @@ pub(crate) fn read_item(
         universe_selectors,
         Some(received),
         backend,
-        cancel,
-        output,
+        exec,
     )
 }
 
@@ -341,8 +351,7 @@ fn complete_item(
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     received: Option<&fsl_replay::contract_check::ContractCounterexampleDocument>,
     backend: fsl_foundation::BackendId,
-    cancel: &Cancel,
-    output: &mut fsl_foundation::budget::OutputAdmission,
+    exec: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let accounting = received
         .is_none()
@@ -384,16 +393,16 @@ fn complete_item(
         .input
         .reference_budget()
         .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity));
-    admit_document_copy(universe_selectors, output)?;
-    let abstract_initial = match request.input {
+    let _universe_storage = reserve_document_copy(universe_selectors, exec)?;
+    let (abstract_initial, _abstract_storage) = match request.input {
         Some(ContractInput::Simulation(data)) => {
-            admit_document_copy(data.abstract_initial, output)?;
-            data.abstract_initial.to_vec()
+            let storage = reserve_document_copy(data.abstract_initial, exec)?;
+            (data.abstract_initial.to_vec(), Some(storage))
         }
-        _ => request
-            .abstract_subject
-            .map(|subject| subject.initial)
-            .unwrap_or_default(),
+        _ => (
+            request.abstract_subject.map(|subject| subject.initial).unwrap_or_default(),
+            None,
+        ),
     };
     let replay = fsl_replay_base::contract_check::vocabulary::ContractReplayRequest {
         subject: CheckedSubject {
@@ -418,15 +427,13 @@ fn complete_item(
             simulation_data,
             received,
             max_cases,
-            cancel,
-            output,
+            exec,
         ),
         None => fsl_engine_arms::contract_check::check_contract_record(
             &replay,
             simulation_data,
             max_cases,
-            cancel,
-            output,
+            exec,
         ),
     };
     let report = match completed {
@@ -465,7 +472,12 @@ fn complete_item(
             Ok(record)
         })
     });
-    match fsl_replay::settle::settle_contract_report(index, backend, report, output) {
+    match fsl_replay::settle::settle_contract_report(
+        index,
+        backend,
+        report,
+        exec.route(),
+    ) {
         Ok(report) => {
             let report = EngineReport::Contract(Box::new(report));
             Ok(match accounting {
@@ -486,23 +498,23 @@ fn complete_item(
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn admit_document_copy(
+fn reserve_document_copy(
     documents: &[fsl_semantics::model::observation::DocumentRef],
-    output: &mut fsl_foundation::budget::OutputAdmission,
-) -> Result<(), AnalyzeRefusal> {
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<filament_exact::StorageLease, AnalyzeRefusal> {
+    use filament_exact::{length_amount, Needed, PhysicalStop, Stop};
     let mut bytes = 0usize;
     for document in documents {
-        output
-            .admit_work(1)
-            .map_err(AnalyzeRefusal::ContractOutputAdmission)?;
+        exec.bounds().poll().map_err(AnalyzeRefusal::ContractInputStop)?;
         bytes = bytes
-            .saturating_add(std::mem::size_of_val(document))
-            .saturating_add(document.authority.len())
-            .saturating_add(document.identity.len());
+            .checked_add(std::mem::size_of_val(document))
+            .and_then(|bytes| bytes.checked_add(document.authority.len()))
+            .and_then(|bytes| bytes.checked_add(document.identity.len()))
+            .ok_or(AnalyzeRefusal::ContractInputStop(Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Unrepresentable,
+            })))?;
     }
-    output
-        .admit_output_materialization(bytes)
-        .map_err(AnalyzeRefusal::ContractOutputAdmission)
+    exec.builder().reserve(length_amount(bytes)).map_err(AnalyzeRefusal::ContractInputStop)
 }
 
 fn contract_refused(

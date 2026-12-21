@@ -39,7 +39,7 @@ end of the operands' object type, the `StateModel` family's `check` hook SHALL
 type it as a Boolean reachability over the links of that relationship, S4 SHALL
 lower it to one `filament.op.model.reaches` application, and the evaluator SHALL
 decide it from the observation's extent of the relationship alone, under the
-`graph` charges of `filament.value.accounting/v1`.
+caller-supplied search and storage bounds.
 
 Reachability is one or more edges: an object does not reach itself without a
 cycle or a self-loop. The form is the one FR-104 gives a field edge, with the
@@ -56,15 +56,15 @@ a field edge is unchanged.
   ([FR-085](FR-085-resolve-relationship-end-references.md)).
 - For evaluation: the observation's extents, population manifest and
   `resolve` read ([FR-364](FR-364-carry-relationship-instances-in-an-observation-and-read-them-for-navigation.md)),
-  and `ScalarLimitsV1`.
+  and caller-supplied bounds.
 
 ## Outputs
 
 A checked reachability node over a relationship end, holding both operands, the
 relationship's declaration key and the end's role, with static type `Boolean`;
 or a located `StateModel` refusal. After lowering, one
-`filament.op.model.reaches` expression node. After evaluation, `true` or `false`
-with the charges below, or one refusal or incomplete outcome and no Boolean.
+`filament.op.model.reaches` expression node. After evaluation, `true` or `false`,
+or one refusal or typed stopped outcome and no Boolean.
 
 ## Behavior
 
@@ -220,31 +220,29 @@ resolved relationship in the clause's observation, reading only
 inverse role, and `resolve(x)` (FR-364 "The read contract"). It SHALL stop at
 the first of the outcomes below, in this order.
 
-1. Evaluate `a` and `b`. Decide `resolve(a)` with no charge: `dangling` refuses
+1. Evaluate `a` and `b`. Decide `resolve(a)`: `dangling` refuses
    `dangling_reference`/`absent-target-in-complete-population`, retaining `a`
    and `R`; `undecidable` gives `incomplete_population`/`incomplete-scope`,
    retaining `a` and `R`. `b` is compared by whole-key identity (FR-364) and
    is not required to be held.
-2. Charge `graph.expand` for `a`, which is discovered but not reached, and
-   enqueue it.
+2. Mark `a` discovered and enqueue it.
 3. If `complete(R)` is `false` (the extent is unlisted or incomplete), give
-   `incomplete_population`/`incomplete-scope`, retaining `R` and `a`, with no
-   further charge. A known link is not used to answer `true` from an incomplete
+   `incomplete_population`/`incomplete-scope`, retaining `R` and `a`. A known
+   link is not used to answer `true` from an incomplete
    extent, so a Boolean is returned only from a complete extent.
 4. Dequeue nodes in discovery order. For each dequeued node `n`, take its
    neighbours in the order the read returns them (ascending reference-key
    order, repeats of one reference adjacent), and for each neighbour `t`, in
-   order: decide `resolve(t)` with no charge, exactly as step 1 decides `a`
-   (`dangling` refuses, `undecidable` is incomplete, retaining `t` and `R`,
-   even when `t` is `b`); charge one `graph.edge`; when `t` equals `b`, the
+   order: decide `resolve(t)` exactly as step 1 decides `a` (`dangling`
+   refuses, `undecidable` is incomplete, retaining `t` and `R`, even when `t`
+   is `b`); when `t` equals `b`, the
    result is `true` and exploration stops; otherwise when `t` is not yet
-   discovered, charge `graph.expand` for `t` and enqueue it.
+   discovered, mark it discovered and enqueue it.
 5. When the queue is empty the result is `false`.
-6. Charge `graph.result-retain` and return the Boolean. A refusal or incomplete
-   outcome makes no later charge and returns no Boolean.
+6. Return the Boolean. A refusal or stopped outcome returns no Boolean.
 
-A neighbour that is repeated by a non-unique relationship is one `graph.edge`
-charge per occurrence and is discovered once. The first neighbour in order
+A neighbour that is repeated by a non-unique relationship remains a distinct
+edge occurrence and is discovered once. The first neighbour in order
 that is not `present` decides the outcome, `dangling` and `undecidable` alike,
 as FR-364 decides it for a navigation. The evaluator SHALL NOT compare the
 number of neighbours of a node with the destination end's multiplicity: an
@@ -252,23 +250,14 @@ observation is evidence of a state, and a breach of a declared multiplicity is
 not this form's refusal. The search is iterative over an explicit queue and
 imposes no path-length bound and no population bound of its own.
 
-### Bounds and budgets
+### Bounds
 
-The charges are the `graph` rows of `filament.value.accounting/v1`: the kth
-`graph.expand` charges `value_occurrences = k` (the number of distinct objects
-this evaluation has discovered, `a` included) and `work_units += 1`; each
-`graph.edge` charges `work_units += 1`; `graph.result-retain` charges
-`work_units += 1` and `result_units += 1`. A relationship read charges nothing
-(FR-364), and `model.navigate` is not charged. A denied charge returns the
-incomplete outcome of its charge point (`limit_kind`, `limit`, `consumed`,
-`next_charge` and `charge_point`) with no Boolean, and a zero limit is a real
-limit.
-
-Every accounting vector of the form completes at exactly its required counters
-and stops incomplete one below any nonzero required counter, as FR-049-AC-7
-states for checked-term evaluation. Repeated runs start with fresh counters,
-discovered sets and queue, and neither a success nor an incomplete outcome
-changes the observation or a later run's result.
+Reachability uses the caller's finite search and storage bounds for discovered
+objects, traversed edges and retained values. A reached bound returns the
+typed stopped outcome with no Boolean. A relationship read has the ownership
+defined by FR-364. Repeated runs start with fresh discovered sets and queues,
+and neither a success nor a stopped outcome changes the observation or a
+later run's result.
 
 ## Acceptance Criteria
 
@@ -282,10 +271,10 @@ changes the observation or a later run's result.
 | FR-365-AC-6 | The lowered node carries no observation, and carries no population or bound unless the walked population has an authored bound, in which case its member holds exactly the one added key `population` naming that population's node (AC-13). The same reachability in two clauses whose conditions differ is one node under two `state_clause` identities, and two clauses of equal kind, parameters, anchor and condition are one `state_clause` node with two `claim` occurrences; one reachability written twice in a condition is one node on two argument paths; two different roles or relationships give two nodes. | Test (TC-1047) |
 | FR-365-AC-7 | Reachability is one or more edges over the extent: a chain reaches its far end and not its start, an isolated object does not reach itself, a self-loop and a cycle return to their start, a cycle that holds no target and an empty complete extent give `false`, and two distinct equal-valued objects are not the same target. | Test (TC-1048) |
 | FR-365-AC-8 | Every graph on one to three objects, with each object holding no outgoing link or one, agrees with an independently authored transitive-closure oracle for every ordered pair, over a forward and an inverse role, and a non-unique relationship that repeats a link gives the same Boolean as one occurrence. | Test (TC-1048) |
-| FR-365-AC-9 | The charges are the `graph.expand`, `graph.edge` and `graph.result-retain` schedule in discovery order with the stated `value_occurrences`, a repeated link charges one `graph.edge` per occurrence and is discovered once, and the exact required `work_units` and `value_occurrences` complete while one less is incomplete at the stated charge point. | Test (TC-1048) |
-| FR-365-AC-10 | An unlisted extent and an incomplete extent each give `incomplete_population`/`incomplete-scope` after the start's `graph.expand` and no further charge, even when a known link would reach the target; a complete empty extent gives `false`. | Test (TC-1048) |
-| FR-365-AC-11 | A dangling neighbour of a model-layer extent refuses `dangling_reference`/`absent-target-in-complete-population` before its `graph.edge`, including when it is the target `b`; an undecidable neighbour gives `incomplete_population`/`incomplete-scope` at the same point; the first neighbour in order that is not present decides; a dangling or undecidable start decides before any charge. | Test (TC-1048) |
-| FR-365-AC-12 | A neighbour count above or below the destination end's bound refuses nothing; a reachability in a postcondition reads the post-observation extent and in a precondition the pre-observation extent; two evaluations of one reachability give equal results and charges and leave the observation equal to what it was. | Test (TC-1048) |
+| FR-365-AC-9 | A repeated link is traversed as a distinct edge occurrence and its destination is discovered once; sufficient search and storage bounds complete, while insufficient bounds stop with no Boolean. | Test (TC-1048) |
+| FR-365-AC-10 | An unlisted or incomplete extent gives `incomplete_population`/`incomplete-scope`, even when a known link would reach the target; a complete empty extent gives `false`. | Test (TC-1048) |
+| FR-365-AC-11 | A dangling neighbour of a model-layer extent refuses `dangling_reference`/`absent-target-in-complete-population`, including when it is the target `b`; an undecidable neighbour gives `incomplete_population`/`incomplete-scope`; the first neighbour in order that is not present decides; a dangling or undecidable start decides before traversal. | Test (TC-1048) |
+| FR-365-AC-12 | A neighbour count above or below the destination end's bound refuses nothing; a reachability in a postcondition reads the post-observation extent and in a precondition the pre-observation extent; two evaluations of one reachability give equal outcomes and leave the observation equal to what it was. | Test (TC-1048) |
 | FR-365-AC-13 | A reachability whose walked population has an authored bound `N` (FR-380) lowers with `operation.member` holding `kind`, `declaration`, `name` and `population`, the last the id of the `bounded_domain`/`model_population` node of `Population<E>[N]`, whose id its `dependencies` hold; one whose walked population has no authored bound lowers exactly as FR-365-AC-5 states, with no `population` key and no population node, and keeps the node identity it had before FR-380. Two reachabilities over one population share the link; a claim with reachabilities over two different populations carries two links, each to its own node. | Test (TC-1054) |
 
 ## Dependencies

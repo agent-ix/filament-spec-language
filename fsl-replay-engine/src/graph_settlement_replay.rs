@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Graph evidence acquisition bound to the settlement's checked owner.
 
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::certificate::subject::vocabulary::{
@@ -60,7 +60,7 @@ impl GraphReplayData<'_> {
         self,
         selection: GraphReplaySelection<'_, '_, '_, '_, '_>,
         model_limits: ModelCheckLimits,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
         owner: &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal> {
         let GraphReplaySelection {
@@ -69,7 +69,7 @@ impl GraphReplayData<'_> {
             claim,
             reading,
         } = selection;
-        fsl_replay_certificate_check::model_check::replay::poll_cancel(cancel)?;
+        fsl_replay_certificate_check::model_check::replay::poll_cancel(ctx)?;
         use crate::settlement_replay::TraceReplayRoute;
         if self.envelope.occurrence_key() != claim {
             return Err(ReplayRefusal::ModelGraphMismatch {
@@ -102,7 +102,7 @@ impl GraphReplayData<'_> {
                     package,
                     &emission_selections,
                     selected.limits.emit,
-                    cancel,
+                    ctx.bounds().cancel(),
                 )
                 .map_err(|error| ReplayRefusal::Provision(Box::new(error)))?;
                 (
@@ -145,22 +145,30 @@ impl GraphReplayData<'_> {
             source_transport.unwrap_or_default();
         // Only these model settings belong to graph replay's wire domain. The
         // other stage entries retain their original reader/certificate owners.
-        let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner)?;
-        let stage_limits = bind_subject_limits(stage_limits, selected.limits, owner)?;
+        let mut wire_storage = ctx.builder().reserve(0).map_err(ReplayRefusal::ValueMaterialization)?;
+        let stage_limits = bind_model_limits(self.stage_limits, model_limits, owner, ctx, &mut wire_storage)?;
+        let stage_limits = bind_subject_limits(stage_limits, selected.limits, owner, ctx, &mut wire_storage)?;
         let envelope = self.envelope;
         let wire = ReplayRequestWire {
             package: ReplayPackage::read(bytes, self.limits.input_bytes)
                 .map_err(ReplayRefusal::PackageWireRead)?,
             obligation_identity: envelope.claim_triple().clone(),
             profile_selections: envelope.profile_selections().to_vec(),
-            declared_domains: envelope.declared_domains().to_vec(),
+            declared_domains: envelope
+                .declared_domains()
+                .iter()
+                .map(|domain| domain.checked_copy(ctx.bounds(), ctx.builder()))
+                .collect::<Result<_, _>>()
+                .map_err(|stop| {
+                    fsl_replay_certificate_check::model_check::replay::stop_refusal(ctx, stop)
+                })?,
             backend: envelope.backend().as_str().to_owned(),
             dependencies,
             byte_provision,
-            source: ReplaySource::ModelGraph(Box::new(envelope)),
-            accounting_limits: selected.limits.meter,
+            value_limits: envelope.run_limits(),
+            source: std::sync::Arc::new(ReplaySource::ModelGraph(Box::new(envelope))),
             stage_limits,
-            documents: crate::settlement_replay::documents(selected, &[], owner)?,
+            documents: crate::settlement_replay::documents(selected, &[], owner, ctx, &mut wire_storage)?,
             certificate: None,
             replay_target: Default::default(),
             invocation: None,
@@ -181,7 +189,12 @@ impl GraphReplayData<'_> {
                 },
                 &emission_selections,
                 self.expected_over,
-                selected.reference_budget.clone(), model_limits.identity, self.limits, cancel,
+                fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+                    reference_budget: selected.reference_budget.clone(),
+                    identity: model_limits.identity,
+                    replay_limits: self.limits,
+                    ctx,
+                },
             )?,
             Some((_, supply)) => fsl_replay_certificate_check::model_check::graph_replay::replay_model_graph_from_package(
                 fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
@@ -196,7 +209,7 @@ impl GraphReplayData<'_> {
                     reference_budget: selected.reference_budget.clone(),
                     identity: model_limits.identity,
                     replay_limits: self.limits,
-                    cancel,
+                    ctx,
                 },
             )?,
         };
@@ -213,6 +226,8 @@ fn bind_model_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     model_limits: ModelCheckLimits,
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
     let model_settings = [
         (
@@ -229,7 +244,7 @@ fn bind_model_limits(
         ),
         ("identity.input_bytes", model_limits.identity.input_bytes),
     ];
-    bind_settings(&mut stage_limits, &model_settings, owner)?;
+    bind_settings(&mut stage_limits, &model_settings, owner, ctx, storage)?;
     Ok(stage_limits)
 }
 
@@ -240,6 +255,8 @@ pub(crate) fn bind_subject_limits(
     mut stage_limits: std::collections::BTreeMap<String, u64>,
     subject: fsl_eval::simulation::model::SubjectRunLimits,
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<std::collections::BTreeMap<String, u64>, ReplayRefusal> {
     use fsl_foundation::Setting;
     let n = subject.normalization;
@@ -270,7 +287,7 @@ pub(crate) fn bind_subject_limits(
         (Setting::ObservationObjects.name(), o.objects_per_document),
         (Setting::ObservationValues.name(), o.values_per_document),
     ];
-    bind_settings(&mut stage_limits, &settings, owner)?;
+    bind_settings(&mut stage_limits, &settings, owner, ctx, storage)?;
     Ok(stage_limits)
 }
 
@@ -281,8 +298,11 @@ pub(crate) fn bind_settings(
     stage_limits: &mut std::collections::BTreeMap<String, u64>,
     settings: &[(&'static str, u64)],
     owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
+    storage: &mut filament_exact::StorageLease,
 ) -> Result<(), ReplayRefusal> {
     for &(name, value) in settings {
+        fsl_replay_certificate_check::model_check::replay::poll_cancel(ctx)?;
         if let Some(claimed) = stage_limits.get(name) {
             if *claimed != value {
                 return Err(ReplayRefusal::Request(
@@ -292,15 +312,13 @@ pub(crate) fn bind_settings(
             continue;
         }
         owner
-            .admit_work(1)
+            .admit_projected_nodes(1)
             .map_err(ReplayRefusal::OutputAdmission)?;
         let requested = name
             .len()
             .checked_add(std::mem::size_of::<(String, u64)>())
             .ok_or(ReplayRefusal::ReplayMaterializationReservationSizeOverflow)?;
-        owner
-            .admit_output_materialization(requested)
-            .map_err(ReplayRefusal::OutputAdmission)?;
+        crate::settlement_replay::reserve_wire_storage(storage, requested)?;
         let mut owned_name = String::new();
         owned_name
             .try_reserve_exact(name.len())
@@ -323,7 +341,6 @@ mod tests {
             normalization: Default::default(),
             observation: Default::default(),
             expansion: fsl_eval::simulation::model::ExpansionLimits { max_candidates: 97 },
-            meter: fsl_replay_base::limits::spine_limits::default_accounting(101),
             emit: fsl_package_base::EmitLimits::fixture(),
         }
     }
@@ -338,9 +355,10 @@ mod tests {
         subject.observation.objects_per_document = 43;
         subject.observation.values_per_document = 47;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: 4096,
+            projected_nodes: 100,
         });
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
         let stage = bind_subject_limits(
             BTreeMap::from([
                 (fsl_foundation::Setting::I2Nodes.name().to_owned(), 53),
@@ -353,6 +371,8 @@ mod tests {
             ]),
             subject,
             &mut owner,
+            &ctx,
+            &mut storage,
         )
         .unwrap();
         use fsl_replay_base::limits::spine_limits::StageLimitsExt;
@@ -360,7 +380,7 @@ mod tests {
             fsl_replay_base::limits::spine_limits::StageLimits::decode(stage, true).unwrap();
         let caller = fsl_replay_certificate_check::execute::recompile::request_limits(
             &stage,
-            subject.meter,
+            fsl_replay_base::test_support::scalar_limits(),
             ReplayLimits::default(),
         )
         .unwrap();
@@ -398,11 +418,12 @@ mod tests {
                 .collect::<BTreeMap<_, _>>();
             *stage.get_mut(setting.name()).unwrap() += 1;
             let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
+                projected_nodes: 0,
             });
+            let ctx = fixture_context();
+            let mut storage = ctx.builder().reserve(0).unwrap();
             assert!(matches!(
-                bind_subject_limits(stage, subject, &mut owner),
+                bind_subject_limits(stage, subject, &mut owner, &ctx, &mut storage),
                 Err(ReplayRefusal::Request(
                     fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch
                 ))
@@ -414,14 +435,15 @@ mod tests {
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn graph_subject_limit_binding_preserves_the_original_output_owner_exhaustion() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 4096,
+            projected_nodes: 3,
         });
-        owner.admit_work(3).unwrap();
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
+        owner.admit_projected_nodes(3).unwrap();
         assert!(matches!(
-            bind_subject_limits(BTreeMap::new(), subject_limits(), &mut owner),
+            bind_subject_limits(BTreeMap::new(), subject_limits(), &mut owner, &ctx, &mut storage),
             Err(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::Work {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 3,
                     consumed: 3,
                     requested: 1
@@ -439,13 +461,16 @@ mod tests {
         limits.max_automaton_states = 31;
         limits.identity.input_bytes = 37;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10,
-            output_bytes: 4096,
+            projected_nodes: 10,
         });
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
         let stage = bind_model_limits(
             BTreeMap::from([("s1.input_bytes".to_owned(), 43)]),
             limits,
             &mut owner,
+            &ctx,
+            &mut storage,
         )
         .expect("the original model settings are admitted");
         assert_eq!(stage["model_check.max_states"], 17);
@@ -462,14 +487,17 @@ mod tests {
         let mut limits = ModelCheckLimits::default();
         limits.limits.max_states = 17;
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
         assert!(matches!(
             bind_model_limits(
                 BTreeMap::from([("model_check.max_states".to_owned(), 18)]),
                 limits,
-                &mut owner
+                &mut owner,
+                &ctx,
+                &mut storage,
             ),
             Err(ReplayRefusal::Request(
                 fsl_replay_base::request::ReplayRequestRefusal::AdmissionMismatch
@@ -481,19 +509,27 @@ mod tests {
     #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
     fn graph_limit_binding_keeps_the_original_cumulative_owner_denial() {
         let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 2,
-            output_bytes: 4096,
+            projected_nodes: 2,
         });
-        owner.admit_work(2).expect("prior work uses the same owner");
+        let ctx = fixture_context();
+        let mut storage = ctx.builder().reserve(0).unwrap();
+        owner.admit_projected_nodes(2).expect("prior nodes use the same owner");
         assert!(matches!(
-            bind_model_limits(BTreeMap::new(), ModelCheckLimits::default(), &mut owner),
+            bind_model_limits(BTreeMap::new(), ModelCheckLimits::default(), &mut owner, &ctx, &mut storage),
             Err(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::Work {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 2,
                     consumed: 2,
                     requested: 1,
                 }
             ))
         ));
+    }
+
+    fn fixture_context() -> EvalContext<'static> {
+        fsl_replay_spine::route::route_ctx(
+            fsl_replay_base::test_support::fixture_bounds(),
+            filament_eval::StorageLimits::default(),
+        )
     }
 }

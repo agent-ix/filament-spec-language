@@ -2,12 +2,12 @@
 //! The operation after child evaluation, up to the Exact call and back.
 use super::super::{
     rational::{apply, Operands, Operation},
-    Stop,
+    refused, undefined, SemanticStop, Stop,
 };
-use super::meter;
+use super::{bounds, context, storage};
 use filament_exact::{
-    kani_decimal::coefficient, ArithmeticOperator, Integer, IntegerInterval, Meter, Outcome,
-    Rational, RationalArithmetic, RationalDomain, Refusal, Undefined,
+    kani_decimal::coefficient, ArithmeticOperator, Bounds, Integer, IntegerInterval, Outcome,
+    Rational, RationalArithmetic, RationalDomain, Refusal, StorageBudget, Undefined,
 };
 use ix_trace_rs::trace;
 use std::{cell::Cell, mem::ManuallyDrop};
@@ -19,7 +19,8 @@ struct Stack {
     right: Pair,
     remaining: u8,
     integers: bool,
-    meter: Meter,
+    bounds: &'static Bounds,
+    storage: StorageBudget,
 }
 
 impl Stack {
@@ -45,8 +46,8 @@ impl Operands for Stack {
         let (n, d) = self.pop();
         Ok(Rational::kani_positive_pair(n, d))
     }
-    fn meter(&mut self) -> &mut Meter {
-        &mut self.meter
+    fn limits(&self) -> (&Bounds, &StorageBudget) {
+        (self.bounds, &self.storage)
     }
 }
 
@@ -55,7 +56,7 @@ struct Call {
     op: Option<ArithmeticOperator>,
     left: Pair,
     right: Pair,
-    meter: *const Meter,
+    bounds: *const Bounds,
     domain: *const RationalDomain,
     answer: Pair,
     reply: u8,
@@ -75,10 +76,11 @@ fn pair(r: &Rational) -> Pair {
 fn observe(
     op: RationalArithmetic<'_>,
     domain: Option<&RationalDomain>,
-    meter: &mut Meter,
+    bounds: &Bounds,
+    _: &StorageBudget,
 ) -> Outcome<Rational> {
     let call = EXPECTED.take().unwrap();
-    assert!(std::ptr::eq(call.meter, meter));
+    assert!(std::ptr::eq(call.bounds, bounds));
     let target = domain.unwrap();
     assert!(std::ptr::eq(call.domain, target));
     use ArithmeticOperator as A;
@@ -96,10 +98,14 @@ fn observe(
     }
     match call.reply {
         0 => Outcome::Completed(Rational::kani_positive_pair(call.answer.0, call.answer.1)),
-        1 => Outcome::Refused(Refusal::RationalOutOfDomain {
-            target: Box::new(target.clone()),
-        }),
-        _ => Outcome::Undefined(Undefined::DivisionByZero),
+        1 => Outcome::Stopped(refused(Refusal::RationalOutOfDomain {
+            target: Box::new(
+                target
+                    .checked_copy(bounds, &storage())
+                    .expect("the proof's storage is unlimited"),
+            ),
+        })),
+        _ => Outcome::Stopped(undefined(Undefined::DivisionByZero)),
     }
 }
 
@@ -113,9 +119,13 @@ fn input(integer: bool) -> Pair {
 fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
     let [a, b, c, d]: [i128; 4] = kani::any();
     kani::assume(a <= b && c > 0 && c <= d);
-    let domain = RationalDomain::new(
-        IntegerInterval::new(a.into(), b.into()).unwrap(),
-        IntegerInterval::new(c.into(), d.into()).unwrap(),
+    let proof_bounds = bounds();
+    let proof_storage = storage();
+    let domain = RationalDomain::construct(
+        IntegerInterval::construct(a.into(), b.into(), proof_bounds, &proof_storage).unwrap(),
+        IntegerInterval::construct(c.into(), d.into(), proof_bounds, &proof_storage).unwrap(),
+        proof_bounds,
+        &proof_storage,
     )
     .unwrap();
     let domain = ManuallyDrop::new(domain);
@@ -129,7 +139,8 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
         right: input(integers),
         integers,
         remaining: if op.is_some() { 2 } else { 1 },
-        meter: meter(),
+        bounds: proof_bounds,
+        storage: proof_storage,
     });
     let answer: Pair = kani::any();
     kani::assume(answer.1 > 0);
@@ -141,7 +152,7 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
         op,
         left: stack.left,
         right: stack.right,
-        meter: &stack.meter,
+        bounds: proof_bounds,
         domain: &*domain,
         answer,
         reply,
@@ -150,14 +161,14 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
     assert!(EXPECTED.get().is_none() && stack.remaining == 0);
     let agrees = match &*result {
         Ok(v) => reply == 0 && pair(v) == answer,
-        Err(Stop::Refused(Refusal::RationalOutOfDomain { target: t })) => {
+        Err(Stop::Semantic(SemanticStop::Refused(Refusal::RationalOutOfDomain { target: t }))) => {
             reply == 1
                 && coefficient(t.numerator().lower()) == Some(a)
                 && coefficient(t.numerator().upper()) == Some(b)
                 && coefficient(t.denominator().lower()) == Some(c)
                 && coefficient(t.denominator().upper()) == Some(d)
         }
-        Err(Stop::Undefined(Undefined::DivisionByZero)) => reply == 2,
+        Err(Stop::Semantic(SemanticStop::Undefined(Undefined::DivisionByZero))) => reply == 2,
         _ => false,
     };
     assert!(agrees);
@@ -189,19 +200,15 @@ link!(divide, Some(ArithmeticOperator::Divide), false, zero);
 link!(promote_divide, Some(ArithmeticOperator::Divide), true, zero);
 link!(negate, None, false);
 
-use super::super::{ordered_numbers, NativeFunding, OrderedKind};
-use filament_exact::{
-    OrderedOperands, OrderingOperator, Value, ValueFundingError, ValueFundingRequest,
-};
-use fsl_foundation::native_allocation::NoQuotaReservation;
+use super::super::{ordered_numbers, OrderedKind};
+use filament_exact::{OrderedOperands, OrderingOperator, Value};
 
 #[derive(Clone, Copy)]
 struct Order {
     left: *const Rational,
     right: *const Rational,
-    meter: *const Meter,
+    bounds: *const Bounds,
     op: OrderingOperator,
-    funded: bool,
     answer: bool,
 }
 
@@ -212,38 +219,20 @@ thread_local! {
 fn observe_order(
     op: OrderingOperator,
     operands: OrderedOperands<'_>,
-    meter: &mut Meter,
-    funded: bool,
+    bounds: &Bounds,
+    _: &StorageBudget,
 ) -> Outcome<bool> {
     let call = ORDER.take().unwrap();
     let OrderedOperands::Rationals(left, right) = operands else {
         panic!("wrong numeric family")
     };
     assert!(std::ptr::eq(call.left, left) && std::ptr::eq(call.right, right));
-    assert!(std::ptr::eq(call.meter, meter) && call.op == op && call.funded == funded);
+    assert!(std::ptr::eq(call.bounds, bounds) && call.op == op);
     Outcome::Completed(call.answer)
 }
 
-fn ordinary_order(
-    op: OrderingOperator,
-    operands: OrderedOperands<'_>,
-    meter: &mut Meter,
-) -> Outcome<bool> {
-    observe_order(op, operands, meter, false)
-}
-
-fn funded_order<E>(
-    op: OrderingOperator,
-    operands: OrderedOperands<'_>,
-    meter: &mut Meter,
-    _: &mut impl FnMut(ValueFundingRequest) -> Result<(), E>,
-) -> Result<Outcome<bool>, ValueFundingError<E>> {
-    Ok(observe_order(op, operands, meter, true))
-}
-
 #[kani::proof]
-#[kani::stub(filament_exact::order_numbers, ordinary_order)]
-#[kani::stub(filament_exact::order_numbers_with_funding, funded_order)]
+#[kani::stub(filament_exact::order_numbers, observe_order)]
 fn ordering() {
     let value = || {
         let (n, d) = input(false);
@@ -254,17 +243,7 @@ fn ordering() {
     let (Value::Rational(l), Value::Rational(r)) = (&*left, &*right) else {
         unreachable!()
     };
-    let mut meter = ManuallyDrop::new(meter());
-    let mut allocation = NoQuotaReservation;
-    let mut funding = match kani::any::<u8>() {
-        0 => Some(NativeFunding::OrdinaryNoQuota(NoQuotaReservation)),
-        1 => Some(NativeFunding::BorrowedOrdinary(&mut allocation)),
-        _ => Some(NativeFunding::Diagnostic {
-            allocation: &mut allocation,
-            denied: &|| panic!("permitting accounting"),
-        }),
-    };
-    let funded = matches!(funding, Some(NativeFunding::Diagnostic { .. }));
+    let ctx = ManuallyDrop::new(context());
     let op = match kani::any::<u8>() {
         0 => OrderingOperator::Less,
         1 => OrderingOperator::LessOrEqual,
@@ -275,14 +254,12 @@ fn ordering() {
     ORDER.set(Some(Order {
         left: l,
         right: r,
-        meter: &*meter,
+        bounds: ctx.bounds(),
         op,
-        funded,
         answer,
     }));
     let result = ManuallyDrop::new(ordered_numbers(
-        &mut funding,
-        &mut meter,
+        &ctx,
         op,
         OrderedKind::Rationals,
         &left,
@@ -290,8 +267,6 @@ fn ordering() {
     ));
     assert!(ORDER.get().is_none());
     assert!(matches!(&*result, Ok(v) if *v == answer));
-    kani::cover!(funded & answer);
-    kani::cover!(funded & !answer);
-    kani::cover!(!funded & answer);
-    kani::cover!(!funded & !answer);
+    kani::cover!(answer);
+    kani::cover!(!answer);
 }

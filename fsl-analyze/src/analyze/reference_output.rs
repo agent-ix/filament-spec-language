@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Backend output borrows the actual runtime and original invocation ledger.
 
-use filament_exact::Cancel;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_foundation::Setting;
 use fsl_replay::{ReferenceCodecError, ReferenceFailure};
@@ -29,7 +29,7 @@ pub(super) fn hyper(
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
     systems: &[ModelSystem<'_>],
     owner_of: impl Fn(&str, &str) -> Option<usize>,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     use super::items::BROKEN;
     use fsl_replay::{HyperCounterexampleKind, ReferenceOutputKind};
@@ -75,7 +75,7 @@ pub(super) fn hyper(
         .map_err(|_| super::Refusal::Failed(BROKEN))?;
     let mut retained = None;
     for (slot, system) in systems.iter().enumerate() {
-        let output = with_system(system, cancel, |scope| {
+        let output = with_system(system, exec.bounds(), exec.builder(), |scope| {
             let traces = wire
                 .get_mut("traces")
                 .and_then(serde_json::Value::as_array_mut)
@@ -121,7 +121,7 @@ pub(super) fn hyper(
 pub(super) fn graph(
     system: &ModelSystem<'_>,
     mut report: super::EngineReport,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> super::EngineReport {
     let super::EngineReport::StateGraph(graph) = &mut report else {
         return report;
@@ -137,7 +137,7 @@ pub(super) fn graph(
             return super::EngineReport::Refused(super::Refusal::Failed(super::items::BROKEN))
         }
     };
-    let converted = with_system(system, cancel, |scope| {
+    let converted = with_system(system, exec.bounds(), exec.builder(), |scope| {
         use fsl_replay::ReferenceOutputKind;
         graph.backend_instance = instance
             .as_ref()
@@ -170,7 +170,7 @@ pub(super) fn clause(
     over: Option<filament_exact::ObjectReference>,
     non_zeno: Option<fsl_replay::NonZeno>,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> super::EngineReport {
     let output = match record.counterexample() {
         Some(found) => {
@@ -182,7 +182,7 @@ pub(super) fn clause(
                     ))
                 }
             };
-            match with_system(system, cancel, |scope| {
+            match with_system(system, exec.bounds(), exec.builder(), |scope| {
                 scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
             }) {
                 Ok(wire) => wire,
@@ -204,7 +204,7 @@ pub(super) fn refinement(
     payload: &fsl_replay::TemporalCounterexample<fsl_replay::ConcreteTransition>,
     mapped: Option<&serde_json::Value>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     refinement_for_systems(
         &systems.concrete,
@@ -212,7 +212,7 @@ pub(super) fn refinement(
         payload,
         mapped,
         Some(claim),
-        cancel,
+        exec,
     )
 }
 
@@ -223,7 +223,7 @@ pub(super) fn refinement_for_systems<T: fsl_replay::outcome::Spelling>(
     payload: &fsl_replay::TemporalCounterexample<T>,
     mapped: Option<&serde_json::Value>,
     claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
 ) -> Result<Option<fsl_replay::ReferenceOutput>, Box<super::Refusal>> {
     if concrete_system.input().reference_budget().is_none()
         && abstract_system.input().reference_budget().is_none()
@@ -241,7 +241,7 @@ pub(super) fn refinement_for_systems<T: fsl_replay::outcome::Spelling>(
         .get("refinement_failure")
         .and_then(|failure| failure.get("transition"))
         .is_some_and(|transition| !transition.is_null());
-    let concrete = with_system(concrete_system, cancel, |scope| {
+    let concrete = with_system(concrete_system, exec.bounds(), exec.builder(), |scope| {
         wire = scope.convert_output_at(&wire, ReferenceOutputKind::RefinementTrace, "")?;
         if abstract_guard {
             Ok(None)
@@ -256,7 +256,7 @@ pub(super) fn refinement_for_systems<T: fsl_replay::outcome::Spelling>(
     if !abstract_guard {
         return Ok(output);
     }
-    let output = with_system(abstract_system, cancel, |scope| {
+    let output = with_system(abstract_system, exec.bounds(), exec.builder(), |scope| {
         if let Some(failure) = wire.get_mut("refinement_failure") {
             *failure = scope.convert_output_at(
                 failure,

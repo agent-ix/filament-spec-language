@@ -4,7 +4,7 @@
 //! `timed-interval` forms, run on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit`.
 
-use filament_exact::Integer;
+use fsl_forms::IntegerLiteral;
 use fsl_forms::{
     build_unit, BinaryOperator, BuiltinType, DeclarationForm, ExactValueKind, ExprNode, FormsCause,
     IntervalUpper, OperatorInterval, ParsedUnit, QuantifierKind, QuantityForm, TemporalNodeForm,
@@ -56,17 +56,25 @@ fn slice(text: &str, span: Span) -> &str {
 }
 
 /// An exact value as written: its spelling kind and its two integers.
-fn exact(kind: ExactValueKind, first: i64, second: i64) -> (ExactValueKind, Integer, Integer) {
-    (kind, Integer::from(first), Integer::from(second))
+fn exact(
+    kind: ExactValueKind,
+    first: i64,
+    second: i64,
+) -> (ExactValueKind, IntegerLiteral, IntegerLiteral) {
+    (
+        kind,
+        IntegerLiteral::from(first),
+        IntegerLiteral::from(second),
+    )
 }
 
 /// A `uint` magnitude `value`.
-fn natural(value: i64) -> (ExactValueKind, Integer, Integer) {
+fn natural(value: i64) -> (ExactValueKind, IntegerLiteral, IntegerLiteral) {
     exact(ExactValueKind::Natural, value, 1)
 }
 
 /// The magnitude as written and the unit a quantity holds.
-fn quantity(form: &QuantityForm) -> ((ExactValueKind, Integer, Integer), &str) {
+fn quantity(form: &QuantityForm) -> ((ExactValueKind, IntegerLiteral, IntegerLiteral), &str) {
     let magnitude = &form.magnitude;
     (
         (
@@ -453,7 +461,10 @@ fn large_clock_bound_and_disjunctive_guard_keep_their_source_forms() {
         panic!("one exact bound: {:?}", invariant.bounds);
     };
     assert_eq!(bound.bound.magnitude.kind, ExactValueKind::Natural);
-    assert_eq!(bound.bound.magnitude.first, Integer::power_of_ten(40));
+    assert_eq!(
+        bound.bound.magnitude.first,
+        IntegerLiteral::parse(&format!("1{}", "0".repeat(40))).unwrap()
+    );
     assert_eq!(slice(&text, bound.bound.span), format!("{huge} ms"));
 }
 
@@ -499,7 +510,7 @@ fn reply_guard_and_send_reset_keep_their_clock_expression_forms() {
         }
     ));
     assert!(send.body.iter().any(
-        |node| matches!(node.node(), ExprNode::Integer(value) if *value == Integer::from(0_i64))
+        |node| matches!(node.node(), ExprNode::Integer(value) if *value == IntegerLiteral::from(0_i64))
     ));
 }
 

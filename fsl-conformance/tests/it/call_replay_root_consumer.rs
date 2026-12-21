@@ -2,11 +2,12 @@
 //! Root-only consumer route for the FR-404 call replay facade.
 
 use fsl_replay::{
-    run_with_replay_context, BackendId, Call, CallArgument, CallValue, CallerLimits, Cancel,
+    run_with_replay_context, BackendId, Call, CallArgument, CallValue, CallerLimits,
     CanonicalAssignment, DependencyInput, DomainKey, DomainKind, FiniteBound, Integer,
     InvocationDocumentRef, NodeKey, ObjectEnvironment, PathSegment, ProofBound, RequestIndex,
-    ScalarLimits, SourceIdentity, SuppliedLimits, TerminalValue, Value, WitnessValue,
+    SourceIdentity, SuppliedLimits, TerminalValue, Value, WitnessValue,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
@@ -19,6 +20,9 @@ function r using v(x: Int[0, 9]): Integer pure { 10 mod (x + 1) }\n";
 #[trace("TC-1173", "FR-404-AC-4")]
 #[test]
 fn public_root_consumer_runs_builds_and_settles() {
+    let limits = CallerLimits::default();
+    let fixture = FixtureContext::new().with_limits(limits.value);
+    let exec = fixture.exec();
     let source_invocation = invocation_ref("source");
     let invocation = invocation_ref("product");
     let observation = filament_semantic_value::value_path::ObservationIdentity {
@@ -27,33 +31,15 @@ fn public_root_consumer_runs_builds_and_settles() {
     };
     let source_documents =
         crate::replay_source_documents::function_source_documents(&source_invocation, &observation);
-    let call = Call {
-        clocks: Default::default(),
-        wire_arguments: Vec::new(),
-        canonical_values: false,
-        snapshot: None,
-        function: "q".to_owned(),
-        arguments: vec![CallArgument {
+    let call = Call::new(
+        "q".to_owned(),
+        vec![CallArgument {
             parameter: "x".to_owned(),
             value: Value::Integer(Integer::from(3_i64)),
         }],
-        accounting: ScalarLimits {
-            integer_bits: u64::MAX,
-            decimal_digits: u64::MAX,
-            scale_expansion: u64::MAX,
-            text_input_bytes: u64::MAX,
-            text_scalars: u64::MAX,
-            normalized_scalars: u64::MAX,
-            unit_edges: u64::MAX,
-            value_occurrences: u64::MAX,
-            work_units: 1_000_000,
-            result_units: u64::MAX,
-            projection_bytes: u64::MAX,
-        },
-        supplied: SuppliedLimits::default(),
-        backend: fsl_replay::ExecutionBackendChoice::Interpreter,
-        live_occurrences: 1_048_576,
-    };
+        limits.value,
+        SuppliedLimits::default(),
+    );
     let result = run_with_replay_context(fsl_replay::ReplayContextRun {
         unit: fsl_replay::CompileUnit {
             source: SourceIdentity::new("agent-ix", "fr404:root-consumer"),
@@ -63,14 +49,14 @@ fn public_root_consumer_runs_builds_and_settles() {
         },
         packages: &ModelPackageInput::new(),
         dependencies: &DependencyInput::default(),
-        limits: CallerLimits::default(),
+        limits,
         source_invocation,
         invocation,
         observation,
         source_documents,
         call: &call,
         objects: &ObjectEnvironment::default(),
-        cancel: &Cancel::new(),
+        exec: &exec,
     })
     .expect("the call runs");
     assert!(matches!(
@@ -80,10 +66,12 @@ fn public_root_consumer_runs_builds_and_settles() {
     assert_eq!(result.requirements().members().len(), 1);
 
     let member = &result.requirements().members()[0];
-    let parameter = NodeKey::new(
-        "fixture",
+    let parameter = NodeKey::construct(
+        "fixture".to_owned(),
         vec![PathSegment::Text("fixture-parameter".to_owned())],
         7,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("a fixture parameter key");
     let bound = ProofBound::new(
@@ -92,7 +80,12 @@ fn public_root_consumer_runs_builds_and_settles() {
             path: Vec::new(),
         },
         Some(DomainKind::Integer),
-        FiniteBound::integer_range(Integer::from(0_i64), Integer::from(9_i64))
+        FiniteBound::integer_range(
+            Integer::from(0_i64),
+            Integer::from(9_i64),
+            fixture.bounds(),
+            fixture.storage(),
+        )
             .expect("integer range"),
     )
     .expect("proof bound");
@@ -108,6 +101,7 @@ fn public_root_consumer_runs_builds_and_settles() {
                 parameter,
                 value: WitnessValue::Integer(9),
             }],
+            &exec,
         )
         .expect("the consumer builds a member request");
     assert_eq!(request.package_id().unwrap(), result.package_id());
@@ -125,6 +119,7 @@ fn public_root_consumer_runs_builds_and_settles() {
             &[bound],
             &plugin,
             Vec::new(),
+            &exec,
         )
         .err()
         .expect("foreign request index refuses");
@@ -133,7 +128,9 @@ fn public_root_consumer_runs_builds_and_settles() {
         fsl_replay::PluginReplayRefusal::NotACallItem { request_index }
             if *request_index == foreign_index
     ));
-    let record = refusal.record(foreign_index, plugin.clone());
+    let record = refusal
+        .record(foreign_index, plugin.clone())
+        .expect("an unknown call item settles a failed record");
     assert!(matches!(record.value(), TerminalValue::Failed));
     assert_eq!(record.backend(), Some(&plugin));
 }

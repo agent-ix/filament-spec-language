@@ -85,8 +85,16 @@ pub fn value_parity_obligation(
 /// role `declaration`, ordinal 0. The one constructor `call_site`, the
 /// predicate claim and the value-parity claim share.
 #[doc(hidden)]
-pub fn declaration_occurrence(function: NodeKey) -> OccurrenceKey {
-    OccurrenceKey::new(function, Origin::new(Role::new("declaration"), 0))
+pub fn declaration_occurrence(
+    function: NodeKey,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<OccurrenceKey, filament_exact::Stop> {
+    let role = Role::construct("declaration".to_owned(), bounds, storage)?;
+    Ok(OccurrenceKey::new(
+        function,
+        Origin::construct(role, 0, bounds, storage)?,
+    ))
 }
 
 /// `callable`'s own parameter node keys, checked against its own declared

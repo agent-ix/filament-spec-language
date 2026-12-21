@@ -17,8 +17,7 @@ FSpec definition prose's `DefinitionRef` for that role, that
 the V2 reader admits the emitted packages, and that every float source form
 (bit constructors, arithmetic, comparison operators, the reserved intrinsic
 calls and the conversions into and out of a float) checks, lowers and evaluates
-as FR-397 states, with the ill-formed inputs refused, and that each IEEE node
-charges the meter as the owned `filament_exact` operation does. Scope: FR-397-AC-1 to
+as FR-397 states, with the ill-formed inputs refused. Scope: FR-397-AC-1 to
 FR-397-AC-8 and FR-397-AC-10 to FR-397-AC-28, FR-091-AC-48 and FR-091-AC-49
 (FR-397-AC-9 is TC-917's).
 
@@ -68,20 +67,15 @@ FR-397-AC-8 and FR-397-AC-10 to FR-397-AC-28, FR-091-AC-48 and FR-091-AC-49
     parameter, then in the same unit with one `Float64[nearest-even]`
     parameter added; check `sqrt()` and `bitIdentical()` in both.
 21. Run the four ordering comparisons of FR-397-AC-26 over `sqrt(p)` and
-    `sqrt(q)` and over `p` and `q` with an unlimited meter, read each spend and
-    the spend of `sqrt(p)`, `sqrt(q)`, `p` and `q` alone, check the equality of
-    FR-397-AC-26, then run each sqrt body under a work limit equal to and one
-    below its spend; repeat with a NaN operand.
+    `sqrt(q)` and over `p` and `q`; check that operands are evaluated once and
+    results match the specified IEEE semantics, including with a NaN operand.
 22. Write each vector of FSpec TC-193 F24, F25, F27, F28, F31, F32 and F33 as
-    the source form FR-397-AC-27 names. Evaluate each with the row's limit
-    tuple as the meter's remaining budget at the conversion or negation node,
-    and read the node's outcome and its entries in the meter's charge log.
+    the source form FR-397-AC-27 names. Evaluate each under the row's finite
+    value and storage bounds and record its semantic result or typed stop.
 23. Evaluate `qn = one`, `numericEqual(qn, one)`, `qn != one` and `one = one`
-    of FR-397-AC-28 with the F17 tuple, then with `work_units: 1` and with
-    `value_occurrences: 0`, as the meter's remaining budget at the
-    `numeric_equal` node; read the node's outcome and charge-log entries and
-    compare them with `filament_exact::compare_ieee` over the same operands and
-    meter. Repeat over `Float64` constants.
+    of FR-397-AC-28 under finite value and storage bounds, comparing completed
+    semantics and typed bound outcomes with the owned comparison operation.
+    Repeat over `Float64` constants.
 
 ## Expected Results
 
@@ -132,21 +126,16 @@ FR-397-AC-8 and FR-397-AC-10 to FR-397-AC-28, FR-091-AC-48 and FR-091-AC-49
     identity, so every set and bag vector gives the listed Boolean, and the
     NaN sequence compares unequal to itself.
 19. Every listed bit pattern, flag and Boolean is produced; the F20 forms
-    refuse `ill_typed`/`type-mismatch` at check with no charge; F34 equals
+    refuse `ill_typed`/`type-mismatch` at check; F34 equals
     step 9.
 20. With no float form every listed call refuses `invalid_package`/
     `IeeeProfileNotAdmitted`; with one, `sqrt(i)` and `sqrt(i, i)` refuse
     `ill_typed`/`type-mismatch`; `sqrt()` refuses `invalid_syntax`/
     `unexpected-token` at `)` in both.
-21. The spend equals the parameter comparison's spend plus each operand's extra
-    spend once; at the limit each completes, one below it each is `incomplete`;
-    a double evaluation of an operand fails the equality and the limit; a NaN
-    operand gives false with at most one `compare_ieee` charge.
+21. Each ordering returns the specified IEEE result, evaluating each operand
+    once; NaN comparisons retain their specified Boolean result.
 22. Every vector gives its TC-193 row's bits and flags, rational, `Undefined`,
-    refusal or `incomplete` record exactly, and the node's charge-log entries
-    are the row's charge points in order; each negation charges exactly
-    `ieee.operands` then `ieee.result-retain` in every mode.
-23. Each comparison gives the listed Boolean after exactly `ieee.operands`
-    then `ieee.result-retain`, the same log as `compare_ieee`; the denied
-    charges give the listed `incomplete` records with no Boolean; the
-    `Float64` repeat charges 64 `integer_bits`.
+    refusal or typed finite-bound stop exactly.
+23. Each comparison gives the listed Boolean or refusal; when a finite value or
+    storage bound is reached, the typed stop identifies its bound, needed
+    amount and location. The `Float64` cases preserve their specified semantics.

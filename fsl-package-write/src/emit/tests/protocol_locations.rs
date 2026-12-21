@@ -21,7 +21,7 @@ const ROWS: &str = "/checked_term_data/protocol_locations";
 
 /// `source` checked over fixture E's domain package, with its emitted wire.
 fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
-    let packages = fsl_model_intake::package_input([domain().as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([domain().as_slice()]).unwrap();
     let graph = assemble_with_models(source.as_bytes(), &packages)
         .expect("fixture assembles")
         .check(
@@ -31,7 +31,7 @@ fn checked_and_emitted(source: &str) -> (CheckedPackage, Value) {
         )
         .expect("fixture checks");
     let package = CheckedPackage::link(graph);
-    let emission = emit_checked(&package).expect("fixture emits");
+    let emission = std::sync::Arc::new(emit_checked(&package).expect("fixture emits"));
     assert!(emission.omitted().is_empty(), "{:?}", emission.omitted());
     (package, wire(&emission))
 }
@@ -318,7 +318,7 @@ fn fixture_e_keys_each_visit_to_the_occurrence_recorded_at_its_position() {
         [(0, path(in_less)), (1, path(in_plus))]
     );
 
-    // `target >= 0`: one node held by the trigger guard and the retry
+    // `wanted >= 0`: one node held by the trigger guard and the retry
     // relation, occurrence 0 in the guard and 1 in the retry relation.
     let in_guard = row_at(&wire, &guard, &[1]);
     let in_retry = row_at(&wire, &retry, &[0, 1]);
@@ -643,7 +643,8 @@ fn reader_view_over_with_limits(
     emission = emission.with_package_bytes(jcs(&edited));
     let identity = emission.package().identity().clone();
     let document = domain();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
+    let emission = std::sync::Arc::new(emission);
     let read = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -654,7 +655,10 @@ fn reader_view_over_with_limits(
         crate::SourceWitnessSupplier::new(&emission),
     )
     .expect("the I2 reader admits the edited package");
-    match read.evaluation_view() {
+    let (bounds, storage) = read
+        .effective_limits()
+        .execution_resources(&filament_exact::Cancel::new());
+    match read.evaluation_view(&bounds, &storage) {
         Ok(view) => check(Ok(view.reader_slots().expect("a reader-backed view"))),
         Err(failure) => check(Err(&failure)),
     }
@@ -718,7 +722,7 @@ fn missing_location(failure: &ViewFailure) -> &crate::MissingLocation {
 /// FR-390-AC-31/52/53: each visit of an application reads the row of its
 /// own slot's origin at its visit number: `earlier.tally`, visited twice in
 /// `Refund`'s retry relation, reads its two rows in walk order, and
-/// `target >= 0`, held by the trigger guard and the retry relation, reads
+/// `wanted >= 0`, held by the trigger guard and the retry relation, reads
 /// the row of each slot's own origin.
 #[trace("TC-1070", "FR-390-AC-31", "FR-390-AC-52", "FR-390-AC-53")]
 #[test]
@@ -745,6 +749,7 @@ fn reader_pairs_each_visit_with_its_slots_own_row() {
 #[trace("FR-226-AC-16", "FR-390-AC-52", "FR-390-AC-53")]
 #[test]
 fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_slots() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_semantic_value::provenance::OccurrenceKey;
 
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
@@ -760,7 +765,8 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
             let mut occurrences =
                 package
                     .checker_record()
-                    .occurrences()
+                    .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
                     .filter(|(_, origin, location)| {
                         origin.role().as_str() == "expression" && *location == at
                     });
@@ -820,7 +826,7 @@ fn reader_preserves_exact_occurrences_of_applications_shared_within_and_across_s
 
 /// FR-390-AC-33/54: with the `Location`s of the two retry-origin
 /// `earlier.tally` rows swapped, and separately of the guard- and
-/// retry-origin `target >= 0` rows, each handle reads the swapped row.
+/// retry-origin `wanted >= 0` rows, each handle reads the swapped row.
 #[trace("TC-1070", "FR-390-AC-33", "FR-390-AC-54")]
 #[test]
 fn reader_handles_read_swapped_row_locations() {
@@ -965,7 +971,7 @@ fn reader_refuses_a_row_its_slot_never_visits() {
 #[test]
 fn reader_reports_the_smallest_node_key_of_several_refusals() {
     // Each defect drops one row: an application's second retry visit, the
-    // guard's `target >= 0`, and the retry relation's `target >= 0`.
+    // guard's `wanted >= 0`, and the retry relation's `wanted >= 0`.
     let defects = [
         (refunds("retry 0"), vec![0u64, 0, 1, 1, 0]),
         (refunds("trigger-guard 0"), vec![1]),
@@ -1131,19 +1137,18 @@ fn deep_projection(
         .name("deep-projection".to_owned())
         .stack_size(stack)
         .spawn(move || {
-            let packages = fsl_model_intake::package_input([domain().as_slice()]).unwrap();
+            let packages = crate::emit::tests::model_input([domain().as_slice()]).unwrap();
             let graph = assemble_with_models(source.as_bytes(), &packages)
                 .expect("the deep unit assembles")
                 .check(
                     CheckMode::Linked,
                     CheckingLimits::new(u64::MAX)
-                        .with_input_bytes(u64::MAX)
-                        .with_work_budget(u64::MAX),
+                        .with_input_bytes(u64::MAX),
                     &fsl_semantics::check::test_support::ZeroRewardEvaluator,
                 )
                 .expect("the deep unit checks");
             let package = CheckedPackage::link(graph);
-            let emission = emit_checked(&package).expect("the deep unit emits");
+            let emission = std::sync::Arc::new(emit_checked(&package).expect("the deep unit emits"));
             let name = emission.package().name().to_owned();
             let limits = V2ReadLimits {
                 artifact_bytes: emission.package().bytes().len(),
@@ -1165,7 +1170,12 @@ fn deep_projection(
                 crate::SourceWitnessSupplier::new(&emission),
             )
             .expect("the I2 reader admits the deep package");
-            let view = read.evaluation_view().expect("the deep view is created");
+            let (bounds, storage) = read
+                .effective_limits()
+                .execution_resources(&filament_exact::Cancel::new());
+            let view = read
+                .evaluation_view(&bounds, &storage)
+                .expect("the deep view is created");
             let slots = view.reader_slots().expect("a reader-backed view");
             let Some(crate::ReaderSlot::Projected(projection)) =
                 slots.slot_named(&composed("Deep"))
@@ -1326,16 +1336,18 @@ impl<F> crate::EvaluationWitnessSupplier for ChosenIdentities<F>
 where
     F: Fn(
         &filament_contract_model::CheckedPackageV2,
-        &mut filament_contract_model::NativeJoinBudget,
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
     ) -> Option<filament_contract_model::SelectedExactIdentities>,
 {
     fn supply(
         &self,
         admitted: &filament_contract_model::CheckedPackageV2,
-        budget: &mut filament_contract_model::NativeJoinBudget,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<crate::EvaluationWitnesses, crate::WitnessSupplyFailure> {
         Ok(crate::EvaluationWitnesses {
-            identities: (self.0)(admitted, budget),
+            identities: (self.0)(admitted, bounds, storage),
         })
     }
 }
@@ -1350,9 +1362,9 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     use crate::reader_protocol_projection::{UnsupportedReason, ViewLocus};
     use filament_contract_model::SelectedExactIdentities;
     let (package, _) = checked_and_emitted(tc1070::SOURCE);
-    let emission = emit_checked(&package).expect("fixture emits");
+    let emission = std::sync::Arc::new(emit_checked(&package).expect("fixture emits"));
     let document = domain();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let second = crate::read_evaluation_emission(
         &package,
         &emission,
@@ -1366,7 +1378,8 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     let other = second.admitted();
     let reason = |witnesses: &dyn Fn(
         &filament_contract_model::CheckedPackageV2,
-        &mut filament_contract_model::NativeJoinBudget,
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
     ) -> Option<SelectedExactIdentities>| {
         let read = crate::read_evaluation_emission(
             &package,
@@ -1378,21 +1391,24 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
             ChosenIdentities(witnesses),
         )
         .expect("the I2 reader admits the package");
-        let Err(ViewFailure::Unsupported(view)) = read.evaluation_view() else {
+        let (bounds, storage) = read
+            .effective_limits()
+            .execution_resources(&filament_exact::Cancel::new());
+        let Err(ViewFailure::Unsupported(view)) = read.evaluation_view(&bounds, &storage) else {
             panic!("view creation refuses an invalid witness")
         };
         assert_eq!(view.locus(), &ViewLocus::Package);
         view.reason().clone()
     };
     assert_eq!(
-        reason(&|_, _| None),
+        reason(&|_, _, _| None),
         UnsupportedReason::MissingIdentityWitness
     );
     assert_eq!(
-        reason(&|_, budget| {
-            let rows = crate::emit::identity_rows::identity_rows(&emission, other, budget)
+        reason(&|_, bounds, storage| {
+            let rows = crate::emit::identity_rows::identity_rows(&emission, other, bounds, storage)
                 .expect("other rows");
-            Some(rows.selected(other, budget).expect("other identities"))
+            Some(rows.selected(other, bounds, storage).expect("other identities"))
         }),
         UnsupportedReason::ForeignIdentityWitness
     );
@@ -1408,29 +1424,35 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
         panic!("the different package admits")
     };
     assert_eq!(
-        reason(&|_, budget| {
-            let rows =
-                crate::emit::identity_rows::identity_rows(&different, &different_admitted, budget)
-                    .expect("different rows");
+        reason(&|_, bounds, storage| {
+            let rows = crate::emit::identity_rows::identity_rows(
+                &different,
+                &different_admitted,
+                bounds,
+                storage,
+            )
+            .expect("different rows");
             Some(
-                rows.selected(&different_admitted, budget)
+                rows.selected(&different_admitted, bounds, storage)
                     .expect("different identities"),
             )
         }),
         UnsupportedReason::ForeignIdentityWitness
     );
     assert_eq!(
-        reason(&|admitted, budget| {
-            let rows = crate::emit::identity_rows::identity_rows(&emission, admitted, budget)
-                .expect("own rows");
+        reason(&|admitted, bounds, storage| {
+            let rows =
+                crate::emit::identity_rows::identity_rows(&emission, admitted, bounds, storage)
+                    .expect("own rows");
             let mut fields = rows.fields().to_vec();
             fields.pop().expect("fixture E selects a record field");
             Some(
-                SelectedExactIdentities::from_stage_rows(
+                SelectedExactIdentities::from_stage_rows_bounded(
                     admitted,
                     rows.declarations().iter().cloned(),
                     fields,
-                    budget,
+                    bounds,
+                    storage,
                 )
                 .expect("a field-less stage still joins"),
             )

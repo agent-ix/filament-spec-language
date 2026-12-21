@@ -5,6 +5,7 @@
 
 use super::*;
 use filament_exact::{Origin, Role};
+use fsl_replay_base::test_support::prelude::*;
 
 fn unit() -> String {
     format!(
@@ -68,7 +69,7 @@ fn declaration(compiled: &ComposedUnit, function: &str) -> OccurrenceKey {
         .callable(function)
         .expect("declared")
         .identity();
-    OccurrenceKey::new(identity.clone(), Origin::new(Role::new("declaration"), 0))
+    OccurrenceKey::new(identity.clone(), super::test_origin("declaration", 0))
 }
 
 /// A request for `function` at `key` carrying `source`.
@@ -133,11 +134,14 @@ fn run(
     key: &OccurrenceKey,
     values: &[(NodeKey, WitnessValue)],
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let context = FixtureContext::new();
     let assignments = values
         .iter()
         .map(|(parameter, value)| CanonicalAssignment {
             parameter: parameter.clone(),
-            value: value.clone(),
+            value: value
+                .checked_copy(context.bounds(), context.storage())
+                .expect("the fixture witness value copies within bounds"),
         })
         .collect();
     replay_function_control(
@@ -427,16 +431,19 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
     let r_application = record(&compiled, &source, "r", "10 mod x", 0);
     let no_node = OccurrenceKey::new(
         fsl_replay_base::test_support::fixture_node(0x11),
-        Origin::new(Role::new("expression"), 0),
+        super::test_origin("expression", 0),
     );
     // The narrow that wraps `inc`'s `x + 1` is located with the application
     // but holds no record.
     let graph = compiled.package.checker_record();
     let inc_application = record(&compiled, &source, "inc", "x + 1", 0);
+    let bounds = fsl_replay_spine::route::test_bounds();
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
     let narrows: Vec<OccurrenceKey> = graph
-        .occurrences()
+        .occurrences(&bounds, exec.storage().budget())
+        .unwrap()
         .filter(|(_, origin, location)| {
-            origin.role() == &Role::new("expression")
+            origin.role().as_str() == "expression"
                 && graph.region(location).is_some_and(|region| {
                     let (start, end) = (region.start() as usize, region.end() as usize);
                     source.get(start..end) == Some("x + 1")
@@ -474,9 +481,9 @@ fn tc_444_a_key_selecting_no_claim_of_the_function_refuses() {
             }]),
         );
         // No charge is possible before a call: even no budget refuses alike.
-        limited.accounting_limits = ScalarLimits {
-            work_units: 0,
-            ..UNLIMITED
+        limited.value_limits = ValueLimits {
+            integer_bits: 0,
+            ..fsl_replay_base::limits::default_value_limits()
         };
         let refused = replay_function_control(limited, ReplayLimits::default()).unwrap_err();
         let ReplayRefusal::ClaimOccurrence {
@@ -538,7 +545,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
         ReplayRefusal::UnknownFunction { .. }
     ));
     let mut stray = build();
-    stray.source = ReplaySource::Input(vec![
+    stray.source = std::sync::Arc::new(ReplaySource::Input(vec![
         CanonicalAssignment {
             parameter: x,
             value: int(0),
@@ -547,7 +554,7 @@ fn tc_444_claim_selection_comes_after_the_function_and_before_the_join() {
             parameter: fsl_replay_base::test_support::fixture_node(0x22),
             value: int(0),
         },
-    ]);
+    ]));
     assert!(matches!(
         replay_function_control(stray, ReplayLimits::default()).unwrap_err(),
         ReplayRefusal::ClaimOccurrence { .. }

@@ -21,9 +21,9 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::{
     DomainPackage, DomainPackageRecord, ScalarValueDomain, ValueTypeRef,
 };
-use fsl_semantics::model::intake::{admit, meaning, read_domain_package};
+use fsl_semantics::model::intake::{admit, meaning};
 use fsl_semantics::model::normalize::{
-    normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome,
 };
 
 fn identity(path: &str) -> String {
@@ -295,7 +295,7 @@ fn read_positions(document: &Value) -> Result<DomainPackage, Vec<ModelRefusal>> 
     let packages = crate::package_input([bytes.as_slice()]).unwrap();
     let (selection, admitted) =
         admit(PACKAGE_IDENTITY, &packages, IntakeLimits::default()).expect("byte admission");
-    read_domain_package(selection, &admitted)
+    crate::kernel::read_domain_package(selection, &admitted)
 }
 
 fn key(node: &str) -> filament_checked::key::DeclarationKey {
@@ -332,10 +332,10 @@ fn a_bounded_ratio_admits_as_a_tuple_position_and_a_variant_payload() {
     };
     assert_eq!(
         (
-            domain.numerator().lower().to_string(),
-            domain.numerator().upper().to_string(),
-            domain.denominator().lower().to_string(),
-            domain.denominator().upper().to_string(),
+            crate::kernel::integer_text(domain.numerator().lower()),
+            crate::kernel::integer_text(domain.numerator().upper()),
+            crate::kernel::integer_text(domain.denominator().lower()),
+            crate::kernel::integer_text(domain.denominator().upper()),
         ),
         (
             "-3".to_owned(),
@@ -398,7 +398,7 @@ fn an_unbounded_ratio_refuses_as_a_tuple_position_and_a_variant_payload() {
             )),
             "alias {via_alias}: neither the position nor the payload is admitted"
         );
-        let (outcome, _) = normalize_with_meter(&package, ModelNormalizationLimits::default());
+        let (outcome, _) = crate::kernel::normalize_with_meter(&package, ModelNormalizationLimits::default());
         let NormalizeOutcome::Refused(refusals) = outcome else {
             panic!("alias {via_alias}: the reader's refusals surface: {outcome:?}");
         };
@@ -446,7 +446,7 @@ fn source_refusals(declarations: &str) -> Result<(), Vec<(Code, Option<String>)>
     )
     .expect("S1 reads the unit");
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let declarations = match fsl_semantics::check::PackageDeclarations::assemble(
+    let declarations = match crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,

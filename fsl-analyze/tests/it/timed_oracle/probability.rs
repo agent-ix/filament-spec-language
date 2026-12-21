@@ -17,6 +17,7 @@ use fsl_eval::temporal::{
     timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
     timed_weighted_fraction, TemporalPosition,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 use super::falsifier::{self, ratio, whole, Behaviour, Extrema, Lock, Space};
@@ -28,7 +29,6 @@ mod measures;
 mod mixed;
 
 /// The bound of a claim.
-#[derive(Clone)]
 enum Bound {
     AtLeast(Rational),
     AtMost(Rational),
@@ -38,7 +38,6 @@ use Bound::{AtLeast, AtMost};
 
 /// What each behaviour is worth: a formula's indicator, a measure's
 /// indicator or a measure's value.
-#[derive(Clone)]
 enum Payoff {
     /// The temporal declaration of this name holds at position 0.
     Holds(&'static str),
@@ -69,7 +68,7 @@ enum Payoff {
 
 fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) -> Rational {
     let truths = |name: &str| falsifier::truths(world, system, name, b);
-    let meter = || filament_exact::Meter::new(system.meter_limits());
+    let root = crate::route::TestRoot::new();
     let origin = TemporalPosition::new(0);
     let indicator = |value: bool| whole(i64::from(value));
     let rewards = |reward: &str| {
@@ -83,7 +82,13 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 let Value::Integer(value) = value else {
                     panic!("the hand model declares an integer reward")
                 };
-                Rational::from_integer(value.clone())
+                Rational::from_parts(
+                    value,
+                    &fixture_integer_value(1),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture reward rational is admissible")
             })
             .collect::<Vec<_>>()
     };
@@ -96,12 +101,12 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(from),
                 &truths(until),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("a represented position");
             indicator(
                 falsifier::amount(reading)
-                    .is_some_and(|value| value.is_none_or(|v| v >= whole(*least))),
+                    .is_some_and(|value| value.is_none_or(|v| !fixture_less(&v, &whole(*least)))),
             )
         }
         Payoff::ElapsedAtLeast(from, until, within, bound)
@@ -112,13 +117,15 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(from),
                 &truths(until),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("a represented position");
             let value = falsifier::amount(reading).expect("every behaviour activates");
             indicator(match payoff {
-                Payoff::ElapsedAtLeast(..) => value.is_none_or(|v| v >= whole(*bound)),
-                _ => value.is_some_and(|v| v <= whole(*bound)),
+                Payoff::ElapsedAtLeast(..) => {
+                    value.is_none_or(|v| !fixture_less(&v, &whole(*bound)))
+                }
+                _ => value.is_some_and(|v| !fixture_less(&whole(*bound), &v)),
             })
         }
         Payoff::Fraction(name, within) => {
@@ -127,7 +134,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 origin,
                 &truths(name),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("a represented position");
             falsifier::amount(reading)
@@ -145,13 +152,13 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(until),
                 &incoming,
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete positions and incoming rewards");
             indicator(
                 falsifier::amount(reading)
                     .expect("the measure activates")
-                    .is_some_and(|value| value <= whole(*bound)),
+                    .is_some_and(|value| !fixture_less(&whole(*bound), &value)),
             )
         }
         Payoff::ExpectedAccumulate(from, until, reward) => {
@@ -166,7 +173,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(until),
                 &incoming,
                 &whole(1000),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete positions and incoming rewards");
             falsifier::amount(reading)
@@ -177,7 +184,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
             // A weight belongs to the step leaving a position, even if it
             // lands beyond the window. No step leaves the ended position.
             assert!(
-                b.stamps.last().expect("a position") > &whole(*within),
+                fixture_less(&whole(*within), b.stamps.last().expect("a position")),
                 "this weighted vector closes before any idle repetition"
             );
             let outgoing: Vec<_> = rewards(reward)
@@ -190,7 +197,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 &truths(name),
                 &outgoing,
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete outgoing rewards");
             falsifier::amount(reading)
@@ -203,7 +210,7 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
                 origin,
                 &truths(name),
                 &whole(*within),
-                &mut meter(),
+                &mut root.exec(),
             )
             .expect("the concrete stamps");
             falsifier::amount(reading)
@@ -214,7 +221,9 @@ fn pay(payoff: &Payoff, world: &World, system: &ModelSystem<'_>, b: &Behaviour) 
             let tail = truths(name).last().copied().unwrap_or(false);
             indicator(tail && !b.ends_locked())
         }
-        Payoff::ValueAtLeast(inner, bound) => indicator(&pay(inner, world, system, b) >= bound),
+        Payoff::ValueAtLeast(inner, bound) => {
+            indicator(!fixture_less(&pay(inner, world, system, b), bound))
+        }
     }
 }
 
@@ -320,8 +329,8 @@ impl Claim {
 
     fn holds(&self) -> bool {
         match &self.bound {
-            AtLeast(bound) => &self.min >= bound,
-            AtMost(bound) => &self.max <= bound,
+            AtLeast(bound) => !fixture_less(&self.min, bound),
+            AtMost(bound) => !fixture_less(bound, &self.max),
         }
     }
 
@@ -385,8 +394,8 @@ fn assert_hand(row: &Row) {
         assert_eq!(
             found,
             Some(Extrema {
-                min: claim.min.clone(),
-                max: claim.max.clone()
+                min: claim.min.fixture_copy(),
+                max: claim.max.fixture_copy()
             }),
             "{} {:?}",
             row.name,
@@ -449,13 +458,13 @@ fn extrema_claims(form: &str) -> String {
         .concat()
 }
 
-fn extrema_rows(payoff: &Payoff) -> Vec<Claim> {
+fn extrema_rows(formula: &'static str) -> Vec<Claim> {
     [
         ("Max", AtMost(ratio(999, 1000))),
         ("Min", AtLeast(ratio(1, 1000))),
         ("Half", AtMost(half())),
     ]
-    .map(|(name, bound)| claim(name, payoff.clone(), bound, zero(), one()))
+    .map(|(name, bound)| claim(name, Payoff::Holds(formula), bound, zero(), one()))
     .into()
 }
 
@@ -642,7 +651,7 @@ fn gap() -> Row {
         name: "3324-gap",
         world: models::two_step(&(extrema_claims(form) + &formula("F", form))),
         space: Space::new(3, Lock::Frozen),
-        claims: extrema_rows(&Payoff::Holds("F")),
+        claims: extrema_rows("F"),
     }
 }
 
@@ -712,7 +721,7 @@ fn retx_offsets() -> Row {
         name: "3324-retx-offsets",
         world: models::retx(&(extrema_claims(form) + &formula("F", form))),
         space,
-        claims: extrema_rows(&Payoff::Holds("F")),
+        claims: extrema_rows("F"),
     }
 }
 
@@ -741,7 +750,7 @@ fn two_clocks(bounded: bool) -> Row {
         },
         world: models::two_clocks(bounded, &(extrema_claims(form) + &formula("F", form))),
         space: Space::new(3, Lock::Frozen),
-        claims: extrema_rows(&Payoff::Holds("F")),
+        claims: extrema_rows("F"),
     }
 }
 
@@ -1064,7 +1073,7 @@ fn elapsed(
         send,
         Some(reply),
         &(pair("Q", form) + &phases()),
-        claim("Q", payoff, bound, value.clone(), value).also_sampled("QS"),
+        claim("Q", payoff, bound, value.fixture_copy(), value).also_sampled("QS"),
     )
 }
 
@@ -1343,8 +1352,12 @@ fn row_3468_time_lock_hand() {
         // position is stamped in [2, 3] ms.
         let system = row.world.system();
         let past = falsifier::extrema(&system, &row.space, &|b| {
-            whole(i64::from(b.stamps.iter().any(|stamp| stamp > &whole(1))))
-                .add(&falsifier::holds(&row.world, &system, "FPast", b))
+            fixture_add(
+                &whole(i64::from(
+                    b.stamps.iter().any(|stamp| fixture_less(&whole(1), stamp)),
+                )),
+                &falsifier::holds(&row.world, &system, "FPast", b),
+            )
         });
         assert_eq!(
             past,

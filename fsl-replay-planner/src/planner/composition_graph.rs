@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1044: bounded cycle rows with the source composition's edge ordering.
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{Bounds, Stop, StorageBudget, StorageLease};
 use fsl_foundation::source::provenance::SourceRegion;
-use fsl_semantics::check::{strongly_connected_components, CompositionGraphRefusal};
+use fsl_semantics::check::{
+    strongly_connected_components_bounded, BoundedCompositionGraphRefusal, CompositionGraphRefusal,
+};
 
 /// An authenticated edge between declared guarantees, in rely-then-depends order.
 pub(super) struct CompositionEdge<'a> {
@@ -29,9 +30,12 @@ pub(super) struct CompositionCycleRows {
 /// A cycle projection refusal, without allocating a diagnostic payload.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum CompositionCycleRefusal {
-    /// The shared SCC or native ledger's original refusal, including allocations.
+    /// The shared SCC kernel's refusal, including allocations.
     #[error(transparent)]
     Graph(#[from] CompositionGraphRefusal),
+    /// The caller stopped the cycle projection.
+    #[error("composition cycle projection stopped: {stop:?} at {locus:?}")]
+    Stopped { stop: Stop, locus: NativeJoinLocus },
     /// An input edge names a position outside the declared guarantee rows.
     #[error("composition edge {edge} ({from}, {to}) exceeds {guarantee_count} guarantees")]
     InvalidEdge {
@@ -54,29 +58,31 @@ pub(super) enum CompositionCycleRefusal {
     },
 }
 
-/// Project source-equivalent cycle rows using the caller's cumulative ledger.
+/// Project source-equivalent cycle rows under the caller's native context.
 ///
 /// The caller supplies only declared-guarantee edges in authored rely-then-depends
 /// order. The existing iterative Tarjan core supplies components. Internal-edge
 /// tails retain authored order; minimum source starts select original edge rows.
 /// Stable insertion retains Tarjan completion order when cycle starts tie.
-/// Every inspected row, equality/order comparison, reserved buffer and moved
-/// output entry is paid before its operation. No region or guarantee is cloned.
+/// Each traversal polls the caller's bounds and leases each buffer from the
+/// caller's storage owner before reserving it.
 pub(super) fn composition_cycle_rows(
     guarantee_count: usize,
     edges: &[CompositionEdge<'_>],
-    budget: &mut NativeJoinBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<CompositionCycleRows>, CompositionCycleRefusal> {
-    let mut provision = CycleProvision { budget };
-    // Admission also preserves an earlier caller denial for an empty graph.
-    provision.work(1, None)?;
+    let mut provision = CycleProvision {
+        bounds,
+        storage,
+        held: None,
+    };
+    provision.poll(None)?;
     for (edge_index, edge) in edges.iter().enumerate() {
-        provision.work(1, Some(edge_index))?;
-        provision.work(1, Some(edge_index))?;
+        provision.poll(Some(edge_index))?;
         if edge.from >= guarantee_count {
             return Err(invalid_edge(edge_index, edge, guarantee_count));
         }
-        provision.work(1, Some(edge_index))?;
         if edge.to >= guarantee_count {
             return Err(invalid_edge(edge_index, edge, guarantee_count));
         }
@@ -85,26 +91,29 @@ pub(super) fn composition_cycle_rows(
     let mut successors = Vec::new();
     provision.room(&mut successors, guarantee_count, None)?;
     for _ in 0..guarantee_count {
-        provision.work(1, None)?;
+        provision.poll(None)?;
         successors.push(Vec::new());
     }
     for (edge_index, edge) in edges.iter().enumerate() {
-        provision.work(1, Some(edge_index))?;
+        provision.poll(Some(edge_index))?;
         let Some(row) = successors.get_mut(edge.from) else {
             return Err(invalid_edge(edge_index, edge, guarantee_count));
         };
         provision.room(row, 1, Some(edge_index))?;
-        provision.work(1, Some(edge_index))?;
         row.push(edge.to);
     }
-    let components = strongly_connected_components(&successors, provision.budget)?;
+    let components = strongly_connected_components_bounded(&successors, bounds, storage)
+        .map_err(|failure| match failure {
+            BoundedCompositionGraphRefusal::Stopped(stop) => CycleProvision::stopped(stop, None),
+            BoundedCompositionGraphRefusal::Graph(failure) => CompositionCycleRefusal::Graph(failure),
+        })?;
     let mut cycles: Vec<CompositionCycleRows> = Vec::new();
     for component in &components {
-        provision.work(1, None)?;
+        provision.poll(None)?;
         let mut guarantees = Vec::new();
         let mut source: Option<(usize, &SourceRegion)> = None;
         for (edge_index, edge) in edges.iter().enumerate() {
-            provision.work(1, Some(edge_index))?;
+            provision.poll(Some(edge_index))?;
             if !provision.contains(component, edge.from, edge_index)?
                 || !provision.contains(component, edge.to, edge_index)?
             {
@@ -112,13 +121,11 @@ pub(super) fn composition_cycle_rows(
             }
             if !provision.contains(&guarantees, edge.from, edge_index)? {
                 provision.room(&mut guarantees, 1, Some(edge_index))?;
-                provision.work(1, Some(edge_index))?;
                 guarantees.push(edge.from);
             }
             match source {
                 None => source = Some((edge_index, edge.source)),
                 Some((_, first)) => {
-                    provision.work(1, Some(edge_index))?;
                     if edge.source.start() < first.start() {
                         source = Some((edge_index, edge.source));
                     }
@@ -131,7 +138,7 @@ pub(super) fn composition_cycle_rows(
         };
         let mut destination = cycles.len();
         for previous in cycles.iter().rev() {
-            provision.work(1, None)?;
+            provision.poll(None)?;
             let previous_source = edges.get(previous.source_edge).ok_or(
                 CompositionCycleRefusal::SourceEdgeIndex {
                     edge: previous.source_edge,
@@ -144,8 +151,7 @@ pub(super) fn composition_cycle_rows(
             destination -= 1;
         }
         provision.room(&mut cycles, 1, None)?;
-        // Vec::insert shifts exactly this suffix and writes one new entry.
-        provision.work((cycles.len() - destination) as u128 + 1, None)?;
+        provision.poll(None)?;
         cycles.insert(
             destination,
             CompositionCycleRows {
@@ -171,40 +177,27 @@ fn invalid_edge(
 }
 
 struct CycleProvision<'a> {
-    budget: &'a mut NativeJoinBudget,
+    bounds: &'a Bounds,
+    storage: &'a StorageBudget,
+    held: Option<StorageLease>,
 }
 
 impl CycleProvision<'_> {
-    fn charge(
-        &mut self,
-        kind: NativeJoinChargeKind,
-        amount: u128,
-        edge: Option<usize>,
-    ) -> Result<(), CompositionCycleRefusal> {
-        let locus = NativeJoinLocus {
-            source: edge.map_or(
-                NativeJoinLocusSource::Package,
-                NativeJoinLocusSource::AdapterRow,
-            ),
-            form: "composition_cycle_rows",
-        };
-        self.budget
-            .accounted_charge(kind, amount, locus)
-            .map_err(|denied| {
-                CompositionGraphRefusal::Budget {
-                    denied,
-                    locus: self.budget.first_unpaid_locus(),
-                    configured_bound: match denied.kind {
-                        NativeJoinChargeKind::Work => self.budget.work_limit(),
-                        NativeJoinChargeKind::Storage => self.budget.storage_limit(),
-                    },
-                }
-                .into()
-            })
+    fn stopped(stop: Stop, edge: Option<usize>) -> CompositionCycleRefusal {
+        CompositionCycleRefusal::Stopped {
+            stop,
+            locus: NativeJoinLocus {
+                source: edge.map_or(
+                    NativeJoinLocusSource::Package,
+                    NativeJoinLocusSource::AdapterRow,
+                ),
+                form: "composition_cycle_rows",
+            },
+        }
     }
 
-    fn work(&mut self, amount: u128, edge: Option<usize>) -> Result<(), CompositionCycleRefusal> {
-        self.charge(NativeJoinChargeKind::Work, amount, edge)
+    fn poll(&self, edge: Option<usize>) -> Result<(), CompositionCycleRefusal> {
+        self.bounds.poll().map_err(|stop| Self::stopped(stop, edge))
     }
 
     fn room<T>(
@@ -215,8 +208,18 @@ impl CycleProvision<'_> {
     ) -> Result<(), CompositionCycleRefusal> {
         let needed = list.len() as u128 + additional as u128;
         if needed > list.capacity() as u128 {
+            self.poll(edge)?;
             let target = needed.max(list.capacity().saturating_mul(2) as u128);
-            self.charge(NativeJoinChargeKind::Storage, 1 + target, edge)?;
+            let bytes = (target - list.capacity() as u128)
+                .saturating_mul(std::mem::size_of::<T>() as u128)
+                .min(u128::from(u64::MAX)) as u64;
+            let lease = self.storage.reserve(bytes).map_err(|stop| Self::stopped(stop, edge))?;
+            match &mut self.held {
+                Some(held) => held
+                    .merge(lease)
+                    .expect("one storage owner backs the cycle walk"),
+                None => self.held = Some(lease),
+            }
             list.try_reserve_exact(usize::try_from(target).unwrap_or(usize::MAX) - list.len())
                 .map_err(CompositionGraphRefusal::Allocation)?;
         }
@@ -224,13 +227,13 @@ impl CycleProvision<'_> {
     }
 
     fn contains(
-        &mut self,
+        &self,
         members: &[usize],
         wanted: usize,
         edge: usize,
     ) -> Result<bool, CompositionCycleRefusal> {
         for member in members {
-            self.work(1, Some(edge))?;
+            self.poll(Some(edge))?;
             if *member == wanted {
                 return Ok(true);
             }
@@ -241,13 +244,14 @@ impl CycleProvision<'_> {
 #[cfg(test)]
 mod cycle_rows_tests {
     use super::*;
-    use filament_contract_model::NativeJoinDeniedCharge;
+    use filament_exact::{Cancel, CancelCause, PhysicalStop, StorageClass};
     use fsl_foundation::source::provenance::RawSourceRef;
 
-    fn ledger(work: u64, storage: u64) -> NativeJoinBudget {
-        let mut ledger = NativeJoinBudget::new(work, storage);
-        ledger.resume();
-        ledger
+    fn execution(bytes: u64) -> (Bounds, StorageBudget) {
+        (
+            Bounds::new(fsl_package_base::V2ReadLimits::bounded(0).value_limits(), Cancel::new()),
+            StorageBudget::new(StorageClass::Workspace, bytes),
+        )
     }
 
     fn region(start: u64, end: u64) -> SourceRegion {
@@ -289,8 +293,9 @@ mod cycle_rows_tests {
         // The 2/3 component completes before 0/1 through the cross-edge.
         // Cross-edge start 0 is not internal. Equal starts retain SCC order;
         // equal minimum edge starts retain the first authored edge, not its end.
+        let (bounds, storage) = execution(10_000);
         assert_eq!(
-            composition_cycle_rows(8, &edges, &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(8, &edges, &bounds, &storage).unwrap(),
             vec![
                 CompositionCycleRows {
                     guarantees: vec![4],
@@ -317,8 +322,9 @@ mod cycle_rows_tests {
             edge(1, 1, &regions[1]),
             edge(2, 2, &regions[2]),
         ];
+        let (bounds, storage) = execution(10_000);
         assert_eq!(
-            composition_cycle_rows(3, &edges, &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(3, &edges, &bounds, &storage).unwrap(),
             vec![
                 CompositionCycleRows {
                     guarantees: vec![2],
@@ -335,16 +341,16 @@ mod cycle_rows_tests {
             ]
         );
         assert_eq!(
-            composition_cycle_rows(0, &[], &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(0, &[], &bounds, &storage).unwrap(),
             vec![]
         );
         assert_eq!(
-            composition_cycle_rows(3, &[], &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(3, &[], &bounds, &storage).unwrap(),
             vec![]
         );
         let chain = [edge(0, 1, &regions[0]), edge(1, 2, &regions[1])];
         assert_eq!(
-            composition_cycle_rows(4, &chain, &mut ledger(10_000, 10_000)).unwrap(),
+            composition_cycle_rows(4, &chain, &bounds, &storage).unwrap(),
             vec![]
         );
     }
@@ -355,130 +361,67 @@ mod cycle_rows_tests {
         let source = region(0, 1);
         for (count, from, to) in [(0, 0, 0), (2, usize::MAX, 1), (2, 0, usize::MAX)] {
             let edges = [edge(from, to, &source)];
-            let mut budget = ledger(10_000, 10_000);
-            assert!(matches!(composition_cycle_rows(count, &edges, &mut budget),
+            let (bounds, storage) = execution(10_000);
+            assert!(matches!(composition_cycle_rows(count, &edges, &bounds, &storage),
                 Err(CompositionCycleRefusal::InvalidEdge {
                     edge: 0, from: actual_from, to: actual_to, guarantee_count,
                 }) if actual_from == from && actual_to == to && guarantee_count == count));
-            assert_eq!(budget.consumed().storage, 0);
-            assert_eq!(budget.first_unpaid(), None);
+            assert_eq!(storage.live(), 0);
         }
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
-    fn cycle_rows_exact_short_and_zero_limits_keep_original_native_denial_metadata() {
+    fn cycle_rows_preserve_cancellation_and_storage_stops_with_their_locus() {
         let regions = [region(30, 31), region(20, 21), region(10, 11)];
         let edges = [
             edge(0, 0, &regions[0]),
             edge(1, 1, &regions[1]),
             edge(2, 2, &regions[2]),
         ];
-        let mut measured = ledger(10_000, 10_000);
-        let expected = composition_cycle_rows(3, &edges, &mut measured).unwrap();
-        let paid = measured.consumed();
-        let mut exact = ledger(paid.work, paid.storage);
-        assert_eq!(
-            composition_cycle_rows(3, &edges, &mut exact).unwrap(),
-            expected
-        );
-        assert_eq!(exact.consumed(), paid);
-        for kind in [NativeJoinChargeKind::Work, NativeJoinChargeKind::Storage] {
-            for bound in [
-                0,
-                match kind {
-                    NativeJoinChargeKind::Work => paid.work - 1,
-                    NativeJoinChargeKind::Storage => paid.storage - 1,
-                },
-            ] {
-                let mut short = ledger(
-                    if kind == NativeJoinChargeKind::Work {
-                        bound
-                    } else {
-                        paid.work
-                    },
-                    if kind == NativeJoinChargeKind::Storage {
-                        bound
-                    } else {
-                        paid.storage
-                    },
-                );
-                let refusal = composition_cycle_rows(3, &edges, &mut short).unwrap_err();
-                let CompositionCycleRefusal::Graph(CompositionGraphRefusal::Budget {
-                    denied,
-                    locus,
-                    configured_bound,
-                }) = refusal
-                else {
-                    panic!("the native owner retains its budget refusal");
-                };
-                assert_eq!(denied.kind, kind);
-                assert_eq!(Some(denied), short.first_unpaid());
-                assert_eq!(configured_bound, bound);
-                assert_eq!(locus, short.first_unpaid_locus());
-                assert!(denied.amount > 0);
-                if kind == NativeJoinChargeKind::Work && bound == 0 {
-                    assert_eq!(short.consumed().storage, 0);
-                    assert_eq!(denied.amount, 1);
-                }
-            }
-        }
-        let mut reused = ledger(paid.work * 2, paid.storage * 2 - 1);
-        composition_cycle_rows(3, &edges, &mut reused).unwrap();
+        let (bounds, storage) = execution(10_000);
+        let expected = composition_cycle_rows(3, &edges, &bounds, &storage).unwrap();
+        assert_eq!(expected.len(), 3);
+        assert_eq!(storage.live(), 0, "the walk's lease ends with it");
+        bounds.cancel().cancel(CancelCause::Deadline);
         assert!(matches!(
-            composition_cycle_rows(3, &edges, &mut reused),
-            Err(CompositionCycleRefusal::Graph(
-                CompositionGraphRefusal::Budget {
-                    denied: NativeJoinDeniedCharge {
-                        kind: NativeJoinChargeKind::Storage,
-                        ..
-                    },
+            composition_cycle_rows(3, &edges, &bounds, &storage),
+            Err(CompositionCycleRefusal::Stopped {
+                stop: Stop::Cancelled { cause: CancelCause::Deadline },
+                locus: NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "composition_cycle_rows",
+                },
+            })
+        ));
+        assert_eq!(storage.live(), 0);
+        let (bounds, storage) = execution(0);
+        assert!(matches!(
+            composition_cycle_rows(3, &edges, &bounds, &storage),
+            Err(CompositionCycleRefusal::Stopped {
+                stop: Stop::Physical(PhysicalStop::WorkspaceLimit { bound: 0, .. }),
+                locus: NativeJoinLocus {
+                    form: "composition_cycle_rows",
                     ..
-                }
-            ))
+                },
+            })
         ));
     }
 
     /// Trace: FR-1044-AC-6
     #[test]
-    fn cycle_rows_preserve_an_earlier_denial_even_when_input_is_empty_or_malformed() {
-        let source = region(0, 1);
-        let malformed = [edge(usize::MAX, 0, &source)];
-        for edges in [&[][..], &malformed[..]] {
-            let mut budget = ledger(7, 3);
-            let locus = NativeJoinLocus {
-                source: NativeJoinLocusSource::ReachedRow(37),
-                form: "composition_selection",
-            };
-            let original = budget
-                .accounted_charge(NativeJoinChargeKind::Storage, 4, locus)
-                .unwrap_err();
-            let before = budget.consumed();
-            assert!(matches!(composition_cycle_rows(0, edges, &mut budget),
-                Err(CompositionCycleRefusal::Graph(CompositionGraphRefusal::Budget {
-                    denied, locus: Some(actual), configured_bound: 3,
-                })) if denied == original && actual == locus));
-            assert_eq!(budget.consumed(), before);
-        }
-    }
-
-    /// Trace: FR-1044-AC-6
-    #[test]
-    fn cycle_rows_oversized_count_retains_a_distinct_paid_allocation_refusal() {
-        // This capacity cannot fit Vec headers in an address space. Its finite
-        // logical allowance pays exactly the requested reservation, before the
-        // standard library refuses its physical capacity without allocating.
+    fn cycle_rows_oversized_count_retains_a_distinct_allocation_refusal() {
+        // This capacity cannot fit Vec headers in an address space. An
+        // unbounded storage owner leases the request, and the standard library
+        // then refuses its physical capacity without allocating.
         let count = usize::MAX / core::mem::size_of::<Vec<usize>>() + 1;
-        let storage = u64::try_from(count).unwrap().checked_add(1).unwrap();
-        let mut budget = ledger(1, storage);
+        let (bounds, storage) = execution(u64::MAX);
         assert!(matches!(
-            composition_cycle_rows(count, &[], &mut budget),
+            composition_cycle_rows(count, &[], &bounds, &storage),
             Err(CompositionCycleRefusal::Graph(
                 CompositionGraphRefusal::Allocation(_)
             ))
         ));
-        assert_eq!(budget.consumed().work, 1);
-        assert_eq!(budget.consumed().storage, storage);
-        assert_eq!(budget.first_unpaid(), None);
+        assert_eq!(storage.live(), 0, "the refused walk returns its lease");
     }
 }

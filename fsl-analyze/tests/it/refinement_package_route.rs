@@ -4,7 +4,7 @@
 //! checked package, never from a refinement the producer built, and settles a
 //! claim only by a certificate of that claim's own refinement.
 
-use filament_exact::Cancel;
+use crate::route::TestRoot;
 use fsl_analyze::model_check::{
     check_refinement, FingerprintBits, FingerprintOptions, FingerprintSeed, RefinementCheckRequest,
 };
@@ -16,12 +16,13 @@ use fsl_replay::{
     SafetyOutcome, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
     TemporalCertificateCheck,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
-use crate::ring_world::{RingWorld, Variant, UNLIMITED};
+use crate::ring_world::{RingWorld, Variant};
 
 /// The refinement block named `name`, mapping `put` and `take` as given.
 fn refinement_text(name: &str, put: &str, take: &str) -> String {
@@ -77,30 +78,39 @@ fn over_package<T>(
     world: &RingWorld,
     name: &str,
     body: impl FnOnce(&RingWorld, &PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
-) -> T {
+) -> Result<T, fsl_replay::PackageRefinementRefusal> {
     with_admitted_package(world.package(), world.packages(), |bare| {
-        let input =
-            PackageModelInput::of(bare, world.packages(), ModelNormalizationLimits::default())
-                .expect("the admitted package model input");
-        let refinement = bare
+        let fixture = FixtureContext::new();
+        let input = PackageModelInput::of_bounded(
+            bare,
+            world.packages(),
+            ModelNormalizationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the admitted package model input");
+        let exec = fixture.exec();
+        let node = bare
             .package()
             .resolved_graph()
             .nodes
             .iter()
-            .filter(|node| node.semantic_form.as_ref() == "refinement")
-            .find_map(|node| {
-                let view = AnalysisView::refinement(bare, &node.node_id).ok()?;
-                fsl_replay::read_package_refinement(
-                    view,
-                    bare,
-                    &input,
-                    fsl_replay::OpenArgumentRows::Refuse,
-                )
-                .ok()
-                .filter(|read| read.name() == name)
+            .find(|node| {
+                node.semantic_form.as_ref() == "refinement"
+                    && AnalysisView::refinement(bare, &node.node_id)
+                        .is_ok_and(|view| view.name() == name)
             })
             .expect("the admitted refinement reads");
-        body(world, &input, &refinement)
+        let view = AnalysisView::refinement(bare, &node.node_id)
+            .expect("the selected admitted node is a model refinement");
+        let refinement = fsl_replay::read_package_refinement(
+            view,
+            bare,
+            &input,
+            fsl_replay::OpenArgumentRows::Refuse,
+            &exec,
+        )?;
+        Ok(body(world, &input, &refinement))
     })
 }
 
@@ -125,10 +135,11 @@ pub(super) fn with_admitted_package<T>(
     )
     .expect("the emitted package reads back");
     let admitted = read.admitted();
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emitted, admitted, &mut budget)
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = fsl_package::V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+    let identities = fsl_package::identity_rows(&emitted, admitted, witness_bounds, &witness_storage)
         .expect("the package identity rows read");
-    let equality = fsl_package::equality_witness(&emitted, admitted, &mut budget)
+    let equality = fsl_package::equality_witness(&emitted, admitted, witness_bounds, &witness_storage)
         .expect("the package equality rows read");
     let bare = fsl_package::BarePackage::new(admitted)
         .with_supply(
@@ -136,7 +147,8 @@ pub(super) fn with_admitted_package<T>(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the emitted package identities join");
     body(&bare)
@@ -149,7 +161,7 @@ fn concrete<'a>(
 ) -> ModelSimulationRequest<'a> {
     ModelSimulationRequest {
         input: input.input(),
-        ..world.concrete_request(UNLIMITED)
+        ..world.concrete_request()
     }
 }
 
@@ -176,6 +188,7 @@ fn certificate(
     input: &PackageModelInput<'_>,
     refinement: &PackageRefinement<'_>,
 ) -> SimulationCertificate {
+    let root = TestRoot::new();
     let checked = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -193,7 +206,7 @@ fn certificate(
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the package refinement is checked");
     let SafetyOutcome::Holds { certificate, .. } = checked.safety else {
@@ -223,6 +236,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
     let world = twin_world();
     let refinement = twin_refinement(&world);
     let seed = FingerprintSeed::from_hex(&"ab".repeat(32)).expect("valid seed");
+    let root = TestRoot::new();
     let checked = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -234,7 +248,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             spill_memory_ceiling_bytes: None,
             refinement: &refinement,
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -243,7 +257,7 @@ fn a_clean_fingerprinted_package_refinement_is_inconclusive() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the package refinement is checked");
     let SafetyOutcome::FingerprintComplete {
@@ -267,11 +281,12 @@ fn check(
     request: &SimulationCertificateRequest<'_>,
     certificate: &SimulationCertificate,
 ) -> Result<TemporalCertificateCheck, SimulationRefusal> {
+    let root = TestRoot::new();
     check_simulation_certificate(
         request,
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut root.exec(),
     )
 }
 
@@ -327,9 +342,11 @@ fn a_certificate_of_another_package_s_refinement_is_refused_on_the_package_route
                         "RingIsQueueOther",
                     );
                 },
-            );
+            )
+            .expect("the checked fixture refinement admits");
         },
-    );
+    )
+    .expect("the producer fixture refinement admits");
 }
 
 /// FR-149-AC-12 (FND-001): two refinements declared in ONE package. The valid
@@ -355,7 +372,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             "RingIsQueueTwin",
             "RingIsQueue",
         );
-    });
+    })
+    .expect("the twin fixture refinement admits");
 }
 
 /// FR-149-AC-12 (FND-004): the package route reads the refinement's body from
@@ -381,13 +399,15 @@ fn a_same_named_refinement_with_another_body_is_not_accepted_on_the_package_rout
                         &certificate,
                     );
                     assert!(
-                        !matches!(outcome, Ok(TemporalCertificateCheck::Accepted)),
+                        matches!(outcome, Ok(TemporalCertificateCheck::Rejected(_))),
                         "a refinement body the package does not declare was accepted: {outcome:?}"
                     );
                 },
-            );
+            )
+            .expect("the checked fixture refinement admits");
         },
-    );
+    )
+    .expect("the producer fixture refinement admits");
 }
 
 /// FR-149-AC-12 (FND-001): the source route of the two-refinement package.
@@ -398,6 +418,7 @@ fn a_same_named_refinement_with_another_body_is_not_accepted_on_the_package_rout
 fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_the_source_route() {
     let world = twin_world();
     let twin = twin_refinement(&world);
+    let root = TestRoot::new();
     let checked = check_refinement(
         RefinementCheckRequest {
             concrete_protocol_binding: None,
@@ -406,7 +427,7 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             spill_memory_ceiling_bytes: None,
             refinement: &twin,
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -415,7 +436,7 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("the twin refinement is checked");
     let SafetyOutcome::Holds { certificate, .. } = checked.safety else {
@@ -424,11 +445,8 @@ fn a_certificate_of_the_package_s_other_refinement_does_not_settle_the_claim_on_
     let claim = |claimed: &str| SimulationCertificateRequest {
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
+        concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: claimed.to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };

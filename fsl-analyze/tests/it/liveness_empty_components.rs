@@ -2,7 +2,6 @@
 //! Empty liveness products and component partitions are valid only when the
 //! claim already holds at the initial state.
 
-use filament_exact::Cancel;
 use fsl_replay::{
     check_components, CertificateLocus, CertificateMember, CertificateRule, ClosureCertificate,
     Component, ComponentCertificate, ComponentWitness, ModelCheckLimits, ModelCheckOutcome,
@@ -33,7 +32,7 @@ fn checked(
         &fixture.certificate_request(&letters, crate::counter::UNLIMITED),
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the component certificate is checked")
 }

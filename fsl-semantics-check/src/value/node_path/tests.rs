@@ -6,12 +6,13 @@
 use filament_exact::{NodeKey, PathSegment};
 use ix_trace_rs::trace;
 
-use crate::value::identity::NodeTag;
+use crate::check::test_exact::{bounds, node_key_of, storage};
 use crate::check::{
     builtin_boolean_type_key, builtin_integer_type_key, builtin_rational_type_key,
     builtin_string_type_key, builtin_text_type_key, clock_place_node_key, derived_node_key,
     mint_union_member_key,
 };
+use crate::value::identity::NodeTag;
 use crate::value::node_path::*;
 
 fn text(value: &str) -> PathSegment {
@@ -19,7 +20,7 @@ fn text(value: &str) -> PathSegment {
 }
 
 fn key(package: &str, path: Vec<PathSegment>, ordinal: u64) -> NodeKey {
-    NodeKey::new(package, path, ordinal).unwrap()
+    node_key_of(package, path, ordinal).unwrap()
 }
 
 fn texts(package: &str, path: &[&str], ordinal: u64) -> NodeKey {
@@ -30,19 +31,26 @@ fn texts(package: &str, path: &[&str], ordinal: u64) -> NodeKey {
     )
 }
 
+/// The key of `package`, `path` and `ordinal` through the form's one
+/// constructor, under the roomy context.
+fn node(package: &str, path: NodePath, ordinal: u64) -> NodeKey {
+    node_key(package, path, ordinal, bounds(), storage()).unwrap()
+}
+
 /// FSpec FR-322: a declared node is its declaration's segments.
 #[test]
 fn a_declared_node_is_its_declaration_path() {
-    let built = node_key(
-        "p",
-        declared_path(["a".to_owned(), "b".to_owned()]).unwrap(),
-        0,
-    )
-    .unwrap();
+    let built = node("p", declared_path(["a", "b"], bounds()).unwrap(), 0);
     assert_eq!(built, texts("p", &["a", "b"], 0));
     assert_eq!(
-        crate::check::declared_node_key("p".to_owned(), vec!["a".to_owned(), "b".to_owned()], 0)
-            .unwrap(),
+        crate::check::declared_node_key(
+            "p",
+            &["a".to_owned(), "b".to_owned()],
+            0,
+            bounds(),
+            storage()
+        )
+        .unwrap(),
         built
     );
 }
@@ -53,7 +61,11 @@ fn a_declared_node_is_its_declaration_path() {
 #[test]
 fn a_protocol_clause_ends_in_its_owner_operand() {
     let owner = texts("p", &["O"], 0);
-    let built = node_key("p", owner_clause_path(["a", "c"], Some(&owner)).unwrap(), 0).unwrap();
+    let built = node(
+        "p",
+        owner_clause_path(["a", "c"], Some(&owner), bounds()).unwrap(),
+        0,
+    );
     assert_eq!(
         built,
         key(
@@ -62,7 +74,11 @@ fn a_protocol_clause_ends_in_its_owner_operand() {
             0
         )
     );
-    let ownerless = node_key("p", owner_clause_path(["a", "c"], None).unwrap(), 0).unwrap();
+    let ownerless = node(
+        "p",
+        owner_clause_path(["a", "c"], None, bounds()).unwrap(),
+        0,
+    );
     assert_eq!(ownerless, texts("p", &["a", "c"], 0));
 }
 
@@ -89,6 +105,8 @@ fn a_derived_node_is_tag_form_and_operands() {
             "set",
             vec![PathSegment::Node(integer.clone())],
             ordinal,
+            bounds(),
+            storage(),
         )
         .unwrap();
         assert_eq!(built, expected(ordinal));
@@ -107,20 +125,23 @@ fn a_model_declaration_is_tag_form_node() {
         ("scalar_type", "dimension"),
         ("scalar_type", "unit"),
     ] {
-        let built = node_key("m", model_declaration_path(tag, form, "N").unwrap(), 0).unwrap();
+        let built = node(
+            "m",
+            model_declaration_path(tag, form, "N", bounds()).unwrap(),
+            0,
+        );
         assert_eq!(built, texts("m", &[tag, form, "N"], 0), "{tag}/{form}");
     }
     assert_eq!(
-        node_key("m", model_root_path().unwrap(), 0).unwrap(),
+        node("m", model_root_path(bounds()).unwrap(), 0),
         texts("m", &["model", "model_root"], 0)
     );
     assert_eq!(
-        node_key(
+        node(
             "m",
-            model_member_path("record_value_type", "N", &["f".to_owned()]).unwrap(),
+            model_member_path("record_value_type", "N", &["f".to_owned()], bounds()).unwrap(),
             0
-        )
-        .unwrap(),
+        ),
         texts("m", &["model", "record_value_type", "N", "f"], 0)
     );
 }
@@ -128,7 +149,11 @@ fn a_model_declaration_is_tag_form_node() {
 /// FSpec FR-322: the built-in scalar types are `[scalar_type, form]`.
 #[test]
 fn a_builtin_scalar_is_scalar_type_and_form() {
-    type Builtin = fn(&str) -> Result<NodeKey, filament_exact::InvalidNodeKey>;
+    type Builtin = fn(
+        &str,
+        &filament_exact::Bounds,
+        &filament_exact::StorageBudget,
+    ) -> Result<NodeKey, filament_exact::Stop>;
     let rows: [(Builtin, &str); 5] = [
         (builtin_boolean_type_key, "boolean"),
         (builtin_integer_type_key, "integer"),
@@ -137,7 +162,10 @@ fn a_builtin_scalar_is_scalar_type_and_form() {
         (builtin_text_type_key, "text"),
     ];
     for (built, form) in rows {
-        assert_eq!(built("p").unwrap(), texts("p", &["scalar_type", form], 0));
+        assert_eq!(
+            built("p", bounds(), storage()).unwrap(),
+            texts("p", &["scalar_type", form], 0)
+        );
     }
 }
 
@@ -147,7 +175,7 @@ fn a_builtin_scalar_is_scalar_type_and_form() {
 fn a_clock_place_is_its_template_ordinal() {
     for ordinal in [0, 3] {
         assert_eq!(
-            clock_place_node_key("p", ordinal).unwrap(),
+            clock_place_node_key("p", ordinal, bounds(), storage()).unwrap(),
             texts("p", &["timed_model", "clock_place"], ordinal)
         );
     }
@@ -157,10 +185,10 @@ fn a_clock_place_is_its_template_ordinal() {
 #[test]
 fn a_timed_root_is_model_identity_and_timed() {
     let model = "test/config";
-    let built = node_key("p", timed_root_path(model).unwrap(), 0).unwrap();
+    let built = node("p", timed_root_path(model, bounds()).unwrap(), 0);
     assert_eq!(built, texts("p", &["M_test_u2F_config", "Timed"], 0));
     assert_eq!(
-        timed_root_name(model).unwrap(),
+        timed_root_name(model, bounds()).unwrap(),
         ["M_test_u2F_config".to_owned(), "Timed".to_owned()]
     );
 }
@@ -170,7 +198,7 @@ fn a_timed_root_is_model_identity_and_timed() {
 fn a_union_member_extends_its_union() {
     let declaration = texts("p", &["U"], 0);
     assert_eq!(
-        mint_union_member_key(&declaration, "m").unwrap(),
+        mint_union_member_key(&declaration, "m", bounds(), storage()).unwrap(),
         texts("p", &["U", "m"], 0)
     );
 }
@@ -183,7 +211,8 @@ fn a_union_member_extends_its_union() {
 fn an_enum_value_is_over_its_declaration_and_case() {
     let declaration = texts("p", &["U"], 0);
     let value = |declaration: &NodeKey, case: &str| {
-        crate::value::enumeration::enum_value_key_in("q", declaration, case).unwrap()
+        crate::value::enumeration::enum_value_key_in("q", declaration, case, bounds(), storage())
+            .unwrap()
     };
     assert_eq!(
         value(&declaration, "A"),
@@ -207,21 +236,29 @@ fn an_enum_value_is_over_its_declaration_and_case() {
 #[test]
 fn the_remaining_forms_keep_their_producer_paths() {
     assert_eq!(
-        node_key("p", clock_binding_path("f", "c", Some("u")).unwrap(), 0).unwrap(),
+        node(
+            "p",
+            clock_binding_path("f", "c", Some("u"), bounds()).unwrap(),
+            0
+        ),
         texts("p", &["clock-binding", "f", "c", "u"], 0)
     );
     assert_eq!(
-        node_key("p", clock_binding_path("f", "c", None).unwrap(), 0).unwrap(),
+        node(
+            "p",
+            clock_binding_path("f", "c", None, bounds()).unwrap(),
+            0
+        ),
         texts("p", &["clock-binding", "f", "c"], 0)
     );
     let operand = texts("p", &["T"], 0);
     assert_eq!(
-        node_key(
+        node(
             "p",
-            probabilistic_path("weight", vec![PathSegment::Node(operand.clone())]).unwrap(),
+            probabilistic_path("weight", vec![PathSegment::Node(operand.clone())], bounds())
+                .unwrap(),
             0
-        )
-        .unwrap(),
+        ),
         key(
             "p",
             vec![
@@ -233,16 +270,16 @@ fn the_remaining_forms_keep_their_producer_paths() {
         )
     );
     assert_eq!(
-        node_key("plan", plan_path(&["a", "b"]).unwrap(), 0).unwrap(),
+        node("plan", plan_path(&["a", "b"], bounds()).unwrap(), 0),
         texts("plan", &["a", "b"], 0)
     );
     assert_eq!(
-        source_object_node_key("p", "T").unwrap(),
+        source_object_node_key("p", "T", bounds(), storage()).unwrap(),
         texts("p", &["T"], 0)
     );
     assert_eq!(
-        crate::check::source_type_node_key("p", "T"),
-        source_object_node_key("p", "T")
+        crate::check::source_type_node_key("p", "T", bounds(), storage()).unwrap(),
+        Some(source_object_node_key("p", "T", bounds(), storage()).unwrap())
     );
 }
 
@@ -258,15 +295,15 @@ fn the_model_producers_key_through_the_forms() {
         identity: "m".to_owned(),
     };
     assert_eq!(
-        model_root_key(&selection).unwrap(),
+        model_root_key(&selection, bounds(), storage()).unwrap(),
         texts("m", &["model", "model_root"], 0)
     );
     assert_eq!(
-        model_declaration_key("m", "model", "object_type", "N").unwrap(),
+        model_declaration_key("m", "model", "object_type", "N", bounds(), storage()).unwrap(),
         texts("m", &["model", "object_type", "N"], 0)
     );
     assert_eq!(
-        model_declaration_key("m", "relation", "population", "N").unwrap(),
+        model_declaration_key("m", "relation", "population", "N", bounds(), storage()).unwrap(),
         texts("m", &["relation", "population", "N"], 0)
     );
 }
@@ -285,24 +322,34 @@ fn the_node_owner_producers_key_through_the_forms() {
     });
     let path = ["x".to_owned(), "y".to_owned()];
     assert_eq!(
-        source.declaration_key_at(&path, 2).unwrap(),
+        source
+            .declaration_key_at(&path, 2, bounds(), storage())
+            .unwrap(),
         texts("pkg", &["x", "y"], 2)
     );
     assert_eq!(
-        model.declaration_key_at(&path, 0).unwrap(),
+        model
+            .declaration_key_at(&path, 0, bounds(), storage())
+            .unwrap(),
         texts("m", &["N", "x", "y"], 0)
     );
     assert_eq!(
-        model.nominal_key("unit", &path, 5).unwrap(),
+        model
+            .nominal_key("unit", &path, 5, bounds(), storage())
+            .unwrap(),
         texts("m", &["scalar_type", "unit", "N"], 0)
     );
     assert_eq!(
-        source.nominal_key("unit", &path, 5).unwrap(),
-        source.declaration_key_at(&path, 5).unwrap()
+        source
+            .nominal_key("unit", &path, 5, bounds(), storage())
+            .unwrap(),
+        source
+            .declaration_key_at(&path, 5, bounds(), storage())
+            .unwrap()
     );
     assert_eq!(
         model
-            .model_declaration_key("record_value_type", &path)
+            .model_declaration_key("record_value_type", &path, bounds(), storage())
             .unwrap(),
         texts("m", &["model", "record_value_type", "N", "x", "y"], 0)
     );

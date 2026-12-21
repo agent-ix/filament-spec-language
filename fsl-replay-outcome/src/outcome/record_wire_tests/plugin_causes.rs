@@ -1,13 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! A hybrid plugin cause written as an outcome item.
 
-use fsl_replay_certificate_check::proof_result::plugin_read::*;
-use fsl_replay_base::proof_result::solver_basis::SolverHorizon;
-use fsl_replay_base::proof_result::*;
-use fsl_replay_settle::TerminalRecord;
-use filament_exact::Integer;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::proof_result::solver_basis::SolverHorizon;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_certificate_check::proof_result::plugin_read::*;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::trace;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -21,9 +20,12 @@ fn plugin() -> BackendId {
 fn hybrid_plugin_cause_reads_insufficient_horizon() {
     let cause = json!({"type":"insufficient-horizon", "horizon":
         {"numerator":"1","denominator":"1"}, "jumps":1, "exhaustive":["time"]});
-    let horizon = SolverHorizon::new(filament_exact::Rational::from_integer(Integer::from(1_i64)))
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_rational, fixture_storage};
+    let horizon = SolverHorizon::new(fixture_rational(1, 1), fixture_bounds(), fixture_storage())
         .expect("nonnegative");
-    let read = read_plugin_inconclusive_cause(&cause).unwrap();
+    let read = read_plugin_inconclusive_cause(&cause)
+        .unwrap()
+        .expect("valid plugin cause");
     let InconclusiveCause::InsufficientHorizon {
         horizon: actual_horizon,
         jumps,
@@ -45,4 +47,8 @@ fn hybrid_plugin_cause_reads_insufficient_horizon() {
     assert_eq!(item["cause"]["kind"], "insufficient-horizon");
     assert_eq!(item["cause"]["exhaustive"], json!(["time"]));
     assert_eq!(item["cause"]["jumps"], 1);
+    assert_eq!(
+        item["cause"]["horizon"],
+        json!({"numerator": "1", "denominator": "1"})
+    );
 }

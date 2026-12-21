@@ -9,11 +9,13 @@ use crate::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, Role
 use crate::protocol_analysis::arena::{self, Arena, ArenaError, Seen};
 use crate::protocol_analysis::{
     replay_realizability_counterexample, AssessedRoot, AssessedRootDraft, ProtocolPremises,
-    RealizabilityCounterexample, RealizabilityDisagreement, RealizabilityWitness, RunBudget,
+    RealizabilityCounterexample, RealizabilityDisagreement, RealizabilityWitness,
 };
 use filament_contract_model::CheckedPackageV2;
-use filament_exact::Cancel;
+use filament_exact::StorageLease;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_foundation::identity_text::WireLimits;
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_engine::execute::ReplayRefusal;
 use ix_trace_rs::implements;
@@ -30,9 +32,6 @@ fn refusal_from_arena(error: ArenaError) -> RealizabilityRefusal {
             RealizabilityRefusal::Comparison(ReplayRefusal::WitnessCodec(error))
         }
         ArenaError::Protocol(refusal) => RealizabilityRefusal::Protocol(refusal),
-        ArenaError::Admission(failure) => {
-            RealizabilityRefusal::Comparison(ReplayRefusal::OutputAdmission(failure))
-        }
         ArenaError::ValueCopy(original) => {
             RealizabilityRefusal::Comparison(ReplayRefusal::ValueMaterialization(original))
         }
@@ -130,8 +129,8 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         &arena.names
     }
 
-    fn history(&self, roles: usize) -> Self::History {
-        Seen::new(roles)
+    fn history(&self, roles: usize, ctx: &EvalContext<'_>) -> Result<Self::History, RealizabilityRefusal> {
+        Seen::new(roles, &WireLimits::new(ctx.bounds(), ctx.builder())).map_err(refusal_from_arena)
     }
 
     #[implements("FR-571-AC-4")]
@@ -140,13 +139,13 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         arena: &Self::Arena<'system, 'model>,
         state: &fsl_eval::simulation::protocol::ProtocolState<fsl_eval::simulation::protocol::Sc>,
         history: Self::History,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::History, RealizabilityRefusal>
     where
         'model: 'system,
     {
         arena
-            .bind(state, history, owner)
+            .bind(state, history, ctx.bounds())
             .map_err(refusal_from_arena)
     }
 
@@ -155,9 +154,9 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         &self,
         history: &Self::History,
         step: Option<&RoleStep>,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
     ) -> Result<Self::History, RealizabilityRefusal> {
-        history.extended(step, owner).map_err(refusal_from_arena)
+        history.extended(step, &WireLimits::new(ctx.bounds(), ctx.builder())).map_err(refusal_from_arena)
     }
 
     fn exceeds(&self, history: &Self::History, max_history: u64) -> bool {
@@ -168,9 +167,10 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
     fn observations(
         &self,
         history: &Self::History,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
+        storage: &mut StorageLease,
     ) -> Result<Vec<crate::protocol_analysis::ObservationClass>, RealizabilityRefusal> {
-        history.observations(owner).map_err(refusal_from_arena)
+        history.observations(ctx.bounds(), storage).map_err(refusal_from_arena)
     }
 
     #[implements("FR-571-AC-4")]
@@ -178,13 +178,14 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         &self,
         arena: &Self::Arena<'system, 'model>,
         transition: &fsl_eval::simulation::protocol::ProtocolTransition,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &EvalContext<'_>,
+        storage: &mut StorageLease,
     ) -> Result<Option<RoleStep>, RealizabilityRefusal>
     where
         'model: 'system,
     {
         arena
-            .classify(transition, owner)
+            .classify(transition, ctx.bounds(), storage)
             .map_err(refusal_from_arena)
     }
 
@@ -205,11 +206,12 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
         root: &Self::Root,
         counterexample: &RealizabilityCounterexample,
         owner: &mut fsl_foundation::budget::OutputAdmission,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Result<(), RealizabilityDisagreement>, RealizabilityRefusal>
     where
         'model: 'system,
     {
-        replay_realizability_counterexample(arena, key, root, counterexample, owner)
+        replay_realizability_counterexample(arena, key, root, counterexample, owner, ctx)
             .map_err(refusal_from_arena)
     }
 }
@@ -223,36 +225,16 @@ impl RealizabilityOperations for ProtocolRealizabilityOperations<'_> {
 pub fn realize(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
-    cancel: &Cancel,
     output_admission: &mut OutputAdmission,
     route: &dyn RealizabilityRoutePreparation,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     super::realize(
         &ProtocolRealizabilityOperations { route },
         package,
         request,
-        cancel,
         output_admission,
-    )
-}
-
-#[implements("FR-621-AC-37")]
-#[implements("FR-276-AC-7")]
-pub(super) fn realize_accounted(
-    package: &CheckedPackageV2,
-    request: RealizabilityRequest<'_>,
-    cancel: &Cancel,
-    capture: &mut dyn FnMut(RunBudget),
-    output_admission: &mut OutputAdmission,
-    route: &dyn RealizabilityRoutePreparation,
-) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
-    super::realize_accounted(
-        &ProtocolRealizabilityOperations { route },
-        package,
-        request,
-        cancel,
-        capture,
-        output_admission,
+        ctx,
     )
 }
 
@@ -268,6 +250,7 @@ pub fn realize_tampered(
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output_admission: &mut OutputAdmission,
     route: &dyn RealizabilityRoutePreparation,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     super::realize_tampered(
         &ProtocolRealizabilityOperations { route },
@@ -275,6 +258,7 @@ pub fn realize_tampered(
         request,
         edit,
         output_admission,
+        ctx,
     )
 }
 
@@ -289,6 +273,7 @@ pub fn replay_counterexample(
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut OutputAdmission,
     route: &dyn RealizabilityRoutePreparation,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<Result<(), RealizabilityDisagreement>>, RealizabilityRefusal> {
     super::replay_counterexample(
         &ProtocolRealizabilityOperations { route },
@@ -296,6 +281,7 @@ pub fn replay_counterexample(
         request,
         counterexample,
         output_admission,
+        ctx,
     )
 }
 
@@ -305,14 +291,14 @@ pub fn replay_strategy(
     package: &CheckedPackageV2,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
-    output_admission: &mut OutputAdmission,
     route: &dyn RealizabilityRoutePreparation,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<RealizabilityOutcome, RealizabilityRefusal> {
     super::replay_strategy(
         &ProtocolRealizabilityOperations { route },
         package,
         request,
         witness,
-        output_admission,
+        ctx,
     )
 }

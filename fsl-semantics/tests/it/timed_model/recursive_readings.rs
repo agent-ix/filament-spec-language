@@ -37,7 +37,7 @@ fn constraints_of(declarations: &str, call: &str) -> Vec<(String, ClockOp, Ratio
                     .name()
                     .to_owned(),
                 constraint.op(),
-                constraint.bound().clone(),
+                crate::rat_copy(constraint.bound()),
             )
         })
         .collect()

@@ -17,10 +17,11 @@ use std::collections::{BTreeMap, BTreeSet};
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_eval::model_subject::ModelInstance;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
 use fsl_eval::simulation::{
-     ExpansionStop, InitialStateRefusal, OfferedReductions, Permutation,
-    SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
+    ExpansionStop, InitialStateRefusal, InitialStream, OfferedReductions, Permutation,
+    StateKeyError, SubjectSystem, SymmetryClass, SymmetryGroup, TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::ReductionKind;
@@ -277,45 +278,61 @@ pub fn generators(group: &SymmetryGroup) -> Vec<(DeclarationKey, Permutation)> {
 pub fn closure(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReductionCause>, ClosureRefusal> {
+    let mut initial = system.generated_initial();
+    let mut index = 0_usize;
     closure_of(
         system,
         group,
-        system
-            .generated_initial()
-            .enumerate()
-            .map(|(index, state)| {
-                state
-                    .map(|state| (index, state))
-                    .map_err(ClosureRefusal::Stopped)
-            }),
+        |ctx| {
+            let state = initial.next_with(ctx)?;
+            let at = index;
+            index = index.saturating_add(1);
+            Some(state.map(|state| (at, state)).map_err(ClosureRefusal::Stopped))
+        },
+        ctx,
     )
 }
 
 /// Check closure over the concrete starts a state-graph run already admitted.
+///
+/// # Errors
+///
+/// As [`closure`].
 pub fn closure_of_initial(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
     initial: &[ModelSimState],
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReductionCause>, ClosureRefusal> {
-    closure_of(system, group, initial.iter().enumerate().map(Ok))
+    let mut initial = initial.iter().enumerate();
+    closure_of(system, group, |_| initial.next().map(Ok), ctx)
 }
 
 /// Check closure without first generating an over-budget initial set.
+///
+/// # Errors
+///
+/// As [`closure`], and [`ClosureRefusal::OverBudget`] past `max_states`.
 pub fn closure_under_limit(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
     max_states: usize,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReductionCause>, ClosureRefusal> {
+    let mut initial = system.initial_for_check_with_symmetry(max_states, group);
+    let mut index = 0_usize;
     closure_of(
         system,
         group,
-        system
-            .initial_for_check_with_symmetry(max_states, group)
-            .enumerate()
-            .map(|(index, state)| {
+        |ctx| {
+            let state = initial.next_with(ctx)?;
+            let at = index;
+            index = index.saturating_add(1);
+            Some(
                 state
-                    .map(|state| (index, state))
+                    .map(|state| (at, state))
                     .map_err(|refusal| match refusal {
                         InitialStateRefusal::OverBudget(_) => ClosureRefusal::OverBudget,
                         InitialStateRefusal::Encoding(refusal) => ClosureRefusal::Encoding(refusal),
@@ -323,15 +340,26 @@ pub fn closure_under_limit(
                         refusal @ InitialStateRefusal::Construction(_) => {
                             ClosureRefusal::Initial(refusal)
                         }
-                    })
-            }),
+                    }),
+            )
+        },
+        ctx,
     )
+}
+
+/// A state key failure of the closure check; a stop stays a stop.
+fn key_refusal(error: StateKeyError) -> ClosureRefusal {
+    match error {
+        StateKeyError::Encoding(refusal) => ClosureRefusal::Encoding(refusal),
+        StateKeyError::Stopped(stop) => ClosureRefusal::Stopped(ExpansionStop::from_stop(stop)),
+    }
 }
 
 fn closure_of<S: Borrow<ModelSimState>>(
     system: &ModelSystem<'_>,
     group: &SymmetryGroup,
-    initial: impl Iterator<Item = Result<(usize, S), ClosureRefusal>>,
+    mut next: impl FnMut(&mut EvalContext<'_>) -> Option<Result<(usize, S), ClosureRefusal>>,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Option<ReductionCause>, ClosureRefusal> {
     let generators = generators(group);
     if generators.is_empty() {
@@ -339,29 +367,39 @@ fn closure_of<S: Borrow<ModelSimState>>(
     }
     let mut keys = BTreeSet::new();
     let mut missing = BTreeMap::new();
-    for initial in initial {
+    while let Some(initial) = next(ctx) {
         let (index, state) = initial?;
         let state = state.borrow();
         let (key, _) = system
             .state_key(
                 state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ctx,
             )
-            .map_err(ClosureRefusal::Encoding)?;
+            .map_err(key_refusal)?;
         missing.remove(&key);
         if !keys.insert(key) {
             continue;
         }
         for (order, (_, generator)) in generators.iter().enumerate() {
+            // A permuted collection with no canonical-key order is the
+            // refusal; a stop of the permutation is carried.
             let image = system
-                .permute(state, generator)
-                .map_err(|_| ClosureRefusal::Unordered)?;
+                .permute(state, generator, ctx.bounds(), ctx.builder())
+                .map_err(|stop| {
+                    if stop.kernel_stop().is_some() || stop.allocation_requested.is_some() {
+                        ClosureRefusal::Stopped(stop)
+                    } else {
+                        ClosureRefusal::Unordered
+                    }
+                })?;
             let (key, _) = system
                 .state_key(
                     &image,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    ctx,
                 )
-                .map_err(ClosureRefusal::Encoding)?;
+                .map_err(key_refusal)?;
             if !keys.contains(&key) {
                 missing.entry(key).or_insert((index, order));
             }

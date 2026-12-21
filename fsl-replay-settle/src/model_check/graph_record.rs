@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::state_graph_record::{GraphUndefined, RunEnd};
 use fsl_replay_base::proof_result::transfer_context::TransferContextInput;
@@ -155,9 +154,10 @@ impl StateGraphRecord {
         mut self,
         index: RequestIndex,
         backend: BackendId,
-        output: &mut OutputAdmission,
-    ) -> Result<(crate::TerminalRecord, Self), (Self, OutputAdmissionFailure)> {
-        match self.value.try_split_for_retention(output) {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<(crate::TerminalRecord, Self), Box<(Self, filament_exact::Stop)>> {
+        match self.value.try_split_for_retention(bounds, storage) {
             Ok((native, terminal)) => {
                 self.value = native;
                 let terminal = crate::settling::checked_record_value(index, backend, terminal);
@@ -169,7 +169,7 @@ impl StateGraphRecord {
             }
             Err((original, failure)) => {
                 self.value = original;
-                Err((self, failure))
+                Err(Box::new((self, failure)))
             }
         }
     }

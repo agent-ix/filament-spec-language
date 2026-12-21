@@ -140,9 +140,10 @@ The runner SHALL resolve `--limit` operands through the existing
 [FR-255 settings operation](FR-255-name-the-setting-that-raises-a-reached-limit.md).
 Q1 owns no additional setting names or defaults. The subject receives those
 effective limits at its public entry point; a setting for a stage that the
-subject does not run does not cause that stage to run. Evaluation budgets
-retain the subject's accounting contract, including any override the
-FR-255 settings operation defines.
+subject does not run does not cause that stage to run. Evaluation uses the
+subject's value, storage, live-frame, deadline and owner-specific count
+bounds, including any FR-255 override. The runner adds no shared
+evaluator-work allowance or charge order.
 
 ### Qualification cancellation
 
@@ -201,8 +202,9 @@ retains the original snapshot member order and every reference-valued field
 needed by native subsetting checks. Both sides of a subset relation retain
 their original field identities even when an inherited or redefining slot
 supplies their values; optional, empty and collection values keep their
-admitted meanings. All population arguments share the caller's one binding
-admission meter.
+admitted meanings. Population arguments use the applicable caller-supplied
+admission and conversion settings, including `supplied.admission_work_units`;
+the runner adds no binding-admission allowance or cumulative evaluator budget.
 ### Native clause request inputs
 
 For a runtime `run` vector, one listed `kind: input` file MAY carry the
@@ -682,14 +684,18 @@ settle the vector by the first of these, in this order, that holds:
 The runner SHALL settle each vector independently: a `tool-failure`,
 `incomplete` or `failed` vector SHALL change no other vector's outcome, and
 the runner SHALL continue with the next vector unless the request is cancelled.
-Each vector SHALL start with fresh resource accounting at its effective
-limits; a previous vector's consumption cannot reduce its remaining budget.
+Each vector SHALL start with its effective limits and fresh owner-local
+counters; a previous vector's counts cannot reduce the next vector's bounds.
 
 ### Determinism
 
-The runner SHALL give the same outcome for each vector on every run over
-the same corpus with the same FSL build and limits. It reads no clock,
-environment variable or search path to decide an outcome.
+For a vector that completes under the same corpus, FSL build, seed and
+effective limits, the runner SHALL give the same semantic outcome on every
+run. A finite deadline or direct cancellation may stop at a different valid
+prefix; the runner preserves the direct `deadline` or `cancelled` cause and
+publishes no verdict for that vector. The runner reads no environment
+variable or search path to decide a semantic outcome; the deadline owner may
+read its monotonic clock only to enforce the configured elapsed-time bound.
 
 The runner SHALL execute the selected vectors one after another on the
 calling thread; it starts no thread and runs no two vectors concurrently.

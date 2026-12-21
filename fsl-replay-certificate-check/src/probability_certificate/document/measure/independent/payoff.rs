@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Checker terminal valuation, including strict lower quantiles.
 
-use super::{arithmetic, completed, control, tick, zero};
-use filament_exact::{
-    Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
-};
+use super::{arithmetic, completed, control, whole};
+use crate::probability_certificate::ProbabilityCheck;
+use filament_exact::{OrderedOperands, OrderingOperator, Rational, RationalArithmetic};
 use fsl_eval::probabilistic::{
     Accumulator, Amount, MeasureComparison, MeasureError, MeasurePayoff, MonitorState,
 };
@@ -15,9 +14,8 @@ pub(in crate::probability_certificate) fn terminal(
     payoff: &MeasurePayoff,
     state: MonitorState,
     sums: &Accumulator,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<Rational>, MeasureError> {
-    tick(meter)?;
     if !control::is_decided(state) {
         return Ok(None);
     }
@@ -30,12 +28,11 @@ pub(in crate::probability_certificate) fn terminal(
         }
         Accumulator::CountFraction { .. } | Accumulator::WeightedFraction { .. } => (true, None),
     };
-    let one = Rational::from_integer(Integer::one());
     if matches!(payoff, MeasurePayoff::Activated) {
-        return Ok(Some(if activated { one } else { zero() }));
+        return Ok(Some(whole(u64::from(activated), meter)?));
     }
     if !activated {
-        return Ok(Some(zero()));
+        return Ok(Some(whole(0, meter)?));
     }
     let (comparison, bound) = match payoff {
         MeasurePayoff::Event(comparison, bound)
@@ -51,22 +48,16 @@ pub(in crate::probability_certificate) fn terminal(
         MeasureComparison::Ge => OrderingOperator::GreaterOrEqual,
     };
     let satisfies = match amount {
-        Some(Amount::Exact(value)) => completed(filament_exact::order_numbers(
-            operator,
-            OrderedOperands::Rationals(value, bound),
-            meter,
-        ))?,
+        Some(Amount::Exact(value)) => {
+            completed(meter.order(operator, OrderedOperands::Rationals(value, bound)))?
+        }
         Some(Amount::AboveBound | Amount::Censored) => comparison == MeasureComparison::Ge,
         None => {
             let value = fraction(sums, meter)?;
-            completed(filament_exact::order_numbers(
-                operator,
-                OrderedOperands::Rationals(&value, bound),
-                meter,
-            ))?
+            completed(meter.order(operator, OrderedOperands::Rationals(&value, bound)))?
         }
     };
-    let indicator = if satisfies { one } else { zero() };
+    let indicator = whole(u64::from(satisfies), meter)?;
     Ok(Some(match payoff {
         MeasurePayoff::Shifted(_, _, level) => {
             arithmetic(RationalArithmetic::Subtract(&indicator, level), meter)?
@@ -78,19 +69,18 @@ pub(in crate::probability_certificate) fn terminal(
     }))
 }
 
-fn fraction(sums: &Accumulator, meter: &mut Meter) -> Result<Rational, MeasureError> {
+fn fraction(sums: &Accumulator, meter: &ProbabilityCheck<'_>) -> Result<Rational, MeasureError> {
     let (numerator, denominator) = match sums {
         Accumulator::CountFraction {
             true_count,
             position_count,
-        } => (
-            Rational::from_integer(Integer::from(*true_count)),
-            Rational::from_integer(Integer::from(*position_count)),
-        ),
+        } => (whole(*true_count, meter)?, whole(*position_count, meter)?),
         Accumulator::WeightedFraction {
             true_sum,
             total_sum,
-        } => (true_sum.clone(), total_sum.clone()),
+        } => {
+            return arithmetic(RationalArithmetic::Divide(true_sum, total_sum), meter);
+        }
         Accumulator::Steps { .. } | Accumulator::Reward { .. } => {
             return Err(MeasureError::Broken("fraction-payoff-holds-fraction"))
         }

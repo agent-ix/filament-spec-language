@@ -11,7 +11,6 @@ use filament_exact::NodeKey;
 use filament_semantic_value::admission::{AdmissionRecord, ObservationAdmission};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_package_base::NativeJoinLimitError;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::key::PopulationKey;
@@ -76,6 +75,11 @@ impl<'package> AdmittedEvaluationView<'package> {
     }
 
     /// Admit one current snapshot for a model selected by this package.
+    ///
+    /// # Errors
+    ///
+    /// The caller's bounds, storage owner or cancellation stopped admission:
+    /// no verdict about the snapshot.
     #[allow(clippy::too_many_arguments)]
     pub fn admit_protocol_observation(
         &self,
@@ -85,17 +89,20 @@ impl<'package> AdmittedEvaluationView<'package> {
         snapshots: &BTreeMap<DocumentRef, Vec<u8>>,
         selected: &DocumentRef,
         limits: ObservationLimits,
-    ) -> ObservationAdmission<AdmittedProtocolObservation<'package>> {
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<ObservationAdmission<AdmittedProtocolObservation<'package>>, filament_exact::Stop>
+    {
         if !self.package.checked().model_selections().contains(model) {
-            return ObservationAdmission::Refused(AdmissionRecord {
+            return Ok(ObservationAdmission::Refused(AdmissionRecord {
                 catalog: CatalogCode::new("invalid_model_binding", "wrong-model-selection"),
                 fields: BTreeMap::new(),
                 path: Vec::new(),
                 kernel: None,
-            });
+            }));
         }
 
-        match admit_current_snapshot(
+        Ok(match admit_current_snapshot(
             ModelSelections::new(core::slice::from_ref(model), &[]).with_clock_declaration_table(
                 self.package.checker_record().clock_declaration_table(),
             ),
@@ -105,6 +112,8 @@ impl<'package> AdmittedEvaluationView<'package> {
             snapshots,
             selected,
             limits,
+            bounds,
+            storage,
         ) {
             Ok((environment, usage)) => {
                 let populations = environment.population_completeness().clone();
@@ -127,19 +136,23 @@ impl<'package> AdmittedEvaluationView<'package> {
             Err(AdmissionFailure::Refused(record)) => ObservationAdmission::Refused(*record),
             Err(AdmissionFailure::Incomplete(record)) => ObservationAdmission::Incomplete(*record),
             Err(AdmissionFailure::Fault(fault)) => ObservationAdmission::Fault(fault),
-        }
+            Err(AdmissionFailure::Stopped(stop)) => return Err(stop),
+        })
     }
 
-    /// Select one checked protocol expression through this exact admitted view.
+    /// Select one checked protocol expression through this exact admitted
+    /// view, copying its frame under the caller's bounds.
     pub fn select_protocol_slot(
         &self,
         descriptor: &ProtocolSlotDescriptor,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<SelectedProtocolTerm<'_, 'package>, SlotSelectionFailure> {
         let Selected {
             body,
             frame,
             root_node,
-        } = protocol_selection::select(self.package, descriptor)?;
+        } = protocol_selection::select(self.package, descriptor, bounds, storage)?;
         let present = {
             #[cfg(feature = "std")]
             if let Some(reader) = &self.reader {
@@ -192,7 +205,11 @@ impl<'package> AdmittedEvaluationView<'package> {
         let wanted: BTreeSet<&NodeKey> =
             frame.iter().filter_map(|slot| slot.node.as_ref()).collect();
         let mut first_occurrence = BTreeMap::new();
-        for (key, _, location) in self.package.checker_record().occurrences() {
+        for (key, _, location) in self
+            .package
+            .checker_record()
+            .occurrences(bounds, storage)?
+        {
             if let Some(wanted_key) = wanted.get(&key) {
                 first_occurrence
                     .entry((*wanted_key).clone())
@@ -241,11 +258,6 @@ impl<'package> AdmittedEvaluationView<'package> {
     }
 
     /// Every protocol slot this reader-backed view projected at creation.
-    #[cfg(all(test, feature = "std", not(feature = "test-support")))]
-    pub(crate) fn reader_slots(&self) -> Option<&ReaderProtocolSlots> {
-        self.reader.as_ref().map(|reader| reader.slots.as_ref())
-    }
-
     #[cfg(all(feature = "std", feature = "test-support"))]
     #[doc(hidden)]
     pub fn reader_slots(&self) -> Option<&ReaderProtocolSlots> {
@@ -436,12 +448,8 @@ pub enum ViewFailure {
     Unsupported(Box<crate::reader_protocol_projection::UnsupportedView>),
     /// The admitted package broke a projection invariant; no view exists.
     Fault(InternalFault),
-    /// The read's native join work or storage ceiling was consumed while the
-    /// view joined the selected identities (FR-358); no view exists. The
-    /// stage diagnostic retains IR's native refusal, not a fault or an empty
-    /// identity set.
-    #[cfg(feature = "std")]
-    Exhausted(Box<NativeJoinLimitError>),
+    /// The caller's bounds or storage owner stopped the view.
+    Stopped(filament_exact::Stop),
 }
 
 /// The successful, immutable current-snapshot authority for protocol slots.

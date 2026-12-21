@@ -276,7 +276,7 @@ fn both_routes_from_request(
     let (members, bytes) = package_selection(ws, &request["request"]);
     for (_, document) in documents {
         if document["format"] == "filament.protocol-recording/1" {
-            assert_recording_charge_parity(ws, &bytes, document);
+            assert_recording_predicate_parity(ws, &bytes, document);
         }
     }
     std::fs::remove_file(ws.path("program.fsl")).expect("the authored unit is removed");
@@ -381,48 +381,56 @@ fn both_routes_for_unit_with_snapshots(
 
 /// Compare the real recording assessor's causal binder frame and predicate
 /// path, including the admitted package evaluator, before testing CLI parity.
-fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value) {
-    use filament_exact::{Meter, Value as ExactValue};
+fn assert_recording_predicate_parity(ws: &Workspace, bytes: &[u8], document: &Value) {
+    use filament_exact::Value as ExactValue;
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
-    use std::sync::{Arc, Mutex};
+    use std::sync::Arc;
 
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("the genuine producer handoff compiles");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("the producer bytes admit");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identity rows"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("the producer identity rows join");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality rows join"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
+                .expect("equality rows join")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the actual producer supply joins");
-    let cancel = filament_exact::Cancel::new();
-    let owner = PackageModelInput::of_with_native_budget(
+    let owner = PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         ModelNormalizationLimits::default(),
-        &cancel,
-        Some(&mut budget),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("native package input admits")
     .with_reference_budget(
-        Arc::new(Mutex::new(budget)),
+        Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(
+            witness_bounds,
+            &witness_storage,
+        )),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let input = owner.input();
@@ -432,24 +440,25 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
         .expect("recording document")
         .remove("identity");
     let payload = serde_json::to_vec(&payload).expect("recording payload");
-    let mut source_meter = Meter::new(crate::counter::UNLIMITED);
-    let mut package_meter = Meter::new(crate::counter::UNLIMITED);
+    let root = crate::route::TestRoot::new();
+    let mut source_exec = root.exec();
+    let mut package_exec = root.exec();
     let source = fsl_analyze::protocol_analysis::recording::recording_predicate_source(
         compiled.checked(),
         &payload,
         "Flow::Main::Decide::yes",
         2,
-        &mut source_meter,
+        &mut source_exec,
     )
-    .expect("source subject metadata");
+    .unwrap_or_else(|error| panic!("source recording predicate: {error:?}"));
     let package = fsl_analyze::protocol_analysis::recording::recording_predicate_package(
         &input,
         &payload,
         "Flow::Main::Decide::yes",
         2,
-        &mut package_meter,
+        &mut package_exec,
     )
-    .expect("package subject metadata");
+    .unwrap_or_else(|error| panic!("package recording predicate: {error:?}"));
     assert!(matches!(source, Some(ExactValue::Boolean(true))));
     match (&package, &source) {
         (Some(ExactValue::Boolean(actual)), Some(ExactValue::Boolean(expected))) => {
@@ -459,16 +468,6 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             "recording predicate must evaluate to Boolean on both routes: package={package:?}, source={source:?}"
         ),
     }
-    assert!(
-        !source_meter.admitted_charges().is_empty(),
-        "got.ok must read its recorded binder"
-    );
-    assert!(!source_meter.charge_log_truncated());
-    assert!(!package_meter.charge_log_truncated());
-    assert_eq!(
-        package_meter.admitted_charges(),
-        source_meter.admitted_charges()
-    );
     let mut foreign = document.clone();
     foreign["protocol"] = json!("Foreign");
     foreign
@@ -482,9 +481,9 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             &foreign,
             "Flow::Main::Decide::yes",
             2,
-            &mut Meter::new(crate::counter::UNLIMITED),
+            &mut root.exec(),
         )
-        .expect("selected subject metadata")
+        .unwrap_or_else(|error| panic!("foreign source recording predicate: {error:?}"))
         .is_none()
     );
     assert!(
@@ -493,9 +492,9 @@ fn assert_recording_charge_parity(ws: &Workspace, bytes: &[u8], document: &Value
             &foreign,
             "Flow::Main::Decide::yes",
             2,
-            &mut Meter::new(crate::counter::UNLIMITED),
+            &mut root.exec(),
         )
-        .expect("selected subject metadata")
+        .unwrap_or_else(|error| panic!("foreign package recording predicate: {error:?}"))
         .is_none()
     );
 }

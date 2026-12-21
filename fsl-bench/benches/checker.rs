@@ -13,10 +13,8 @@
 //!
 //! - `checker/object_chain/<n>`: admitting an `n`-type generalization
 //!   chain, one field per type, as the checker's `TypeEnvironment` under
-//!   the default limits (the flattened output is `n(n+1)/2` slots,
-//!   and admission work grows with it, not faster). 5,000 types exceed the
-//!   default `work_units` budget, so that row times the refusal, and
-//!   `checker/object_chain_unbudgeted/5000` times the full admission.
+//!   the default ancestor-step bound. The flattened output is `n(n+1)/2`
+//!   slots, and admission work grows with it, not faster.
 //!
 //! Building the declarations is excluded from the timing
 //! (`iter_batched`). Chains of 4,000 and 8,000 take seconds per check, too
@@ -24,7 +22,7 @@
 //! once each, with peak RSS.
 
 use criterion::{criterion_group, criterion_main, BatchSize, BenchmarkId, Criterion};
-use filament_semantic_value::declaration::DEFAULT_WORK_UNITS;
+use filament_semantic_value::declaration::DEFAULT_ANCESTOR_STEPS;
 use fsl_bench::check::{
     admit_object_types, call_chain, check, enum_binding, enum_members, independent, object_chain,
 };
@@ -106,30 +104,18 @@ fn object_chains(c: &mut Criterion) {
     group.sample_size(10);
     group.measurement_time(Duration::from_secs(5));
     for depth in OBJECT_CHAIN {
+        assert!(
+            admit_object_types(object_chain(depth), DEFAULT_ANCESTOR_STEPS).is_ok(),
+            "{depth} types admit under the default ancestor-step bound"
+        );
         group.bench_with_input(BenchmarkId::from_parameter(depth), &depth, |b, &depth| {
             b.iter_batched(
                 || object_chain(depth),
-                |types| admit_object_types(types, DEFAULT_WORK_UNITS),
+                |types| admit_object_types(types, DEFAULT_ANCESTOR_STEPS),
                 BatchSize::LargeInput,
             );
         });
     }
-    group.finish();
-    let mut group = c.benchmark_group("checker/object_chain_unbudgeted");
-    group.sample_size(10);
-    group.measurement_time(Duration::from_secs(5));
-    let depth = 5_000;
-    assert!(
-        admit_object_types(object_chain(depth), u64::MAX).is_ok(),
-        "an unbudgeted 5,000-type chain admits, so the timing is of a completed admission"
-    );
-    group.bench_with_input(BenchmarkId::from_parameter(depth), &depth, |b, &depth| {
-        b.iter_batched(
-            || object_chain(depth),
-            |types| admit_object_types(types, u64::MAX),
-            BatchSize::LargeInput,
-        );
-    });
     group.finish();
 }
 

@@ -10,8 +10,8 @@ use filament_eval::SessionLimits;
 use filament_exact::NodeKey;
 use fsl_foundation::budget::{DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop};
 use fsl_foundation::diagnostic::{DiagnosticEvaluation, DiagnosticFrameError, ProtocolFrame};
-use fsl_package_read::{BareSlot, BareWorld};
 use fsl_package_read::reader_protocol_projection::ReaderProtocolProjection;
+use fsl_package_read::{BareSlot, BareWorld};
 use fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable;
 use fsl_semantics::model::object_environment::ReferenceOrigins;
 
@@ -83,11 +83,10 @@ impl Expressions<'_> {
         &self,
         function: &NodeKey,
         arguments: Vec<filament_exact::Value>,
-        producers: &mut Producers<'_>,
         points: &crate::value::PreparedDiagnosticPoints<'_>,
     ) -> Result<DiagnosticEvaluation<ReferenceOrigins>, Stop> {
         for projection in self.joins {
-            driver::work(self.owner, 1)?;
+            driver::work(self.owner)?;
             let Some(key) = projection.selected_function_node() else {
                 continue;
             };
@@ -95,19 +94,15 @@ impl Expressions<'_> {
                 continue;
             }
             let context = self.context()?;
-            return producers
-                .with_copy_inputs(|budget| {
-                    crate::value::evaluate_prepared_package_join_with_points_diagnostic(
-                        context,
-                        projection,
-                        arguments,
-                        (self.session, self.identity),
-                        self.owner,
-                        (points, budget),
-                    )
-                })
-                .map_err(Stop::Projection)?
-                .map_err(Stop::Frame);
+            return crate::value::evaluate_prepared_package_join_with_points_diagnostic(
+                context,
+                projection,
+                arguments,
+                (self.session, self.identity),
+                self.owner,
+                points,
+            )
+            .map_err(Stop::Frame);
         }
         Err(Stop::Invariant(ProtocolRefusal::fault(
             "package-join-has-its-paid-preparation",
@@ -121,13 +116,7 @@ impl Expressions<'_> {
     }
 
     pub(super) fn control_slot(&self, node: ProtocolNodeId) -> Result<Option<&ProtocolSlot>, Stop> {
-        driver::work(
-            self.owner,
-            self.controls
-                .len()
-                .checked_add(1)
-                .ok_or_else(driver::overflow)?,
-        )?;
+        driver::work(self.owner)?;
         self.controls
             .get(&node)
             .map(|control| control.constraint.as_ref())
@@ -140,16 +129,7 @@ impl Expressions<'_> {
 
     pub(super) fn selected(&self, descriptor: &ProtocolSlot) -> Result<&PreparedSlot, Stop> {
         for prepared in self.prepared {
-            driver::work(
-                self.owner,
-                prepared
-                    .descriptor
-                    .member
-                    .len()
-                    .checked_add(descriptor.member.len())
-                    .and_then(|n| n.checked_add(1))
-                    .ok_or_else(driver::overflow)?,
-            )?;
+            driver::work(self.owner)?;
             if prepared.descriptor.member == descriptor.member
                 && prepared.descriptor.index == descriptor.index
                 && crate::value::native_frame_keys_equal(
@@ -259,7 +239,7 @@ impl Expressions<'_> {
             let mut chosen = None;
             let binder = source.binder();
             for (binding, key) in slots.iter().copied().zip(keys.clone()) {
-                driver::work(self.owner, 1)?;
+                driver::work(self.owner)?;
                 let Some(key) = key else { continue };
                 if !crate::value::native_frame_keys_equal(binder, key, self.owner)? {
                     continue;
@@ -299,37 +279,26 @@ impl Expressions<'_> {
             driver::push_ready(&mut selected, binding, 16, self.owner)?;
             producers.retain_node(binder)?;
             self.owner.retain(256 + 8).map_err(ProjectionStop::Owned)?;
-            driver::work(
-                self.owner,
-                index.checked_add(1).ok_or_else(driver::overflow)?,
-            )?;
+            driver::work(self.owner)?;
             frame.binder_slots.insert(index, binder.clone());
             if !matches!(binding, Binding::Produced(_)) {
                 self.owner
                     .retain(256 + 8 + 8)
                     .map_err(ProjectionStop::Owned)?;
-                driver::work(
-                    self.owner,
-                    frame
-                        .unavailable
-                        .len()
-                        .checked_add(1)
-                        .ok_or_else(driver::overflow)?,
-                )?;
+                driver::work(self.owner)?;
                 frame.unavailable.insert(index, (binder.clone(), marker()));
             }
         }
-        let original = producers.with_copy_inputs(|admission| {
-            self.model
-                .evaluate_precheck_package_frame_with_points_diagnostic(
-                    (self.observed, self.observation),
-                    (&prepared.slot, &prepared.projection),
-                    frame,
-                    (self.session, self.identity),
-                    self.owner,
-                    (points, admission),
-                )
-        })??;
+        let original = self
+            .model
+            .evaluate_precheck_package_frame_with_points_diagnostic(
+                (self.observed, self.observation),
+                (&prepared.slot, &prepared.projection),
+                frame,
+                (self.session, self.identity),
+                self.owner,
+                points,
+            )?;
         let DiagnosticEvaluation::Unavailable {
             slot,
             binder,

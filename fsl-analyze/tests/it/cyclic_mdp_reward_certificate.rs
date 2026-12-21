@@ -3,13 +3,15 @@
 use super::long_run_certificate::produce;
 use crate::long_run_support::limits;
 use crate::prob_world::{self, Model, Operation, World};
-use filament_exact::{Cancel, CancelCause, Integer, Rational};
+use crate::route::TestRoot;
+use filament_exact::{Cancel, CancelCause};
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{analyze_items, exact_probabilistic_item, Engines};
 use fsl_replay::{
     read_probability_proof_document, ExactProbabilityCertificateCheck, ProbabilityDocumentError,
     ProofBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, prelude::*};
 use ix_trace_rs::trace;
 pub(crate) fn model(initial: i64, target: &str, bound: &str, trap: bool) -> Model {
     let package = "test/mdp-reward";
@@ -51,8 +53,10 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
             vec![exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 world.request("Cost", fsl_replay::ModelCheckLimits::default()),
+                output_limits.value,
             )],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -66,20 +70,14 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
     else {
         panic!("expected an exact proof: {records:#?}");
     };
-    assert_eq!(
-        value.value(),
-        &Rational::new(Integer::from(1_i64), Integer::from(1_i64)).unwrap()
-    );
+    assert_eq!(value.value(), &fixture_rational(1, 1));
     let bytes = terminal
         .exact_certificate_document()
         .expect("the proof retains its independently checked document");
     let document = read_probability_proof_document(
         bytes,
-        fsl_replay::ProbabilityDocumentLimits::for_exact(
-            &fsl_replay::ExactProbLimits::default(),
-            fsl_replay::AccountingLimits::default().0,
-        ),
-        &Cancel::new(),
+        fsl_replay::ProbabilityDocumentLimits::for_exact(&fsl_replay::ExactProbLimits::default()),
+        fixture_bounds().cancel(),
     )
     .expect("the proof document is readable");
     assert_eq!(document.positive_infinity_values().len(), 1);
@@ -94,13 +92,15 @@ fn native_mixed_infinity_exact_minimum_is_certified() {
 fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     let world = World::new(&model(0, "x.phase = 1", "<= 4", false));
     let bytes = produce(&world, "Cost");
-    let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    let root = TestRoot::new();
+    let cancel = root.bounds().cancel();
+    let document = read_probability_proof_document(&bytes, limits(), cancel).unwrap();
     assert!(document.is_cyclic_mdp_reward());
     let subject = world.checker();
     let item = claim_identity(world.claim("Cost")).unwrap();
     let claims = world.package.checked().probabilistic_model().claims();
     assert!(matches!(
-        subject.check_document(claims, &item, &bytes, limits(), &Cancel::new()),
+        subject.check_document(claims, &item, &bytes, limits(), cancel),
         Ok(ExactProbabilityCertificateCheck::Accepted(_))
     ));
     use fsl_replay::{PhaseProbe, RewardProbabilityPhase as P};
@@ -117,13 +117,14 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     ] {
         for cause in [CancelCause::Requested, CancelCause::Deadline] {
             let cancel = Cancel::new();
+            let fixture = FixtureContext::new().with_cancel(cancel);
             let mut probe = PhaseProbe::stopping_at(phase, cause);
             let stopped = subject.check_cyclic_reward_observing(
                 claims,
                 &item,
                 &bytes,
                 limits(),
-                &cancel,
+                fixture.bounds().cancel(),
                 &mut probe,
             );
             assert!(probe.has_reached(phase), "{phase:?}");
@@ -132,35 +133,74 @@ fn initial_target_stops_query_and_real_reward_phases_preserve_cancellation() {
     }
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     assert_cancelled(
-        subject.check_document(claims, &item, &bytes, limits(), &cancel),
+        subject.check_document(claims, &item, &bytes, limits(), fixture.bounds().cancel()),
         CancelCause::Requested,
     );
-    for which in 0..7 {
+    for which in 0..5 {
         let mut bound = limits();
-        match which {
-            0 => bound.storage_bytes = 1,
-            1 => bound.bytes = 1,
-            2 => bound.states = 1,
-            3 => bound.edges = 1,
-            4 => bound.accounting.work_units = 1,
-            5 => bound.accounting.integer_bits = 1,
-            _ => bound.scalar_bits = 1,
+        let result = match which {
+            0 => {
+                bound.storage_bytes = 1;
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
+            }
+            1 => {
+                bound.bytes = 1;
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
+            }
+            2 => {
+                bound.states = 1;
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
+            }
+            3 => {
+                bound.edges = 1;
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
+            }
+            _ => {
+                bound.scalar_bits = 1;
+                subject.check_document(claims, &item, &bytes, bound, root.bounds().cancel())
+            }
+        };
+        if which == 0 {
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Stopped(record))
+                        if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                            && record.setting == Some("exact_prob.storage_bytes")
+                            && record.bound == Some(1)
+                            && record.needed.is_some_and(|needed|
+                                needed.unit == fsl_foundation::stop_record::StopUnit::Bytes
+                                    && matches!(
+                                        needed.amount,
+                                        filament_exact::Needed::Exact(n)
+                                            | filament_exact::Needed::AtLeast(n) if n > 1
+                                    ))
+                ),
+                "quota {which}: {result:?}"
+            );
+        } else {
+            let (expected_limit, expected_bound) = match which {
+                1 => (fsl_replay::ProbabilityDocumentLimit::Bytes, 1),
+                2 => (fsl_replay::ProbabilityDocumentLimit::States, 1),
+                3 => (fsl_replay::ProbabilityDocumentLimit::Edges, 1),
+                _ => (fsl_replay::ProbabilityDocumentLimit::RationalBits, 1),
+            };
+            assert!(
+                matches!(
+                    &result,
+                    Err(ProbabilityDocumentError::Limit { limit, bound, actual })
+                        if *limit == expected_limit && *bound == expected_bound && *actual > *bound
+                ),
+                "quota {which}: {result:?}"
+            );
         }
-        assert!(
-            subject
-                .check_document(claims, &item, &bytes, bound, &Cancel::new())
-                .is_err(),
-            "quota {which}"
-        );
     }
     let initial = World::new(&model(1, "x.phase = 1", "<= 0", false));
     let bytes = produce(&initial, "Cost");
-    let document = read_probability_proof_document(&bytes, limits(), &Cancel::new()).unwrap();
+    let document = read_probability_proof_document(&bytes, limits(), root.bounds().cancel()).unwrap();
     assert_eq!(document.document().values.len(), 1);
-    assert_eq!(
-        document.document().values[0].value,
-        filament_exact::Rational::from_integer(0_i64.into())
-    );
+    assert_eq!(document.document().values[0].value, fixture_rational(0, 1));
     assert_eq!(document.document().ranking[0].1, 0);
 }

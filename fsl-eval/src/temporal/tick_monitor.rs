@@ -32,20 +32,21 @@ use std::collections::BTreeMap;
 use std::convert::Infallible;
 
 use filament_checked::model::temporal::{Activation, CheckedFormula, FormulaNode, FormulaNodeId};
-use filament_exact::{Integer, Rational};
+use filament_exact::{Bounds, Integer, Rational, Stop, StorageBox, StorageBudget};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 
+use super::numbers::Numbers;
 use super::tick_shape::{temporal_leaves, TickShape};
 
 /// An exact tick-interval bound of one interval operator.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TickBound {
     /// Lower endpoint in ticks.
-    pub lower: Rational,
+    pub lower: StorageBox<Rational>,
     /// Whether the lower endpoint is included.
     pub lower_closed: bool,
     /// Upper endpoint in ticks, or `None` for `[a, *]` (FR-943).
-    pub upper: Option<Rational>,
+    pub upper: Option<StorageBox<Rational>>,
     /// Whether the upper endpoint is included.
     pub upper_closed: bool,
 }
@@ -60,7 +61,7 @@ pub struct TickMonitorSpec<'f> {
     /// The tick bound of each interval operator, by formula node index.
     pub bounds: BTreeMap<usize, TickBound>,
     /// The clock uncertainty in ticks, at least 0.
-    pub uncertainty: Rational,
+    pub uncertainty: StorageBox<Rational>,
     /// The counter width in bits.
     pub width_bits: u32,
     /// The largest admitted tick difference between consecutive readings.
@@ -320,8 +321,106 @@ struct Elem {
     rep: Option<TickOutcome>,
 }
 
-fn q(value: i128) -> Rational {
-    Rational::from_integer(Integer::from(value))
+/// `value` as a whole tick count; a value past the `i128` range saturates.
+/// Saturation never changes a comparison: an admitted tick grows by less than
+/// `2^width_bits` per reading (the wire format admits 1 to 64 bits) or is a `u64`
+/// watermark plus one, so every tick distance a threshold is compared with
+/// lies strictly inside the `i128` range by more than the one step the
+/// endpoint adjustments of [`Thresholds::of`] take.
+fn tick_of(value: &Integer, numbers: Numbers<'_>) -> Result<i128, Stop> {
+    Ok(match numbers.to_i128(value)? {
+        Some(tick) => tick,
+        None if value.is_negative() => i128::MIN,
+        None => i128::MAX,
+    })
+}
+
+/// The whole tick distances at which a distance `d` meets the endpoints of
+/// one interval bound under the cover width `w`: every comparison of a tick
+/// distance with the bound, decided once when the evaluator is built.
+#[derive(Clone, Copy, Debug)]
+struct Thresholds {
+    /// Whether the distance 0 lies inside the bound.
+    zero_inside: bool,
+    /// Whether the lower endpoint is above 0.
+    lower_positive: bool,
+    /// The least `d` with `d >= lower`.
+    lower_ceiling: i128,
+    /// The least `d` past the lower endpoint, by its closedness.
+    exact_lower: i128,
+    /// The greatest `d` before the upper endpoint, by its closedness.
+    exact_upper: Option<i128>,
+    /// The least `d` with `d - w >= lower`.
+    cover_lower_from: i128,
+    /// The greatest `d` with `d + w <= lower`.
+    cover_lower_until: i128,
+    /// The greatest `d` with `d + w <= upper`.
+    cover_upper_until: Option<i128>,
+    /// The least `d` with `d - w >= upper`.
+    cover_upper_from: Option<i128>,
+}
+
+impl Thresholds {
+    fn of(
+        (lower, lower_closed): (&Rational, bool),
+        (upper, upper_closed): (Option<&Rational>, bool),
+        width: &Rational,
+        numbers: Numbers<'_>,
+    ) -> Result<Self, Stop> {
+        let ceiling = |value: &Rational| -> Result<i128, Stop> {
+            tick_of(&numbers.ceiling(value)?, numbers)
+        };
+        let floor = |value: &Rational| -> Result<i128, Stop> {
+            tick_of(&numbers.floor(value)?, numbers)
+        };
+        let zero = numbers.zero()?;
+        let from_zero = numbers.order(&zero, lower)?;
+        let above = from_zero.is_gt() || (from_zero.is_eq() && lower_closed);
+        let below = match upper {
+            None => true,
+            Some(upper) => {
+                let order = numbers.order(&zero, upper)?;
+                order.is_lt() || (order.is_eq() && upper_closed)
+            }
+        };
+        let lower_ceiling = ceiling(lower)?;
+        let exact_lower = if lower_closed {
+            lower_ceiling
+        } else {
+            floor(lower)?.saturating_add(1)
+        };
+        let (exact_upper, cover_upper_until, cover_upper_from) = match upper {
+            None => (None, None, None),
+            Some(upper) => (
+                Some(if upper_closed {
+                    floor(upper)?
+                } else {
+                    ceiling(upper)?.saturating_sub(1)
+                }),
+                Some(floor(&numbers.sub(upper, width)?)?),
+                Some(ceiling(&numbers.add(upper, width)?)?),
+            ),
+        };
+        Ok(Self {
+            zero_inside: above && below,
+            lower_positive: from_zero.is_lt(),
+            lower_ceiling,
+            exact_lower,
+            exact_upper,
+            cover_lower_from: ceiling(&numbers.add(lower, width)?)?,
+            cover_lower_until: floor(&numbers.sub(lower, width)?)?,
+            cover_upper_until,
+            cover_upper_from,
+        })
+    }
+}
+
+/// The whole tick ages of one operator's entries: the age at which an
+/// instance's lookahead has passed, and the age past its retention.
+#[derive(Clone, Copy, Debug)]
+struct Ages {
+    settled: Option<i128>,
+    retained: i128,
 }
 
 /// How a temporal operator reads one operand expression: `(index, event)`
@@ -423,6 +522,13 @@ impl Fold for Operands<'_, '_> {
 pub struct TickMonitorReference<'f> {
     spec: TickMonitorSpec<'f>,
     shape: TickShape,
+    /// The thresholds of each interval bound, by formula node index.
+    thresholds: BTreeMap<usize, Thresholds>,
+    /// The thresholds of `[0, *]`, read by an unbounded past operator written
+    /// with no interval.
+    whole: Thresholds,
+    /// The ages of each operator's entries, by formula node index.
+    ages: BTreeMap<usize, Ages>,
     events: Vec<Event>,
     watermark: i128,
     now: i128,
@@ -444,9 +550,43 @@ pub struct TickMonitorReference<'f> {
 }
 
 impl<'f> TickMonitorReference<'f> {
-    /// A fresh evaluator for `spec` with the unwrapped time at 0.
-    pub fn new(spec: TickMonitorSpec<'f>) -> Self {
-        let shape = TickShape::of(spec.formula, &spec.bounds, &spec.uncertainty);
+    /// A fresh evaluator for `spec` with the unwrapped time at 0; its shape
+    /// and the thresholds of its bounds are computed under `limits` and held
+    /// from `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The stop of an exact sum, order or copy, or of holding a result.
+    pub fn new(
+        spec: TickMonitorSpec<'f>,
+        limits: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        let numbers = Numbers::under(limits, storage);
+        let shape = TickShape::of(spec.formula, &spec.bounds, &spec.uncertainty, limits, storage)?;
+        let width = shape.width();
+        let mut thresholds = BTreeMap::new();
+        for (node, bound) in &spec.bounds {
+            limits.poll()?;
+            let of = Thresholds::of(
+                (&bound.lower, bound.lower_closed),
+                (bound.upper.as_deref(), bound.upper_closed),
+                width,
+                numbers,
+            )?;
+            thresholds.insert(*node, of);
+        }
+        let whole = Thresholds::of((&numbers.zero()?, true), (None, false), width, numbers)?;
+        let mut ages = BTreeMap::new();
+        for (node, info) in shape.nodes() {
+            limits.poll()?;
+            let settled = match info.lookahead.as_deref() {
+                Some(lookahead) => Some(tick_of(&numbers.ceiling(lookahead)?, numbers)?),
+                None => None,
+            };
+            let retained = tick_of(&numbers.ceiling(&info.retention)?, numbers)?;
+            ages.insert(*node, Ages { settled, retained });
+        }
         let cells = shape
             .nodes()
             .iter()
@@ -457,9 +597,12 @@ impl<'f> TickMonitorReference<'f> {
             .into_iter()
             .map(|node| (node, Val::UNKNOWN))
             .collect();
-        Self {
+        Ok(Self {
             spec,
             shape,
+            thresholds,
+            whole,
+            ages,
             events: Vec::new(),
             watermark: -1,
             now: 0,
@@ -471,18 +614,27 @@ impl<'f> TickMonitorReference<'f> {
             ufinal: BTreeMap::new(),
             history_start: None,
             emitted: BTreeMap::new(),
-        }
+        })
     }
 
     /// The formula nodes that keep a buffer: the interval operators with an
     /// upper bound and every past operator.
-    pub fn buffered_nodes(spec: &TickMonitorSpec<'_>) -> Vec<usize> {
-        TickShape::of(spec.formula, &spec.bounds, &spec.uncertainty)
+    ///
+    /// # Errors
+    ///
+    /// The stop of computing the shape under `limits` and `storage`.
+    pub fn buffered_nodes(
+        spec: &TickMonitorSpec<'_>,
+        limits: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Vec<usize>, Stop> {
+        let shape = TickShape::of(spec.formula, &spec.bounds, &spec.uncertainty, limits, storage)?;
+        Ok(shape
             .nodes()
             .iter()
             .filter(|(_, node)| node.buffered)
             .map(|(index, _)| *index)
-            .collect()
+            .collect())
     }
 
     /// The past operators with no upper bound (`once`, `historically`, `since`
@@ -502,66 +654,44 @@ impl<'f> TickMonitorReference<'f> {
             .collect()
     }
 
-    fn width(&self) -> &Rational {
-        self.shape.width()
-    }
-
     fn is_future(&self, node: usize) -> bool {
         self.shape.node(node).is_some_and(|shape| shape.future)
     }
 
+    /// Whether the cell `dmin..=dmax` ticks from an instance of `node` lies
+    /// inside the bound of `node`: the distances are compared with the
+    /// bound's whole thresholds ([`Thresholds`]).
     fn member(&self, node: usize, dmin: i128, dmax: i128, same: bool) -> Membership {
         // An unbounded past operator written with no interval reads `[0, *]`.
-        let whole = TickBound {
-            lower: q(0),
-            lower_closed: true,
-            upper: None,
-            upper_closed: false,
-        };
-        let bound = match self.spec.bounds.get(&node) {
+        let bound = match self.thresholds.get(&node) {
             Some(bound) => bound,
-            None if self.summary.contains_key(&node) => &whole,
+            None if self.summary.contains_key(&node) => &self.whole,
             None => return Membership::All,
         };
         if same {
-            let zero = q(0);
-            let above = zero > bound.lower || (zero == bound.lower && bound.lower_closed);
-            let below = bound
-                .upper
-                .as_ref()
-                .is_none_or(|upper| zero < *upper || (zero == *upper && bound.upper_closed));
-            return if above && below {
+            return if bound.zero_inside {
                 Membership::All
             } else {
                 Membership::No
             };
         }
         if self.spec.exact {
-            let (lo, hi) = (q(dmin), q(dmax));
-            let at_lower =
-                |d: &Rational| *d > bound.lower || (*d == bound.lower && bound.lower_closed);
-            let at_upper = |d: &Rational| {
-                bound
-                    .upper
-                    .as_ref()
-                    .is_none_or(|upper| *d < *upper || (*d == *upper && bound.upper_closed))
-            };
-            let inside = |d: &Rational| at_lower(d) && at_upper(d);
-            return if inside(&lo) && inside(&hi) {
+            let at_lower = |d: i128| d >= bound.exact_lower;
+            let at_upper = |d: i128| bound.exact_upper.is_none_or(|upper| d <= upper);
+            let inside = |d: i128| at_lower(d) && at_upper(d);
+            return if inside(dmin) && inside(dmax) {
                 Membership::All
-            } else if !at_lower(&hi) || !at_upper(&lo) {
+            } else if !at_lower(dmax) || !at_upper(dmin) {
                 Membership::No
             } else {
                 Membership::Some
             };
         }
-        let lo = q(dmin).sub(self.width());
-        let hi = q(dmax).add(self.width());
-        let within = bound.upper.as_ref().is_none_or(|upper| hi <= *upper);
-        let beyond = bound.upper.as_ref().is_some_and(|upper| lo >= *upper);
-        if lo >= bound.lower && within {
+        let within = bound.cover_upper_until.is_none_or(|upper| dmax <= upper);
+        let beyond = bound.cover_upper_from.is_some_and(|upper| dmin >= upper);
+        if dmin >= bound.cover_lower_from && within {
             Membership::All
-        } else if hi <= bound.lower || beyond {
+        } else if dmax <= bound.cover_lower_until || beyond {
             Membership::No
         } else {
             Membership::Some
@@ -570,11 +700,10 @@ impl<'f> TickMonitorReference<'f> {
 
     /// Whether an instance of `node` at `tick` can gain no more events.
     fn closed(&self, node: usize, tick: i128) -> bool {
-        self.spec
-            .bounds
+        self.thresholds
             .get(&node)
-            .and_then(|bound| bound.upper.as_ref())
-            .is_some_and(|upper| q(self.hz).sub(&q(tick)).sub(self.width()) >= *upper)
+            .and_then(|bound| bound.cover_upper_from)
+            .is_some_and(|upper| self.hz - tick >= upper)
     }
 
     fn member_val(member: Membership) -> Val {
@@ -591,26 +720,23 @@ impl<'f> TickMonitorReference<'f> {
     /// over `[a, d)` (ADR-018 IV-2). Where that is uncertain the operand may
     /// or may not be required.
     fn guard(&self, node: usize, phi: Val, dmin: i128, dmax: i128, same: bool) -> Val {
-        let Some(bound) = self.spec.bounds.get(&node) else {
+        let Some(bound) = self.thresholds.get(&node) else {
             return phi;
         };
-        let zero = q(0);
-        if bound.lower <= zero {
+        if !bound.lower_positive {
             return phi;
         }
-        let (lo, hi) = if same {
-            (zero.clone(), zero)
-        } else if self.spec.exact {
-            (q(dmin), q(dmax))
+        // The offset 0 of an event and itself lies below a positive lower
+        // bound.
+        if same {
+            return Val::TRUE;
+        }
+        let (reached, absent) = if self.spec.exact {
+            (dmin >= bound.lower_ceiling, dmax < bound.lower_ceiling)
         } else {
-            (q(dmin).sub(self.width()), q(dmax).add(self.width()))
+            (dmin >= bound.cover_lower_from, dmax <= bound.cover_lower_until)
         };
-        let absent = if self.spec.exact {
-            hi < bound.lower
-        } else {
-            hi <= bound.lower
-        };
-        if lo >= bound.lower {
+        if reached {
             phi
         } else if absent {
             Val::TRUE
@@ -940,7 +1066,7 @@ impl<'f> TickMonitorReference<'f> {
     fn settle(&mut self) {
         let nodes: Vec<usize> = self.cells.keys().rev().copied().collect();
         for node in nodes {
-            let Some(lookahead) = self.shape.node(node).map(|info| info.lookahead.clone()) else {
+            let Some(ages) = self.ages.get(&node).copied() else {
                 continue;
             };
             let cells = self.cells.get(&node).cloned().unwrap_or_default();
@@ -950,9 +1076,9 @@ impl<'f> TickMonitorReference<'f> {
                     continue;
                 }
                 let value = self.compute(node, cell.first, cell.t_first);
-                let elapsed = lookahead
-                    .as_ref()
-                    .is_some_and(|look| &q(self.hz - cell.t_first) >= look);
+                let elapsed = ages
+                    .settled
+                    .is_some_and(|settled| self.hz - cell.t_first >= settled);
                 if value.is_final() || elapsed {
                     updates.push((index, value));
                 }
@@ -1051,7 +1177,7 @@ impl<'f> TickMonitorReference<'f> {
         let nodes: Vec<usize> = self.cells.keys().copied().collect();
         let mut dropped: Vec<(usize, Vec<usize>)> = Vec::new();
         for node in &nodes {
-            let Some(retention) = self.shape.node(*node).map(|info| info.retention.clone()) else {
+            let Some(ages) = self.ages.get(node).copied() else {
                 continue;
             };
             let cells = self.cells.get(node).cloned().unwrap_or_default();
@@ -1062,7 +1188,7 @@ impl<'f> TickMonitorReference<'f> {
                     (Some(value), Some(rep)) => self.outcome_of(value) == rep,
                     _ => false,
                 };
-                let aged = reported && q(self.hz - cell.t_last) >= retention;
+                let aged = reported && self.hz - cell.t_last >= ages.retained;
                 if summarised {
                     // An unbounded past operator folds the aged entries of a
                     // prefix whose operands have settled into its summary cell
@@ -1454,32 +1580,54 @@ impl<'f> TickMonitorReference<'f> {
 /// The comparison of FR-160 "Counter-tick intervals and endpoints": whether
 /// `b - a <= bound` for readings `a` and `b` under `uncertainty`. Returns
 /// `Some(true)`, `Some(false)` or `None` for indeterminate.
+///
+/// # Errors
+///
+/// The stop of an exact sum or order under `limits` and `storage`.
 pub fn within_bound(
     bound: i128,
     uncertainty: &Rational,
     request_tick: i128,
     ack_tick: i128,
-) -> Option<bool> {
-    let width = q(1).add(&q(2).mul(uncertainty));
-    let d = ack_tick - request_tick;
-    let lo = q(d).sub(&width);
-    let hi = q(d).add(&width);
-    let bound = q(bound);
-    if hi <= bound {
+    limits: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<bool>, Stop> {
+    let numbers = Numbers::under(limits, storage);
+    let whole = |value: i128| numbers.rational(&Integer::from(value));
+    let width = numbers.add(&whole(1)?, &numbers.mul(&whole(2)?, uncertainty)?)?;
+    let d = whole(ack_tick - request_tick)?;
+    let lo = numbers.sub(&d, &width)?;
+    let hi = numbers.add(&d, &width)?;
+    let bound = whole(bound)?;
+    Ok(if numbers.order(&hi, &bound)?.is_le() {
         Some(true)
-    } else if lo >= bound {
+    } else if numbers.order(&lo, &bound)?.is_ge() {
         Some(false)
     } else {
         None
-    }
+    })
 }
 
 /// Whether tick `a` is definitely before tick `b` under `uncertainty`
 /// (every point of `a`'s cover lies below every point of `b`'s).
-pub fn definitely_before(uncertainty: &Rational, a: i128, b: i128) -> bool {
+///
+/// # Errors
+///
+/// The stop of an exact sum or order under `limits` and `storage`.
+pub fn definitely_before(
+    uncertainty: &Rational,
+    a: i128,
+    b: i128,
+    limits: &Bounds,
+    storage: &StorageBudget,
+) -> Result<bool, Stop> {
+    let numbers = Numbers::under(limits, storage);
+    let whole = |value: i128| numbers.rational(&Integer::from(value));
     // a's cover is [a - u, a + 1 + u), b's is [b - u, b + 1 + u): the
     // latest point of a is open at a + 1 + u.
-    q(a).add(&q(1)).add(uncertainty) <= q(b).sub(uncertainty)
+    let latest = numbers.add(&numbers.add(&whole(a)?, &whole(1)?)?, uncertainty)?;
+    let earliest = numbers.sub(&whole(b)?, uncertainty)?;
+    Ok(numbers.order(&latest, &earliest)?.is_le())
 }
 
 #[cfg(test)]
@@ -1490,7 +1638,7 @@ mod tests {
     use filament_checked::model::temporal::{
         Activation, BinaryTemporal, FormulaNode, FormulaNodeId, UnaryTemporal,
     };
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{Integer, Rational, StorageBox};
     use ix_trace_rs::trace;
 
     use super::{
@@ -1727,8 +1875,21 @@ mod tests {
         }
     }
 
-    fn q(value: u64) -> Rational {
-        Rational::from_integer(Integer::from(value))
+    /// `numerator / denominator` ticks, held under a fixture owner.
+    fn ratio(numerator: u64, denominator: u64) -> StorageBox<Rational> {
+        let (bounds, storage) = crate::test_support::context();
+        let value = Rational::from_parts(
+            &Integer::from(numerator),
+            &Integer::from(denominator),
+            &bounds,
+            &storage,
+        )
+        .expect("a small ratio fits the fixture bounds");
+        StorageBox::admitted(value, &bounds, &storage).expect("the fixture owner holds a ratio")
+    }
+
+    fn q(value: u64) -> StorageBox<Rational> {
+        ratio(value, 1)
     }
 
     /// A random formula of at most `depth` levels over atoms `atoms`, written
@@ -1823,19 +1984,24 @@ mod tests {
             let depth = 1 + u32::try_from(rng.below(5)).expect("fits");
             random(&mut rng, &mut nodes, &mut bounds, &mut atoms, depth);
             let formula = construct::checked_formula(nodes, FormulaNodeId::from_arena_index(0));
-            let mut monitor = TickMonitorReference::new(TickMonitorSpec {
-                formula: &formula,
-                activation: Activation::Each { guarded: false },
-                bounds,
-                uncertainty: Rational::new(Integer::from(1_i64), Integer::from(4_i64))
-                    .expect("nonzero"),
-                width_bits: 20,
-                max_reading_gap: 100,
-                capacities: BTreeMap::new(),
-                activation_capacity: 16,
-                unprojectable: BTreeSet::new(),
-                exact: rng.below(2) == 0,
-            });
+            let (limits, storage) = crate::test_support::context();
+            let mut monitor = TickMonitorReference::new(
+                TickMonitorSpec {
+                    formula: &formula,
+                    activation: Activation::Each { guarded: false },
+                    bounds,
+                    uncertainty: ratio(1, 4),
+                    width_bits: 20,
+                    max_reading_gap: 100,
+                    capacities: BTreeMap::new(),
+                    activation_capacity: 16,
+                    unprojectable: BTreeSet::new(),
+                    exact: rng.below(2) == 0,
+                },
+                &limits,
+                &storage,
+            )
+            .expect("the monitor fits the fixture bounds");
             let mut tick = 0_u64;
             for _ in 0..6 {
                 let step = if rng.below(5) == 0 {

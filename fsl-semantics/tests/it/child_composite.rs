@@ -16,7 +16,6 @@ use fsl_foundation::SourceIdentity;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, NodeTag, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::admit_unit;
 use ix_trace_rs::trace;
 use serde_json::Value;
 
@@ -49,13 +48,13 @@ fn assemble_document(document: &Value, alias: &str, declarations: &str) -> Packa
     .expect("S1 reads the source unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = build_unit(&parsed).expect("S2 builds the source unit");
-    let selected = admit_unit(
+    let selected = crate::kernel::admit_unit(
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
     )
     .expect("I1 admits and normalizes the fixture package");
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         parsed.source().reference().clone(),
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,
@@ -441,7 +440,7 @@ fn an_event_type_is_one_model_owned_event_type_node_in_a_package() {
 fn a_model_record_key_is_its_model_node_key_whatever_the_alias() {
     let keys = |alias: &str| {
         let declarations = assemble_as(alias, "function noop using v(): Boolean pure { true }");
-        let types = declarations.types.clone();
+        let types = crate::kernel::environment_copy(&declarations.types);
         let graph = declarations
             .check(
                 CheckMode::Linked,
@@ -626,6 +625,8 @@ fn admit_order_usage(
         &snapshots,
         &selected,
         limits,
+        &crate::kernel::bounds(),
+        &crate::kernel::storage(),
     )
     .map(|(_, usage)| usage)
 }

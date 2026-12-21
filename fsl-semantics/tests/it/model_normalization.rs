@@ -20,8 +20,7 @@ use fsl_semantics::model::key::{
     RULE_SUBSET,
 };
 use fsl_semantics::model::normalize::{
-    normalize, normalize_with_meter, ModelRefusal, ModelRefusalCause, NormalizeOutcome,
-    ObjectUniverse, Refusals,
+    ModelRefusal, ModelRefusalCause, NormalizeOutcome, ObjectUniverse, Refusals,
 };
 use ix_trace_rs::trace;
 
@@ -485,7 +484,7 @@ fn fixture_derivation_conflict_across_packages_sharing_an_owner_node() -> Domain
 #[test]
 fn r07_two_owners_sharing_a_node_across_packages_refuse_derivation_conflict_not_redefinition_target(
 ) {
-    match normalize(
+    match crate::kernel::normalize(
         &fixture_derivation_conflict_across_packages_sharing_an_owner_node(),
         ModelNormalizationLimits::UNLIMITED,
     ) {
@@ -631,7 +630,7 @@ fn fixture_redefinition_target_excludes_an_owner_dominated_by_a_same_node_descen
 #[test]
 fn r07_a_same_node_owner_genuinely_dominated_across_packages_is_excluded_from_the_same_owner_test()
 {
-    match normalize(
+    match crate::kernel::normalize(
         &fixture_redefinition_target_excludes_an_owner_dominated_by_a_same_node_descendant(),
         ModelNormalizationLimits::UNLIMITED,
     ) {
@@ -681,14 +680,15 @@ fn find_member(
                 && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no member {original_identity} owned by {owner:?} in {view:?}"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 fn completed(
     domain_package: &DomainPackage,
     limits: ModelNormalizationLimits,
 ) -> fsl_semantics::model::normalize::EffectiveView {
-    match normalize(domain_package, limits) {
+    match crate::kernel::normalize(domain_package, limits) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("expected a completed view, got {other:?}"),
     }
@@ -706,7 +706,8 @@ fn find_type(
             entry.owner_effective_type().is_none() && entry.original().node == original_identity
         })
         .unwrap_or_else(|| panic!("no type declaration {original_identity} in {view:?}"))
-        .to_entry()
+        .to_entry(&crate::kernel::bounds(), &crate::kernel::storage())
+        .expect("the roomy test limits stop nothing")
 }
 
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1", "FSpec-FR-150-AC-3")]
@@ -763,7 +764,10 @@ fn n01_normalizes_f1_to_stable_deterministic_identities() {
     let universe_rerun = completed(&fixture_f1(), ModelNormalizationLimits::UNLIMITED)
         .object_universe()
         .clone();
-    assert_eq!(universe.identity(), universe_rerun.identity());
+    assert_eq!(
+        universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()),
+        universe_rerun.identity(&crate::kernel::bounds(), &crate::kernel::storage())
+    );
 }
 
 /// TC-195 N02: `A`/`B`/`C`/`D` in F2's diamond (`B`, `C` <- `A`; `D` <- `B`,
@@ -944,8 +948,8 @@ fn oqe_a_disconnected_model_produces_two_universes_each_type_maps_to_its_own() {
         .object_universe_of(&DeclarationKey::fixture("ix://test/orders/E"))
         .unwrap();
     assert_ne!(
-        ab_universe.identity(),
-        e_universe.identity(),
+        ab_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()),
+        e_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()),
         "A's and E's components have distinct universes"
     );
     assert_eq!(ab_universe.root_types, vec![type_a]);
@@ -955,16 +959,31 @@ fn oqe_a_disconnected_model_produces_two_universes_each_type_maps_to_its_own() {
     let b_universe = view
         .object_universe_of(&DeclarationKey::fixture("ix://test/orders/B"))
         .unwrap();
-    assert_eq!(b_universe.identity(), ab_universe.identity());
+    assert_eq!(
+        b_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage()),
+        ab_universe.identity(&crate::kernel::bounds(), &crate::kernel::storage())
+    );
 
     // Every returned universe is one of the two per-type universes above --
     // `object_universes` and `object_universe_of` agree.
     let identities: std::collections::BTreeSet<_> = universes
         .iter()
-        .map(|universe| universe.identity().unwrap())
+        .map(|universe| {
+            universe
+                .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+                .unwrap()
+        })
         .collect();
-    assert!(identities.contains(&ab_universe.identity().unwrap()));
-    assert!(identities.contains(&e_universe.identity().unwrap()));
+    assert!(identities.contains(
+        &ab_universe
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap()
+    ));
+    assert!(identities.contains(
+        &e_universe
+            .identity(&crate::kernel::bounds(), &crate::kernel::storage())
+            .unwrap()
+    ));
 }
 
 #[trace("FSpec-TC-195")]
@@ -976,7 +995,7 @@ fn a_field_member_naming_an_undeclared_owner_refuses_instead_of_dropping() {
         "model.no-such-type",
         "ix://test/orders/A",
     ));
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1023,7 +1042,7 @@ fn a_field_member_owned_by_a_record_value_type_normalizes() {
         "ix://test/orders/A",
     ));
     assert!(matches!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Completed(_)
     ));
 }
@@ -1042,7 +1061,7 @@ fn a_generalization_naming_an_undeclared_general_refuses_instead_of_panicking() 
     domain_package
         .records
         .push(object_type("model.orphan", vec!["model.no-such-type"]));
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1085,7 +1104,7 @@ fn a_population_naming_an_undeclared_member_type_refuses_instead_of_being_ignore
             symmetric: false,
         },
     ));
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1144,7 +1163,7 @@ fn a_population_naming_a_record_value_type_refuses_malformed() {
         },
     ));
     let NormalizeOutcome::Refused(refusals) =
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
     else {
         panic!("the package refuses")
     };
@@ -1198,7 +1217,7 @@ fn a_field_members_subsets_naming_an_undeclared_member_refuses_instead_of_droppi
             .to_owned(),
     }]));
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         expected
     );
 }
@@ -1230,7 +1249,7 @@ fn an_operation_members_redefines_naming_an_undeclared_member_refuses_instead_of
             .to_owned(),
     }]));
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         expected
     );
 }
@@ -1246,7 +1265,7 @@ fn an_operation_members_redefines_naming_an_undeclared_member_refuses_instead_of
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-3", "FSpec-FR-150-AC-5")]
 #[test]
 fn n06_two_undominated_redefiners_of_the_same_target_refuse_as_a_conflict() {
-    match normalize(&fixture_n06_conflict(), ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&fixture_n06_conflict(), ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1302,7 +1321,7 @@ fn n06_two_undominated_redefiners_of_the_same_target_refuse_as_a_conflict() {
 fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.derivation_facts = 10;
-    match normalize(&fixture_n06_conflict(), limits) {
+    match crate::kernel::normalize(&fixture_n06_conflict(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
             assert_eq!(incomplete.limit, 10);
@@ -1315,7 +1334,7 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
     }
 
     limits.derivation_facts = 0;
-    match normalize(&fixture_n06_conflict(), limits) {
+    match crate::kernel::normalize(&fixture_n06_conflict(), limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::DerivationFacts);
             assert_eq!(incomplete.limit, 0);
@@ -1338,7 +1357,7 @@ fn n06_conflict_under_a_tight_fact_budget_is_incomplete_not_a_phase4_refusal() {
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-2")]
 #[test]
 fn r07_two_redefiners_owned_by_the_same_type_refuse_redefinition_target_through_normalize() {
-    match normalize(
+    match crate::kernel::normalize(
         &fixture_r07_same_owner_contending_redefiners(),
         ModelNormalizationLimits::UNLIMITED,
     ) {
@@ -1380,7 +1399,7 @@ fn r07_two_redefiners_owned_by_the_same_type_refuse_redefinition_target_through_
 #[trace("FSpec-TC-196", "FSpec-FR-151-AC-2")]
 #[test]
 fn r07_a_less_derived_owners_redefiner_is_excluded_from_the_same_owner_test() {
-    match normalize(
+    match crate::kernel::normalize(
         &fixture_r07_dominated_owner_takes_no_part_in_the_same_owner_test(),
         ModelNormalizationLimits::UNLIMITED,
     ) {
@@ -1544,7 +1563,7 @@ fn n06_redefinition_target_absent_from_the_bundle_refuses_instead_of_dropping() 
         Some("model.A.no-such-member"),
         vec![],
     ));
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1586,7 +1605,7 @@ fn two_object_types_sharing_one_declaration_key_refuse_conflicting_binding() {
             object_type("model.T", vec![]),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1628,7 +1647,7 @@ fn two_field_members_sharing_one_declaration_key_refuse_conflicting_binding() {
             field_member("model.A.x", "model.A", "model.A"),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1686,7 +1705,7 @@ fn ordering_a_dangling_owner_at_an_earlier_node_reports_before_a_later_nodes_con
         },
     ]));
     assert_refusal_outcome(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         &expected,
     );
 }
@@ -1719,7 +1738,7 @@ fn ordering_input_record_order_does_not_change_which_sorted_node_wins() {
         },
     ]));
     assert_refusal_outcome(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         &expected,
     );
 }
@@ -1754,7 +1773,7 @@ fn ordering_a_conflicting_binding_at_an_earlier_node_reports_before_a_later_node
         ],
     );
     assert_refusal_outcome(
-        normalize(&dangling_first, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&dangling_first, ModelNormalizationLimits::UNLIMITED),
         &expected,
     );
 
@@ -1767,7 +1786,7 @@ fn ordering_a_conflicting_binding_at_an_earlier_node_reports_before_a_later_node
         ],
     );
     assert_refusal_outcome(
-        normalize(&conflict_first, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&conflict_first, ModelNormalizationLimits::UNLIMITED),
         &expected,
     );
 }
@@ -1788,7 +1807,7 @@ fn n04_empty_declaration_key_component_refuses_malformed_declaration() {
         DomainPackageRef::fixture("bundle.n04-empty-node"),
         vec![object_type("", vec![])],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1815,7 +1834,7 @@ fn n04_empty_model_selection_identity_refuses_malformed_declaration() {
     let mut model_selection = DomainPackageRef::fixture("bundle.n04-empty-identity");
     model_selection.identity.clear();
     let domain_package = DomainPackage::new(model_selection, vec![object_type("model.A", vec![])]);
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -1858,7 +1877,7 @@ fn n04_empty_declaration_key_package_refuses_malformed_declaration() {
         detail: format!("declaration key has an empty package or node: {key:?}"),
     }]));
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         expected
     );
 }
@@ -1901,7 +1920,7 @@ fn n04_an_earlier_nodes_dangling_owner_outranks_a_later_nodes_malformed_key() {
         },
     ]));
     assert_refusal_outcome(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         &expected,
     );
 }
@@ -1934,7 +1953,7 @@ fn n08_every_normalize_record_charge_admits_before_intake_reports_both_refusals_
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 1;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -1952,7 +1971,7 @@ fn n08_every_normalize_record_charge_admits_before_intake_reports_both_refusals_
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 2;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_refusals(
                 &refusal,
@@ -2029,7 +2048,7 @@ fn f1_deep_parallel_generalization_bounds_enumeration_instead_of_exploding() {
         intake: fsl_foundation::IntakeLimits::default(),
     };
     let start = std::time::Instant::now();
-    let outcome = normalize(&domain_package, tight);
+    let outcome = crate::kernel::normalize(&domain_package, tight);
     let elapsed = start.elapsed();
     assert!(
         elapsed < std::time::Duration::from_secs(5),
@@ -2224,7 +2243,8 @@ fn derivation_duplicate_comparison_includes_the_rule() {
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-1", "FSpec-FR-150-AC-8")]
 #[test]
 fn n01_charges_the_exact_ground_truth_sequence_in_order() {
-    let (outcome, meter) = normalize_with_meter(&fixture_f1(), ModelNormalizationLimits::UNLIMITED);
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&fixture_f1(), ModelNormalizationLimits::UNLIMITED);
     match outcome {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("expected Completed, got {other:?}"),
@@ -2272,7 +2292,7 @@ fn f1_a_members_own_subsets_property_charges_no_extra_normalize_record() {
         ],
     );
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     match outcome {
         NormalizeOutcome::Completed(_) => {}
         other => panic!("expected Completed, got {other:?}"),
@@ -2317,7 +2337,8 @@ fn f1_a_members_own_subsets_property_charges_no_extra_normalize_record() {
 #[trace("FSpec-TC-195", "FSpec-FR-150-AC-4", "FSpec-FR-150-AC-6")]
 #[test]
 fn n02_charges_thirteen_facts_and_four_cycle_checks() {
-    let (outcome, meter) = normalize_with_meter(&fixture_f2(), ModelNormalizationLimits::UNLIMITED);
+    let (outcome, meter) =
+        crate::kernel::normalize_with_meter(&fixture_f2(), ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
 
     let admitted = meter.admitted_charges();
@@ -2365,7 +2386,7 @@ fn r01_a_closing_generalization_cycle_names_the_full_rotated_chain() {
             object_type("model.B", vec!["model.A"]),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusals) => {
             assert_eq!(
                 refusals.len(),
@@ -2412,7 +2433,7 @@ fn r01b_the_cycle_listing_excludes_a_type_that_only_leads_into_it() {
             object_type("model.C", vec!["model.B"]),
         ],
     );
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusals) => {
             assert_eq!(
                 refusals,
@@ -2571,7 +2592,7 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
     let domain_package = fixture_n06_resolved();
 
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
     let admitted = meter.admitted_charges();
     assert_eq!(
@@ -2600,7 +2621,7 @@ fn n06_conflict_check_charges_exactly_sigma_c_minus_1_times_f_o() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 51;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
             assert_eq!(incomplete.limit, 51);
@@ -2651,7 +2672,7 @@ fn n06_a_single_redefiner_admits_no_conflict_check_charge() {
     let domain_package = fixture_single_redefiner_no_conflict();
 
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(outcome, NormalizeOutcome::Completed(_)));
     let admitted = meter.admitted_charges();
     assert_eq!(
@@ -2673,7 +2694,7 @@ fn n06_a_single_redefiner_admits_no_conflict_check_charge() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 16;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
             assert_eq!(incomplete.consumed, 16);
@@ -2711,7 +2732,8 @@ fn n06_wide_ancestry_with_a_single_uncontested_redefiner_completes() {
     for n_parents in [128usize, 200usize] {
         let domain_package = fixture_wide_ancestry_single_redefiner(n_parents);
         let start = std::time::Instant::now();
-        let outcome = normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        let outcome =
+            crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
         let elapsed = start.elapsed();
         assert!(
             elapsed < std::time::Duration::from_secs(5),
@@ -2808,7 +2830,8 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
     for n_parents in [128usize, 200usize] {
         let domain_package = fixture_wide_ancestry_contested_redefiners(n_parents);
         let start = std::time::Instant::now();
-        let outcome = normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        let outcome =
+            crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
         let elapsed = start.elapsed();
         assert!(
             elapsed < std::time::Duration::from_secs(5),
@@ -2841,7 +2864,8 @@ fn n06_wide_ancestry_with_two_contesting_redefiners_completes() {
                 entry.owner_effective_type().is_none() && entry.original().node == "model.O"
             })
             .unwrap_or_else(|| panic!("no type declaration for model.O in {n_parents}-parent view"))
-            .effective_id()
+            .effective_id(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .clone();
 
         let winner = find_member(&view, &owner_o, "model.O.z");
@@ -2887,7 +2911,7 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
     let domain_package = fixture_operation_redefinition();
 
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     assert!(matches!(&outcome, NormalizeOutcome::Completed(_)));
     let admitted = meter.admitted_charges();
     assert_eq!(
@@ -2939,14 +2963,18 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .expect("A contains its direct operation");
     assert_eq!(
         direct
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity]
     );
     assert_eq!(
-        direct.derivation()[0].inputs,
+        direct
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[0]
+            .inputs,
         vec![DeclarationKey::fixture("model.A.op")]
     );
     assert!(direct.visible());
@@ -2964,21 +2992,28 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .expect("B contains inherited A.op");
     assert_eq!(
         inherited
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_INHERIT.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        inherited.derivation()[0].inputs,
+        inherited
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[0]
+            .inputs,
         vec![
             DeclarationKey::fixture("model.A"),
             DeclarationKey::fixture("model.A.op")
         ]
     );
     assert_eq!(
-        inherited.derivation()[1].inputs,
+        inherited
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[1]
+            .inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
@@ -2995,14 +3030,18 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
         .expect("B contains direct B.op2");
     assert_eq!(
         redefining
-            .derivation()
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")
             .iter()
             .map(|fact| fact.rule.identity)
             .collect::<Vec<_>>(),
         vec![RULE_QUALIFY.identity, RULE_REDEFINE.identity]
     );
     assert_eq!(
-        redefining.derivation()[1].inputs,
+        redefining
+            .derivation(&crate::kernel::bounds(), &crate::kernel::storage())
+            .expect("the roomy test limits stop nothing")[1]
+            .inputs,
         vec![
             DeclarationKey::fixture("model.B.op2"),
             DeclarationKey::fixture("model.A.op")
@@ -3013,7 +3052,7 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
     for (fact_limit, expected_work) in [(4, 9), (7, 14)] {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
         limits.derivation_facts = fact_limit;
-        let (limited, limited_meter) = normalize_with_meter(&domain_package, limits);
+        let (limited, limited_meter) = crate::kernel::normalize_with_meter(&domain_package, limits);
         match limited {
             NormalizeOutcome::Incomplete(incomplete) => {
                 assert_eq!(
@@ -3037,7 +3076,7 @@ fn operation_redefinition_is_charged_like_a_field_redefinition() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 11;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
             assert_eq!(incomplete.consumed, 11);
@@ -3101,7 +3140,7 @@ fn operation_redefinition_group_with_two_or_more_redefiners_is_charged_a_conflic
     let domain_package = fixture_operation_redefinition_conflict();
 
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     match &outcome {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
@@ -3153,7 +3192,7 @@ fn operation_redefinition_group_with_two_or_more_redefiners_is_charged_a_conflic
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 24;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
             assert_eq!(incomplete.consumed, 24);
@@ -3210,7 +3249,7 @@ fn fixture_operation_diamond_conflict(reversed: bool) -> DomainPackage {
 fn operation_diamond_derivation_conflict_reports_the_full_typed_payload() {
     for reversed in [false, true] {
         let domain_package = fixture_operation_diamond_conflict(reversed);
-        match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+        match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
             NormalizeOutcome::Refused(refusal) => {
                 assert_eq!(
                     refusal.len(),
@@ -3271,7 +3310,7 @@ fn operation_redefinition_group_resolved_by_a_dominating_owner_completes() {
     );
 
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!(
             "D.op4 dominates every other redefiner of A.op (B and C are both \
@@ -3449,7 +3488,7 @@ fn conflict_check_charges_interleave_field_and_operation_groups_by_target_key() 
     );
 
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     match &outcome {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
@@ -3502,7 +3541,7 @@ fn conflict_check_charges_interleave_field_and_operation_groups_by_target_key() 
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 82;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
             assert_eq!(incomplete.limit, 82);
@@ -3582,7 +3621,10 @@ fn n06_conflict_refusal_order_matches_effective_identity_not_producer_key() {
     for (index, first) in prefixes.iter().enumerate() {
         for second in prefixes.iter().skip(index + 1) {
             let domain_package = fixture_two_diamonds_with_prefixes(first, second);
-            let refusals = match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+            let refusals = match crate::kernel::normalize(
+                &domain_package,
+                ModelNormalizationLimits::UNLIMITED,
+            ) {
                 NormalizeOutcome::Refused(refusals) => refusals,
                 other => panic!("expected conflicting diamond families, got {other:?}"),
             };
@@ -3653,7 +3695,7 @@ fn n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit() {
     for work_units in 18u64..=39 {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
         limits.work_units = work_units;
-        match normalize(&domain_package, limits) {
+        match crate::kernel::normalize(&domain_package, limits) {
             NormalizeOutcome::Incomplete(incomplete) => {
                 assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
                 assert_eq!(incomplete.limit, work_units);
@@ -3675,7 +3717,7 @@ fn n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 39;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3695,7 +3737,7 @@ fn n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit() {
     // units, the two cycle walks' eight and six inherited-member facts: 40.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 40;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal,
@@ -3717,7 +3759,7 @@ fn n06_specialization_cycle_refusal_waits_for_every_phase3_charge_to_admit() {
 )]
 #[test]
 fn phase3_specialization_cycle_refusal_wins_over_phase4_derivation_conflict() {
-    match normalize(
+    match crate::kernel::normalize(
         &fixture_n06_conflict_with_unrelated_cycle(),
         ModelNormalizationLimits::UNLIMITED,
     ) {
@@ -3779,7 +3821,7 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
     // expose.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.derivation_facts = 17;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3800,7 +3842,7 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
     // charges and before the one `normalize.conflict-check` charge.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 40;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3820,7 +3862,7 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
     // phase 4 starts (phase 2/3 spans the first 28 units).
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 24;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3844,7 +3886,7 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
     // itself.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 44;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3868,7 +3910,7 @@ fn n06_conflict_refusal_waits_for_every_phase4_charge_to_admit() {
     // reported.
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 45;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -3932,7 +3974,7 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
     // with zero charges replayed).
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 30;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3954,7 +3996,7 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
     // and `D`'s own conflict are reported, `E`'s own refusal first, since
     // it belongs to the earlier-charged redefinition-check stage (see the
     // doc comment above).
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(refusal, unreachable_redefiner_refusals());
         }
@@ -3972,7 +4014,7 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
     // doc comment above).
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 51;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete,
@@ -3992,7 +4034,7 @@ fn n06_unreachable_redefinition_target_also_waits_for_every_phase4_charge() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.work_units = 52;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(refusal, unreachable_redefiner_refusals());
         }
@@ -4052,7 +4094,7 @@ fn unreachable_redefiner_refusals() -> Vec<ModelRefusal> {
 #[test]
 fn n06_redefinition_check_refusal_outranks_earlier_processed_conflict_check_refusal() {
     let domain_package = fixture_conflict_check_owner_sorts_before_redefinition_check_owner();
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal,
@@ -4104,7 +4146,7 @@ fn n06_redefinition_check_refusal_outranks_earlier_processed_conflict_check_refu
 #[test]
 fn n06_conflict_check_refusal_ranks_by_type_before_target() {
     let domain_package = fixture_n06_conflict_with_a_second_diamond_sorting_first();
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal,
@@ -4159,7 +4201,7 @@ paths: Vec::new(),
 fn n06_unreachable_target_refusal_names_the_records_owning_type_not_a_tied_descendant() {
     let domain_package =
         fixture_unreachable_target_reached_by_owner_and_an_earlier_sorted_descendant();
-    match normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
+    match crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED) {
         NormalizeOutcome::Refused(refusal) => {
             assert_eq!(
                 refusal.len(),
@@ -4213,7 +4255,7 @@ fn a_field_member_with_a_dangling_owner_and_a_dangling_redefines_reports_both() 
         )],
     );
     assert_refusal_outcome(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         &NormalizeOutcome::Refused(Refusals::from_vec(vec![
             expected_unknown_owner("model.A.y", "model.nope"),
             ModelRefusal {
@@ -4243,7 +4285,7 @@ fn an_object_type_with_two_undeclared_supertypes_reports_both() {
         )],
     );
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             ModelRefusal {
                 code: fsl_foundation::diagnostic::Code::DanglingReference,
@@ -4310,7 +4352,7 @@ fn a_duplicate_key_with_one_dangling_owner_copy_still_reports_conflicting_bindin
         ),
     ] {
         let domain_package = DomainPackage::new(DomainPackageRef::fixture("bundle.h1c"), records);
-        let actual = normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        let actual = crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED);
         assert!(
             matches!(&actual, NormalizeOutcome::Refused(_)),
             "order: {order}: {actual:?}"
@@ -4358,7 +4400,7 @@ fn h2_a_closing_cycle_extension_is_capped_by_work_units_room_not_derivation_fact
 
     limits.work_units = 33;
     assert_eq!(
-        normalize(&domain_package, limits),
+        crate::kernel::normalize(&domain_package, limits),
         NormalizeOutcome::Incomplete(NormalizationIncomplete {
             limit_kind: NormalizationLimitKind::WorkUnits,
             limit: 33,
@@ -4373,7 +4415,7 @@ fn h2_a_closing_cycle_extension_is_capped_by_work_units_room_not_derivation_fact
 
     limits.work_units = 34;
     assert_eq!(
-        normalize(&domain_package, limits),
+        crate::kernel::normalize(&domain_package, limits),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             cycle_refusal("model.A", &["model.A", "model.Z"]),
             cycle_refusal("model.Z", &["model.A", "model.Z"]),
@@ -4446,7 +4488,7 @@ fn m1_a_same_owner_redefinition_target_refusal_outranks_a_derivation_conflict_wi
         ],
     );
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             ModelRefusal {
                 code: fsl_foundation::diagnostic::Code::InvalidModelBinding,
@@ -4505,7 +4547,7 @@ fn m2_two_redefiners_of_an_unreachable_target_are_named_in_one_refusal() {
         ],
     );
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![ModelRefusal {
             code: fsl_foundation::diagnostic::Code::InvalidModelBinding,
             cause: ModelRefusalCause::RedefinitionTarget {
@@ -4606,7 +4648,7 @@ fn h1_two_owners_on_one_inheritance_line_redefining_an_unreachable_target_are_ea
             vec![b_refusal, descendant_refusal]
         };
         assert_eq!(
-            normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+            crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
             NormalizeOutcome::Refused(Refusals::from_vec(expected)),
             "descendant: {descendant}"
         );
@@ -4637,7 +4679,7 @@ fn n06_budget_sweep_from_zero_stops_in_spec_charge_order() {
     for work_units in 0u64..=8 {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
         limits.work_units = work_units;
-        match normalize(&domain_package, limits) {
+        match crate::kernel::normalize(&domain_package, limits) {
             NormalizeOutcome::Incomplete(incomplete) => {
                 assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
                 assert_eq!(incomplete.limit, work_units);
@@ -4656,7 +4698,7 @@ fn n06_budget_sweep_from_zero_stops_in_spec_charge_order() {
     for work_units in 9u64..=17 {
         let mut limits = ModelNormalizationLimits::UNLIMITED;
         limits.work_units = work_units;
-        match normalize(&domain_package, limits) {
+        match crate::kernel::normalize(&domain_package, limits) {
             NormalizeOutcome::Incomplete(incomplete) => {
                 assert_eq!(incomplete.limit_kind, NormalizationLimitKind::WorkUnits);
                 assert_eq!(incomplete.limit, work_units);
@@ -4691,7 +4733,7 @@ fn two_distinct_cycles_are_both_reported_in_charge_order() {
         ],
     );
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             cycle_refusal("model.A", &["model.A", "model.B"]),
             cycle_refusal("model.B", &["model.A", "model.B"]),
@@ -4719,7 +4761,7 @@ fn a_declaration_on_two_cycles_is_refused_once_per_cycle() {
         ],
     );
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             cycle_refusal("model.A", &["model.A", "model.B"]),
             cycle_refusal("model.B", &["model.A", "model.B"]),
@@ -4747,7 +4789,7 @@ fn a_three_cycle_lists_its_keys_in_path_order_rotated_to_the_least_key() {
         ],
     );
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             cycle_refusal("model.B", &["model.B", "model.C", "model.D"]),
             cycle_refusal("model.C", &["model.B", "model.C", "model.D"]),
@@ -4771,7 +4813,7 @@ fn a_cycle_lists_path_order_and_refuses_in_declaration_key_order() {
     );
     let cycle = ["model.B", "model.D", "model.C"];
     assert_eq!(
-        normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
+        crate::kernel::normalize(&domain_package, ModelNormalizationLimits::UNLIMITED),
         NormalizeOutcome::Refused(Refusals::from_vec(vec![
             cycle_refusal("model.B", &cycle),
             cycle_refusal("model.C", &cycle),
@@ -4854,8 +4896,10 @@ fn every_fixture_normalizes_identically_at_the_default_limits() {
         ("two_owners", fixture_two_owners("aaa", "zzz")),
     ];
     for (name, domain_package) in &fixtures {
-        let defaults = normalize(domain_package, ModelNormalizationLimits::default());
-        let unlimited = normalize(domain_package, ModelNormalizationLimits::UNLIMITED);
+        let defaults =
+            crate::kernel::normalize(domain_package, ModelNormalizationLimits::default());
+        let unlimited =
+            crate::kernel::normalize(domain_package, ModelNormalizationLimits::UNLIMITED);
         match (defaults, unlimited) {
             (NormalizeOutcome::Completed(at_defaults), NormalizeOutcome::Completed(free)) => {
                 assert_eq!(at_defaults.declarations(), free.declarations(), "{name}");
@@ -4919,7 +4963,7 @@ fn fixture_subset_direct() -> DomainPackage {
 fn a_subsetting_field_derives_one_phase_4_subset_fact() {
     let domain_package = fixture_subset_direct();
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the subsetting fixture completes");
     };
@@ -4954,7 +4998,7 @@ fn a_subsetting_field_derives_one_phase_4_subset_fact() {
 
     let mut limits = ModelNormalizationLimits::UNLIMITED;
     limits.derivation_facts = 6;
-    match normalize(&domain_package, limits) {
+    match crate::kernel::normalize(&domain_package, limits) {
         NormalizeOutcome::Incomplete(incomplete) => {
             assert_eq!(
                 incomplete.limit_kind,
@@ -4986,7 +5030,7 @@ fn an_inherited_subsetting_field_derives_a_subset_fact_at_each_descendant() {
         ],
     );
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the fixture completes");
     };
@@ -5042,7 +5086,7 @@ fn subset_and_redefine_facts_of_one_member_are_ordered_together() {
         ],
     );
     let (outcome, meter) =
-        normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
+        crate::kernel::normalize_with_meter(&domain_package, ModelNormalizationLimits::UNLIMITED);
     let NormalizeOutcome::Completed(view) = outcome else {
         panic!("the fixture completes");
     };
@@ -5095,7 +5139,7 @@ fn an_every_object_and_a_receiver_scoped_entry_for_one_field_refuse_conflicting_
     let normalize_with = |effect: OperationEffect| {
         let mut records = fixture_f1().records;
         records.push(operation_with_effect(effect));
-        normalize(
+        crate::kernel::normalize(
             &DomainPackage::new(DomainPackageRef::fixture("n01"), records),
             ModelNormalizationLimits::UNLIMITED,
         )

@@ -99,8 +99,9 @@ one mapping row.
 - A population reference SHALL evaluate to the objects of that population
   in the observed state, in ascending key order.
 - Each form SHALL be evaluated through the one clause evaluator (ADR-016
-  FE-3, FR-107) over the state's observation, charging one work unit per
-  object visited and per `seq` element.
+  FE-3, FR-107) over the state's observation. Population and sequence
+  traversal follows the finite values present in the observation; it has no
+  shared evaluator work allowance.
 - `only` SHALL evaluate to `e` for the one object satisfying `c`; when no
   object or more than one satisfies it, the form SHALL evaluate undefined,
   so the row that contains it evaluates undefined and the refinement settles
@@ -127,7 +128,7 @@ Fixture: ADR-020 §8's `RingIsQueue` with universes `rings = {r}` and `slots
 | FR-139-AC-6 | `sum(s in R::slots where s.ring = self: s.value + 1)`, whose summand lies in `[1, 2]`, is checked at S3 with symbolic universe size `n` and records the size-dependent bound `[0, 2n]`; it does not refuse the row while `n` is symbolic, because the `where` condition may select no object and the empty sum is 0. At subject admission with `slots = {s0, s1}`, `n = 2` gives the bound `[0, 4]`, not `[2, 4]`; a row mapped to an abstract field of type `Int[0, 4]` is admitted, and one mapped to `Int[2, 4]` refuses `ill_typed`/`type-mismatch` before exploration, naming the row, `R::slots` and universe size 2. At a state where no slot satisfies the condition it evaluates to 0. | Test (TC-544) |
 | FR-139-AC-7 | The undefined `only` of FR-139-AC-4, for two objects and for none, carries an `UndefinedRecord` with reason `only-not-one`, naming the population binding, `only` locus and enclosing row, and carrying no match count. | Test (TC-544) |
 
-| FR-139-AC-8 | Over AC-1's `slots = {s0, s1}` fixture, population references enumerate `s0` then `s1` in ascending canonical key order, regardless of input insertion order. For each of `count`, `sum`, `exists`, `all` and `only`, evaluation charges one work unit for each object visited, including an object rejected by `where`; with the same state and expression, reversing insertion order preserves the result and usage. A meter allowing one visit for an expression requiring two refuses on the second visit without evaluating it. | Test (TC-544) |
+| FR-139-AC-8 | Over AC-1's `slots = {s0, s1}` fixture, population references enumerate `s0` then `s1` in ascending canonical key order, regardless of input insertion order. Each population expression visits only members of its admitted source population, including members rejected by `where`; its finite work is bounded by that population's admitted size and any caller value/storage bounds. Reversing insertion order preserves the result and canonical enumeration. | Test (TC-544) |
 ## Dependencies
 
 - ADR-020 §1 RM-8, §8 data refinement and §11 RU-5; ADR-016 FE-3 and FE-4.

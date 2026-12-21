@@ -25,7 +25,7 @@ driver test in the filament-driver repository.
 
 - Step 1: both clauses `incomplete`, `settlement` `{"step": "2", "trigger": "cancelled", "cause": "requested"}`, `cancelled` `requested`, 2 records read, no `finish`, exit 22; the uncancelled stream settles by `finish`.
 - Step 2: settled clauses keep their record-1 settlements, `cancelled` `deadline`, exit 10; `Never` alone cancelled with cause `deadline`, exit 22.
-- Step 3: no record read, no event, every clause cancelled at step `"0"`, exit 22; the missing clause refuses as FR-644-AC-4.
+- Step 3: a cancelled open outcome with cause `requested`, exit 22, and no session, record, event or verdict in either request. The selected clause is never looked up.
 - Step 4: the summary is the last stdout line within one second, exit 22; the cancelled outcomes carry cause `requested`, exit 22.
 
 Test: `fsl-command/tests/it/run_wire.rs` (steps 1 to 3); filament-driver (step 4).

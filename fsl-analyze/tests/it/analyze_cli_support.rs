@@ -23,8 +23,7 @@ pub(crate) fn output_admission_for_limits(
     limits: &fsl_analyze::analyze::AnalyzeLimits,
 ) -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: limits.subject.meter.work_units,
-        output_bytes: limits.subject.emit.output_bytes,
+        projected_nodes: limits.subject.emit.projected_nodes,
     })
 }
 
@@ -168,7 +167,7 @@ pub(crate) fn package_selection_named_with_mode(
     let mut compiled = json!({
         "models": request["models"], "program": request["program"],
         "handoff": {"directory": HANDOFF, "package_name": package_name,
-            "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}});
+            "native_join": {"storage": 1_u64 << 24}}});
     if matches!(mode, filament_semantic_value::checking::CheckMode::Kernel) {
         compiled["check_mode"] = json!("kernel");
     }
@@ -537,19 +536,7 @@ pub(crate) fn request_over(
 pub(crate) fn zero_diagnostic_grant() -> fsl_foundation::budget::DiagnosticGrant {
     fsl_foundation::budget::DiagnosticGrant {
         retained_bytes: 0,
-        scalar_limits: filament_exact::ScalarLimits {
-            integer_bits: 0,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-        },
+        scalar_limits: crate::counter::ZERO,
         max_candidates: 0,
     }
 }
@@ -665,17 +652,28 @@ pub(crate) fn assert_identity_names_claim(ws: &Workspace, item: &Value) {
     let written = std::fs::read(ws.path("analyze.json")).expect("the request document");
     let document: Value = serde_json::from_slice(&written).expect("the request is JSON");
     let (_, package) = package_selection(ws, &document["request"]);
-    let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&package)
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let graph = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+        &package,
+        exec.bounds(),
+        exec.builder(),
+    )
         .expect("the package has a graph");
     let claim = graph
-        .structural_value(&item["request"]["claim"]["node"])
+        .structural_value_bounded(
+            &item["request"]["claim"]["node"],
+            exec.bounds(),
+            exec.builder(),
+        )
         .expect("the claim node resolves");
     assert_eq!(item["certificate"]["identity"]["node_id"], claim, "{item}");
 }
 
-/// FSpec FR-322 "A path never holds a node_id object": no object in `document`
-/// is a node id whose path holds another node id. A certificate identity's
-/// `node_id` is the one exception (FSpec FR-412): it is the structural id.
+/// FSpec FR-322 "A path never holds a node_id object": no result object in
+/// `document` is a node id whose path holds another node id. The echoed
+/// `request` is caller input and is skipped; a certificate identity's
+/// `node_id` is the one exception (FSpec FR-412) and must be structural.
 pub(crate) fn assert_no_nested_node_ids(document: &Value) {
     let mut pending = vec![document];
     while let Some(current) = pending.pop() {
@@ -695,7 +693,19 @@ pub(crate) fn assert_no_nested_node_ids(document: &Value) {
             "a result holds a nested node id {current} in {document}"
         );
         match current {
-            Value::Object(object) => pending.extend(object.values()),
+            Value::Object(object) => {
+                let is_outcome_item = object.contains_key("request_index")
+                    && object.contains_key("record")
+                    && object.contains_key("request");
+                pending.extend(
+                    object
+                        .iter()
+                        .filter(|(member, _)| {
+                            !(is_outcome_item && member.as_str() == "request")
+                        })
+                        .map(|(_, value)| value),
+                );
+            }
             Value::Array(items) => pending.extend(items.iter()),
             _ => {}
         }
@@ -710,7 +720,7 @@ pub(crate) fn native_with_search_controls(
     spill: Option<u64>,
 ) -> Value {
     let cancel = filament_exact::Cancel::new();
-    native_with_search_controls_cancel(ws, path, fingerprint, spill, &cancel)
+    native_with_search_controls_cancel(ws, path, fingerprint, spill, &cancel, &Fr290)
 }
 
 /// Run actual native intake with the supplied verdict cancellation token.
@@ -720,6 +730,7 @@ pub(crate) fn native_with_search_controls_cancel(
     fingerprint: Option<fsl_analyze::model_check::FingerprintOptions>,
     spill: Option<u64>,
     cancel: &filament_exact::Cancel,
+    negotiate: &dyn fsl_analyze::analyze::document::Negotiate,
 ) -> Value {
     use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
@@ -752,6 +763,7 @@ pub(crate) fn native_with_search_controls_cancel(
         &[package.checker_record().source().clone()],
         &binding,
         &limits,
+        &mut crate::route::TestRoot::with_limits(limits.value, cancel).exec(),
     );
     settle_run(
         AnalyzeRun {
@@ -766,7 +778,7 @@ pub(crate) fn native_with_search_controls_cancel(
             invocation: input.invocation,
             selections: &selections,
         },
-        &Fr290,
+        negotiate,
         cancel,
     )
     .expect("native results")

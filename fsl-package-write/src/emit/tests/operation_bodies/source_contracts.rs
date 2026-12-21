@@ -21,6 +21,7 @@ fn admitted(
 #[trace("TC-1011", "FR-576-AC-1", "FR-576-AC-2", "FR-576-AC-9")]
 #[test]
 fn strict_body_lookup_recovers_called_integer_and_uncalled_boolean_values() {
+    let (bounds, storage) = crate::emit::tests::execution();
     for (name, type_ref, source_expression, expected) in [
         (
             "score",
@@ -89,8 +90,9 @@ fn strict_body_lookup_recovers_called_integer_and_uncalled_boolean_values() {
         assert_eq!(
             expression
                 .body
-                .literal_read()
+                .literal_read(&bounds, &storage)
                 .expect("authored literal")
+                .expect("a literal term")
                 .value,
             expected
         );
@@ -149,15 +151,16 @@ fn a_bodyless_void_operation_has_explicit_absence_beside_a_real_body() {
 }
 
 fn assert_invalid_body(source: &str) {
+    let (bounds, storage) = crate::emit::tests::execution();
     let mut void = query("ConfigVersion", "touch", None);
     void.as_object_mut().expect("operation").remove("returns");
     let document = package(vec![query("ConfigVersion", "score", None), void], &[]);
     let text = unit(source, &["Config"]);
     let inputs =
-        fsl_model_intake::package_input([document.as_slice()]).expect("original model input");
+        crate::emit::tests::model_input([document.as_slice()]).expect("original model input");
     let mut declarations =
         assemble_with_models(text.as_bytes(), &inputs).expect("operation body forms assemble");
-    let linked = declarations.link_dispatch(Default::default());
+    let linked = declarations.link_dispatch(Default::default(), &bounds, &storage);
     let regions = declarations.regions();
     let checked = match linked {
         Ok(pending) => declarations
@@ -215,6 +218,7 @@ fn void_operation_body_refuses_at_its_body() {
 #[trace("TC-1011", "FR-576-AC-2", "FR-576-AC-9")]
 #[test]
 fn a_parameterized_conditional_body_keeps_its_branches_in_order() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::ApplicationOperator;
     let mut operation = query("ConfigVersion", "decideSize", None);
     operation["params"] = json!([{
@@ -321,7 +325,12 @@ fn a_parameterized_conditional_body_keeps_its_branches_in_order() {
                     _ => None,
                 })
                 .expect("parameter name");
-            match name.literal_read().expect("parameter name value").value {
+            match name
+                .literal_read(&bounds, &storage)
+                .expect("parameter name value")
+                .expect("a literal term")
+                .value
+            {
                 CheckedLiteralValue::Text("ready") => Some(target),
                 _ => None,
             }
@@ -345,7 +354,12 @@ fn a_parameterized_conditional_body_keeps_its_branches_in_order() {
             .find(|node| &node.node_id == target)
             .expect("branch expression");
         assert_eq!(
-            branch.body.literal_read().expect("literal branch").value,
+            branch
+                .body
+                .literal_read(&bounds, &storage)
+                .expect("literal branch")
+                .expect("a literal term")
+                .value,
             CheckedLiteralValue::Integer(filament_exact::Integer::from(expected))
         );
     }

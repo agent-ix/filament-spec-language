@@ -2,7 +2,9 @@
 //! CST identity: a span and an arena position, with the structural path
 //! derived on request and reuse decided by a one-to-one span mapping over
 //! typed productions.
-use fsl_cst::{CstElement, CstNode, SyntaxLimits, LosslessCst, NodeIdentity, Production, SourceChange};
+use fsl_cst::{
+    CstElement, CstNode, LosslessCst, NodeIdentity, Production, SourceChange, SyntaxLimits,
+};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

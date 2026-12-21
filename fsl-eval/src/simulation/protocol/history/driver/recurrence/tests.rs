@@ -5,22 +5,20 @@ use super::super::Stop;
 use super::{DiagnosticBudget, Graph, ProjectionStop};
 use crate::simulation::protocol::history::{source_tests::LIMITS, witness};
 use filament_canonical::Limits;
-use filament_exact::{Cancel, CancelCause, ChargePoint, Integer, LimitKind};
+use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::budget::BudgetStop;
 use fsl_foundation::diagnostic::LoadBufferingWarning;
 use ix_trace_rs::trace;
 
-fn budget(bytes: u64, work: u64) -> DiagnosticBudget {
-    let mut limits = LIMITS;
-    limits.work_units = work;
-    DiagnosticBudget::new(bytes, limits, &Cancel::new())
+fn budget(bytes: u64) -> DiagnosticBudget {
+    DiagnosticBudget::new(bytes, LIMITS, &Cancel::new())
 }
 
 #[trace("FR-226-AC-12", "FR-226-AC-16")]
 #[test]
 fn seed_and_diamond_wait_for_a_real_cross_edge_return() {
-    let owner = budget(10_000, 1_000);
+    let owner = budget(10_000);
     let mut graph = Graph::new(&owner).unwrap();
     let root = graph.discover(None, &owner).unwrap();
     assert!(!graph.revisit(None, root, &owner).unwrap());
@@ -58,7 +56,7 @@ fn seed_and_diamond_wait_for_a_real_cross_edge_return() {
 #[trace("FR-226-AC-16")]
 #[test]
 fn first_intermediate_dependency_excludes_incoming_and_outgoing_tails() {
-    let owner = budget(10_000, 1_000);
+    let owner = budget(10_000);
     let mut graph = Graph::new(&owner).unwrap();
     let before = graph.discover(None, &owner).unwrap();
     let target = graph.discover(Some(before), &owner).unwrap();
@@ -79,9 +77,6 @@ fn first_intermediate_dependency_excludes_incoming_and_outgoing_tails() {
 // Two top-level headers, then two adjacency headers, two marks and one
 // stack slot per vertex, plus both directions of every edge.
 const RETAINED: u64 = 2 * 256 + 3 * (2 * 256 + 2 + 8) + 3 * (8 + 8);
-// Two initialized slots per vertex and edge, two walks each resetting
-// three marks and visiting three vertices and edges, then three debt probes.
-const WORK: u64 = 2 * (3 + 3) + 2 * (3 + 3 + 3) + 3;
 
 fn triangle(owner: &DiagnosticBudget) -> Result<Graph, ProjectionStop> {
     let mut graph = Graph::new(owner)?;
@@ -94,9 +89,9 @@ fn triangle(owner: &DiagnosticBudget) -> Result<Graph, ProjectionStop> {
 
 #[trace("FR-226-AC-13")]
 #[test]
-fn original_graph_grants_admit_exactly_the_initialized_slots_and_walks() {
-    for (bytes, work) in [(RETAINED, WORK), (RETAINED + 1, WORK), (RETAINED, WORK + 1)] {
-        let owner = budget(bytes, work);
+fn original_graph_grants_admit_exactly_the_initialized_slots() {
+    for bytes in [RETAINED, RETAINED + 1] {
+        let owner = budget(bytes);
         let mut graph = triangle(&owner).unwrap();
         assert_eq!(
             graph
@@ -104,10 +99,9 @@ fn original_graph_grants_admit_exactly_the_initialized_slots_and_walks() {
                 .unwrap(),
             Some(2)
         );
-        assert_eq!(owner.usage().work_units, WORK);
         assert_eq!(owner.usage().retained_bytes, RETAINED);
     }
-    let owner = budget(RETAINED - 1, WORK);
+    let owner = budget(RETAINED - 1);
     assert!(
         matches!(triangle(&owner), Err(ProjectionStop::Owned(BudgetStop::Limit(limit)))
         if limit.setting() == fsl_foundation::Setting::AnalysisRetainedBytes
@@ -119,34 +113,32 @@ fn original_graph_grants_admit_exactly_the_initialized_slots_and_walks() {
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn a_late_graph_denial_keeps_the_projected_pair_and_the_first_stop() {
+fn a_late_graph_stop_keeps_the_projected_pair_and_the_first_stop() {
     let transition = |operation: &str| {
         ModelTransition::new(operation.to_owned(), None, Vec::new(), Limits::new(1024)).unwrap()
     };
     let load = transition("\"Lx\"");
     let store = transition("\"Sy\"");
-    let owner = budget(10_000, WORK - 1);
+    let owner = budget(10_000);
     let mut graph = triangle(&owner).unwrap();
     let mut warnings = Vec::new();
     let result = graph.finish_cycle(
         2,
         || {
             witness::add_pair(&mut warnings, &load, &store, &owner)?;
+            owner.cancel(CancelCause::Deadline);
             Ok(())
         },
-        |id| id == 2,
+        |_| panic!("no debt lookup after the stop"),
         &owner,
     );
     owner.cancel(CancelCause::Requested);
-    let Err(Stop::Projection(ProjectionStop::Owned(BudgetStop::Accounting(record)))) = result
-    else {
-        panic!("the final visit owes one diagnostic work unit");
-    };
-    assert_eq!(record.charge_point, ChargePoint::GraphEdge);
-    assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(record.limit, WORK - 1);
-    assert_eq!(record.consumed, WORK - 1);
-    assert_eq!(record.next_charge, Integer::one());
+    assert!(matches!(
+        result,
+        Err(Stop::Projection(ProjectionStop::Owned(
+            BudgetStop::Cancelled(CancelCause::Deadline)
+        )))
+    ));
     assert_eq!(
         warnings,
         [LoadBufferingWarning::LoadBufferingShape { load, store }]
@@ -156,7 +148,7 @@ fn a_late_graph_denial_keeps_the_projected_pair_and_the_first_stop() {
 #[trace("FR-226-AC-13")]
 #[test]
 fn cancellation_after_projection_stops_before_scanning_for_debt() {
-    let owner = budget(RETAINED, WORK);
+    let owner = budget(RETAINED);
     let mut graph = triangle(&owner).unwrap();
     let result = graph.finish_cycle(
         2,
@@ -173,5 +165,5 @@ fn cancellation_after_projection_stops_before_scanning_for_debt() {
             BudgetStop::Cancelled(CancelCause::Deadline)
         )))
     ));
-    assert_eq!(owner.usage().work_units, 21);
+    assert_eq!(owner.usage().retained_bytes, RETAINED);
 }

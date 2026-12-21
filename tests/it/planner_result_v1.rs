@@ -2,13 +2,15 @@
 //! QSL-1879 coverage for the QSL-owned planner request/result envelope.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::SymmetryClass;
 use fsl_foundation::canonical_json::encode_value;
 use fsl_replay::planner::{PairFreshness, PlannerResultPair, PAIR_FORMAT};
 use fsl_replay::{
     AppliedReduction, BoundsExploration, BoundsMethod, ExactBound, ExactEntry, ExactOrBounds,
     ExactRational, Extremum, ProofBasis, Proviso, WitnessSource,
+};
+use fsl_replay_base::test_support::prelude::{
+    fixture_rational, FixtureCheckedCopy, FixtureContext,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -27,8 +29,10 @@ fn pair_document() -> Value {
 #[trace("FR-530-AC-14", "FR-530-AC-18", "FSpec-FR-492-AC-20")]
 #[test]
 fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() {
+    let fixture = FixtureContext::new();
     let document = runtime_example::produce().expect("the planner settles the real composition");
-    let pair = PlannerResultPair::read(document.clone()).expect("the emitted pair is admitted");
+    let pair = PlannerResultPair::read(document.clone(), &fixture.exec())
+        .expect("the emitted pair is admitted");
     assert_eq!(document["format"], PAIR_FORMAT);
     assert_eq!(pair.request()["format"], "filament.planner-settlement/v1");
     assert_eq!(pair.result()["format"], "filament.planner-result/v1");
@@ -50,7 +54,9 @@ fn real_producer_consumer_path_emits_a_readable_pair_without_a_result_fixture() 
 #[trace("FR-530-AC-15", "FSpec-FR-492-AC-20")]
 #[test]
 fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
-    let pair = PlannerResultPair::read(pair_document()).expect("the pair is valid");
+    let fixture = FixtureContext::new();
+    let pair = PlannerResultPair::read(pair_document(), &fixture.exec())
+        .expect("the pair is valid");
     let (bytes, reordered_bytes, first, second) =
         runtime_example::produce_with_reordered_members().expect("both orders settle");
     assert_ne!(
@@ -87,35 +93,35 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
 
     let mut extra = pair_document();
     extra["extra"] = json!(true);
-    assert!(PlannerResultPair::read(extra).is_err());
+    assert!(PlannerResultPair::read(extra, &fixture.exec()).is_err());
     let mut wrong_request = pair_document();
     wrong_request["request"]["format"] = json!("other");
-    assert!(PlannerResultPair::read(wrong_request).is_err());
+    assert!(PlannerResultPair::read(wrong_request, &fixture.exec()).is_err());
     let mut wrong_result = pair_document();
     wrong_result["result"]["format"] = json!("other");
-    assert!(PlannerResultPair::read(wrong_result).is_err());
+    assert!(PlannerResultPair::read(wrong_result, &fixture.exec()).is_err());
     let mut mismatched_inner_request = pair_document();
     mismatched_inner_request["result"]["request"]["package"] = json!("another-package");
-    assert!(PlannerResultPair::read(mismatched_inner_request).is_err());
+    assert!(PlannerResultPair::read(mismatched_inner_request, &fixture.exec()).is_err());
     let mut wrong_item = pair_document();
     wrong_item["result"]["item"]["node"]["package"] = json!("another-item");
-    assert!(PlannerResultPair::read(wrong_item).is_err());
+    assert!(PlannerResultPair::read(wrong_item, &fixture.exec()).is_err());
     let mut missing_result_member = pair_document();
     missing_result_member["result"]
         .as_object_mut()
         .expect("result object")
         .remove("basis");
-    assert!(PlannerResultPair::read(missing_result_member).is_err());
+    assert!(PlannerResultPair::read(missing_result_member, &fixture.exec()).is_err());
 
     let mut unknown_value = pair_document();
     unknown_value["result"]["value"] = json!("almost-proved");
-    assert!(PlannerResultPair::read(unknown_value).is_err());
+    assert!(PlannerResultPair::read(unknown_value, &fixture.exec()).is_err());
     let mut mismatched_basis = pair_document();
     mismatched_basis["result"]["basis"] = json!("unavailable");
-    assert!(PlannerResultPair::read(mismatched_basis).is_err());
+    assert!(PlannerResultPair::read(mismatched_basis, &fixture.exec()).is_err());
     let mut unknown_slot_value = pair_document();
     unknown_slot_value["result"]["slots"][0]["value"] = json!("almost-proved");
-    assert!(PlannerResultPair::read(unknown_slot_value).is_err());
+    assert!(PlannerResultPair::read(unknown_slot_value, &fixture.exec()).is_err());
 
     let mut incomplete_without_cause = runtime_example::produce_work_limited_prefix()
         .expect("the producer emits a real incomplete result");
@@ -123,37 +129,39 @@ fn pair_shape_and_request_identity_use_the_complete_canonical_value() {
         .as_object_mut()
         .expect("result object")
         .remove("cause");
-    assert!(PlannerResultPair::read(incomplete_without_cause).is_err());
+    assert!(PlannerResultPair::read(incomplete_without_cause, &fixture.exec()).is_err());
     let (mut refuted_without_mismatch, _) = runtime_example::produce_refuted_with_reference()
         .expect("the producer emits a real refutation");
     refuted_without_mismatch["result"]
         .as_object_mut()
         .expect("result object")
         .remove("mismatch");
-    assert!(PlannerResultPair::read(refuted_without_mismatch).is_err());
+    assert!(PlannerResultPair::read(refuted_without_mismatch, &fixture.exec()).is_err());
 
     let (mut empty_mismatch, _) = runtime_example::produce_refuted_with_reference()
         .expect("the producer emits a real refutation");
     empty_mismatch["result"]["mismatch"] = json!({});
-    assert!(PlannerResultPair::read(empty_mismatch).is_err());
+    assert!(PlannerResultPair::read(empty_mismatch, &fixture.exec()).is_err());
 
     let incomplete = runtime_example::produce_work_limited_prefix()
         .expect("the producer emits a real incomplete result");
     let mut invented_cause = incomplete.clone();
     invented_cause["result"]["cause"] = json!({"type": "invented-cause"});
-    assert!(PlannerResultPair::read(invented_cause).is_err());
+    assert!(PlannerResultPair::read(invented_cause, &fixture.exec()).is_err());
     let mut incomplete_limit_without_fields = incomplete.clone();
     incomplete_limit_without_fields["result"]["cause"] = json!({"type": "limit-reached"});
-    assert!(PlannerResultPair::read(incomplete_limit_without_fields).is_err());
+    assert!(PlannerResultPair::read(incomplete_limit_without_fields, &fixture.exec()).is_err());
     let mut cancelled_without_source = incomplete;
     cancelled_without_source["result"]["cause"] = json!({"type": "cancelled"});
-    assert!(PlannerResultPair::read(cancelled_without_source).is_err());
+    assert!(PlannerResultPair::read(cancelled_without_source, &fixture.exec()).is_err());
 }
 
 #[trace("FSpec-FR-492-AC-22")]
 #[test]
 fn changed_premises_pool_discharge_and_effective_limit_invalidate_prior_evidence() {
-    let pair = PlannerResultPair::read(pair_document()).expect("the pair is valid");
+    let fixture = FixtureContext::new();
+    let pair = PlannerResultPair::read(pair_document(), &fixture.exec())
+        .expect("the pair is valid");
     let result = pair.result().clone();
 
     let mut changed_premise = pair.request().clone();
@@ -193,9 +201,11 @@ fn changed_premises_pool_discharge_and_effective_limit_invalidate_prior_evidence
 #[trace("FR-530-AC-16", "FR-530-AC-18")]
 #[test]
 fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
+    let fixture = FixtureContext::new();
     let prefix = runtime_example::produce_work_limited_prefix()
         .expect("a real planner work limit emits an incomplete prefix");
-    let pair = PlannerResultPair::read(prefix.clone()).expect("the genuine prefix is valid");
+    let pair = PlannerResultPair::read(prefix.clone(), &fixture.exec())
+        .expect("the genuine prefix is valid");
     assert_eq!(pair.result()["value"], "incomplete");
     assert!(pair.result().get("certification").is_none());
     let visited = pair.result()["slots"]
@@ -234,15 +244,17 @@ fn incomplete_result_slots_may_be_a_contiguous_visited_prefix() {
         .as_array_mut()
         .expect("discharge rows")
         .push(unvisited);
-    assert!(PlannerResultPair::read(contradictory).is_err());
+    assert!(PlannerResultPair::read(contradictory, &fixture.exec()).is_err());
 }
 
 #[trace("FR-530-AC-18")]
 #[test]
 fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
+    let fixture = FixtureContext::new();
     let emitted = runtime_example::produce_require_certified_pair()
         .expect("RequireCertified settles the trusted producer evidence");
-    let pair = PlannerResultPair::read(emitted.clone()).expect("the real downgraded result reads");
+    let pair = PlannerResultPair::read(emitted.clone(), &fixture.exec())
+        .expect("the real downgraded result reads");
     assert_eq!(pair.result()["value"], "inconclusive");
     assert_eq!(pair.result()["cause"]["type"], "proof-not-certified");
     assert_eq!(pair.result()["cause"]["certification"], "trusted");
@@ -250,19 +262,26 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
 
     let mut retained_basis = emitted.clone();
     retained_basis["result"]["cause"]["basis"] = json!({"type": "bounded-complete", "depth": 3});
-    assert!(PlannerResultPair::read(retained_basis).is_ok());
+    assert!(PlannerResultPair::read(retained_basis, &fixture.exec()).is_ok());
 
-    let rational = ExactRational::new(
-        Rational::new(Integer::from(1_i64), Integer::from(3_i64)).expect("valid rational"),
-    );
+    let rational = ExactRational::new(fixture_rational(1, 3), fixture.bounds(), fixture.storage())
+        .expect("the exact rational fixture is admitted");
+    let rational_copy = || {
+        ExactRational::new(
+            rational.value().fixture_copy(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the copied exact rational fixture is admitted")
+    };
     let exact_value = ProofBasis::ExactValue {
-        value: rational.clone(),
+        value: rational_copy(),
         entries: vec![ExactEntry {
             initial: 0,
             binding: None,
             instance: None,
             value: ExactOrBounds::Exact {
-                value: rational.clone(),
+                value: rational_copy(),
             },
             extremum: Some(Extremum::Min),
         }],
@@ -271,11 +290,11 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     let mut exact_value_pair = emitted.clone();
     exact_value_pair["result"]["cause"]["basis"] =
         serde_json::to_value(exact_value).expect("writer serializes exact-value basis");
-    assert!(PlannerResultPair::read(exact_value_pair).is_ok());
+    assert!(PlannerResultPair::read(exact_value_pair, &fixture.exec()).is_ok());
 
     let value_bounds = ProofBasis::ValueBounds {
-        lower: rational.clone(),
-        upper: ExactBound::Finite(rational.clone()),
+        lower: rational_copy(),
+        upper: ExactBound::Finite(rational_copy()),
         method: BoundsMethod::BackwardInduction { precision_bits: 8 },
         exploration: BoundsExploration::Complete,
         entries: vec![ExactEntry {
@@ -283,8 +302,8 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
             binding: None,
             instance: None,
             value: ExactOrBounds::Bounds {
-                lower: rational.clone(),
-                upper: ExactBound::Finite(rational.clone()),
+                lower: rational_copy(),
+                upper: ExactBound::Finite(rational_copy()),
             },
             extremum: Some(Extremum::Min),
         }],
@@ -293,17 +312,17 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     let mut value_bounds_pair = emitted.clone();
     value_bounds_pair["result"]["cause"]["basis"] =
         serde_json::to_value(value_bounds).expect("writer serializes value-bounds basis");
-    assert!(PlannerResultPair::read(value_bounds_pair).is_ok());
+    assert!(PlannerResultPair::read(value_bounds_pair, &fixture.exec()).is_ok());
 
     let mut empty_binding = emitted.clone();
     empty_binding["result"]["cause"]["basis"] = serde_json::to_value(ProofBasis::ExactValue {
-        value: rational.clone(),
+        value: rational_copy(),
         entries: vec![ExactEntry {
             initial: 0,
             binding: None,
             instance: None,
             value: ExactOrBounds::Exact {
-                value: rational.clone(),
+                value: rational_copy(),
             },
             extremum: Some(Extremum::Min),
         }],
@@ -319,7 +338,7 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
         "type": "reference",
         "universe": {"package": "model", "path": ["World"], "ordinal": 0}
     });
-    assert!(PlannerResultPair::read(empty_binding.clone()).is_ok());
+    assert!(PlannerResultPair::read(empty_binding.clone(), &fixture.exec()).is_ok());
     let mut excessive_nested_ordinal = empty_binding.clone();
     excessive_nested_ordinal["result"]["cause"]["basis"]["entries"][0]["binding"]["universe"] = json!({
         "package": "model",
@@ -330,11 +349,11 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
         }],
         "ordinal": 0
     });
-    assert!(PlannerResultPair::read(excessive_nested_ordinal).is_err());
+    assert!(PlannerResultPair::read(excessive_nested_ordinal, &fixture.exec()).is_err());
     empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"]["identity"] = json!("ff");
-    assert!(PlannerResultPair::read(empty_binding.clone()).is_err());
+    assert!(PlannerResultPair::read(empty_binding.clone(), &fixture.exec()).is_err());
     empty_binding["result"]["cause"]["basis"]["entries"][0]["binding"] = json!({});
-    assert!(PlannerResultPair::read(empty_binding).is_err());
+    assert!(PlannerResultPair::read(empty_binding, &fixture.exec()).is_err());
 
     let symmetry = AppliedReduction::Symmetry {
         groups: vec![SymmetryClass {
@@ -359,13 +378,13 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
     let mut reduced_pair = emitted.clone();
     reduced_pair["result"]["cause"]["basis"] =
         serde_json::to_value(reduced).expect("writer serializes reduced basis");
-    assert!(PlannerResultPair::read(reduced_pair.clone()).is_ok());
+    assert!(PlannerResultPair::read(reduced_pair.clone(), &fixture.exec()).is_ok());
     let mut null_group = reduced_pair.clone();
     null_group["result"]["cause"]["basis"]["reductions"][0]["groups"][0] = Value::Null;
-    assert!(PlannerResultPair::read(null_group).is_err());
+    assert!(PlannerResultPair::read(null_group, &fixture.exec()).is_err());
     let mut null_stabiliser = reduced_pair;
     null_stabiliser["result"]["cause"]["basis"]["reductions"][0]["stabiliser"][0] = Value::Null;
-    assert!(PlannerResultPair::read(null_stabiliser).is_err());
+    assert!(PlannerResultPair::read(null_stabiliser, &fixture.exec()).is_err());
 
     let mut plugin_reduction_row = emitted.clone();
     plugin_reduction_row["result"]["cause"]["basis"] = json!({
@@ -376,34 +395,35 @@ fn proof_not_certified_accepts_absent_or_retained_writer_basis() {
             "row": "plugin-row"
         }]
     });
-    assert!(PlannerResultPair::read(plugin_reduction_row).is_err());
+    assert!(PlannerResultPair::read(plugin_reduction_row, &fixture.exec()).is_err());
 
     let mut witnessed = emitted.clone();
     witnessed["result"]["cause"]["basis"] = serde_json::to_value(ProofBasis::Witness {
         sources: vec![WitnessSource::Unrolled { depth: 9 }],
     })
     .expect("writer serializes witnessed basis");
-    assert!(PlannerResultPair::read(witnessed.clone()).is_ok());
+    assert!(PlannerResultPair::read(witnessed.clone(), &fixture.exec()).is_ok());
     witnessed["result"]["cause"]["basis"]["sources"][0]["depth"] = json!("not-a-number");
-    assert!(PlannerResultPair::read(witnessed).is_err());
+    assert!(PlannerResultPair::read(witnessed, &fixture.exec()).is_err());
 
     let mut impossible_basis = emitted;
     impossible_basis["result"]["cause"]["basis"] = json!("decisive-witness");
-    assert!(PlannerResultPair::read(impossible_basis).is_err());
+    assert!(PlannerResultPair::read(impossible_basis, &fixture.exec()).is_err());
     let mut oversized_checks = runtime_example::produce_require_certified_pair()
         .expect("RequireCertified emits a real cause");
     oversized_checks["result"]["cause"]["basis"] =
         json!({"type": "bounded-proof", "checks": u64::from(u32::MAX) + 1});
-    assert!(PlannerResultPair::read(oversized_checks).is_err());
+    assert!(PlannerResultPair::read(oversized_checks, &fixture.exec()).is_err());
     let mut null_witness = runtime_example::produce_require_certified_pair()
         .expect("RequireCertified emits a real cause");
     null_witness["result"]["cause"]["basis"] = json!({"type": "witnessed", "sources": [null]});
-    assert!(PlannerResultPair::read(null_witness).is_err());
+    assert!(PlannerResultPair::read(null_witness, &fixture.exec()).is_err());
 }
 
 #[trace("FR-530-AC-18")]
 #[test]
 fn fairness_transfer_cause_uses_the_canonical_fairness_operation_wire_shape() {
+    let fixture = FixtureContext::new();
     let mut canonical = pair_document();
     canonical["result"]["value"] = json!("inconclusive");
     canonical["result"]["basis"] = json!("unsettled");
@@ -426,7 +446,7 @@ fn fairness_transfer_cause_uses_the_canonical_fairness_operation_wire_shape() {
             }
         }
     });
-    assert!(PlannerResultPair::read(canonical.clone()).is_ok());
+    assert!(PlannerResultPair::read(canonical.clone(), &fixture.exec()).is_ok());
 
     canonical["result"]["cause"]["constraint"] = json!({
         "kind": "weak",
@@ -434,23 +454,25 @@ fn fairness_transfer_cause_uses_the_canonical_fairness_operation_wire_shape() {
         "context": {"package": "model", "node": "T"},
         "operation": "send"
     });
-    assert!(PlannerResultPair::read(canonical).is_err());
+    assert!(PlannerResultPair::read(canonical, &fixture.exec()).is_err());
 }
 
 #[trace("FR-530-AC-16", "FSpec-FR-492-AC-21")]
 #[test]
 fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
+    let fixture = FixtureContext::new();
     let valid = pair_document();
-    let pair = PlannerResultPair::read(valid.clone()).expect("the real pair is structurally valid");
+    let pair = PlannerResultPair::read(valid.clone(), &fixture.exec())
+        .expect("the real pair is structurally valid");
     runtime_example::validate_pair(valid.clone()).expect("the planner admits its selected links");
 
     let mut missing = valid.clone();
     missing["request"]["guarantees"] = json!([]);
-    assert!(PlannerResultPair::read(missing).is_err());
+    assert!(PlannerResultPair::read(missing, &fixture.exec()).is_err());
 
     let mut out_of_range = valid.clone();
     out_of_range["result"]["discharge"]["discharges"][0]["by"]["guarantee"] = json!(9);
-    assert!(PlannerResultPair::read(out_of_range).is_err());
+    assert!(PlannerResultPair::read(out_of_range, &fixture.exec()).is_err());
 
     let mut duplicate_slot = valid.clone();
     let first = duplicate_slot["result"]["discharge"]["discharges"][0].clone();
@@ -458,7 +480,7 @@ fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
         .as_array_mut()
         .expect("result rows")
         .push(first);
-    assert!(PlannerResultPair::read(duplicate_slot).is_err());
+    assert!(PlannerResultPair::read(duplicate_slot, &fixture.exec()).is_err());
 
     let guarantee_row = valid["result"]["discharge"]["discharges"]
         .as_array()
@@ -474,7 +496,7 @@ fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
     let mut wrong_slot = valid.clone();
     wrong_slot["result"]["discharge"]["discharges"][guarantee_row]["slot"] =
         json!(wrong_slot_index);
-    assert!(PlannerResultPair::read(wrong_slot).is_err());
+    assert!(PlannerResultPair::read(wrong_slot, &fixture.exec()).is_err());
 
     let original_request = pair.request().clone();
     let original_guarantee = valid["result"]["discharge"]["discharges"][guarantee_row]["by"]
@@ -491,7 +513,7 @@ fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
     let mut wrong_but_in_range = valid;
     wrong_but_in_range["result"]["discharge"]["discharges"][guarantee_row]["by"]["guarantee"] =
         json!(substitute_guarantee);
-    let forged = PlannerResultPair::read(wrong_but_in_range.clone())
+    let forged = PlannerResultPair::read(wrong_but_in_range.clone(), &fixture.exec())
         .expect("the changed reference remains in range");
     assert_eq!(
         forged
@@ -509,15 +531,18 @@ fn guarantee_references_must_resolve_to_the_exact_unique_request_discharge() {
 #[trace("FR-530-AC-17", "FR-530-AC-18", "FSpec-FR-492-AC-22")]
 #[test]
 fn stale_classification_never_rewrites_the_retained_result() {
+    let fixture = FixtureContext::new();
     let (document, reference) = runtime_example::produce_with_reference()
         .expect("the real producer and independent FR-492 route settle");
-    let pair = PlannerResultPair::read(document.clone()).expect("the pair is valid");
+    let pair = PlannerResultPair::read(document.clone(), &fixture.exec())
+        .expect("the pair is valid");
     let result = pair.result().clone();
     assert_eq!(pair.result(), &reference);
     assert_eq!(pair.result()["value"], "proved");
 
     let failed = runtime_example::produce_unsupported().expect("unsupported premise path settles");
-    let failed = PlannerResultPair::read(failed).expect("the failed premise pair reads back");
+    let failed = PlannerResultPair::read(failed, &fixture.exec())
+        .expect("the failed premise pair reads back");
     assert_eq!(
         failed
             .freshness(Some(failed.request()))
@@ -531,7 +556,7 @@ fn stale_classification_never_rewrites_the_retained_result() {
 
     let (refuted_document, refuted_reference) = runtime_example::produce_refuted_with_reference()
         .expect("the real interface mismatch produces a counterexample");
-    let refuted = PlannerResultPair::read(refuted_document)
+    let refuted = PlannerResultPair::read(refuted_document, &fixture.exec())
         .expect("the refuted pair reads back with its counterexample");
     assert_eq!(
         refuted
@@ -556,6 +581,7 @@ fn stale_classification_never_rewrites_the_retained_result() {
 #[trace("FR-530-AC-16", "FSpec-FR-492-AC-20")]
 #[test]
 fn a_selected_guarantee_discharge_row_must_be_present_and_name_the_guarantee() {
+    let fixture = FixtureContext::new();
     let valid = pair_document();
     let rows = valid["result"]["discharge"]["discharges"]
         .as_array()
@@ -570,7 +596,7 @@ fn a_selected_guarantee_discharge_row_must_be_present_and_name_the_guarantee() {
         .as_array_mut()
         .expect("discharge rows")
         .remove(slot_three);
-    assert!(PlannerResultPair::read(deleted.clone()).is_err());
+    assert!(PlannerResultPair::read(deleted.clone(), &fixture.exec()).is_err());
     assert!(runtime_example::validate_pair(deleted).is_err());
 
     let mut environment = valid.clone();
@@ -584,8 +610,10 @@ fn a_selected_guarantee_discharge_row_must_be_present_and_name_the_guarantee() {
 #[trace("FR-530-AC-18")]
 #[test]
 fn bounded_extent_and_bounds_survive_the_pair_round_trip() {
+    let fixture = FixtureContext::new();
     let document = runtime_example::produce_bounded_pool_entry().expect("the pool entry settles");
-    let pair = PlannerResultPair::read(document.clone()).expect("the pair is admitted");
+    let pair = PlannerResultPair::read(document.clone(), &fixture.exec())
+        .expect("the pair is admitted");
     assert_eq!(pair.to_wire(), document);
     let bounds = json!([{"max_depth": 3}]);
     assert_eq!(

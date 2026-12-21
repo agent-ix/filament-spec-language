@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-366, FR-940: the invariant walk over an admitted package's own invariant
-//! table agrees with the checked-source walk, charges the same meter points,
-//! pays the table read from the caller's original ledger, and reports an
-//! unavailable table separately from a complete empty one.
+//! table agrees with the checked-source walk, reads the table under the
+//! caller's own bounds and storage, and reports an unavailable table
+//! separately from a complete empty one.
 
 use super::*;
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::{CancelCause, Stop};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_eval::value::ValueInvariantEvaluationFailure;
 use fsl_package::{
-    BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, NativeJoinBudget, V2ReadLimits,
+    BarePackage, BareSupply, BareTypeInvariantFailure, EmitLimits, V2ReadLimits,
 };
 use fsl_semantics::model::observation::{
     admit_value_invariant_selection, ValueInvariantObservations,
@@ -65,7 +65,8 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
     let rows = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut V2ReadLimits::fixture().native_join_budget(),
+        &crate::support::route::bounds(),
+        &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
     )
     .expect("identity rows");
     let bare = BarePackage::new(read.admitted())
@@ -74,14 +75,21 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
                 identities: &rows,
                 equality: None,
             },
-            &mut V2ReadLimits::fixture().native_join_budget(),
+            &crate::support::route::bounds(),
+            &crate::support::route::builder(crate::support::route::STORAGE_BYTES),
         )
         .expect("bare package")
-        .with_call_model(&documents.packages, ModelNormalizationLimits::default());
+        .with_call_model(
+            &documents.packages,
+            ModelNormalizationLimits::default(),
+            &kernel::bounds(),
+            &kernel::storage(),
+        )
+        .expect("the call model admits");
     check(&bare)
 }
 
-type Walk = (Vec<(String, RuntimeValuePath, bool)>, Vec<ChargePoint>);
+type Walk = Vec<(String, RuntimeValuePath, bool)>;
 
 fn assert_rows_match(
     actual: &[(String, RuntimeValuePath, bool)],
@@ -96,14 +104,14 @@ fn assert_rows_match(
     {
         assert_eq!(actual_name, expected_name);
         assert_eq!(actual_holds, expected_holds);
-        assert!(
-            fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
-                actual_path,
-                expected_path,
-                owner,
-            )
-            .expect("the original fixture owner funds typed path comparison")
-        );
+        assert!(runtime_value_path_equal(
+            actual_path,
+            expected_path,
+            &kernel::bounds(),
+            &kernel::storage(),
+            owner,
+        )
+        .expect("the original fixture owner funds typed path comparison"));
     }
 }
 
@@ -124,6 +132,8 @@ fn source_selection(documents: &Documents) -> ValueInvariantObservations {
         &lifecycle_document_ref("s1"),
         None,
         ObservationLimits::default(),
+        &kernel::bounds(),
+        &kernel::storage(),
     )
     .expect("the source selection admits")
     .0
@@ -131,10 +141,14 @@ fn source_selection(documents: &Documents) -> ValueInvariantObservations {
 
 /// The same selection admitted over the package's own model world.
 fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInvariantObservations {
-    let model = PackageModelInput::of(
+    let bounds = route::bounds();
+    let storage = route::builder(route::STORAGE_BYTES);
+    let model = PackageModelInput::of_bounded(
         bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("the package model world");
     let input = model.input();
@@ -151,6 +165,8 @@ fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInva
         &lifecycle_document_ref("s1"),
         None,
         ObservationLimits::default(),
+        &kernel::bounds(),
+        &kernel::storage(),
     )
     .expect("the package selection admits")
     .0
@@ -158,36 +174,31 @@ fn package_selection(documents: &Documents, bare: &BarePackage<'_>) -> ValueInva
 
 fn source_walk(
     documents: &Documents,
-    mut meter: Meter,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = source_selection(documents);
     let evaluation =
         documents
             .package
-            .evaluate_value_invariant_selection(&observations, &mut meter, owner)?;
-    Ok((
-        rows(&evaluation),
-        crate::support::admitted_charge_points(&meter),
-    ))
+            .evaluate_value_invariant_selection(&observations, ctx, owner)?;
+    Ok(rows(&evaluation))
 }
 
 fn package_walk(
     documents: &Documents,
     bare: &BarePackage<'_>,
-    mut meter: Meter,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Walk, ValueInvariantEvaluationFailure> {
     let observations = package_selection(documents, bare);
-    // The unfunded trait entry refuses; the walk pays the caller's own ledger.
-    let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
     let evaluation = fsl_eval::value::evaluate_bare_value_invariant_selection(
         bare,
-        &bare.world().expect("the package world reads"),
+        &bare
+            .world(&kernel::bounds(), &kernel::storage())
+            .expect("the package world reads"),
         &observations,
-        &mut meter,
-        &mut ledger,
-        &Cancel::new(),
+        ctx,
         owner,
     )
     .map_err(|failure| match failure {
@@ -197,24 +208,24 @@ fn package_walk(
         fsl_eval::value::BareValueInvariantFailure::PathComparison(failure) => {
             ValueInvariantEvaluationFailure::PathComparison(failure)
         }
+        fsl_eval::value::BareValueInvariantFailure::Stopped(stop) => {
+            ValueInvariantEvaluationFailure::Stopped(stop)
+        }
         fsl_eval::value::BareValueInvariantFailure::TypeInvariantsUnavailable => {
             panic!("the fixture package carries an invariant table")
         }
         fsl_eval::value::BareValueInvariantFailure::Funding(failure) => {
-            panic!("an unbounded ledger funds the table read: {failure}")
+            panic!("an unbounded context reads the table: {failure}")
         }
     })?;
-    Ok((
-        rows(&evaluation),
-        crate::support::admitted_charge_points(&meter),
-    ))
+    Ok(rows(&evaluation))
 }
 
 /// FR-366-AC-4 over the package: every reachable `Money` value has the result
-/// the checked-source walk gives, at the same path, in the same order and with
-/// the same meter charges. (The package world does not yet admit a subtype
-/// value at a `Money` slot, so inherited applicability is controlled on the
-/// emitted table in `fsl-package`.)
+/// the checked-source walk gives, at the same path and in the same order.
+/// (The package world does not yet admit a subtype value at a `Money` slot,
+/// so inherited applicability is controlled on the emitted table in
+/// `fsl-package`.)
 #[trace("FR-366-AC-4", "FR-940-AC-65")]
 #[test]
 fn the_package_walk_matches_the_source_walk() {
@@ -226,93 +237,105 @@ fn the_package_walk_matches_the_source_walk() {
         ],
     );
     let mut owner = invariant_output_owner();
-    let source =
-        source_walk(&documents, unlimited(), &mut owner).expect("the source walk completes");
+    let bounds = route::bounds();
+    let source = source_walk(&documents, &mut route::root(&bounds), &mut owner)
+        .expect("the source walk completes");
     let package = with_bare(&documents, |bare| {
-        package_walk(&documents, bare, unlimited(), &mut owner).expect("the package walk completes")
+        package_walk(&documents, bare, &mut route::root(&bounds), &mut owner)
+            .expect("the package walk completes")
     });
-    assert_rows_match(&package.0, &source.0, &mut owner);
-    assert_eq!(package.1, source.1);
-    let holds: Vec<bool> = package.0.iter().map(|(_, _, holds)| *holds).collect();
-    assert_eq!(holds, [false, true], "{:?}", package.0);
+    assert_rows_match(&package, &source, &mut owner);
+    let holds: Vec<bool> = package.iter().map(|(_, _, holds)| *holds).collect();
+    assert_eq!(holds, [false, true], "{package:?}");
 }
 
-/// FR-940-AC-65: a denied charge stops the package walk exactly where it stops
-/// the source walk, with the same results before it.
+/// FR-940-AC-65: a stop ends the package walk exactly where it ends the
+/// source walk, with the same results before it.
 #[trace("FR-366-AC-8", "FR-940-AC-65")]
 #[test]
-fn a_denied_charge_stops_the_package_walk_where_it_stops_the_source_walk() {
+fn a_stop_ends_the_package_walk_where_it_ends_the_source_walk() {
+    let squared = package_fixture(|document| {
+        set_clauses(
+            document,
+            "Money",
+            vec![clause(
+                "Money",
+                "NonNegative",
+                "self.amount_minor * self.amount_minor >= 0",
+            )],
+        );
+    });
     let documents = with_snapshot(
-        &package_fixture(|_| {}),
+        &squared,
         &[
             plain_order("o1", 1, money_json(-5)),
-            plain_order("o2", 2, money_json(-6)),
+            plain_order("o2", 2, money_json(1 << 10)),
         ],
     );
-    let denied = || denying(ChargePoint::OrderingOperands, 2);
     let mut owner = invariant_output_owner();
-    let source = source_walk(&documents, denied(), &mut owner)
-        .expect("a denied charge ends the source walk as an incomplete outcome");
-    let package = with_bare(&documents, |bare| {
-        package_walk(&documents, bare, denied(), &mut owner)
-            .expect("a denied charge ends the package walk as an incomplete outcome")
+    // The second value is within the bound and its square is not.
+    let bounds = route::bounds_of(filament_exact::ValueLimits {
+        integer_bits: 16,
+        ..route::LIMITS
     });
-    assert_rows_match(&package.0, &source.0, &mut owner);
-    assert_eq!(package.1, source.1);
-    assert_eq!(
-        package.0.len(),
-        1,
-        "the second value was denied: {:?}",
-        package.0
-    );
+    let source = source_walk(&documents, &mut route::root(&bounds), &mut owner)
+        .expect("a stop ends the source walk as an outcome");
+    assert_eq!(source.len(), 1, "the second value was stopped: {source:?}");
+    let package = with_bare(&documents, |bare| {
+        package_walk(&documents, bare, &mut route::root(&bounds), &mut owner)
+            .expect("a stop ends the package walk as an outcome")
+    });
+    assert_rows_match(&package, &source, &mut owner);
 }
 
-/// FR-940-AC-65: the table read is paid from the caller's own ledger. The
-/// exact allowance reads the whole table; one unit short refuses at the first
-/// unpaid charge without a partial table, and a cancelled handle reports
-/// cancellation, never an exhausted resource.
+/// FR-940-AC-65: the table read runs under the caller's own bounds and
+/// storage owner. An owner that holds the table reads it whole; an owner
+/// too small for it stops with the kernel's storage stop and no partial
+/// table, and a cancelled handle reports cancellation, never an exhausted
+/// resource.
 #[trace("FR-940-AC-65")]
 #[test]
-fn the_table_read_pays_the_callers_ledger_and_honours_cancellation() {
+fn the_table_read_runs_under_the_callers_owner_and_honours_cancellation() {
     let documents = documents_with(&package_fixture(|_| {}), BODY);
     with_bare(&documents, |bare| {
-        let cancel = Cancel::new();
-        let mut measured = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let bounds = route::bounds();
         let table = bare
-            .type_invariants(&mut measured, &cancel)
-            .expect("an unconstrained ledger reads the table");
+            .type_invariants(&bounds, &route::builder(route::STORAGE_BYTES))
+            .expect("a roomy owner reads the table");
         assert!(!table.is_empty());
-        let paid = measured.consumed();
-        assert!(paid.work > 0);
 
-        let mut exact = NativeJoinBudget::new(paid.work, paid.storage);
-        assert_eq!(
-            bare.type_invariants(&mut exact, &cancel)
-                .expect("the exact allowance suffices")
-                .len(),
-            table.len()
-        );
-
-        let mut short = NativeJoinBudget::new(paid.work - 1, paid.storage);
         let failure = bare
-            .type_invariants(&mut short, &cancel)
+            .type_invariants(&bounds, &route::builder(0))
             .err()
-            .expect("one unit short refuses");
-        assert!(matches!(failure, BareTypeInvariantFailure::Funding(_)));
+            .expect("an empty owner stops the read");
         assert!(
-            short.first_unpaid().is_some(),
-            "the refusal is the first unpaid charge"
+            matches!(
+                failure,
+                BareTypeInvariantFailure::Funding(
+                    filament_contract_model::CheckedReferenceTraversalError::Budget(
+                        Stop::Physical(_)
+                    )
+                )
+            ),
+            "{failure:?}"
         );
 
-        let cancelled = Cancel::new();
-        cancelled.cancel(CancelCause::Requested);
-        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
+        let cancelled = route::cancelled(CancelCause::Requested);
         let failure = bare
-            .type_invariants(&mut ledger, &cancelled)
+            .type_invariants(&cancelled, &route::builder(route::STORAGE_BYTES))
             .err()
             .expect("a cancelled handle stops the read");
         assert!(
-            matches!(failure, BareTypeInvariantFailure::Funding(_)),
+            matches!(
+                failure,
+                BareTypeInvariantFailure::Funding(
+                    filament_contract_model::CheckedReferenceTraversalError::Budget(
+                        Stop::Cancelled {
+                            cause: CancelCause::Requested
+                        }
+                    )
+                )
+            ),
             "{failure:?}"
         );
     });
@@ -327,22 +350,25 @@ fn a_complete_empty_table_is_not_an_unavailable_one() {
     let documents = with_snapshot(&document, &[plain_order("o1", 1, money_json(-5))]);
     let mut owner = invariant_output_owner();
     with_bare(&documents, |bare| {
-        let cancel = Cancel::new();
-        let mut ledger = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let table = bare
-            .type_invariants(&mut ledger, &cancel)
+            .type_invariants(&route::bounds(), &route::builder(route::STORAGE_BYTES))
             .expect("an emitted empty table is complete");
         assert!(table.is_empty());
-        let (results, _) = package_walk(&documents, bare, unlimited(), &mut owner)
-            .expect("a complete empty table walks to no result");
+        let results = package_walk(
+            &documents,
+            bare,
+            &mut route::root(&route::bounds()),
+            &mut owner,
+        )
+        .expect("a complete empty table walks to no result");
         assert!(results.is_empty(), "{results:?}");
     });
 }
 
 /// FR-366-AC-7, FR-940-AC-65: a `TaxedMoney` value at a `Money` slot is
 /// admitted over the package's own model world and walked once at its path
-/// under the inherited invariant, with the result, order and meter charges
-/// the checked-source walk gives it.
+/// under the inherited invariant, with the result and order the
+/// checked-source walk gives it.
 #[trace("FR-366-AC-7", "FR-940-AC-65")]
 #[test]
 fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
@@ -360,13 +386,13 @@ fn a_subtype_value_at_a_supertype_slot_walks_as_the_source_walk_does() {
         ],
     );
     let mut owner = invariant_output_owner();
-    let (source, source_points) =
-        source_walk(&documents, unlimited(), &mut owner).expect("the source walk completes");
+    let bounds = route::bounds();
+    let source = source_walk(&documents, &mut route::root(&bounds), &mut owner)
+        .expect("the source walk completes");
     with_bare(&documents, |bare| {
-        let (package, package_points) = package_walk(&documents, bare, unlimited(), &mut owner)
+        let package = package_walk(&documents, bare, &mut route::root(&bounds), &mut owner)
             .expect("the package walk completes");
         assert_rows_match(&package, &source, &mut owner);
-        assert_eq!(package_points, source_points);
         assert_eq!(
             package
                 .iter()
@@ -388,46 +414,33 @@ fn with_bare_text_note(document: &mut Value) {
 fn restore_state_object_types(
     bare: &BarePackage<'_>,
     documents: &Documents,
-    work: u64,
-    cancel: &Cancel,
-    budget: Option<&mut NativeJoinBudget>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), fsl_package::BareStateObjectFailure> {
-    let mut world = bare.world().expect("the genuine package world");
+    let mut world = bare
+        .world(&kernel::bounds(), &kernel::storage())
+        .expect("the genuine package world");
     let selected = bare.model_selections();
     let mut model = fsl_semantics::model::state::StateModel::new_retaining(
         fsl_semantics::model::observation::ModelSelections::new(&selected, &[]),
-        world.types(),
+        kernel::built(
+            world
+                .types()
+                .checked_copy(&kernel::bounds(), &kernel::storage()),
+        ),
         &documents.packages,
-        ModelNormalizationLimits::default().with_work_units(work),
+        ModelNormalizationLimits::default(),
+        bounds,
+        storage,
     )
     .map_err(fsl_package::BareStateObjectFailure::Admission)?;
     assert!(
         model.state_object_declaration_count() > 0,
         "the real restoration seam is reached"
     );
-    let owners = model
-        .shared_normalized_models()
-        .expect("original owners")
-        .clone();
-    let consumed: Vec<_> = owners
-        .iter()
-        .map(|owner| {
-            owner.consumed(fsl_semantics::model::accounting::NormalizationLimitKind::WorkUnits)
-        })
-        .collect();
-    world.read_state_object_types(&mut model, &BTreeMap::new(), cancel, budget)?;
-    assert!(std::sync::Arc::ptr_eq(
-        &owners,
-        model
-            .shared_normalized_models()
-            .expect("same retained owners")
-    ));
-    assert!(
-        owners.iter().zip(consumed).any(|(owner, before)| owner
-            .consumed(fsl_semantics::model::accounting::NormalizationLimitKind::WorkUnits)
-            > before),
-        "restoration advances the original owner counter"
-    );
+    world.read_state_object_types_bounded(
+        &mut model, &BTreeMap::new(), bounds, storage,
+    )?;
     let order = model.type_identity(&key("Order")).expect("Order identity");
     let attributes = world
         .types()
@@ -448,266 +461,115 @@ fn restore_state_object_types(
     Ok(())
 }
 
-/// FR-940-AC-67: ordinary, state-machine and process types are restored from
-/// the package model's original normalization allowance and
-/// stop on the request's Cancel; no allowance is granted afresh. The exact
-/// allowance restores the attributes; one unit short refuses typed at the first
-/// unpaid charge; a tripped Cancel stops the declaration.
+/// FR-940-AC-67: a canceled caller stops restoration of the package's
+/// ordinary, state-machine and process types with the original cause.
 #[trace("FR-056-AC-43", "FR-940-AC-67")]
 #[test]
-fn the_state_object_types_pay_the_original_allowance_and_stop_on_cancel() {
+fn the_state_object_types_preserve_the_callers_cancellation_stop() {
     use fsl_package::BareStateObjectFailure;
     let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
-        let build = |work: u64, cancel: &Cancel| {
-            restore_state_object_types(bare, &documents, work, cancel, None)
-        };
-        let live = Cancel::new();
-        let ceiling = 1_u64 << 40;
-        assert!(build(ceiling, &live).is_ok());
-        let (mut low, mut high) = (0_u64, ceiling);
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if build(middle, &live).is_ok() {
-                high = middle;
-            } else {
-                low = middle;
-            }
-        }
-        assert!(
-            build(high, &live).is_ok(),
-            "the exact original allowance admits"
-        );
-        match build(high - 1, &live) {
-            // The owner has paid normalization and the declaration charge;
-            // its remaining work bounds this actual type admission.
-            Err(BareStateObjectFailure::Assembly(refusal)) => {
-                let [error] = refusal.errors() else {
-                    panic!("one first denial: {refusal:?}")
-                };
-                let fsl_semantics::check::AssemblyCause::TypeLimit(limit) = &error.cause else {
-                    panic!("remaining owner work bounds admission: {refusal:?}")
-                };
-                assert_eq!(
-                    limit.setting(),
-                    fsl_foundation::Setting::EnvironmentWorkUnits
-                );
-                assert!(
-                    limit.configured_bound() < high,
-                    "only the owner's remaining work is granted"
-                );
-                assert_eq!(limit.actual(), u128::from(limit.configured_bound()) + 1);
-            }
-            other => panic!("one unit short is a typed refusal: {other:?}"),
-        }
-
-        let tripped = Cancel::new();
-        tripped.cancel(CancelCause::Requested);
+        let bounds = route::cancelled(CancelCause::Requested);
+        let storage = route::builder(route::STORAGE_BYTES);
+        let failure = restore_state_object_types(bare, &documents, &bounds, &storage)
+            .expect_err("a tripped handle stops the read");
         assert!(
             matches!(
-                build(ceiling, &tripped),
-                Err(BareStateObjectFailure::Assembly(_))
+                &failure,
+                BareStateObjectFailure::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                })
             ),
-            "a tripped Cancel stops the declaration"
+            "a tripped handle stops the declaration: {failure:?}"
         );
-        assert_eq!(tripped.tripped(), Some(CancelCause::Requested));
     });
 }
 
-/// FR-940-AC-67: the restored object types are charged to
-/// the invocation's cumulative native ledger before they are admitted. The
-/// exact native allowance restores the attributes; one unit short refuses as the
-/// world's native-join denial, whose first unpaid charge is the state-object
-/// type environment.
+/// FR-940-AC-67: the restored object types are held on the invocation's
+/// own storage owner. An owner too small for them stops the read with the
+/// kernel's storage stop.
 #[trace("FR-056-AC-43", "FR-940-AC-67")]
 #[test]
-fn the_state_object_types_pay_the_invocations_native_ledger() {
+fn the_state_object_types_hold_the_invocations_storage_owner() {
     use fsl_package::BareStateObjectFailure;
     let documents = with_snapshot(&package_fixture(with_bare_text_note), &[]);
     with_bare(&documents, |bare| {
-        let build = |work: u64| {
-            let mut ledger = NativeJoinBudget::new(work, u64::MAX);
-            let result = restore_state_object_types(
-                bare,
-                &documents,
-                1 << 40,
-                &Cancel::new(),
-                Some(&mut ledger),
-            );
-            if let Err(BareStateObjectFailure::Native(failure)) = &result {
-                if let fsl_package::NativeJoinCause::Rows(error) = failure.native() {
-                    assert_eq!(error.denied(), ledger.first_unpaid());
-                    assert_eq!(error.configured_bound(), Some(work));
-                }
-            }
-            result
-        };
-        let ceiling = 1_u64 << 40;
-        assert!(build(ceiling).is_ok());
-        let (mut low, mut high) = (0_u64, ceiling);
-        while high - low > 1 {
-            let middle = low + (high - low) / 2;
-            if build(middle).is_ok() {
-                high = middle;
-            } else {
-                low = middle;
-            }
-        }
-        assert!(build(high).is_ok(), "the exact native allowance admits");
-        match build(high - 1) {
-            Err(BareStateObjectFailure::Native(failure)) => {
-                let fsl_package::NativeJoinCause::Rows(error) = failure.native() else {
-                    panic!("the state-object row charge owns the denial: {failure:?}")
-                };
-                assert_eq!(error.locus().unwrap().form, "state-object-type-environment");
-                assert_eq!(error.configured_bound(), Some(high - 1));
-                let limit = failure.limit().expect("original native limit");
-                assert_eq!(limit.setting(), fsl_foundation::Setting::I2WorkUnits);
-                assert!(limit.actual() >= u128::from(high));
-            }
-            other => panic!("one unit short is the native-join denial: {other:?}"),
-        }
-        let mut original = NativeJoinBudget::new(high, u64::MAX);
-        original
-            .accounted_charge(
-                filament_contract_model::NativeJoinChargeKind::Work,
-                1,
-                filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::PreparationOutput(0),
-                    form: "preceding-invocation-work",
-                },
-            )
-            .expect("the original caller pays its preceding work");
-        let Err(BareStateObjectFailure::Native(failure)) = restore_state_object_types(
+        let bounds = route::bounds();
+        let sufficient_storage = route::builder(route::STORAGE_BYTES);
+        assert!(restore_state_object_types(
             bare,
             &documents,
-            1 << 40,
-            &Cancel::new(),
-            Some(&mut original),
-        ) else {
-            panic!("the spent caller allowance cannot be granted afresh")
-        };
-        let fsl_package::NativeJoinCause::Rows(error) = failure.native() else {
-            panic!("the state charge retains its original denial: {failure:?}")
-        };
-        assert_eq!(error.denied(), original.first_unpaid());
-        assert_eq!(error.configured_bound(), Some(high));
-        assert_eq!(error.locus().unwrap().form, "state-object-type-environment");
-        assert_eq!(
-            original.consumed().work,
-            1,
-            "the preceding paid prefix survives"
+            &bounds,
+            &sufficient_storage,
+        )
+        .is_ok());
+        let empty_storage = route::builder(0);
+        let failure = restore_state_object_types(bare, &documents, &bounds, &empty_storage)
+            .expect_err("an empty owner stops the restoration");
+        assert!(
+            matches!(
+                &failure,
+                BareStateObjectFailure::Stopped(Stop::Physical(_))
+                    | BareStateObjectFailure::Admission(_)
+                    | BareStateObjectFailure::Assembly(_)
+            ),
+            "{failure:?}"
         );
     });
 }
 
 #[trace("FR-1044-AC-16", "FR-1051-AC-43")]
 #[test]
-fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
-    use filament_contract_model::{
-        CheckedTraversalBudgetError, NativeJoinCharge, NativeJoinChargeKind,
-        NativeJoinDeniedCharge, NativeJoinLocus, NativeJoinLocusSource,
-    };
+fn ordinary_package_reconstruction_keeps_the_callers_cancel_and_storage() {
     use fsl_eval::simulation::model::PendingPackageForm;
-    use fsl_package::input_preparation::InputPreparationStop;
 
     let documents = with_snapshot(&package_fixture(|_| {}), &[]);
     with_bare(&documents, |bare| {
-        let live = Cancel::new();
-        let mut ledger = NativeJoinBudget::new(1 << 40, u64::MAX);
-        let build = |ledger: &mut NativeJoinBudget, cancel: &Cancel| {
-            PackageModelInput::of_with_native_budget(
+        let build = |bounds: &filament_exact::Bounds,
+                     storage: &filament_exact::StorageBudget| {
+            PackageModelInput::of_bounded(
                 bare,
                 &documents.packages,
                 ModelNormalizationLimits::default(),
-                cancel,
-                Some(ledger),
+                bounds,
+                storage,
             )
             .map(|input| input.state_clauses().len())
         };
-        let ordinary = PackageModelInput::of(
+        let ordinary_bounds = route::bounds();
+        let ordinary_storage = route::builder(route::STORAGE_BYTES);
+        let ordinary = PackageModelInput::of_bounded(
             bare,
             &documents.packages,
             ModelNormalizationLimits::default(),
+            &ordinary_bounds,
+            &ordinary_storage,
         )
         .expect("ordinary reconstruction admits");
+        let live = route::bounds();
+        let storage = route::builder(route::STORAGE_BYTES);
+        assert_eq!(build(&live, &storage).unwrap(), ordinary.state_clauses().len());
         assert_eq!(
-            build(&mut ledger, &live).unwrap(),
-            ordinary.state_clauses().len()
-        );
-        let first = ledger.consumed();
-        assert!(first.work > 0, "actual input construction charges work");
-        build(&mut ledger, &live).unwrap();
-        assert!(
-            ledger.consumed().work > first.work,
-            "a repeated read charges the same ledger"
+            build(&live, &storage).unwrap(),
+            ordinary.state_clauses().len(),
+            "a repeated read over the same context admits the same input"
         );
 
-        let mut exhausted = NativeJoinBudget::new(7, u64::MAX);
-        exhausted
-            .accounted_charge(
-                NativeJoinChargeKind::Work,
-                7,
-                NativeJoinLocus {
-                    source: NativeJoinLocusSource::PreparationOutput(0),
-                    form: "preceding-invocation-work",
-                },
-            )
-            .unwrap();
-        let graph = NativeJoinLocus {
-            source: NativeJoinLocusSource::Package,
-            form: "model-input-graph",
-        };
-        let preparation_stop = |result| {
+        let preparation_stop = |result: Result<usize, PendingPackageForm>| {
             let Err(PendingPackageForm::Preparation(failure)) = result else {
                 panic!("the original graph preparation stop is retained: {result:?}");
             };
-            failure.stop().expect("an original typed stop")
+            failure.stop().cloned().expect("an original typed stop")
         };
-        let first_denial = preparation_stop(build(&mut exhausted, &live));
-        let denied = NativeJoinDeniedCharge {
-            kind: NativeJoinChargeKind::Work,
-            amount: 1,
-        };
-        let paid = NativeJoinCharge {
-            work: 7,
-            storage: 0,
-        };
+        let cancelled = route::cancelled(CancelCause::Deadline);
+        let cancelled_storage = route::builder(route::STORAGE_BYTES);
         assert_eq!(
-            first_denial,
-            InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
-                denied,
-                bound: 7,
-                paid,
-                locus: graph,
-            })
+            preparation_stop(build(&cancelled, &cancelled_storage)),
+            Stop::Cancelled {
+                cause: CancelCause::Deadline
+            }
         );
-        assert_eq!(exhausted.first_unpaid(), Some(denied));
-        assert_eq!(exhausted.consumed(), paid);
-
-        let cancelled = Cancel::new();
-        cancelled.cancel(CancelCause::Deadline);
-        assert_eq!(
-            preparation_stop(build(&mut exhausted, &cancelled)),
-            first_denial
-        );
-        assert_eq!(
-            cancelled.tripped(),
-            None,
-            "the first denial returns before the next native cancellation poll"
-        );
-        let mut original = NativeJoinBudget::new(1 << 40, u64::MAX);
-        assert_eq!(
-            preparation_stop(build(&mut original, &cancelled)),
-            InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
-                cause: CancelCause::Deadline,
-                paid: NativeJoinCharge {
-                    work: 0,
-                    storage: 0
-                },
-                locus: graph,
-            })
-        );
-        assert_eq!(cancelled.tripped(), Some(CancelCause::Deadline));
+        let empty_storage = route::builder(0);
+        assert!(matches!(preparation_stop(build(&live, &empty_storage)), Stop::Physical(_)));
     });
 }

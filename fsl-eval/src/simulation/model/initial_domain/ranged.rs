@@ -1,131 +1,105 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The original holder odometer, shared by ordinary and funded first pulls.
+//! The holder odometer of one initial stage. A staged field's digit selects
+//! its domain value; a timed snapshot's digit selects presence bits.
 
-use super::super::walk::{prepare_native_values, DiagnosticValueConstructor};
+use super::super::clock_domain::construction_stop;
+use super::super::key_budget::{self, reserve, KeyPolicy};
+use super::super::timed::initial_nested::funded;
+use super::super::walk::DiagnosticValueConstructor;
 use super::super::{InitialStage, ModelSimState, ModelSystem};
+use super::constructed;
+use crate::context::EvalContext;
 use crate::simulation::expansion::ExpansionStop;
 use filament_checked::key::DeclarationKey;
-use filament_exact::Value;
 use ix_trace_rs::implements;
-use std::convert::Infallible;
 
 mod timed;
 pub(in crate::simulation::model) use timed::{visit_staged, write_clock_field};
 
-trait Access {
-    type Error;
-    fn visit(&self) -> Result<(), Self::Error>;
-    fn matches(&self, row: &DeclarationKey, stage: &DeclarationKey) -> Result<bool, Self::Error>;
-    fn holder(
-        &self,
-        holders: &mut Vec<(DeclarationKey, String)>,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<(), Self::Error>;
-    fn cardinality(&self, stage: &InitialStage) -> Result<u128, Self::Error>;
-    fn digits(&self, count: usize) -> Result<Vec<u128>, Self::Error>;
-    fn copy(&self, state: &ModelSimState) -> Result<ModelSimState, Self::Error>;
-    fn exists(
-        &self,
-        state: &ModelSimState,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<bool, Self::Error>;
-    fn choose(
-        &self,
-        state: &mut ModelSimState,
-        stage: &InitialStage,
-        population: &DeclarationKey,
-        key: &str,
-        digit: u128,
-    ) -> Result<Option<()>, Self::Error>;
-    fn reset(&self, state: &mut ModelSimState) -> Result<(), Self::Error>;
-}
-struct Plain;
-impl Access for Plain {
-    type Error = Infallible;
-    fn visit(&self) -> Result<(), Self::Error> {
-        Ok(())
-    }
-    fn matches(&self, row: &DeclarationKey, stage: &DeclarationKey) -> Result<bool, Self::Error> {
-        Ok(row == stage)
-    }
-    fn holder(
-        &self,
-        holders: &mut Vec<(DeclarationKey, String)>,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<(), Self::Error> {
-        holders.push((population.clone(), key.to_owned()));
-        Ok(())
-    }
-    fn cardinality(&self, stage: &InitialStage) -> Result<u128, Self::Error> {
-        Ok(stage.values.len())
-    }
-    fn digits(&self, count: usize) -> Result<Vec<u128>, Self::Error> {
-        Ok(vec![0; count])
-    }
-    fn copy(&self, state: &ModelSimState) -> Result<ModelSimState, Self::Error> {
-        Ok(state.clone())
-    }
-    fn exists(
-        &self,
-        state: &ModelSimState,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<bool, Self::Error> {
-        Ok(state
-            .state()
-            .populations
-            .get(population)
-            .is_some_and(|objects| objects.contains_key(key)))
-    }
-    fn choose(
-        &self,
-        state: &mut ModelSimState,
-        stage: &InitialStage,
-        population: &DeclarationKey,
-        key: &str,
-        digit: u128,
-    ) -> Result<Option<()>, Self::Error> {
-        Ok(state.choose_field(population, key, &stage.field, || {
-            stage.values.nth(digit).map(Some)
-        }))
-    }
-    fn reset(&self, state: &mut ModelSimState) -> Result<(), Self::Error> {
-        state.reset_key_memo();
-        Ok(())
-    }
+/// How a stage's digit selects the value it writes.
+#[derive(Clone, Copy)]
+enum Pick {
+    /// The digit-th value of the stage's domain.
+    Domain,
+    /// The digit-th presence-bit sequence of a timed snapshot.
+    Presence,
 }
 
-struct Range<'a, A: Access> {
+struct Range<'a> {
     state: Option<ModelSimState>,
     stage: &'a InitialStage,
     holders: Vec<(DeclarationKey, String)>,
     cardinality: u128,
     digits: Option<Vec<u128>>,
-    access: &'a A,
+    pick: Pick,
 }
-impl<'a, A: Access> Range<'a, A> {
+
+/// Whether `row` and `stage` name the same declaration, compared under
+/// `policy`.
+#[implements("FR-230-AC-78")]
+fn same_declaration(
+    row: &DeclarationKey,
+    stage: &DeclarationKey,
+    policy: &dyn KeyPolicy,
+) -> Result<bool, ExpansionStop> {
+    Ok(policy
+        .compare(row.package.as_bytes(), stage.package.as_bytes())?
+        .is_eq()
+        && policy
+            .compare(row.node.as_bytes(), stage.node.as_bytes())?
+            .is_eq())
+}
+
+/// Whether `state` holds the object `key` of `population`.
+#[implements("FR-230-AC-78")]
+fn holds(
+    state: &ModelSimState,
+    population: &DeclarationKey,
+    key: &str,
+    policy: &dyn KeyPolicy,
+) -> Result<bool, ExpansionStop> {
+    for (candidate, objects) in &state.state().populations {
+        policy.poll()?;
+        if same_declaration(candidate, population, policy)? {
+            for name in objects.keys() {
+                policy.poll()?;
+                if policy.compare(name.as_bytes(), key.as_bytes())?.is_eq() {
+                    return Ok(true);
+                }
+            }
+            return Ok(false);
+        }
+    }
+    Ok(false)
+}
+
+/// A copy of `state`, its retained storage admitted first.
+#[implements("FR-230-AC-78")]
+fn copied(state: &ModelSimState, policy: &dyn KeyPolicy) -> Result<ModelSimState, ExpansionStop> {
+    key_budget::admit_state_clone(state, Some(policy))?;
+    Ok(state.clone())
+}
+
+impl<'a> Range<'a> {
     #[implements("FR-226-AC-13", "FR-230-AC-78")]
-    fn new(state: ModelSimState, stage: &'a InitialStage, access: &'a A) -> Result<Self, A::Error> {
+    fn new(
+        state: ModelSimState,
+        stage: &'a InitialStage,
+        pick: Pick,
+        policy: &dyn KeyPolicy,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, ExpansionStop> {
         let mut holders = Vec::new();
-        access.visit()?;
-        let mut populations = state.state().populations.iter();
-        loop {
-            access.visit()?;
-            let Some((population, objects)) = populations.next() else {
-                break;
-            };
-            access.visit()?;
-            let mut objects = objects.iter();
-            loop {
-                access.visit()?;
-                let Some((key, object)) = objects.next() else {
-                    break;
-                };
-                if access.matches(&object.type_identity, &stage.type_key)? {
-                    access.holder(&mut holders, population, key)?;
+        for (population, objects) in &state.state().populations {
+            policy.poll()?;
+            for (key, object) in objects.iter() {
+                policy.poll()?;
+                if same_declaration(&object.type_identity, &stage.type_key, policy)? {
+                    let admitted = Some(policy);
+                    reserve(admitted, &mut holders, 1)?;
+                    key_budget::admit_declaration_clone(population, admitted)?;
+                    key_budget::admit_text_clone(key, admitted)?;
+                    holders.push((population.clone(), key.to_string()));
                 }
             }
         }
@@ -136,14 +110,21 @@ impl<'a, A: Access> Range<'a, A> {
                 holders,
                 cardinality: 0,
                 digits: None,
-                access,
+                pick,
             });
         }
-        let cardinality = access.cardinality(stage)?;
+        policy.poll()?;
+        let cardinality = match pick {
+            Pick::Domain => stage.values.len(ctx).map_err(construction_stop)?,
+            Pick::Presence => timed::cardinality(&stage.values, policy)?,
+        };
         let digits = if cardinality == 0 {
             None
         } else {
-            Some(access.digits(holders.len())?)
+            let mut digits = Vec::new();
+            reserve(Some(policy), &mut digits, holders.len())?;
+            digits.resize(holders.len(), 0);
+            Some(digits)
         };
         Ok(Self {
             state: Some(state),
@@ -151,11 +132,46 @@ impl<'a, A: Access> Range<'a, A> {
             holders,
             cardinality,
             digits,
-            access,
+            pick,
         })
     }
+
+    /// Write the `digit`-th value of the stage to `key`'s field; `Ok(None)`
+    /// past the end of the stage's domain.
     #[implements("FR-226-AC-13", "FR-230-AC-78")]
-    fn next_state(&mut self) -> Result<Option<ModelSimState>, A::Error> {
+    fn choose(
+        &self,
+        state: &mut ModelSimState,
+        population: &DeclarationKey,
+        key: &str,
+        digit: u128,
+        policy: &dyn KeyPolicy,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<()>, ExpansionStop> {
+        let value = match self.pick {
+            Pick::Domain => {
+                let Some(value) = self
+                    .stage
+                    .values
+                    .nth(digit, ctx)
+                    .map_err(construction_stop)?
+                else {
+                    return Ok(None);
+                };
+                value
+            }
+            Pick::Presence => timed::presence(&self.stage.values, digit, policy, ctx)?,
+        };
+        write_clock_field(state, population, key, &self.stage.field, value, policy)?;
+        Ok(Some(()))
+    }
+
+    #[implements("FR-226-AC-13", "FR-230-AC-78")]
+    fn next_state(
+        &mut self,
+        policy: &dyn KeyPolicy,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<ModelSimState>, ExpansionStop> {
         if self.holders.is_empty() {
             return Ok(self.state.take());
         }
@@ -165,24 +181,24 @@ impl<'a, A: Access> Range<'a, A> {
         let Some(state) = self.state.as_ref() else {
             return Ok(None);
         };
-        let mut held = self.access.copy(state)?;
+        let mut held = copied(state, policy)?;
         for ((population, key), digit) in self.holders.iter().zip(&current) {
-            self.access.visit()?;
-            if self.access.exists(&held, population, key)? {
+            policy.poll()?;
+            if holds(&held, population, key, policy)? {
                 if self
-                    .access
-                    .choose(&mut held, self.stage, population, key, *digit)?
+                    .choose(&mut held, population, key, *digit, policy, ctx)?
                     .is_none()
                 {
                     return Ok(None);
                 }
             } else {
-                self.access.reset(&mut held)?;
+                held.admit_mutation_memo(policy)?;
+                held.reset_key_memo();
             }
         }
         let mut place = current.len();
         while place > 0 {
-            self.access.visit()?;
+            policy.poll()?;
             place -= 1;
             current[place] += 1;
             if current[place] < self.cardinality {
@@ -195,215 +211,147 @@ impl<'a, A: Access> Range<'a, A> {
     }
 }
 
-#[implements("FR-126-AC-26")]
-pub(in crate::simulation::model) fn ordinary<'a>(
-    state: ModelSimState,
+/// The combinations one stage ranges over its holders in one state, the
+/// first holder varying slowest, each built when pulled.
+pub(in crate::simulation::model) struct Ordinary<'a> {
+    base: Option<ModelSimState>,
     stage: &'a InitialStage,
-) -> impl Iterator<Item = ModelSimState> + 'a {
-    // Plain has no owner/error. The original iterator keeps its one boxed
-    // caller; the SAME engine can also be pulled directly on the stack.
-    let mut range = match Range::new(state, stage, &Plain) {
-        Ok(range) => range,
-        Err(never) => match never {},
-    };
-    std::iter::from_fn(move || match range.next_state() {
-        Ok(state) => state,
-        Err(never) => match never {},
-    })
+    range: Option<Range<'a>>,
 }
 
-pub(super) struct Funded<'borrow, 'model, 'constructor> {
-    pub(super) system: &'borrow ModelSystem<'model>,
-    pub(super) construct: &'borrow DiagnosticValueConstructor<'constructor>,
-}
-impl Funded<'_, '_, '_> {
-    #[implements("FR-226-AC-13")]
-    fn record(&self, cause: fsl_foundation::budget::DiagnosticStop) {
-        super::super::walk::record_scalar_stop(self.system, None, cause);
-    }
-    #[implements("FR-226-AC-13")]
-    fn fund(
-        &self,
-        bytes: usize,
-        work: u64,
-    ) -> Result<(), fsl_semantics::model::object_environment::ReferenceOriginProjectionError> {
-        super::super::walk::fund_reference_origins(self.system, bytes, work)
-    }
-    #[implements("FR-226-AC-13")]
-    pub(super) fn value(
-        &self,
-        domain: &super::Domain,
-        digit: u128,
-    ) -> Result<Option<Value>, ExpansionStop> {
-        let selected = domain.nth_with_origins(
-            digit,
-            &|bytes, work| self.fund(bytes, work),
-            self.construct,
-            &|cause| self.record(cause),
-            &super::super::walk::Walk::origin_failure,
-        )?;
-        match selected {
-            Some((value, origins)) if origins.is_empty() => Ok(Some(value)),
-            Some(_) => Err(super::super::walk::stop(super::super::BROKEN)),
-            None => Ok(None),
+impl Ordinary<'_> {
+    /// The next combination under the bounds of `ctx`; a stop ends them.
+    #[implements("FR-126-AC-26", "FR-226-AC-9")]
+    pub(in crate::simulation::model) fn next_with(
+        &mut self,
+        ctx: &EvalContext<'_>,
+    ) -> Option<Result<ModelSimState, ExpansionStop>> {
+        let next = funded(ctx, |policy| {
+            if let Some(base) = self.base.take() {
+                self.range = Some(Range::new(base, self.stage, Pick::Domain, policy, ctx)?);
+            }
+            match self.range.as_mut() {
+                Some(range) => range.next_state(policy, ctx),
+                None => Ok(None),
+            }
+        });
+        if !matches!(next, Ok(Some(_))) {
+            self.range = None;
         }
-    }
-}
-impl Access for Funded<'_, '_, '_> {
-    type Error = ExpansionStop;
-    #[implements("FR-226-AC-13")]
-    fn visit(&self) -> Result<(), Self::Error> {
-        prepare_native_values(self.system, self.construct, &mut |values| {
-            let result = values.work(1);
-            values.required(result)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn matches(&self, row: &DeclarationKey, stage: &DeclarationKey) -> Result<bool, Self::Error> {
-        prepare_native_values(self.system, self.construct, &mut |values| {
-            let bytes = row
-                .package
-                .len()
-                .checked_add(row.node.len())
-                .and_then(|n| n.checked_add(stage.package.len()))
-                .and_then(|n| n.checked_add(stage.node.len()))
-                .and_then(|n| n.checked_add(2))
-                .ok_or(super::super::ModelKeyError::SizeOverflow)?;
-            let result = values
-                .work(u64::try_from(bytes).map_err(|_| super::super::ModelKeyError::SizeOverflow)?);
-            values.required(result)?;
-            Ok(row == stage)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn holder(
-        &self,
-        holders: &mut Vec<(DeclarationKey, String)>,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<(), Self::Error> {
-        prepare_native_values(self.system, self.construct, &mut |values| {
-            for text in [&population.package[..], &population.node[..], key] {
-                let result = values.text_room(text);
-                values.required(result)?;
-            }
-            let ready = (population.clone(), key.to_owned());
-            let result = values.push(holders, ready);
-            values.required(result)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn cardinality(&self, stage: &InitialStage) -> Result<u128, Self::Error> {
-        stage.values.len_with_origins(
-            &|bytes, work| self.fund(bytes, work),
-            self.construct,
-            &|cause| self.record(cause),
-        )
-    }
-    #[implements("FR-226-AC-13")]
-    fn digits(&self, count: usize) -> Result<Vec<u128>, Self::Error> {
-        prepare_native_values(self.system, self.construct, &mut |values| {
-            let result = values.capacity(count);
-            let mut digits = values.required(result)?;
-            for _ in 0..count {
-                let result = values.push(&mut digits, 0);
-                values.required(result)?;
-            }
-            Ok(digits)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn copy(&self, state: &ModelSimState) -> Result<ModelSimState, Self::Error> {
-        prepare_native_values(self.system, self.construct, &mut |values| {
-            state.clone_initial_with_values(values)
-        })
-    }
-    #[implements("FR-226-AC-13")]
-    fn exists(
-        &self,
-        state: &ModelSimState,
-        population: &DeclarationKey,
-        key: &str,
-    ) -> Result<bool, Self::Error> {
-        state.initial_holder_exists(self.system, self.construct, population, key)
-    }
-    #[implements("FR-226-AC-13")]
-    fn choose(
-        &self,
-        state: &mut ModelSimState,
-        stage: &InitialStage,
-        population: &DeclarationKey,
-        key: &str,
-        digit: u128,
-    ) -> Result<Option<()>, Self::Error> {
-        state.choose_field_with_constructor(
-            self.system,
-            self.construct,
-            population,
-            key,
-            &stage.field,
-            || {
-                self.value(&stage.values, digit)
-                    .map(|value| value.map(Some))
-            },
-        )
-    }
-    #[implements("FR-226-AC-13")]
-    fn reset(&self, state: &mut ModelSimState) -> Result<(), Self::Error> {
-        prepare_native_values(self.system, self.construct, &mut |values| {
-            state.reset_key_memo_with_values(values)
-        })
+        next.transpose()
     }
 }
 
-#[implements("FR-226-AC-13")]
-pub(in crate::simulation::model) fn first_generated(
+/// `state` under each combination `stage` ranges over its holders.
+#[implements("FR-126-AC-26")]
+pub(in crate::simulation::model) const fn ordinary(
+    state: ModelSimState,
+    stage: &InitialStage,
+) -> Ordinary<'_> {
+    Ordinary {
+        base: Some(state),
+        stage,
+        range: None,
+    }
+}
+
+/// Every state of `system`'s bases under every combination of its stages,
+/// depth first: `start` sees each base before its combinations and `accept`
+/// sees each complete combination with its base, until one is done.
+#[implements("FR-226-AC-13", "FR-230-AC-78")]
+fn staged<E>(
     system: &ModelSystem<'_>,
-    construct: &DiagnosticValueConstructor<'_>,
-) -> Result<Option<ModelSimState>, ExpansionStop> {
-    #[implements("FR-226-AC-13")]
-    fn through<A: Access>(
-        state: ModelSimState,
-        stages: &[InitialStage],
-        access: &A,
-    ) -> Result<Option<ModelSimState>, A::Error> {
-        match stages.split_first() {
-            None => Ok(Some(state)),
-            Some((stage, rest)) => {
-                let mut range = Range::new(state, stage, access)?;
-                while let Some(state) = range.next_state()? {
-                    if let Some(first) = through(state, rest, access)? {
-                        return Ok(Some(first));
-                    }
-                }
-                Ok(None)
+    pick: Pick,
+    policy: &dyn KeyPolicy,
+    ctx: &EvalContext<'_>,
+    start: &mut impl FnMut(&ModelSimState) -> Result<(), ExpansionStop>,
+    accept: &mut impl FnMut(&ModelSimState, &ModelSimState) -> Result<Result<(), E>, ExpansionStop>,
+) -> Result<Result<(), E>, ExpansionStop> {
+    let mut levels = Vec::new();
+    for original in &system.initial_base {
+        policy.poll()?;
+        start(original)?;
+        let Some(first) = system.initial_stages.first() else {
+            if let Err(done) = accept(original, original)? {
+                return Ok(Err(done));
             }
-        }
-    }
-    let access = Funded { system, construct };
-    access.visit()?;
-    let mut base = system.initial_base.iter();
-    loop {
-        access.visit()?;
-        let Some(original) = base.next() else {
-            return Ok(None);
+            continue;
         };
-        prepare_native_values(system, construct, &mut |values| {
-            values.budget.retain_state_inputs(original.state())
-        })?;
-        if let Some(first) = through(access.copy(original)?, &system.initial_stages, &access)? {
+        reserve(Some(policy), &mut levels, 1)?;
+        levels.push(Range::new(
+            copied(original, policy)?,
+            first,
+            pick,
+            policy,
+            ctx,
+        )?);
+        while let Some(top) = levels.last_mut() {
+            policy.poll()?;
+            let Some(next) = top.next_state(policy, ctx)? else {
+                levels.pop();
+                continue;
+            };
+            if let Some(stage) = system.initial_stages.get(levels.len()) {
+                reserve(Some(policy), &mut levels, 1)?;
+                levels.push(Range::new(next, stage, pick, policy, ctx)?);
+                continue;
+            }
             #[cfg(feature = "test-support")]
             let _ = system.generated_initial.try_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |count| Some(count.saturating_add(1)),
             );
-            prepare_native_values(system, construct, &mut |values| {
-                values
-                    .budget
-                    .adopt_constructed_state(original.state(), first.state())
-            })?;
-            return Ok(Some(first));
+            if let Err(done) = accept(original, &next)? {
+                return Ok(Err(done));
+            }
         }
     }
+    Ok(Ok(()))
+}
+
+/// Pull only the first generated state under the diagnostic value
+/// constructor, registering each base's shared backing before its copy.
+#[implements("FR-226-AC-13")]
+pub(in crate::simulation::model) fn first_generated(
+    system: &ModelSystem<'_>,
+    construct: &DiagnosticValueConstructor<'_>,
+) -> Result<Option<ModelSimState>, ExpansionStop> {
+    constructed(construct, |ctx, admission| {
+        let admission = std::cell::RefCell::new(admission);
+        let first = funded(ctx, |policy| {
+            let found = staged(
+                system,
+                Pick::Domain,
+                policy,
+                ctx,
+                &mut |original| {
+                    admission
+                        .borrow_mut()
+                        .retain_state_inputs(original.state())
+                        .map_err(construction_stop)
+                },
+                &mut |original, state| {
+                    let first = copied(state, policy)?;
+                    // `staged` counts a state as it leaves the last stage; a
+                    // base with no stage is delivered here.
+                    #[cfg(feature = "test-support")]
+                    if system.initial_stages.is_empty() {
+                        let _ = system.generated_initial.try_update(
+                            std::sync::atomic::Ordering::Relaxed,
+                            std::sync::atomic::Ordering::Relaxed,
+                            |count| Some(count.saturating_add(1)),
+                        );
+                    }
+                    admission
+                        .borrow_mut()
+                        .adopt_constructed_state(original.state(), first.state())
+                        .map_err(construction_stop)?;
+                    Ok(Err(first))
+                },
+            )?;
+            Ok(found.err())
+        })?;
+        Ok(first)
+    })
 }

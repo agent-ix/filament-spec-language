@@ -2,7 +2,7 @@
 //! The same progress allowance reaches batch and settled-session monitoring.
 
 use super::*;
-use fsl_analyze::monitor::{monitor, MonitorRequest, MonitorTrace};
+use fsl_analyze::monitor::{MonitorRequest, MonitorTrace};
 use fsl_foundation::Setting;
 
 #[test]
@@ -89,12 +89,13 @@ fn a_population_refusal_leaves_the_public_monitor_checkpoint_unchanged() {
 
 #[test]
 #[trace("FSpec-FR-370-AC-23")]
-fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
+fn generated_replay_valuation_checks_live_counts_before_value_evaluation() {
     use crate::counter::{clause_text, document, instance, package, subject};
-    use filament_exact::{BoundViolation, CardinalityBound, Refusal, ScalarLimits};
+    use filament_exact::{BoundViolation, CardinalityBound, Refusal, ValueLimits};
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::temporal::TemporalRefusal;
     use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
 
     let document = document(false);
     let package = package(
@@ -118,58 +119,100 @@ fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
         read_limits,
     )
     .unwrap();
-    let mut budget = read_limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted_package, &mut budget).unwrap();
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted_package, &mut budget).unwrap();
+    let fixture = FixtureContext::new();
+    let identities = fsl_package::identity_rows(
+        &emission, &admitted_package, fixture.bounds(), fixture.storage(),
+    ).unwrap();
+    let equality = fsl_package::equality_witness(
+        &emission, &admitted_package, fixture.bounds(), fixture.storage(),
+    ).unwrap();
     let bare = BarePackage::new(&admitted_package)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
-    let owned = PackageModelInput::of(
+    let owned = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     let claim = filament_semantic_value::provenance::OccurrenceKey::new(
         clause.identity().clone(),
         clause.claim().clone(),
     );
+    let form = bare
+        .temporal_clause_form(&claim, fixture.bounds(), fixture.storage())
+        .unwrap();
+    let bare_world = bare.world(fixture.bounds(), fixture.storage()).unwrap();
+    let world_types = bare_world.types();
     let (package_clause, _) = fsl_semantics::source::package_clause(
-        bare.temporal_clause_form(&claim).unwrap(),
-        bare.world().unwrap().types(),
+        form,
+        world_types,
         filament_semantic_value::checking::CheckingLimits::default().nodes(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap();
     // These are possible identities. The snapshots above hold only one or
     // two live objects, and both generated behaviours retain those counts.
     let keys = ["c1", "c2", "future"];
-    let run = |initial, limits, strict| {
-        let mut request = subject(&package, &documents, vec![initial], &keys, UNLIMITED).simulation;
+    let run = |initial, value_limits, strict| {
+        let mut request = subject(&package, &documents, vec![initial], &keys).simulation;
         if strict {
             request.input = owned.input();
         }
-        let system = ModelSystem::new(request).unwrap();
+        let setup_bounds = filament_exact::Bounds::new(UNLIMITED, Cancel::new());
+        let mut setup = fsl_eval::context::EvalContext::route_root(
+            &setup_bounds,
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "test.builder_bytes",
+                pending: "test.pending_bytes",
+            },
+        );
+        let system = ModelSystem::new(request, &mut setup).unwrap();
         let (formula, letters) = if strict {
             (
                 &package_clause,
                 system
-                    .package_clause_letters(&package_clause, clause.identity())
+                    .package_clause_letters(&package_clause, clause.identity(), &setup)
                     .unwrap(),
             )
         } else {
-            (clause.clause(), system.clause_letters(clause).unwrap())
+            (
+                clause.clause(),
+                system.clause_letters(clause, &setup).unwrap(),
+            )
         };
-        fsl_replay::behaviour_valuations(&system, formula, &letters, &[instance("c1")], 1, limits)
+        drop(setup);
+        let bounds = filament_exact::Bounds::new(value_limits, Cancel::new());
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            &bounds,
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "test.builder_bytes",
+                pending: "test.pending_bytes",
+            },
+        );
+        fsl_replay::behaviour_valuations(
+            &system,
+            formula,
+            &letters,
+            &[instance("c1")],
+            1,
+            &mut context,
+        )
     };
-    let one_charge = ScalarLimits {
-        work_units: 1,
+    let bounded_value = ValueLimits {
+        integer_bits: 0,
         ..UNLIMITED
     };
     for strict in [false, true] {
@@ -178,16 +221,16 @@ fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
             !runs.traces.is_empty(),
             "a larger universe does not refuse a live count of one"
         );
-        let funded_expansion = run(admitted.clone(), one_charge, strict).unwrap();
+        let bounded_expansion = run(admitted.clone(), bounded_value, strict).unwrap();
         assert!(
             matches!(
-                funded_expansion.end,
-                fsl_replay::BehaviourValuationEnd::Meter(_)
+                bounded_expansion.end,
+                fsl_replay::BehaviourValuationEnd::Halted(_)
             ),
-            "one charge funds graph expansion but not the first atom"
+            "the bounded integer value stops evaluation before the first atom"
         );
-        let error = run(denied.clone(), one_charge, strict)
-            .expect_err("the bound refuses before any atom work");
+        let error = run(denied.clone(), bounded_value, strict)
+            .expect_err("the live population bound refuses before value evaluation");
         assert!(
             matches!(&error, fsl_replay::ReplayRefusal::ObservedTemporalRefusal(
         TemporalRefusal::PopulationRefused { at, refusal: Refusal::CardinalityOutOfBound {
@@ -208,7 +251,7 @@ fn the_shared_monitor_view_preserves_the_progress_position_bound() {
     limits.clause.covered_positions = 2;
     let snapshots = DocumentProvision::new();
     let trace = progressed_levels(&[1, 2, 3], 2);
-    let batch = monitor(
+    let batch = crate::monitor(
         world.unit.package(),
         &MonitorRequest {
             clauses: clauses(&["Past"]),

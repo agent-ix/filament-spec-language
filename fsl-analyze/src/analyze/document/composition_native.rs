@@ -157,7 +157,7 @@ pub(super) fn settle_natives(
         fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     )>,
-    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<BTreeMap<RequestIndex, NativeMembers>, AnalyzeDocumentError> {
     let mut written = BTreeMap::new();
@@ -229,7 +229,7 @@ pub(super) fn settle_natives(
                     counterexamples,
                     echoes,
                     subject.ok_or(AnalyzeDocumentError::Fault)?,
-                    original,
+                    exec,
                     output,
                     plan,
                     records,
@@ -401,7 +401,7 @@ fn native_record(
         fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
         &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
     ),
-    original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
+    exec: Option<&fsl_eval::context::EvalContext<'_>>,
     output: &mut fsl_foundation::budget::OutputAdmission,
     plan: &NativePlan,
     records: &[TerminalRecord],
@@ -416,35 +416,29 @@ fn native_record(
     };
     let claim = plan.claim.as_ref().ok_or(AnalyzeDocumentError::Fault)?;
     if result.mismatch.is_some() {
+        let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
         use fsl_replay::settle::mismatch::{
             settle_package_declared_mismatch, settle_source_declared_mismatch,
             MismatchSettlementRefusal,
         };
         use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
-        let mut native_denial = None;
         let issued = match subject.0 {
-            SubjectPackage::Source { package, .. } => {
-                settle_source_declared_mismatch(index, backend.clone(), package, claim, output)
-            }
-            SubjectPackage::Package(input) => {
-                let mut ledger = original
-                    .ok_or(AnalyzeDocumentError::Fault)?
-                    .0
-                    .lock()
-                    .map_err(|_| AnalyzeDocumentError::Fault)?;
-                let issued = settle_package_declared_mismatch(
-                    index,
-                    backend.clone(),
-                    input.package(),
-                    claim,
-                    &mut ledger,
-                    output,
-                );
-                if issued.is_err() {
-                    native_denial = fsl_package_base::NativeRowError::from_budget(&ledger);
-                }
-                issued
-            }
+            SubjectPackage::Source { package, .. } => settle_source_declared_mismatch(
+                index,
+                backend.clone(),
+                package,
+                claim,
+                exec.bounds(),
+                exec.builder(),
+            ),
+            SubjectPackage::Package(input) => settle_package_declared_mismatch(
+                index,
+                backend.clone(),
+                input.package(),
+                claim,
+                exec.bounds(),
+                exec.builder(),
+            ),
         };
         let (record, mismatch) = match issued {
             Ok(issued) => issued,
@@ -461,7 +455,7 @@ fn native_record(
             Err(MismatchSettlementRefusal::Package(original)) => {
                 return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
                     original,
-                    denial: native_denial,
+                    denial: None,
                 }
                 .into())
             }
@@ -521,6 +515,7 @@ fn native_record(
                 .find(|premise| premise.item == selected)
                 .and_then(|premise| usize::try_from(premise.premise).ok())
                 .ok_or(AnalyzeDocumentError::Fault)?;
+            let exec = exec.ok_or(AnalyzeDocumentError::Fault)?;
             let (record, premise) = match subject.0 {
                 fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
                     package,
@@ -537,11 +532,12 @@ fn native_record(
                         slot,
                         fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
-                        output,
+                        exec.bounds(),
+                        exec.builder(),
                     ) {
                         Ok(issued) => issued,
-                        Err(ComponentRefutationRefusal::Output(failure)) => {
-                            return Err(AnalyzeDocumentError::OutputAdmission(failure))
+                        Err(ComponentRefutationRefusal::Stopped(stop)) => {
+                            return Err(super::stopped(exec, stop))
                         }
                         Err(original) => {
                             return Err(
@@ -556,11 +552,6 @@ fn native_record(
                     use fsl_replay::settle::composition::{
                         settle_package_component_refutation, ComponentRefutationRefusal,
                     };
-                    let mut ledger = original
-                        .ok_or(AnalyzeDocumentError::Fault)?
-                        .0
-                        .lock()
-                        .map_err(|_| AnalyzeDocumentError::Fault)?;
                     let issued = settle_package_component_refutation(
                         index,
                         backend.clone(),
@@ -569,19 +560,18 @@ fn native_record(
                         slot,
                         fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
-                        &mut ledger,
-                        output,
+                        exec.bounds(),
+                        exec.builder(),
                     );
                     match issued {
                         Ok(issued) => issued,
-                        Err(ComponentRefutationRefusal::Output(failure)) => {
-                            return Err(AnalyzeDocumentError::OutputAdmission(failure))
+                        Err(ComponentRefutationRefusal::Stopped(stop)) => {
+                            return Err(super::stopped(exec, stop))
                         }
                         Err(ComponentRefutationRefusal::Package(original)) => {
-                            let denial = fsl_package_base::NativeRowError::from_budget(&ledger);
                             return Err(super::super::AnalyzeRefusal::InterfaceMismatchPackage {
                                 original,
-                                denial,
+                                denial: None,
                             }
                             .into());
                         }
@@ -608,7 +598,11 @@ fn native_record(
                 request_index: index,
                 backend: found.backend.clone(),
                 counterexample: Counterexample::Temporal {
-                    counterexample: counterexample.clone(),
+                    counterexample: Box::new(
+                        counterexample
+                            .copy_within(exec.bounds(), exec.builder())
+                            .map_err(|stop| super::stopped(exec, stop))?,
+                    ),
                     over: over.clone(),
                 },
                 wire: found.wire.clone().map(|mut wire| {
@@ -638,9 +632,12 @@ fn native_record(
             .ok_or(AnalyzeDocumentError::Fault)?;
             TerminalRecord::inconclusive(index, backend, cause)
         }
-        PlannerValue::Unsupported | PlannerValue::Incomplete => {
-            kept_cause(index, backend, deciding)
-        }
+        PlannerValue::Unsupported | PlannerValue::Incomplete => kept_cause(
+            index,
+            backend,
+            deciding,
+            exec.ok_or(AnalyzeDocumentError::Fault)?,
+        )?,
     };
     Ok((record, members))
 }
@@ -674,7 +671,8 @@ fn kept_cause(
     index: RequestIndex,
     backend: BackendId,
     record: Option<&TerminalRecord>,
-) -> TerminalRecord {
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> Result<TerminalRecord, AnalyzeDocumentError> {
     let unrestated = || {
         TerminalRecord::disposition_failed(
             index,
@@ -686,20 +684,18 @@ fn kept_cause(
         )
     };
     let Some(record) = record else {
-        return unrestated();
+        return Ok(unrestated());
     };
     match record.value() {
-        TerminalValue::Unsupported(cause) => {
-            match (record.diagnostic(), record.disposition_detail()) {
-                (Some(diagnostic), detail) => TerminalRecord::disposition_unsupported_by(
-                    index,
-                    Some(backend),
-                    diagnostic,
-                    detail.cloned().unwrap_or_default(),
-                ),
-                (None, _) => TerminalRecord::unsupported(index, backend, cause.clone()),
-            }
-        }
+        TerminalValue::Unsupported(_) => match (record.diagnostic(), record.disposition_detail()) {
+            (Some(diagnostic), detail) => Ok(TerminalRecord::disposition_unsupported_by(
+                index,
+                Some(backend),
+                diagnostic,
+                detail.cloned().unwrap_or_default(),
+            )),
+            (None, _) => return Ok(unrestated()),
+        },
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,
@@ -714,18 +710,22 @@ fn kept_cause(
                 } => IncompleteCause::LimitReached {
                     limit: *limit,
                     value: *value,
-                    required: required.clone(),
+                    required: required
+                        .as_ref()
+                        .map(|value| value.checked_copy(exec.bounds(), exec.builder()))
+                        .transpose()
+                        .map_err(|stop| super::stopped(exec, stop))?,
                 },
                 IncompleteCause::UnresolvedDynamics => IncompleteCause::UnresolvedDynamics,
                 IncompleteCause::CertificateUnchecked => IncompleteCause::CertificateUnchecked,
                 IncompleteCause::RouteUnavailableRegionMdp => {
                     IncompleteCause::RouteUnavailableRegionMdp
                 }
-                _ => return unrestated(),
+                _ => return Ok(unrestated()),
             };
-            TerminalRecord::incomplete(index, backend, copied)
+            Ok(TerminalRecord::incomplete(index, backend, copied))
         }
-        _ => unrestated(),
+        _ => Ok(unrestated()),
     }
 }
 

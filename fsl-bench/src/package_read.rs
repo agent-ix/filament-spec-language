@@ -5,7 +5,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use filament_semantic_value::supplied_stop::SuppliedLimits;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_package::{
@@ -23,7 +23,7 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 #[path = "../../examples/config-version/spine_unit.rs"]
 mod config_version;
 
-const CALL_LIMITS: ScalarLimits = ScalarLimits {
+const CALL_LIMITS: ValueLimits = ValueLimits {
     integer_bits: 4096,
     decimal_digits: 4096,
     scale_expansion: 4096,
@@ -32,9 +32,6 @@ const CALL_LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 4096,
     unit_edges: 4096,
     value_occurrences: 4096,
-    work_units: 10_000,
-    result_units: 16_384,
-    projection_bytes: 16_384,
 };
 
 struct Seed {
@@ -103,13 +100,15 @@ impl PackageRead {
         let evidence = fsl_package::checked_package_evidence(&seed.documents, &BTreeMap::new())
             .expect("the seed's fixed domain documents are valid");
         let limits = V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
-        let mut budget = limits.native_join_budget();
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
         let package = match fsl_package::admit_checked_package_with_catalog(
             bytes,
             &evidence,
             &DefinitionCatalog::default(),
             limits,
-            &mut budget,
+            &bounds,
+            &storage,
         ) {
             Ok(package) => package,
             Err(refusal) => {
@@ -133,7 +132,8 @@ impl PackageRead {
                     identities: &identities,
                     equality: None,
                 },
-                &mut budget,
+                &bounds,
+                &storage,
             ) {
             Ok(bare) => bare,
             Err(stop) => return Ok(Err(stop)),
@@ -178,10 +178,11 @@ fn compile_seed(
     documents: &[&[u8]],
     function: &'static str,
 ) -> Result<Seed, String> {
-    let documents = fsl_model_intake::package_input(documents.iter().copied())
+    let bounds = crate::route::bounds(crate::world::AMPLE);
+    let storage = crate::route::builder();
+    let documents = fsl_model_intake::package_input(documents.iter().copied(), &bounds, &storage)
         .map_err(|error| format!("{name}: {error:?}"))?;
     let source_identity = SourceIdentity::new("fsl-bench", name);
-    let cancel = Cancel::new();
     let limits = SpineLimits::default();
     let parsed = spine::parse(
         &ParseRequest {
@@ -190,11 +191,11 @@ fn compile_seed(
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        bounds.cancel(),
     )
     .map_err(|error| format!("{name}: parse {error:?}"))?
     .into_value();
-    let models = spine::select(&parsed, &documents, limits.model, &cancel)
+    let models = spine::select(&parsed, &documents, limits.model, &bounds, &storage)
         .map_err(|error| format!("{name}: select {error:?}"))?
         .into_value();
     let checked = spine::check(
@@ -204,14 +205,19 @@ fn compile_seed(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            &bounds,
+            &storage,
         ),
     )
     .map_err(|error| format!("{name}: check {error:?}"))?
     .into_value();
-    let emitted = spine::package(&checked, PackageEmissionLimits::default(), &cancel)
-        .map_err(|error| format!("{name}: emit {error:?}"))?
-        .into_value();
+    let emitted = spine::package(
+        &checked,
+        PackageEmissionLimits::default(),
+        bounds.cancel(),
+    )
+    .map_err(|error| format!("{name}: emit {error:?}"))?
+    .into_value();
     Ok(Seed {
         name,
         function,
@@ -312,7 +318,12 @@ mod tests {
         let CallOutcome::Completed(CallValue::Integer(value)) = result else {
             panic!("{result:?}");
         };
-        assert_eq!(value.to_string(), "7");
+        let bounds = crate::route::bounds(crate::world::AMPLE);
+        let storage = crate::route::builder();
+        let decimal = value
+            .to_decimal_text(&bounds, &storage)
+            .expect("the small integer renders within the fixture bounds");
+        assert_eq!(decimal.as_str(), "7");
     }
 
     #[trace("FR-096-AC-9")]

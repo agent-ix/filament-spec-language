@@ -171,14 +171,20 @@ pub(super) fn check_kind(cause: &CauseValue, kind: ClaimKind) -> Result<(), Defe
 #[cfg(test)]
 mod tests {
     use super::super::{read_result_entry, EntryCause, ProviderParty};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
     use serde_json::json;
 
     #[test]
     #[trace("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
     fn provider_search_counters_require_canonical_u64_and_report_the_member() {
-        let read =
-            |entry: &serde_json::Value| read_result_entry(entry, 7, ProviderParty::FirstParty);
+        let fixture = FixtureContext::new();
+        let exec = fixture.exec();
+        let read = |entry: &serde_json::Value| {
+            read_result_entry(entry, 7, ProviderParty::FirstParty, &exec)
+                .expect("the fixture read is not stopped")
+                .expect("valid search member")
+        };
         for (result, member, cause) in [
             (
                 "inconclusive",
@@ -200,7 +206,7 @@ mod tests {
                 "backend":"en-1","result":result,"cause":cause});
             for valid in ["0", "18446744073709551615"] {
                 entry["cause"][member] = json!(valid);
-                read(&entry).unwrap();
+                read(&entry);
             }
             for invalid in [
                 json!(""),
@@ -211,7 +217,9 @@ mod tests {
                 json!(null),
             ] {
                 entry["cause"][member] = invalid;
-                let refusal = read(&entry).unwrap_err();
+                let refusal = read_result_entry(&entry, 7, ProviderParty::FirstParty, &exec)
+                    .expect("the fixture read is not stopped")
+                    .unwrap_err();
                 assert_eq!(refusal.pointer, format!("/cause/{member}"));
                 assert_eq!(refusal.cause, EntryCause::InvalidValue);
             }

@@ -19,7 +19,7 @@ use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::temporal::Activation;
 use filament_checked::model::temporal::CheckedTemporalClause;
-use filament_exact::{Cancel, ValueType};
+use filament_exact::ValueType;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::identity_limits::IdentityLimits;
@@ -255,26 +255,6 @@ struct Tp4 {
     max_automaton_states: u64,
 }
 
-/// The meter of a clause's property-automaton translation: it polls the
-/// route's cancellation handle and bounds nothing else, as the route holds no
-/// accounting limits of its own.
-fn automaton_meter(cancel: &Cancel) -> filament_exact::Meter {
-    let unbounded = filament_exact::ScalarLimits {
-        integer_bits: u64::MAX,
-        decimal_digits: u64::MAX,
-        scale_expansion: u64::MAX,
-        text_input_bytes: u64::MAX,
-        text_scalars: u64::MAX,
-        normalized_scalars: u64::MAX,
-        unit_edges: u64::MAX,
-        value_occurrences: u64::MAX,
-        work_units: u64::MAX,
-        result_units: u64::MAX,
-        projection_bytes: u64::MAX,
-    };
-    filament_exact::Meter::new(unbounded).with_cancel(cancel.clone())
-}
-
 /// Why an item has no canonical translation.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ItemRefusal {
@@ -318,6 +298,10 @@ pub enum ItemRefusal {
     /// The requested TP-4 property automaton could not be materialized.
     #[error(transparent)]
     Automaton(#[from] AutomatonError),
+    /// The route's bounds stopped instancing: a stop is the caller's, never a
+    /// refusal of the item.
+    #[error("instancing stopped")]
+    Stopped(filament_exact::Stop),
 }
 
 /// Original admitted owners used to translate item instances.
@@ -328,8 +312,10 @@ pub struct ModelCheckInstanceContext<'call, 'subject, 'system> {
     pub system: &'call ModelSystem<'system>,
     /// The caller's existing temporal clock selections.
     pub temporal_clock_selections: &'call [fsl_package_base::TemporalClockSelection],
-    /// The original request cancellation token.
-    pub cancel: &'call Cancel,
+    /// The route's bounds, whose cancellation handle stops the run.
+    pub bounds: &'call filament_exact::Bounds,
+    /// The route's storage budget.
+    pub storage: &'call filament_exact::StorageBudget,
 }
 
 impl ModelCheckItem<'_> {
@@ -349,7 +335,8 @@ impl ModelCheckItem<'_> {
         subject: &ModelSubject<'_>,
         system: &ModelSystem<'_>,
         temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-        cancel: &Cancel,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<Instance>, ItemRefusal> {
         self.build_instances(
             provide,
@@ -357,7 +344,8 @@ impl ModelCheckItem<'_> {
                 subject,
                 system,
                 temporal_clock_selections,
-                cancel,
+                bounds,
+                storage,
             },
             None,
             IdentityLimits::default(),
@@ -423,7 +411,8 @@ impl ModelCheckItem<'_> {
             subject,
             system,
             temporal_clock_selections,
-            cancel,
+            bounds,
+            storage,
         } = context;
         match self {
             Self::DeadlockFreedom => Ok(vec![Instance {
@@ -496,11 +485,14 @@ impl ModelCheckItem<'_> {
                         package,
                         clause,
                         temporal_clock_selections,
-                        cancel,
+                        bounds,
+                        storage,
                     )?,
                     (None, Some(admitted)) => ClauseIdentity::of_admitted(
                         &fsl_package_read::BarePackage::new(admitted),
                         clause,
+                        bounds,
+                        storage,
                     )?,
                     (None, None) => {
                         return Err(ItemRefusal::Fault(InternalFault::new(
@@ -515,8 +507,8 @@ impl ModelCheckItem<'_> {
                 // with none lists none here; the engine settles the typed
                 // empty case (`NoInitialState`, `NoInstance`) itself.
                 let bindings = system
-                    .claim_bindings(over)
-                    .map_err(ItemRefusal::Unbounded)?
+                    .claim_bindings(over, bounds, storage)
+                    .map_err(ItemRefusal::unbounded)?
                     .into_instances();
                 if bindings.len() > MAX_ATOMS {
                     return Err(ItemRefusal::TooManyBindings {
@@ -530,7 +522,12 @@ impl ModelCheckItem<'_> {
                         let binding = match (clause_identity.over(), over) {
                             (Some(parameter), ValueType::Reference(object_type)) => {
                                 system
-                                    .bound_reference(object_type.clone(), &instance)
+                                    .bound_reference(
+                                        object_type.clone(),
+                                        &instance,
+                                        bounds,
+                                        storage,
+                                    )?
                                     .map_err(ItemRefusal::Fault)?;
                                 vec![ContextBinding::instance(parameter, instance.key.clone())]
                             }
@@ -587,12 +584,12 @@ impl ModelCheckItem<'_> {
                                 SubjectKind::Ordinary => translate(
                                     evaluator_clause,
                                     tp4.max_automaton_states,
-                                    automaton_meter(cancel),
+                                    bounds.cancel().clone(),
                                 ),
                                 SubjectKind::Protocol => translate_counted(
                                     evaluator_clause,
                                     tp4.max_automaton_states,
-                                    automaton_meter(cancel),
+                                    bounds.cancel().clone(),
                                 ),
                             }
                             .map_err(ItemRefusal::Automaton)?;
@@ -684,4 +681,21 @@ pub(crate) fn invariant_root(
         .ok_or_else(|| ClauseRootRefusal::Undeclared {
             name: clause.name.to_owned(),
         })
+}
+
+impl From<filament_exact::Stop> for ItemRefusal {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
+impl ItemRefusal {
+    /// An instancing refusal, carrying a stop as the route's stop rather than
+    /// as an unbounded population.
+    pub fn unbounded(refusal: NotSimulated) -> Self {
+        match refusal {
+            NotSimulated::Stopped(stop) => Self::Stopped(stop),
+            other => Self::Unbounded(other),
+        }
+    }
 }

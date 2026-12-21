@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 mod analyze_coverage_cli;
@@ -136,4 +138,3 @@ mod zone_search;
 #[path = "zone_support.rs"]
 mod zone_support;
 
-use fsl_replay::spine::default_accounting as units_default_accounting;

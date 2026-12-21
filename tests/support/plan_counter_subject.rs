@@ -8,21 +8,26 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Rational, ScalarLimits};
+use filament_exact::{Bounds, Rational, StorageBudget, StorageClass};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
-use fsl_eval::simulation::TransitionSystem;
 use fsl_foundation::SourceIdentity;
 use fsl_replay_base::plan_certificate_transport::{
     CertificateKind, CertificateNodeKey, CertificateObjective, CertificateStep,
     PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::admit_unit;
 use fsl_semantics::model::observation::{document_reference, DocumentRef, ObservationLimits};
 use serde_json::json;
+
+fn test_ctx(bounds: &Bounds) -> EvalContext<'_> {
+    fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
+}
 
 pub(crate) fn with_counter_subject(
     contract: &str,
@@ -31,6 +36,9 @@ pub(crate) fn with_counter_subject(
     second_model: bool,
     test: impl FnOnce(&ModelSimulationRequest<'_>, &ModelSystem<'_>, ModelSimState),
 ) {
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
     let domain = filament_specification::published_file(
         "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
     )
@@ -42,6 +50,8 @@ pub(crate) fn with_counter_subject(
     });
     let packages = fsl_model_intake::package_input(
         std::iter::once(domain).chain(other.as_deref().map(str::as_bytes)),
+        bounds,
+        &storage,
     )
     .expect("the model packages admit");
     let unit = format!(
@@ -68,6 +78,8 @@ pub(crate) fn with_counter_subject(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        bounds,
+        &storage,
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -75,7 +87,7 @@ pub(crate) fn with_counter_subject(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
-            &filament_exact::Cancel::new(),
+            bounds.cancel(),
         )
     })
     .expect("the operation clauses parse");
@@ -85,6 +97,8 @@ pub(crate) fn with_counter_subject(
         built,
         models,
         Vec::new(),
+        bounds,
+        &storage,
     )
     .expect("the unit assembles");
     let graph = declarations
@@ -136,34 +150,22 @@ pub(crate) fn with_counter_subject(
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: ScalarLimits {
-                integer_bits: 1 << 20,
-                decimal_digits: 1 << 20,
-                scale_expansion: 1 << 20,
-                text_input_bytes: 1 << 20,
-                text_scalars: 1 << 20,
-                normalized_scalars: 1 << 20,
-                unit_edges: 1 << 20,
-                value_occurrences: 1 << 20,
-                work_units: 1 << 30,
-                result_units: 1 << 30,
-                projection_bytes: 1 << 30,
-            },
             emit: fsl_package_base::EmitLimits::fixture(),
         },
     };
+    let mut ctx = test_ctx(bounds);
     let system = if second_model {
-        ModelSystem::over_model(request.clone(), "example/plan-counter")
+        ModelSystem::over_model(request.clone(), "example/plan-counter", &mut ctx)
     } else {
-        ModelSystem::new(request.clone())
+        ModelSystem::new(request.clone(), &mut ctx)
     }
     .expect("the model system admits")
     .with_identity_limits(identity);
     let initial = system
-        .try_initial()
+        .initial_states(&ctx)
         .expect("the initial states construct")
-        .into_iter()
-        .next()
+        .first()
+        .cloned()
         .expect("one initial state");
     test(&request, &system, initial);
 }
@@ -174,10 +176,14 @@ pub(crate) fn entry(
     depth: u64,
     parent: Option<(usize, CertificateStep)>,
 ) -> PlanCertificateEntry {
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let ctx = test_ctx(bounds);
     let key = system
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx,
         )
         .expect("the state key constructs")
         .0;
@@ -225,32 +231,57 @@ pub(crate) fn one_steps(
 
     let operations = increment_operations(system);
     let mut found = Vec::new();
+    let fixture = FixtureContext::new();
+    let bounds = fixture.bounds();
+    let storage = StorageBudget::new(StorageClass::Builder, 64 * 1024 * 1024);
+    let mut ctx = test_ctx(bounds);
     system
-        .visit_plan_candidates(initial, &operations, None, &mut |event| {
-            if let Event::Completed {
-                transition,
-                receiver,
-                arguments,
-                state,
-                outcome,
-            } = event
-            {
-                found.push((
-                    CertificateStep {
-                        invocation: transition.clone(),
-                        outcome_ordinal: outcome,
-                        delay: Rational::from_integer(0_i64.into()),
-                        objective_bound: None,
-                        native: Some(std::sync::Arc::new((receiver.clone(), arguments.to_vec()))),
-                        scheduled: None,
-                    },
-                    state.clone(),
-                ));
-                Control::Continue
-            } else {
-                Control::Continue
-            }
-        })
+        .visit_plan_candidates(
+            initial,
+            &operations,
+            &mut |event| {
+                if let Event::Completed {
+                    transition,
+                    receiver,
+                    arguments,
+                    state,
+                    outcome,
+                } = event
+                {
+                    found.push((
+                        CertificateStep {
+                            invocation: transition.clone(),
+                            outcome_ordinal: outcome,
+                            delay: Rational::from_parts(
+                                &fixture_integer_value(0),
+                                &fixture_integer_value(1),
+                                bounds,
+                                &storage,
+                            )
+                            .expect("zero delay fits the route bounds"),
+                            objective_bound: None,
+                            native: Some(std::sync::Arc::new((
+                                receiver.clone(),
+                                arguments
+                                    .iter()
+                                    .map(|value| {
+                                        value
+                                            .checked_copy(bounds, &storage)
+                                            .expect("native arguments fit the route bounds")
+                                    })
+                                    .collect(),
+                            ))),
+                            scheduled: None,
+                        },
+                        state.clone(),
+                    ));
+                    Control::Continue
+                } else {
+                    Control::Continue
+                }
+            },
+            &mut ctx,
+        )
         .expect("the counter transition expands");
     assert!(!found.is_empty(), "inc has an enabled transition");
     found
@@ -261,14 +292,17 @@ pub(crate) fn two_entry_transport(
     initial: ModelSimState,
 ) -> PlanCertificateTransport {
     let steps = one_steps(system, &initial);
-    let mut root = entry(system, initial, 0, None);
-    let mut entries = vec![root.clone()];
-    for (step, successor) in steps {
+    let parent_steps = one_steps(system, &initial)
+        .into_iter()
+        .map(|(step, _)| step)
+        .collect::<Vec<_>>();
+    let root = entry(system, initial, 0, None);
+    let mut entries = vec![root];
+    for ((root_step, successor), parent_step) in steps.into_iter().zip(parent_steps) {
         let target = entries.len();
-        root.successors.push((step.clone(), target));
-        entries.push(entry(system, successor, 1, Some((0, step))));
+        entries[0].successors.push((root_step, target));
+        entries.push(entry(system, successor, 1, Some((0, parent_step))));
     }
-    entries[0] = root;
     transport(entries)
 }
 

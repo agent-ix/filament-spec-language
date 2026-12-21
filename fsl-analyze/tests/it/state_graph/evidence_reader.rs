@@ -17,7 +17,7 @@ fn written() -> (World, Value) {
     let (world, over, paths) = returned(&[vec![0], vec![1]], false);
     let bytes = crate::fixture_ids::evidence_document(
         &world.package,
-        world.subject(&["a"], UNLIMITED).simulation,
+        world.subject(&["a"]).simulation,
         world.claim("ReachesTwo"),
         &evidence(&paths, &over),
     );
@@ -42,7 +42,6 @@ fn read(
             document,
             &["a"],
             ReplayLimits::default(),
-            output_owner,
         )
         .map(|replayed| replayed.settlement)
 }
@@ -192,7 +191,6 @@ fn a_single_existential_envelope_is_checked_for_its_kind_and_subject() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )
     };
@@ -320,7 +318,6 @@ fn replay_arm(world: &World, arm: &Value) -> Result<GraphReplaySettlement, Repla
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut crate::analyze_cli_support::output_admission_for_limits(&limits),
             },
         )
         .map(|replay| replay.settlement)
@@ -660,7 +657,7 @@ fn a_written_path_pair_reads_back_and_replays() {
         panic!("InOneWay returns a path pair")
     };
     let over = ModelInstance {
-        population: world.subject(&["j"], UNLIMITED).simulation.universes[0]
+        population: world.subject(&["j"]).simulation.universes[0]
             .population
             .clone(),
         key: "j".to_owned(),
@@ -669,14 +666,13 @@ fn a_written_path_pair_reads_back_and_replays() {
         .replay_evidence(
             world.claim("InOneWay"),
             GraphEvidence::PathPair {
-                stem: stem.clone(),
-                first: first.clone(),
-                second: second.clone(),
+                stem: copy_path(stem),
+                first: copy_steps(first),
+                second: copy_steps(second),
                 over: vec![over],
             },
             &["j"],
             ReplayLimits::default(),
-            &mut graph_output_owner,
         )
         .expect("the written path pair is read");
     assert!(matches!(
@@ -727,7 +723,6 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )),
         "obligation_identity"
@@ -742,7 +737,6 @@ fn a_state_graph_envelope_with_another_kind_or_claim_is_refused() {
             &["a"],
             crate::graph_world::GraphReplayControls {
                 limits: ReplayLimits::default(),
-                output_owner: &mut graph_output_owner,
             },
         )),
         "obligation_identity"

@@ -25,17 +25,17 @@ pub(super) fn checked_period(
     let CheckedMonitorClock::ModelTime { source, .. } = clock else {
         return Err(PlanAuthorityRefusal::FinalEmission);
     };
-    charge.work(1)?;
+    charge.poll()?;
     let Some(CheckedTerm::Aggregate { members, .. }) = package.term(source) else {
         return Err(PlanAuthorityRefusal::FinalEmission);
     };
     // The strict reader admitted the closed dense/tick member order. Inspect
     // that actual term without constructing a second wire model or literal reader.
-    charge.work(1)?;
+    charge.poll()?;
     let Some(CheckedTerm::Binding { value: kind, .. }) = members.first() else {
         return Err(PlanAuthorityRefusal::FinalEmission);
     };
-    charge.work(1)?;
+    charge.poll()?;
     let CheckedTerm::Literal {
         value_kind: LiteralKind::Text,
         value,
@@ -52,11 +52,11 @@ pub(super) fn checked_period(
             period_denominator,
             ..
         } if charge.text(kind, "tick")? => {
-            charge.work(1)?;
+            charge.poll()?;
             let Some(CheckedTerm::Binding { value, .. }) = members.get(4) else {
                 return Err(PlanAuthorityRefusal::FinalEmission);
             };
-            charge.work(1)?;
+            charge.poll()?;
             let CheckedTerm::Literal {
                 value_kind: LiteralKind::Rational,
                 value,
@@ -69,7 +69,7 @@ pub(super) fn checked_period(
             let mut bytes = text.bytes();
             let mut offset = 0;
             let slash = loop {
-                charge.work(1)?;
+                charge.poll()?;
                 match bytes.next() {
                     Some(b'/') => break Some(offset),
                     Some(_) => offset += 1,
@@ -95,11 +95,9 @@ fn copy_period(
     denominator: &str,
     charge: &mut Charge<'_>,
 ) -> Result<CheckedRational, PlanAuthorityRefusal> {
-    let bytes = numerator.len() as u128 + denominator.len() as u128;
-    // One actual rational, two owned string containers and their copied bytes.
-    // Both permissions precede either component allocation or copy.
-    charge.storage(3 + bytes)?;
-    charge.work(bytes)?;
+    // The two owned components' copied bytes are reserved before either
+    // allocation or copy.
+    charge.storage(numerator.len().saturating_add(denominator.len()))?;
     Ok(CheckedRational {
         numerator: numerator.into(),
         denominator: denominator.into(),
@@ -109,44 +107,31 @@ fn copy_period(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::{StorageBudget, StorageClass};
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("TC-1081", "FR-251-AC-50")]
     fn exact_ir_period_copy_is_paid_before_both_owned_components() {
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::ReachedRow(37),
-            form: "fsl_authority_selection",
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let copy = |bound: u64| {
+            let owner = StorageBudget::new(StorageClass::Workspace, bound);
+            let mut charge = Charge::new(exec.bounds(), &owner);
+            let value = copy_period("3", "2", &mut charge);
+            let live = owner.live();
+            (value, live)
         };
-        let mut budget = NativeJoinBudget::new(2, 5);
-        budget.resume();
-        let value: CheckedRational = copy_period(
-            "3",
-            "2",
-            &mut Charge {
-                budget: &mut budget,
-                locus,
-            },
-        )
-        .unwrap();
+        let (value, live) = copy(2);
+        let value: CheckedRational = value.unwrap();
         assert_eq!(value.numerator.as_ref(), "3");
         assert_eq!(value.denominator.as_ref(), "2");
-        assert_eq!(budget.consumed().storage, 5);
-        let mut short = NativeJoinBudget::new(2, 4);
-        short.resume();
+        assert_eq!(live, 2);
+        let (short, live) = copy(1);
         assert!(matches!(
-            copy_period(
-                "3",
-                "2",
-                &mut Charge {
-                    budget: &mut short,
-                    locus
-                }
-            ),
-            Err(PlanAuthorityRefusal::Budget { .. })
+            short,
+            Err(PlanAuthorityRefusal::Stopped(_))
         ));
-        assert_eq!(short.consumed().storage, 0);
-        assert_eq!(short.consumed().work, 0);
+        assert_eq!(live, 0);
     }
 }

@@ -3,18 +3,16 @@
 
 //! FR-531: accounted selected-monitor row materialization from one emission.
 
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, SelectedSourceEnumRow,
-};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource, SelectedSourceEnumRow};
 
-use crate::native_row as charge;
+use crate::native_row::{self as charge, NativeLedger};
 use crate::NativeRowError;
 
 use fsl_package_base::Emission;
 
 pub fn selected_source_enum_rows(
     emission: &Emission,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
 ) -> Result<Vec<SelectedSourceEnumRow>, NativeRowError> {
     // Materialize complete source enum rows in canonical variant order under
     // the caller's shared native allowance.
@@ -115,7 +113,7 @@ pub fn selected_source_enum_rows(
 
 pub fn selected_ir_model_enum_shape_rows(
     emission: &Emission,
-    budget: &mut NativeJoinBudget,
+    budget: &mut NativeLedger<'_>,
 ) -> Result<Vec<filament_contract_model::SelectedModelEnumShapeRow>, NativeRowError> {
     // Convert model enum shape rows to IR's native selected-monitor row type,
     // preserving complete original shapes, cases and identities.

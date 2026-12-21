@@ -20,12 +20,12 @@ use super::syntax::{
     CaseForm, DecimalSpellingKind, DeclarationForm, DeclarationKind, DeclaredName,
     DimensionEquivalenceForm, DimensionForm, DimensionTermForm, EnumForm, EnumMemberForm,
     ExactNumberForm, ExactNumberKind, ExactValueForm, ExactValueKind, ExprId, ExprNode, Expression,
-    ExpressionBuilder, FieldInitializer, FunctionDeclaration, NameForm, PopulationForm,
-    QuantityForm, RatioNumberForm, RatioNumberKind, RatioTermForm, RecordFieldForm, RecordForm,
-    StepLabelForm, StringLiteral, TermOperator, TupleForm, TypeForm, TypeFormHead, UnitForm,
-    UnitTermForm, UsingAlias,
+    ExpressionBuilder, FieldInitializer, FunctionDeclaration, IntegerLiteral, NameForm,
+    PopulationForm, QuantityForm, RatioNumberForm, RatioNumberKind, RatioTermForm, RecordFieldForm,
+    RecordForm, StepLabelForm, StringLiteral, TermOperator, TupleForm, TypeForm, TypeFormHead,
+    UnitForm, UnitTermForm, UsingAlias,
 };
-use filament_exact::{CollectionKind, Integer};
+use filament_exact::CollectionKind;
 use fsl_cst::{CstElement, CstNode, CstToken, LosslessCst, Production, TokenClass, TokenKind};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
@@ -197,8 +197,8 @@ pub(crate) fn significant_tokens<'c>(cst: &'c LosslessCst, node: &CstNode) -> Ve
 }
 
 /// An integer literal's value.
-pub(crate) fn integer(spelling: &str, node: &CstNode) -> Result<Integer, FormsRefusal> {
-    spelling.parse().map_err(|_| unexpected(node))
+pub(crate) fn integer(spelling: &str, node: &CstNode) -> Result<IntegerLiteral, FormsRefusal> {
+    IntegerLiteral::parse(spelling).ok_or_else(|| unexpected(node))
 }
 
 /// The one production node under a `Declaration` node.
@@ -454,7 +454,7 @@ fn ratio_term(cst: &LosslessCst, term: &CstNode) -> Result<RatioTermForm, FormsR
         Some(Item::Token(token)) if token.kind() == TokenKind::Integer => RatioNumberForm {
             kind: RatioNumberKind::Integer,
             first: integer(&text(token, term)?, term)?,
-            second: Integer::one(),
+            second: IntegerLiteral::from(1u8),
             span: token.span(),
         },
         _ => return Err(unexpected(term)),
@@ -822,11 +822,11 @@ enum Shape {
     Boolean(bool),
     Absent,
     Null,
-    Integer(Integer),
+    Integer(IntegerLiteral),
     Float32(u32),
     Float64(u64),
-    Rational(Integer, Integer),
-    Decimal(Integer, u32, DecimalSpellingKind),
+    Rational(IntegerLiteral, IntegerLiteral),
+    Decimal(IntegerLiteral, u32, DecimalSpellingKind),
     Quantity(QuantityForm),
     String(StringLiteral),
     ReferenceLiteral(NameForm, StringLiteral, Span),
@@ -839,7 +839,7 @@ enum Shape {
     Case(Vec<ArmSyntax>, Span),
     Binary(BinaryOperator),
     Negate,
-    Power(Integer),
+    Power(IntegerLiteral),
     Not,
     Field(String, Span),
     Index,
@@ -1951,7 +1951,8 @@ impl<'c> Mapping<'c> {
                             // FR-091: `-170141183460469231731687303715884105728`
                             // is the one literal `i128::MIN`, as Rust folds
                             // `-128i8`.
-                            return self.leaf(Shape::Integer(Integer::from(i128::MIN)), &task);
+                            return self
+                                .leaf(Shape::Integer(IntegerLiteral::from(i128::MIN)), &task);
                         }
                         Shape::Negate
                     }
@@ -1988,7 +1989,8 @@ impl<'c> Mapping<'c> {
         if token.kind() != TokenKind::Integer {
             return Ok(false);
         }
-        Ok(integer(&text(token, operand)?, operand)? == Integer::from(i128::MIN).neg())
+        Ok(integer(&text(token, operand)?, operand)?.as_str()
+            == "170141183460469231731687303715884105728")
     }
 
     /// A left-nested chain of field navigation, dispatched calls and indexes
@@ -2263,11 +2265,7 @@ impl<'c> Mapping<'c> {
             Production::ExactNumber => {
                 if !has_token(&items, b"rational") {
                     let form = exact_number(self.cst, child)?;
-                    let scale = form
-                        .second
-                        .to_string()
-                        .parse::<u32>()
-                        .map_err(|_| unexpected(child))?;
+                    let scale = form.second.to_u32().ok_or_else(|| unexpected(child))?;
                     return self.leaf(
                         Shape::Decimal(form.first, scale, DecimalSpellingKind::DecimalConstructor),
                         &task,

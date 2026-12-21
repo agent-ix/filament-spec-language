@@ -1233,10 +1233,7 @@ mod tests {
         invalid_snapshot_relationship_identity, read_extents, unknown_snapshot_relationship,
         RelationshipIdentityMapping, RelationshipSelection,
     };
-    use filament_exact::{
-        EffectiveId, NodeKey, ObjectId, ObjectReference, OriginalDeclarationKey, PathSegment,
-        UniverseId,
-    };
+    use filament_exact::ObjectReference;
     use filament_observation::{
         ProducerConfiguration, ProducerDigest, RelationshipDeclaration,
         RelationshipEndpointDeclaration, Revision, StaticProducerBundle,
@@ -1391,15 +1388,13 @@ mod tests {
             .rsplit('/')
             .next()
             .expect("type identity has a leaf");
-        let universe = NodeKey::new("test/workflow", vec![PathSegment::Text(node.to_owned())], 0)
-            .expect("model node key");
-        ObjectReference::new(
-            UniverseId::new(universe),
-            EffectiveId::new(
-                None,
-                OriginalDeclarationKey::new("test/workflow", type_identity),
-            ),
-            ObjectId::new(key).expect("object key"),
+        crate::spine::fixture_ids::object_reference(
+            crate::spine::fixture_ids::universe_of(crate::spine::fixture_ids::node_of(
+                "test/workflow",
+                node,
+            )),
+            crate::spine::fixture_ids::effective_of("test/workflow", type_identity),
+            key,
         )
     }
 

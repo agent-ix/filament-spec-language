@@ -38,7 +38,7 @@ pub(super) fn authenticate_ready(
     ready: &Frame,
     actual: &TimedState,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let super::SourceContext {
         timed, caps, scale, ..
@@ -65,19 +65,19 @@ pub(super) fn authenticate_ready(
                 return Err(unavailable());
             }
             slots.push(slot);
-            values.push(budget.rational_copy(timed, value)?);
+            values.push(budget.rational_copy(value)?);
             live_caps.push(caps[slot]);
         }
     }
     if slots != ready.live_slots
-        || super::CheckerRegion::from_valuation(&values, &live_caps, scale).as_ref()
+        || super::CheckerRegion::from_valuation(&values, &live_caps, scale, budget.meter)?.as_ref()
             != Some(&ready.region)
     {
         return Err(unavailable());
     }
     for invariant in budget.invariants(timed, actual.discrete())? {
         budget.work(1)?;
-        if !invariant.holds(actual.clocks()) {
+        if !super::holds(&invariant, actual.clocks(), budget.meter)? {
             return Err(unavailable());
         }
     }
@@ -92,7 +92,7 @@ pub(super) fn windows(
     template: &PhysicalChoice,
     ready: &Frame,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<law_cell::LawCell>, Error> {
     let super::SourceContext { timed, scale, .. } = *source;
     let invariants = budget.invariants(timed, &ready.state)?;
@@ -152,7 +152,7 @@ fn targets(
     caps: &[u64],
     timed: &TimedSystem<'_, '_>,
     scale: u64,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Frame>, Error> {
     let mut frame = ready.begin_plan(timed, caps, bound, budget)?;
     let mut result: Vec<Frame> = Vec::new();
@@ -190,7 +190,7 @@ pub(super) fn eligible_racers(
     ready: &Frame,
     given: &[(Schedule, u64)],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     eligible_racers_with(ready, None, given, source, budget)
 }
@@ -205,7 +205,7 @@ pub(super) fn free_racer_legal_at(
     ready: &Frame,
     target: &Frame,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<bool, Error> {
     let eligible = eligible_racers(ready, &[], source, budget)?;
     for racer in &eligible {
@@ -245,7 +245,7 @@ pub(super) fn eligible_racers_at_point(
     actual: &TimedState,
     given: &[(Schedule, u64)],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     authenticate_ready(ready, actual, source, budget)?;
     eligible_racers_with(ready, Some(actual), given, source, budget)
@@ -262,7 +262,7 @@ fn eligible_racers_with(
     actual: Option<&TimedState>,
     given: &[(Schedule, u64)],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<PhysicalChoice>, Error> {
     let super::SourceContext { timed, caps, .. } = *source;
     let live_caps = ready
@@ -339,7 +339,7 @@ fn complete_cells(
     given: &[(Schedule, u64)],
     eligible: &[PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<CompletedCells, Error> {
     complete_cells_with(ready, given, eligible, false, source, budget)
 }
@@ -354,7 +354,7 @@ pub(super) fn complete_cells_at_ready(
     given: &[(Schedule, u64)],
     eligible: &[PhysicalChoice],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<CompletedCells, Error> {
     authenticate_ready(ready, actual, source, budget)?;
     complete_cells_with(ready, given, eligible, true, source, budget)
@@ -367,7 +367,7 @@ fn complete_cells_with(
     eligible: &[PhysicalChoice],
     actual: bool,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<CompletedCells, Error> {
     let caps = source.caps;
     let live_caps = ready
@@ -419,7 +419,7 @@ pub(super) fn laws_at_fire(
     elapsed: &Rational,
     due: &[Schedule],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Plan>, Error> {
     authenticate_ready(ready, actual_ready, source, budget)?;
     crate::probability_certificate::document::check_scalar(elapsed, budget.limits)?;
@@ -447,7 +447,7 @@ pub(super) fn laws_at_fire(
     {
         return Ok(Vec::new());
     }
-    let mut given_probability = Rational::from_integer(filament_exact::Integer::from(1_u64));
+    let mut given_probability = budget.meter.integer(1)?;
     for (racer, (_, ticks)) in conditioned.iter().zip(given) {
         let (_, mass) = racer
             .support
@@ -474,8 +474,8 @@ pub(super) fn laws_at_fire(
     }
     let Some(fire) = source
         .timed
-        .delay(actual_ready, elapsed)
-        .map_err(super::reset_long_run::timed_stop)?
+        .delay(actual_ready, elapsed, &mut budget.meter.ctx_mut())
+        .map_err(|stop| super::timed_stop_error(budget.meter, stop))?
     else {
         return Ok(Vec::new());
     };
@@ -539,7 +539,7 @@ pub(super) fn laws_at_fire(
     }
     let mut clocks = budget.vector(actual_ready.clocks().values().len())?;
     for value in actual_ready.clocks().values() {
-        clocks.push(budget.rational_copy(source.timed, value)?);
+        clocks.push(budget.rational_copy(value)?);
     }
     result.push(Plan {
         frame: ready.fork(source.timed, budget)?,
@@ -548,17 +548,22 @@ pub(super) fn laws_at_fire(
         cell,
         _alternatives: alternatives,
         _given_probability: given_probability,
-        _actual_ready: Some(fsl_eval::simulation::model::ClockValuation::new(clocks)),
+        _actual_ready: Some(
+            fsl_eval::simulation::model::ClockValuation::new(
+                clocks,
+                budget.meter.bounds(),
+                budget.meter.storage(),
+            )
+            .map_err(|stop| budget.meter.stop_error(stop))?,
+        ),
         _given: saved_given,
         _inventory: eligible,
         _remaining: remaining,
-        _elapsed: Some(budget.rational_copy(source.timed, elapsed)?),
+        _elapsed: Some(budget.rational_copy(elapsed)?),
         _current_ages: ages,
     });
     Ok(result)
 }
-
-
 
 /// Each returned Fire target has a full strictly lawful assignment to EVERY
 /// eligible original racer. All original minimum ties and every ordered
@@ -569,7 +574,7 @@ pub(super) fn enumerate(
     ready: &Frame,
     given: &[(Schedule, u64)],
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<Vec<Plan>, Error> {
     let super::SourceContext {
         timed, caps, scale, ..
@@ -654,11 +659,13 @@ pub(super) fn enumerate(
                 break;
             }
             if let Some(cell) = certified {
-                let choices = actual
+                let mut choices = budget.vector(actual.len())?;
+                for choice in actual
                     .iter()
                     .filter(|choice| tie.binary_search(&choice.schedule).is_ok())
-                    .cloned()
-                    .collect();
+                {
+                    choices.push(choice.fork(timed, budget)?);
+                }
                 budget.retain(
                     std::mem::size_of::<Plan>().saturating_add(
                         tie.iter()
@@ -672,9 +679,9 @@ pub(super) fn enumerate(
                     choices,
                     cell,
                     _alternatives: Vec::new(),
-                    _given_probability: Rational::from_integer(filament_exact::Integer::from(
-                        1_u64,
-                    )),
+                    _given_probability: budget
+                        .meter
+                        .from_integer(&filament_exact::Integer::from(1_u64))?,
                     _actual_ready: None,
                     _given: Vec::new(),
                     _inventory: Vec::new(),
@@ -701,7 +708,7 @@ pub(super) fn fire_at_current(
     current: &super::SourceNode,
     ready_key: &crate::ProbabilityProductKey,
     source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?;
     if !matches!(ready.control, super::GeneralLongRunControl::Ready { .. })
@@ -788,10 +795,11 @@ pub(super) fn fire_at_current(
             super::SourceAction::deterministic(
                 crate::ProductAction::PostState(fire.clone()),
                 fire,
-                filament_exact::Rational::from_integer(filament_exact::Integer::from(0_u64)),
+                budget.meter.integer(0)?,
                 None,
                 false,
-            ),
+                budget.meter,
+            )?,
             budget,
         )?;
     }
@@ -801,13 +809,33 @@ pub(super) fn fire_at_current(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use filament_exact::Integer;
+    use crate::probability_certificate::{ProbabilityBounds, ProbabilityCheck};
     use fsl_eval::simulation::model::ClockValuation;
-    use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimitsExt as _;
     use ix_trace_rs::trace;
 
     fn fraction(numerator: u64, denominator: u64) -> Rational {
-        Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+        crate::exec_fixture::fixture_rational(
+            i64::try_from(numerator).unwrap(),
+            i64::try_from(denominator).unwrap(),
+        )
+    }
+
+    fn timed_for_subject<'s, 'a>(
+        system: &'s fsl_eval::simulation::model::ModelSystem<'a>,
+        subject: &filament_checked::model::probabilistic::ModelSubjectRef,
+    ) -> TimedSystem<'s, 'a> {
+        let root = crate::exec_fixture::Root::new();
+        TimedSystem::for_subject(system, subject, &root.ctx()).unwrap()
+    }
+
+    fn delayed(
+        timed: &TimedSystem<'_, '_>,
+        state: &TimedState,
+        amount: &Rational,
+        meter: &ProbabilityCheck<'_>,
+    ) -> TimedState {
+        let mut ctx = meter.ctx_mut();
+        timed.delay(state, amount, &mut ctx).unwrap().unwrap()
     }
 
     #[trace("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
@@ -827,27 +855,29 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let timed = timed_for_subject(&system, claim.subject());
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let actual = timed.delay(&initial, &fraction(1, 4)).unwrap().unwrap();
+        let actual = delayed(&timed, &initial, &fraction(1, 4), meter);
         let caps = [2];
         let source = super::super::SourceContext::new(&timed, &caps, 1);
         let frame = Frame {
             state: budget.state_copy(&timed, actual.discrete()).unwrap(),
             live_slots: vec![0],
-            region: super::super::CheckerRegion::from_valuation(&[fraction(1, 4)], &caps, 1)
-                .unwrap(),
+            region: super::super::CheckerRegion::from_valuation(&[fraction(1, 4)], &caps, 1, meter)
+                .unwrap()
+                .expect("the actual point is represented in the checker region"),
             corner: vec![0],
             commit: None,
         };
@@ -910,7 +940,7 @@ mod tests {
         );
         let other_region = TimedState::new(
             actual.discrete().clone(),
-            ClockValuation::new(vec![fraction(5, 4)]),
+            ClockValuation::new(vec![fraction(5, 4)], meter.bounds(), meter.storage()).unwrap(),
         );
         assert!(
             laws_at_fire(
@@ -946,27 +976,29 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let timed = timed_for_subject(&system, claim.subject());
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let actual = timed.delay(&initial, &fraction(1, 4)).unwrap().unwrap();
+        let actual = delayed(&timed, &initial, &fraction(1, 4), meter);
         let caps = [3];
         let source = super::super::SourceContext::new(&timed, &caps, 1);
         let frame = Frame {
             state: actual.discrete().clone(),
             live_slots: vec![0],
-            region: super::super::CheckerRegion::from_valuation(&[fraction(1, 4)], &caps, 1)
-                .unwrap(),
+            region: super::super::CheckerRegion::from_valuation(&[fraction(1, 4)], &caps, 1, meter)
+                .unwrap()
+                .expect("the actual point is represented in the checker region"),
             corner: vec![0],
             commit: None,
         };
@@ -1069,16 +1101,17 @@ mod tests {
             );
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+            let timed = timed_for_subject(&system, claim.subject());
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1133,9 +1166,10 @@ mod tests {
                 );
                 assert!(!plans[0]._alternatives.is_empty(),"all legal causal post completions remain existential alternatives in the same history");
             } else {
-                let half = timed.delay(&initial, &fraction(1, 2)).unwrap().unwrap();
+                let half = delayed(&timed, &initial, &fraction(1, 2), meter);
+                let mut ctx = meter.ctx_mut();
                 assert!(
-                    !timed.steps(&half).unwrap().is_empty(),
+                    !timed.steps(&half, &mut ctx).unwrap().is_empty(),
                     "the favourable actual draw has a genuine physical post at1/2"
                 );
                 assert!(plans.is_empty(),"the fixed observed proposal1/2 cannot satisfy the other positive draw, whose post invariant requires proposal0");
@@ -1165,20 +1199,21 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let timed = timed_for_subject(&system, claim.subject());
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 17;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let initial = budget.initial_states(&timed).unwrap().remove(0);
-        let actual = timed.delay(&initial, &fraction(1, 4)).unwrap().unwrap();
+        let actual = delayed(&timed, &initial, &fraction(1, 4), meter);
         let caps = [3];
         let frame = Frame::at_point(&timed, &actual, &caps, 1, &mut budget).unwrap();
         let source = super::super::SourceContext::new(&timed, &caps, 1);
@@ -1289,16 +1324,17 @@ mod tests {
             );
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+            let timed = timed_for_subject(&system, claim.subject());
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 31;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let initial = budget.initial_states(&timed).unwrap().remove(0);
@@ -1360,7 +1396,7 @@ mod tests {
                     every.len() > 1,
                     "genuine data post alternatives remain existential causal laws"
                 );
-                let point = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+                let point = delayed(&timed, &initial, &fraction(1, 1), meter);
                 let actual = super::super::physical_choices_at_point(
                     &point,
                     &inventory,
@@ -1420,16 +1456,17 @@ mod tests {
             .iter()
             .find(|claim| claim.name() == "Lower")
             .unwrap();
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let timed = timed_for_subject(&system, claim.subject());
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1511,22 +1548,23 @@ mod tests {
         let world = crate::timed_world::world(&document, crate::timed_hand_models::PROFILES, &body);
         let system = world.system();
         let claim = &world.package.checked().probabilistic_model().claims()[0];
-        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+        let timed = timed_for_subject(&system, claim.subject());
         let cancel = crate::Cancel::new();
         let mut limits = crate::probability_certificate::document::tests::limits();
-        limits.accounting = system.meter_limits();
-        let mut meter = limits.accounting_meter(&cancel);
+        let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+        let own_check = ProbabilityCheck::start(&own_bounds);
+        let meter = &own_check;
         let mut storage = 0;
         let mut budget = Budget {
             limits,
             cancel: &cancel,
-            meter: &mut meter,
+            meter,
             storage: &mut storage,
         };
         let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
         let initial = budget.initial_states(&timed).unwrap().remove(0);
         let age = fraction(1001, 4);
-        let actual = timed.delay(&initial, &age).unwrap().unwrap();
+        let actual = delayed(&timed, &initial, &age, meter);
         let ready = Frame::at_point(&timed, &actual, &grid.caps, grid.scale, &mut budget).unwrap();
         assert_eq!(ready.region.places(), vec![ClockPlace::Saturated]);
         let source = super::super::SourceContext::new(&timed, &grid.caps, grid.scale);
@@ -1575,19 +1613,20 @@ mod tests {
             let world = later_mixed_draw_world(reset);
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+            let timed = timed_for_subject(&system, claim.subject());
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
             // The reset branch retains 8,042,973 bytes, above the shared 8,000,000-byte test
             // default; that default is a test constant, not a spec value.
             limits.storage_bytes = 512_000_000;
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 0;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1611,7 +1650,7 @@ mod tests {
                 .iter()
                 .map(|choice| choice.schedule.clone())
                 .collect::<Vec<_>>();
-            let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+            let fire = delayed(&timed, &initial, &fraction(1, 1), meter);
             let first =
                 super::super::physical_choices_at_point(&fire, &inventory, &timed, &mut budget)
                     .unwrap();
@@ -1625,7 +1664,11 @@ mod tests {
                 .find(|choice| choice.identity.operation.contains("Call/a"))
                 .unwrap();
             let reached = timed
-                .steps_over_candidates(vec![a.draws[0].posts[0].clone()], &fire)
+                .steps_over_candidates(
+                    vec![a.draws[0].posts[0].clone()],
+                    &fire,
+                    &mut budget.meter.ctx_mut(),
+                )
                 .unwrap()
                 .remove(0)
                 .1;
@@ -1722,16 +1765,17 @@ mod tests {
             let world = later_mixed_draw_world(reset);
             let system = world.system();
             let claim = &world.package.checked().probabilistic_model().claims()[0];
-            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
+            let timed = timed_for_subject(&system, claim.subject());
             let cancel = crate::Cancel::new();
             let mut limits = crate::probability_certificate::document::tests::limits();
-            limits.accounting = system.meter_limits();
-            let mut meter = limits.accounting_meter(&cancel);
+            let own_bounds = ProbabilityBounds::new(&limits, &cancel);
+            let own_check = ProbabilityCheck::start(&own_bounds);
+            let meter = &own_check;
             let mut storage = 61;
             let mut budget = Budget {
                 limits,
                 cancel: &cancel,
-                meter: &mut meter,
+                meter,
                 storage: &mut storage,
             };
             let grid = super::super::grid::reconstruct(&timed, claim, &mut budget).unwrap();
@@ -1751,7 +1795,7 @@ mod tests {
                 .iter()
                 .map(|choice| choice.schedule.clone())
                 .collect::<Vec<_>>();
-            let fire = timed.delay(&initial, &fraction(1, 1)).unwrap().unwrap();
+            let fire = delayed(&timed, &initial, &fraction(1, 1), meter);
             let ordinary =
                 super::super::physical_choices_at_point(&fire, &inventory, &timed, &mut budget)
                     .unwrap();
@@ -1776,7 +1820,15 @@ mod tests {
                     );
                     assert_eq!(left.posts.len(), right.posts.len());
                     for (left, right) in left.posts.iter().zip(&right.posts) {
-                        assert_eq!(left.reset(fire.clocks()), right.reset(fire.clocks()));
+                        let root = crate::exec_fixture::Root::new();
+                        let ctx = root.ctx();
+                        assert_eq!(
+                            left.reset(fire.clocks(), ctx.bounds(), ctx.builder())
+                                .unwrap(),
+                            right
+                                .reset(fire.clocks(), ctx.bounds(), ctx.builder())
+                                .unwrap()
+                        );
                         assert_eq!(
                             super::super::discrete_key(&timed, left.post(), &mut budget).unwrap(),
                             super::super::discrete_key(&timed, right.post(), &mut budget).unwrap()
@@ -1789,7 +1841,11 @@ mod tests {
                 .find(|choice| choice.identity.operation.contains("Call/a"))
                 .unwrap();
             let point = timed
-                .steps_over_candidates(vec![a.draws[0].posts[0].clone()], &fire)
+                .steps_over_candidates(
+                    vec![a.draws[0].posts[0].clone()],
+                    &fire,
+                    &mut budget.meter.ctx_mut(),
+                )
                 .unwrap()
                 .remove(0)
                 .1;
@@ -1928,7 +1984,11 @@ mod tests {
                 );
             }
             let after_c = timed
-                .steps_over_candidates(vec![current[0].draws[0].posts[0].clone()], &point)
+                .steps_over_candidates(
+                    vec![current[0].draws[0].posts[0].clone()],
+                    &point,
+                    &mut budget.meter.ctx_mut(),
+                )
                 .unwrap()
                 .remove(0)
                 .1;

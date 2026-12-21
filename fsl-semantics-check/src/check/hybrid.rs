@@ -10,7 +10,9 @@
 //! dynamics, which is ADR-026 HY-1's line between EN-6 and an external
 //! solver.
 
-use filament_exact::{Identifier, Rational, ValueType};
+use filament_exact::{Bounds, Identifier, Rational, Stop, StorageBudget, ValueType};
+
+use super::exact_ops::Exact;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
@@ -27,9 +29,7 @@ mod term;
 pub(super) use callee::Callees;
 pub use cause::{HybridCause, MalformedReason};
 pub(super) use claim::{check_claims, ClaimInputs};
-pub use claim::{
-    hybrid_horizon, hybrid_horizon_with_funding, HorizonOutOfRange, HybridClaimDeclaration,
-};
+pub use claim::{hybrid_horizon, HorizonOutOfRange, HybridClaimDeclaration};
 pub(super) use model::check_models;
 pub use model::HybridDeclaration;
 
@@ -136,7 +136,7 @@ impl CaptureIndex {
 }
 
 /// One checked `hybrid` declaration (FR-447 "Outputs").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedHybridModel {
     /// The declared name.
     pub name: Identifier,
@@ -152,7 +152,7 @@ pub struct CheckedHybridModel {
 }
 
 /// One initial entry, `mode M when { c };`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct InitialEntry {
     /// The mode the entry names.
     pub mode: ModeIndex,
@@ -179,7 +179,7 @@ pub enum VariableClass {
 }
 
 /// One checked mode.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedMode {
     /// The mode's name.
     pub name: Identifier,
@@ -192,7 +192,7 @@ pub struct CheckedMode {
 }
 
 /// One checked transition.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedTransition {
     /// The mode the transition jumps to.
     pub target: ModeIndex,
@@ -204,7 +204,7 @@ pub struct CheckedTransition {
 
 /// One reset conjunct `x ~ e`: the post-jump `x` against `e` over the
 /// pre-jump state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ResetConstraint {
     /// The variable whose post-jump value the conjunct constrains.
     pub variable: VariableIndex,
@@ -326,7 +326,7 @@ impl HybridTerm {
 
 /// One checked hybrid claim: a `temporal` clause whose `over` parameter is
 /// typed by a `hybrid` declaration (FR-447 "Hybrid claims").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedHybridClaim {
     /// The model the `over` parameter's type names.
     pub model: HybridModelIndex,
@@ -359,7 +359,7 @@ pub enum HybridClock {
 }
 
 /// A hybrid claim's activation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridActivation {
     /// `on origin`: one obligation, at the first position.
     Origin,
@@ -374,7 +374,7 @@ pub enum HybridActivation {
 }
 
 /// One checked capture, `capture n: T = e;`.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct HybridCapture {
     /// The capture's name.
     pub name: Identifier,
@@ -399,7 +399,7 @@ pub struct HybridFairness {
 }
 
 /// The reach of a claim's formula (FR-447 "Horizon").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum HybridHorizon {
     /// Seconds after the activation position, under `model-time`.
     Seconds(Rational),
@@ -488,18 +488,31 @@ impl HybridFormula {
     }
 }
 
-impl Clone for HybridTerm {
-    /// Cloned from a heap stack, so a term nested any deep costs no native
-    /// stack.
-    fn clone(&self) -> Self {
-        let Ok(copy) = fold(&mut CopyTerm(core::marker::PhantomData), self);
-        copy
+impl HybridTerm {
+    /// A copy of this term under `bounds` and `storage`, from a heap stack,
+    /// so a term nested any deep costs no native stack.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a constant.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        fold(
+            &mut CopyTerm {
+                exact: Exact::new(bounds, storage),
+                term: core::marker::PhantomData,
+            },
+            self,
+        )
     }
 }
 
-/// [`HybridTerm::clone`]'s walk: a leaf copies, an operator rebuilds from its
-/// copied operands, which `exit` takes in the order `enter` named them.
-struct CopyTerm<'a>(core::marker::PhantomData<&'a ()>);
+/// [`HybridTerm::checked_copy`]'s walk: a leaf copies, an operator rebuilds
+/// from its copied operands, which `exit` takes in the order `enter` named
+/// them.
+struct CopyTerm<'a, 'x> {
+    exact: Exact<'x>,
+    term: core::marker::PhantomData<&'a ()>,
+}
 
 impl HybridTerm {
     /// The terms nested directly under `self`, in order.
@@ -520,11 +533,11 @@ impl HybridTerm {
     }
 }
 
-impl<'a> Fold for CopyTerm<'a> {
+impl<'a> Fold for CopyTerm<'a, '_> {
     type Node = &'a HybridTerm;
     type Frame = &'a HybridTerm;
     type Out = HybridTerm;
-    type Err = core::convert::Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
@@ -537,7 +550,9 @@ impl<'a> Fold for CopyTerm<'a> {
                 Entered::Done(HybridTerm::ActivationVariable(*index))
             }
             HybridTerm::Capture(index) => Entered::Done(HybridTerm::Capture(*index)),
-            HybridTerm::Constant(value) => Entered::Done(HybridTerm::Constant(value.clone())),
+            HybridTerm::Constant(value) => {
+                Entered::Done(HybridTerm::Constant(self.exact.copy_rational(value)?))
+            }
             HybridTerm::Boolean(value) => Entered::Done(HybridTerm::Boolean(*value)),
             _ => {
                 kids.extend(node.operands());
@@ -772,23 +787,45 @@ fn describe(node: Shown<'_>) -> DebugNode<'_, Shown<'_>> {
     }
 }
 
-impl Clone for HybridFormula {
-    /// Cloned from a heap stack, so a formula nested any deep costs no
-    /// native stack. A term under `Holds` clones through its own walk.
-    fn clone(&self) -> Self {
-        let Ok(copy) = fold(&mut CopyFormula(core::marker::PhantomData), self);
-        copy
+impl HybridFormula {
+    /// A copy of this formula under `bounds` and `storage`, from a heap
+    /// stack, so a formula nested any deep costs no native stack. A term
+    /// under `Holds` copies through its own walk.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a constant or an interval bound.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        fold(
+            &mut CopyFormula {
+                exact: Exact::new(bounds, storage),
+                formula: core::marker::PhantomData,
+            },
+            self,
+        )
     }
 }
 
-/// [`HybridFormula::clone`]'s walk.
-struct CopyFormula<'a>(core::marker::PhantomData<&'a ()>);
+/// [`HybridFormula::checked_copy`]'s walk.
+struct CopyFormula<'a, 'x> {
+    exact: Exact<'x>,
+    formula: core::marker::PhantomData<&'a ()>,
+}
 
-impl<'a> Fold for CopyFormula<'a> {
+impl CopyFormula<'_, '_> {
+    fn interval(&self, interval: &Option<HybridInterval>) -> Result<Option<HybridInterval>, Stop> {
+        interval
+            .as_ref()
+            .map(|interval| interval.checked_copy(self.exact.bounds(), self.exact.storage()))
+            .transpose()
+    }
+}
+
+impl<'a> Fold for CopyFormula<'a, '_> {
     type Node = &'a HybridFormula;
     type Frame = &'a HybridFormula;
     type Out = HybridFormula;
-    type Err = core::convert::Infallible;
+    type Err = Stop;
 
     fn enter(
         &mut self,
@@ -796,7 +833,9 @@ impl<'a> Fold for CopyFormula<'a> {
         kids: &mut Kids<'_, '_, &'a HybridFormula>,
     ) -> Result<Entered<&'a HybridFormula, HybridFormula>, Self::Err> {
         Ok(match node {
-            HybridFormula::Holds(term) => Entered::Done(HybridFormula::Holds(term.clone())),
+            HybridFormula::Holds(term) => Entered::Done(HybridFormula::Holds(
+                term.checked_copy(self.exact.bounds(), self.exact.storage())?,
+            )),
             HybridFormula::Not(a)
             | HybridFormula::Always(_, a)
             | HybridFormula::Eventually(_, a)
@@ -829,17 +868,25 @@ impl<'a> Fold for CopyFormula<'a> {
         Ok(match node {
             HybridFormula::Not(_) => HybridFormula::Not(operand()),
             HybridFormula::Logic(op, ..) => HybridFormula::Logic(*op, operand(), operand()),
-            HybridFormula::Always(i, _) => HybridFormula::Always(i.clone(), operand()),
-            HybridFormula::Eventually(i, _) => HybridFormula::Eventually(i.clone(), operand()),
-            HybridFormula::Until(i, ..) => HybridFormula::Until(i.clone(), operand(), operand()),
-            HybridFormula::Release(i, ..) => {
-                HybridFormula::Release(i.clone(), operand(), operand())
+            HybridFormula::Always(i, _) => HybridFormula::Always(self.interval(i)?, operand()),
+            HybridFormula::Eventually(i, _) => {
+                HybridFormula::Eventually(self.interval(i)?, operand())
             }
-            HybridFormula::Historically(i, _) => HybridFormula::Historically(i.clone(), operand()),
-            HybridFormula::Once(i, _) => HybridFormula::Once(i.clone(), operand()),
-            HybridFormula::Since(i, ..) => HybridFormula::Since(i.clone(), operand(), operand()),
+            HybridFormula::Until(i, ..) => {
+                HybridFormula::Until(self.interval(i)?, operand(), operand())
+            }
+            HybridFormula::Release(i, ..) => {
+                HybridFormula::Release(self.interval(i)?, operand(), operand())
+            }
+            HybridFormula::Historically(i, _) => {
+                HybridFormula::Historically(self.interval(i)?, operand())
+            }
+            HybridFormula::Once(i, _) => HybridFormula::Once(self.interval(i)?, operand()),
+            HybridFormula::Since(i, ..) => {
+                HybridFormula::Since(self.interval(i)?, operand(), operand())
+            }
             HybridFormula::Triggered(i, ..) => {
-                HybridFormula::Triggered(i.clone(), operand(), operand())
+                HybridFormula::Triggered(self.interval(i)?, operand(), operand())
             }
             HybridFormula::Holds(_) => unreachable!("a `Holds` is copied in `enter`"),
         })
@@ -860,7 +907,7 @@ fn interval(interval: &Option<HybridInterval>) -> DebugField<'_, Shown<'_>> {
 
 /// An operator's interval: seconds under `model-time`, positions under
 /// `model-steps`, every bound an exact rational.
-#[derive(Clone, Eq)]
+#[derive(Eq)]
 pub struct HybridInterval {
     /// The lower bound.
     pub lower: Rational,
@@ -872,6 +919,136 @@ pub struct HybridInterval {
     pub upper_open: bool,
     /// Where the interval was written, when it was read from source.
     pub source: Option<IntervalSource>,
+}
+
+impl HybridInterval {
+    /// A copy of this interval, its bounds copied under `bounds` and
+    /// `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a bound.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let exact = Exact::new(bounds, storage);
+        Ok(Self {
+            lower: exact.copy_rational(&self.lower)?,
+            lower_open: self.lower_open,
+            upper: self
+                .upper
+                .as_ref()
+                .map(|upper| exact.copy_rational(upper))
+                .transpose()?,
+            upper_open: self.upper_open,
+            source: self.source,
+        })
+    }
+}
+
+impl CheckedHybridModel {
+    /// A copy of this model, its terms copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a term.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let term = |term: &HybridTerm| term.checked_copy(bounds, storage);
+        Ok(Self {
+            name: self.name.clone(),
+            variables: self.variables.clone(),
+            initial: self
+                .initial
+                .iter()
+                .map(|entry| {
+                    Ok(InitialEntry {
+                        mode: entry.mode,
+                        condition: term(&entry.condition)?,
+                    })
+                })
+                .collect::<Result<_, Stop>>()?,
+            modes: self
+                .modes
+                .iter()
+                .map(|mode| {
+                    Ok(CheckedMode {
+                        name: mode.name.clone(),
+                        invariant: term(&mode.invariant)?,
+                        rates: mode.rates.iter().map(term).collect::<Result<_, _>>()?,
+                        transitions: mode
+                            .transitions
+                            .iter()
+                            .map(|transition| {
+                                Ok(CheckedTransition {
+                                    target: transition.target,
+                                    guard: term(&transition.guard)?,
+                                    resets: transition
+                                        .resets
+                                        .iter()
+                                        .map(|reset| {
+                                            Ok(ResetConstraint {
+                                                variable: reset.variable,
+                                                relation: reset.relation,
+                                                value: term(&reset.value)?,
+                                            })
+                                        })
+                                        .collect::<Result<_, Stop>>()?,
+                                })
+                            })
+                            .collect::<Result<_, Stop>>()?,
+                    })
+                })
+                .collect::<Result<_, Stop>>()?,
+        })
+    }
+}
+
+impl CheckedHybridClaim {
+    /// A copy of this claim, its terms, types and bounds copied under
+    /// `bounds` and `storage`.
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of copying a part.
+    pub fn checked_copy(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<Self, Stop> {
+        let exact = Exact::new(bounds, storage);
+        Ok(Self {
+            model: self.model,
+            profile: self.profile,
+            over: self.over.clone(),
+            clock: self.clock,
+            activation: match &self.activation {
+                HybridActivation::Origin => HybridActivation::Origin,
+                HybridActivation::Each { parameter, guard } => HybridActivation::Each {
+                    parameter: parameter.clone(),
+                    guard: guard
+                        .as_ref()
+                        .map(|guard| guard.checked_copy(bounds, storage))
+                        .transpose()?,
+                },
+            },
+            captures: self
+                .captures
+                .iter()
+                .map(|capture| {
+                    Ok(HybridCapture {
+                        name: capture.name.clone(),
+                        ty: capture.ty.checked_copy(bounds, storage)?,
+                        value: capture.value.checked_copy(bounds, storage)?,
+                    })
+                })
+                .collect::<Result<_, Stop>>()?,
+            fairness: self.fairness.clone(),
+            formula: self.formula.checked_copy(bounds, storage)?,
+            horizon: match &self.horizon {
+                None => None,
+                Some(HybridHorizon::Seconds(seconds)) => {
+                    Some(HybridHorizon::Seconds(exact.copy_rational(seconds)?))
+                }
+                Some(HybridHorizon::Positions(positions)) => {
+                    Some(HybridHorizon::Positions(*positions))
+                }
+            },
+        })
+    }
 }
 
 impl PartialEq for HybridInterval {

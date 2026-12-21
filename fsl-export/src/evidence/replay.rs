@@ -4,13 +4,15 @@
 
 use super::tlc;
 use super::Assembled;
+use filament_exact::{Identifier, SemanticStop, Stop};
 use filament_exact::{IeeeWidth, ValueType};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::{ExpansionStop, InitialStream, StateKeyError, TransitionSystem};
 use fsl_replay::{
-    CounterexampleKind, DeclaredDomain, EnvelopeSource, Lasso, ModelStep, ReplayTarget,
-    TemporalCounterexample, TracePosition, WitnessEnvelope, WitnessPacket,
+    CounterexampleKind, DeclaredDomain, EnvelopeSource, Lasso, ModelStep, ReplayRefusal,
+    ReplayTarget, TemporalCounterexample, TracePosition, WitnessEnvelope, WitnessPacket,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
@@ -96,8 +98,11 @@ pub(crate) fn reproduces(
     assembled: &Assembled,
     trace: &tlc::Trace,
     obligation: &str,
-) -> Result<Result<(), ReplayMismatch>, fsl_eval::simulation::ExpansionStop> {
-    let Some(system) = assembled.replay.model_system() else {
+) -> Result<Result<(), ReplayMismatch>, ExpansionStop> {
+    let bounds = assembled.replay.bounds();
+    let mut ctx =
+        fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+    let Some(system) = assembled.replay.model_system(&mut ctx)? else {
         return Ok(Err(ReplayMismatch::NoInitialObservation));
     };
     let checked = assembled.replay.checked.package();
@@ -114,7 +119,8 @@ pub(crate) fn reproduces(
         .map_or(&[][..], Vec::as_slice);
     let mut keys = Vec::with_capacity(trace.states.len());
     for state in &trace.states {
-        let Some(document) = trace_snapshot(&assembled.replay, &system, state, name_map) else {
+        let Some(document) = trace_snapshot(&assembled.replay, &system, state, name_map, &ctx)?
+        else {
             return Ok(Err(ReplayMismatch::StateNotDecoded));
         };
         let Ok(bytes) = serde_json::to_vec(&document) else {
@@ -130,64 +136,48 @@ pub(crate) fn reproduces(
             supplied.reference.clone(),
             supplied.bytes,
         )]);
-        let Some(trace_system) = assembled
-            .replay
-            .model_system_for(&supplied.reference, &snapshots)
+        let Some(trace_system) =
+            assembled
+                .replay
+                .model_system_for(&supplied.reference, &snapshots, &mut ctx)?
         else {
             return Ok(Err(ReplayMismatch::StateNotBound));
         };
-        let Some(state) = trace_system.initial_iter().next().transpose()? else {
+        let Some(state) = trace_system
+            .initial_iter()
+            .next_with(&mut ctx)
+            .transpose()?
+        else {
             return Ok(Err(ReplayMismatch::NoModelState));
         };
-        let Some(key) = state_key(&trace_system, &state) else {
+        let Some(key) = state_key(&trace_system, &state, &ctx)? else {
             return Ok(Err(ReplayMismatch::NoStateKey));
         };
         keys.push(key);
     }
 
     let mut initial_index = None;
-    let mut current = None;
-    for (index, candidate) in system.initial_iter().enumerate() {
+    let mut initials = system.initial_iter();
+    let mut index = 0_usize;
+    while let Some(candidate) = initials.next_with(&mut ctx) {
         let candidate = candidate?;
-        if state_key(&system, &candidate).as_ref() == keys.first() {
+        if state_key(&system, &candidate, &ctx)?.as_ref() == keys.first() {
             initial_index = Some(index);
-            current = Some(candidate);
             break;
         }
+        index += 1;
     }
-    let (Some(initial_state), Some(mut current)) = (initial_index, current) else {
+    let Some(initial_state) = initial_index else {
         return Ok(Err(ReplayMismatch::InitialStateMismatch));
     };
-    let mut steps = Vec::with_capacity(keys.len().saturating_sub(1));
-    for expected in keys.iter().skip(1) {
-        let expansion = TransitionSystem::successors(&system, &current)?;
-        let next = expansion
-            .successors
-            .into_iter()
-            .find(|(_, post)| state_key(&system, post).as_ref() == Some(expected));
-        let Some((transition, post_state)) = next else {
-            return Ok(Err(ReplayMismatch::NotATransition));
-        };
-        let Some((_, post_key)) = state_key_pair(&system, &post_state) else {
-            return Ok(Err(ReplayMismatch::NoSuccessorKey));
-        };
-        steps.push(ModelStep {
-            transition,
-            post_state: post_key,
-            delay: None,
-        });
-        current = post_state;
-    }
-
-    let lasso = keys
+    let path = replay_path(&system, initial_state, &keys, &mut ctx)?;
+    let Some((steps, current)) = path else {
+        return Ok(Err(ReplayMismatch::NotATransition));
+    };
+    let lasso_entry = keys
         .last()
         .and_then(|last| keys.iter().position(|candidate| candidate == last))
-        .filter(|entry| *entry + 1 < keys.len())
-        .map(|entry| Lasso {
-            entry,
-            terminal_stutter: false,
-            terminal_stutter_delay: None,
-        });
+        .filter(|entry| *entry + 1 < keys.len());
     let Some(subject) = assembled.replay.checked_subject() else {
         return Ok(Err(ReplayMismatch::NoReplaySubject));
     };
@@ -232,9 +222,14 @@ pub(crate) fn reproduces(
     else {
         return Ok(Err(ReplayMismatch::NoObligationIdentity));
     };
-    let Ok(identifier) = fsl_replay::Identifier::new(node.clause().name().to_owned()) else {
-        return Ok(Err(ReplayMismatch::NotAnIdentifier));
-    };
+    let identifier =
+        match Identifier::construct(node.clause().name().to_owned(), ctx.bounds(), ctx.builder()) {
+            Ok(identifier) => identifier,
+            Err(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::InvalidIdentifier,
+            )) => return Ok(Err(ReplayMismatch::NotAnIdentifier)),
+            Err(stop) => return Err(stop.into()),
+        };
     let Ok(name) = fsl_replay::QualifiedName::new(vec![identifier]) else {
         return Ok(Err(ReplayMismatch::InvalidQualifiedName));
     };
@@ -243,20 +238,26 @@ pub(crate) fn reproduces(
         Ok(target) => target,
         Err(_) => return Ok(Err(ReplayMismatch::InternalTarget)),
     };
-    let run_limits = fsl_replay::spine::default_accounting(fsl_replay::spine::DEFAULT_WORK_UNITS);
+    let run_limits = assembled.replay.accounting;
+    let payload = TemporalCounterexample {
+        initial_state,
+        prefix: steps,
+        over_binding: None,
+        fairness: node.clause().fairness().to_vec(),
+        kind: CounterexampleKind::Formula,
+        lasso: lasso_entry.map(|entry| Lasso {
+            entry,
+            terminal_stutter: false,
+            terminal_stutter_delay: None,
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
     for over_binding in candidates {
-        let payload = TemporalCounterexample {
-            initial_state,
-            prefix: steps.clone(),
-            over_binding: Some(over_binding),
-            fairness: node.clause().fairness().to_vec(),
-            kind: CounterexampleKind::Formula,
-            lasso: lasso.clone(),
-            blocked: Vec::new(),
-            refinement: None,
-            final_delay: None,
-            closure_stutters: Vec::new(),
-        };
+        let mut payload = payload.copy_within(ctx.bounds(), ctx.builder())?;
+        payload.over_binding = Some(over_binding);
         let packet = WitnessPacket {
             obligation_identity: Some(obligation_identity.clone()),
             occurrence_key: Some(occurrence.clone()),
@@ -275,22 +276,34 @@ pub(crate) fn reproduces(
             source: Some(EnvelopeSource::Input(Vec::new())),
             family_payload: Some(payload),
         };
-        let Ok(envelope) =
-            WitnessEnvelope::reconstruct(packet, fsl_replay::ReplayLimits::default())
-        else {
-            continue;
-        };
-        if matches!(
-            fsl_replay::replay_checked_source_model_trace(
-                &subject,
-                &envelope,
-                false,
-                system.identity_limits(),
-                &assembled.replay.cancel,
-            ),
-            Ok(ref result) if matches!(result.settlement(), fsl_replay::ModelTraceObservation::Reproduced { .. })
+        let envelope = match WitnessEnvelope::reconstruct(
+            packet,
+            fsl_replay::ReplayLimits::default(),
+            ctx.bounds(),
+            ctx.builder(),
         ) {
-            return Ok(Ok(()));
+            Ok(envelope) => envelope,
+            Err(fsl_replay::WitnessRefusal::Stopped(stop)) => return Err(stop.into()),
+            Err(_) => continue,
+        };
+        match fsl_replay::replay_checked_source_model_trace(
+            &subject,
+            &envelope,
+            false,
+            system.identity_limits(),
+            &mut ctx,
+        ) {
+            Ok(result)
+                if matches!(
+                    result.settlement(),
+                    fsl_replay::ModelTraceObservation::Reproduced { .. }
+                ) =>
+            {
+                return Ok(Ok(()));
+            }
+            Err(ReplayRefusal::NativeExpansion(stop)) => return Err(stop),
+            Err(ReplayRefusal::ValueMaterialization(stop)) => return Err(stop.into()),
+            Ok(_) | Err(_) => {}
         }
     }
     Ok(Err(ReplayMismatch::NotReproduced))
@@ -299,52 +312,154 @@ pub(crate) fn reproduces(
 fn state_key(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-) -> Option<fsl_eval::simulation::StateKey> {
-    state_key_pair(system, state).map(|(_, key)| key)
+    ctx: &EvalContext<'_>,
+) -> Result<Option<fsl_eval::simulation::StateKey>, ExpansionStop> {
+    Ok(state_key_pair(system, state, ctx)?.map(|(_, key)| key))
 }
 
+/// The state's canonical bytes and key. A state with no canonical encoding
+/// has none; a stop of the route is carried as the stop it is.
 fn state_key_pair(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
-) -> Option<(Vec<u8>, fsl_eval::simulation::StateKey)> {
-    system.state_key(state, IdentityLimits::default()).ok()
+    ctx: &EvalContext<'_>,
+) -> Result<Option<(Vec<u8>, fsl_eval::simulation::StateKey)>, ExpansionStop> {
+    match system.state_key(state, IdentityLimits::default(), ctx) {
+        Ok(pair) => Ok(Some(pair)),
+        Err(StateKeyError::Stopped(stop)) => Err(stop.into()),
+        Err(StateKeyError::Encoding(_)) => Ok(None),
+    }
 }
 
+/// Rebuild the native witness path from its admitted state keys. Model steps
+/// are intentionally not cloneable, so each candidate binding receives a
+/// freshly replayed sequence of transitions.
+fn replay_path(
+    system: &ModelSystem<'_>,
+    initial_index: usize,
+    keys: &[fsl_eval::simulation::StateKey],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Option<(Vec<ModelStep>, ModelSimState)>, ExpansionStop> {
+    let mut initials = system.initial_iter();
+    let mut current = None;
+    let mut index = 0_usize;
+    while let Some(candidate) = initials.next_with(ctx) {
+        let candidate = candidate?;
+        if index == initial_index {
+            current = Some(candidate);
+            break;
+        }
+        index += 1;
+    }
+    let Some(mut current) = current else {
+        return Ok(None);
+    };
+    let mut steps = Vec::with_capacity(keys.len().saturating_sub(1));
+    for expected in keys.iter().skip(1) {
+        let expansion = TransitionSystem::successors(system, &current, ctx)?;
+        let next = expansion
+            .successors
+            .into_iter()
+            .find_map(|(transition, post)| match state_key(system, &post, ctx) {
+                Ok(Some(key)) if &key == expected => Some(Ok((transition, post))),
+                Ok(_) => None,
+                Err(stop) => Some(Err(stop)),
+            })
+            .transpose()?;
+        let Some((transition, post_state)) = next else {
+            return Ok(None);
+        };
+        let Some((_, post_key)) = state_key_pair(system, &post_state, ctx)? else {
+            return Ok(None);
+        };
+        steps.push(ModelStep {
+            transition,
+            post_state: post_key,
+            delay: None,
+        });
+        current = post_state;
+    }
+    Ok(Some((steps, current)))
+}
+
+/// `None` when the decoded state has no native snapshot; a stop of the route
+/// is carried as the stop it is.
 fn trace_snapshot(
     replay: &super::ReplayDerivation,
     system: &ModelSystem<'_>,
     state: &tlc::TraceState,
     name_map: &[Value],
-) -> Option<Value> {
-    let initial = replay.initial.as_ref()?;
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, ExpansionStop> {
+    macro_rules! some {
+        ($value:expr) => {
+            match $value {
+                Some(value) => value,
+                None => return Ok(None),
+            }
+        };
+    }
+    let initial = some!(replay.initial.as_ref());
     let mut populations = Vec::new();
     let mut consumed = BTreeSet::new();
     for population in system.populations() {
         let mut objects = Vec::new();
         for type_key in &population.member_types {
-            let type_node =
-                fsl_semantics::model::key::declaring_node_key(type_key, &replay.package_identity)?;
-            let type_node = fsl_foundation::node_wire::node_key_to_text(&type_node).ok()?;
-            let variable = name_map.iter().find_map(|entry| {
+            let type_node = match fsl_semantics::model::key::declaring_node_key(
+                type_key,
+                &replay.package_identity,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(Some(key)) => key,
+                Ok(None) => return Ok(None),
+                Err(stop) => return Err(stop.into()),
+            };
+            let type_node = match fsl_foundation::node_wire::node_key_to_text(
+                &type_node,
+                ctx.bounds(),
+                ctx.builder(),
+            ) {
+                Ok(text) => text,
+                Err(stop) => return Err(stop.into()),
+            };
+            let variable = some!(name_map.iter().find_map(|entry| {
                 (entry["node"].as_str() == Some(type_node.as_str()))
                     .then(|| entry["name"].as_str())
                     .flatten()
                     .filter(|name| name.starts_with("v_"))
-            })?;
-            let encoded_objects = state.variables.get(variable)?.as_object()?;
-            let fields = system.reference_model().fields(type_key).ok()??;
+            }));
+            let encoded_objects = some!(some!(state.variables.get(variable)).as_object());
+            let fields =
+                match system
+                    .reference_model()
+                    .fields(type_key, ctx.bounds(), ctx.builder())
+                {
+                    Ok(Some(fields)) => fields,
+                    Ok(None) => return Ok(None),
+                    Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+                        return Err(stop.into());
+                    }
+                    Err(_) => return Ok(None),
+                };
             for (key, encoded) in encoded_objects {
-                let encoded = encoded.as_object()?;
+                let encoded = some!(encoded.as_object());
                 let mut snapshot_fields = Map::new();
                 for field in &fields {
                     let tla_name = crate::mangle("fld_", &field.name);
-                    let raw = encoded.get(&tla_name)?;
-                    let value =
-                        snapshot_value(raw, &field.value_type, field.optional, system, name_map)?;
+                    let raw = some!(encoded.get(&tla_name));
+                    let value = some!(snapshot_value(
+                        raw,
+                        &field.value_type,
+                        field.optional,
+                        system,
+                        name_map,
+                        ctx
+                    )?);
                     snapshot_fields.insert(field.name.clone(), value);
                 }
                 if encoded.len() != snapshot_fields.len() {
-                    return None;
+                    return Ok(None);
                 }
                 objects.push(json!({"key": key, "type": type_key.node, "fields": snapshot_fields}));
             }
@@ -359,7 +474,7 @@ fn trace_snapshot(
     if consumed.len() != state.variables.len()
         || state.variables.keys().any(|name| !consumed.contains(name))
     {
-        return None;
+        return Ok(None);
     }
     let mut document = initial.document.clone();
     document["identity"] = json!({
@@ -367,7 +482,7 @@ fn trace_snapshot(
         "identity": format!("tlc-trace-state-{}", state.number),
     });
     document["populations"] = Value::Array(populations);
-    Some(document)
+    Ok(Some(document))
 }
 
 /// Decode a TLC value according to the checked source value type and export
@@ -379,61 +494,76 @@ fn snapshot_value(
     optional: bool,
     system: &ModelSystem<'_>,
     name_map: &[Value],
-) -> Option<Value> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<Value>, ExpansionStop> {
+    macro_rules! some {
+        ($value:expr) => {
+            match $value {
+                Some(value) => value,
+                None => return Ok(None),
+            }
+        };
+    }
     match value_type {
-        ValueType::Boolean => Some(json!({"boolean": raw.as_bool()?})),
+        ValueType::Boolean => Ok(Some(json!({"boolean": some!(raw.as_bool())}))),
         ValueType::Integer | ValueType::Int(_) => {
-            Some(json!({"integer": raw.as_number()?.to_string()}))
+            Ok(Some(json!({"integer": some!(raw.as_number()).to_string()})))
         }
         ValueType::Reference(target) => {
-            let key = raw.as_str()?;
+            let key = some!(raw.as_str());
             if key == "NoParent" && optional {
-                return Some(json!({"absent": {}}));
+                return Ok(Some(json!({"absent": {}})));
             }
             if key == "NoParent" {
-                return None;
+                return Ok(None);
             }
-            let type_key = system.reference_model().type_key(target.clone())?;
+            let type_key = some!(system.reference_model().type_key(target.clone()));
             let populations = system
                 .populations()
                 .iter()
                 .filter(|population| population.member_types.contains(type_key))
                 .collect::<Vec<_>>();
             let [population] = populations.as_slice() else {
-                return None;
+                return Ok(None);
             };
-            Some(json!({
+            Ok(Some(json!({
                 "present": {
                     "reference": {
                         "population": population.key.node,
                         "key": key
                     }
                 }
-            }))
+            })))
         }
         ValueType::Enum(shape) => {
-            let text = raw.as_str()?;
-            let matches = shape
-                .variants()
-                .filter_map(|variant| {
-                    let token = crate::lower::enum_member_name(variant.case());
-                    if text != token {
-                        return None;
+            let text = some!(raw.as_str());
+            let mut matched = None;
+            for variant in shape.variants() {
+                let token = crate::lower::enum_member_name(variant.case());
+                if text != token {
+                    continue;
+                }
+                let owner = fsl_foundation::node_wire::node_key_to_text(
+                    variant.owner(),
+                    ctx.bounds(),
+                    ctx.builder(),
+                )
+                .map_err(ExpansionStop::from)?;
+                let count = name_map
+                    .iter()
+                    .filter(|entry| {
+                        entry["name"].as_str() == Some(token.as_str())
+                            && entry["binding"].as_str() == Some(owner.as_str())
+                    })
+                    .count();
+                if count == 1 {
+                    if matched.replace(variant).is_some() {
+                        return Ok(None);
                     }
-                    let owner =
-                        fsl_foundation::node_wire::node_key_to_text(variant.owner()).ok()?;
-                    let matches = name_map
-                        .iter()
-                        .filter(|entry| {
-                            entry["name"].as_str() == Some(token.as_str())
-                                && entry["binding"].as_str() == Some(owner.as_str())
-                        })
-                        .count();
-                    (matches == 1).then_some(variant)
-                })
-                .collect::<Vec<_>>();
-            let [variant] = matches.as_slice() else {
-                return None;
+                }
+            }
+            let Some(variant) = matched else {
+                return Ok(None);
             };
             let mut owner_path = variant.owner().view().path();
             let (
@@ -448,14 +578,16 @@ fn snapshot_value(
                 owner_path.next(),
             )
             else {
-                return None;
+                return Ok(None);
             };
-            Some(json!({"variant":{"type":enum_type,"case":variant.case()}}))
+            Ok(Some(
+                json!({"variant":{"type":enum_type,"case":variant.case()}}),
+            ))
         }
         ValueType::Float(float_type) if float_type.width() == IeeeWidth::Binary64 => {
-            float_snapshot(raw)
+            Ok(float_snapshot(raw))
         }
-        _ => None,
+        _ => Ok(None),
     }
 }
 

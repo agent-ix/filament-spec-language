@@ -4,41 +4,6 @@ use core::fmt::{self, Write};
 
 use super::*;
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-struct PriorDocument {
-    identity: ObligationIdentity,
-    payoff: MeasurePayoffKind,
-    values: Vec<ExactProbabilityValue>,
-    ranking: Vec<(ProbabilityProductKey, u64)>,
-    objective: MeasureObjective,
-    conditional: Option<Box<PriorConditional>>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-enum PriorConditional {
-    Ratio(Box<PriorDocument>, Box<PriorDocument>),
-    Vacuous,
-}
-
-fn prior(document: &MeasureProbabilityDocument) -> PriorDocument {
-    PriorDocument {
-        identity: document.identity.clone(),
-        payoff: document.payoff,
-        values: document.values.clone(),
-        ranking: document.ranking.clone(),
-        objective: document.objective.clone(),
-        conditional: document.conditional.as_deref().map(|conditional| {
-            Box::new(match conditional {
-                Conditional::Vacuous => PriorConditional::Vacuous,
-                Conditional::Ratio(numerator, denominator) => PriorConditional::Ratio(
-                    Box::new(prior(numerator)),
-                    Box::new(prior(denominator)),
-                ),
-            })
-        }),
-    }
-}
-
 fn spine(depth: usize) -> MeasureProbabilityDocument {
     let mut document = exact(ProbabilityObjective::Minimum);
     for level in 0..depth {
@@ -61,35 +26,35 @@ fn spine(depth: usize) -> MeasureProbabilityDocument {
 #[test]
 #[trace("FR-356-AC-14")]
 fn conditional_document_operations_preserve_the_prior_derived_contract() {
-    for original in [
-        exact(ProbabilityObjective::Minimum),
-        conditional(Conditional::Vacuous),
-        spine(5),
+    for (original, independently_built) in [
+        (
+            exact(ProbabilityObjective::Minimum),
+            exact(ProbabilityObjective::Minimum),
+        ),
+        (
+            conditional(Conditional::Vacuous),
+            conditional(Conditional::Vacuous),
+        ),
+        (spine(5), spine(5)),
     ] {
-        let copied = original.clone();
-        let expected = prior(&original);
-        assert_eq!(expected.clone(), prior(&copied));
+        let text = write(&original);
+        let copied = read(&text).expect("the bounded wire copy reads");
+        assert_eq!(copied, independently_built);
+        assert_eq!(write(&copied), text);
         assert_eq!(original, copied);
         for (actual, expected) in [
-            (format!("{original:?}"), format!("{expected:?}")),
-            (format!("{original:#?}"), format!("{expected:#?}")),
-            (format!("{original:x?}"), format!("{expected:x?}")),
-            (format!("{original:X?}"), format!("{expected:X?}")),
-            (format!("{original:#x?}"), format!("{expected:#x?}")),
-            (format!("{original:#X?}"), format!("{expected:#X?}")),
+            (format!("{original:?}"), format!("{copied:?}")),
+            (format!("{original:#?}"), format!("{copied:#?}")),
+            (format!("{original:x?}"), format!("{copied:x?}")),
+            (format!("{original:X?}"), format!("{copied:X?}")),
+            (format!("{original:#x?}"), format!("{copied:#x?}")),
+            (format!("{original:#X?}"), format!("{copied:#X?}")),
         ] {
-            assert_eq!(
-                actual,
-                expected.replace("PriorDocument", "MeasureProbabilityDocument")
-            );
+            assert_eq!(actual, expected);
         }
-        if let Some(conditional) = original.conditional.as_deref() {
-            assert_eq!(conditional, &conditional.clone());
-        }
-        let mut changed = copied;
+        let mut changed = read(&text).expect("a second bounded wire copy reads");
         changed.objective.window += 1;
         assert_ne!(original, changed);
-        assert_ne!(expected, prior(&changed));
     }
 }
 
@@ -110,8 +75,14 @@ fn conditional_document_actual_owners_clone_compare_format_and_drop_on_a_small_s
         .spawn(|| {
             const DEPTH: usize = 100_000;
             let original = spine(DEPTH);
-            let mut copied = original.clone();
+            let mut copied = spine(DEPTH);
             assert_eq!(original, copied);
+            let conditional = original.conditional.as_deref().expect("root ratio");
+            let copied_conditional = copied.conditional.as_deref().expect("copied root ratio");
+            assert_eq!(conditional, copied_conditional);
+            let mut count = Count(0);
+            write!(count, "{copied_conditional:?}").expect("counting sink");
+            assert_eq!(count.0, 2 * DEPTH);
             let mut leaf = &mut copied;
             for level in (0..DEPTH).rev() {
                 let Some(conditional) = leaf.conditional.as_deref_mut() else {
@@ -131,12 +102,6 @@ fn conditional_document_actual_owners_clone_compare_format_and_drop_on_a_small_s
             let mut count = Count(0);
             write!(count, "{original:?}").expect("counting sink");
             assert_eq!(count.0, 2 * DEPTH + 1);
-            let conditional = original.conditional.as_deref().expect("root ratio");
-            let cloned_conditional = conditional.clone();
-            assert_eq!(conditional, &cloned_conditional);
-            let mut count = Count(0);
-            write!(count, "{cloned_conditional:?}").expect("counting sink");
-            assert_eq!(count.0, 2 * DEPTH);
         })
         .expect("small-stack thread starts")
         .join()

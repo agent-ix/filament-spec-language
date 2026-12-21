@@ -63,7 +63,13 @@ fn read_hint_constraint<'de, D: serde::Deserializer<'de>>(
     reader: D,
 ) -> Result<FairnessConstraint, D::Error> {
     use serde::Deserialize;
-    let constraint = FairnessRead::deserialize(reader)?.typed();
+    // A serde impl has no reader context: the fixed serde wire limits apply.
+    let (bounds, storage) = crate::shared_wire::serde_context();
+    let constraint = FairnessRead::deserialize(reader)?
+        .typed(bounds, storage)
+        .map_err(|_| {
+            serde::de::Error::custom("a constraint exceeds the fixed serde wire limits")
+        })?;
     if constraint.kind() != FairnessKind::Strong {
         return Err(serde::de::Error::custom(
             "a strong-fairness warning requires a strong constraint",
@@ -136,45 +142,70 @@ pub struct FairnessRead {
 /// Internal operations on [`FairnessRead`] used by higher replay layers.
 #[doc(hidden)]
 pub trait FairnessReadExt: Sized {
-    /// The typed constraint this record restores.
-    fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint;
+    /// The typed constraint this record restores, under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop constructing the declaring type's identity.
+    fn typed(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_semantic_value::fairness::FairnessConstraint, filament_exact::Stop>;
 }
 
 impl FairnessReadExt for FairnessRead {
-    fn typed(&self) -> filament_semantic_value::fairness::FairnessConstraint {
+    fn typed(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_semantic_value::fairness::FairnessConstraint, filament_exact::Stop> {
         use filament_semantic_value::fairness::{
             FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
         };
-        FairnessConstraint::new(
+        Ok(FairnessConstraint::new(
             match self.kind {
                 FairnessKindRead::Weak => FairnessKind::Weak,
                 FairnessKindRead::Strong => FairnessKind::Strong,
             },
             FairnessOperation::new(
-                self.operation.declaring_type.typed(),
+                self.operation.declaring_type.typed(bounds, storage)?,
                 self.operation.name.clone(),
             ),
             match self.granularity {
                 FairnessGranularityRead::Whole => FairnessGranularity::Whole,
                 FairnessGranularityRead::Each => FairnessGranularity::Each,
             },
-        )
+        ))
     }
 }
 
 /// Internal operations on [`EffectiveIdRead`] used by higher replay layers.
 #[doc(hidden)]
 pub trait EffectiveIdReadExt: Sized {
-    /// The typed identity, built from its root owner down without recursion.
-    fn typed(&self) -> filament_exact::EffectiveId;
+    /// The typed identity, built from its root owner down without recursion,
+    /// under the caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop constructing an identity.
+    fn typed(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_exact::EffectiveId, filament_exact::Stop>;
 }
 
 impl EffectiveIdReadExt for EffectiveIdRead {
-    fn typed(&self) -> filament_exact::EffectiveId {
+    fn typed(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<filament_exact::EffectiveId, filament_exact::Stop> {
         let key = |original: &DeclarationKeyWire| {
-            filament_exact::OriginalDeclarationKey::new(
+            filament_exact::OriginalDeclarationKey::construct(
                 original.package.clone(),
                 original.node.clone(),
+                bounds,
+                storage,
             )
         };
         let mut members = Vec::new();
@@ -183,10 +214,17 @@ impl EffectiveIdReadExt for EffectiveIdRead {
             members.push(&root.original);
             root = owner;
         }
-        members.iter().rev().fold(
-            filament_exact::EffectiveId::new(None, key(&root.original)),
-            |owner, original| filament_exact::EffectiveId::new(Some(owner), key(original)),
-        )
+        let mut effective =
+            filament_exact::EffectiveId::construct(None, key(&root.original)?, bounds, storage)?;
+        for original in members.iter().rev() {
+            effective = filament_exact::EffectiveId::construct(
+                Some(&effective),
+                key(original)?,
+                bounds,
+                storage,
+            )?;
+        }
+        Ok(effective)
     }
 }
 
@@ -318,11 +356,16 @@ where
 impl EffectiveIdRead {
     /// Wrap a test identity in the next level of its owner chain.
     pub fn fixture_child(self, original: DeclarationKeyWire) -> Self {
-        Self { owner_effective_type: Some(Box::new(self)), original }
+        Self {
+            owner_effective_type: Some(Box::new(self)),
+            original,
+        }
     }
 
     /// Borrow the fixture's original effective owner, when present.
-    pub fn fixture_owner(&self) -> Option<&Self> { self.owner_effective_type.as_deref() }
+    pub fn fixture_owner(&self) -> Option<&Self> {
+        self.owner_effective_type.as_deref()
+    }
     /// Borrow the original declaration identity retained by the fixture.
     pub fn fixture_original(&self) -> &DeclarationKeyWire {
         &self.original

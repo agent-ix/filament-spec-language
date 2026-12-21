@@ -137,6 +137,15 @@ pub fn restrict_clock<Z: JointClockZone>(
     }
 }
 
+/// A zone split: the part on the positive side, if any, and the parts outside.
+type Split<Z> = Result<
+    (
+        Option<<Z as JointClockZone>::Zone>,
+        Vec<<Z as JointClockZone>::Zone>,
+    ),
+    <Z as JointClockZone>::Stop,
+>;
+
 /// Exact disjoint partition by `T[position] - T[start] op bound`.
 /// The positive side is convex. Equality has two negative sides.
 fn split<Z: JointClockZone>(
@@ -146,7 +155,7 @@ fn split<Z: JointClockZone>(
     start: usize,
     op: ClockOp,
     bound: &Rational,
-) -> Result<(Option<Z::Zone>, Vec<Z::Zone>), Z::Stop> {
+) -> Split<Z> {
     let mut outside = Vec::new();
     if op == ClockOp::Equal {
         let kept = restrict_clock(owner, zone, position, start, op, bound)?;

@@ -2,9 +2,8 @@
 //! A native consuming-use denial cannot retain a completed replay as evidence.
 
 use super::*;
-use filament_contract_model::{
-    NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
-};
+use filament_contract_model::{NativeJoinLocus, NativeJoinLocusSource};
+use filament_exact::{LimitKind, Needed, Stop};
 use fsl_package_read::occurrence_source::UseSourceRefusal;
 use ix_trace_rs::trace;
 
@@ -22,23 +21,21 @@ fn reproduced() -> ModelTraceReplayResult {
 #[test]
 #[trace("FR-531-AC-69", "FR-1051-AC-41", "FR-1051-AC-43")]
 fn consuming_use_denial_drops_reproduced_evidence_and_keeps_native_code_cause_and_locus() {
-    for (kind, cause) in [
-        (NativeJoinChargeKind::Work, "exhausted_work"),
-        (NativeJoinChargeKind::Storage, "exhausted_storage"),
-    ] {
-        let mut budget = NativeJoinBudget::new(0, 0);
+    for limit in [LimitKind::IntegerBits, LimitKind::TextInputBytes] {
+        let stop = Stop::ValueLimit {
+            limit,
+            bound: 0,
+            needed: Needed::Exact(1),
+        };
         let locus = NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "consuming-use-control",
         };
-        budget
-            .accounted_charge(kind, 7, locus)
-            .expect_err("the original ledger refuses its actual charge");
-        let native = fsl_package_base::NativeRowError::from_budget(&budget).unwrap();
+        let native = fsl_package_base::NativeRowError::stopped(stop.clone(), locus);
         let refusal = finish_own_use(Some(UseSourceRefusal::Native(native)), Ok(reproduced()))
             .expect_err("no completed replay or evidence survives the denial");
-        assert_eq!(refusal.code(), Code::StageLimitExceeded);
-        assert_eq!(refusal.cause(), Some(cause));
+        assert_eq!(refusal.code(), Code::ResourceExhausted);
+        assert_eq!(refusal.cause(), Some("insufficient-next-charge"));
         assert_eq!(
             refusal.pointer().as_deref(),
             Some("/checked_term_data/use_locations")
@@ -49,9 +46,8 @@ fn consuming_use_denial_drops_reproduced_evidence_and_keeps_native_code_cause_an
         let UseSourceRefusal::Native(retained) = *failure else {
             panic!("the original native ledger denial remains intact");
         };
-        assert_eq!(retained.denied(), native.denied());
-        assert_eq!(retained.locus(), native.locus());
-        assert_eq!(retained.configured_bound(), native.configured_bound());
+        assert_eq!(retained.stop(), Some(&stop));
+        assert_eq!(retained.locus(), Some(locus));
     }
     assert!(matches!(
         finish_own_use(None, Ok(reproduced())).unwrap().settlement(),

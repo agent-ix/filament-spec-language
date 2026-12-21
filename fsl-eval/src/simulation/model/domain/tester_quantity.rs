@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Exact quantity domains for state-model generation.
 
-use std::str::FromStr;
-
 use filament_exact::{
     BoundedQuantityType, CarriedQuantityType, Integer, IntegerInterval, Quantity, QuantityCarrier,
-    Rational, UnitId, Value, ValueType,
+    UnitId, Value, ValueType,
 };
 use filament_semantic_value::declaration::TypeEnvironment;
 use ix_trace_rs::implements;
@@ -13,7 +11,8 @@ use ix_trace_rs::implements;
 use super::{
     values::Values, Builder, ChoiceOrigins, Domain, NoDomain, RecordOrders, ReferenceDomains,
 };
-use crate::simulation::{model::walk::Walk, ExpansionStop};
+use crate::context::EvalContext;
+use crate::simulation::model::ModelKeyExpansionError;
 
 fn integral_carrier(carried: &CarriedQuantityType) -> Option<&IntegerInterval> {
     match carried.carrier() {
@@ -52,22 +51,16 @@ impl Builder<'_, '_, '_> {
         }
         let interval = integral_carrier(carried).ok_or(NoDomain)?;
         let unit = carried.unit();
-        let (lower, count, unit) = match self.references.values.borrow_mut().as_mut() {
-            Some(values) => {
-                let difference = values
-                    .integer_sub(interval.upper(), interval.lower())
-                    .ok_or(NoDomain)?;
-                let count = values
-                    .integer_add(&difference, &Integer::one())
-                    .ok_or(NoDomain)?;
-                let lower = values.integer_copy(interval.lower()).ok_or(NoDomain)?;
-                (lower, count, values.copied_unit(unit).ok_or(NoDomain)?)
-            }
-            None => (
-                interval.lower().clone(),
-                interval.upper().sub(interval.lower()).add(&Integer::one()),
-                unit.clone(),
-            ),
+        let (lower, count, unit) = {
+            let mut values = self.references.values.borrow_mut();
+            let difference = values
+                .integer_sub(interval.upper(), interval.lower())
+                .ok_or(NoDomain)?;
+            let count = values
+                .integer_add(&difference, &Integer::one())
+                .ok_or(NoDomain)?;
+            let lower = values.integer_copy(interval.lower()).ok_or(NoDomain)?;
+            (lower, count, values.copied_unit(unit).ok_or(NoDomain)?)
         };
         self.boxed(CarriedDomain { unit, lower, count })
             .map(Domain::CarriedQuantity)
@@ -80,107 +73,66 @@ impl CarriedDomain {
         &self.count
     }
 
-    pub(super) fn len(
-        &self,
-        origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
-    ) -> Result<u128, NoDomain> {
-        match origins.as_deref_mut() {
-            Some(origins) => origins
-                .values
-                .borrow_mut()
-                .count_u128(&self.count)
-                .ok_or(NoDomain),
-            None => Ok(self.count.to_string().parse().unwrap_or(u128::MAX)),
-        }
+    pub(super) fn len(&self, origins: &mut ChoiceOrigins<'_, '_, '_>) -> Result<u128, NoDomain> {
+        origins
+            .values
+            .borrow_mut()
+            .count_u128(&self.count)
+            .ok_or(NoDomain)
     }
 
     #[implements("FR-226-AC-13")]
     pub(super) fn nth(
         &self,
         index: u128,
-        origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
+        origins: &mut ChoiceOrigins<'_, '_, '_>,
     ) -> Option<Value> {
-        match origins.as_deref_mut() {
-            Some(origins) => {
-                let mut values = origins.values.borrow_mut();
-                let index = values.index_integer(index)?;
-                self.nth_exact(&index, Some(&mut values))
-            }
-            None => self.nth_exact(&Integer::from_str(&index.to_string()).ok()?, None),
-        }
+        let mut values = origins.values.borrow_mut();
+        let index = values.index_integer(index)?;
+        self.nth_exact(&index, &mut values)
     }
 
-    pub(super) fn nth_exact(
-        &self,
-        index: &Integer,
-        funding: Option<&mut Values<'_>>,
-    ) -> Option<Value> {
-        let (magnitude, unit) = match funding {
-            Some(values) => {
-                if index.is_negative() || !values.integer_order(index, &self.count)?.is_lt() {
-                    return None;
-                }
-                let magnitude = values.integer_add(&self.lower, index)?;
-                (
-                    values.integral_rational(&magnitude)?,
-                    values.copied_unit(&self.unit)?,
-                )
-            }
-            None => {
-                if index.is_negative() || index >= &self.count {
-                    return None;
-                }
-                (
-                    Rational::from_integer(self.lower.add(index)),
-                    self.unit.clone(),
-                )
-            }
-        };
+    pub(super) fn nth_exact(&self, index: &Integer, values: &mut Values<'_>) -> Option<Value> {
+        if index.is_negative() || !values.integer_order(index, &self.count)?.is_lt() {
+            return None;
+        }
+        let magnitude = values.integer_add(&self.lower, index)?;
+        let magnitude = values.integral_rational(&magnitude)?;
+        let unit = values.copied_unit(&self.unit)?;
         Some(Value::Quantity(Quantity::new(magnitude, unit)))
     }
 
+    /// The index of `value` in this domain; `Ok(None)` when it is not one of its
+    /// quantities.
     #[implements("FR-226-AC-13")]
     pub(super) fn index_of(
         &self,
         value: &Quantity,
-        walk: Option<&Walk<'_, '_>>,
-    ) -> Result<Option<u128>, ExpansionStop> {
+        ctx: &EvalContext<'_>,
+    ) -> Result<Option<u128>, ModelKeyExpansionError> {
         let magnitude = value.magnitude();
         if !magnitude.is_integer() {
             return Ok(None);
         }
         let integer = magnitude.numerator();
-        if let Some(walk) = walk {
-            return walk.prepare_native_values(&mut |values| {
-                let paid = values.same_unit_comparison_work(&self.unit, value.unit());
-                values.required(paid)?;
-                if &self.unit != value.unit() {
-                    return Ok(None);
-                }
-                let offset = values.integer_sub(integer, &self.lower);
-                let offset = values.required(offset)?;
-                if offset.is_negative() {
-                    return Ok(None);
-                }
-                let order = values.integer_order(&offset, &self.count);
-                if !values.required(order)?.is_lt() {
-                    return Ok(None);
-                }
-                let text = values.integer_text(&offset);
-                let text = values.required(text)?;
-                let units =
-                    u64::try_from(text.len()).map_err(|_| super::ModelKeyError::SizeOverflow)?;
-                let paid = values.work(units);
-                values.required(paid)?;
-                Ok(text.parse().ok())
-            });
+        let mut values = Values::new(ctx);
+        let polled = values.poll();
+        values.required(polled)?;
+        if &self.unit != value.unit() {
+            return Ok(None);
         }
-        let offset = integer.sub(&self.lower);
-        Ok(
-            (&self.unit == value.unit() && !offset.is_negative() && offset < self.count)
-                .then(|| offset.to_string().parse().ok())
-                .flatten(),
-        )
+        let offset = values.integer_sub(integer, &self.lower);
+        let offset = values.required(offset)?;
+        if offset.is_negative() {
+            return Ok(None);
+        }
+        let order = values.integer_order(&offset, &self.count);
+        if !values.required(order)?.is_lt() {
+            return Ok(None);
+        }
+        let text = values.integer_text(&offset);
+        let text = values.required(text)?;
+        Ok(text.parse().ok())
     }
 }
 
@@ -199,19 +151,17 @@ impl ReferenceDomains<'_> {
             return Err(NoDomain);
         }
         let (lower, upper) = bounds.min().zip(bounds.max()).ok_or(NoDomain)?;
-        if let Some(values) = self.values.borrow_mut().as_mut() {
-            values
-                .same_quantity_comparison_work(lower, upper)
-                .ok_or(NoDomain)?;
-        }
-        if lower != upper {
+        let polled = self.poll();
+        polled.ok_or(NoDomain)?;
+        if lower.unit() != upper.unit() || lower.magnitude() != upper.magnitude() {
             return Err(NoDomain);
         }
         let mut domain = self.capacity(1).ok_or(NoDomain)?;
-        let value = match self.values.borrow_mut().as_mut() {
-            Some(values) => values.copied_quantity(lower).ok_or(NoDomain)?,
-            None => lower.clone(),
-        };
+        let value = self
+            .values
+            .borrow_mut()
+            .copied_quantity(lower)
+            .ok_or(NoDomain)?;
         self.push(&mut domain, Value::Quantity(value))
             .ok_or(NoDomain)?;
         Ok(Domain::Listed(domain))
@@ -221,7 +171,8 @@ impl ReferenceDomains<'_> {
 pub(in crate::simulation::model) fn finite_tester_domain(
     value_type: &ValueType,
     types: &TypeEnvironment,
-) -> bool {
-    let references = ReferenceDomains::plain(&[], &[]).with_tester_quantities(true);
-    Domain::of_references(value_type, &references, types, &RecordOrders::new()).is_some()
+    ctx: &EvalContext<'_>,
+) -> Result<bool, ModelKeyExpansionError> {
+    let references = ReferenceDomains::plain(&[], &[], ctx).with_tester_quantities(true);
+    Ok(Domain::of_references(value_type, &references, types, &RecordOrders::new())?.is_some())
 }

@@ -75,9 +75,10 @@ are prospective qualification procedures; this artifact claims no execution.
 8. Admit u64::MAX interval bounds and b+1 saturation; reach the actual
    automaton-state/identity-byte budget while encoding a reachable state.
    Exhaust the auxiliary graph max_states budget and the actual evaluation
-   meter separately; cancel through FR-276 first with requested, then with
-   deadline. Pass each typed stop through FR-127 and through the FR-339
-   closure call; compare exact limit/value/setting or cancellation source.
+   temporal evaluation-visit bound separately; cancel through FR-276 first
+   with requested, then with deadline. Pass each common `StopRecord` through
+   FR-127 and through the FR-339 closure call; compare the exact setting,
+   bound, needed visit and cancellation source.
 9. Over the `Counter` subject with no `terminal` declaration, build a
    checked package of its unit carrying each guarded clause's
    `temporal_clause` node in the shape S4 emits (FR-337-AC-6: `kind`
@@ -139,7 +140,7 @@ Tag the tests `#[trace("TC-525", "FR-338-AC-n")]`.
     offer the accepted certificate under its root; remove one reached product
     state; replace every activation by `"each"`; check the guarded variant
     `when (c.value >= 2)`; check the accepted clause with `max_states` one
-    below its closure and cancelled after its first charge; read the atom
+    below its closure and cancelled during evaluation; read the atom
     undefined at model state 2.
 18. FR-338-AC-31: over the repaired `Fill` check the `not once[1,2]` clause, the
     `eventually[0,2]` clause and its `eventually[0,1]` variant, replace a
@@ -185,9 +186,9 @@ Tag the tests `#[trace("TC-525", "FR-338-AC-n")]`.
 - Step 8: exact mathematical strings, including b+1 above u64::MAX;
   an explicit resource stop gives no truncated/default key.
   Also exhaust the auxiliary graph/state/automaton/evaluation budget
-  before acceptance and cancel with Requested and Deadline at a charge.
-  The typed Stopped result preserves the exact configured limit, charged
-  value/setting or cancellation source; FR-127 settles Incomplete with
+  before acceptance and cancel with Requested and Deadline during evaluation.
+  The typed Stopped result preserves the common stop's setting, bound, needed
+  amount or cancellation source; FR-127 settles Incomplete with
   those fields, never Accepted or CertificateRejected.
 - Step 9: accepted with every body `["safety",[[[],[],[],[]]]]` and
   activation `"each-when"`, settling `proved`; accepted with the value-2

@@ -72,8 +72,8 @@ observation owner supplies; the step 4 unit compiles with no refusal.
    Replay FR-331-AC-1's false packet and its true-result control, and replay
    FR-328-AC-1's finite-prefix packet that evaluates `Pending`. Replay a
    formula packet over FR-327-AC-7's one-position trace that yields
-   `InsufficientData`, then replay the false packet with the temporal Work
-   budget set to zero so evaluation returns `Incomplete`. Submit an observed
+   `InsufficientData`, then replay the false packet with a caller bound that
+   stops evaluation before it reaches a verdict. Submit an observed
    arm with a missing document identity, model payload, and a function target;
    for the undefined packet, submit same-position payloads with only the
    source locus and only the cause changed.
@@ -121,13 +121,13 @@ Tag the tests `#[trace("TC-847", "<AC id>")]`.
   `inconclusive`, `ReplayParity`; the finite-prefix packet retains `Pending`
   and settles `inconclusive`, `ReplayParity`. The one-position trace retains
   the typed `InsufficientData{where: 0, atom, count: 1, min_count: 2}` value
-  and settles `inconclusive`, `ReplayParity`; zero temporal Work retains the
-  typed `Incomplete` charge point and settles `inconclusive`, `ReplayParity`.
+  and settles `inconclusive`, `ReplayParity`; the bounded run retains its
+  typed `Incomplete` stop record and settles `inconclusive`, `ReplayParity`.
   The same-position `Undefined` values with a different locus or a different
   cause each settle `inconclusive`, `ReplayParity`, retaining that actual
   typed value. O-16 categories are `violation` for false and undefined,
   `success` for true, `pending` for pending, `undefined` for insufficient data,
-  `incomplete` for exhausted Work and `unsupported` for missing fairness.
+  `incomplete` for a bounded stop and `unsupported` for missing fairness.
 - Step 6: `InsufficientData{where: 2, count: 0, min_count: 1}`, category
   `undefined`; `Completed(false)` at 1; `Completed(false)` at 2;
   `UndefinedEvaluation{where: 1, cause: division-by-zero}`;

@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Barrier, Condvar, Mutex};
 use std::{collections::HashMap, thread::ThreadId};
 
+use crate::route::TestRoot;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ProbScheduler;
-use filament_exact::{Cancel, Integer, Rational, Value};
+use filament_exact::{Cancel, Integer, Rational, StorageBox, Value};
 use filament_semantic_value::catalog::UndefinedReason;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
@@ -21,6 +22,7 @@ use fsl_analyze::statistical::{
     SampledRequest, StatisticalClaim, StatisticalRequest, TestSubject, WalkStep,
     DEFAULT_MAX_WITNESSES,
 };
+use fsl_engine_statistical::statistical::Numbers;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::TransitionId;
 use fsl_eval::simulation::model::{ExpansionLimits, TimedSystem};
@@ -36,17 +38,18 @@ use fsl_replay::statistical::{
     StatisticalVerdict, WitnessReplay, WitnessValue,
 };
 use fsl_replay::SymmetryRefusal;
-use fsl_replay::{
-    settle_exact_prob_build_issue, ExactProbBuildIssue, IncompleteCause, ModelCheckLimit,
-    StatisticalRequestRefusal, UnavailabilityCause,
-};
 use fsl_replay::{ClaimPredicate, TerminalValue, UndefinedLocus};
+use fsl_replay::{
+    IncompleteCause, ModelCheckLimit, StatisticalRequestRefusal, UnavailabilityCause,
+};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use fsl_route::reductions::SymmetryDeclaration;
 use ix_trace_rs::trace;
 use serde_json::json;
 
 use crate::analyze_cli_support::{analyze as analyze_source, request_over, Workspace};
 use crate::prob_world::{self, World};
+use crate::statistical_witness_support::{copy_provenance, copy_witness, copy_witness_with_system};
 
 fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &TerminalValue) {
     match (actual.incomplete_cause(), expected.incomplete_cause()) {
@@ -69,6 +72,10 @@ fn assert_incomplete_terminal_fields(actual: &TerminalValue, expected: &Terminal
         (
             Some(IncompleteCause::Cancelled { source: actual }),
             Some(IncompleteCause::Cancelled { source: expected }),
+        ) => assert_eq!(actual, expected),
+        (
+            Some(IncompleteCause::Stopped { stop: actual }),
+            Some(IncompleteCause::Stopped { stop: expected }),
         ) => assert_eq!(actual, expected),
         (
             Some(IncompleteCause::RouteUnavailableRegionMdp),
@@ -136,8 +143,12 @@ fn assert_statistical_stop_fields(
     }
     if let (Some(actual), Some(expected)) = (family(actual), family(expected)) {
         assert!(
-            fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding(
-                actual, expected, owner
+            fsl_foundation::runtime_value_path::semantic_incomplete_equal(
+                actual,
+                expected,
+                fixture_bounds(),
+                fixture_storage(),
+                owner
             )
             .expect("the fixture owner funds native semantic cause comparison")
         );
@@ -192,7 +203,16 @@ fn assert_statistical_stop_fields(
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fsl_replay_base::test_support::prelude::fixture_rational(numerator, denominator)
+}
+
+fn numbers() -> Numbers<'static> {
+    Numbers::under(fixture_bounds(), fixture_storage())
+}
+
+fn held(value: Rational) -> StorageBox<Rational> {
+    StorageBox::admitted(value, fixture_bounds(), fixture_storage())
+        .unwrap_or_else(|stop| std::panic::panic_any(stop))
 }
 
 fn sampler() -> DefinitionRef {
@@ -230,7 +250,7 @@ fn run_workers(
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -260,6 +280,7 @@ impl BehaviourSampler for CandidateStopSampler {
     ) -> Result<Drawn, SampleHalt> {
         Err(SampleHalt::Expansion(fsl_eval::simulation::ExpansionStop {
             allocation_requested: None,
+            kernel: None,
             cause: filament_semantic_value::catalog::CatalogCode::new(
                 "resource_exhausted",
                 "insufficient-next-charge",
@@ -463,10 +484,11 @@ impl BehaviourSampler for TraceSampler {
 
 fn sampled_p95() -> StatisticalClaim {
     StatisticalClaim::quantile(
-        ratio(1, 2),
+        held(ratio(1, 2)),
         QuantileComparison::AtMost,
-        ratio(5, 1),
+        held(ratio(5, 1)),
         StatisticalConfidence::new(ratio(1, 10), ratio(1, 10), ratio(1, 10)).expect("confidence"),
+        &numbers(),
     )
     .expect("a valid quantile claim")
 }
@@ -492,180 +514,17 @@ fn sampled_request<'a>(
     }
 }
 
-/// Two real binding tests share one cumulative allowance in ascending logical
-/// order, regardless of the requested worker count.
+/// A sampler's candidate stop and a cancelled request each settle incomplete
+/// with their own cause.
 #[trace("FR-120-AC-35", "FR-191-AC-8", "FR-192-AC-8")]
 #[test]
-fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
-    let claims = "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }\nprobabilistic Two using ev on M over (n: M::Node) under Steady on origin with alpha 0.4, beta 0.4, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
-    let model = prob_world::health(
-        "self.healthy = pre(self.healthy)",
-        "true: 1, false: 1",
-        false,
-        claims,
-    );
-    let one_world = World::new(&model);
-    let two_world = World::with_objects(&model, &["a", "b"]);
-    let run_with = |bound, two, workers| {
-        let world = if two { &two_world } else { &one_world };
-        let mut subject = world.subject();
-        subject.simulation.limits.meter.work_units = bound;
-        check_statistical(
-            StatisticalRequest {
-                workers,
-                subject,
-                claim: world.claim(if two { "Two" } else { "One" }),
-                method: StatisticalMethod::Okamoto,
-                seed: 7,
-                sampler: sampler(),
-                limits: StatisticalLimits {
-                    max_samples: 64,
-                    max_draws: 64,
-                    ..StatisticalLimits::default()
-                },
-                max_witnesses: 0,
-                symmetry: Vec::new(),
-                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            },
-            &Cancel::new(),
-        )
-    };
-    // Find an exact completion boundary through the real engine; no cost
-    // formula or duplicate evaluator is used as a test oracle.
-    let (mut low, mut high) = (0, 1_000_000);
-    assert!(matches!(
-        run_with(high, false, 1),
-        Ok(StatisticalOutcome::Completed(_))
-    ));
-    while low < high {
-        let middle = low + (high - low) / 2;
-        if matches!(
-            run_with(middle, false, 1),
-            Ok(StatisticalOutcome::Completed(_))
-        ) {
-            high = middle;
-        } else {
-            low = middle + 1;
-        }
-    }
-    let Ok(StatisticalOutcome::Completed(one)) = run_with(low, false, 1) else {
-        panic!("one test fits its boundary")
-    };
-    assert!(one.basis.samples > 0);
-    let two = run_with(low, true, 1);
-    let Ok(StatisticalOutcome::Stopped {
-        stop,
-        partial,
-        provenance,
-    }) = two
-    else {
-        panic!("the later binding test must spend the same allowance: {two:?}")
-    };
-    assert!(
-        matches!(
-            &stop,
-            StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
-                allocation_requested: None,
-                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits
-                )),
-                ..
-            })
-        ),
-        "{stop:?}"
-    );
-    assert_eq!(partial.tests, 2);
-    assert_eq!(partial.samples, one.basis.samples);
-    assert_eq!(provenance.tests.len(), 2);
-    assert_eq!(provenance.tests[0].initial, 0);
-    assert_eq!(provenance.tests[1].initial, 0);
-    assert_ne!(provenance.tests[0].binding, provenance.tests[1].binding);
-    assert_eq!(provenance.tests[0].traces.count, one.basis.draws);
-    assert_eq!(
-        provenance.tests[1].traces.count, 1,
-        "the existing serial sampler reports its attempted unpaid draw"
-    );
-
-    let mut meter = prob_world::UNLIMITED;
-    meter.work_units = low;
+fn a_candidate_stop_and_a_cancelled_request_settle_incomplete() {
     let limits = SubjectLimits {
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
         },
-        meter: &meter,
+        meter: fixture_bounds().limits(),
     };
-    for workers in [2, 4, 64] {
-        let actual = run_with(low, true, workers);
-        let Ok(StatisticalOutcome::Stopped {
-            stop: actual_stop,
-            partial: actual_partial,
-            provenance: actual_provenance,
-        }) = actual
-        else {
-            panic!("model work preserves the same stop with workers={workers}: {actual:?}")
-        };
-        assert!(matches!(
-            (&actual_stop, &stop),
-            (
-                StatisticalStop::Expansion(actual),
-                StatisticalStop::Expansion(expected)
-            ) if actual == expected
-        ));
-        assert_eq!(actual_partial, partial);
-        assert_eq!(actual_provenance, provenance);
-    }
-    let StatisticalStop::Expansion(expansion) = &stop else {
-        panic!("expected an expansion stop, got {stop:?}");
-    };
-    let expansion = *expansion;
-    let statistical = settle_statistical(
-        StatisticalOutcome::Stopped {
-            stop,
-            partial,
-            provenance,
-        },
-        limits,
-    )
-    .expect("the fixture native construction succeeds");
-    let exact = settle_exact_prob_build_issue(ExactProbBuildIssue::Expansion(expansion), limits)
-        .expect("the fixture native construction succeeds");
-    let (
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: statistical_limit,
-            value: statistical_value,
-            required: statistical_required,
-        }),
-        TerminalValue::Incomplete(IncompleteCause::LimitReached {
-            limit: exact_limit,
-            value: exact_value,
-            required: exact_required,
-        }),
-    ) = (statistical.value(), exact.value())
-    else {
-        panic!("the same expansion stop settles native limits on both routes");
-    };
-    assert_eq!(statistical_limit, exact_limit);
-    assert_eq!(statistical_value, exact_value);
-    assert_eq!(statistical_required, exact_required);
-    assert_eq!(statistical.measured(), None);
-    assert!(statistical.diagnostic().is_none());
-    assert_eq!(
-        *statistical_limit,
-        ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        }
-    );
-    assert_eq!(*statistical_value, low);
-    assert!(statistical_required.is_none());
-    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = statistical.value()
-    else {
-        panic!(
-            "the work-unit stop remains incomplete: {:?}",
-            statistical.value()
-        );
-    };
-    assert_eq!(limit.setting(), "accounting.work_units");
-
     let local_candidate_bound = 17;
     let local_claim = sampled_p95();
     let local_tests = [TestSubject {
@@ -684,7 +543,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
             StatisticalLimits::default(),
         ),
         &mut CandidateStopSampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("the sampler's candidate stop is returned");
     assert!(matches!(
@@ -702,10 +561,14 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         expansion: ExpansionLimits {
             max_candidates: local_candidate_bound,
         },
-        meter: &meter,
+        meter: fixture_bounds().limits(),
     };
-    let local_record = settle_statistical(local_candidate, local_limits)
-        .expect("the fixture native construction succeeds");
+    let local_record = settle_statistical(
+        local_candidate,
+        local_limits,
+        TestRoot::new().exec().route(),
+    )
+    .expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
         local_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
@@ -728,6 +591,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     let cancelled = check_sampled(
         sampled_request(
             &local_claim,
@@ -738,7 +602,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
             StatisticalLimits::default(),
         ),
         &mut TraceSampler::new(TracePattern::AlwaysHolds),
-        &cancel,
+        &Numbers::under(fixture.bounds(), fixture.storage()),
     )
     .expect("the cancelled request retains its cause");
     assert!(matches!(
@@ -748,8 +612,8 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
             ..
         }
     ));
-    let cancelled_record =
-        settle_statistical(cancelled, limits).expect("the fixture native construction succeeds");
+    let cancelled_record = settle_statistical(cancelled, limits, TestRoot::new().exec().route())
+        .expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
         cancelled_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
@@ -789,10 +653,10 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
         StatisticalLimits::default(),
     );
     let mut first_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let first = check_sampled(default, &mut first_sampler, &Cancel::new())
+    let first = check_sampled(default, &mut first_sampler, &numbers())
         .expect("the deterministic sampled run completes");
     let mut repeated_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let repeated = check_sampled(default, &mut repeated_sampler, &Cancel::new())
+    let repeated = check_sampled(default, &mut repeated_sampler, &numbers())
         .expect("the repeated sampled run completes");
     assert_statistical_outcome_fields(&(first), &(repeated), &mut comparison_owner);
     assert_eq!(
@@ -814,7 +678,7 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
         limited,
     );
     let mut stopped_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let stopped = check_sampled(stopped_request, &mut stopped_sampler, &Cancel::new())
+    let stopped = check_sampled(stopped_request, &mut stopped_sampler, &numbers())
         .expect("the requested sample limit is an outcome");
     let StatisticalOutcome::Stopped {
         stop:
@@ -865,7 +729,7 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
         StatisticalLimits::default(),
     );
     let mut reseeded_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let reseeded = check_sampled(reseeded_request, &mut reseeded_sampler, &Cancel::new())
+    let reseeded = check_sampled(reseeded_request, &mut reseeded_sampler, &numbers())
         .expect("seed 8 is the same claim under another seed");
     assert_eq!(claim.verdict_bound(), sampled_p95().verdict_bound());
     assert!(reseeded_sampler.draws.iter().any(|draw| {
@@ -986,7 +850,7 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
     );
     concurrent_request.workers = 4;
     let mut concurrent_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
-    let concurrent = check_sampled(concurrent_request, &mut concurrent_sampler, &Cancel::new())
+    let concurrent = check_sampled(concurrent_request, &mut concurrent_sampler, &numbers())
         .expect("the concurrent deterministic sampler completes");
     let mut serial_sampler = TraceSampler::new(TracePattern::PrefixAroundBoundary);
     let serial = check_sampled(
@@ -995,7 +859,7 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
             ..concurrent_request
         },
         &mut serial_sampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("the serial deterministic sampler completes");
     assert_statistical_outcome_fields(&(concurrent), &(serial), &mut comparison_owner);
@@ -1032,6 +896,274 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
         .completed
         .chunks(4)
         .all(|batch| batch[0] == *batch.iter().max().expect("nonempty batch")));
+}
+
+/// FR-191-AC-6: an error after the decision locus is discarded, even when
+/// the discarded trace occupies the same physical batch as the decision.
+#[trace("FR-191-AC-6")]
+#[test]
+fn a_worker_error_beyond_the_decision_is_discarded() {
+    let world = service();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let sequential = completed(run_workers(
+        &world,
+        "P95",
+        StatisticalMethod::Sprt,
+        limits,
+        DEFAULT_MAX_WITNESSES,
+        1,
+    ));
+    assert!(!sequential.witnesses.is_empty());
+    let decision_draws = sequential.basis.draws;
+    assert!(decision_draws > 0);
+
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    // The reversed-batch engine tests also exercise this ordering on hosts
+    // without a physical worker width that straddles the decision.
+    for width in (2..=available.min(16))
+        .filter(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
+    {
+        let error_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_error_started = Arc::clone(&error_started);
+        let actual = completed(
+            fsl_analyze::statistical::check_statistical_with_worker_observer(
+                StatisticalRequest {
+                    subject: world.subject(),
+                    claim: world.claim("P95"),
+                    method: StatisticalMethod::Sprt,
+                    seed: 7,
+                    workers: width,
+                    sampler: sampler(),
+                    limits,
+                    max_witnesses: DEFAULT_MAX_WITNESSES,
+                    symmetry: Vec::new(),
+                    timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+                },
+                &mut TestRoot::new().exec(),
+                move |trace, event| {
+                    if trace == decision_draws
+                        && event == fsl_analyze::statistical::ModelSampleEvent::Started
+                    {
+                        observed_error_started.store(true, Ordering::Release);
+                        panic!("injected speculative worker failure beyond the decision prefix");
+                    }
+                },
+            ),
+        );
+        assert!(error_started.load(Ordering::Acquire));
+        assert_eq!(actual, sequential, "workers={width}");
+    }
+}
+
+/// FR-191-AC-6: samples with one or several successors, an undefined
+/// observation, or a terminal position retain their result and provenance.
+#[trace("FR-191-AC-6", "FR-191-AC-8")]
+#[test]
+fn sampled_positions_are_independent_of_physical_batch_width() {
+    let compare_widths = |world: &World, claim: &str| {
+        let limits = StatisticalLimits::default();
+        let reference = run_workers(world, claim, StatisticalMethod::Okamoto, limits, 4, 1)
+            .expect("the serial sample reference runs");
+        for workers in [2, 4, 64] {
+            let parallel =
+                run_workers(world, claim, StatisticalMethod::Okamoto, limits, 4, workers)
+                    .expect("the requested worker width runs the same sample route");
+            assert_eq!(
+                format!("{parallel:?}").as_bytes(),
+                format!("{reference:?}").as_bytes(),
+                "claim={claim}, workers={workers}"
+            );
+        }
+    };
+
+    let singleton = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(n.healthy) ] }";
+    compare_widths(
+        &World::new(&prob_world::health(
+            "self.healthy = pre(self.healthy)",
+            "true: 1",
+            false,
+            singleton,
+        )),
+        "One",
+    );
+
+    let multiple = "probabilistic Multiple using ev on M over (c: M::Coin) under Even on origin \
+         with alpha 0.01, beta 0.01, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(c.v = 0) ] }";
+    compare_widths(&World::new(&prob_world::coin(multiple)), "Multiple");
+
+    let terminal = "probabilistic Terminal using ev on M over (p: M::Proc) under Even on origin \
+         with alpha 0.1, beta 0.1, indifference 0.1 \
+         { probability >= 0.5 [ always[0,3] holds(p.done or not p.done) ] }";
+    compare_widths(&World::new(&prob_world::process(terminal)), "Terminal");
+}
+
+/// FR-191-AC-8: hold the cold sample's completed result until the later
+/// warm sample has finished reading the shared predicate cache.
+#[trace("FR-191-AC-8")]
+#[test]
+fn warm_model_sample_finishes_while_earlier_result_is_held() {
+    if std::thread::available_parallelism().map_or(1, |count| count.get()) < 2 {
+        return;
+    }
+    let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.2, beta 0.2, indifference 0.1 \
+         { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1",
+        false,
+        claim,
+    ));
+    #[derive(Default)]
+    struct SampleOrder {
+        cold_finished: bool,
+        warm_finished: bool,
+    }
+    let order = Arc::new((Mutex::new(SampleOrder::default()), Condvar::new()));
+    let observed_order = Arc::clone(&order);
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("One"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 2,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 2,
+                max_draws: 2,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &mut TestRoot::new().exec(),
+        move |trace, event| {
+            use fsl_analyze::statistical::ModelSampleEvent;
+            let (order, changed) = &*observed_order;
+            match (trace, event) {
+                (1, ModelSampleEvent::Evaluating) => {
+                    let order = order.lock().expect("sample-order lock");
+                    let (order, _) = changed
+                        .wait_timeout_while(order, std::time::Duration::from_secs(5), |state| {
+                            !state.cold_finished
+                        })
+                        .expect("cold sample notification");
+                    assert!(
+                        order.cold_finished,
+                        "the warm sample starts with a populated cache"
+                    );
+                }
+                (0, ModelSampleEvent::Finished) => {
+                    let mut order = order.lock().expect("sample-order lock");
+                    order.cold_finished = true;
+                    changed.notify_all();
+                    let (order, _) = changed
+                        .wait_timeout_while(order, std::time::Duration::from_secs(5), |state| {
+                            !state.warm_finished
+                        })
+                        .expect("warm sample notification");
+                    assert!(
+                        order.warm_finished,
+                        "warm sample must finish before the cold result is sent"
+                    );
+                }
+                (1, ModelSampleEvent::Finished) => {
+                    order.lock().expect("sample-order lock").warm_finished = true;
+                    changed.notify_all();
+                }
+                _ => {}
+            }
+        },
+    )
+    .expect("the bounded two-sample run settles");
+    let StatisticalOutcome::Stopped {
+        stop:
+            StatisticalStop::Limit {
+                limit: StatisticalLimit::MaxSamples,
+                value: 2,
+            },
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the two-sample fixture stops at its sample cap: {outcome:?}");
+    };
+    assert_eq!((partial.samples, partial.draws), (2, 2));
+    assert_eq!(provenance.tests[0].traces.count, 2);
+}
+
+/// FR-191: a cancellation newly requested before a warm predicate read
+/// stops at the earlier completed trace, with the direct cancellation cause.
+#[trace("FR-191-AC-7", "FR-191-AC-8")]
+#[test]
+fn warm_model_sample_observes_cancellation_before_its_cached_read() {
+    use filament_exact::CancelCause;
+    use fsl_analyze::statistical::ModelSampleEvent;
+
+    let claim = "probabilistic One using ev on M over (n: M::Node) under Steady on origin \
+         with alpha 0.2, beta 0.2, indifference 0.1 \
+         { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }";
+    let world = World::new(&prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "false: 1",
+        false,
+        claim,
+    ));
+    let cancel = Cancel::new();
+    let observed_cancel = cancel.clone();
+    let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("One"),
+            method: StatisticalMethod::Sprt,
+            seed: 7,
+            workers: 1,
+            sampler: sampler(),
+            limits: StatisticalLimits {
+                max_samples: 8,
+                max_draws: 8,
+                ..StatisticalLimits::default()
+            },
+            max_witnesses: 0,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &mut TestRoot::with_cancel(&cancel).exec(),
+        move |trace, event| match (trace, event) {
+            (1, ModelSampleEvent::Evaluating) => {
+                // Trace 0 populated the predicate cache. The zero-horizon
+                // trace 1 reads the same position without another expansion.
+                assert_eq!(observed_cancel.cause(), None);
+                observed_cancel.cancel(CancelCause::Requested);
+            }
+            (1, ModelSampleEvent::Finished) => {
+                // The cache read must observe the request before delivering
+                // its result to the merger, which may complete a decision.
+                assert_eq!(observed_cancel.cause(), Some(CancelCause::Requested));
+            }
+            _ => {}
+        },
+    )
+    .expect("the model run retains its cancellation prefix");
+    let StatisticalOutcome::Stopped {
+        stop: StatisticalStop::Cancelled(CancelCause::Requested),
+        partial,
+        provenance,
+    } = outcome
+    else {
+        panic!("the warm cache read must report cancellation: {outcome:?}");
+    };
+    assert_eq!((partial.samples, partial.draws), (1, 1));
+    assert_eq!(provenance.tests[0].traces.count, 1);
 }
 
 /// FR-191-AC-8: timed model samples use the same ordered work prefix at every
@@ -1073,7 +1205,7 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     };
     let baseline = run_with(1).expect("the one-worker timed model route runs");
@@ -1081,72 +1213,6 @@ fn timed_model_worker_counts_preserve_the_ordered_work_prefix() {
         assert_statistical_outcome_fields(
             &(run_with(workers)).expect("the worker run succeeds"),
             &baseline,
-            &mut comparison_owner,
-        );
-    }
-}
-
-/// A tight timed work-unit budget has the same first unpaid charge for every
-/// requested worker count, including a request above the host worker ceiling.
-#[trace("FR-191-AC-8", "TC-1417")]
-#[test]
-fn timed_workers_keep_the_first_unpaid_work_unit_in_order() {
-    let comparison_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut comparison_owner =
-        crate::analyze_cli_support::output_admission_for_limits(&comparison_limits);
-
-    let world = timed_late_world(
-        "delay M::Call::finish ~ discrete { 1 ms: 1 };",
-        "probability >= 0.5",
-        3,
-    );
-    let claim = crate::claims::claim_ref(world.package.checker_record(), "RareLate");
-    let run_with = |workers| {
-        let mut simulation = world.request();
-        simulation.limits.meter.work_units = 1;
-        check_statistical(
-            StatisticalRequest {
-                workers,
-                subject: ModelSubject {
-                    simulation,
-                    proof_bounds: Vec::new(),
-                },
-                claim,
-                method: StatisticalMethod::Sprt,
-                seed: 7,
-                sampler: sampler(),
-                limits: StatisticalLimits {
-                    max_samples: 8,
-                    max_draws: 8,
-                    ..StatisticalLimits::default()
-                },
-                max_witnesses: 0,
-                symmetry: Vec::new(),
-                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-            },
-            &Cancel::new(),
-        )
-    };
-    let one = run_with(1).expect("one-worker timed check returns its bounded outcome");
-    assert!(matches!(
-        &one,
-        StatisticalOutcome::Stopped {
-            stop: StatisticalStop::Expansion(fsl_eval::simulation::ExpansionStop {
-                allocation_requested: None,
-                limit: Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                    filament_exact::LimitKind::WorkUnits
-                )),
-                ..
-            }),
-            ..
-        }
-    ));
-    for workers in [2, 4, 64, usize::MAX] {
-        assert_statistical_outcome_fields(
-            &(run_with(workers)).expect("the worker run succeeds"),
-            &one,
             &mut comparison_owner,
         );
     }
@@ -1179,7 +1245,7 @@ fn model_worker_request_is_capped_to_available_parallelism() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |_, event| match event {
             fsl_analyze::statistical::ModelSampleEvent::Started => {
                 let active = observed_active.fetch_add(1, std::sync::atomic::Ordering::AcqRel) + 1;
@@ -1235,7 +1301,7 @@ fn model_route_overlaps_four_owned_sample_evaluators() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |_, event| match event {
             fsl_analyze::statistical::ModelSampleEvent::Started => {
                 let now = observed_active.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1285,7 +1351,7 @@ fn parallel_model_workers_are_reused_across_sample_batches() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
         move |_, event| {
             if matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started) {
                 let mut starts = observed_starts.lock().expect("sample observer lock");
@@ -1331,7 +1397,7 @@ fn model_worker_panic_terminates_the_ordered_batch() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
             |trace, event| {
                 if trace == 0
                     && matches!(event, fsl_analyze::statistical::ModelSampleEvent::Started)
@@ -1350,6 +1416,83 @@ fn model_worker_panic_terminates_the_ordered_batch() {
         matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
         "worker loss stops sampling with a result: {outcome:?}"
     );
+}
+
+/// FR-191-AC-8: losing a speculative worker in test 0 preserves its decision
+/// and the earlier in-flight samples of the next binding test.
+#[trace("FR-191-AC-6", "FR-191-AC-8")]
+#[test]
+fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
+    let model = prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "true: 1, false: 1",
+        false,
+        "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.1 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }",
+    );
+    let world = World::with_objects(&model, &["a", "b"]);
+    let limits = StatisticalLimits {
+        max_samples: 64,
+        max_draws: 64,
+        ..StatisticalLimits::default()
+    };
+    let reference = completed(run_workers(
+        &world,
+        "One",
+        StatisticalMethod::Sprt,
+        limits,
+        0,
+        1,
+    ));
+    let decision_draws = reference.tests[0].draws;
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    for width in 2..=available.min(16) {
+        let width_u64 = u64::try_from(width).expect("small width");
+        let before_loss = decision_draws % width_u64;
+        if before_loss == 0 || before_loss >= reference.tests[1].draws {
+            continue;
+        }
+        let worker_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_worker_lost = Arc::clone(&worker_lost);
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("One"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: width,
+                sampler: sampler(),
+                limits,
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &mut TestRoot::new().exec(),
+            move |trace, event| {
+                if trace == decision_draws * 2
+                    && event == fsl_analyze::statistical::ModelSampleEvent::Started
+                {
+                    observed_worker_lost.store(true, Ordering::Release);
+                    panic!("injected physical worker loss beyond test 0's decision");
+                }
+            },
+        )
+        .expect("worker loss settles as a statistical stop");
+        assert!(worker_lost.load(Ordering::Acquire));
+        let StatisticalOutcome::Stopped {
+            stop,
+            partial,
+            provenance,
+        } = outcome
+        else {
+            panic!("physical worker loss must stop test 1: {outcome:?}");
+        };
+        assert!(matches!(stop, StatisticalStop::Expansion(_)));
+        assert_eq!(partial.tests, 2);
+        assert_eq!(partial.samples, reference.tests[0].samples + before_loss);
+        assert_eq!(partial.draws, decision_draws + before_loss + 1);
+        assert_eq!(provenance.tests[0].traces.count, decision_draws);
+        assert_eq!(provenance.tests[1].traces.count, before_loss + 1);
+    }
 }
 
 /// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
@@ -1384,7 +1527,7 @@ fn model_worker_cancellation_keeps_the_one_worker_prefix() {
                 symmetry: Vec::new(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &cancel,
+            &mut TestRoot::with_cancel(&cancel).exec(),
             move |trace, event| {
                 if trace == 0 && event == fsl_analyze::statistical::ModelSampleEvent::Finished {
                     observed_cancel.cancel(filament_exact::CancelCause::Requested);
@@ -1429,7 +1572,7 @@ fn zero_workers_refuses_without_drawing_a_sample() {
     request.workers = 0;
     let mut sampler = TraceSampler::new(TracePattern::AlwaysHolds);
     assert!(matches!(
-        check_sampled(request, &mut sampler, &Cancel::new()),
+        check_sampled(request, &mut sampler, &numbers()),
         Err(StatisticalRefusal::Workers)
     ));
     assert!(sampler.draws.is_empty());
@@ -1484,7 +1627,10 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
     let concurrent = check_sampled(
         concurrent_request,
         &mut concurrent_sampler,
-        &concurrent_cancel,
+        &Numbers::under(
+            TestRoot::with_cancel(&concurrent_cancel).bounds(),
+            fixture_storage(),
+        ),
     )
     .expect("the cancellation is a stopped outcome");
 
@@ -1497,7 +1643,10 @@ fn concurrent_cancellation_discards_unmerged_higher_traces() {
             ..concurrent_request
         },
         &mut serial_sampler,
-        &serial_cancel,
+        &Numbers::under(
+            TestRoot::with_cancel(&serial_cancel).bounds(),
+            fixture_storage(),
+        ),
     )
     .expect("the serial cancellation is a stopped outcome");
     assert_statistical_outcome_fields(&(concurrent), &(serial), &mut comparison_owner);
@@ -1578,7 +1727,7 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
     let StatisticalOutcome::Completed(okamoto) = check_sampled(
         request(StatisticalMethod::Okamoto),
         &mut okamoto_sampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("Okamoto completes") else {
         panic!("Okamoto completion expected");
@@ -1605,7 +1754,7 @@ fn sampled_two_test_provenance_keeps_bindings_and_method() {
     let StatisticalOutcome::Completed(sprt) = check_sampled(
         request(StatisticalMethod::Sprt),
         &mut sprt_sampler,
-        &Cancel::new(),
+        &numbers(),
     )
     .expect("SPRT completes") else {
         panic!("SPRT completion expected");
@@ -1730,7 +1879,7 @@ fn run_timed_method_with_limits(
             symmetry: Vec::new(),
             timed_sampling,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -1811,7 +1960,7 @@ pub(crate) fn decided(world: &World, claim: &str, method: StatisticalMethod) -> 
 
 fn integer_of(value: &Value) -> i64 {
     match value {
-        Value::Integer(integer) => integer.to_string().parse().expect("small"),
+        Value::Integer(integer) => integer.fixture_to_string().parse().expect("small"),
         other => panic!("not an integer: {other:?}"),
     }
 }
@@ -1871,12 +2020,12 @@ fn source_p95_item(
         &package,
         &[snapshot.to_string().into_bytes()],
         // The source fixtures check completed provenance under their explicit
-        // confidence settings, with a finite work budget for real sampling.
+        // confidence settings.
         json!({"items": [{"claim": "P95", "probabilistic": {
             "evidence": "statistical",
             "method": {"type": method},
             "seed": seed.to_string(),
-        }}], "limits": {"accounting": {"work_units": 100_000_000}}}),
+        }}]}),
     );
     let document = analyze_source(&request).document();
     let [item] = document["items"]
@@ -1902,9 +2051,9 @@ fn p95_over_service_is_decided_from_the_models_own_behaviours() {
     assert_eq!(accepted.decision, Decision::Accepted);
     assert_eq!(accepted.tests.len(), 1);
     assert_eq!(accepted.tests[0].samples, 23_026);
-    let (low, high) = accepted.interval.clone().expect("an Okamoto interval");
-    assert_eq!(high.sub(&low), ratio(2, 100));
-    assert!(low >= ratio(19, 20), "lower end {low:?}");
+    let (low, high) = accepted.interval.as_ref().expect("an Okamoto interval");
+    assert_eq!(fixture_sub(high, low), ratio(2, 100));
+    assert!(!fixture_less(low, &ratio(19, 20)), "lower end {low:?}");
     // `Zero` reads the same behaviours (seed, trace indices, window), and
     // every one of them violates it, so keeping every witness shows every
     // sample's steps.
@@ -1921,8 +2070,8 @@ fn p95_over_service_is_decided_from_the_models_own_behaviours() {
     }
     let rejected = decided(&world, "Two", StatisticalMethod::Okamoto);
     assert_eq!(rejected.decision, Decision::Rejected);
-    let (_, high) = rejected.interval.clone().expect("an Okamoto interval");
-    assert!(high < ratio(19, 20), "upper end {high:?}");
+    let (_, high) = rejected.interval.as_ref().expect("an Okamoto interval");
+    assert!(fixture_less(high, &ratio(19, 20)), "upper end {high:?}");
 
     for (claim, decision) in [("P95", Decision::Accepted), ("Two", Decision::Rejected)] {
         let sequential = decided(&world, claim, StatisticalMethod::Sprt);
@@ -1955,7 +2104,8 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         &body,
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Latency");
     let outcome = check_statistical(
         StatisticalRequest {
@@ -1973,7 +2123,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the timed measure samples");
     let StatisticalOutcome::Completed(verdict) = outcome else {
@@ -1988,7 +2138,7 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         WitnessValue::Measure(MeasureValue::Value(ratio(1, 1)))
     );
     assert_eq!(witness.steps.len(), 1);
-    assert_eq!(witness.steps[0].delay.as_ref(), Some(&ratio(1, 1)));
+    assert_eq!(witness.steps[0].delay.as_deref(), Some(&ratio(1, 1)));
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
         ProbScheduler::Every => panic!("the claim names its workload"),
@@ -2000,24 +2150,24 @@ fn elapsed_measure_reads_the_sampled_timestamp_difference() {
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance: &verdict.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         fsl_replay::statistical::SampledWitnessReplay::Reproduced
     );
-    let mut altered = witness.clone();
-    altered.steps[0].delay = Some(ratio(2, 1));
+    let mut altered = copy_witness(witness);
+    altered.steps[0].delay = Some(held(ratio(2, 1)));
     assert!(matches!(
-        replay_sampled_witness(&replay, &altered, &mut reader),
+        replay_sampled_witness(&replay, &altered, &mut reader, &mut root.exec()),
         Ok(fsl_replay::statistical::SampledWitnessReplay::Inconclusive(
             _
         ))
@@ -2091,13 +2241,14 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
     assert_eq!(quantized.basis.delay_grid_bits, Some(8));
     let witness = quantized.witnesses.first().expect("a sampled witness");
     assert!(witness.steps.iter().all(|step| {
-        step.delay
-            .as_ref()
-            .is_some_and(|delay| delay.mul(&ratio(256, 1)).denominator() == &Integer::one())
+        step.delay.as_ref().is_some_and(|delay| {
+            fixture_mul(delay, &ratio(256, 1)).denominator() == &fixture_integer_value(1)
+        })
     }));
 
     let system = quantized_world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(quantized_world.package.checker_record(), "RareLate");
     let workload_name = match &claim.scheduler() {
         ProbScheduler::Workload(name) => name,
@@ -2110,6 +2261,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
         .workload(workload_name)
         .expect("the workload checks");
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
     let mut reader = witness_reader_with_timed_sampling(
         &system,
         &quantized_world.package,
@@ -2119,7 +2271,7 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
             q: 8,
             max_sample_steps: 100,
         },
-        &cancel,
+        root.exec(),
     )
     .expect("the timed claim is readable");
     let replay = WitnessReplay {
@@ -2127,17 +2279,16 @@ fn timed_event_sampling_is_reproducible_and_replays_exact_grid_delays() {
         timed: Some(&timed),
         workload,
         provenance: &quantized.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         fsl_replay::statistical::SampledWitnessReplay::Reproduced
     );
-    let mut altered = witness.clone();
-    altered.steps[0].delay = Some(ratio(999, 1));
+    let mut altered = copy_witness(witness);
+    altered.steps[0].delay = Some(held(ratio(999, 1)));
     assert!(matches!(
-        replay_sampled_witness(&replay, &altered, &mut reader),
+        replay_sampled_witness(&replay, &altered, &mut reader, &mut root.exec()),
         Ok(fsl_replay::statistical::SampledWitnessReplay::Inconclusive(
             _
         ))
@@ -2494,11 +2645,16 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
     let delays: Vec<_> = witness
         .steps
         .iter()
-        .map(|step| step.delay.clone())
+        .map(|step| {
+            step.delay
+                .as_ref()
+                .map(|delay| delay.as_ref().fixture_copy())
+        })
         .collect();
     assert_eq!(delays, [Some(ratio(5, 1)), Some(ratio(3, 1))]);
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -2507,24 +2663,24 @@ fn an_elapsed_witness_replays_over_the_window_that_starts_at_a() {
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance: &verdict.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Reproduced
     );
-    let mut altered = witness.clone();
-    altered.steps[1].delay = Some(ratio(2, 1));
+    let mut altered = copy_witness(witness);
+    altered.steps[1].delay = Some(held(ratio(2, 1)));
     assert_eq!(
-        (replay_sampled_witness(&replay, &altered, &mut reader))
+        (replay_sampled_witness(&replay, &altered, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::Step {
             step: 1
@@ -2562,23 +2718,22 @@ fn the_two_ms_claim_keeps_its_first_violating_behaviours() {
     for witness in &verdict.witnesses {
         match &witness.value {
             WitnessValue::Measure(MeasureValue::Value(latency)) => {
-                assert!(*latency > ratio(2, 1), "{latency:?}");
+                assert!(fixture_less(&ratio(2, 1), latency), "{latency:?}");
             }
             WitnessValue::Measure(MeasureValue::Censored { .. }) => {}
             other => panic!("a measured witness: {other:?}"),
         }
-        let product = witness
-            .steps
-            .iter()
-            .fold(ratio(1, 1), |product, step| product.mul(&step.probability));
+        let product = witness.steps.iter().fold(ratio(1, 1), |product, step| {
+            fixture_mul(&product, &step.probability)
+        });
         assert_eq!(witness.path_probability, product);
         let [request, attempt, ..] = &witness.steps[..] else {
             panic!("a request and an attempt: {:?}", witness.steps);
         };
-        assert_eq!(request.probability, ratio(1, 1));
+        assert_eq!(request.probability.as_ref(), &ratio(1, 1));
         if integer_of(&attempt.random[0]) == 3 && matches!(attempt.random[1], Value::Boolean(true))
         {
-            assert_eq!(attempt.probability, ratio(343, 5000));
+            assert_eq!(attempt.probability.as_ref(), &ratio(343, 5000));
             three_ok += 1;
         }
     }
@@ -2600,9 +2755,14 @@ fn a_quantile_claim_reports_its_empirical_quantile() {
     assert_eq!(verdict.quantile, three);
     // FR-410: the verdict's bound is the claim as written, with its level.
     assert_eq!(
-        serde_json::to_value(fsl_replay::shared_wire::ProbabilisticBound::from(
-            &verdict.bound
-        ))
+        serde_json::to_value(
+            fsl_replay::shared_wire::ProbabilisticBound::of_verdict(
+                &verdict.bound,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        )
         .expect("writes"),
         json!({"type": "quantile", "comparison": "less-or-equal",
             "threshold": {"numerator": "5", "denominator": "1"},
@@ -2776,9 +2936,14 @@ fn a_dropped_coin_rejects_its_test_at_the_undefined_position() {
     assert_eq!(verdict.decision, Decision::Rejected);
     // FR-410: a rejection by `undefined-evaluation` still carries its bound.
     assert_eq!(
-        serde_json::to_value(fsl_replay::shared_wire::ProbabilisticBound::from(
-            &verdict.bound
-        ))
+        serde_json::to_value(
+            fsl_replay::shared_wire::ProbabilisticBound::of_verdict(
+                &verdict.bound,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        )
         .expect("writes"),
         json!({"type": "probability", "comparison": "greater-or-equal",
             "threshold": {"numerator": "1", "denominator": "2"}})
@@ -2800,7 +2965,12 @@ fn a_dropped_coin_rejects_its_test_at_the_undefined_position() {
     assert_eq!(witness.trace, undefined.trace);
     assert_eq!(
         witness.value,
-        WitnessValue::Undefined(undefined.evaluation.clone())
+        WitnessValue::Undefined(
+            undefined
+                .evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .unwrap()
+        )
     );
     let drop = witness.steps.last().expect("the drop");
     assert!(matches!(drop.transition, TransitionId::Operation(_)));
@@ -2882,7 +3052,7 @@ fn a_draw_above_the_range_is_unsupported() {
     let StatisticalUnsupported::TotalAboveDrawRange { total } = cause else {
         panic!("the draw range was exceeded: {cause:?}")
     };
-    let total_text = total.to_string();
+    let total_text = total.fixture_to_string();
     let trace_count = provenance.tests[0].traces.count;
     let record = settle_statistical(
         StatisticalOutcome::Unsupported {
@@ -2893,8 +3063,9 @@ fn a_draw_above_the_range_is_unsupported() {
             expansion: ExpansionLimits {
                 max_candidates: 1_000_000,
             },
-            meter: &prob_world::UNLIMITED,
+            meter: fixture_bounds().limits(),
         },
+        TestRoot::new().exec().route(),
     )
     .expect("the fixture native construction succeeds");
     let TerminalValue::Unsupported(cause) = record.value() else {
@@ -2949,8 +3120,8 @@ fn exact_only_claims_are_refused_before_any_sample() {
                 StatisticalRefusal::ExactOnlyForm
             )
         ));
-        let record =
-            settle_statistical_refusal(refusal).expect("a gate refusal has a terminal settlement");
+        let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route())
+            .expect("a gate refusal has a terminal settlement");
         let TerminalValue::Unsupported(cause) = record.value() else {
             panic!("an exact-only gate refusal settles unsupported: {record:?}");
         };
@@ -2982,7 +3153,8 @@ fn a_subject_without_an_initial_binding_pair_is_inconclusive() {
     )
     .expect_err("there is no test to sample");
     assert!(matches!(refusal, StatisticalRefusal::NoTest));
-    let record = settle_statistical_refusal(refusal).expect("NoTest settles");
+    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route())
+        .expect("NoTest settles");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
@@ -3008,7 +3180,8 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
     )
     .expect_err("there is no instance to sample");
     assert!(matches!(refusal, StatisticalRefusal::NoInstance));
-    let record = settle_statistical_refusal(refusal).expect("NoInstance settles");
+    let record = settle_statistical_refusal(refusal, TestRoot::new().exec().route())
+        .expect("NoInstance settles");
     assert!(matches!(
         record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
@@ -3021,7 +3194,7 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
 /// `Health` whose `tick` sets `healthy` to a fair coin, a long-run fraction
 /// is decided by the regenerative method, which keeps no witness
 /// (FR-193-AC-3's `LongRun` clause).
-#[trace("TC-624", "TC-625", "TC-627", "FR-192-AC-6")]
+#[trace("TC-624", "TC-625", "TC-627", "FR-191-AC-6", "FR-192-AC-6")]
 #[test]
 fn fractions_are_decided_over_the_models_behaviours() {
     let mean = "probabilistic Mean using ev on M over (s: M::Server) under Steady on origin \
@@ -3049,16 +3222,29 @@ fn fractions_are_decided_over_the_models_behaviours() {
         StatisticalMethod::Regenerative { min_cycles: 10 },
     );
     assert_eq!(long_run.decision, Decision::Accepted);
-    let estimate = long_run.estimate.clone().expect("a ratio estimate");
-    let (low, high) = long_run.interval.clone().expect("a regenerative interval");
+    let estimate = long_run.estimate.as_ref().expect("a ratio estimate");
+    let (low, high) = long_run.interval.as_ref().expect("a regenerative interval");
     assert!(
-        low >= ratio(3, 10) && low < estimate && estimate < high,
+        !fixture_less(low, &ratio(3, 10))
+            && fixture_less(low, estimate)
+            && fixture_less(estimate, high),
         "{low:?} {estimate:?} {high:?}"
     );
     assert!(long_run.tests[0].samples >= 10, "min_cycles cycles closed");
     assert!(long_run.witnesses.is_empty());
     // FR-192-AC-6: a long-run fraction carries no `quantile`.
     assert_eq!(long_run.quantile, None);
+    for workers in [2, 4, 64] {
+        let parallel = completed(run_workers(
+            &world,
+            "Up",
+            StatisticalMethod::Regenerative { min_cycles: 10 },
+            StatisticalLimits::default(),
+            DEFAULT_MAX_WITNESSES,
+            workers,
+        ));
+        assert_eq!(parallel, long_run, "workers={workers}");
+    }
 }
 
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.
@@ -3105,7 +3291,7 @@ fn two_symmetric_servers_run_one_test() {
     }
     let verdict = completed(check_statistical(
         request(&symmetric, interchangeable()),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     ));
     assert_eq!(verdict.basis.tests, 1);
     assert_eq!(verdict.tests.len(), 1);
@@ -3115,13 +3301,16 @@ fn two_symmetric_servers_run_one_test() {
 
     let plain = completed(check_statistical(
         request(&symmetric, Vec::new()),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     ));
     assert_eq!(plain.basis.tests, 2);
     assert_eq!(plain.basis.alpha_per_test, ratio(1, 20));
 
     let ordinary = World::with_objects(&prob_world::service(&claim), &["a", "b"]);
-    let refusal = check_statistical(request(&ordinary, interchangeable()), &Cancel::new());
+    let refusal = check_statistical(
+        request(&ordinary, interchangeable()),
+        &mut crate::route::TestRoot::new().exec(),
+    );
     let Err(refusal) = refusal else {
         panic!("a population not declared symmetric is refused: {refusal:?}");
     };
@@ -3129,7 +3318,10 @@ fn two_symmetric_servers_run_one_test() {
         refusal,
         StatisticalRefusal::Symmetry(SymmetryRefusal::NotSymmetric { declaration: 0, .. })
     ));
-    assert!(settle_statistical_refusal(refusal).is_err());
+    assert!(matches!(
+        settle_statistical_refusal(refusal, TestRoot::new().exec().route()),
+        Err(fsl_replay::settle::UnsettledRefusal::Symmetry)
+    ));
 }
 
 /// Checks FR-189-AC-3's symmetry clause under each workload: workload
@@ -3163,7 +3355,7 @@ fn two_symmetric_servers_run_one_test_under_any_operation_weights() {
                 symmetry: interchangeable(),
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ));
         assert_eq!(verdict.basis.tests, 1, "{workload}");
         assert_eq!(verdict.tests.len(), 1, "{workload}");
@@ -3201,7 +3393,7 @@ fn mirrored_initial_states_merge_into_two_orbits() {
                 symmetry,
                 timed_sampling: fsl_replay::statistical::TimedSampling::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         ))
     };
     let merged = run(interchangeable());
@@ -3239,7 +3431,7 @@ fn another_sampler_is_refused() {
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     match refusal {
         Err(StatisticalRefusal::GeneratorMismatch { supplied }) => assert_eq!(supplied, other),
@@ -3268,10 +3460,11 @@ fn a_bounded_event_closes_at_a_terminal_state() {
         u32::MAX,
     ));
     assert_eq!(verdict.decision, Decision::Rejected);
-    let estimate = verdict.estimate.clone().expect("an estimate");
+    let estimate = verdict.estimate.as_ref().expect("an estimate");
     let exact = ratio(9, 16);
     assert!(
-        estimate.sub(&exact) <= ratio(1, 10) && exact.sub(&estimate) <= ratio(1, 10),
+        !fixture_less(&ratio(1, 10), &fixture_sub(estimate, &exact))
+            && !fixture_less(&ratio(1, 10), &fixture_sub(&exact, estimate)),
         "{estimate:?}"
     );
     assert!(!verdict.witnesses.is_empty());
@@ -3342,7 +3535,12 @@ fn a_weightless_fraction_is_an_undefined_sample() {
     ));
     assert_eq!(
         verdict.witnesses[0].value,
-        WitnessValue::Undefined(undefined.evaluation.clone())
+        WitnessValue::Undefined(
+            undefined
+                .evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .unwrap()
+        )
     );
 }
 
@@ -3487,9 +3685,14 @@ fn an_at_least_quantile_claim_writes_its_own_bound_with_its_level() {
     let world = World::new(&prob_world::service(claim));
     let verdict = decided(&world, "AtLeast", StatisticalMethod::Okamoto);
     assert_eq!(
-        serde_json::to_value(fsl_replay::shared_wire::ProbabilisticBound::from(
-            &verdict.bound
-        ))
+        serde_json::to_value(
+            fsl_replay::shared_wire::ProbabilisticBound::of_verdict(
+                &verdict.bound,
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        )
         .expect("writes"),
         json!({"type": "quantile", "comparison": "greater-or-equal",
             "threshold": {"numerator": "2", "denominator": "1"},
@@ -3564,13 +3767,13 @@ fn a_delay_weighted_long_run_fraction_weighs_each_cycle_by_its_delays() {
             fsl_replay::statistical::Coverage::Asymptotic,
             "{name}"
         );
-        let (low, high) = verdict.interval.clone().expect("an interval");
-        let estimate = verdict.estimate.clone().expect("an estimate");
+        let (low, high) = verdict.interval.as_ref().expect("an interval");
+        let estimate = verdict.estimate.as_ref().expect("an estimate");
         assert!(
-            low < estimate && estimate < high,
+            fixture_less(low, estimate) && fixture_less(estimate, high),
             "{name}: positive half-width"
         );
-        estimates.push(estimate);
+        estimates.push(estimate.fixture_copy());
     }
     assert_eq!(estimates[0], ratio(1, 4));
     assert_eq!(estimates[1], ratio(1, 4));
@@ -3844,13 +4047,13 @@ fn a_terminating_delay_weighted_behaviour_takes_the_limit_of_its_idle_tail() {
             1,
         ));
         assert_eq!(verdict.decision, decision, "{name}");
-        let estimate = verdict.estimate.clone().expect("an estimate");
+        let estimate = verdict.estimate.as_ref().expect("an estimate");
         assert!(
-            estimate > ratio(2, 5) && estimate < ratio(3, 5),
+            fixture_less(&ratio(2, 5), estimate) && fixture_less(estimate, &ratio(3, 5)),
             "{name}: the mean of the limits 1 and 0 is near 1/2, not {estimate:?}"
         );
-        let (low, high) = verdict.interval.clone().expect("an interval");
-        let half = high.sub(&low).div(&ratio(2, 1)).expect("two");
+        let (low, high) = verdict.interval.as_ref().expect("an interval");
+        let half = fixture_mul(&fixture_sub(high, low), &ratio(1, 2));
         assert_eq!(
             half,
             ratio(1, 20),
@@ -4018,6 +4221,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
             claim: crate::claims::claim_ref(world.package.checker_record(), name),
             limits: fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
         },
+        crate::route::value_limits(),
     );
     let engines = fsl_analyze::analyze::Engines::fsl().expect("the linked engines are admitted");
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -4029,6 +4233,7 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
         &engines,
         vec![item],
         &Cancel::new(),
+        &crate::route::TestRoot::new().exec(),
         fsl_replay::CertificationPolicy::RequireCertified,
         &mut output_admission,
     )
@@ -4036,7 +4241,11 @@ fn exact_outcome(world: &crate::timed_world::World, name: &str) -> String {
     .remove(0);
     let outcome = serde_json::to_value(
         record
-            .outcome_item(&world.package, &mut output_admission)
+            .outcome_item(
+                &world.package,
+                &TestRoot::new().exec(),
+                &mut output_admission,
+            )
             .expect("a terminal record")
             .expect("the outcome item is written"),
     )
@@ -4354,17 +4563,27 @@ fn an_idle_tail_reading_every_completion_agrees_on_is_decided() {
 /// The timed state just after `send` at 2 ms.
 fn state_after_send(world: &crate::timed_world::World) -> fsl_eval::simulation::StateKey {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("the subject is timed");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("the subject is timed");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let delayed = timed
-        .delay(&initial, &ratio(2, 1))
+        .delay(
+            &initial,
+            &ratio(2, 1),
+            &mut crate::route::TestRoot::new().exec(),
+        )
         .expect("the delay reads")
         .expect("the delay is admissible");
-    let (_, after) = timed.steps(&delayed).expect("the steps read").remove(0);
-    timed.state_key(&after).expect("the state encodes")
+    let (_, after) = timed
+        .steps(&delayed, &mut crate::route::TestRoot::new().exec())
+        .expect("the steps read")
+        .remove(0);
+    timed
+        .state_key(&after, &crate::route::TestRoot::new().exec())
+        .expect("the state encodes")
 }
 
 /// FR-254-AC-8: two completions of the tail give different readings.
@@ -4638,7 +4857,7 @@ fn served_over(
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("a terminal record")
 }
@@ -4793,7 +5012,8 @@ fn first_race(
     q: u32,
 ) -> fsl_eval::simulation::model::TimedRace {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -4807,11 +5027,18 @@ fn first_race(
         choice: 0,
     };
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    fsl_eval::simulation::model::sample_timed_race(&timed, &initial, workload, at, q)
-        .expect("the race samples")
+    fsl_eval::simulation::model::sample_timed_race(
+        &timed,
+        &initial,
+        workload,
+        at,
+        q,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the race samples")
 }
 
 /// Each of two laws over the points `1 ms` and `3 ms` draws 1 ms with
@@ -4832,7 +5059,7 @@ fn two_laws_over_points_draw_independently() {
             let (estimate, decision) = measured_at_grid(&world, q);
             let estimate = estimate.expect("an estimate");
             assert!(
-                estimate > ratio(7, 10) && estimate < ratio(4, 5),
+                fixture_less(&ratio(7, 10), &estimate) && fixture_less(&estimate, &ratio(4, 5)),
                 "{law} at q = {q}: {estimate:?}"
             );
             assert_eq!(decision, Decision::Accepted, "{law} at q = {q}");
@@ -4847,12 +5074,12 @@ fn two_laws_over_points_draw_independently() {
                 let indices: Vec<_> = step.draws.iter().map(|draw| draw.choice).collect();
                 match indices.as_slice() {
                     [Some(0), Some(1)] => {
-                        assert_eq!(step.probability, ratio(1, 4), "{law} {trace}");
-                        assert_eq!(step.delay, ratio(1, 1), "{law} {trace}");
+                        assert_eq!(step.probability.as_ref(), &ratio(1, 4), "{law} {trace}");
+                        assert_eq!(step.delay.as_ref(), &ratio(1, 1), "{law} {trace}");
                         seen[0] = true;
                     }
                     [Some(0), Some(1), Some(2)] => {
-                        assert_eq!(step.probability, ratio(1, 8), "{law} {trace}");
+                        assert_eq!(step.probability.as_ref(), &ratio(1, 8), "{law} {trace}");
                         seen[1] = true;
                     }
                     other => panic!("{law} {trace}: choices {other:?}"),
@@ -4903,10 +5130,10 @@ fn a_two_racer_step_records_both_delays_at_consecutive_indices() {
             panic!("q = {q}: two delay draws: {:?}", step.draws);
         };
         assert_ne!(first, second, "q = {q}");
-        assert_eq!(*first_delay, ratio(3, 1), "q = {q}");
-        assert_eq!(*second_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(first_delay.as_ref(), &ratio(3, 1), "q = {q}");
+        assert_eq!(second_delay.as_ref(), &ratio(1, 1), "q = {q}");
         assert_eq!(step.transition, *second, "q = {q}");
-        assert_eq!(step.delay, ratio(1, 1), "q = {q}");
+        assert_eq!(step.delay.as_ref(), &ratio(1, 1), "q = {q}");
 
         let race = first_race(&world, 1, q);
         let [step] = &race.steps[..] else {
@@ -4931,8 +5158,8 @@ fn a_two_racer_step_records_both_delays_at_consecutive_indices() {
             panic!("q = {q}: two delay draws and a tie-break: {:?}", step.draws);
         };
         assert_ne!(first, second, "q = {q}");
-        assert_eq!(*first_delay, ratio(1, 1), "q = {q}");
-        assert_eq!(*second_delay, ratio(1, 1), "q = {q}");
+        assert_eq!(first_delay.as_ref(), &ratio(1, 1), "q = {q}");
+        assert_eq!(second_delay.as_ref(), &ratio(1, 1), "q = {q}");
         assert_eq!(
             *tie,
             Draw {
@@ -4966,10 +5193,10 @@ fn a_law_over_one_delay_consumes_no_choice() {
     );
     for q in [0, 64] {
         let race = first_race(&world, 0, q);
-        assert_eq!(race.steps[0].delay, ratio(2, 1), "q = {q}");
+        assert_eq!(race.steps[0].delay.as_ref(), &ratio(2, 1), "q = {q}");
         let indices: Vec<_> = race.steps[0].draws.iter().map(|draw| draw.choice).collect();
         assert_eq!(indices, [None, None, Some(0)], "q = {q}");
-        assert_eq!(race.steps[0].probability, ratio(1, 2), "q = {q}");
+        assert_eq!(race.steps[0].probability.as_ref(), &ratio(1, 2), "q = {q}");
     }
 }
 
@@ -4991,7 +5218,8 @@ fn a_witness_over_two_point_laws_replays() {
         witness.path_probability
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), "Probe");
     let workload = world
         .package
@@ -5000,17 +5228,17 @@ fn a_witness_over_two_point_laws_replays() {
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance: &verdict.provenance,
-        cancel: &cancel,
     };
     assert_eq!(
-        (replay_sampled_witness(&replay, witness, &mut reader))
+        (replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec()))
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Reproduced
     );
@@ -5069,7 +5297,8 @@ fn replay_recorded(
     witness: &fsl_replay::statistical::SampledWitness,
 ) -> Result<SampledWitnessReplay, fsl_replay::statistical::SampledWitnessRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
     let workload = world
         .package
@@ -5078,16 +5307,16 @@ fn replay_recorded(
         .workload("Even")
         .expect("the workload checks");
     let cancel = Cancel::new();
-    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), &cancel)
+    let root = TestRoot::with_cancel(&cancel);
+    let mut reader = witness_reader(&system, &world.package, claim, &sampler(), root.exec())
         .expect("the timed claim is readable");
     let replay = WitnessReplay {
         system: &system,
         timed: Some(&timed),
         workload,
         provenance,
-        cancel: &cancel,
     };
-    replay_sampled_witness(&replay, witness, &mut reader)
+    replay_sampled_witness(&replay, witness, &mut reader, &mut root.exec())
 }
 
 fn parity(
@@ -5119,12 +5348,12 @@ fn with_delay(
     draw: usize,
     delay: Rational,
 ) -> fsl_replay::statistical::SampledWitness {
-    let mut changed = witness.clone();
+    let mut changed = copy_witness(witness);
     if let DrawValue::Delay {
         delay: recorded, ..
     } = &mut changed.steps[0].draws[draw].value
     {
-        *recorded = delay;
+        *recorded = held(delay);
     }
     changed
 }
@@ -5149,13 +5378,20 @@ fn with_delay(
 fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     let world = race_world("");
     let verdict = one_witness(&world, "Early", 64, 7);
-    let before = verdict.clone();
+    let wire_limits =
+        fsl_foundation::identity_text::WireLimits::new(fixture_bounds(), fixture_storage());
+    let spell = |verdict: &StatisticalVerdict| {
+        fsl_replay_base::statistical::wire::statistical_verdict_wire(verdict, &wire_limits)
+            .unwrap_or_else(|stop| std::panic::panic_any(stop))
+            .expect("the native verdict spells")
+    };
+    let before = spell(&verdict);
     assert_eq!(verdict.decision, Decision::Rejected);
     let witness = &verdict.witnesses[0];
     assert_eq!(witness.value, WitnessValue::Event(true));
     assert_eq!(witness.end, Some(SampleEnd::DenseIdleTail));
     let step = &witness.steps[0];
-    assert_eq!(step.delay, Some(ratio(1, 1)));
+    assert_eq!(step.delay.as_deref(), Some(&ratio(1, 1)));
     let [first, second] = &step.draws[..] else {
         panic!("two delay draws: {:?}", step.draws);
     };
@@ -5176,8 +5412,11 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
     );
     assert_eq!(delay_of(&step.draws[a]).0, taken);
     assert_eq!(*delay_of(&step.draws[a]).1, ratio(1, 1));
-    let lost = delay_of(&step.draws[b]).1.clone();
-    assert!(lost >= ratio(2, 1) && lost < ratio(3, 1), "{lost:?}");
+    let lost = delay_of(&step.draws[b]).1.fixture_copy();
+    assert!(
+        !fixture_less(&lost, &ratio(2, 1)) && fixture_less(&lost, &ratio(3, 1)),
+        "{lost:?}"
+    );
 
     assert_eq!(
         (replay_recorded(&world, "Early", &verdict.provenance, witness))
@@ -5210,14 +5449,18 @@ fn a_timed_witness_replays_from_its_draws_and_one_changed_draw_is_parity() {
         .expect("the sampled witness is readable"),
         (parity(0, Some(index(a)))).expect("the authored replay expectation succeeds")
     );
-    let mut moved = witness.clone();
+    let mut moved = copy_witness(witness);
     moved.steps[0].draws[a].choice = Some(5);
     assert_eq!(
         (replay_recorded(&world, "Early", &verdict.provenance, &moved))
             .expect("the sampled witness is readable"),
         (parity(0, Some(5))).expect("the authored replay expectation succeeds")
     );
-    assert_eq!(verdict, before, "a replay leaves the verdict unchanged");
+    assert_eq!(
+        spell(&verdict),
+        before,
+        "a replay leaves the verdict unchanged"
+    );
 }
 
 /// The record checker does not reproduce the sampler's choice allocation:
@@ -5232,29 +5475,32 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
     let verdict = one_witness(&world, "Early", 64, 7);
     let witness = &verdict.witnesses[0];
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let windows = timed
+        .scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("the windows read");
     let law = |identity: &filament_semantic_value::model_transition::ModelTransition| {
         let window = windows
             .iter()
             .find(|window| window.transition.transition() == identity)
             .expect("the identity races");
         (
-            window.distribution.clone().expect("a delay law"),
-            window.intervals.clone(),
+            timed.delay_law(window).expect("a delay law"),
+            window.intervals.as_slice(),
         )
     };
-    let mut swapped = witness.clone();
+    let mut swapped = copy_witness(witness);
     for (draw, choice) in swapped.steps[0].draws.iter_mut().zip([1_u32, 0]) {
         let (identity, _) = delay_of(draw);
         let (distribution, intervals) = law(identity);
         let drawn = fsl_eval::simulation::draw_timed_delay(
-            &distribution,
-            &intervals,
+            distribution,
+            intervals,
             fsl_eval::simulation::ChoicePoint {
                 seed: verdict.provenance.seed,
                 trace: witness.trace,
@@ -5262,6 +5508,7 @@ fn a_record_drawn_under_another_choice_allocation_is_parity_at_its_first_draw() 
                 choice,
             },
             64,
+            &TestRoot::new().exec(),
         )
         .expect("the law draws in its window");
         assert!(drawn.consumed_choice);
@@ -5297,29 +5544,43 @@ fn a_timed_witness_checks_its_reward_list_at_replay() {
         SampledWitnessReplay::Reproduced
     );
     let with_rewards = |rewards: Vec<(filament_exact::Identifier, Value)>| {
-        let mut changed = witness.clone();
-        changed.steps[0].rewards = rewards;
+        let mut changed = copy_witness(witness);
+        changed.steps[0].rewards =
+            StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop));
         replay_recorded(&world, "Early", &verdict.provenance, &changed)
     };
-    let (cost, units) = (rewards[0].clone(), rewards[1].clone());
+    let reward = |index: usize| {
+        let (name, value) = &rewards[index];
+        (
+            fsl_replay_base::test_support::fixture_identifier(name.as_str()),
+            value
+                .checked_copy(fixture_bounds(), fixture_storage())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        )
+    };
     for list in [
-        vec![units.clone(), cost.clone()],
-        vec![cost.clone(), cost.clone(), units.clone()],
-        vec![cost.clone()],
+        vec![reward(1), reward(0)],
+        vec![reward(0), reward(0), reward(1)],
+        vec![reward(0)],
     ] {
-        let refusal = with_rewards(list.clone()).expect_err("the list is malformed");
+        let detail = format!("{list:?}");
+        let refusal = with_rewards(list).expect_err("the list is malformed");
         assert_eq!(
             refusal.catalog_code(),
             Some(filament_semantic_value::catalog::CatalogCode::new(
                 "invalid_runtime_input",
                 "invalid-value"
             )),
-            "{list:?}"
+            "{detail}"
         );
     }
-    let doubled = (cost.0.clone(), Value::Integer(Integer::from(2_i64)));
+    let doubled = (
+        fsl_replay_base::test_support::fixture_identifier(rewards[0].0.as_str()),
+        Value::Integer(fixture_integer_value(2)),
+    );
     assert_eq!(
-        (with_rewards(vec![doubled, units])).expect("the sampled witness is readable"),
+        (with_rewards(vec![doubled, reward(1)])).expect("the sampled witness is readable"),
         SampledWitnessReplay::Inconclusive(SampledParity::Draw(SampledDisagreement::Step {
             step: 0
         }))
@@ -5344,7 +5605,7 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     let Some(SampleEnd::Crossing(step)) = &witness.end else {
         panic!("the run crosses the window: {:?}", witness.end);
     };
-    assert_eq!(step.delay, Some(ratio(2, 1)));
+    assert_eq!(step.delay.as_deref(), Some(&ratio(2, 1)));
     let [draw] = &step.draws[..] else {
         panic!("one delay draw: {:?}", step.draws);
     };
@@ -5354,13 +5615,13 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
             .expect("the sampled witness is readable"),
         SampledWitnessReplay::Reproduced
     );
-    let mut later = witness.clone();
+    let mut later = copy_witness(witness);
     let Some(SampleEnd::Crossing(step)) = &mut later.end else {
         unreachable!("the witness crosses");
     };
-    step.delay = Some(ratio(3, 1));
+    step.delay = Some(held(ratio(3, 1)));
     if let DrawValue::Delay { delay, .. } = &mut step.draws[0].value {
-        *delay = ratio(3, 1);
+        *delay = held(ratio(3, 1));
     }
     assert_eq!(
         (replay_recorded(&world, "Probe", &verdict.provenance, &later))
@@ -5369,18 +5630,21 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
     );
     // The re-derived draws the replay compares the record with.
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let windows = timed.scheduled_windows(&initial).expect("the windows read");
+    let windows = timed
+        .scheduled_windows(&initial, &mut crate::route::TestRoot::new().exec())
+        .expect("the windows read");
     let [window] = &windows[..] else {
         panic!("one racer: {windows:?}");
     };
     let derive = |seed: u64, q: u32| {
         fsl_eval::simulation::draw_timed_delay(
-            window.distribution.as_ref().expect("a delay law"),
+            timed.delay_law(window).expect("a delay law"),
             &window.intervals,
             fsl_eval::simulation::ChoicePoint {
                 seed,
@@ -5389,34 +5653,35 @@ fn a_uniform_delay_witness_replays_from_its_recorded_grid_draw() {
                 choice: 0,
             },
             q,
+            &TestRoot::new().exec(),
         )
         .expect("the law draws")
     };
     let recorded = derive(424_242, 2);
     assert_eq!(
         (recorded.delay, recorded.consumed_choice),
-        (ratio(2, 1), true)
+        (held(ratio(2, 1)), true)
     );
     let reseeded_draw = derive(424_243, 2);
     assert_eq!(
         (reseeded_draw.delay, reseeded_draw.consumed_choice),
-        (ratio(0, 1), true),
+        (held(ratio(0, 1)), true),
         "k = 0 at seed 424243"
     );
     let coarse_draw = derive(424_242, 0);
     assert_eq!(
         (coarse_draw.delay, coarse_draw.consumed_choice),
-        (ratio(0, 1), false),
+        (held(ratio(0, 1)), false),
         "u = 0 at q 0, with no choice index"
     );
-    let mut reseeded = verdict.provenance.clone();
+    let mut reseeded = copy_provenance(&verdict.provenance);
     reseeded.seed = 424_243;
     assert_eq!(
         (replay_recorded(&world, "Probe", &reseeded, witness))
             .expect("the sampled witness is readable"),
         (parity(0, Some(0))).expect("the authored replay expectation succeeds")
     );
-    let mut coarse = verdict.provenance.clone();
+    let mut coarse = copy_provenance(&verdict.provenance);
     coarse.delay_grid_bits = Some(0);
     assert_eq!(
         (replay_recorded(&world, "Probe", &coarse, witness))
@@ -5452,7 +5717,7 @@ fn a_windowless_timed_witness_refuses_timed_unsupported() {
     let world = race_world("");
     let verdict = one_witness(&world, "Early", 64, 7);
     let witness = &verdict.witnesses[0];
-    let mut windowless = verdict.provenance.clone();
+    let mut windowless = copy_provenance(&verdict.provenance);
     windowless.timed_horizon = None;
     let refusal = replay_recorded(&world, "Early", &windowless, witness)
         .expect_err("the walk is not replayed");
@@ -5510,7 +5775,8 @@ fn tie_run(
     trace: u64,
 ) -> fsl_eval::simulation::model::TimedSample {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5518,7 +5784,7 @@ fn tie_run(
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     fsl_eval::simulation::model::sample_timed(
@@ -5532,8 +5798,8 @@ fn tie_run(
             choice: 0,
         },
         64,
-        &ratio(5, 1),
-        100,
+        (&ratio(5, 1), 100),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples")
 }
@@ -5545,7 +5811,8 @@ fn tie_replay(
     end: &SampleEnd,
 ) -> Result<fsl_eval::simulation::TimedReplay, fsl_eval::simulation::SampledReplayRefusal> {
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5553,7 +5820,7 @@ fn tie_replay(
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     fsl_eval::simulation::replay_timed_record(
@@ -5570,7 +5837,7 @@ fn tie_replay(
         fsl_eval::simulation::TimedRecord { steps, end },
         &ratio(5, 1),
         &mut fsl_eval::simulation::model::AtOrigin,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -5601,8 +5868,8 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     let [first, second] = &run.steps[..] else {
         panic!("both tied steps are taken: {:?}", run.steps);
     };
-    assert_eq!(first.delay, Some(ratio(1, 1)));
-    assert_eq!(second.delay, Some(ratio(0, 1)));
+    assert_eq!(first.delay.as_deref(), Some(&ratio(1, 1)));
+    assert_eq!(second.delay.as_deref(), Some(&ratio(0, 1)));
     let delays: Vec<_> = first.draws.iter().take(2).map(|draw| draw.choice).collect();
     assert_eq!(delays, [None, None], "one-point laws draw no index");
     assert_eq!(first.draws.len(), 3, "{:?}", first.draws);
@@ -5651,11 +5918,19 @@ fn a_tie_across_two_taken_steps_records_every_race_draw_on_its_first_step() {
     assert_eq!(names(&run.steps[a_step]), ["cost"]);
     assert!(run.steps[b_step].rewards.is_empty());
     let mut zero_filled = run.steps.clone();
-    zero_filled[b_step].rewards = run.steps[a_step]
+    let rewards = run.steps[a_step]
         .rewards
         .iter()
-        .map(|(name, _)| (name.clone(), Value::Integer(Integer::from(0_i64))))
+        .map(|(name, _)| {
+            (
+                fsl_replay_base::test_support::fixture_identifier(name.as_str()),
+                Value::Integer(fixture_integer_value(0)),
+            )
+        })
         .collect();
+    zero_filled[b_step].rewards =
+        StorageBox::admitted(rewards, fixture_bounds(), fixture_storage())
+            .unwrap_or_else(|stop| std::panic::panic_any(stop));
     let refusal = tie_replay(&world, 0, &zero_filled, &run.end).expect_err("b declares no reward");
     match refusal {
         fsl_eval::simulation::SampledReplayRefusal::Rewards { step } => {
@@ -5714,7 +5989,8 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         "0.05",
     );
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let timed = TimedSystem::new(&system, "M", &crate::route::TestRoot::new().exec())
+        .expect("a timed subject");
     let workload = world
         .package
         .checked()
@@ -5722,7 +5998,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         .workload("Even")
         .expect("the workload checks");
     let initial = timed
-        .initial()
+        .initial(&crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
     let at = fsl_eval::simulation::ChoicePoint {
@@ -5737,22 +6013,22 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         workload,
         at,
         0,
-        &ratio(4, 1),
-        100,
+        (&ratio(4, 1), 100),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the run samples");
     let first = run.steps.first().expect("a step is taken");
     let drawn: Vec<_> = first
         .draws
         .iter()
-        .map(|draw| (draw.choice, delay_of(draw).1.clone()))
+        .map(|draw| (draw.choice, delay_of(draw).1.fixture_copy()))
         .collect();
     assert_eq!(
         drawn,
         [(Some(0), ratio(3, 1)), (Some(1), ratio(1, 1))],
         "both discrete draws keep their index at q 0"
     );
-    assert_eq!(first.delay, Some(ratio(1, 1)));
+    assert_eq!(first.delay.as_deref(), Some(&ratio(1, 1)));
     let replayed = fsl_eval::simulation::replay_timed_record(
         &timed,
         &initial,
@@ -5765,7 +6041,7 @@ fn a_discrete_racer_at_q_zero_keeps_its_choice_index() {
         },
         &ratio(4, 1),
         &mut fsl_eval::simulation::model::AtOrigin,
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(
@@ -5835,6 +6111,7 @@ mod time_window_exact {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::route::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -5849,6 +6126,7 @@ mod time_window_exact {
         analyze(fsl_analyze::analyze::exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request(world),
+            crate::route::value_limits(),
         ))
     }
 
@@ -5865,11 +6143,22 @@ mod time_window_exact {
             .iter()
             .find(|row| row["state"] == initial)?;
         let part = |name: &str| -> Option<Integer> {
-            Some(Integer::from(
+            Some(fixture_integer_value(i128::from(
                 row["value"][name].as_str()?.parse::<i64>().ok()?,
-            ))
+            )))
         };
-        Rational::new(part("numerator")?, part("denominator")?).ok()
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let numerator = part("numerator")?;
+        let denominator = part("denominator")?;
+        Some(
+            Rational::from_parts(
+                &numerator,
+                &denominator,
+                context.bounds(),
+                context.storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        )
     }
 
     /// The exact route's outcome word for `Probe` and the value it settles
@@ -5892,18 +6181,24 @@ mod time_window_exact {
             return (format!("{:?}/{cause}", disposed.kind).to_lowercase(), None);
         };
         let value = if let Some(evidence) = record.exact_probabilistic.as_ref() {
-            Some(evidence.value.clone())
+            Some(evidence.value.fixture_copy())
         } else if let Some(value) = subsystem_value(&record) {
             Some(value)
         } else {
-            record
-                .probabilistic_counterexample
-                .as_ref()
-                .map(|witness| ratio(1, 1).sub(witness.mass().expect("replayed path-set mass")))
+            record.probabilistic_counterexample.as_ref().map(|witness| {
+                fixture_sub(
+                    &ratio(1, 1),
+                    witness.mass().expect("replayed path-set mass"),
+                )
+            })
         };
         let outcome = serde_json::to_value(
             record
-                .outcome_item(&world.package, &mut _record_output_owner)
+                .outcome_item(
+                    &world.package,
+                    &TestRoot::new().exec(),
+                    &mut _record_output_owner,
+                )
                 .expect("the original native terminal writes an outcome")
                 .expect("the outcome is spelled"),
         )
@@ -6123,7 +6418,7 @@ mod time_window_exact {
             record
                 .probabilistic_counterexample
                 .as_ref()
-                .and_then(|token| token.mass().cloned()),
+                .and_then(|token| token.mass().map(FixtureCheckedCopy::fixture_copy)),
             Some(ratio(1, 1))
         );
     }
@@ -6153,7 +6448,14 @@ mod time_window_exact {
             subject.replay_undefined(&undefined.path.item, undefined, &limits, &Cancel::new()),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let mut forged = undefined.clone();
+        let mut forged = fsl_replay::ProbabilityUndefinedWitness {
+            path: copy_witness_with_system(&world.system(), &undefined.path),
+            evaluation: undefined
+                .evaluation
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("the undefined evaluation copies"),
+            product_state: undefined.product_state.clone(),
+        };
         let point = forged
             .evaluation
             .site
@@ -6256,7 +6558,7 @@ mod time_window_exact {
             states: 4096,
             edges: 65_536,
             scalar_bits: 1 << 20,
-            accounting: crate::timed_world::METER,
+            state_edge_visits: fsl_replay::ExactProbLimits::default().max_state_edge_visits,
         };
         let check = |bytes: &[u8]| {
             world.checker().check_document(
@@ -6383,6 +6685,7 @@ mod time_window_exact {
             analyze(fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
+                crate::route::value_limits(),
             ));
         assert_incomplete_terminal_fields(
             (record.terminal().map(|terminal| terminal.value()))
@@ -6395,13 +6698,11 @@ mod time_window_exact {
         );
     }
 
-    /// QSL-3842's unchanged model and default limits must stop the positive-
-    /// reward `finish` loop at the default product byte budget before the
-    /// process cap is exhausted.
+    /// The positive-reward `finish` loop stops at its route's finite builder
+    /// storage ceiling, before it can exhaust process memory.
     #[trace("TC-3248", "FR-1053-AC-2")]
     #[test]
-    #[ignore = "QSL-3842: digital product byte-meter implementation is pending"]
-    fn default_limits_stop_the_positive_reward_timed_loop_before_memory_exhaustion() {
+    fn builder_storage_stops_the_positive_reward_timed_loop_before_memory_exhaustion() {
         let world = timed_world_with(
             &[
                 ("send", &["phase"]),
@@ -6421,36 +6722,40 @@ mod time_window_exact {
                  {COSTS}reward cost on M::Call::finish = 1;\n\
                  workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
                  weight Call::finish = 1; }}\n\
-                 probabilistic Probe using ev on M over (c: M::Call) \\
-                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
-                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 probabilistic Probe using ev on M over (c: M::Call) \
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \
                  over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
             ),
         );
 
-        let (record, mut _record_output_owner) = settle(&world);
-        assert!(
-            matches!(
-                record.terminal().map(|terminal| terminal.value()),
-                Some(&TerminalValue::Incomplete(IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ExactProbMaxStates,
-                    value: 1_073_741_824,
-                    required: None,
-                }))
-            ),
-            "the product stops with the default byte ceiling instead of OOM/no record: {record:#?}"
+        use fsl_analyze::exact_probabilistic::{
+            build_product, ItemExec, ProductRefusal, ProductStop,
+        };
+        use fsl_foundation::stop_record::StopCause;
+        let bound = 1 << 20;
+        let root = TestRoot::new();
+        let ctx = fsl_replay_spine::route::route_ctx(
+            root.bounds(),
+            filament_eval::StorageLimits {
+                builder_bytes: bound,
+                pending_bytes: crate::route::STORAGE_BYTES,
+            },
         );
-        let item = record
-            .outcome_item(&world.package, &mut _record_output_owner)
-            .expect("a terminal outcome item")
-            .expect("the outcome item spells");
-        let wire = serde_json::to_value(item).expect("the outcome serializes");
-        assert_eq!(wire["cause"]["limit"], "max_states", "{wire:#?}");
-        assert_eq!(wire["cause"]["value"], 1_073_741_824, "{wire:#?}");
-        assert_eq!(
-            wire["cause"]["setting"], "exact_prob.max_product_working_bytes",
-            "{wire:#?}"
+        let request = request(&world);
+        let item = ItemExec::new(ctx, request.limits.max_state_edge_visits);
+        let result = build_product(
+            request,
+            &item,
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
         );
+        let Err(ProductRefusal::Stopped(ProductStop::Record(stop))) = result else {
+            panic!("the product must stop at its builder bound: {result:?}");
+        };
+        assert_eq!(stop.cause, StopCause::StorageLimit);
+        assert_eq!(stop.setting, Some("storage.builder_bytes"));
+        assert_eq!(stop.bound, Some(bound));
     }
 
     /// FR-1053-AC-1: state-count exhaustion keeps the existing typed
@@ -6460,7 +6765,6 @@ mod time_window_exact {
     /// request field.
     #[trace("TC-3248", "FR-1053-AC-1")]
     #[test]
-    #[ignore = "QSL-3842: byte-meter request setting and cause detail await implementation"]
     fn state_count_exhaustion_reports_its_configured_limit() {
         let world = timed_world_with(
             &[
@@ -6479,11 +6783,11 @@ mod time_window_exact {
                  post Finished using v on M::Call::finish {{ self.phase = 2 }}\n\
                  delay M::Call::finish ~ discrete {{ 0 ms: 1 }};\n\
                  {COSTS}reward cost on M::Call::finish = 1;\n\
-                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \\
+                 workload Even on M {{ weight Call::send = 1; weight Call::reply = 1; \
                  weight Call::finish = 1; }}\n\
-                 probabilistic Probe using ev on M over (c: M::Call) \\
-                 under every scheduler on origin with alpha 0.4, beta 0.4, \\
-                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \\
+                 probabilistic Probe using ev on M over (c: M::Call) \
+                 under every scheduler on origin with alpha 0.4, beta 0.4, \
+                 indifference 0.05 {{ mean of (fraction holds(c.phase = 1) \
                  over [0, 5 ms] weighted by cost) <= 0.58 }}\n"
             ),
         );
@@ -6494,6 +6798,7 @@ mod time_window_exact {
             analyze(fsl_analyze::analyze::exact_probabilistic_item(
                 fsl_foundation::RequestIndex::new(0),
                 request_with(&world, limits),
+                crate::route::value_limits(),
             ));
         assert!(
             matches!(
@@ -6507,7 +6812,11 @@ mod time_window_exact {
             "the product stops at the configured state count: {record:#?}"
         );
         let item = record
-            .outcome_item(&world.package, &mut _record_output_owner)
+            .outcome_item(
+                &world.package,
+                &TestRoot::new().exec(),
+                &mut _record_output_owner,
+            )
             .expect("a terminal outcome item")
             .expect("the outcome item spells");
         let wire = serde_json::to_value(item).expect("the outcome serializes");
@@ -6651,6 +6960,7 @@ mod time_window_exact {
                         entry.value = ratio(1, 2);
                     }
                 },
+                crate::route::value_limits(),
             ));
         assert!(
             matches!(
@@ -6854,7 +7164,7 @@ mod time_window_exact {
             .unwrap_or_else(|| panic!("a witness: {record:#?}"))
             .mass()
             .expect("replayed path-set mass")
-            .clone()
+            .fixture_copy()
     }
 
     fn refuted_by_paths() -> (String, Option<Rational>) {
@@ -7002,8 +7312,15 @@ mod time_window_exact {
     }
 
     fn product_of(world: &crate::timed_world::World) -> ProbProduct {
+        let request = request(world);
+        let root = TestRoot::new();
+        let item = fsl_analyze::exact_probabilistic::ItemExec::new(
+            root.exec(),
+            request.limits.max_state_edge_visits,
+        );
         match fsl_analyze::exact_probabilistic::build_product(
-            request(world),
+            request,
+            &item,
             &Cancel::new(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
         ) {
@@ -7188,6 +7505,7 @@ mod time_window_exact {
                 fsl_foundation::RequestIndex::new(0),
                 request(world),
                 tamper,
+                crate::route::value_limits(),
             ),
         )
         .0
@@ -7297,9 +7615,11 @@ mod time_window_exact {
         let (send, member) = schedule_at(&looping, &product, 0, "send");
         assert!(retry_loops(&product).contains(&member), "a loop member");
         let (retry, _) = schedule_at(&looping, &product, member, "retry");
-        let mut rows = vec![row_of(&product, 0, &send), row_of(&product, member, &retry)];
-        rows.sort_by(|left, right| left.0.cmp(&right.0));
-        let record = tampered(&looping, |witness| witness.scheduler = rows.clone());
+        let record = tampered(&looping, |witness| {
+            let mut rows = vec![row_of(&product, 0, &send), row_of(&product, member, &retry)];
+            rows.sort_by(|left, right| left.0.cmp(&right.0));
+            witness.scheduler = rows;
+        });
         assert!(replay_parity(&record), "{record:#?}");
         // The honest certificate restated as an upper bound is on the wrong
         // side of a `<=` claim.

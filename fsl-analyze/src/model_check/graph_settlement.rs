@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyzer-owned graph settlement orchestration.
 use super::{ModelCheckRefusal, StateGraphRun};
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay::outcome::accounting::{AccountingError, ItemAccounting};
 use fsl_replay::{StateGraphInstanceOutcome, StateGraphRecord};
@@ -87,7 +87,7 @@ pub fn settle_state_graph_run(
     mut run: StateGraphRun,
     request: GraphRunSettlementRequest<'_, '_, '_>,
     owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    exec: &mut EvalContext<'_>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SettledStateGraphRun, StateGraphPipelineRefusal<fsl_replay::ModelCheckSettlementError>>
 {
@@ -122,9 +122,9 @@ pub fn settle_state_graph_run(
                         &request.clocks,
                     ),
                     replay: acquisition,
-                    cancel,
                 },
                 owner,
+                exec,
             );
             let record = match record {
                 Ok((record, original)) => {

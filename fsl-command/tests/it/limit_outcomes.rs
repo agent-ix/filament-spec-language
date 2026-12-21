@@ -9,38 +9,29 @@ use crate::negotiation::Fr290;
 use crate::package_run::{compile_graph, graph_clause, source};
 use filament_exact::{Cancel, CancelCause};
 use fsl_command::command::{self, CommandLimits, ExportSelection, RequestOverrides, RunRoute};
-use fsl_foundation::{Setting, SettingLimits, SettingName};
+use fsl_foundation::{Setting, SettingLimits};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Weak};
+use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Phase {
     Control,
-    Limit(SettingName, u64),
+    Limit(Setting, u64),
     Before,
     During,
 }
 
 impl Phase {
     fn cancel(self) -> Arc<Cancel> {
-        if self == Self::During {
-            // A weak reference keeps the observed token from owning itself.
-            return Arc::new_cyclic(|weak: &Weak<Cancel>| {
-                let handle = weak.clone();
-                Cancel::observing(move || {
-                    handle
-                        .upgrade()
-                        .expect("live command handle")
-                        .cancel(CancelCause::Requested);
-                })
-            });
-        }
-        let handle = Arc::new(Cancel::new());
-        if self == Self::Before {
-            handle.cancel(CancelCause::Requested);
+        let fixture = FixtureContext::new();
+        let handle = Arc::new(fixture.bounds().cancel().clone());
+        match self {
+            Self::Before => handle.cancel(CancelCause::Requested),
+            Self::During | Self::Control | Self::Limit(_, _) => {}
         }
         handle
     }
@@ -52,17 +43,12 @@ impl Phase {
     }
 
     fn with_overrides<T>(self, run: impl FnOnce(RequestOverrides<'_>) -> T) -> T {
-        let stages;
-        let accounting;
         let mut overrides = RequestOverrides::default();
         match self {
-            Self::Limit(SettingName::Stage(key), bound) => {
-                stages = BTreeMap::from([(key, bound)]);
+            Self::Limit(key, bound) => {
+                let stages = BTreeMap::from([(key, bound)]);
                 overrides.limits = Some(&stages);
-            }
-            Self::Limit(SettingName::Accounting(key), bound) => {
-                accounting = BTreeMap::from([(key, bound)]);
-                overrides.accounting = Some(&accounting);
+                return run(overrides);
             }
             _ => {}
         }
@@ -120,10 +106,13 @@ fn invariant(value: &Value) -> bool {
 fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> Outcome) {
     let names = command::accepted_settings(route);
     let mut phases = vec![Phase::Control];
-    for name in names {
+    // Evaluation work is bounded by the route context rather than setting operands.
+    for name in names
+        .into_iter()
+        .filter(|setting| !setting.name().ends_with("work_units"))
+    {
         // The same parser a caller goes through decides which counts must be positive.
-        let bound =
-            u64::from(matches!(name, SettingName::Stage(stage) if stage.is_positive_count()));
+        let bound = u64::from(name.is_positive_count());
         let operand = format!("{}={bound}", name.name());
         assert_eq!(
             fsl_foundation::setting::parse_operands([operand.as_str()]).unwrap(),
@@ -210,8 +199,7 @@ fn guard(route: RunRoute, expected_exit: u8, mut execute: impl FnMut(Phase) -> O
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-// The plan checks cancellation during analysis, but need not charge a
-// meter before its first check. Request it at negotiation in that case.
+// Request cancellation at negotiation so the plan reaches its in-run stop.
 struct CancelAtNegotiation<'a>(&'a Cancel);
 
 impl fsl_analyze::analyze::document::Negotiate for CancelAtNegotiation<'_> {
@@ -248,23 +236,15 @@ fn guard_run(route: RunRoute, path: &Path, expected_exit: u8) {
                 overrides,
                 export,
                 cancel: Some(&cancel),
-                execution_cancel: Some(&cancel),
                 ..command::RunRequest::new(path, negotiation)
             };
             // Only a JIT source call consumes prepare limits.
-            let result = if matches!(
-                phase,
-                Phase::Limit(
-                    SettingName::Stage(
-                        Setting::PrepareCodeBytes | Setting::PrepareCompileWorkUnits
-                    ),
-                    _
-                )
-            ) {
+            let result = if matches!(phase, Phase::Limit(Setting::PrepareCodeBytes, _)) {
                 let selected = command::preflight_execution(
                     filament_eval::ExecutionBackendChoice::Jit,
                     path,
                     request.limits,
+                    &cancel,
                 )
                 .unwrap();
                 command::run(&command::RunRequest {
@@ -303,7 +283,7 @@ fn compile_package_with_models(dir: &Path, program: Value, models: Value) -> Val
         json!({"format":"native-compile/1","request":{
         "models":models,"program":program, "output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"limit-guard",
-            "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}}}),
+            "native_join":{"storage":1_u64 << 24}}}}),
     );
     command::compile(&command::CompileRequest::new(&path)).expect("control package");
     json!({"directory":"handoff"})
@@ -334,6 +314,114 @@ fn run_path(dir: &Path, request: Value) -> PathBuf {
     )
 }
 
+/// Inject a deadline cancellation at the first charged checkpoint of a real route.
+/// The request and every dependency are valid, so cancellation must be
+/// observed through the original handle while the route is doing work.
+fn assert_injected_deadline_route_stop(path: &Path) {
+    fn has_field(value: &Value, field: &str, expected: &str) -> bool {
+        match value {
+            Value::Object(fields) => {
+                fields.get(field).and_then(Value::as_str) == Some(expected)
+                    || fields
+                        .values()
+                        .any(|value| has_field(value, field, expected))
+            }
+            Value::Array(items) => items.iter().any(|item| has_field(item, field, expected)),
+            _ => false,
+        }
+    }
+    let control = command::run(&command::RunRequest::new(path, &Fr290)).unwrap();
+    assert_eq!(control.exit_code, 0, "{}", control.value);
+    let fixture = FixtureContext::new().with_deadline();
+    let cancel = fixture.bounds().cancel().clone();
+    let result = command::run(&command::RunRequest {
+        cancel: Some(&cancel),
+        ..command::RunRequest::new(path, &Fr290)
+    });
+    assert_eq!(cancel.cause(), Some(CancelCause::Deadline));
+    let document = match result {
+        Err(error) => {
+            let envelope = error.value().unwrap();
+            assert_eq!(envelope["code"], "cancelled", "{envelope}");
+            assert_eq!(envelope["cause"], "deadline", "{envelope}");
+            assert!(envelope["stage"].is_string(), "{envelope}");
+            assert_eq!(error.category().exit_code(), 22);
+            error.outcome_document()
+        }
+        Ok(result) => {
+            assert_eq!(result.exit_code, 22, "{}", result.value);
+            match result.outcome {
+                Some(document) => document,
+                None => {
+                    let value = &result.value.as_value()["synthesis"];
+                    assert_eq!(value["status"], "incomplete", "{value}");
+                    assert_eq!(
+                        value["cause"],
+                        json!({"kind":"cancelled","cause":"deadline"}),
+                        "{value}"
+                    );
+                    assert_eq!(value["declaration"], "Pick", "{value}");
+                    assert!(value["candidate"].is_null(), "{value}");
+                    return;
+                }
+            }
+        }
+    };
+    let value: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&document).unwrap(),
+    )
+    .unwrap();
+    assert!(
+        matches!(value["operation"].as_str(), Some("execute" | "monitor")),
+        "{value}"
+    );
+    assert_eq!(value["category"], "incomplete", "{value}");
+    assert!(
+        has_field(&value, "cause", "deadline") || has_field(&value, "source", "deadline"),
+        "{value}"
+    );
+    assert!(
+        value["result"].is_null() || value["result"]["kind"] == "incomplete",
+        "{value}"
+    );
+    for (index, item) in value["items"].as_array().unwrap().iter().enumerate() {
+        assert_eq!(item["request_index"], index, "{item}");
+        assert_eq!(item["category"], "incomplete", "{item}");
+    }
+}
+
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_actual_source_and_package_calls() {
+    let dir = tempfile::tempdir().unwrap();
+    let program = unit(dir.path());
+    let package = compile_package(dir.path(), program.clone());
+    for request in [
+        json!({"models":[],"program":program,"call":add()}),
+        json!({"models":[],"package":package,"call":add()}),
+    ] {
+        assert_injected_deadline_route_stop(&run_path(dir.path(), request));
+    }
+}
+
+#[test]
+#[trace("FR-287-AC-15", "FR-276-AC-7")]
+fn injected_deadline_stops_actual_source_and_package_clauses() {
+    let dir = tempfile::tempdir().unwrap();
+    let models = compile_graph(dir.path());
+    for owner in [
+        json!({"program":{"source":source("program.fsl")}}),
+        json!({"package":{"directory":"handoff"}}),
+    ] {
+        let mut request = json!({"models":models,"clause":graph_clause("Low","a")});
+        request
+            .as_object_mut()
+            .unwrap()
+            .extend(owner.as_object().unwrap().clone());
+        assert_injected_deadline_route_stop(&run_path(dir.path(), request));
+    }
+}
+
 #[test]
 #[trace("FR-285-AC-3")]
 fn check() {
@@ -342,10 +430,12 @@ fn check() {
     guard(RunRoute::Check, 0, |phase| {
         let mut inputs = command::CheckInputs::default();
         if let Phase::Limit(name, bound) = phase {
-            let SettingName::Stage(setting) = name else {
-                panic!("unexpected accounting setting")
-            };
-            assert!(inputs.limits.set_bound(setting, bound));
+            let setting = name;
+            if setting == Setting::EvaluationDeadlineMs {
+                inputs.deadline_ms = bound;
+            } else {
+                assert!(inputs.limits.set_bound(setting, bound));
+            }
         }
         let check = command::check_outcome(&dir.path().join("unit.native"), &inputs);
         Outcome::document(check.document())
@@ -550,8 +640,8 @@ fn export_evidence() {
     guard_run(RunRoute::ExportEvidence, &path, 21);
 }
 
-/// A native caller can supply a u64 even when the emitted accounting count
-/// is restricted to integers representable exactly in canonical JSON.
+/// A native caller can supply a u64 even when the analyze request count
+/// must remain representable exactly in canonical JSON.
 #[test]
 #[trace("FR-255-AC-49")]
 fn analyze_count_outside_exact_json_range() {
@@ -589,7 +679,7 @@ fn analyze_count_outside_exact_json_range() {
             // Native callers can install zero without parsing a CLI operand.
             assert!(caller.set_bound(setting, bound));
         } else {
-            caller.set(SettingName::Stage(setting), bound).unwrap();
+            caller.set(setting, bound).unwrap();
         }
         let negotiated = Cancel::new();
         let error = command::analyze_with_limits(

@@ -14,7 +14,7 @@ Verify both entries of FR-358. Both recompile the original proving context,
 select the claimed equality node, derive the operand
 domains and positions, refuse defective bounds ahead of any settlement, and carry the obligation identity on
 every outcome, the full claim (the observation too). `replay_composite_parity` compares exact equality and the
-pair count with the retained shadow, and never settles `Refuted`.
+completed equality result with the retained shadow, and never settles `Refuted`.
 `settle_verified_shadow` applies the coverage rule and settles by rows V-1
 to V-5 for every CG FR-028-AC-17 strength.
 
@@ -28,19 +28,20 @@ each request carries an `obligation_identity` that the replay carries unchanged.
 
 1. Falsified, row F-7, with `refinement: Exhausted`, at `E`, with operands
    `Q { x: 1, s: [2] }` and `Q { x: 1, s: [3] }` and `native` `Completed`
-   (then `Refused`): replay with the shadow `{ equal: true }` at the exact
-   pair count; with the right verdict and a count one lower; and with the
+   (then `Refused`): replay with the shadow `{ equal: true }`; with the
+   opposite verdict; and with the
    exact outcome. At `N`, replay with an agreeing shadow.
 2. Falsified, rows F-2 to F-6, each with an agreeing shadow:
-   - F-2: at `E` with `native` `Incomplete`, then `ExecutionFault`, each
-     with a `NativeCause`; repeat both with left `x: 12`, with request
-     accounting limits too small to admit the operands, under limits too
-     small for the exact evaluation and with `refinement: CeilingReached`.
+   - F-2: at `E` with `native` `ExecutionFault`, then each `Incomplete`
+     cause: deadline, cancellation, storage, value and search; repeat each
+     with left `x: 12`, with value/storage bounds too small to admit the
+     operands, under value/search/storage bounds too small for exact
+     evaluation and with `refinement: CeilingReached`.
    - F-3: at `N` with right operand `Q { x: 2, s: [] }`; at `E` with left
      `x: 12`, with `refinement: CeilingReached`.
-   - F-4: at `E` with request accounting limits too small to admit the
+   - F-4: at `E` with value/storage bounds too small to admit the
      operands, with `refinement: Exhausted` and again with `CeilingReached`.
-   - F-5: at `E` with limits too small for the exact evaluation, with
+   - F-5: at `E` with value/search/storage bounds too small for exact evaluation, with
      `refinement: Exhausted` and again with `CeilingReached`.
    - F-6: at `E` with `refinement: CeilingReached`, admitted operands, a
      `Completed` native and enough limits.
@@ -82,7 +83,7 @@ each request carries an `obligation_identity` that the replay carries unchanged.
 10. (Retired with the identity tie.)
 11. Full claim: for each outcome of steps 2 and 3 and of rows V-1 to V-5,
     `report.claim()` equals the identity built from what was sent, and
-    equals no identity built from a changed `shadow` pair count, `native`,
+    equals no identity built from a changed `shadow` verdict, `native`,
     `refinement`, operand or `success_checks`.
 12. `ReplayLimits`: a request whose S1 limit is above the default
     `replay.input_bytes` refuses `LimitAboveReader` through both entries
@@ -107,16 +108,17 @@ source form (the grammar takes only `K<T>[min, max]`), so the unbounded
   at `N`, where the exact verdict is the negation of `Equal`'s. No case
   settles `Refuted`.
 - Step 2:
-  - F-2: `GeneratedFault` holding the native outcome and its `NativeCause`
-    (`Failed`), for every case, with no admission and no exact evaluation.
+  - F-2: an `ExecutionFault` settles `Failed`; deadline, cancellation and
+    storage stops preserve their common stop; value/search stops compare by
+    their common stop fields.
   - F-3: `RefusedInput` at index 1, then at index 0 twice (each
     `Inconclusive(ReplayRefused(invalid_runtime_input))`).
-  - F-4: `Incomplete { stage: Admission }` naming the counter
-    (`Incomplete(ResourceExhausted)`), for both cases.
-  - F-5: `Incomplete { stage: ExactEvaluation }` naming FSL's counter
-    (`Incomplete(ResourceExhausted)`), for both cases.
-  - F-6: `Incomplete { stage: RefinementCeiling }`
-    (`Incomplete(ResourceExhausted)`). The F-4, F-5 and F-6 reports differ in
+  - F-4: `Incomplete { stage: Admission, stop: StopRecord }`, naming the
+    owner setting, bound and needed amount, for both cases.
+  - F-5: `Incomplete { stage: ExactEvaluation, stop: StopRecord }`, naming
+    the owner setting, bound and needed amount, for both cases.
+  - F-6: `Incomplete { stage: RefinementCeiling, stop: StopRecord }`.
+    The F-4, F-5 and F-6 reports differ in
     their stage.
 - Step 3: in order, `UnknownFunction` (`missing-name`), three `ScalarIdentity`
   (`invalid-request`) refusals each with its own cause and two

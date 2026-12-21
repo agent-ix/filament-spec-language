@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify aggregate evaluation under both profiles, nearest-rank quantiles, insufficient data, the window-value limit and work charge, S3 refusals, and the Boolean temporal input.
+Verify aggregate evaluation under both profiles, nearest-rank quantiles, insufficient data, the window-value limit, S3 refusals, and the Boolean temporal input.
 
 Scope: FR-194-AC-1 to FR-194-AC-12 and FR-194-AC-14 to FR-194-AC-17.
 
@@ -20,9 +20,9 @@ Fixtures: the timestamped response trace of FR-194-AC-1; event-position traces o
 
 1. Evaluate the quantile clause at `0.95` and `0.9`, and with threshold `0.005 s`.
 2. Evaluate the `count`, `fraction`, `sum`, `min` and `max` terms of FR-194-AC-2.
-3. Evaluate with `min_count 5` over the sparse trace; with `max_window_values` 10 over the dense trace; read the work meter.
+3. Evaluate with `min_count 5` over the sparse trace and with `max_window_values` 10 over the dense trace; inspect the bound and typed stop.
 4. Evaluate the `sum of 6 / e.x`, guarded sum, undefined-filter `count` and undefined-predicate `fraction` terms of FR-194-AC-5, their expressions checked standalone under `CheckMode::Kernel`, at every position and read the clause result and the atom at position 3, with and without `min_count 5`, and at `past[2, 3]`.
-5. Evaluate the trace `1, 0, 2, 3` of FR-194-AC-6 with and without `max_window_values` 2; read the atom at position 3, its visit charge, and the clause-level visit charge (window-visit units only); read the visit charge over a filter rejecting 10 of 20 positions.
+5. Evaluate the trace `1, 0, 2, 3` of FR-194-AC-6 with and without `max_window_values` 2; inspect the atom at position 3 and its oldest-first evaluation order. Inspect the filter result over a 20-position window that rejects 10 positions.
 6. Check the four refused clauses; compare horizons; read the tl-mltl input and a holding result.
 7. Check each FR-194-AC-7 clause and read each refusal's code, cause and locus.
 8. Check each FR-194-AC-8 clause and read the full ordered list of refusals.
@@ -41,9 +41,9 @@ Tag the tests `#[trace("TC-629", "FR-194-AC-n")]`.
 
 - Step 1: false, true, and the same with `0.005 s`.
 - Step 2: windows 0 to 4 and 6 to 15; `3/4`; 7, 1, 4.
-- Step 3: `Undefined(InsufficientData{3, 5})`; `Incomplete` naming `max_window_values` and 10; 20 units.
+- Step 3: `Undefined(InsufficientData{3, 5})`; a typed stop naming `max_window_values`, bound 10, needed amount 11 and the aggregate locus.
 - Step 4: clause result `UndefinedEvaluation{where: position 2, cause: division-by-zero}` (category violation) for the plain sum; at position 3 the unguarded sum, the undefined filter and the undefined predicate read `Undefined` with `division-by-zero`, also under `min_count 5`; the guarded sum is `10.5` and true, and `Undefined` with `InsufficientData{3, 5}` under `min_count 5`; at `past[2, 3]` the sum `9` true, count `2`, fraction `1`.
-- Step 5: clause result `UndefinedEvaluation{where: position 1, cause: division-by-zero}`; the atom at position 3 reads `Undefined` with `division-by-zero`, never `Incomplete`, charging 2 units; the clause-level visit charge (window-visit units only) is 3; 20 visit units over the 20-position filter window.
+- Step 5: clause result `UndefinedEvaluation{where: position 1, cause: division-by-zero}`; the atom at position 3 reads `Undefined` with `division-by-zero`, never a limit stop, after visiting positions 0 and 1 oldest first. A filter that rejects 10 positions still evaluates the required 20-position window.
 - Step 6: all refused; equal horizons; a Boolean signal; `tested` with `Observed`.
 - Step 7: each code, cause and locus FR-194-AC-7 names, the two-fault clause reporting both in source order.
 - Step 8: exactly the refusals FR-194-AC-8 lists, in that order, and no others.

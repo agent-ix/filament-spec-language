@@ -21,11 +21,12 @@ use std::ops::Not;
 use std::rc::Rc;
 
 use filament_checked::model::state_clause::CheckedStateClause;
-use filament_exact::Value;
+use filament_exact::{Stop, Value};
 
 use super::expression::{Reader, Sym, Views};
 use super::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
 use super::script::Term;
+use crate::certificate::exact_ops::{self, Route};
 use fsl_eval::simulation::model::{
     ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject,
 };
@@ -35,7 +36,9 @@ use fsl_eval::smt::{Measure, Refusal, SmtEncodingRefusal};
 pub(super) struct Application<'s, 'a> {
     receiver: usize,
     operation: &'s SymbolicOperation<'a>,
-    arguments: Vec<Value>,
+    arguments: Vec<&'s Value>,
+    /// The route the application's clauses are read under.
+    route: &'s dyn Route,
 }
 
 /// Refuse `parameter-domain` for the first parameter, in object, operation
@@ -114,6 +117,7 @@ pub(super) fn count_applications(subject: &SymbolicSubject<'_>) -> u64 {
 pub(super) fn applications<'s, 'a>(
     subject: &'s SymbolicSubject<'a>,
     max_applications: u64,
+    route: &'s dyn Route,
 ) -> Result<Vec<Application<'s, 'a>>, SmtEncodingRefusal> {
     let total = count_applications(subject);
     if total > max_applications {
@@ -126,13 +130,19 @@ pub(super) fn applications<'s, 'a>(
         .into());
     }
     let mut applications = Vec::new();
+    exact_ops::growth(
+        &mut applications,
+        usize::try_from(total).map_err(|_| exact_ops::capacity(usize::MAX))?,
+        route,
+    )?;
     for (receiver, object) in subject.objects.iter().enumerate() {
         for operation in &object.operations {
-            for arguments in argument_vectors(operation) {
+            for arguments in argument_vectors(operation, route)? {
                 applications.push(Application {
                     receiver,
                     operation,
                     arguments,
+                    route,
                 });
             }
         }
@@ -141,25 +151,35 @@ pub(super) fn applications<'s, 'a>(
 }
 
 /// Every argument vector of `operation`, the first parameter most
-/// significant, each parameter's values in domain order.
-fn argument_vectors(operation: &SymbolicOperation<'_>) -> Vec<Vec<Value>> {
-    let mut vectors: Vec<Vec<Value>> = vec![Vec::new()];
+/// significant, each parameter's values in domain order, borrowed from its
+/// domains.
+fn argument_vectors<'s>(
+    operation: &'s SymbolicOperation<'_>,
+    route: &dyn Route,
+) -> Result<Vec<Vec<&'s Value>>, Stop> {
+    let mut vectors: Vec<Vec<&'s Value>> = vec![Vec::new()];
     for domain in &operation.domains {
         let ParameterValues::Values(values) = domain else {
-            return Vec::new();
+            return Ok(Vec::new());
         };
-        vectors = vectors
-            .into_iter()
-            .flat_map(|prefix| {
-                values.iter().map(move |value| {
-                    let mut extended = prefix.clone();
-                    extended.push(value.clone());
-                    extended
-                })
-            })
-            .collect();
+        let mut extended = Vec::new();
+        exact_ops::growth(
+            &mut extended,
+            vectors.len().saturating_mul(values.len()),
+            route,
+        )?;
+        for prefix in &vectors {
+            for value in values {
+                let mut vector = Vec::new();
+                exact_ops::growth(&mut vector, prefix.len() + 1, route)?;
+                vector.extend(prefix.iter().copied());
+                vector.push(value);
+                extended.push(vector);
+            }
+        }
+        vectors = extended;
     }
-    vectors
+    Ok(vectors)
 }
 
 /// The step disjuncts between two copies.
@@ -349,7 +369,7 @@ impl CopyFacts {
         for result in &results {
             for clause in &application.operation.postconditions {
                 partial |= !application
-                    .read(subject, layout, clause, &probe, result.as_ref())?
+                    .read(subject, layout, clause, &probe, *result)?
                     .1
                     .is_truth(true);
             }
@@ -372,7 +392,7 @@ impl CopyFacts {
                 let mut undefined = Vec::new();
                 for clause in &application.operation.postconditions {
                     let (value, defined) =
-                        application.read(subject, layout, clause, &views, result.as_ref())?;
+                        application.read(subject, layout, clause, &views, *result)?;
                     holds_all.push(Term::all([defined.clone(), value.clone()]));
                     kept.push(defined.clone().implies(value));
                     undefined.push(defined.not());
@@ -433,7 +453,7 @@ impl<'s, 'a> Application<'s, 'a> {
     }
 
     /// The argument values, one per declared parameter.
-    pub(crate) fn arguments(&self) -> &[Value] {
+    pub(crate) fn arguments(&self) -> &[&'s Value] {
         &self.arguments
     }
 
@@ -475,8 +495,7 @@ impl<'s, 'a> Application<'s, 'a> {
             for result in &self.results() {
                 let mut clauses = Vec::new();
                 for clause in &self.operation.postconditions {
-                    let (value, defined) =
-                        self.read(subject, layout, clause, across, result.as_ref())?;
+                    let (value, defined) = self.read(subject, layout, clause, across, *result)?;
                     clauses.push(Term::all([defined, value]));
                 }
                 alternatives.push(Term::all(clauses));
@@ -490,11 +509,11 @@ impl<'s, 'a> Application<'s, 'a> {
 
 /// The clause `clause` of an operation applied to the object `receiver`,
 /// with `arguments` (one per declared parameter of `operation`) and
-/// `result` bound as symbols, read over `views`: its Boolean and its
+/// `result` bound as symbols, read over `views` under `route`: its Boolean and its
 /// definedness. The refinement encoding binds terms evaluated over another
 /// subject's copy, where a step relation binds literals.
 pub(crate) fn read_bound(
-    (subject, layout): (&SymbolicSubject<'_>, &StateLayout),
+    (subject, layout, route): (&SymbolicSubject<'_>, &StateLayout, &dyn Route),
     clause: &CheckedStateClause,
     views: &Views,
     (receiver, operation, arguments, result): (
@@ -522,7 +541,7 @@ pub(crate) fn read_bound(
     }
     let reads = clause.reads().collect();
     Reader::new(
-        layout,
+        (layout, route),
         subject,
         clause.name(),
         clause.observation(),
@@ -545,21 +564,22 @@ pub(crate) fn writes(
         || (object == receiver && operation.receiver_modifies.contains(&field.key))
 }
 
-/// The values an operation's result takes, in FR-120's result order; one
-/// absent value for an operation with no result.
-pub(crate) fn result_values(operation: &SymbolicOperation<'_>) -> Vec<Option<Value>> {
+/// The values an operation's result takes, in FR-120's result order,
+/// borrowed from its domain; one absent value for an operation with no
+/// result.
+pub(crate) fn result_values<'s>(operation: &'s SymbolicOperation<'_>) -> Vec<Option<&'s Value>> {
     match &operation.result {
         ResultValues::Declared(ParameterValues::Values(values)) => {
-            values.iter().cloned().map(Some).collect()
+            values.iter().map(Some).collect()
         }
         _ => vec![None],
     }
 }
 
-impl<'a> Application<'_, 'a> {
+impl<'s, 'a> Application<'s, 'a> {
     /// The values the operation's result takes, in FR-120's result order;
     /// one absent value for an operation with no result.
-    fn results(&self) -> Vec<Option<Value>> {
+    fn results(&self) -> Vec<Option<&'s Value>> {
         result_values(self.operation)
     }
 
@@ -575,21 +595,20 @@ impl<'a> Application<'_, 'a> {
     ) -> Result<(Term, Term), SmtEncodingRefusal> {
         // An argument of no SMT sort binds no symbol, and a read of it
         // refuses.
-        let arguments: Vec<Option<Sym>> = self
-            .arguments
-            .iter()
-            .map(|value| symbol_of(subject, value))
-            .collect();
+        let mut arguments: Vec<Option<Sym>> = Vec::new();
+        exact_ops::growth(&mut arguments, self.arguments.len(), self.route)?;
+        for value in &self.arguments {
+            arguments.push(symbol_of(subject, value, self.route)?);
+        }
+        let result = match result {
+            Some(value) => symbol_of(subject, value, self.route)?,
+            None => None,
+        };
         read_bound(
-            (subject, layout),
+            (subject, layout, self.route),
             clause,
             views,
-            (
-                self.receiver,
-                self.operation,
-                &arguments,
-                result.and_then(|value| symbol_of(subject, value)),
-            ),
+            (self.receiver, self.operation, &arguments, result),
         )
     }
     /// Whether the frame lets the operation write `field` of `object`.
@@ -684,7 +703,7 @@ impl<'a> Application<'_, 'a> {
                 }
                 for value in &symbolic.values {
                     options.push(FieldTerms {
-                        value: value_term(value)
+                        value: value_term(value, self.route)?
                             .ok_or_else(|| super::admission::fault("candidate-value-sort"))?,
                         present: symbolic.optional.then(|| Term::literal(true)),
                     });
@@ -723,10 +742,16 @@ impl<'a> Application<'_, 'a> {
     }
 }
 
-pub(crate) fn symbol_of(subject: &SymbolicSubject<'_>, value: &Value) -> Option<Sym> {
-    match value {
+pub(crate) fn symbol_of(
+    subject: &SymbolicSubject<'_>,
+    value: &Value,
+    route: &dyn Route,
+) -> Result<Option<Sym>, Stop> {
+    Ok(match value {
         Value::Boolean(value) => Some(Sym::Bool(Term::literal(*value))),
-        Value::Integer(value) => Some(Sym::Int(Term::Int(value.clone()))),
+        Value::Integer(value) => Some(Sym::Int(Term::Int(Rc::new(exact_ops::copy_integer(
+            value, route,
+        )?)))),
         Value::Enum(member) => Some(Sym::Int(Term::int(i64::from(member.rank())))),
         Value::Reference(reference) => subject
             .objects
@@ -734,5 +759,5 @@ pub(crate) fn symbol_of(subject: &SymbolicSubject<'_>, value: &Value) -> Option<
             .position(|object| object.reference == *reference)
             .map(Sym::Object),
         _ => None,
-    }
+    })
 }

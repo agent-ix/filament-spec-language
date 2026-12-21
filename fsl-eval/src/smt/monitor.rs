@@ -11,6 +11,7 @@
 use filament_checked::model::temporal::{
     Activation, CheckedFormula, CheckedTemporalClause, FormulaNodeId, TemporalProfile,
 };
+use filament_exact::Cancel;
 
 use crate::automaton::{
     translate, translate_body, AutomatonError, Letter, Monitor, PropertyAutomaton, StateId,
@@ -52,16 +53,17 @@ impl MonitorTable {
                 setting: Measure::MonitorStates.setting(),
             }
             .into(),
-            // The SMT route translates under no meter and no handle, so the
-            // translation never reports `Cancelled` or `Work` here.
+            // The SMT route translates under no cancellation handle, so the
+            // translation never reports `Cancelled` here.
             other => Refusal::ItemTranslation(other).into(),
         }
     }
 
-    /// The meter of the tabulation: the SMT encoding route carries no handle,
-    /// so its translation charges nothing and polls nothing.
-    fn meter() -> filament_exact::Meter {
-        filament_exact::Meter::new(crate::automaton::UNMETERED)
+    /// The cancellation handle of the tabulation: the SMT encoding route
+    /// carries none, so this one is never cancelled and its translation is
+    /// bounded by `max_states` alone.
+    fn cancel() -> Cancel {
+        Cancel::new()
     }
 
     /// Tabulate the bad-prefix monitor of `clause`.
@@ -79,7 +81,7 @@ impl MonitorTable {
         if clause.activation() == Activation::Origin {
             return Self::over(clause.formula(), clause.profile(), max_atoms, max_states);
         }
-        let automaton = translate(clause, max_states, Self::meter()).map_err(Self::translation)?;
+        let automaton = translate(clause, max_states, Self::cancel()).map_err(Self::translation)?;
         Self::tabulate(automaton, max_atoms, max_states)
     }
 
@@ -96,7 +98,7 @@ impl MonitorTable {
         max_states: u64,
     ) -> Result<Self, SmtEncodingRefusal> {
         let automaton =
-            translate_body(body, profile, max_states, Self::meter()).map_err(Self::translation)?;
+            translate_body(body, profile, max_states, Self::cancel()).map_err(Self::translation)?;
         Self::tabulate(automaton, max_atoms, max_states)
     }
 

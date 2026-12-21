@@ -5,7 +5,7 @@ use super::*;
 
 #[trace("FR-366-AC-4")]
 #[test]
-fn value_invariants_change_with_the_actual_money_value_and_charge_each_comparison() {
+fn value_invariants_change_with_the_actual_money_value() {
     for (amount, expected) in [(-1, false), (1, true)] {
         let mut documents = documents_with(&fixture_f(|_| {}), &order_unit("requote"));
         let object = order_json("o1", money_json(amount), &[1, 1], Some(1), vec![]);
@@ -16,10 +16,13 @@ fn value_invariants_change_with_the_actual_money_value_and_charge_each_compariso
             "requote",
             json!({"amount": money_json(1)}),
         );
-        let mut meter = unlimited();
         let result = documents
             .package
-            .evaluate_value_invariants(&observations, &mut meter, &mut invariant_output_owner())
+            .evaluate_value_invariants(
+                &observations,
+                &mut route::root(&route::bounds()),
+                &mut invariant_output_owner(),
+            )
             .expect("the actual invariant evaluator runs on admitted observations");
         assert_eq!(
             result.outcome,
@@ -41,9 +44,11 @@ fn value_invariants_change_with_the_actual_money_value_and_charge_each_compariso
             results
                 .iter()
                 .filter(|(_, path, _)| {
-                    fsl_foundation::runtime_value_path::runtime_value_path_equal_with_funding(
+                    fsl_foundation::runtime_value_path::runtime_value_path_equal(
                         path,
                         &quoted,
+                        &kernel::bounds(),
+                        &kernel::storage(),
                         &mut comparison_owner,
                     )
                     .expect("actual invariant path comparison is funded")
@@ -52,21 +57,5 @@ fn value_invariants_change_with_the_actual_money_value_and_charge_each_compariso
                 .collect::<Vec<_>>(),
             [expected]
         );
-        assert!(!meter.charge_log_truncated());
-        for point in [
-            ChargePoint::OrderingOperands,
-            ChargePoint::OrderingArithmetic,
-            ChargePoint::OrderingResultRetain,
-        ] {
-            assert_eq!(
-                meter
-                    .admitted_charges()
-                    .iter()
-                    .filter(|c| c.point == point)
-                    .count(),
-                6,
-                "one comparison per actual invariant value, {point:?}"
-            );
-        }
     }
 }

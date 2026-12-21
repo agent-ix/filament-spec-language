@@ -22,8 +22,9 @@ pub(super) fn slot_vectors(maxima: &[usize]) -> Vec<Vec<usize>> {
 /// found from the right, so no native stack is used per part.
 #[cfg(test)]
 fn distributions(total: u64, parts: usize) -> Vec<Vec<u64>> {
-    distributions_in_scope(total, parts, None)
-        .unwrap_or_else(|_| unreachable!("unmetered distributions have no admission refusal"))
+    distributions_in_scope(total, parts, None).unwrap_or_else(|_| {
+        unreachable!("distributions without a policy have no admission refusal")
+    })
 }
 
 #[implements("FR-204-AC-45", "FR-356-AC-11")]
@@ -33,7 +34,7 @@ pub(super) fn distributions_in_scope(
     policy: Option<&dyn super::super::key_budget::KeyPolicy>,
 ) -> Result<Vec<Vec<u64>>, ExpansionStop> {
     if let Some(policy) = policy {
-        policy.work(1)?;
+        policy.poll()?;
     }
     let Some(last) = parts.checked_sub(1) else {
         let mut empty = Vec::new();
@@ -46,10 +47,7 @@ pub(super) fn distributions_in_scope(
     // The least distribution: everything in the last count.
     let mut current = Vec::new();
     if let Some(policy) = policy {
-        policy.work(
-            u64::try_from(parts)
-                .map_err(|_| policy.fail(super::super::ModelKeyError::SizeOverflow))?,
-        )?;
+        policy.poll()?;
     }
     super::super::key_budget::reserve(policy, &mut current, parts)?;
     current.resize(parts, 0_u64);
@@ -57,10 +55,7 @@ pub(super) fn distributions_in_scope(
     let mut all = Vec::new();
     loop {
         if let Some(policy) = policy {
-            policy.work(
-                u64::try_from(current.len())
-                    .map_err(|_| policy.fail(super::super::ModelKeyError::SizeOverflow))?,
-            )?;
+            policy.poll()?;
         }
         let mut copy = Vec::new();
         super::super::key_budget::reserve(policy, &mut copy, current.len())?;
@@ -74,7 +69,7 @@ pub(super) fn distributions_in_scope(
         let mut grows = None;
         for at in (0..last).rev() {
             if let Some(policy) = policy {
-                policy.work(1)?;
+                policy.poll()?;
             }
             if later > 0 {
                 grows = Some(at);
@@ -86,10 +81,7 @@ pub(super) fn distributions_in_scope(
             return Ok(all);
         };
         if let Some(policy) = policy {
-            policy.work(
-                u64::try_from(last - at + 1)
-                    .map_err(|_| policy.fail(super::super::ModelKeyError::SizeOverflow))?,
-            )?;
+            policy.poll()?;
         }
         current[at] += 1;
         current[at + 1..last].fill(0);

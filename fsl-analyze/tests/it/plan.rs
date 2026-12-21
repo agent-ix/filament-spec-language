@@ -15,6 +15,7 @@ use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{CandidateOutcome, NegotiationOutcome};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureContext};
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -38,8 +39,17 @@ fn execute_plan(
 #[derive(Default)]
 struct Recording {
     calls: RefCell<Vec<usize>>,
-    items: RefCell<Vec<ClaimItem>>,
+    items: RefCell<Vec<RecordedItem>>,
     refuse: bool,
+}
+
+struct RecordedItem {
+    claim: filament_semantic_value::provenance::OccurrenceKey,
+    kind: filament_checked::model::capability::Capability,
+    extent: fsl_route::request::ExtentClassification,
+    candidates: Vec<fsl_route::Candidate>,
+    max_cases: Option<std::num::NonZeroU64>,
+    probabilistic: Option<(fsl_route::EvidenceKind, Option<u64>)>,
 }
 
 impl Negotiate for Recording {
@@ -49,7 +59,19 @@ impl Negotiate for Recording {
         candidates: &CandidateOutcome,
     ) -> (RouteDisposition, Option<DispositionDiagnostic>) {
         self.calls.borrow_mut().push(item.request_index.get());
-        self.items.borrow_mut().push(item.clone());
+        self.items.borrow_mut().push(RecordedItem {
+            claim: item.claim.clone(),
+            kind: item.kind,
+            extent: item.extent,
+            candidates: item.candidates.clone(),
+            max_cases: item.options.max_cases,
+            probabilistic: match &item.form {
+                Some(fsl_analyze::analyze::ItemForm::Probabilistic(form)) => {
+                    Some((form.evidence, form.seed))
+                }
+                _ => None,
+            },
+        });
         if self.refuse {
             return (
                 RouteDisposition::Unsupported,
@@ -147,7 +169,7 @@ fn native_plan_reader_and_executor_keep_deep_blocked_identity_and_preflight_orde
             document.nodes[1].claim.node = identity;
             let bytes =
                 write_verification_plan(&document).expect("native writer traverses the identity");
-            let mut document = read_verification_plan(&world.package, &bytes)
+            let mut document = read_verification_plan(world.package.as_ref(), &bytes)
                 .expect("native reader admits the same plan");
             let negotiate = Recording {
                 refuse: true,
@@ -320,7 +342,8 @@ fn select_value_claim(
         .and_then(|node| node.function_body())
         .expect("Boolean body");
     let (key, origin, _) = graph
-        .occurrences()
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the fixture occurrences fit")
         .find(|(key, origin, _)| *key == body && origin.role().as_str() == "declaration")
         .expect("value declaration occurrence");
     node.claim.node = serde_json::from_value(
@@ -1119,7 +1142,7 @@ fn contract_method_negotiates_an_operation_contract_item() {
         filament_checked::model::capability::Capability::OperationContract
     );
     assert_eq!(
-        items[0].options.max_cases.map(std::num::NonZeroU64::get),
+        items[0].max_cases.map(std::num::NonZeroU64::get),
         Some(5)
     );
     assert_eq!(result.dispositions[0].1.status, PlanStatus::Unsupported);
@@ -1212,11 +1235,11 @@ fn probability_methods_keep_their_evidence_and_only_statistical_consumes_seed() 
             item.kind,
             filament_checked::model::capability::Capability::ProbabilisticSatisfaction
         );
-        let Some(fsl_analyze::analyze::ItemForm::Probabilistic(form)) = &item.form else {
+        let Some((actual_evidence, actual_seed)) = item.probabilistic else {
             panic!("probabilistic item");
         };
-        assert_eq!(form.evidence, evidence);
-        assert_eq!(form.seed, seed);
+        assert_eq!(actual_evidence, evidence);
+        assert_eq!(actual_seed, seed);
         assert_eq!(
             item.candidates
                 .iter()
@@ -1499,10 +1522,16 @@ fn a_cancelled_source_plan_admission_retains_its_original_cause() {
         filament_exact::CancelCause::Requested,
         filament_exact::CancelCause::Deadline,
     ] {
-        let cancel = Cancel::new();
-        cancel.cancel(original);
+        let fixture = match original {
+            filament_exact::CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(original);
+                FixtureContext::new().with_cancel(cancel)
+            }
+            filament_exact::CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
         let result = ResolvedPlan::admit(
-            PlanPackage::Source(&world.package), &document, &limits, &cancel,
+            PlanPackage::Source(&world.package), &document, &limits, fixture.bounds().cancel(),
         );
         assert!(matches!(result, Err(StageFailure::Cancelled(actual)) if actual == original));
     }

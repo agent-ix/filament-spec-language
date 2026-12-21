@@ -4,37 +4,28 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Cancel, PathSegment, ScalarLimits};
+use filament_exact::{Cancel, PathSegment, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_cst::SyntaxLimits as SourceLimits;
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::package_input;
 use fsl_package::ObligationIdentity;
 use fsl_replay::spine::{self, ParseRequest};
 use fsl_replay::{
-    call_site, replay_state_clause, DependencyEntryWire, DependencyInput, DisagreementCause,
-    EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult,
-    ReplayResultVerdict, ReplaySource, ReplayTargetMembers, RequestTargetWire,
-    StateClauseCounterexample, StateEnvironment, SuppliedLibrary, WitnessEnvelope, WitnessPacket,
+    call_site, replay_state_clause, CallSiteInputs, DependencyEntryWire, DependencyInput,
+    DisagreementCause, EnvelopeSource, QualifiedName, ReplayLimits, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, ReplayResultVerdict, ReplaySource, ReplayTargetMembers,
+    RequestTargetWire, StateClauseCounterexample, StateEnvironment, SuppliedLibrary,
+    WitnessEnvelope, WitnessPacket,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{ClauseSelectionInput, DocumentRef, SelectedObject};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
+fn fixture_value_limits() -> ValueLimits {
+    fsl_replay_base::limits::default_value_limits()
+}
 
 const FIRST: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
@@ -63,7 +54,7 @@ const LIBRARY_CALLER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function p using v(): Boolean pure { l::f(true) }\n";
 
 fn selected() -> QualifiedName {
-    QualifiedName::new(vec![filament_exact::Identifier::new("p").unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("p")]).unwrap()
 }
 
 fn reference(identity: &str) -> (String, String) {
@@ -94,6 +85,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
         SourceIdentity::new(AUTHORITY, SECOND_ID),
     ];
     let units = [FIRST.as_bytes(), SECOND.as_bytes()];
+    let cancel = Cancel::new();
     let parsed = identities
         .iter()
         .zip(units)
@@ -105,7 +97,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
                     bytes,
                 },
                 SourceLimits::default(),
-                &Cancel::new(),
+                &cancel,
             )
             .unwrap()
             .into_value()
@@ -113,13 +105,20 @@ fn positive_multi_unit_package() -> Vec<u8> {
         .collect();
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).unwrap();
-    let packages = fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let packages = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .unwrap()
     .into_value();
@@ -130,7 +129,8 @@ fn positive_multi_unit_package() -> Vec<u8> {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .unwrap()
@@ -138,7 +138,7 @@ fn positive_multi_unit_package() -> Vec<u8> {
     spine::package(
         &checked[0],
         spine::PackageEmissionLimits::default(),
-        &Cancel::new(),
+        &cancel,
     )
     .unwrap()
     .into_value()
@@ -149,14 +149,18 @@ fn positive_multi_unit_package() -> Vec<u8> {
 
 fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWire {
     let first_identity = SourceIdentity::new(AUTHORITY, FIRST_ID);
+    let fixture = FixtureContext::new();
     let selection = call_site(
         &fsl_cst::ParserContext::new(),
         first_identity,
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, CALL_SITE_SEED.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &DependencyInput::default(),
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected(),
+        &fixture.exec(),
     )
     .expect("the function site is discoverable in the first source");
     let site = selection.site;
@@ -187,14 +191,14 @@ fn request(source_order: Vec<&str>, documents: Vec<Vec<u8>>) -> ReplayRequestWir
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: target,
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
         obligation_identity: site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: fixture_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -311,10 +315,11 @@ fn d10_units(reverse: bool) -> D10Units {
             bytes: texts[*index].as_bytes(),
         })
         .collect::<Vec<_>>();
+    let cancel = Cancel::new();
     let parsed = requests
         .iter()
         .map(|request| {
-            spine::parse(request, SourceLimits::default(), &Cancel::new())
+            spine::parse(request, SourceLimits::default(), &cancel)
                 .expect("D10 unit parses")
                 .into_value()
         })
@@ -322,13 +327,20 @@ fn d10_units(reverse: bool) -> D10Units {
     let dependencies = DependencyInput::default();
     let admitted = spine::admit_parsed_unit_list(parsed, &dependencies).expect("units admit");
     let model = d10_model_document();
-    let packages = fsl_model_intake::package_input([model.as_slice()]).expect("D10 model inputs");
+    let packages = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("D10 model inputs");
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let models = spine::select_units(
         &admitted,
         &packages,
         ModelNormalizationLimits::default(),
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("D10 model selections admit")
     .into_value();
@@ -339,7 +351,8 @@ fn d10_units(reverse: bool) -> D10Units {
             &models,
             &dependencies,
             spine::SpineLimits::default(),
-            &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("D10 links")
@@ -438,7 +451,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         clause_node,
         package_bytes,
     } = d10_units(reverse);
-    let target = QualifiedName::new(vec![filament_exact::Identifier::new("I").unwrap()]).unwrap();
+    let target = QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier("I")]).unwrap();
     let snapshot_ref = DocumentRef {
         authority: "test".to_owned(),
         identity: "d10:observation".to_owned(),
@@ -476,8 +489,11 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
     };
     let packet = WitnessPacket {
         obligation_identity: Some(ObligationIdentity::new(
-            filament_exact::NodeKey::new("d10", vec![PathSegment::Text("I".into())], 0)
-                .expect("obligation node"),
+            fsl_replay_base::test_support::fixture_key(
+                "d10",
+                vec![PathSegment::Text("I".into())],
+                0,
+            ),
             None,
             0,
         )),
@@ -485,7 +501,7 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         clause_node: Some(clause_node),
         replay_target: ReplayTargetMembers::state_clause(target.clone()),
         profile_selections: Some(Vec::new()),
-        run_limits: Some(UNLIMITED),
+        run_limits: Some(fixture_value_limits()),
         declared_domains: Some(Vec::new()),
         backend: Some("tc-1210".to_owned()),
         trace_position: Some(None),
@@ -495,8 +511,15 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
             witness: None,
         }),
     };
-    let envelope = WitnessEnvelope::reconstruct(packet, ReplayLimits::default())
-        .expect("D10 replay envelope reconstructs");
+    let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
+    let envelope = WitnessEnvelope::reconstruct(
+        packet,
+        ReplayLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("D10 replay envelope reconstructs");
     let references = units
         .iter()
         .map(|(identity, _)| ("test".to_owned(), (*identity).to_owned()))
@@ -523,14 +546,14 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         profile_selections: Vec::new(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::state_clause(target),
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: None,
         invocation: None,
         source_invocation: None,
         obligation_identity: envelope.obligation_identity(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: fixture_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -539,8 +562,14 @@ fn d10_replay(reverse: bool) -> (fsl_replay::StateClauseReplayResult, Vec<u8>) {
         documents: vec![model, snapshot],
     };
     let packages = crate::support::replay_model_packages(&wire);
-    let replayed = replay_state_clause(wire, &packages, &envelope, ReplayLimits::default())
-        .expect("D10 state clause replays from either reference order");
+    let replayed = replay_state_clause(
+        wire,
+        &packages,
+        &envelope,
+        ReplayLimits::default(),
+        &cancel,
+    )
+    .expect("D10 state clause replays from either reference order");
     (replayed, package_bytes)
 }
 
@@ -570,14 +599,18 @@ fn multi_source_dependency_request(
         .expect("one library identity admits")
         .with_library_units("test/library", units)
         .expect("both units belong to one library");
+    let fixture = FixtureContext::new();
     let selection = call_site(
         &fsl_cst::ParserContext::new(),
         SourceIdentity::new(AUTHORITY, FIRST_ID),
         fsl_replay::CallSiteUnit::new("fixture".to_owned(), FIRST_ID, LIBRARY_CALLER.as_bytes()),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &dependencies,
-        &fsl_replay::RequestClocks::default(),
+        fsl_replay::CallSiteInputs {
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+            dependencies: &dependencies,
+            clocks: &fsl_replay::RequestClocks::default(),
+        },
         &selected(),
+        &fixture.exec(),
     )
     .expect("the call site resolves through the multi-unit dependency");
     let package = selection.package;
@@ -631,14 +664,14 @@ fn multi_source_dependency_request(
         profile_selections: Vec::new(),
         dependencies: vec![dependency],
         replay_target: target,
-        source: ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(ReplaySource::Input(Vec::new())),
         observation: Some(observation),
         invocation: Some(invocation.clone()),
         source_invocation: Some(invocation),
         obligation_identity: selection.site.obligation_identity().clone(),
         backend: "tc-1210".to_owned(),
         state_environment: StateEnvironment::default(),
-        accounting_limits: UNLIMITED,
+        value_limits: fixture_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -679,7 +712,6 @@ fn replay_accepts_canonical_and_reversed_dependency_unit_sources() {
         panic!("input replay results expected");
     };
     assert_eq!(result.category(), reversed_result.category());
-    assert_eq!(result.charges(), reversed_result.charges());
     assert_eq!(
         result.value(),
         Some(fsl_replay::EvaluatedValue::Boolean(true))
@@ -759,7 +791,6 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
     assert_eq!(canonical.clause_node(), reversed.clause_node());
     assert_eq!(canonical.occurrence_key(), reversed.occurrence_key());
     assert_eq!(canonical.result().category(), reversed.result().category());
-    assert_eq!(canonical.result().charges(), reversed.result().charges());
     let (ReplayResult::Input(canonical_input), ReplayResult::Input(reversed_input)) =
         (canonical.result(), reversed.result())
     else {
@@ -770,7 +801,10 @@ fn replay_accepts_canonical_and_reversed_unit_sources() {
     for input in [canonical_input, reversed_input] {
         assert_eq!(input.category(), Category::Inconclusive);
         assert_eq!(input.value(), None);
-        assert_eq!(input.settlement(), fsl_replay::InputSettlement::Inconclusive);
+        assert_eq!(
+            input.settlement(),
+            fsl_replay::InputSettlement::Inconclusive
+        );
         assert!(matches!(
             input.disagreement(),
             Some(DisagreementCause::NoValue { proved, replayed })
@@ -857,6 +891,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
         dependency_reference("library-u2"),
     ];
     let (wire, _) = multi_source_dependency_request(sources, Vec::new(), None);
+    let fixture = FixtureContext::new().with_limits(wire.value_limits);
     let library = spine::parse(
         &ParseRequest {
             source: &SourceIdentity::new("test", "library-u1"),
@@ -864,7 +899,7 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             bytes: LIBRARY_FIRST.as_bytes(),
         },
         SourceLimits::default(),
-        &Cancel::new(),
+        fixture.bounds().cancel(),
     )
     .expect("the library unit parses")
     .into_value();
@@ -875,10 +910,13 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             sequence_authority: "none".into(),
         },
     );
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
     );
     let refused = fsl_replay::replay(fsl_replay::ReplayJob {
@@ -889,7 +927,9 @@ fn temporal_selection_on_a_library_source_reaches_its_emission() {
             fsl_replay::decode_replay_request(wire, ReplayLimits::default()),
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             ReplayLimits::default(),
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         )
     })
     .expect_err("a selection naming no temporal declaration is surplus");

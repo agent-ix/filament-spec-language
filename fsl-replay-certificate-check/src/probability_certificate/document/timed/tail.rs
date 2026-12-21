@@ -87,15 +87,15 @@ mod tests {
     #[trace("FR-196-AC-22")]
     #[test]
     fn the_bound_side_maps_to_the_table_objective() {
-        use filament_exact::{Integer, Rational};
-        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).expect("nonzero");
+        use fsl_replay_base::test_support::prelude::*;
+        let half = fixture_rational(1, 2);
         for _kind in [
             DeadlineKind::Eventually,
             DeadlineKind::Always,
             DeadlineKind::Until,
         ] {
-            assert!(tail_maximises(&Bound::AtMost(half.clone())));
-            assert!(!tail_maximises(&Bound::AtLeast(half.clone())));
+            assert!(tail_maximises(&Bound::AtMost(half.fixture_copy())));
+            assert!(!tail_maximises(&Bound::AtLeast(half.fixture_copy())));
         }
     }
 

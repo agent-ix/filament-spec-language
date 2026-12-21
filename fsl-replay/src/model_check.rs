@@ -17,6 +17,7 @@
 pub mod digital_graph_execution {
     pub use fsl_replay_engine::model_check::digital_graph_execution::{
         execute_digital_graph, DigitalGraphExecution, DigitalGraphExecutionRefusal,
+        DigitalGraphOptions,
     };
 }
 

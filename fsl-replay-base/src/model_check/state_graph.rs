@@ -10,9 +10,8 @@ use std::collections::BTreeSet;
 
 use crate::identity::{DeclaredDomain, ProfileSelection};
 use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
-use filament_exact::{NodeKey, ObjectReference, ScalarLimits};
+use filament_exact::{Bounds, NodeKey, ObjectReference, Stop, StorageBudget, ValueLimits};
 use fsl_eval::simulation::SampleProvenance;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::BackendId;
 use fsl_foundation::ReductionKind;
 use fsl_package_base::ObligationIdentity;
@@ -29,7 +28,7 @@ use crate::model_check::subject_identity::SubjectIdentity;
 
 /// A path of the subject's state graph (ADR-022 GX-1): an initial state and
 /// the steps taken from it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelPath {
     /// The index of the path's initial state in the subject's initial list.
     pub initial: u32,
@@ -45,7 +44,7 @@ pub struct ModelPath {
 /// the state at `loop_entry`. A loop that is the one terminal stutter step
 /// (ADR-018 SM-4) has no model step: `loop_entry` is the path's length, the
 /// position of the terminal state.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ModelLasso {
     /// The stem and the loop.
     pub path: ModelPath,
@@ -88,7 +87,7 @@ impl From<&StateGraphForm> for StateGraphPropertyForm {
 
 /// One initial state's HP-5 witness: a lasso on which the body is true and
 /// whose loop is fair, and its source (FR-181).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct LassoWitness {
     /// The lasso.
     pub lasso: ModelLasso,
@@ -154,7 +153,7 @@ impl Serialize for WitnessSource {
 
 /// One initial state's witness: a path ending at a node where the target
 /// holds, and its source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct GraphWitness {
     /// The path.
     pub path: ModelPath,
@@ -164,7 +163,7 @@ pub struct GraphWitness {
 
 /// The path a state-graph witness records, or a fair temporal product lasso
 /// that FR-181 replays through its own product system (FR-170, GX-1).
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum WitnessPath {
     /// A finite path ending at a state where the claim's target holds.
     Path(ModelPath),
@@ -184,7 +183,7 @@ pub enum TrapClosure {
 /// FR-170's typed state-graph evidence. `S` is how each witness path was
 /// found: [`WitnessSource`] as an engine knows it, or [`WitnessSourceWire`]
 /// as an FSpec FR-393 document records it. Replay reads no source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum GraphEvidence<S = WitnessSource> {
     /// One path for each initial state, with the source of each path.
     Witness {
@@ -244,14 +243,14 @@ impl<S> GraphEvidence<S> {
 /// triple and the subject part, and names no instance; unlike backend and
 /// input replay envelopes it has no replay target or nested transcript/input
 /// source.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub struct GraphEvidenceEnvelope {
     obligation_identity: ObligationIdentity,
     subject_obligation: ItemObligation<SubjectIdentity>,
     occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
     claim_node: NodeKey,
     profile_selections: Vec<ProfileSelection>,
-    run_limits: ScalarLimits,
+    run_limits: ValueLimits,
     declared_domains: Vec<DeclaredDomain>,
     backend: BackendId,
     family_payload: Vec<u8>,
@@ -268,7 +267,7 @@ impl GraphEvidenceEnvelope {
         occurrence_key: filament_semantic_value::provenance::OccurrenceKey,
         claim_node: NodeKey,
         profile_selections: Vec<ProfileSelection>,
-        run_limits: ScalarLimits,
+        run_limits: ValueLimits,
         declared_domains: Vec<DeclaredDomain>,
         backend: BackendId,
         family_payload: Vec<u8>,
@@ -332,7 +331,7 @@ impl GraphEvidenceEnvelope {
     }
 
     /// The accounting limits of the proving run.
-    pub fn run_limits(&self) -> ScalarLimits {
+    pub fn run_limits(&self) -> ValueLimits {
         self.run_limits
     }
 
@@ -354,7 +353,8 @@ impl GraphEvidenceEnvelope {
 
     pub(crate) fn measured_bytes(&self) -> usize {
         std::mem::size_of_val(self)
-            .saturating_add(self.occurrence_key.to_string().len())
+            .saturating_add(crate::result::node_text_bound(self.occurrence_key.node()))
+            .saturating_add(self.occurrence_key.origin().role().as_str().len() + 40)
             .saturating_add(
                 self.profile_selections
                     .iter()
@@ -524,8 +524,9 @@ pub struct StateGraphInstanceOutcome {
 pub trait StateGraphInstanceOutcomeExt: Sized {
     fn try_into_shared_end(
         self,
-        output: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)>;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, (Self, Stop)>;
 }
 
 impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
@@ -537,8 +538,9 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
     )]
     fn try_into_shared_end(
         self,
-        output: &mut OutputAdmission,
-    ) -> Result<Self, (Self, OutputAdmissionFailure)> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, (Self, Stop)> {
         let Self {
             over,
             outcome,
@@ -548,7 +550,7 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
         } = self;
         let (outcome, failure) = match outcome {
             StateGraphOutcome::WitnessedUnchecked { paths, end, open } => {
-                let (end, failure) = match end.try_into_shared(output) {
+                let (end, failure) = match end.try_into_shared(bounds, storage) {
                     Ok(end) => (end, None),
                     Err((end, failure)) => (end, Some(failure)),
                 };
@@ -558,7 +560,7 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
                 )
             }
             StateGraphOutcome::NoDecision { end, open } => {
-                let (end, failure) = match end.try_into_shared(output) {
+                let (end, failure) = match end.try_into_shared(bounds, storage) {
                     Ok(end) => (end, None),
                     Err((end, failure)) => (end, Some(failure)),
                 };
@@ -584,7 +586,8 @@ impl StateGraphInstanceOutcomeExt for StateGraphInstanceOutcome {
 mod shared_run_end_tests {
     use super::*;
     use crate::result::terminal_data::{IncompleteCause, ReachedLimit};
-    use fsl_foundation::budget::OutputAdmissionLimits;
+    use crate::test_support::fixture_bounds;
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -604,17 +607,14 @@ mod shared_run_end_tests {
     #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     fn shared_run_end_preserves_native_cause_identity_and_cumulative_admission() {
         let bytes = u64::try_from(RunEnd::shared_stop_bytes()).unwrap();
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: bytes,
-        });
+        let storage = StorageBudget::new(StorageClass::Builder, bytes);
         let cause = family_cause();
         let original = std::ptr::from_ref(cause.as_ref());
         let end = RunEnd::Stopped {
             cause: IncompleteCause::FamilySemanticIncomplete(cause),
             limit: None,
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap();
         let RunEnd::StoppedShared {
             cause: held,
@@ -624,18 +624,18 @@ mod shared_run_end_tests {
             panic!("the native stop must be admitted once")
         };
         let held = Arc::clone(held);
-        let IncompleteCause::FamilySemanticIncomplete(cause) = held.as_ref() else {
+        let IncompleteCause::FamilySemanticIncomplete(cause) = held.as_ref().as_ref() else {
             panic!("the family source remains native")
         };
         assert!(std::ptr::eq(cause.as_ref(), original));
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(storage.live(), bytes);
 
-        let end = end.try_into_shared(&mut output).unwrap();
+        let end = end.try_into_shared(fixture_bounds(), &storage).unwrap();
         let RunEnd::StoppedShared { cause, limit: None } = end else {
             panic!("the shared stop must stay shared")
         };
         assert!(Arc::ptr_eq(&held, &cause));
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(storage.live(), bytes);
 
         let original = family_cause();
         let original_pointer = std::ptr::from_ref(original.as_ref());
@@ -643,7 +643,7 @@ mod shared_run_end_tests {
             cause: IncompleteCause::FamilySemanticIncomplete(original),
             limit: None,
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap_err();
         let RunEnd::Stopped {
             cause: IncompleteCause::FamilySemanticIncomplete(cause),
@@ -655,15 +655,15 @@ mod shared_run_end_tests {
         assert!(std::ptr::eq(cause.as_ref(), original_pointer));
         assert_eq!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: bytes,
-                consumed: bytes,
-                requested: bytes,
-            }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: bytes,
+                requested: Needed::Exact(bytes * 2),
+            })
         );
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(storage.live(), bytes);
         assert!(matches!(
-            RunEnd::Completed.try_into_shared(&mut output),
+            RunEnd::Completed.try_into_shared(fixture_bounds(), &storage),
             Ok(RunEnd::Completed)
         ));
     }
@@ -671,10 +671,7 @@ mod shared_run_end_tests {
     #[test]
     #[trace("FR-169-AC-8", "FSpec-FR-331-AC-87")]
     fn instance_normalization_denial_returns_original_native_evidence() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let storage = StorageBudget::new(StorageClass::Builder, 0);
         let original = family_cause();
         let original_pointer = std::ptr::from_ref(original.as_ref());
         let sampled = vec![None];
@@ -693,9 +690,13 @@ mod shared_run_end_tests {
             walks_stopped: 7,
             boundary_states: 9,
         };
-        let (instance, failure) = instance.try_into_shared_end(&mut output).unwrap_err();
+        let (instance, failure) = instance.try_into_shared_end(fixture_bounds(), &storage).unwrap_err();
         assert!(
-            matches!(failure, OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested == u64::try_from(RunEnd::shared_stop_bytes()).unwrap())
+            matches!(failure, Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                requested: Needed::Exact(requested),
+            }) if requested == u64::try_from(RunEnd::shared_stop_bytes()).unwrap())
         );
         assert!(instance.over.is_none());
         assert_eq!(instance.sampled.as_ptr(), sampled_pointer);
@@ -726,15 +727,15 @@ mod shared_run_end_tests {
             limit: crate::ModelCheckLimit::MaxStates,
             value: 3,
         };
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::try_from(RunEnd::shared_stop_bytes()).unwrap(),
-        });
+        let storage = StorageBudget::new(
+            StorageClass::Builder,
+            u64::try_from(RunEnd::shared_stop_bytes()).unwrap(),
+        );
         let end = RunEnd::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(limit),
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap();
         let RunEnd::StoppedShared {
             cause,
@@ -744,12 +745,12 @@ mod shared_run_end_tests {
             panic!("an admitted limit stop must stay named")
         };
         assert_eq!(held, limit);
-        assert!(matches!(cause.as_ref(), IncompleteCause::ResourceExhausted));
+        assert!(matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted));
         let (end, _) = RunEnd::Stopped {
             cause: IncompleteCause::ResourceExhausted,
             limit: Some(limit),
         }
-        .try_into_shared(&mut output)
+        .try_into_shared(fixture_bounds(), &storage)
         .unwrap_err();
         assert!(
             matches!(end, RunEnd::Stopped { cause: IncompleteCause::ResourceExhausted, limit: Some(held) } if held == limit)

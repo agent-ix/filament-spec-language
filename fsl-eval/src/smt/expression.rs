@@ -16,7 +16,9 @@ use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
 use filament_checked::CheckedNode;
-use filament_exact::{Integer, OrderingOperator, Value, ValueType};
+use filament_exact::{
+    Bounds, Integer, IntegerInterval, OrderingOperator, Stop, StorageBudget, Value, ValueType,
+};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_walk::drop_children;
@@ -35,8 +37,8 @@ use crate::smt::{Refusal, SmtEncodingRefusal};
 
 /// What a sub-expression denotes.
 ///
-/// An option nests its payload, so `Drop`, `Clone` and `Debug` walk the
-/// chain of options in a loop (ADR-030 D-1.2).
+/// An option nests its payload, so `Drop`, `checked_copy` and `Debug` walk
+/// the chain of options in a loop (ADR-030 D-1.2).
 pub(crate) enum Sym {
     /// A Boolean term.
     Bool(Term),
@@ -71,8 +73,16 @@ impl Drop for Sym {
     }
 }
 
-impl Clone for Sym {
-    fn clone(&self) -> Self {
+impl Sym {
+    /// A copy of this value, its terms copied under `bounds` and `storage`.
+    ///
+    /// # Errors
+    /// The stop of a copy.
+    pub(crate) fn checked_copy(
+        &self,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
         let mut presents = Vec::new();
         let mut at = self;
         let mut copy = loop {
@@ -81,18 +91,18 @@ impl Clone for Sym {
                     presents.push(present);
                     at = value;
                 }
-                Self::Bool(term) => break Self::Bool(term.clone()),
-                Self::Int(term) => break Self::Int(term.clone()),
+                Self::Bool(term) => break Self::Bool(term.checked_copy(bounds, storage)?),
+                Self::Int(term) => break Self::Int(term.checked_copy(bounds, storage)?),
                 Self::Object(index) => break Self::Object(*index),
             }
         };
         for present in presents.into_iter().rev() {
             copy = Self::Option {
-                present: present.clone(),
+                present: present.checked_copy(bounds, storage)?,
                 value: Box::new(copy),
             };
         }
-        copy
+        Ok(copy)
     }
 }
 
@@ -115,7 +125,7 @@ impl fmt::Debug for Sym {
 }
 
 /// An expression's value and the condition under which it is defined.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Encoded {
     /// What the expression denotes where it is defined.
     pub sym: Sym,
@@ -207,11 +217,18 @@ pub(super) struct Reader<'r, 'a> {
     reads: Vec<(&'r Location, Observation)>,
     views: &'r Views,
     slots: Vec<Option<Sym>>,
+    bounds: &'r Bounds,
+    storage: &'r StorageBudget,
 }
 
 impl<'r, 'a> Reader<'r, 'a> {
     /// A reader of the body of the clause `clause`, whose model reads observe
-    /// `reads` and otherwise `default`, with `slots` bound in slot order.
+    /// `reads` and otherwise `default`, with `slots` bound in slot order; it
+    /// copies terms and decides ranges under `bounds` and `storage`.
+    #[allow(
+        clippy::too_many_arguments,
+        reason = "the reader's inputs are independent; the copy route is the last pair"
+    )]
     pub(super) fn new(
         layout: &'r StateLayout,
         subject: &'r SymbolicSubject<'a>,
@@ -220,6 +237,7 @@ impl<'r, 'a> Reader<'r, 'a> {
         reads: Vec<(&'r Location, Observation)>,
         views: &'r Views,
         slots: Vec<Option<Sym>>,
+        (bounds, storage): (&'r Bounds, &'r StorageBudget),
     ) -> Self {
         Self {
             components: None,
@@ -230,7 +248,32 @@ impl<'r, 'a> Reader<'r, 'a> {
             reads,
             views,
             slots,
+            bounds,
+            storage,
         }
+    }
+
+    /// A copy of `term` under the reader's bounds and storage.
+    fn copy(&self, term: &Term) -> Result<Term, Stop> {
+        term.checked_copy(self.bounds, self.storage)
+    }
+
+    /// A copy of the value bound to `slot`, if one is.
+    fn slot(&self, slot: usize) -> Result<Option<Sym>, Stop> {
+        match self.slots.get(slot) {
+            Some(Some(sym)) => sym.checked_copy(self.bounds, self.storage).map(Some),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether `interval` holds `value`, under the reader's bounds.
+    fn contains(&self, interval: &IntegerInterval, value: &Integer) -> Result<bool, Stop> {
+        crate::value::interval_contains(interval, value, self.bounds)
+    }
+
+    /// A copy of `value` under the reader's bounds and storage.
+    fn copy_integer(&self, value: &Integer) -> Result<Integer, Stop> {
+        value.checked_copy(self.bounds, self.storage)
     }
 
     /// The reader reads each model read in the component `components` names
@@ -314,7 +357,7 @@ impl<'r, 'a> Reader<'r, 'a> {
     fn literal(&self, node: CheckedNode<'_>, value: &Value) -> Result<Encoded, SmtEncodingRefusal> {
         let sym = match value {
             Value::Boolean(value) => Sym::Bool(Term::literal(*value)),
-            Value::Integer(value) => Sym::Int(Term::Int(value.clone())),
+            Value::Integer(value) => Sym::Int(Term::Int(self.copy_integer(value)?)),
             Value::Enum(member) => Sym::Int(Term::Int(Integer::from(u64::from(member.rank())))),
             Value::Reference(reference) => {
                 // A literal belongs to no model read, so under components it
@@ -389,7 +432,7 @@ impl<'r, 'a> Reader<'r, 'a> {
             .position(|field| field.name() == name)
             .ok_or_else(|| self.refuse(node, "field outside the layout"))?;
         let terms = state
-            .terms(layout_of, object, index)
+            .terms(layout_of, (object, index), self.bounds, self.storage)?
             .ok_or_else(|| self.refuse(node, "field outside the layout"))?;
         let value = match layout.fields()[index].sort() {
             FieldSort::Bool => Sym::Bool(terms.value),
@@ -457,10 +500,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             }
             NodeKind::Local(slot) => {
                 return reader
-                    .slots
-                    .get(*slot)
-                    .cloned()
-                    .flatten()
+                    .slot(*slot)?
                     .map(|sym| Entered::Done(Encoded::total(sym)))
                     .ok_or_else(|| reader.refuse(node, "binding with no value"))
             }
@@ -561,11 +601,14 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             }
         }
         if let (0, NodeKind::Let { slot, .. }) = (at, open.node.kind()) {
+            let bound = operand
+                .sym
+                .checked_copy(self.reader.bounds, self.reader.storage)?;
             let slots = &mut self.reader.slots;
             if slots.len() <= *slot {
-                slots.resize(*slot + 1, None);
+                slots.resize_with(*slot + 1, || None);
             }
-            let previous = slots[*slot].replace(operand.sym.clone());
+            let previous = slots[*slot].replace(bound);
             self.bound.push((*slot, previous));
         }
         Ok(Flow::Continue)
@@ -605,7 +648,7 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let mut other = next()?;
                 let defined = Term::all([
                     test_defined,
-                    test.clone().select(taken.defined, other.defined),
+                    reader.copy(&test)?.select(taken.defined, other.defined),
                 ]);
                 let sym = match (&mut taken.sym, &mut other.sym) {
                     (Sym::Bool(left), Sym::Bool(right)) => {
@@ -622,17 +665,24 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 let (term, defined) = sorted(next()?)?;
                 let inside = match node.at(*operand).value_type() {
                     ValueType::Int(source) => {
-                        interval.contains(source.lower()) && interval.contains(source.upper())
+                        reader.contains(interval, source.lower())?
+                            && reader.contains(interval, source.upper())?
                     }
                     _ => false,
                 };
-                let literal_inside = term
-                    .as_literal()
-                    .is_some_and(|literal| interval.contains(literal));
+                let literal_inside = match term.as_literal() {
+                    Some(literal) => reader.contains(interval, literal)?,
+                    None => false,
+                };
                 let range = if inside || literal_inside {
                     Term::truth(true)
                 } else {
-                    term.clone().within(interval.lower(), interval.upper())
+                    term.within(
+                        interval.lower(),
+                        interval.upper(),
+                        reader.bounds,
+                        reader.storage,
+                    )?
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
@@ -664,9 +714,10 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
             NodeKind::IntegerDivision { .. } => {
                 let (dividend, dividend_defined) = sorted(next()?)?;
                 let (divisor, divisor_defined) = sorted(next()?)?;
-                let Some(divisor) = divisor.as_literal().cloned() else {
+                let Some(divisor) = divisor.as_literal() else {
                     return Err(reader.refuse(node, "modulus by a non-literal"));
                 };
+                let divisor = reader.copy_integer(divisor)?;
                 let nonzero = !divisor.is_zero();
                 let term = if nonzero {
                     dividend.modulo(divisor)
@@ -717,9 +768,9 @@ impl<'n> Fold for Encoding<'_, '_, '_, 'n> {
                 // The right operand is skipped, so it need only be defined
                 // where the left operand does not decide the connective.
                 let (value, reached) = match connective {
-                    Connective::And => (Term::all([left.clone(), right]), left.clone()),
-                    Connective::Or => (Term::any([left.clone(), right]), left.clone().not()),
-                    Connective::Implies => (Term::any([left.clone().not(), right]), left.clone()),
+                    Connective::And => (Term::all([reader.copy(&left)?, right]), left),
+                    Connective::Or => (Term::any([reader.copy(&left)?, right]), left.not()),
+                    Connective::Implies => (Term::any([reader.copy(&left)?.not(), right]), left),
                 };
                 Ok(Encoded {
                     sym: Sym::Bool(value),
@@ -850,10 +901,7 @@ mod tests {
         match node.kind() {
             NodeKind::Literal(CheckedLiteral(value)) => reader.literal(node, value),
             NodeKind::Local(slot) => reader
-                .slots
-                .get(*slot)
-                .cloned()
-                .flatten()
+                .slot(*slot)?
                 .map(Encoded::total)
                 .ok_or_else(|| reader.refuse(node, "binding with no value")),
             NodeKind::Let {
@@ -861,9 +909,10 @@ mod tests {
             } => {
                 let bound = recursive(reader, node.at(*value))?;
                 if reader.slots.len() <= *slot {
-                    reader.slots.resize(*slot + 1, None);
+                    reader.slots.resize_with(*slot + 1, || None);
                 }
-                let previous = reader.slots[*slot].replace(bound.sym.clone());
+                let copied = bound.sym.checked_copy(reader.bounds, reader.storage)?;
+                let previous = reader.slots[*slot].replace(copied);
                 let inner = recursive(reader, node.at(*body));
                 reader.slots[*slot] = previous;
                 let inner = inner?;
@@ -882,7 +931,7 @@ mod tests {
                 let mut other = recursive(reader, node.at(*otherwise))?;
                 let defined = Term::all([
                     test_defined,
-                    test.clone().select(taken.defined, other.defined),
+                    reader.copy(&test)?.select(taken.defined, other.defined),
                 ]);
                 let sym = match (&mut taken.sym, &mut other.sym) {
                     (Sym::Bool(left), Sym::Bool(right)) => {
@@ -899,17 +948,24 @@ mod tests {
                 let (term, defined) = integer(reader, node, *operand)?;
                 let inside = match node.at(*operand).value_type() {
                     ValueType::Int(source) => {
-                        interval.contains(source.lower()) && interval.contains(source.upper())
+                        reader.contains(interval, source.lower())?
+                            && reader.contains(interval, source.upper())?
                     }
                     _ => false,
                 };
-                let literal_inside = term
-                    .as_literal()
-                    .is_some_and(|literal| interval.contains(literal));
+                let literal_inside = match term.as_literal() {
+                    Some(literal) => reader.contains(interval, literal)?,
+                    None => false,
+                };
                 let range = if inside || literal_inside {
                     Term::truth(true)
                 } else {
-                    term.clone().within(interval.lower(), interval.upper())
+                    term.within(
+                        interval.lower(),
+                        interval.upper(),
+                        reader.bounds,
+                        reader.storage,
+                    )?
                 };
                 Ok(Encoded {
                     sym: Sym::Int(term),
@@ -946,9 +1002,10 @@ mod tests {
             } => {
                 let (dividend, dividend_defined) = integer(reader, node, *left)?;
                 let (divisor, divisor_defined) = integer(reader, node, *right)?;
-                let Some(divisor) = divisor.as_literal().cloned() else {
+                let Some(divisor) = divisor.as_literal() else {
                     return Err(reader.refuse(node, "modulus by a non-literal"));
                 };
+                let divisor = reader.copy_integer(divisor)?;
                 let nonzero = !divisor.is_zero();
                 let term = if nonzero {
                     dividend.modulo(divisor)
@@ -1008,9 +1065,9 @@ mod tests {
                 let (left, left_defined) = boolean(reader, node, *left)?;
                 let (right, right_defined) = boolean(reader, node, *right)?;
                 let (value, reached) = match connective {
-                    Connective::And => (Term::all([left.clone(), right]), left.clone()),
-                    Connective::Or => (Term::any([left.clone(), right]), left.clone().not()),
-                    Connective::Implies => (Term::any([left.clone().not(), right]), left.clone()),
+                    Connective::And => (Term::all([reader.copy(&left)?, right]), left),
+                    Connective::Or => (Term::any([reader.copy(&left)?, right]), left.not()),
+                    Connective::Implies => (Term::any([reader.copy(&left)?.not(), right]), left),
                 };
                 Ok(Encoded {
                     sym: Sym::Bool(value),
@@ -1096,6 +1153,7 @@ mod tests {
         )
         .expect("S1 reads the unit");
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+        let (bounds, storage) = crate::test_support::context();
         CheckedPackage::link(
             PackageDeclarations::assemble(
                 parsed.source().reference().clone(),
@@ -1103,6 +1161,8 @@ mod tests {
                 unit,
                 Vec::new(),
                 Vec::new(),
+                &bounds,
+                &storage,
             )
             .expect("assembly")
             .check(
@@ -1115,10 +1175,13 @@ mod tests {
     }
 
     fn level() -> ValueType {
-        ValueType::Int(IntegerInterval::spanning(
+        let (bounds, storage) = crate::test_support::context();
+        ValueType::Int(crate::test_support::built(IntegerInterval::construct(
             Integer::from(0_i64),
             Integer::from(3_i64),
-        ))
+            &bounds,
+            &storage,
+        )))
     }
 
     /// The parameters every generated expression reads, in slot order.
@@ -1128,7 +1191,10 @@ mod tests {
             ("b".to_owned(), ValueType::Boolean),
             ("n".to_owned(), level()),
             ("m".to_owned(), level()),
-            ("o".to_owned(), ValueType::option(level())),
+            ("o".to_owned(), {
+                let (bounds, storage) = crate::test_support::context();
+                crate::test_support::built(ValueType::option(level(), &bounds, &storage))
+            }),
         ]
     }
 
@@ -1176,14 +1242,14 @@ mod tests {
                 2 => Expression::if_then_else(
                     Expression::present(name("o")),
                     Expression::value(name("o")),
-                    Expression::integer(Integer::from(0_i64)),
+                    Expression::integer(0_i64),
                 ),
                 3 if !bound.is_empty() => {
                     let at = usize::try_from(rng.below(u64::try_from(bound.len()).unwrap_or(1)))
                         .unwrap_or(0);
                     name(&bound[at])
                 }
-                _ => Expression::integer(Integer::from(rng.below(4))),
+                _ => Expression::integer(rng.below(4)),
             };
         }
         let depth = depth - 1;
@@ -1206,7 +1272,7 @@ mod tests {
             4 => {
                 let left = int(rng, depth, bound);
                 let right = if rng.below(2) == 0 {
-                    Expression::integer(Integer::from(1 + rng.below(3)))
+                    Expression::integer(1 + rng.below(3))
                 } else {
                     int(rng, depth, bound)
                 };
@@ -1228,12 +1294,12 @@ mod tests {
             7 => binary(
                 BinaryOperator::IntegerDiv,
                 int(rng, depth, bound),
-                Expression::integer(Integer::from(2_i64)),
+                Expression::integer(2_i64),
             ),
             _ => binary(
                 BinaryOperator::Add,
                 int(rng, depth, bound),
-                Expression::integer(Integer::from(1_i64)),
+                Expression::integer(1_i64),
             ),
         }
     }
@@ -1302,8 +1368,8 @@ mod tests {
             )),
             _ => binary(
                 BinaryOperator::Less,
-                Expression::decimal(Integer::from(rng.below(9)), 1),
-                Expression::decimal(Integer::from(rng.below(9)), 1),
+                Expression::decimal(rng.below(9).into(), 1),
+                Expression::decimal(rng.below(9).into(), 1),
             ),
         }
     }
@@ -1322,7 +1388,9 @@ mod tests {
             types: package.checked().scope().types(),
             package,
         };
-        let layout = StateLayout::of(&subject).expect("an empty universe has a layout");
+        let (bounds, storage) = crate::test_support::context();
+        let layout =
+            StateLayout::of(&subject, &bounds, &storage).expect("an empty universe has a layout");
         let views = Views::of(StateRef::Copy(StateCopy::at(0)));
         let mut reader = Reader::new(
             &layout,
@@ -1332,6 +1400,7 @@ mod tests {
             Vec::new(),
             &views,
             slots,
+            (&bounds, &storage),
         );
         let result = read(&mut reader, root);
         (format!("{result:?}"), format!("{:?}", reader.slots))
@@ -1376,7 +1445,15 @@ mod tests {
                 _ => {}
             }
             let root = checked.term().body().root();
-            let expected = read_with(&package, root, held.clone(), recursive);
+            let (bounds, storage) = crate::test_support::context();
+            let copied = held
+                .iter()
+                .map(|slot| {
+                    slot.as_ref()
+                        .map(|sym| sym.checked_copy(&bounds, &storage).expect("copies"))
+                })
+                .collect();
+            let expected = read_with(&package, root, copied, recursive);
             let actual = read_with(&package, root, held, |reader, root| reader.value(root));
             assert_eq!(actual, expected, "{expression:?}");
             compared += 1;
@@ -1410,17 +1487,13 @@ mod tests {
             body = if level % 2 == 0 {
                 Expression::negate(body)
             } else {
-                binary(
-                    BinaryOperator::Add,
-                    body,
-                    Expression::integer(Integer::from(1_i64)),
-                )
+                binary(BinaryOperator::Add, body, Expression::integer(1_i64))
             };
         }
         binary(
             BinaryOperator::LessOrEqual,
             body,
-            Expression::integer(Integer::from(1_i64)),
+            Expression::integer(1_i64),
         )
     }
 
@@ -1468,8 +1541,7 @@ mod tests {
             .spawn(|| {
                 let package = package();
                 let limits = CheckingLimits::default()
-                    .with_nodes(u64::try_from(8 * DEPTH).unwrap_or(u64::MAX))
-                    .with_work_budget(u64::MAX >> 8);
+                    .with_nodes(u64::try_from(8 * DEPTH).unwrap_or(u64::MAX));
                 let checked = package
                     .checker_record()
                     .check_expression(parameters(), &chain(DEPTH), None, CheckMode::Linked, limits)
@@ -1480,11 +1552,12 @@ mod tests {
                     let Sym::Bool(term) = &encoded.sym else {
                         panic!("a comparison reads as a Boolean");
                     };
-                    let printed = term.text();
+                    let (bounds, storage) = (reader.bounds, reader.storage);
+                    let printed = term.text(bounds, storage)?;
                     assert!(printed.len() > DEPTH, "the printing holds every level");
-                    let copy = term.clone();
+                    let copy = term.checked_copy(bounds, storage)?;
                     assert_eq!(&copy, term);
-                    assert_eq!(copy.text(), printed);
+                    assert_eq!(copy.text(bounds, storage)?, printed);
                     Ok(encoded)
                 });
                 assert!(text.starts_with("Ok"), "the chain reads");
@@ -1518,7 +1591,7 @@ mod tests {
             .expect("no overflow on a 512 KiB stack");
     }
 
-    /// A 100,000-deep option chain clones and formats on a 512 KiB stack,
+    /// A 100,000-deep option chain copies and formats on a 512 KiB stack,
     /// and both write what a derived `Clone` and `Debug` write.
     #[trace("FR-356-AC-11", "TC-902")]
     #[test]
@@ -1540,11 +1613,13 @@ mod tests {
             Object(usize),
         }
         fn derived(sym: &Sym) -> Derived {
+            let (bounds, storage) = crate::test_support::context();
+            let copy = |term: &Term| term.checked_copy(&bounds, &storage).expect("copies");
             match sym {
-                Sym::Bool(term) => Derived::Bool(term.clone()),
-                Sym::Int(term) => Derived::Int(term.clone()),
+                Sym::Bool(term) => Derived::Bool(copy(term)),
+                Sym::Int(term) => Derived::Int(copy(term)),
                 Sym::Option { present, value } => Derived::Option {
-                    present: present.clone(),
+                    present: copy(present),
                     value: Box::new(derived(value)),
                 },
                 Sym::Object(index) => Derived::Object(*index),
@@ -1564,9 +1639,11 @@ mod tests {
         std::thread::Builder::new()
             .stack_size(SMALL_STACK)
             .spawn(|| {
+                let (bounds, storage) = crate::test_support::context();
                 let chain = options(DEPTH);
                 let shown = format!("{chain:?}");
-                assert_eq!(format!("{:?}", chain.clone()), shown);
+                let copy = chain.checked_copy(&bounds, &storage).expect("copies");
+                assert_eq!(format!("{copy:?}"), shown);
                 assert_eq!(shown.matches("Option {").count(), DEPTH);
             })
             .expect("the thread starts")

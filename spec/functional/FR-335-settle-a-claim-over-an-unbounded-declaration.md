@@ -86,9 +86,10 @@ stays unproved.
   The unbounded item SHALL keep its `requires-bound` disposition, and a
   result on the bounded item SHALL join only the bounded item's request
   index.
-- S6a SHALL evaluate the function on a concrete set of any size with no
-  cardinality refusal, stopping only on the caller's meter (FR-097-AC-7),
-  and the result SHALL be evidence for that value only (ADR-014 §8).
+- S6a SHALL evaluate the function on any admitted concrete set with no
+  type-cardinality refusal (FR-097-AC-7). The caller's finite value and
+  storage bounds and deadline still apply, and any stop uses FR-286's common
+  `StopRecord`. The result SHALL be evidence for that value only (ADR-014 §8).
 - A `forall` or `exists` whose collection operand is a concrete value of an
   unbounded collection type SHALL be evaluated at S6a by visiting that
   value's occurrences in FSpec FR-144 canonical order with FSpec FR-145's
@@ -108,8 +109,8 @@ stays unproved.
 | FR-335-AC-2 | The claim is written with `finite_bound_available` true; with only a test descriptor advertising (`value-validity`, `bounded`) and a fixture `requires-bound` disposition it settles `requires-bound`, and no harness is emitted. | Test (TC-845) |
 | FR-335-AC-3 | A bounded request with `ProofBound{s, Cardinality{maximum: 8}}` writes a second item with its own request index, classified `bounded`, whose obligation identity differs from the unbounded item's and from that of a request with `maximum: 9`; the unbounded item still settles `requires-bound`. | Test (TC-845) |
 | FR-335-AC-4 | A requirement built over the collection domain at `s` and a domain of kind quantity (no source spelling yet types a parameter by a quantity, so the test builds the requirement directly) is written with `finite_bound_available` false, and its `unbounded-extent` disposition (a fixture) gets no routing target: `unsupported`, warned. | Test (TC-845) |
-| FR-335-AC-5 | At S6a, `f` on the concrete set `{0, 1, …, 999}` of 1,000 distinct members of `Int[0, 9999]` returns 1,001 with no cardinality refusal; forming that set on a meter too small for it returns `Incomplete` at `collection.member-walk`, the first charge a set's formation reaches, and calling `f` on a meter with no work left returns `Incomplete` at `function.call`. Evaluation reads no request item, so neither result changes the AC-1 item's disposition. | Test (TC-845) |
-| FR-335-AC-6 | At S6a, `function p using v(s: Set<Int[0, 9999]>): Boolean pure { forall(x in s : x < 500) }` on the concrete set `{0, 1, …, 999}` returns `false` and on `{0, 1, …, 99}` returns `true`, charging one `collection.visit` per occurrence visited and stopping at the first counterexample; `exists(x in s : x = 7)` on the 100-member set returns `true`; a meter too small for the visits returns `Incomplete` with no value. None of these results is written as a claim settlement, and a claim over `p` requested with an empty registry still settles `unsupported` with a warning naming the capability. | Test (TC-1909) |
+| FR-335-AC-5 | At S6a, `f` on the concrete set `{0, 1, …, 999}` of 1,000 distinct members of `Int[0, 9999]` returns 1,001 with no type-cardinality refusal; forming that set with `value.value_occurrences` bound 999 stops with the common `StopRecord` naming that setting, bound and needed count 1,000. Calling `f` with sufficient finite value and storage bounds completes; a deadline stop returns the common record and no value. Evaluation reads no request item, so neither result changes the AC-1 item's disposition. | Test (TC-845) |
+| FR-335-AC-6 | At S6a, `function p using v(s: Set<Int[0, 9999]>): Boolean pure { forall(x in s : x < 500) }` on the concrete set `{0, 1, …, 999}` returns `false` and on `{0, 1, …, 99}` returns `true`, stopping semantically at the first counterexample; `exists(x in s : x = 7)` on the 100-member set returns `true`. The finite inputs obey their value-size bounds; evaluation exposes no shared work total or charge log. None of these results is written as a claim settlement, and a claim over `p` requested with an empty registry still settles `unsupported` with a warning naming the capability. | Test (TC-1909) |
 
 ## Dependencies
 

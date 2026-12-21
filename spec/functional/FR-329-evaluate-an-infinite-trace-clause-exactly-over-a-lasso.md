@@ -62,15 +62,18 @@ loop is never reported as a violation.
     Vec<ModelStep>}`: a model subject (FR-125), the index of an initial
     state, and steps as FR-128 states them (transition identity and
     post-state).
-- The `over` binding and a `Meter`.
+- The `over` binding, caller-owned evaluation value/search/live-frame/storage
+  bounds, the finite operation deadline and the caller's `Cancel` handle.
+  Temporal node-position visits use their discrete S6a-owned
+  `temporal_evidence.evaluation_steps` count (ADR-014 TR-5).
 
 ## Outputs
 
 - `Completed(true)` (`tested`, evidence for this lasso only);
   `Completed(false)` (violation) with the `TemporalPosition` of the first
   activation that evaluated false; `Undefined` (violation) as FR-327
-  states, reading every unrolled position; or `Incomplete` with its charge
-  point.
+  states, reading every unrolled position; or `Incomplete` with the common
+  `StopRecord` and no truth value.
 - A refusal `invalid_runtime_input`/`invalid-value`, with no truth value,
   for a malformed lasso, or a `Lasso::Model` that is unfair.
 - A refusal `unsupported_construct`/`expression-form`, with no truth value,
@@ -133,8 +136,10 @@ loop is never reported as a violation.
   that meaning: `p until[a,*] q` holds when `q` holds at some `j >= i+a` and
   `p` at every `k` with `i+a <= k < j`, and `p since[a,*] q` holds when `q`
   holds at some `j <= i-a` and `p` at every `k` with `j < k <= i-a`.
-- Work SHALL be charged per (node, position) visit and exhausted as FR-327
-  states.
+- The evaluator SHALL increment its discrete `temporal_evidence.evaluation_steps`
+  count once per (node, position) visit. Reaching that bound, a value/search/
+  storage bound, the finite deadline or cancellation SHALL return the common
+  `StopRecord` and no truth value; no shared work total is exposed.
 
 ### Bounded-profile clause over a zero-counted loop
 
@@ -197,7 +202,7 @@ loop is never reported as a violation.
 | FR-329-AC-2 | On the observed lasso with prefix `a.versionNumber` 5 and loop 0, 1, 2: `always (holds(a.versionNumber = 0) implies once holds(a.versionNumber = 5))` is `Completed(true)`, although no loop position holds 5; `always (holds(a.versionNumber = 0) implies once[1,1] holds(a.versionNumber = 2))` is `Completed(false)` at position 0, because position 1 reads position 0. | Test (TC-839) |
 | FR-329-AC-3 | A lasso with an empty loop refuses `invalid_runtime_input`/`invalid-value`. A `Lasso::Model` whose last loop post-state differs from its entry state refuses the same way. | Test (TC-839) |
 | FR-329-AC-4 | On ADR-018 §6's three-step `upd(a)` lasso as `Lasso::Model`, `always eventually holds(b.versionNumber = 2)` under `fair weak attemptUpdate` is `Completed(false)` at position 0; under `fair weak each attemptUpdate` it refuses `invalid_runtime_input`/`invalid-value` naming the constraint (`upd(b)` is enabled throughout the loop and never taken). | Test (TC-839) |
-| FR-329-AC-5 | AC-1's first clause with a meter one unit short of its visit count returns `Incomplete` and no truth value. | Test (TC-839) |
+| FR-329-AC-5 | AC-1's first clause with `temporal_evidence.evaluation_steps` one visit below the required count returns `Incomplete` with the common `StopRecord` naming the temporal setting, bound and next required visit, and no truth value. | Test (TC-839) |
 | FR-329-AC-6 | On the observed `Counter` lasso (the record subject `c: Counter`, attribute `level`) with an empty prefix and loop `c.level` 0, 1, 2, the clause checked by the temporal family alone (S3 would refuse its condition's integer `/`) and its letter supplied by the test, which reads a zero divisor as undefined with cause `division-by-zero`, `always eventually holds(2 / (2 - c.level) = 2)` returns `Undefined{where: 2, cause: division-by-zero}`, category violation. | Test (TC-847) |
 | FR-329-AC-7 | The same clause with `fair weak attemptUpdate` over the lasso as `Lasso::Observed` returns `MissingFairnessPremise` naming `fair weak whole attemptUpdate`, O-16 unsupported, and evaluates no position; with an empty fairness set over the same observed lasso it is `Completed(false)` at position 0. | Test (TC-848) |
 | FR-329-AC-8 | Over a fair protocol-subject lasso (a `repeat` around a `parallel` whose loop is only `fork` and `join` steps), entered at interval distance 0, built through FR-217's replay, under a bounded profile: with `p` false at every position, `eventually[1,1] holds(p)` `on origin` is `Completed(false)` at position 0; with `p` true at position 0, `eventually[0,1] holds(p)` is `Completed(true)`; with `p` true only at a loop position, at distance 0, `eventually[0,1] holds(p)` is `Completed(true)`. | Test (TC-839) |

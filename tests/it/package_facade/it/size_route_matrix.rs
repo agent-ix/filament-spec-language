@@ -101,12 +101,18 @@ fn checked_package(source_text: &str) -> CheckedPackage {
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source");
-    let empty_domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits");
+    let empty_domain = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the empty model closure admits");
     let unit_models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &empty_domain,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("source model selections admit");
     let mut declarations = PackageDeclarations::assemble(
@@ -115,17 +121,21 @@ fn checked_package(source_text: &str) -> CheckedPackage {
         unit,
         unit_models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(
+            Default::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
             CheckMode::Linked,
-            CheckingLimits::new(2_000_000)
-                .with_input_bytes(1 << 40)
-                .with_work_budget(1 << 40),
+            CheckingLimits::new(2_000_000).with_input_bytes(1 << 40),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
         .unwrap_or_else(|refusals| panic!("{:?}", pending.report(refusals)));
@@ -147,8 +157,12 @@ fn i2_reads_the_thousand_nested_expression_package_at_its_exact_byte_bound() {
         .as_array()
         .expect("semantic graph nodes")
         .len();
-    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits");
+    let domain = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
 
@@ -225,8 +239,12 @@ fn i2_reads_one_thousand_enum_declarations_at_its_counted_boundaries() {
         .count();
     assert_eq!(variant_count, 2_000);
 
-    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits");
+    let domain = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 30);
@@ -284,8 +302,12 @@ fn i2_reads_the_ten_thousand_term_package_at_its_counted_node_bound() {
         .as_array()
         .expect("semantic graph nodes")
         .len();
-    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits");
+    let domain = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 24).with_work(1 << 24);
@@ -321,7 +343,8 @@ fn extends_chain_rows(
     let identity_rows = fsl_package::identity_rows(
         read.emission(),
         read.admitted(),
-        &mut filament_contract_model::NativeJoinBudget::unlimited(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the identity rows join the admitted package");
     identity_rows
@@ -356,8 +379,12 @@ fn extends_chain_rows(
 #[test]
 fn i2_reads_both_thousand_link_packages_at_their_counted_boundaries() {
     let emit = EmitLimits::new(1 << 32);
-    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits");
+    let domain = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
 
@@ -512,8 +539,12 @@ fn i2_reads_one_hundred_thousand_ordered_values_at_exact_byte_and_node_bounds() 
         "the final ordered collection value is carried in the checked artifact"
     );
 
-    let domain = fsl_model_intake::package_input(std::iter::empty::<&[u8]>())
-        .expect("the empty model closure admits");
+    let domain = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the empty model closure admits");
     let identity =
         fsl_semantics::library::LibraryName::new("qsl-3570").expect("a library identity");
     let mut limits = V2ReadLimits::bounded(1 << 32);

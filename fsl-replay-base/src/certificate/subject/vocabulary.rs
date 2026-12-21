@@ -114,7 +114,6 @@ pub enum SubjectPackage<'p> {
 
 /// A check entry's model subject: the package handle, the binding, the
 /// limits and the ADR-014 B-4 proof bounds the item is qualified by.
-#[derive(Clone)]
 pub struct CheckedSubject<'a> {
     /// The checked package the subject is over.
     pub package: SubjectPackage<'a>,
@@ -131,7 +130,6 @@ pub struct CheckedSubject<'a> {
 
 /// The native checked owner and per-alias bindings of a hyper or relation item.
 /// The checker resolves semantic clause and alias facts from `claim`.
-#[derive(Clone)]
 pub struct CheckedProductSubject<'a> {
     /// Original model inputs, one per alias in declaration order.
     pub subjects: Vec<CheckedSubject<'a>>,

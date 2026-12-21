@@ -16,7 +16,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::{Identifier, ScalarLimits};
+use filament_exact::{Cancel, Identifier, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -25,12 +25,11 @@ use fsl_semantics::model::observation::{
     SnapshotValue,
 };
 
-use fsl_replay_spine::spine::{
-    CallIncomplete, CallOutcome, CallValue,
-    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput,
-    SpineLimits, SuppliedObservation,
-};
 use crate::spine::clause::{run_clause, ClauseDisposition, ClauseRunRefusal};
+use fsl_replay_spine::spine::{
+    CallIncomplete, CallOutcome, CallValue, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
+    ClauseRunStage, DependencyInput, RunRefusal, SpineLimits, SuppliedObservation,
+};
 use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
 use ix_trace_rs::implements;
 
@@ -83,8 +82,11 @@ pub struct ClauseEvaluationRequest {
     pub limits: SpineLimits,
     /// FR-106's observation limits, including `observation.input_bytes`.
     pub observation_limits: ObservationLimits,
-    /// The evaluation meter's accounting limits.
-    pub accounting: ScalarLimits,
+    /// The value limits every value of the evaluation fits.
+    pub accounting: ValueLimits,
+    /// The handle the evaluation polls. The caller arms its deadline before
+    /// the request runs.
+    pub cancel: Cancel,
 }
 
 /// Why no value was computed (the `Refused` result).
@@ -132,8 +134,8 @@ pub enum ClauseRefusal {
 pub enum ClauseIncomplete {
     /// A family reported semantic incomplete details rather than a meter denial.
     Family(fsl_foundation::semantic_incomplete::SemanticIncomplete),
-    /// An accounting limit was exhausted during evaluation; the value names
-    /// the counter that raises it.
+    /// A value bound, a storage bound or a cancellation stopped the
+    /// evaluation; the value carries its stop record.
     Accounting(CallIncomplete),
     /// The evaluation's inputs stopped at a resource bound or a cancel
     /// before a value was computed.
@@ -141,6 +143,8 @@ pub enum ClauseIncomplete {
         /// The catalog code.
         code: &'static str,
     },
+    /// The original kernel stop that has no portable record.
+    KernelStop(filament_exact::Stop),
     /// The observation lacks evidence the clause reads (an incomplete
     /// population or an unresolved closure), at admission, or its snapshot
     /// exceeds `observation.input_bytes` (`resource_exhausted`,
@@ -186,6 +190,7 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
         limits,
         observation_limits,
         accounting,
+        cancel,
     } = request;
     if bytes.is_empty() {
         return ClauseEvaluation::Refused(ClauseRefusal::EmptySource);
@@ -264,6 +269,7 @@ pub fn evaluate_clause(request: ClauseEvaluationRequest) -> ClauseEvaluation {
         limits,
         observation_limits,
         accounting,
+        cancel,
     };
     match run_clause(run) {
         Ok(report) => settle(report.disposition),
@@ -426,11 +432,26 @@ fn settle(mut disposition: ClauseDisposition) -> ClauseEvaluation {
                 invariant: fault.invariant(),
             })
         }
+        ClauseDisposition::Admit(AdmissionFailure::Stopped(stop))
+        | ClauseDisposition::SnapshotAdmission {
+            failure: AdmissionFailure::Stopped(stop),
+            ..
+        } => ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped {
+            code: match stop {
+                filament_exact::Stop::Cancelled { .. } => Code::Cancelled.as_str(),
+                _ => Code::ResourceExhausted.as_str(),
+            },
+        })),
         // A refusal of the evaluation's own inputs (a dangling reference, a
         // value of the wrong kind, a supplied-value or storage stop): its
         // catalog code, as `Coded`, or `Incomplete` when it is a resource
         // stop (category incomplete).
         ClauseDisposition::ArgumentRefusal(refusal) => {
+            if let RunRefusal::KernelStop(stop) = refusal.as_ref() {
+                return ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::KernelStop(
+                    stop.clone(),
+                )));
+            }
             let code = refusal.code().as_str();
             if category == Category::Incomplete {
                 ClauseEvaluation::Incomplete(Box::new(ClauseIncomplete::Stopped { code }))
@@ -495,11 +516,15 @@ mod tests {
                     bytes: source.to_vec(),
                 },
                 package_name: "fixture".to_owned(),
-                packages: fsl_model_intake::package_input([include_bytes!(
-                    "../../examples/config-version/model.semantic-ir.json"
-                )
-                .as_slice()])
-                .unwrap(),
+                packages: {
+                    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+                    fsl_model_intake::package_input(
+                        [include_bytes!("../../examples/config-version/model.semantic-ir.json").as_slice()],
+                        fixture.bounds(),
+                        fixture.storage(),
+                    )
+                    .unwrap()
+                },
                 dependencies: DependencyInput::default(),
                 snapshots: BTreeMap::from([(reference.clone(), snapshot)]),
                 invocations: BTreeMap::new(),
@@ -521,7 +546,8 @@ mod tests {
                 }),
                 limits: SpineLimits::default(),
                 observation_limits: ObservationLimits::default(),
-                accounting: fsl_replay_spine::spine::default_accounting(1_000_000),
+                accounting: fsl_replay_base::test_support::scalar_limits(),
+                cancel: filament_exact::Cancel::new(),
             };
             let modes = BTreeMap::from([("quotient".to_owned(), CheckMode::Kernel)]);
             let report = crate::spine::clause::run_clause_with_function_modes(request, &[], &modes)

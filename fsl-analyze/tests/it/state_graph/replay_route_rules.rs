@@ -12,6 +12,7 @@ use fsl_replay::{
     ReplayLimits, ReplayRefusal, ReplayRequestWire, ReplayResult, ReplaySource, SubjectIdentity,
     TimedReplay, TrapClosure, WitnessPath, WitnessSource,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::trace;
 
@@ -151,11 +152,14 @@ fn request_proved_over(
         },
         Evidence::Undefined => {
             let system = world.system();
-            let initial = system.try_initial().expect("initial expansion");
+            let root = crate::route::TestRoot::new();
+            let mut exec = root.exec();
+            let initial = system.try_initial(&mut exec).expect("initial expansion");
             let (_, state_key) = system
                 .state_key(
                     initial.first().expect("one initial"),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("state key");
             GraphEvidence::Undefined {
@@ -190,10 +194,15 @@ fn request_proved_over(
     let mut proved = world.request();
     proved.universes = universes;
     let subject_obligation = ItemObligation {
-        subject: SubjectIdentity::of(&ModelSubject {
-            simulation: proved,
-            proof_bounds: Vec::new(),
-        }),
+        subject: SubjectIdentity::of(
+            &ModelSubject {
+                simulation: proved,
+                proof_bounds: Vec::new(),
+            },
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("the fixture identity fits"),
         kind: kind(occurrence.clone()),
         reductions: Default::default(),
     };
@@ -203,7 +212,7 @@ fn request_proved_over(
         occurrence.clone(),
         occurrence.node().clone(),
         Vec::new(),
-        simulation.limits.meter,
+        crate::route::value_limits(),
         Vec::new(),
         fsl_foundation::BackendId::new("fsl-en-1"),
         crate::fixture_ids::evidence_document(&world.package, simulation.clone(), claim, &payload),
@@ -216,8 +225,8 @@ fn request_proved_over(
     );
     wire.obligation_identity = obligation;
     wire.backend = "fsl-en-1".to_owned();
-    wire.accounting_limits = simulation.limits.meter;
-    wire.source = fsl_replay::ReplaySource::ModelGraph(Box::new(envelope));
+    wire.value_limits = crate::route::value_limits();
+    wire.source = std::sync::Arc::new(fsl_replay::ReplaySource::ModelGraph(Box::new(envelope)));
     let subject = ModelTraceSubject {
         timed: timing,
         initial: simulation.initial.clone(),
@@ -253,12 +262,13 @@ fn from_source(
 
 /// The bytes of `identities.json` and `equality.json` for the world's package.
 pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
-    let emission = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
-            .through_original_operation(),
-    )
-    .expect("the package emits");
+    let emission = fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture(),
+            ))
+        })
+        .expect("the package emits");
     let simulation = world.request();
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
@@ -266,15 +276,16 @@ pub(crate) fn handoff(world: &timed_world::World) -> (Vec<u8>, Vec<u8>) {
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the bytes");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
-        .expect("identity rows")
-        .to_bytes(&admitted)
-        .expect("identities.json");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
-        .expect("equality rows")
-        .to_bytes(&admitted)
-        .expect("equality.json");
+    let identities =
+        fsl_package::identity_rows(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("identity rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("identities.json");
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted, fixture_bounds(), fixture_storage())
+            .expect("equality rows")
+            .to_bytes(&admitted, fixture_bounds(), fixture_storage())
+            .expect("equality.json");
     (identities, equality)
 }
 
@@ -390,8 +401,16 @@ fn a_digital_trap_is_reproduced_only_for_a_target_the_checkers_graph_cannot_reac
     );
     let settlement =
         |name: &'static str| match from_source(&world, &Evidence::TrapOf(name), timing(true)) {
-            Ok(ReplayResult::ModelGraph(replayed)) => Some(replayed.settlement),
+            Ok(ReplayResult::ModelGraph(replayed)) => match replayed.settlement {
+                GraphReplaySettlement::Stopped(reached) => {
+                    panic!("bounded graph replay stop must remain observable: {reached:?}")
+                }
+                settlement => Some(settlement),
+            },
             Ok(other) => panic!("a model-graph result, got {other:?}"),
+            Err(ReplayRefusal::Stopped(stop)) => {
+                panic!("bounded replay stop must remain observable: {stop:?}")
+            }
             Err(_) => None,
         };
     assert!(matches!(
@@ -438,15 +457,16 @@ fn a_graph_replay_takes_the_requests_i2_input_bytes() {
     use fsl_foundation::Setting;
 
     let world = guarded("self.x >= 1 ms");
-    let size = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture())
-            .through_original_operation(),
-    )
-    .expect("the package emits")
-    .package()
-    .bytes()
-    .len();
+    let size = fsl_package::original_source_operation(&world.package)
+        .and_then(|mut operation| {
+            operation.emit(&fsl_package::EmitRequest::new(
+                fsl_package::EmitLimits::fixture(),
+            ))
+        })
+        .expect("the package emits")
+        .package()
+        .bytes()
+        .len();
     let run = |bound: usize| {
         let (mut wire, subject) = request(&world, &Evidence::NeverTrap, timing(true));
         wire.stage_limits
@@ -489,15 +509,13 @@ fn a_graph_envelope_binds_its_subject_in_universe_order() {
             kind,
         )
     };
-    let envelope = |universes| match proved(universes, ObligationKind::StateGraphAuthored)
-        .0
-        .source
-    {
-        ReplaySource::ModelGraph(envelope) => envelope,
-        other => panic!("a model-graph source, got {other:?}"),
+    let forward_wire = proved(&forward, ObligationKind::StateGraphAuthored).0;
+    let reversed_wire = proved(&reversed, ObligationKind::StateGraphAuthored).0;
+    let (ReplaySource::ModelGraph(first), ReplaySource::ModelGraph(second)) =
+        (forward_wire.source.as_ref(), reversed_wire.source.as_ref())
+    else {
+        panic!("two model-graph sources");
     };
-    let first = envelope(&forward);
-    let second = envelope(&reversed);
     assert_eq!(first.family_payload(), second.family_payload());
     assert_eq!(first.claim_triple(), second.claim_triple());
     assert_ne!(first.subject_obligation(), second.subject_obligation());
@@ -599,12 +617,13 @@ fn native_join_limits_bound_graph_replay_from_package() {
         equality: Some(&equality),
         definition_catalog: &Default::default(),
     };
-    crate::model_intake_support::assert_native_join_limits(&wire, supply, |request| {
-        let result = crate::model_intake_support::replay_model_graph_from_package(
+    crate::model_intake_support::assert_native_join_limits(&wire, supply, |request, ctx| {
+        let result = crate::model_intake_support::replay_model_graph_from_package_with_context(
             request,
             supply,
             &subject,
             ReplayLimits::default(),
+            ctx,
         )?;
         let ReplayResult::ModelGraph(graph) = result else {
             panic!("expected a graph replay, got {result:?}");

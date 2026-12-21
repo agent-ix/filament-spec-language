@@ -29,7 +29,7 @@ pub(crate) fn declaration_index_with(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
     form: &str,
-    budget: &mut dyn filament_exact::IntegerDecimalBudget,
+    budget: &mut crate::input_preparation::InputPreparation<'_>,
 ) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
     declaration_index_using(package, node, form, Some(budget))
 }
@@ -40,22 +40,20 @@ fn declaration_index_using(
     package: &filament_contract_model::CheckedPackageV2,
     node: &CheckedNodeId,
     form: &str,
-    mut budget: Option<&mut dyn filament_exact::IntegerDecimalBudget>,
+    mut budget: Option<&mut crate::input_preparation::InputPreparation<'_>>,
 ) -> Result<Option<usize>, crate::wire_id::WireGraphPreparationError> {
     use crate::wire_id::WireGraphPreparationError as Error;
     fn work(
-        budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,
-        units: usize,
+        budget: &mut Option<&mut crate::input_preparation::InputPreparation<'_>>,
+        _units: usize,
     ) -> Result<(), Error> {
         if let Some(budget) = budget.as_deref_mut() {
-            budget
-                .work(u64::try_from(units).map_err(|_| Error::SizeOverflow)?)
-                .map_err(|_| Error::Denied)?;
+            budget.work(0)?;
         }
         Ok(())
     }
     fn same(
-        budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,
+        budget: &mut Option<&mut crate::input_preparation::InputPreparation<'_>>,
         left: &CheckedNodeId,
         right: &CheckedNodeId,
     ) -> Result<bool, Error> {
@@ -71,7 +69,7 @@ fn declaration_index_using(
         package: &filament_contract_model::CheckedPackageV2,
         entry: &filament_contract_model::CheckedSourceMapEntry,
         form: &str,
-        budget: &mut Option<&mut dyn filament_exact::IntegerDecimalBudget>,
+        budget: &mut Option<&mut crate::input_preparation::InputPreparation<'_>>,
     ) -> Result<bool, Error> {
         work(budget, 1)?;
         if entry.role != filament_contract_model::CheckedOccurrenceRole::Claim {

@@ -22,7 +22,7 @@
 //! hand-built package and its production letters.
 
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Charge, ChargePoint, Incomplete, LimitKind, Meter};
+use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{
     check_model, Atoms, FingerprintBits, FingerprintOptions, FingerprintSeed, ModelCheckRefusal,
@@ -41,14 +41,17 @@ use fsl_replay::{
     SmtEncodingLimits, TemporalCounterexample, TerminalValue, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::counter::{CONTRACT, UNLIMITED};
+use crate::counter::CONTRACT;
 use crate::model_settle_support::{envelope_at, request};
 use crate::model_world::{self, Atom, Clause, Letters, World, BOUNDED, INFINITE};
+use crate::route::TestRoot;
+use fsl_eval::context::EvalContext;
 
 const ORIGIN: &str = "on origin";
 
@@ -70,7 +73,7 @@ fn run(
     atoms: Vec<Atom>,
     limits: ModelCheckLimits,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let letters = Letters::new(&world.extra.clauses[index], atoms);
+    let letters = Letters::new(world.clause(index), atoms);
     run_letters(world, index, keys, &letters, limits)
 }
 
@@ -94,7 +97,7 @@ fn run_letters_with_spill(
     limits: ModelCheckLimits,
     spill_memory_ceiling_bytes: Option<u64>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let clause = &world.extra.clauses[index];
+    let clause = world.clause(index);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     check_model(
         ModelCheckRequest {
@@ -102,7 +105,7 @@ fn run_letters_with_spill(
             spill_memory_ceiling_bytes,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(keys, UNLIMITED),
+            subject: world.subject(keys),
             item: ModelCheckItem::Clause { clause, letters },
             max_depth: None,
             limits,
@@ -110,7 +113,7 @@ fn run_letters_with_spill(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -147,17 +150,17 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
         }],
         &[("c", json!({"value": {"integer": "0"}}))],
     );
-    let letters = Letters::new(&world.extra.clauses[0], vec![Box::new(|_, _| Some(true))]);
+    let letters = Letters::new(world.clause(0), vec![Box::new(|_, _| Some(true))]);
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let seed = FingerprintSeed::from_hex(&"11".repeat(32)).expect("valid seed");
     let run = |fingerprint, spill_memory_ceiling_bytes| {
         check_model(
             ModelCheckRequest {
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
                 item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
+                    clause: world.clause(0),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -168,7 +171,7 @@ fn clean_fingerprint_search_settles_with_seed_and_key_count() {
                 smt_encoding: Default::default(),
                 smt_run: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("model check run")
     };
@@ -286,14 +289,10 @@ struct CountingLetters {
 
 impl CountingLetters {
     fn new(clause: &filament_checked::model::temporal::CheckedTemporalClause) -> Self {
-        let atoms = translate(
-            &clause,
-            1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = translate(&clause, 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         Self {
             atoms,
             evaluations: Mutex::new(BTreeMap::new()),
@@ -311,7 +310,7 @@ impl CountingLetters {
 impl ModelLetters for CountingLetters {
     crate::letters::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::letters::Reads {
+    fn reads(&self, _atom: FormulaNodeId, _ctx: &EvalContext<'_>) -> crate::letters::Reads {
         crate::letters::unread()
     }
 
@@ -320,7 +319,7 @@ impl ModelLetters for CountingLetters {
         atom: FormulaNodeId,
         instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         let index = self
             .atoms
@@ -368,7 +367,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
     );
 
     let decide = || {
-        let letters = CountingLetters::new(&world.extra.clauses[0]);
+        let letters = CountingLetters::new(world.clause(0));
         let temporal_clock_selections =
             crate::fill::tcb_01_event_position_selection(&world.package);
         let outcome = check_model(
@@ -377,9 +376,9 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &temporal_clock_selections,
-                subject: world.subject(&["a", "b"], UNLIMITED),
+                subject: world.subject(&["a", "b"]),
                 item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
+                    clause: world.clause(0),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -388,7 +387,7 @@ fn safety_atoms_are_memoized_by_model_key_and_instance() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the bounded model check completes");
         (outcome, letters.evaluation_counts())
@@ -452,10 +451,10 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             ("b", json!({"value": {"integer": "0"}})),
         ],
     );
-    let letters = CountingLetters::new(&world.extra.clauses[0]);
+    let letters = CountingLetters::new(world.clause(0));
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
-        &world.subject(&["a", "b"], UNLIMITED),
-        &world.extra.clauses[0],
+        &world.subject(&["a", "b"]),
+        world.clause(0),
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
@@ -465,9 +464,9 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &temporal_clock_selections,
-            subject: world.subject(&["a", "b"], UNLIMITED),
+            subject: world.subject(&["a", "b"]),
             item: ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
+                clause: world.clause(0),
                 letters: &letters,
             },
             max_depth: None,
@@ -478,11 +477,17 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         },
         stutter_closure: false,
         certificate: fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &world.subject(&["a", "b"], UNLIMITED),
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(
+                    subject,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("the fixture proof bounds fit")
+            },
+            &world.subject(&["a", "b"]),
             &temporal_clock_selections,
             &ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
+                clause: world.clause(0),
                 letters: &letters,
             },
             Some(&claim),
@@ -490,6 +495,7 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
         )
         .expect("the certificate request names the subject's package and clause"),
         engines: Default::default(),
+        value: crate::route::value_limits(),
         clocks: fsl_replay::SettlementClockSelection::Configured(temporal_clock_selections.clone()),
         replay: Err(fsl_replay::ReplayRefusal::Fault(
             filament_semantic_value::catalog::InternalFault::new(
@@ -510,12 +516,14 @@ fn safety_atom_cache_charge_is_required_before_retaining_a_reading() {
             &Engines::fsl().expect("the engines register"),
             vec![model_item(RequestIndex::new(0), item).expect("a clause run")],
             &Cancel::new(),
+            &TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
         .expect("the declared analysis output allowance admits this request")
     };
-    let (mut records, found) = split_records(records, &world.package);
+    let root = crate::route::TestRoot::new();
+    let (mut records, found) = split_records(records, &world.package, &root.exec());
     assert!(found.is_empty());
     let result = records.remove(0);
     let printed = format!("{:?}", result.value());
@@ -577,12 +585,12 @@ impl<L: ModelLetters> fsl_eval::temporal::TemporalLetters for RecordedLetters<'_
         &mut self,
         atom: FormulaNodeId,
         position: TemporalPosition,
-        meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         let index = usize::try_from(position.index()).expect("a position");
         let reading = self
             .letters
-            .atom(atom, &self.instance, &self.states[index], meter)?;
+            .atom(atom, &self.instance, &self.states[index], ctx)?;
         self.reads.push((position.index(), reading.clone()));
         Ok(reading)
     }
@@ -590,7 +598,7 @@ impl<L: ModelLetters> fsl_eval::temporal::TemporalLetters for RecordedLetters<'_
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         panic!("an `on origin` clause has no activation condition")
     }
@@ -615,15 +623,18 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
                 formula,
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let mut states = vec![system
-            .initial_states()
+            .initial_states(&TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone()];
         loop {
             let expansion = system
-                .successors(&states[states.len() - 1])
+                .successors(&states[states.len() - 1], &mut TestRoot::new().exec())
                 .expect("the state expands");
             let Some((_, next)) = expansion.successors.into_iter().next() else {
                 break;
@@ -636,7 +647,9 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             .collect();
         assert_eq!(values, [0, 1, 2, 3]);
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system
+            .clause_letters(node, &TestRoot::new().exec())
+            .expect("the clause has letters");
         let mut recorded = RecordedLetters {
             letters: &letters,
             instance: ModelInstance {
@@ -650,7 +663,7 @@ fn a_model_letter_is_read_up_to_its_first_undefined_position_or_its_horizon() {
             node.clause(),
             trace,
             &mut recorded,
-            &mut Meter::new(UNLIMITED),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the trace is readable");
         (outcome, recorded.reads)
@@ -732,14 +745,19 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
 
     let world = counter_with_make();
     let keys = ["c", "d", "z"];
-    let system =
-        ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let [node] = world.package.checked().temporal_clauses() else {
         panic!("one temporal clause");
     };
     let clause = node.clause();
     assert_eq!(
-        system.instances(&clause.over().1).expect("instances"),
+        system
+            .instances(&clause.over().1, fixture_bounds(), fixture_storage())
+            .expect("instances"),
         [
             ModelInstance {
                 population: world.extra.domain.key(world.extra.domain.population),
@@ -753,16 +771,16 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
     );
     assert_eq!(
         system
-            .excluded_keys(&clause.over().1)
+            .excluded_keys(&clause.over().1, fixture_bounds(), fixture_storage())
             .expect("excluded keys"),
         ["z"],
     );
 
     let start = &system
-        .initial_states()
+        .initial_states(&TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0];
     let reachable_created_value_one = system
-        .successors(start)
+        .successors(start, &mut TestRoot::new().exec())
         .expect("the initial state expands")
         .successors
         .iter()
@@ -777,7 +795,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
     assert!(reachable_created_value_one, "make reaches z.value = 1");
 
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &TestRoot::new().exec())
         .expect("the production temporal letters admit");
     let outcome = check_model(
         ModelCheckRequest {
@@ -785,7 +803,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(&keys, UNLIMITED),
+            subject: world.subject(&keys),
             item: ModelCheckItem::Clause {
                 clause,
                 letters: &letters,
@@ -796,7 +814,7 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     assert!(
@@ -814,14 +832,18 @@ fn an_operation_created_key_stays_excluded_from_temporal_instances() {
 fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     let world = counter_with_make();
     let keys = ["c", "d", "z"];
-    let system =
-        ModelSystem::new(world.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
+    let system = ModelSystem::new(
+        world.subject(&keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
     let (transition, _) = system
         .successors(
             &system
-                .try_initial()
+                .try_initial(&mut TestRoot::new().exec())
                 .expect("the fixture native initial domain constructs")[0],
+            &mut TestRoot::new().exec(),
         )
         .expect("the initial state expands")
         .successors
@@ -854,7 +876,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
     };
     let subject = ModelTraceSubject {
         timed: None,
-        initial: world.subject(&keys, UNLIMITED).simulation.initial,
+        initial: world.subject(&keys).simulation.initial,
         universes: crate::counter::universe(&keys),
         expansion: ExpansionLimits {
             max_candidates: 1_000_000,
@@ -862,7 +884,7 @@ fn a_lasso_bound_over_an_unadmitted_key_is_refused_before_any_step() {
         stutter_closure: false,
     };
     let replay = |key: &str| {
-        let mut payload = payload.clone();
+        let mut payload = payload.fixture_copy();
         payload.over_binding = Some(bound(key));
         let refused = crate::model_intake_support::replay_model_trace_with_temporal_selections(
             request(
@@ -1252,23 +1274,28 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 formula: "always holds(c.value <= 2)",
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system
+            .clause_letters(node, &TestRoot::new().exec())
+            .expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         };
         let start = system
-            .initial_states()
+            .initial_states(&TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         let reading = letters
-            .activation(&instance, &start, &mut Meter::new(UNLIMITED))
+            .activation(&instance, &start, &mut crate::route::TestRoot::new().exec())
             .expect("the guard reads");
         let reads = letters
-            .activation_reads()
+            .activation_reads(&TestRoot::new().exec())
             .expect("the guard has a footprint");
         let outcome = check_model(
             ModelCheckRequest {
@@ -1278,7 +1305,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
                 ),
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
@@ -1289,7 +1316,7 @@ fn the_production_letters_read_the_counter_guard_and_its_footprint() {
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked");
         (
@@ -1336,11 +1363,14 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 formula,
             }],
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
-            .expect("the subject admits");
+        let system = ModelSystem::new(
+            world.subject(&["c"]).simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system
-            .clause_letters(node)
+            .clause_letters(node, &TestRoot::new().exec())
             .expect("the production letters build");
         let outcome = check_model(
             ModelCheckRequest {
@@ -1350,7 +1380,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
                     &world.package,
                 ),
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
                     clause: node.clause(),
                     letters: &letters,
@@ -1361,7 +1391,7 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
                 smt_run: Default::default(),
                 reductions: Default::default(),
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("checked");
         (world, outcome)
@@ -1406,19 +1436,18 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
             formula: "always holds(true)",
         }],
     );
-    let system = ModelSystem::new(por_world.subject(&["c"], UNLIMITED).simulation)
-        .expect("the subject admits");
+    let system = ModelSystem::new(
+        por_world.subject(&["c"]).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
     let node = &por_world.package.checked().temporal_clauses()[0];
     let letters = system
-        .clause_letters(node)
+        .clause_letters(node, &TestRoot::new().exec())
         .expect("the production letters build");
     let evaluator_clause = node.clause();
-    let automaton = translate(
-        &evaluator_clause,
-        1 << 20,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-    )
-    .expect("the clause translates");
+    let automaton =
+        translate(&evaluator_clause, 1 << 20, Cancel::new()).expect("the clause translates");
     let source_atoms: Vec<_> = automaton
         .atoms()
         .iter()
@@ -1443,14 +1472,15 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         std::slice::from_ref(&instance),
         node.clause().fairness(),
         None,
+        &TestRoot::new().exec(),
     )
     .expect("the production footprints derive");
     let start = system
-        .initial_states()
+        .initial_states(&TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let inc = system
-        .successors(&start)
+        .successors(&start, &mut TestRoot::new().exec())
         .expect("the initial state expands")
         .successors
         .into_iter()
@@ -1458,10 +1488,10 @@ fn production_letters_decide_each_guard_row_and_include_guard_only_por_visibilit
         .expect("inc is enabled")
         .0;
     assert!(por
-        .visible(&start, &inc)
+        .visible(&start, &inc, &mut TestRoot::new().exec())
         .expect("the visibility is derived"));
     assert!(letters
-        .activation_reads()
+        .activation_reads(&TestRoot::new().exec())
         .expect("the guard has a footprint")
         .contains(&SymbolicLocation::Field {
             object: FootprintObject::Receiver,
@@ -1485,7 +1515,7 @@ fn a_liveness_clause_is_decided_with_or_without_a_guarded_activation() {
                 formula,
             }],
         );
-        let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v == 3))]);
+        let letters = Letters::new(world.clause(0), vec![value(|v| Some(v == 3))]);
         let letters = if guarded {
             letters.guarded(value(|_| Some(true)), crate::units::unread())
         } else {
@@ -1539,7 +1569,7 @@ fn model_tp4_liveness_product_spill_preserves_certificate() {
             formula: "always eventually holds(c.value = 3)",
         }],
     );
-    let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v == 3))]);
+    let letters = Letters::new(world.clause(0), vec![value(|v| Some(v == 3))]);
     let exact = run_letters_with_spill(
         &world,
         0,
@@ -1643,142 +1673,8 @@ fn guarded_run(
     guard: fn(i64) -> Option<bool>,
 ) -> ModelCheckOutcome {
     let letters =
-        Letters::new(&world.extra.clauses[0], atoms).guarded(value(guard), crate::units::unread());
+        Letters::new(world.clause(0), atoms).guarded(value(guard), crate::units::unread());
     run_letters(world, 0, &["c"], &letters, ModelCheckLimits::default()).expect("checked")
-}
-
-/// A letter seam that denies the selected read through the real evaluation
-/// meter, preserving the counter named by the denied charge.
-struct MeteredLetters<'a> {
-    inner: &'a Letters,
-    charge_atom: bool,
-    charge_activation: bool,
-    counter: LimitKind,
-}
-
-impl MeteredLetters<'_> {
-    fn charge(&self, meter: &mut Meter) -> Result<(), Incomplete> {
-        let charge = Charge::new(ChargePoint::GraphExpand);
-        let charge = match self.counter {
-            LimitKind::WorkUnits => charge,
-            counter => charge.size(counter, 1),
-        };
-        meter.charge(charge)
-    }
-}
-
-impl ModelLetters for MeteredLetters<'_> {
-    fn atom(
-        &self,
-        atom: FormulaNodeId,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        if self.charge_atom {
-            self.charge(meter)?;
-        }
-        self.inner.atom(atom, instance, state, meter)
-    }
-
-    fn activation(
-        &self,
-        instance: &ModelInstance,
-        state: &ModelSimState,
-        meter: &mut Meter,
-    ) -> Result<AtomReading, AtomStop> {
-        if self.charge_activation {
-            self.charge(meter).map_err(AtomStop::Incomplete)?;
-        }
-        self.inner.activation(instance, state, meter)
-    }
-
-    fn reads(&self, atom: FormulaNodeId) -> crate::units::Reads {
-        self.inner.reads(atom)
-    }
-
-    fn activation_reads(&self) -> crate::units::Reads {
-        self.inner.activation_reads()
-    }
-}
-
-#[trace("TC-521", "FR-126-AC-5", "FR-126-AC-19", "FR-127-AC-4")]
-#[test]
-fn a_denied_letter_or_guard_charge_stops_with_the_accounting_setting() {
-    for (guarded, counter, setting) in [
-        (false, LimitKind::WorkUnits, "accounting.work_units"),
-        (true, LimitKind::WorkUnits, "accounting.work_units"),
-        (
-            false,
-            LimitKind::ValueOccurrences,
-            "accounting.value_occurrences",
-        ),
-        (
-            true,
-            LimitKind::ValueOccurrences,
-            "accounting.value_occurrences",
-        ),
-    ] {
-        let world = if guarded {
-            guarded_world(BOUNDED, "always[0,1] holds(c.value <= 3)")
-        } else {
-            counter_world(
-                BOUNDED,
-                &[Clause {
-                    activation: ORIGIN,
-                    formula: "always[0,1] holds(c.value <= 3)",
-                }],
-            )
-        };
-        let letters = Letters::new(&world.extra.clauses[0], vec![value(|v| Some(v <= 3))]);
-        let letters = if guarded {
-            letters.guarded(value(|_| Some(true)), crate::units::unread())
-        } else {
-            letters
-        };
-        let metered = MeteredLetters {
-            inner: &letters,
-            charge_atom: !guarded,
-            charge_activation: guarded,
-            counter,
-        };
-        let mut meter = UNLIMITED;
-        match counter {
-            LimitKind::WorkUnits => meter.work_units = 0,
-            LimitKind::ValueOccurrences => meter.value_occurrences = 0,
-            _ => unreachable!("test cases choose a configured counter"),
-        }
-        let outcome = check_model(
-            ModelCheckRequest {
-                fingerprint: None,
-                spill_memory_ceiling_bytes: None,
-                workers: 1,
-                temporal_clock_selections: &crate::fill::tcb_01_event_position_selection(
-                    &world.package,
-                ),
-                subject: world.subject(&["c"], meter),
-                item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
-                    letters: &metered,
-                },
-                max_depth: None,
-                limits: ModelCheckLimits::default(),
-                smt_encoding: Default::default(),
-                smt_run: Default::default(),
-                reductions: Default::default(),
-            },
-            &Cancel::new(),
-        )
-        .expect("checked");
-        let ModelCheckOutcome::Stopped { cause, limit, .. } = outcome else {
-            panic!("letter or guard exhaustion must stop the run: {outcome:?}");
-        };
-        assert!(matches!(cause, IncompleteCause::ResourceExhausted));
-        let reached = limit.expect("the denied meter counter is named");
-        assert_eq!(reached.limit, ModelCheckLimit::EvaluationMeter { counter });
-        assert_eq!(reached.value, 0);
-        assert_eq!(reached.limit.setting(), setting);
-    }
 }
 
 /// FR-126-AC-16 for TP-2: a guarded `on each` clause activates at the
@@ -1853,7 +1749,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
         }],
     );
     let letters = Letters::new(
-        &world.extra.clauses[0],
+        world.clause(0),
         vec![value(|v| Some(v <= 3)), value(|v| Some(v <= 3))],
     );
     let outcome =
@@ -1866,35 +1762,39 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
     };
     assert!(!certificate.states.is_empty(), "{certificate:?}");
     let claim = fsl_analyze::model_check::ModelCheckRequest::clause_claim(
-        &world.subject(&["c"], UNLIMITED),
-        &world.extra.clauses[0],
+        &world.subject(&["c"]),
+        world.clause(0),
     )
     .expect("the package lists the clause");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
     let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
-        &world.subject(&["c"], UNLIMITED),
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(
+                subject,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("the fixture proof bounds fit")
+        },
+        &world.subject(&["c"]),
         &temporal_clock_selections,
         &ModelCheckItem::Clause {
-            clause: &world.extra.clauses[0],
+            clause: world.clause(0),
             letters: &letters,
         },
         Some(&claim),
         SmtEncodingLimits::default(),
     )
     .expect("the certificate request names the subject's package and clause");
-    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 16_777_216,
-        },
+    let mut output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
+        fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
+    output_limits.subject.emit = output_limits.subject.emit.with_output_bytes(16_777_216);
+    let mut output_owner = crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let record = settle_model_check(
         outcome,
         fsl_replay::ModelSettlementRequest {
             certificate: &request,
             limits: &ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             clocks: fsl_replay::SettlementClockSelection::Configured(
                 temporal_clock_selections.clone(),
             ),
@@ -1907,6 +1807,7 @@ fn an_on_each_past_or_interval_proof_settles_certified() {
             )),
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -2021,9 +1922,14 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     );
     let keys = ["c", "d"];
     let node = &built.package.checked().temporal_clauses()[0];
-    let system =
-        ModelSystem::new(built.subject(&keys, UNLIMITED).simulation).expect("the subject admits");
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let system = ModelSystem::new(
+        built.subject(&keys).simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the subject admits");
+    let letters = system
+        .clause_letters(node, &TestRoot::new().exec())
+        .expect("the clause has letters");
     let selections = crate::fill::tcb_01_event_position_selection(&built.package);
     let outcome = check_model(
         ModelCheckRequest {
@@ -2031,9 +1937,9 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &selections,
-            subject: built.subject(&keys, UNLIMITED),
+            subject: built.subject(&keys),
             item: ModelCheckItem::Clause {
-                clause: &built.extra.clauses[0],
+                clause: built.clause(0),
                 letters: &letters,
             },
             max_depth: None,
@@ -2042,7 +1948,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("checked");
     let found = violated(&outcome);
@@ -2055,13 +1961,13 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
     // The counterexample read from the query's satisfiable model (FR-315 rules
     // 4b and 4c): `inc` on `d` twice, bound over `d`.
     let mut state = system
-        .try_initial()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut prefix = Vec::new();
     for raised in [1, 2] {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut TestRoot::new().exec())
             .expect("the state expands")
             .successors
             .into_iter()
@@ -2073,6 +1979,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
                 .state_key(
                     &next,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &TestRoot::new().exec(),
                 )
                 .expect("the state encodes")
                 .1,
@@ -2099,7 +2006,11 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
         prefix,
         over_binding: Some(bound("d")),
         fairness: node.clause().fairness().to_vec(),
-        kind: CounterexampleKind::UndefinedEvaluation(claimed.clone()),
+        kind: CounterexampleKind::UndefinedEvaluation(
+            claimed
+                .copy_within(fixture_bounds(), fixture_storage())
+                .expect("fixture reading fits"),
+        ),
         lasso: None,
         blocked: Vec::new(),
         refinement: None,
@@ -2117,7 +2028,7 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
 
     let identity = node.identity().clone();
     let occurrence = OccurrenceKey::new(identity.clone(), node.claim().clone());
-    let replay_request = built.subject(&keys, UNLIMITED).simulation;
+    let replay_request = built.subject(&keys).simulation;
     let replay_subject = fsl_replay::checked_subject(&replay_request, Vec::new())
         .expect("the edited native subject admits");
     let replay = |payload: TemporalCounterexample| {
@@ -2126,13 +2037,13 @@ fn a_hand_built_guards_undefined_activation_replays_for_its_instance() {
             &envelope_at(payload, identity.clone(), occurrence.clone()),
             false,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &filament_exact::Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("replays")
         .into_observations()
         .0
     };
-    let settlement = replay(counterexample.clone());
+    let settlement = replay(counterexample.fixture_copy());
     let ModelTraceObservation::Reproduced {
         value,
         trace_position,
@@ -2181,7 +2092,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
         }],
     );
     let run = |partial_order: bool, reads: crate::units::Reads| {
-        let letters = Letters::new(&world.extra.clauses[0], vec![Box::new(|_, _| Some(false))])
+        let letters = Letters::new(world.clause(0), vec![Box::new(|_, _| Some(false))])
             .guarded(value(|v| Some(v >= 1)), reads);
         check_model(
             ModelCheckRequest {
@@ -2189,9 +2100,9 @@ fn a_partial_order_run_reads_the_guards_footprint() {
                 spill_memory_ceiling_bytes: None,
                 workers: 1,
                 temporal_clock_selections: &[],
-                subject: world.subject(&["c"], UNLIMITED),
+                subject: world.subject(&["c"]),
                 item: ModelCheckItem::Clause {
-                    clause: &world.extra.clauses[0],
+                    clause: world.clause(0),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -2203,7 +2114,7 @@ fn a_partial_order_run_reads_the_guards_footprint() {
                     ..Default::default()
                 },
             },
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
     };
     let no_rule = || {
@@ -2211,7 +2122,8 @@ fn a_partial_order_run_reads_the_guards_footprint() {
             fsl_semantics::model::footprint::FootprintRefusal::UnsupportedForm {
                 clause: "C0".to_owned(),
                 form: "when",
-            },
+            }
+            .into(),
         )
     };
     for (partial_order, reads) in [

@@ -14,18 +14,13 @@ pub fn decide_general_delay_long_run_mdp(
     accepting: &[Vec<usize>],
     objective: UnboundedObjective,
     limits: &ExactProbLimits,
-    cancel: &Cancel,
-    meter: &mut Meter,
+    item: &ItemExec<'_>,
 ) -> Result<LongRunResult, UnboundedError> {
     if predicate.len() != product.states.len() || product.kind != ProductKind::Mdp {
         return Err(UnboundedError::InvalidState);
     }
-    let graph = Graph::with_absorbing_decisions(product)?;
-    let parents = maximal_end_components_from_with_work(
-        &graph,
-        (0..product.states.len()).collect(),
-        &mut || charge_refinement_work(meter, cancel),
-    )?;
+    let graph = Graph::with_absorbing_decisions(product, item)?;
+    let parents = maximal_end_components_from(&graph, (0..product.states.len()).collect(), item)?;
     let mut seen = vec![false; product.states.len()];
     // This entry accepts independently maximal accepting components. Their
     // disjointness also keeps one unambiguous local core action per row.
@@ -34,18 +29,14 @@ pub fn decide_general_delay_long_run_mdp(
             return Err(UnboundedError::InvalidState);
         }
         for state in child {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             let entry = seen.get_mut(*state).ok_or(UnboundedError::InvalidState)?;
             if *entry {
                 return Err(UnboundedError::InvalidState);
             }
             *entry = true;
         }
-        let rebuilt = maximal_end_components_from_with_work(
-            &graph,
-            child.iter().copied().collect(),
-            &mut || charge_refinement_work(meter, cancel),
-        )?;
+        let rebuilt = maximal_end_components_from(&graph, child.iter().copied().collect(), item)?;
         if rebuilt.len() != 1
             || rebuilt[0].len() != child.len()
             || !child.iter().all(|state| rebuilt[0].contains(state))
@@ -55,13 +46,12 @@ pub fn decide_general_delay_long_run_mdp(
     }
     let mut target = seen.clone();
     for (state, _) in &product.decided {
-        charge_refinement_work(meter, cancel)?;
+        charge_refinement_work(item)?;
         *target
             .get_mut(state.index())
             .ok_or(UnboundedError::InvalidState)? = true;
     }
-    let winning = graph
-        .almost_sure_reach_with_work(&target, &mut || charge_refinement_work(meter, cancel))?;
+    let winning = graph.almost_sure_reach(&target, item)?;
     // No value is assigned to a source with no admissible covered
     // continuation. In particular it is neither a physical lock nor a
     // vacuous activation. A caller must resolve that original domain before
@@ -81,16 +71,16 @@ pub fn decide_general_delay_long_run_mdp(
             .iter()
             .copied()
             .collect::<std::collections::BTreeSet<_>>();
-        let mut best: Option<(Rational, Vec<usize>, Vec<Option<usize>>)> = None;
+        let mut best: Option<(Q, Vec<usize>, Vec<Option<usize>>)> = None;
         for child in accepting {
-            charge_refinement_work(meter, cancel)?;
+            charge_refinement_work(item)?;
             if !child.iter().all(|state| members.contains(state)) {
                 continue;
             }
             admitted_children = admitted_children
                 .checked_add(1)
                 .ok_or(UnboundedError::InvalidState)?;
-            let (rho, selected, bias, _) = optimize_mec_fraction_with_budget(
+            let (rho, selected, bias, _) = optimize_mec_fraction(
                 &graph,
                 child,
                 predicate,
@@ -98,12 +88,11 @@ pub fn decide_general_delay_long_run_mdp(
                     weight: FractionWeight::Elapsed,
                     objective,
                 },
-                SolveControl { limits, cancel },
-                meter,
-                None,
+                limits,
+                item,
             )?;
             for state in child {
-                charge_refinement_work(meter, cancel)?;
+                charge_refinement_work(item)?;
                 core_policy[*state] = selected[*state];
             }
             components.push(ComponentValue {
@@ -119,10 +108,13 @@ pub fn decide_general_delay_long_run_mdp(
                     .map(|(local, state)| (ProbStateId(state), bias[local].clone()))
                     .collect(),
             });
-            let better = best.as_ref().is_none_or(|(current, _, _)| match objective {
-                UnboundedObjective::Min => rho < *current,
-                UnboundedObjective::Max => rho > *current,
-            });
+            let better = match best.as_ref() {
+                None => true,
+                Some((current, _, _)) => match objective {
+                    UnboundedObjective::Min => item.lt(&rho, current)?,
+                    UnboundedObjective::Max => item.gt(&rho, current)?,
+                },
+            };
             if better {
                 best = Some((rho, child.clone(), selected));
             }
@@ -137,13 +129,7 @@ pub fn decide_general_delay_long_run_mdp(
         // Reaching a chosen accepting child is a finite prefix. Its elapsed
         // residence disappears pathwise, without a finite expected-duration
         // premise. Only original internal choices are used for this route.
-        route_within_component_with_work(
-            &graph,
-            &parent,
-            &target,
-            &mut parent_policy,
-            &mut || charge_refinement_work(meter, cancel),
-        )?;
+        route_within_component(&graph, &parent, &target, &mut parent_policy, item)?;
         parent_values.push(ComponentValue {
             states: parent.into_iter().map(ProbStateId).collect(),
             rho,
@@ -158,8 +144,8 @@ pub fn decide_general_delay_long_run_mdp(
         &exits_only,
         &parent_policy,
         objective,
-        PolicyBudget::new(limits, cancel),
-        meter,
+        PolicyBudget::new(limits),
+        item,
     )?;
     Ok(LongRunResult {
         components,

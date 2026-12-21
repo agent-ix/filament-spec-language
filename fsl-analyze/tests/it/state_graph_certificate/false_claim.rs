@@ -5,7 +5,7 @@
 use fsl_replay::{CertificateRule, ModelCheckLimits, StateGraphOutcome};
 use ix_trace_rs::trace;
 
-use super::{check, ranks_of, rejected, state_where, with_ranks};
+use super::{check, copy_bound_reference, ranks_of, rejected, state_where, with_ranks};
 use crate::graph_world::{game_world, CAN_STILL_WIN};
 use crate::state_graph::{no_samples, run};
 
@@ -70,7 +70,7 @@ fn r32_a_rank_certificate_forged_for_a_state_that_cannot_win_is_rejected_rank_br
             &game,
             &["g"],
             "CanStillWin",
-            false_claim.over.clone(),
+            copy_bound_reference(&false_claim.over),
             &forged,
             &ModelCheckLimits::default(),
         )),

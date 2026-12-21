@@ -55,10 +55,10 @@ Scope: FR-750-AC-6 to FR-750-AC-11, FR-750-AC-15, FR-750-AC-16, FR-621-AC-14 and
 9. Replay FSpec FR-193-AC-17's reproducing `Braking` request carrying a
    structurally valid witness that misses its start, then with `before`
    `v = 1`; replay Step 8's request with the witness's step written `"4"`,
-   with a second dwell, and under a `work_units` bound that stops the
+   with a second dwell, and under a `hybrid.max_witnesses` bound that stops the
    witness check; analyze an `insufficient-horizon` proof carrying a
    `flowpipe`, FSpec FR-652-AC-5's certificate and its `[1, 10]` variant,
-   and a witness check stopped by the work limit, reading each item's
+   and a witness check stopped by `hybrid.max_witnesses`, reading each item's
    `certificate` member.
 
 ## Expected Results

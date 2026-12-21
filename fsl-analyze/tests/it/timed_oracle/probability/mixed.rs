@@ -24,7 +24,15 @@ fn extrema_claims_with(form: &str, min: Rational, max: Rational) -> (String, Vec
         ("Min", AtLeast(ratio(1, 1000))),
         ("Half", AtMost(half())),
     ]
-    .map(|(name, bound)| claim(name, Payoff::Holds("F"), bound, min.clone(), max.clone()))
+    .map(|(name, bound)| {
+        claim(
+            name,
+            Payoff::Holds("F"),
+            bound,
+            min.fixture_copy(),
+            max.fixture_copy(),
+        )
+    })
     .into();
     (text, claims)
 }
@@ -40,13 +48,21 @@ fn model(clocks: &[&str], operations: &[(&str, &[&str])], body: &str) -> World {
 fn given(space: &mut Space, delays: &[(&'static str, &[Rational])]) {
     space.given = delays
         .iter()
-        .map(|(name, delays)| (*name, delays.to_vec()))
+        .map(|(name, delays)| {
+            (
+                *name,
+                delays
+                    .iter()
+                    .map(FixtureCheckedCopy::fixture_copy)
+                    .collect(),
+            )
+        })
         .collect();
 }
 
 /// The extrema of the row's first claim when only whole delays are walked.
 fn integer_only(row: &Row) -> Extrema {
-    let mut space = row.space.clone();
+    let mut space = row.space.fixture_copy();
     space.delays = Some((0..=space.bound).map(whole).collect());
     let system = row.world.system();
     let claim = &row.claims[0];
@@ -62,8 +78,8 @@ fn integer_only(row: &Row) -> Extrema {
 fn assert_vector(row: &Row, integer: Option<(Rational, Rational)>) {
     assert_hand(row);
     let dense = Extrema {
-        min: row.claims[0].min.clone(),
-        max: row.claims[0].max.clone(),
+        min: row.claims[0].min.fixture_copy(),
+        max: row.claims[0].max.fixture_copy(),
     };
     let found = integer_only(row);
     match integer {
@@ -376,8 +392,8 @@ fn ordered(b: &Rational, c: &Rational, min: Rational, max: Rational) -> Row {
     let delay = |name: &str, at: &Rational| {
         format!(
             "delay M::Call::{name} ~ discrete {{ rational({}, {}) ms: 1 }};\n",
-            at.numerator(),
-            at.denominator()
+            at.numerator().fixture_to_string(),
+            at.denominator().fixture_to_string()
         )
     };
     vector("3496-ordered", FORM, min, max, space, |text| {

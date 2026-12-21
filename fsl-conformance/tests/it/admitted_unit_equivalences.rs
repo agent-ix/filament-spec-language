@@ -2,7 +2,7 @@
 //! FR-398's admitted dimension-equivalence projection through the public
 //! replay facade.
 
-use filament_exact::{Integer, Meter, Quantity, Rational, ScalarLimits};
+use filament_exact::{Integer, Quantity, Rational};
 use filament_semantic_value::quantity::{convert_quantity, ConvertedValue, QuantityTarget};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::{
@@ -12,6 +12,14 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+macro_rules! convert_bounded {
+    ($source:expr, $unit:expr, $target:expr $(,)?) => {
+        fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            convert_quantity($source, $unit, $target, ctx.bounds(), ctx.builder())
+        })
+    };
+}
+
 const SOURCE_PREFIX: &str = "language \"ix:native\" edition \"1-draft\";\n\
 profile v = \"filament.model.complete/v1\";\n\
 dimension Time;\n\
@@ -20,19 +28,23 @@ unit s : Time = rational(1, 1);\n\
 unit sec : Period = rational(1, 1);\n";
 
 fn compile(source: &str) -> fsl_replay::EmittedUnit<fsl_replay::AdmittedContext> {
-    compile_admitted(fsl_replay::CompileRequest::new(
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages = Default::default();
+    let dependencies = DependencyInput::default();
+    let request = fsl_replay::CompileRequest::new(
         CompileUnit {
             source: SourceIdentity::new("agent-ix", "qsl-2094-fr398-equivalence"),
             package_name: "qsl-2094-fr398".to_owned(),
             path: "units.native",
             bytes: source.as_bytes(),
         },
-        &Default::default(),
-        &DependencyInput::default(),
+        &packages,
+        &dependencies,
         StageLimits::default(),
         ReplayLimits::default(),
-    ))
-    .expect("the dimension-equivalence unit is admitted")
+    );
+    let exec = fixture.exec();
+    compile_admitted(request, &exec).expect("the dimension-equivalence unit is admitted")
 }
 
 #[trace("TC-1092", "FR-398-AC-6", "FR-398-AC-7")]
@@ -67,7 +79,11 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         equivalence.dimensions(),
         &[period.node().clone(), time.node().clone()]
     );
-    assert_eq!(equivalence.root_scale().to_string(), "1/1");
+    assert_eq!(equivalence.root_scale(), &Rational::from_parts(
+        &Integer::from(1_i64), &Integer::from(1_i64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("unit ratio"));
     let package: Value =
         serde_json::from_slice(admitted.package().bytes()).expect("the emitted package is JSON");
     let nodes = package["semantic_graph"]["nodes"]
@@ -77,14 +93,23 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
         .iter()
         .find(|node| node["semantic_form"] == "dimension_equivalence")
         .unwrap_or_else(|| panic!("emitted equivalence node is absent: {package}"));
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let emitted_node_key = context
         .wire_graph()
-        .key_of_value(&equivalence_node["node_id"])
+        .key_of_value(
+            &equivalence_node["node_id"],
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("the emitted equivalence id resolves structurally");
     assert_eq!(&emitted_node_key, equivalence.node());
     let emitted_type_key = context
         .wire_graph()
-        .key_of_value(&equivalence_node["semantic_type"])
+        .key_of_value(
+            &equivalence_node["semantic_type"],
+            fixture.bounds(),
+            fixture.storage(),
+        )
         .expect("the self type resolves structurally");
     assert_eq!(&emitted_type_key, equivalence.node());
 
@@ -104,26 +129,46 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
                 .is_some_and(|name| name.as_str() == "sec")
         })
         .expect("the admitted sec unit");
-    assert!(seconds.converts_to(seconds_as_period));
-    assert!(seconds_as_period.converts_to(seconds));
-    let quantity = Quantity::new(Rational::from_integer(Integer::from(3_i64)), seconds.id());
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    assert_eq!(
+        seconds.converts_to(seconds_as_period, fixture.bounds(), fixture.storage()),
+        Ok(true)
+    );
+    assert_eq!(
+        seconds_as_period.converts_to(seconds, fixture.bounds(), fixture.storage()),
+        Ok(true)
+    );
+    let integer_ratio = Rational::from_parts(
+        &Integer::from(3_i64),
+        &Integer::from(1_i64),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("integer ratio");
+    let quantity = Quantity::new(integer_ratio, seconds.id());
     let resolved = context
         .unit_table()
         .resolve(&quantity)
         .expect("the context unit table resolves its admitted s id");
-    let converted = convert_quantity(
+    let converted = convert_bounded!(
         resolved,
         seconds_as_period.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut conversion_meter(),
     )
     .expect("equivalent dimensions permit quantity conversion");
     let filament_exact::Outcome::Completed(converted) = converted else {
         panic!("the exact conversion completes: {converted:?}");
     };
+    let expected_integer_ratio = Rational::from_parts(
+        &Integer::from(3_i64),
+        &Integer::from(1_i64),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("expected integer ratio");
     assert_eq!(
         converted.value(),
-        &ConvertedValue::Exact(Rational::from_integer(Integer::from(3_i64)))
+        &ConvertedValue::Exact(expected_integer_ratio)
     );
 
     assert_eq!(
@@ -138,9 +183,15 @@ fn admitted_dimension_equivalence_preserves_exact_root_ratio_and_wrong_kind() {
             declaration: equivalence.node().clone(),
         })
     );
-    assert!(!context
-        .dimension_equivalences()
-        .any(|entry| entry.node() == time.node()));
+    let has_time_equivalence: Result<bool, filament_exact::Stop> =
+        context.dimension_equivalences().try_fold(false, |found, entry| {
+        if found {
+            Ok(true)
+        } else {
+            Ok(entry.node() == time.node())
+        }
+        });
+    assert_eq!(has_time_equivalence, Ok(false));
 }
 
 /// The one `dimension_equivalence` node of the emitted package.
@@ -183,8 +234,16 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
     let [scaled_equivalence] = scaled_equivalences.as_slice() else {
         panic!("one admitted equivalence");
     };
-    assert_eq!(equal_equivalence.root_scale().to_string(), "1/1");
-    assert_eq!(scaled_equivalence.root_scale().to_string(), "2/1");
+    assert_eq!(equal_equivalence.root_scale(), &Rational::from_parts(
+        &Integer::from(1_i64), &Integer::from(1_i64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("unit ratio"));
+    assert_eq!(scaled_equivalence.root_scale(), &Rational::from_parts(
+        &Integer::from(2_i64), &Integer::from(1_i64),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ).expect("scaled ratio"));
     assert_eq!(equal_equivalence.node(), scaled_equivalence.node());
 
     // Both packages carry one package name and differ only in the ratio: the
@@ -223,19 +282,25 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
                 .is_some_and(|name| name.as_str() == "sec")
         })
         .expect("the admitted sec unit");
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
     let quantity = Quantity::new(
-        Rational::from_integer(Integer::from(3_i64)),
+        Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(1_i64),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("integer ratio"),
         scaled_seconds.id(),
     );
     let resolved = scaled_context
         .unit_table()
         .resolve(&quantity)
         .expect("s resolves in the scaled unit table");
-    let converted = convert_quantity(
+    let converted = convert_bounded!(
         resolved,
         scaled_period.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut conversion_meter(),
     )
     .expect("the declared equivalence permits exact conversion");
     let filament_exact::Outcome::Completed(converted) = converted else {
@@ -244,8 +309,12 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
     assert_eq!(
         converted.value(),
         &ConvertedValue::Exact(
-            Rational::new(Integer::from(3_i64), Integer::from(2_i64))
-                .expect("2 is a nonzero denominator")
+            Rational::from_parts(
+                &Integer::from(3_i64),
+                &Integer::from(2_i64),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            ).expect("2 is a nonzero denominator")
         )
     );
 
@@ -268,33 +337,29 @@ fn dimension_equivalence_ratio_changes_body_not_identity_and_absence_refuses_con
                 .is_some_and(|name| name.as_str() == "sec")
         })
         .expect("sec exists without the relation");
-    assert!(!second.converts_to(first));
-    let quantity = Quantity::new(Rational::from_integer(Integer::from(3_i64)), second.id());
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    assert_eq!(
+        second.converts_to(first, fixture.bounds(), fixture.storage()),
+        Ok(false)
+    );
+    let quantity = Quantity::new(
+        Rational::from_parts(
+            &Integer::from(3_i64),
+            &Integer::from(1_i64),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("integer ratio"),
+        second.id(),
+    );
     let resolved = no_equivalence_context
         .unit_table()
         .resolve(&quantity)
         .expect("s resolves in the unit table");
-    assert!(convert_quantity(
+    assert!(convert_bounded!(
         resolved,
         first.quantity_unit(),
         &QuantityTarget::Exact,
-        &mut conversion_meter(),
     )
     .is_err());
-}
-
-fn conversion_meter() -> Meter {
-    Meter::new(ScalarLimits {
-        integer_bits: 4096,
-        decimal_digits: 4096,
-        scale_expansion: 4096,
-        text_input_bytes: 4096,
-        text_scalars: 4096,
-        normalized_scalars: 4096,
-        unit_edges: 4096,
-        value_occurrences: 4096,
-        work_units: 4096,
-        result_units: 4096,
-        projection_bytes: 4096,
-    })
 }

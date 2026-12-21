@@ -2,7 +2,7 @@
 //! The optional EN-1 ceiling through the public caller interface.
 
 use fsl_command::command::{accepted_settings, CommandLimits, MonitorPreparationLimits, RunRoute};
-use fsl_foundation::{setting::parse_operands, SettingLimits, SettingName, UsageCause};
+use fsl_foundation::{setting::parse_operands, SettingLimits, UsageCause};
 use ix_trace_rs::trace;
 
 const CEILING: &str = "model_check.spill_memory_ceiling_bytes";
@@ -17,7 +17,7 @@ fn spill_ceiling_is_a_positive_optional_analyze_and_routed_monitor_setting() {
 
     let operand = "model_check.spill_memory_ceiling_bytes=1024";
     let parsed = parse_operands([operand]).expect("the canonical EN-1 ceiling is a setting");
-    let &[(SettingName::Stage(setting), 1024)] = parsed.as_slice() else {
+    let &[(setting, 1024)] = parsed.as_slice() else {
         panic!("expected one exact stage operand: {parsed:?}");
     };
     assert_eq!(setting.name(), CEILING);

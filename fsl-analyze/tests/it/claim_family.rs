@@ -15,7 +15,7 @@ use crate::graph_world::{config_version, World, CONFIG_CONTRACT, REACHES_TWO};
 use crate::provider_test_support::CountingUnknownProvider;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::{Cancel, NodeKey, Origin, Role};
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::{
@@ -27,6 +27,9 @@ use fsl_analyze::claim_family::claim_family;
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::{DeclineCode, ProofRefusalCause, TerminalValue};
+use fsl_replay_base::test_support::{
+    fixture_bounds, fixture_origin, fixture_storage, prelude::FixtureContext,
+};
 use fsl_route::request::{ExtentClassification, ItemKind};
 use fsl_route::routing::RouteDisposition;
 use fsl_route::{Candidate, ManifestMembers, Mode, ProviderOrigin};
@@ -37,7 +40,7 @@ const PROBE: &str = "probe";
 
 /// The occurrence of `node` at `role`, ordinal `ordinal`.
 fn at(node: &NodeKey, role: &str, ordinal: u64) -> OccurrenceKey {
-    OccurrenceKey::new(node.clone(), Origin::new(Role::new(role), ordinal))
+    OccurrenceKey::new(node.clone(), fixture_origin(role, ordinal))
 }
 
 /// The key of the one node of `package` with `semantic_form` `form`.
@@ -76,6 +79,7 @@ fn settle(
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
     let record = {
+        let root = crate::route::TestRoot::new();
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -84,7 +88,8 @@ fn settle(
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -117,6 +122,7 @@ fn settle_many(
     let mut engines = Engines::default();
     engines.with(Engine::probe(PROBE)).expect("one engine");
     let records = {
+        let root = crate::route::TestRoot::new();
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -125,7 +131,8 @@ fn settle_many(
         analyze_items(
             &engines,
             items,
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -200,7 +207,7 @@ fn assert_family_read(
     assert_eq!(
         claim_family(package, ItemKind::Formula, claim),
         Some(family),
-        "{claim}"
+        "{claim:?}"
     );
     assert_engine_settled(&settle(package, 0, kind, ItemKind::Formula, claim), 0);
     let schedulability = settle(
@@ -364,20 +371,24 @@ fn a_bound_relations_model_and_code_claims_are_read_as_relation_claims() {
 fn the_operation_contract_arm_runs_a_relations_code_claim() {
     use fsl_analyze::analyze::contract_item;
     use fsl_analyze::contract_check::{manifest, ContractRequest};
-    use fsl_replay::contract_check::select_contract;
+    use fsl_engine_kernel::contract_selection::select_contract;
     use fsl_replay::{TerminalValue, UnavailabilityCause};
 
     let world = claims_world();
     let (_, code) = relation_claims(&world.package);
-    let request = select_contract(&world.package, &code).map(|selected| ContractRequest {
-        package: Some(&world.package),
-        input: None,
-        claim: selected,
-        subject: world.subject(&["a"], crate::counter::UNLIMITED).simulation,
-        abstract_subject: None,
-        max_cases: None,
-    });
+    let fixture = FixtureContext::new();
+    let request = select_contract(&world.package, &code, fixture.bounds(), fixture.storage())
+        .expect("the contract selection fits")
+        .map(|selected| ContractRequest {
+            package: Some(&world.package),
+            input: None,
+            claim: selected,
+            subject: world.subject(&["a"]).simulation,
+            abstract_subject: None,
+            max_cases: None,
+        });
     let record = {
+        let root = crate::route::TestRoot::new();
         let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
             fsl_analyze::analyze::DeadlineSupply::Unbounded,
         );
@@ -391,8 +402,10 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
                 &code,
                 request,
                 &[],
+                *fixture.bounds().limits(),
             )],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -499,7 +512,8 @@ fn derived_items_take_temporal_trace_from_their_item_kind_on_any_anchor() {
             .model_roots()
             .next()
             .expect("a model_root");
-        let anchor = OccurrenceKey::generated(root);
+        let anchor = OccurrenceKey::generated(root, fixture_bounds(), fixture_storage())
+            .expect("the derived anchor fits the route bounds");
         let settled = settle(
             package,
             0,
@@ -575,14 +589,17 @@ fn value_package() -> CheckedPackage {
 fn a_boolean_value_clause_is_read_on_its_expression_node() {
     let package = value_package();
     let graph = package.checker_record();
-    let mut claims = graph.occurrences().filter_map(|(node, origin, _)| {
+    let mut claims = graph
+        .occurrences(fixture_bounds(), fixture_storage())
+        .expect("the package occurrence traversal fits the route bounds")
+        .filter_map(|(node, origin, _)| {
         (origin.role().as_str() == "claim"
             && graph
                 .semantic_graph()
                 .node(node.clone())
                 .is_some_and(|node| node.node_tag() == fsl_semantics::check::NodeTag::Expression))
         .then_some(node)
-    });
+        });
     let clause = claims.next().expect("a Boolean expression claim");
     assert!(claims.next().is_none(), "one Boolean expression claim");
     let expression = graph
@@ -819,7 +836,7 @@ fn handoff_refusals_are_settled_after_claim_family_is_checked() {
             invalid_ambiguous(),
         ),
     ];
-    let subject = world.subject(&["a"], crate::counter::UNLIMITED);
+    let subject = world.subject(&["a"]);
     let binding = SubjectBinding {
         universe_selectors: Vec::new(),
         packages: subject.simulation.packages,

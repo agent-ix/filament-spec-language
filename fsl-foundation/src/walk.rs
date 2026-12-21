@@ -7,4 +7,4 @@ mod debug;
 mod fold;
 pub use debug::{debug_tree, DebugField, DebugNode};
 pub use filament_walk::{Denied as ReservationDenied, Refusal as ReservationRefusal, Reservation};
-pub use fold::{fold, fold_reserved, fold_with_funding, Entered, Flow, Fold, Kids};
+pub use fold::{fold, fold_reserved, Entered, Flow, Fold, Kids, StorageReservation};

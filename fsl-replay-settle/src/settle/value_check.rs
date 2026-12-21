@@ -84,18 +84,8 @@ pub(super) fn settle_value_outcome(
             TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source }),
             None,
         ),
-        ValueOutcome::Stopped(Stop::Meter(incomplete)) => (
-            TerminalRecord::incomplete(
-                index,
-                backend,
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::EvaluationMeter {
-                        counter: incomplete.limit_kind,
-                    },
-                    value: incomplete.limit,
-                    required: None,
-                },
-            ),
+        ValueOutcome::Stopped(Stop::Stopped(stop)) => (
+            TerminalRecord::incomplete(index, backend, IncompleteCause::Stopped { stop }),
             None,
         ),
         ValueOutcome::Stopped(Stop::Limit(limit)) => (

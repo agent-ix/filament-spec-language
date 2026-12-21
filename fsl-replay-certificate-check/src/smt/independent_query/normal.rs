@@ -28,25 +28,29 @@
 
 use ix_trace_rs::implements;
 
-use filament_exact::{Integer, NonZeroInteger};
+use filament_exact::{Integer, IntegerArithmetic, Stop};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
+use std::rc::Rc;
 
 use super::admission::fault;
 use super::script::{Comparison, Term};
+use crate::certificate::exact_ops::{self, Route};
 use fsl_eval::smt::SmtEncodingRefusal;
 
 impl Term {
-    /// This term in FR-315's refinement-query normal form.
+    /// This term in FR-315's refinement-query normal form, each literal
+    /// folded under `route`.
     ///
     /// The rewriting runs bottom up on the fold's heap stack, so a term of
     /// any depth normalizes on a small fixed native stack.
     ///
     /// # Errors
     ///
-    /// Faults when a rewrite finds fewer operands than its entry named.
+    /// Faults when a rewrite finds fewer operands than its entry named; the
+    /// route's stop as [`SmtEncodingRefusal::Stopped`].
     #[implements("FR-315-AC-56", "FR-315-AC-57")]
-    pub(super) fn normal(self) -> Result<Self, SmtEncodingRefusal> {
-        fold(&mut Normalizing, self)
+    pub(super) fn normal(self, route: &dyn Route) -> Result<Self, SmtEncodingRefusal> {
+        fold(&mut Normalizing { route }, self)
     }
 
     fn constant_value(&self) -> Option<bool> {
@@ -55,6 +59,16 @@ impl Term {
             _ => None,
         }
     }
+}
+
+/// The integer literal `value`.
+fn literal(value: Integer) -> Term {
+    Term::Int(Rc::new(value))
+}
+
+/// One integer operation under `route`.
+fn exact(operation: IntegerArithmetic<'_>, route: &dyn Route) -> Result<Integer, Stop> {
+    exact_ops::integer(operation, route)
 }
 
 /// What a term rewrites to once its sub-terms are normal.
@@ -68,16 +82,18 @@ enum Rewrite {
     Add,
     Subtract,
     Negate,
-    Scale(Integer),
-    Modulo(Integer),
+    Scale(Rc<Integer>),
+    Modulo(Rc<Integer>),
     If,
 }
 
 /// [`Term::normal`] as a fold: a term's sub-terms are moved out on entry and
 /// normalized first, and its rewrite combines them on exit.
-struct Normalizing;
+struct Normalizing<'r> {
+    route: &'r dyn Route,
+}
 
-impl Fold for Normalizing {
+impl Fold for Normalizing<'_> {
     type Node = Term;
     type Frame = Rewrite;
     type Out = Term;
@@ -100,10 +116,8 @@ impl Fold for Normalizing {
             Term::Add(_) => Rewrite::Add,
             Term::Subtract(..) => Rewrite::Subtract,
             Term::Negate(_) => Rewrite::Negate,
-            Term::Scale(factor, _) => Rewrite::Scale(std::mem::replace(factor, Integer::zero())),
-            Term::Modulo(_, divisor) => {
-                Rewrite::Modulo(std::mem::replace(divisor, Integer::zero()))
-            }
+            Term::Scale(factor, _) => Rewrite::Scale(Rc::clone(factor)),
+            Term::Modulo(_, divisor) => Rewrite::Modulo(Rc::clone(divisor)),
             Term::If(..) => Rewrite::If,
         };
         term.take_operands(kids);
@@ -111,6 +125,7 @@ impl Fold for Normalizing {
     }
 
     fn exit(&mut self, rewrite: Rewrite, kids: &mut [Term]) -> Result<Term, SmtEncodingRefusal> {
+        let route = self.route;
         // The rewrite of a variant takes exactly the sub-terms entry named.
         let next = &mut kids.iter_mut().map(Term::take);
         let mut operand = || {
@@ -127,20 +142,20 @@ impl Fold for Normalizing {
             }
             Rewrite::Equal => {
                 let left = operand()?;
-                equality(left, operand()?)
+                equality(left, operand()?, route)?
             }
             Rewrite::Compare(op) => {
                 let left = operand()?;
-                comparison(op, left, operand()?)
+                comparison(op, left, operand()?, route)?
             }
-            Rewrite::Add => linear_form(sum(next)),
+            Rewrite::Add => linear_form(sum(next, route)?, route)?,
             Rewrite::Subtract => {
                 let left = operand()?;
-                linear_form(difference(left, operand()?))
+                linear_form(difference(left, operand()?, route)?, route)?
             }
-            Rewrite::Negate => linear_form(opposite(operand()?)),
-            Rewrite::Scale(factor) => linear_form(product(factor, operand()?)),
-            Rewrite::Modulo(divisor) => remainder(operand()?, divisor),
+            Rewrite::Negate => linear_form(opposite(operand()?, route)?, route)?,
+            Rewrite::Scale(factor) => linear_form(product(factor, operand()?, route)?, route)?,
+            Rewrite::Modulo(divisor) => remainder(operand()?, divisor, route)?,
             Rewrite::If => {
                 let condition = operand()?;
                 let then = operand()?;
@@ -193,195 +208,233 @@ fn junction(conjunction: bool, terms: impl IntoIterator<Item = Term>) -> Term {
 }
 
 /// `(= l r)` of normal `l` and `r`.
-fn equality(left: Term, right: Term) -> Term {
+fn equality(left: Term, right: Term, route: &dyn Route) -> Result<Term, Stop> {
     if left == right {
-        return Term::Bool(true);
+        return Ok(Term::Bool(true));
     }
     match (left.constant_value(), right.constant_value()) {
-        (Some(l), Some(r)) => return Term::Bool(l == r),
-        (Some(value), None) => return if value { right } else { negation(right) },
-        (None, Some(value)) => return if value { left } else { negation(left) },
+        (Some(l), Some(r)) => return Ok(Term::Bool(l == r)),
+        (Some(value), None) => return Ok(if value { right } else { negation(right) }),
+        (None, Some(value)) => return Ok(if value { left } else { negation(left) }),
         (None, None) => {}
     }
     if let (Term::Int(l), Term::Int(r)) = (&left, &right) {
-        return Term::Bool(l == r);
+        return Ok(Term::Bool(l == r));
     }
-    let (left, right) = shifted(left, right);
-    Term::Equal(Box::new(left), Box::new(right))
+    let (left, right) = shifted(left, right, route)?;
+    Ok(Term::Equal(Box::new(left), Box::new(right)))
 }
 
 /// `(op l r)` of normal `l` and `r`.
-fn comparison(op: Comparison, left: Term, right: Term) -> Term {
+fn comparison(op: Comparison, left: Term, right: Term, route: &dyn Route) -> Result<Term, Stop> {
     if let (Term::Int(l), Term::Int(r)) = (&left, &right) {
-        return Term::Bool(match op {
+        return Ok(Term::Bool(match op {
             Comparison::Less => l < r,
             Comparison::LessOrEqual => l <= r,
             Comparison::Greater => l > r,
             Comparison::GreaterOrEqual => l >= r,
-        });
+        }));
     }
     if left == right {
-        return Term::Bool(matches!(
+        return Ok(Term::Bool(matches!(
             op,
             Comparison::LessOrEqual | Comparison::GreaterOrEqual
-        ));
+        )));
     }
-    let (left, right) = shifted(left, right);
-    Term::Compare(op, Box::new(left), Box::new(right))
+    let (left, right) = shifted(left, right, route)?;
+    Ok(Term::Compare(op, Box::new(left), Box::new(right)))
 }
 
 /// A relation's sides with a sum's last literal summand moved to a literal
 /// on the other side: `(+ t c) ~ d` is `t ~ d-c`, `d ~ (+ t c)` is
 /// `d-c ~ t`.
-fn shifted(mut left: Term, mut right: Term) -> (Term, Term) {
-    match (&mut left, &mut right) {
+fn shifted(mut left: Term, mut right: Term, route: &dyn Route) -> Result<(Term, Term), Stop> {
+    Ok(match (&mut left, &mut right) {
         (Term::Add(terms), Term::Int(bound)) => {
-            let (rest, moved) = split_literal(std::mem::take(terms));
-            (rest, Term::Int(bound.sub(&moved)))
+            let (rest, moved) = split_literal(std::mem::take(terms), route)?;
+            (
+                rest,
+                literal(exact(IntegerArithmetic::Subtract(bound, &moved), route)?),
+            )
         }
         (Term::Int(bound), Term::Add(terms)) => {
-            let (rest, moved) = split_literal(std::mem::take(terms));
-            (Term::Int(bound.sub(&moved)), rest)
+            let (rest, moved) = split_literal(std::mem::take(terms), route)?;
+            (
+                literal(exact(IntegerArithmetic::Subtract(bound, &moved), route)?),
+                rest,
+            )
         }
         _ => (left, right),
-    }
+    })
 }
 
 /// A normal sum's non-literal part and its literal summand (0 when it has
 /// none).
-fn split_literal(mut terms: Vec<Term>) -> (Term, Integer) {
+fn split_literal(mut terms: Vec<Term>, route: &dyn Route) -> Result<(Term, Rc<Integer>), Stop> {
     let moved = match terms.last() {
         Some(Term::Int(value)) => {
-            let value = value.clone();
+            let value = Rc::clone(value);
             terms.pop();
             value
         }
-        _ => Integer::zero(),
+        _ => Rc::new(Integer::zero()),
     };
-    (sum(terms), moved)
+    Ok((sum(terms, route)?, moved))
 }
 
 /// The sum of normal `terms`.
-fn sum(terms: impl IntoIterator<Item = Term>) -> Term {
+fn sum(terms: impl IntoIterator<Item = Term>, route: &dyn Route) -> Result<Term, Stop> {
     let mut kept = Vec::new();
-    let mut literal = Integer::zero();
+    let mut constant = Integer::zero();
     let mut pending: Vec<Term> = terms.into_iter().collect();
     pending.reverse();
     while let Some(mut term) = pending.pop() {
         match &mut term {
             Term::Add(inner) => pending.extend(std::mem::take(inner).into_iter().rev()),
-            Term::Int(value) => literal = literal.add(value),
+            Term::Int(value) => constant = exact(IntegerArithmetic::Add(&constant, value), route)?,
             _ => kept.push(term),
         }
     }
-    if !literal.is_zero() {
-        kept.push(Term::Int(literal));
+    if !constant.is_zero() {
+        kept.push(literal(constant));
     }
-    match kept.len() {
-        0 => Term::Int(Integer::zero()),
+    Ok(match kept.len() {
+        0 => literal(Integer::zero()),
         1 => kept.remove(0),
         2 => {
             let mut second = kept.remove(1);
             let first = kept.remove(0);
             match &mut second {
-                Term::Negate(subtrahend) => difference(first, subtrahend.take()),
+                Term::Negate(subtrahend) => difference(first, subtrahend.take(), route)?,
                 _ => Term::Add(vec![first, second]),
             }
         }
         _ => Term::Add(kept),
-    }
+    })
 }
 
 /// `(- t)` of a normal `t`.
-fn opposite(mut term: Term) -> Term {
-    match &mut term {
-        Term::Int(value) => Term::Int(value.neg()),
+fn opposite(mut term: Term, route: &dyn Route) -> Result<Term, Stop> {
+    Ok(match &mut term {
+        Term::Int(value) => literal(exact(IntegerArithmetic::Negate(value), route)?),
         Term::Negate(twice) => twice.take(),
         _ => Term::Negate(Box::new(term)),
-    }
+    })
 }
 
 /// `(mod t divisor)` of a normal `t`: SMT-LIB's Euclidean remainder, in
 /// `[0, |divisor|)`, when `t` is a literal and `divisor` is not 0.
-fn remainder(term: Term, divisor: Integer) -> Term {
-    let magnitude = divisor.abs();
-    match (&term, NonZeroInteger::try_from(&magnitude)) {
-        (Term::Int(value), Ok(modulus)) => Term::Int(value.div_mod_floor(modulus).1),
-        _ => Term::Modulo(Box::new(term), divisor),
+fn remainder(term: Term, divisor: Rc<Integer>, route: &dyn Route) -> Result<Term, Stop> {
+    let Term::Int(value) = &term else {
+        return Ok(Term::Modulo(Box::new(term), divisor));
+    };
+    if divisor.is_zero() {
+        return Ok(Term::Modulo(Box::new(term), divisor));
     }
+    // The floor remainder by `|divisor|` is in `[0, |divisor|)`.
+    let magnitude = if divisor.is_negative() {
+        exact(IntegerArithmetic::Negate(&divisor), route)?
+    } else {
+        exact_ops::copy_integer(&divisor, route)?
+    };
+    let (_, rest) = exact_ops::floor_div_mod(value, &magnitude, route)?;
+    Ok(literal(rest))
 }
 
 /// `(- l r)` of normal `l` and `r`.
-fn difference(left: Term, right: Term) -> Term {
-    match (&left, &right) {
-        (Term::Int(l), Term::Int(r)) => Term::Int(l.sub(r)),
+fn difference(left: Term, right: Term, route: &dyn Route) -> Result<Term, Stop> {
+    Ok(match (&left, &right) {
+        (Term::Int(l), Term::Int(r)) => literal(exact(IntegerArithmetic::Subtract(l, r), route)?),
         (_, Term::Int(r)) if r.is_zero() => left,
-        (Term::Int(l), _) if l.is_zero() => opposite(right),
-        _ if left == right => Term::Int(Integer::zero()),
+        (Term::Int(l), _) if l.is_zero() => opposite(right, route)?,
+        _ if left == right => literal(Integer::zero()),
         _ => Term::Subtract(Box::new(left), Box::new(right)),
-    }
+    })
 }
 
 /// `(* factor t)` of a normal `t`: a nested product multiplies into
 /// `factor`, one layer per turn of the loop.
-fn product(mut factor: Integer, mut term: Term) -> Term {
+fn product(mut factor: Rc<Integer>, mut term: Term, route: &dyn Route) -> Result<Term, Stop> {
     loop {
         if factor.is_zero() {
-            return Term::Int(Integer::zero());
+            return Ok(literal(Integer::zero()));
         }
-        if factor == Integer::one() {
-            return term;
+        if *factor == Integer::one() {
+            return Ok(term);
         }
         match &mut term {
-            Term::Int(value) => return Term::Int(factor.mul(value)),
+            Term::Int(value) => {
+                return Ok(literal(exact(
+                    IntegerArithmetic::Multiply(&factor, value),
+                    route,
+                )?))
+            }
             Term::Scale(inner, base) => {
-                factor = factor.mul(inner);
+                factor = Rc::new(exact(IntegerArithmetic::Multiply(&factor, inner), route)?);
                 term = base.take();
             }
-            _ => return Term::Scale(factor, Box::new(term)),
+            _ => return Ok(Term::Scale(factor, Box::new(term))),
         }
     }
 }
 
-/// Collect an integer-linear expression into coefficients of its atoms.
+/// Collect an integer-linear expression into coefficients of its atoms,
+/// each coefficient computed under `route`.
 /// Unsupported arithmetic shapes remain opaque atoms, and no product of two
 /// non-constant terms is formed.
-fn linear_form(term: Term) -> Term {
+fn linear_form(term: Term, route: &dyn Route) -> Result<Term, Stop> {
     // Each pending entry is a sub-term and the coefficient it is read at;
     // operands are pushed last first, so they are taken left to right.
     let mut atoms: Vec<(Term, Integer)> = Vec::new();
     let mut constant = Integer::zero();
-    let mut pending = vec![(term, Integer::one())];
+    let mut pending = vec![(term, Rc::new(Integer::one()))];
     while let Some((mut term, factor)) = pending.pop() {
         if factor.is_zero() {
             continue;
         }
         match &mut term {
-            Term::Int(value) => constant = constant.add(&factor.mul(value)),
+            Term::Int(value) => {
+                let scaled = exact(IntegerArithmetic::Multiply(&factor, value), route)?;
+                constant = exact(IntegerArithmetic::Add(&constant, &scaled), route)?;
+            }
             Term::Add(terms) => pending.extend(
                 std::mem::take(terms)
                     .into_iter()
                     .rev()
-                    .map(|term| (term, factor.clone())),
+                    .map(|term| (term, Rc::clone(&factor))),
             ),
             Term::Subtract(left, right) => {
-                pending.push((right.take(), factor.neg()));
+                let negative = exact(IntegerArithmetic::Negate(&factor), route)?;
+                pending.push((right.take(), Rc::new(negative)));
                 pending.push((left.take(), factor));
             }
-            Term::Negate(inner) => pending.push((inner.take(), factor.neg())),
-            Term::Scale(scale, inner) => pending.push((inner.take(), factor.mul(scale))),
+            Term::Negate(inner) => {
+                let negative = exact(IntegerArithmetic::Negate(&factor), route)?;
+                pending.push((inner.take(), Rc::new(negative)));
+            }
+            Term::Scale(scale, inner) => {
+                let scaled = exact(IntegerArithmetic::Multiply(&factor, scale), route)?;
+                pending.push((inner.take(), Rc::new(scaled)));
+            }
             _ => {
                 if let Some((_, coefficient)) = atoms.iter_mut().find(|(seen, _)| *seen == term) {
-                    *coefficient = coefficient.add(&factor);
+                    *coefficient = exact(IntegerArithmetic::Add(coefficient, &factor), route)?;
                 } else {
-                    atoms.push((term, factor));
+                    exact_ops::growth(&mut atoms, 1, route)?;
+                    atoms.push((term, exact_ops::copy_integer(&factor, route)?));
                 }
             }
         }
     }
-    atoms.sort_by(|(left, _), (right, _)| left.text().as_bytes().cmp(right.text().as_bytes()));
-    let mut terms = Vec::new();
+    // Atoms in the byte order of their printing.
+    let mut printed = Vec::new();
+    exact_ops::growth(&mut printed, atoms.len(), route)?;
     for (atom, coefficient) in atoms {
+        printed.push((atom.text(route)?, atom, coefficient));
+    }
+    printed.sort_by(|(left, ..), (right, ..)| left.as_bytes().cmp(right.as_bytes()));
+    let mut terms = Vec::new();
+    for (_, atom, coefficient) in printed {
         if coefficient.is_zero() {
             continue;
         }
@@ -390,14 +443,14 @@ fn linear_form(term: Term) -> Term {
         } else if coefficient == Integer::from(-1_i64) {
             Term::Negate(Box::new(atom))
         } else {
-            Term::Scale(coefficient, Box::new(atom))
+            Term::Scale(Rc::new(coefficient), Box::new(atom))
         });
     }
     if !constant.is_zero() {
-        terms.push(Term::Int(constant));
+        terms.push(literal(constant));
     }
-    match terms.len() {
-        0 => Term::Int(Integer::zero()),
+    Ok(match terms.len() {
+        0 => literal(Integer::zero()),
         1 => terms.remove(0),
         2 => {
             let mut second = terms.remove(1);
@@ -407,13 +460,13 @@ fn linear_form(term: Term) -> Term {
                     if is_unit_coefficient(positive) =>
                 {
                     let negative = negative.take();
-                    difference(positive.take(), negative)
+                    difference(positive.take(), negative, route)?
                 }
                 _ => Term::Add(vec![first, second]),
             }
         }
         _ => Term::Add(terms),
-    }
+    })
 }
 
 /// Whether `term` is an atom printed with coefficient +1 by the linear form.

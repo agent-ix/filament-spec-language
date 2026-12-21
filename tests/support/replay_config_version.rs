@@ -25,7 +25,10 @@ pub(crate) fn config_version_unit_and_packages(
 pub(crate) fn config_version_unit_and_packages_for(
     document: Vec<u8>,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\

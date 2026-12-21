@@ -7,18 +7,19 @@
 use crate::prob_world::{self, World};
 use crate::probability_forgery_support::check;
 use base64::Engine as _;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{
-    analyze_items, claim_binding, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
+    analyze_items, claim_identity, exact_probabilistic_item, AnalyzeRecord, Engines,
 };
 use fsl_replay::{
     ExactOrBounds, ExactProbabilityCertificateCheck, IncompleteCause, ModelCheckLimits,
     ProbabilityCertificateLocus, ProbabilityCertificateRule, ProofBasis, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_less, fixture_rational, fixture_sub};
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
 }
 
 /// Two loops over `phase`, one operation each: `fast` from 0 and `slow` from
@@ -279,13 +280,16 @@ pub(crate) fn run(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("EN-5 registers"),
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             request,
+            output_limits.value,
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -360,9 +364,9 @@ fn assert_entries(basis: &ProofBasis, values: &[Rational], claim_value: &Rationa
             entries,
             ..
         } if !exact => {
-            assert!(lower.value() <= claim_value);
+            assert!(!fixture_less(claim_value, lower.value()));
             assert!(
-                matches!(upper, fsl_replay::ExactBound::Finite(upper) if upper.value() >= claim_value)
+                matches!(upper, fsl_replay::ExactBound::Finite(upper) if !fixture_less(upper.value(), claim_value))
             );
             entries
         }
@@ -374,9 +378,9 @@ fn assert_entries(basis: &ProofBasis, values: &[Rational], claim_value: &Rationa
         match &entry.value {
             ExactOrBounds::Exact { value: offered } => assert_eq!(offered.value(), value),
             ExactOrBounds::Bounds { lower, upper } => {
-                assert!(lower.value() <= value);
+                assert!(!fixture_less(value, lower.value()));
                 assert!(
-                    matches!(upper, fsl_replay::ExactBound::Finite(upper) if upper.value() >= value)
+                    matches!(upper, fsl_replay::ExactBound::Finite(upper) if !fixture_less(upper.value(), value))
                 );
             }
         }
@@ -454,7 +458,8 @@ fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
             };
             let (lower, upper) = (lower.value(), upper.value());
             assert!(
-                *lower <= value && value <= *upper && upper.sub(lower) <= ratio(1, 8),
+                !fixture_less(&value, lower) && !fixture_less(upper, &value)
+                    && !fixture_less(&ratio(1, 8), &fixture_sub(upper, lower)),
                 "{order:?} {name}: {lower:?} {value:?} {upper:?}"
             );
             let other_root = if name == "AtLeast" {
@@ -463,7 +468,7 @@ fn qsl4498_a_reachability_precision_budget_reports_the_claim_ends() {
                 ratio(1, 2)
             };
             assert!(
-                other_root < *lower || *upper < other_root,
+                fixture_less(&other_root, lower) || fixture_less(upper, &other_root),
                 "{order:?} {name}: the aggregate encloses only the least-favourable root's value"
             );
         }
@@ -484,11 +489,14 @@ fn qsl4498_long_run_exact_entries_keep_both_roots_in_both_modes() {
                 let record = run(&world, name, |_| {});
                 let (basis, _) = proved(&record);
                 assert_entries(basis, &values, &aggregate, true);
-                let system =
-                    fsl_eval::simulation::model::ModelSystem::new(world.subject().simulation)
-                        .expect("the initial binding is independently admitted");
-                let binding = claim_binding(&system, world.claim(name))
-                    .expect("one binding")
+                let root = crate::route::TestRoot::new();
+                let mut exec = root.exec();
+                let system = fsl_eval::simulation::model::ModelSystem::new(
+                    world.subject().simulation,
+                    &mut exec,
+                )
+                .expect("the initial binding is independently admitted");
+                let binding = crate::prob_world::fixture_claim_binding(&system, world.claim(name))
                     .expect("the claim has its authored over binding")
                     .reference;
                 let ProofBasis::ExactValue { entries, .. } = basis else {
@@ -579,26 +587,32 @@ fn a_cyclic_until_witness_naming_a_satisfying_initial_state_misses_the_threshold
             ),
             "{record:#?}"
         );
-        let mut witness = record
+        let evidence = record
             .probabilistic_counterexample
+            .as_ref()
             .unwrap()
-            .evidence()
-            .clone();
+            .evidence();
+        let mut witness = crate::state_probabilistic_replay::copy_witness(&world, evidence);
         let checker = world.checker();
         let limits = fsl_replay::ExactProbLimits::default();
         assert!(matches!(
             checker.replay_witness(&witness.item, &witness, &limits, &Cancel::new()),
             Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
         ));
-        let system = ModelSystem::new(world.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            world.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let good = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .unwrap()
             .remove(order.iter().position(|phase| *phase == 2).unwrap());
         let raw = system
             .state_key(
                 &good,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &crate::route::TestRoot::new().exec(),
             )
             .unwrap()
             .0;
@@ -697,7 +711,7 @@ fn qsl4498_a_finite_horizon_precision_budget_reports_the_claim_ends() {
                 wrong.push(format!("{order:?} {name}: {terminal:?}"));
                 continue;
             };
-            if !(*lower.value() <= value && value <= *upper.value()) {
+            if fixture_less(&value, lower.value()) || fixture_less(upper.value(), &value) {
                 wrong.push(format!(
                     "{order:?} {name}: {:?} .. {:?} misses {value:?}",
                     lower.value(),
@@ -769,10 +783,13 @@ fn qsl4498_reward_entries_cover_both_orders_modes_and_single_root_controls() {
                     .map(|phase| ratio(if *phase == 0 { 40 } else { 10 }, 1))
                     .collect::<Vec<_>>();
                 let ceiling = if order == [2] { "Capped" } else { "Ceiling" };
-                for (name, aggregate) in [
-                    ("Floor", values.iter().min().unwrap()),
-                    (ceiling, values.iter().max().unwrap()),
-                ] {
+                let floor = values.iter().fold(&values[0], |best, value| {
+                    if fixture_less(value, best) { value } else { best }
+                });
+                let maximum = values.iter().fold(&values[0], |best, value| {
+                    if fixture_less(best, value) { value } else { best }
+                });
+                for (name, aggregate) in [("Floor", floor), (ceiling, maximum)] {
                     let record = run(&world, name, |limits| limits.max_rational_bits = bits);
                     let (basis, document) = proved(&record);
                     // The single cost-10 control fits the five-bit exact budget;

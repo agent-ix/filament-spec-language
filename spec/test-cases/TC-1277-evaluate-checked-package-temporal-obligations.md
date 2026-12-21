@@ -86,7 +86,7 @@ independently of the evaluator's output.
     holds(p)` with `p` true at position 0 and then unvalued there. Require
     the subjects to differ only in `occurrence`, each withdrawn value to give
     a missing valuation at its position and atom, `occurrence-unknown` and
-    `valuation-atom-unknown` with an empty charge log, and `True` with
+    `valuation-atom-unknown` before evaluation and with no result, and `True` with
     `ClosedScope` and support at 0 and 1, then no truth and a missing
     valuation at position 0, never `false`. Tag the tests with the criterion
     they assert and `TC-1277`.

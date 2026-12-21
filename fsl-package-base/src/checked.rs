@@ -12,6 +12,9 @@ pub struct EmitLimits {
     /// Inclusive canonical byte count of one package (`emit.output_bytes`),
     /// used as given, including zero.
     pub output_bytes: u64,
+    /// Projected nodes one request's checked authoring output admits
+    /// (`output.projected_nodes`), used as given, including zero.
+    pub projected_nodes: u64,
     /// Work for one consuming-use metadata construction, across all roots.
     pub use_location_work_units: u64,
     /// Logical ownership for that producer's rows, copies and scratch data.
@@ -29,6 +32,7 @@ impl EmitLimits {
     pub const fn new(output_bytes: u64) -> Self {
         Self {
             output_bytes,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             use_location_work_units: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS,
             use_location_storage: fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE,
             read: None,
@@ -59,6 +63,13 @@ impl EmitLimits {
         self
     }
 
+    /// These limits with `output.projected_nodes` set to `bound`.
+    #[must_use]
+    pub const fn with_projected_nodes(mut self, bound: u64) -> Self {
+        self.projected_nodes = bound;
+        self
+    }
+
     /// State the original caller's independent producer allowances.
     #[must_use]
     #[implements("FR-255-AC-50")]
@@ -83,12 +94,16 @@ impl EmitLimits {
     }
 }
 
-/// FR-255: the `emit.output_bytes` setting.
+/// FR-255: the `emit.output_bytes` and `output.projected_nodes` settings.
 #[cfg(feature = "std")]
 impl fsl_foundation::SettingLimits for EmitLimits {
     fn bounds(&self) -> Vec<(fsl_foundation::Setting, u64)> {
         vec![
             (fsl_foundation::Setting::EmitOutputBytes, self.output_bytes),
+            (
+                fsl_foundation::Setting::OutputProjectedNodes,
+                self.projected_nodes,
+            ),
             (
                 fsl_foundation::Setting::EmitUseLocationWorkUnits,
                 self.use_location_work_units,
@@ -103,6 +118,7 @@ impl fsl_foundation::SettingLimits for EmitLimits {
     fn set_bound(&mut self, setting: fsl_foundation::Setting, bound: u64) -> bool {
         match setting {
             fsl_foundation::Setting::EmitOutputBytes => self.output_bytes = bound,
+            fsl_foundation::Setting::OutputProjectedNodes => self.projected_nodes = bound,
             fsl_foundation::Setting::EmitUseLocationWorkUnits => {
                 self.use_location_work_units = bound
             }

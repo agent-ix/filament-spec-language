@@ -20,13 +20,10 @@
 
 use filament_eval::FamilyOutcome;
 use filament_eval::{CallFailure, Evaluation};
-use filament_exact::{Integer, Meter, Outcome, ScalarLimits};
+use filament_exact::{CancelCause, Integer, Outcome};
 use filament_exact::{Value, ValueType};
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use filament_semantic_value::location::{
-    ExpressionLocation as Location, ExpressionOwner as Origin,
-};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{BinaryOperator, Expression, FunctionDeclaration};
 use fsl_foundation::QualifiedName;
@@ -35,6 +32,9 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckCause, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
+
+use crate::support::kernel::same_outcome;
+use crate::support::route;
 
 /// FR-090: `CheckedPackage::call`/`evaluate` return `Evaluation { outcome:
 /// FamilyOutcome, .. }` (FR-090-OQ-3, ruled option A); every fixture in this
@@ -46,20 +46,6 @@ fn evaluated(evaluation: Evaluation) -> filament_exact::Outcome<Value> {
         other => panic!("expected FamilyOutcome::Evaluated(_), got {other:?}"),
     }
 }
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 /// One parameter, no `let`: the minimal shape.
 fn function_one() -> FunctionDeclaration {
@@ -177,20 +163,23 @@ fn evaluate_refuses_expression_from_another_checked_graph() {
     let package_b = link(graph_b);
     let objects = ObjectEnvironment::default();
 
-    let mut meter_a = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+
+    let mut ctx_a = route::root(&bounds);
     let Outcome::Completed(Value::Integer(value)) = evaluated(
         package_a
-            .evaluate(&expression_a, Vec::new(), &objects, &mut meter_a)
+            .evaluate(&expression_a, Vec::new(), &objects, &mut ctx_a)
             .expect("an expression evaluates through its own package"),
     ) else {
         panic!("an expression evaluates through its own package");
     };
     assert_eq!(value, Integer::from(7_i64));
 
-    let mut meter = Meter::new(UNLIMITED);
-    let meter_before = meter.clone();
+    let bounds = route::bounds();
+
+    let mut ctx = route::root(&bounds);
     let failure = package_b
-        .evaluate(&expression_a, Vec::new(), &objects, &mut meter)
+        .evaluate(&expression_a, Vec::new(), &objects, &mut ctx)
         .expect_err("a foreign checked expression must be refused before evaluation");
     let CallFailure::Admission(failure) = failure else {
         panic!("foreign expression must be a typed admission refusal: {failure:?}");
@@ -200,12 +189,13 @@ fn evaluate_refuses_expression_from_another_checked_graph() {
     };
     assert_eq!(record.record.catalog.code(), "invalid_runtime_input");
     assert_eq!(record.record.catalog.cause(), "foreign-checked-expression");
-    assert_eq!(meter, meter_before, "the refusal must not charge the meter");
 
-    let mut meter_b = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+
+    let mut ctx_b = route::root(&bounds);
     let Outcome::Completed(Value::Integer(value)) = evaluated(
         package_b
-            .evaluate(&expression_b, Vec::new(), &objects, &mut meter_b)
+            .evaluate(&expression_b, Vec::new(), &objects, &mut ctx_b)
             .expect("package B's own expression evaluates"),
     ) else {
         panic!("package B's own expression evaluates");
@@ -242,41 +232,47 @@ fn call_resolves_by_name_regardless_of_declaration_order() {
                 )
                 .unwrap(),
         );
-        let mut meter = Meter::new(UNLIMITED);
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let one = package
             .call(
-                &QualifiedName::unqualified("one").unwrap(),
+                &QualifiedName::unqualified(
+                    "one",
+                    &crate::support::kernel::bounds(),
+                    &crate::support::kernel::storage(),
+                )
+                .unwrap(),
                 vec![Value::Integer(Integer::from(5_i64))],
                 &objects,
-                &mut meter,
+                &mut ctx,
             )
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(one)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(5_i64)))
-            )
-        );
-        let mut meter = Meter::new(UNLIMITED);
+        assert!(same_outcome(
+            &evaluated(one),
+            &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+        ));
+        let bounds = route::bounds();
+        let mut ctx = route::root(&bounds);
         let two = package
             .call(
-                &QualifiedName::unqualified("two").unwrap(),
+                &QualifiedName::unqualified(
+                    "two",
+                    &crate::support::kernel::bounds(),
+                    &crate::support::kernel::storage(),
+                )
+                .unwrap(),
                 vec![
                     Value::Integer(Integer::from(3_i64)),
                     Value::Integer(Integer::from(4_i64)),
                 ],
                 &objects,
-                &mut meter,
+                &mut ctx,
             )
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(two)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(7_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(two),
+            &Outcome::Completed(Value::Integer(Integer::from(7_i64)))
+        ));
     }
 }
 
@@ -325,29 +321,27 @@ fn evaluated_call_slots_are_stable_across_declaration_order() {
             .unwrap();
         let package = link(graph);
 
-        let mut meter = Meter::new(UNLIMITED);
-        let one = package
-            .evaluate(&call_one, Vec::new(), &objects, &mut meter)
-            .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(one)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(5_i64)))
-            )
-        );
+        let bounds = route::bounds();
 
-        let mut meter = Meter::new(UNLIMITED);
-        let two = package
-            .evaluate(&call_two, Vec::new(), &objects, &mut meter)
+        let mut ctx = route::root(&bounds);
+        let one = package
+            .evaluate(&call_one, Vec::new(), &objects, &mut ctx)
             .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(two)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(7_i64)))
-            )
-        );
+        assert!(same_outcome(
+            &evaluated(one),
+            &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+        ));
+
+        let bounds = route::bounds();
+
+        let mut ctx = route::root(&bounds);
+        let two = package
+            .evaluate(&call_two, Vec::new(), &objects, &mut ctx)
+            .unwrap();
+        assert!(same_outcome(
+            &evaluated(two),
+            &Outcome::Completed(Value::Integer(Integer::from(7_i64)))
+        ));
     }
 }
 
@@ -385,12 +379,18 @@ fn call_to_an_unknown_function_is_refused() {
             .unwrap(),
     );
     let objects = ObjectEnvironment::default();
-    let mut meter = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     let result = package.call(
-        &QualifiedName::unqualified("missing").unwrap(),
+        &QualifiedName::unqualified(
+            "missing",
+            &crate::support::kernel::bounds(),
+            &crate::support::kernel::storage(),
+        )
+        .unwrap(),
         vec![Value::Integer(Integer::from(1_i64))],
         &objects,
-        &mut meter,
+        &mut ctx,
     );
     assert!(matches!(
         result,
@@ -398,14 +398,13 @@ fn call_to_an_unknown_function_is_refused() {
     ));
 }
 
-/// `CheckedPackage::call` charges the top-level call's own
-/// `function.call` to the caller's meter. `one(a) = a` makes no other
-/// charge, so each call adds exactly one `function.call` to `meter`, and two
-/// calls on one meter accumulate. A charge to a meter `call` created and
-/// dropped would leave `meter` empty.
+/// `CheckedPackage::call` runs the top-level call on the caller's context:
+/// a context over a cancelled handle stops the call, which a context the call
+/// created for itself would not, and two calls of `one(a) = a` on one live
+/// context both complete.
 #[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
 #[test]
-fn call_charges_the_top_level_function_call_to_the_callers_meter() {
+fn call_runs_the_top_level_function_call_on_the_callers_context() {
     let objects = ObjectEnvironment::default();
     let package = link(
         declarations(vec![function_one()])
@@ -416,112 +415,94 @@ fn call_charges_the_top_level_function_call_to_the_callers_meter() {
             )
             .unwrap(),
     );
-    let mut meter = Meter::new(UNLIMITED);
-    for calls in 1..=2_u64 {
-        let one = package
-            .call(
-                &QualifiedName::unqualified("one").unwrap(),
-                vec![Value::Integer(Integer::from(5_i64))],
-                &objects,
-                &mut meter,
-            )
-            .unwrap();
-        assert_eq!(
-            format!("{:?}", evaluated(one)),
-            format!(
-                "{:?}",
-                Outcome::Completed(Value::Integer(Integer::from(5_i64)))
-            )
-        );
-        assert_eq!(meter.admission_count(), calls);
-        assert_eq!(meter.consumed(filament_exact::LimitKind::WorkUnits), calls);
-    }
-    assert_eq!(
-        crate::support::admitted_charge_points(&meter),
-        [filament_exact::ChargePoint::FunctionCall; 2]
-    );
-}
-
-/// The top-level charge carries over between calls on one meter.
-/// With one work unit, the first call of `one(5)` spends it and completes;
-/// the second call's own `function.call` is denied before any node runs, so
-/// its `Incomplete` names `FunctionCall` at the function's root call site.
-#[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
-#[test]
-fn a_second_call_on_a_spent_meter_is_denied_at_its_function_call() {
-    let objects = ObjectEnvironment::default();
-    let package = link(
-        declarations(vec![function_one()])
-            .check(
-                CheckMode::Linked,
-                CheckingLimits::default(),
-                &fsl_eval::value::S6aRewardEvaluator,
+    let call = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
+        package.call(
+            &QualifiedName::unqualified(
+                "one",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
             )
             .unwrap(),
-    );
-    let mut meter = Meter::new(ScalarLimits {
-        work_units: 1,
-        ..UNLIMITED
-    });
-    let mut call = || {
-        package
-            .call(
-                &QualifiedName::unqualified("one").unwrap(),
-                vec![Value::Integer(Integer::from(5_i64))],
-                &objects,
-                &mut meter,
-            )
-            .unwrap()
-    };
-    let first = call();
-    assert_eq!(first.location, None);
-    assert_eq!(
-        format!("{:?}", evaluated(first)),
-        format!(
-            "{:?}",
-            Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+            vec![Value::Integer(Integer::from(5_i64))],
+            &objects,
+            ctx,
         )
+    };
+    let cancelled = route::cancelled(CancelCause::Requested);
+    let stopped = call(&mut route::root(&cancelled));
+    assert!(
+        matches!(stopped, Err(CallFailure::Cancelled(CancelCause::Requested))),
+        "{stopped:?}"
     );
-    let second = call();
-    assert_eq!(
-        second.location,
-        Some(Location::root(Origin::Body {
-            function: "one".to_owned(),
-            index: 0,
-        }))
-    );
-    match evaluated(second) {
-        Outcome::Incomplete(record) => {
-            assert_eq!(
-                record.charge_point,
-                filament_exact::ChargePoint::FunctionCall
-            );
-            assert_eq!(record.limit_kind, filament_exact::LimitKind::WorkUnits);
-            assert_eq!(record.limit, 1);
-            assert_eq!(record.consumed, 1, "the first call spent the one unit");
-        }
-        other => panic!("expected Outcome::Incomplete(_), got {other:?}"),
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    for _ in 0..2 {
+        assert!(same_outcome(
+            &evaluated(call(&mut ctx).unwrap()),
+            &Outcome::Completed(Value::Integer(Integer::from(5_i64)))
+        ));
     }
 }
 
-/// The refusal `call` returns for `function` on `package`, asserting that it
-/// charged nothing and left the meter exactly as a fresh one.
+/// The caller's cancellation handle reaches the top-level call. The first
+/// call of `one(5)` completes with 5; after the handle is cancelled, the
+/// second call on the same context stops with the cause before admission and
+/// returns no value.
+#[trace("FSpec-TC-191", "FSpec-FR-146-AC-5")]
+#[test]
+fn a_second_call_after_cancellation_stops_with_the_cause() {
+    let objects = ObjectEnvironment::default();
+    let package = link(
+        declarations(vec![function_one()])
+            .check(
+                CheckMode::Linked,
+                CheckingLimits::default(),
+                &fsl_eval::value::S6aRewardEvaluator,
+            )
+            .unwrap(),
+    );
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    let call = |ctx: &mut fsl_eval::context::EvalContext<'_>| {
+        package.call(
+            &QualifiedName::unqualified(
+                "one",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .unwrap(),
+            vec![Value::Integer(Integer::from(5_i64))],
+            &objects,
+            ctx,
+        )
+    };
+    let first = call(&mut ctx).unwrap();
+    assert_eq!(first.location, None);
+    let outcome = evaluated(first);
+    assert!(
+        matches!(&outcome, Outcome::Completed(Value::Integer(five)) if *five == Integer::from(5_i64)),
+        "{outcome:?}"
+    );
+    bounds.cancel().cancel(CancelCause::Requested);
+    let second = call(&mut ctx);
+    assert!(
+        matches!(second, Err(CallFailure::Cancelled(CancelCause::Requested))),
+        "expected the cancellation stop, got {second:?}"
+    );
+}
+
+/// The refusal `call` returns for `function` on `package`.
 fn refused_call(package: &CheckedPackage, function: &QualifiedName) -> CallFailure {
-    let mut meter = Meter::new(UNLIMITED);
-    let refusal = package
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
+    package
         .call(
             function,
             vec![Value::Integer(Integer::from(1_i64))],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
         )
-        .expect_err("a handle naming nothing callable is refused");
-    assert_eq!(
-        meter,
-        Meter::new(UNLIMITED),
-        "a refused handle charges nothing"
-    );
-    refusal
+        .expect_err("a handle naming nothing callable is refused")
 }
 
 /// TC-136 H1: a `QualifiedName` the package does not declare is refused
@@ -544,7 +525,7 @@ fn h1_an_undeclared_name_is_refused_by_the_spelling_given() {
         let function = QualifiedName::new(
             segments
                 .iter()
-                .map(|segment| filament_exact::Identifier::new(*segment).expect("an identifier"))
+                .map(|segment| crate::support::kernel::identifier(*segment).expect("an identifier"))
                 .collect(),
         )
         .unwrap();
@@ -595,8 +576,18 @@ fn h2_a_declaration_not_callable_by_name_is_refused_like_an_undeclared_one() {
         package.checker_record().declares_function("internal_guard"),
         "the package holds the declaration, so H2 is not H1"
     );
-    let held = QualifiedName::unqualified("internal_guard").unwrap();
-    let undeclared = QualifiedName::unqualified("undeclared").unwrap();
+    let held = QualifiedName::unqualified(
+        "internal_guard",
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
+    )
+    .unwrap();
+    let undeclared = QualifiedName::unqualified(
+        "undeclared",
+        &crate::support::kernel::bounds(),
+        &crate::support::kernel::storage(),
+    )
+    .unwrap();
     assert_eq!(
         refused_call(&package, &held),
         CallFailure::Input(InputRefusal::UnknownFunction("internal_guard".to_owned()))
@@ -605,13 +596,19 @@ fn h2_a_declaration_not_callable_by_name_is_refused_like_an_undeclared_one() {
         refused_call(&package, &undeclared),
         CallFailure::Input(InputRefusal::UnknownFunction("undeclared".to_owned()))
     );
-    let mut meter = Meter::new(UNLIMITED);
+    let bounds = route::bounds();
+    let mut ctx = route::root(&bounds);
     assert!(package
         .call(
-            &QualifiedName::unqualified("one").unwrap(),
+            &QualifiedName::unqualified(
+                "one",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage()
+            )
+            .unwrap(),
             vec![Value::Integer(Integer::from(1_i64))],
             &ObjectEnvironment::default(),
-            &mut meter,
+            &mut ctx,
         )
         .is_ok());
 }

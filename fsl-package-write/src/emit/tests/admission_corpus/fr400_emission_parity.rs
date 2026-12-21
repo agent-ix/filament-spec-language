@@ -389,6 +389,7 @@ fn operation_frame_order(recording: &mut Recording) {
 
 /// A state clause under each of the four execution points a request selects.
 fn execution_points(recording: &mut Recording) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_contract_model::{AnchorName, ExecutionPoint, ExecutionPointName};
 
     let name = |text: &str| -> ExecutionPointName {
@@ -439,12 +440,14 @@ fn execution_points(recording: &mut Recording) {
         .expect("the unit parses");
         let built = fsl_forms::build_unit(&parsed).expect("the unit form");
         let packages =
-            fsl_model_intake::package_input([config_version_unit::DOMAIN_PACKAGE.as_bytes()])
+            crate::emit::tests::model_input([config_version_unit::DOMAIN_PACKAGE.as_bytes()])
                 .expect("the model package");
         let models = fsl_semantics::model::intake::admit_unit(
             &built.selections().models,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("the model is admitted");
         let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
@@ -455,7 +458,8 @@ fn execution_points(recording: &mut Recording) {
             Vec::new(),
             Default::default(),
             fsl_semantics::check::AssemblyRun {
-                cancel: &filament_exact::Cancel::new(),
+                bounds: &crate::emit::tests::execution().0,
+                storage: &crate::emit::tests::execution().1,
                 execution_points: points
                     .into_iter()
                     .map(|(clause, point)| {
@@ -522,7 +526,7 @@ fn clock_configurations(recording: &mut Recording) {
          { always [0 ms, 5 ms] holds(e.v = 2) }",
     );
     let packages =
-        fsl_model_intake::package_input([config_version_unit::DOMAIN_PACKAGE.as_bytes()]).unwrap();
+        crate::emit::tests::model_input([config_version_unit::DOMAIN_PACKAGE.as_bytes()]).unwrap();
     let declarations = |clock: &ClockConfiguration| {
         assemble_with_models(text.as_bytes(), &packages)
             .expect("the unit assembles")

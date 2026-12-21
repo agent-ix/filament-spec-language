@@ -2,7 +2,7 @@
 //! The checker's plain-data subject of a producer's model subject, and the
 //! allowance an engine run takes when its caller supplies none (ADR-040 D-1).
 
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::Cancel;
 use fsl_foundation::budget::Budget;
 use fsl_foundation::{Setting, SettingLimits};
 
@@ -20,6 +20,6 @@ impl SettingLimits for Published {
 }
 
 /// One analysis item's allowance under no caller bound, polling `cancel`.
-pub fn published_item_budget(accounting: ScalarLimits, cancel: &Cancel) -> Budget {
-    Budget::from_settings(&Published, accounting, cancel)
+pub fn published_item_budget(cancel: &Cancel) -> Budget {
+    Budget::from_settings(&Published, cancel)
 }

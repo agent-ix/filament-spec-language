@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-182 V-3 (TC-607): `settle_hyper_smt` over an EN-3 k-induction outcome.
 
-use filament_exact::{CancelCause, Meter};
+use filament_exact::CancelCause;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::TransitionSystem;
@@ -14,7 +14,7 @@ use fsl_replay::{
 };
 use ix_trace_rs::trace;
 
-use crate::vault_world::{non_interference, World, EQUAL_INPUTS, UNLIMITED};
+use crate::vault_world::{bounds, ctx, non_interference, World, EQUAL_INPUTS, UNLIMITED};
 
 fn instance(key: &str) -> Vec<(String, String)> {
     vec![("v".to_owned(), key.to_owned())]
@@ -64,10 +64,7 @@ fn hyper_settlement_refuses_conflicting_caps_before_identity_or_metadata() {
             _ => unreachable!(),
         }
         let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes: 0,
-            },
+            fsl_foundation::budget::OutputAdmissionLimits { projected_nodes: 0 },
         );
         let outcome = HyperSmtOutcome {
             product: Err(InternalFault::new("test", "identity-must-not-be-read")),
@@ -77,7 +74,14 @@ fn hyper_settlement_refuses_conflicting_caps_before_identity_or_metadata() {
         };
         assert!(
             matches!(
-                settle_hyper_smt(&request, &outcome, None, Default::default(), &mut owner),
+                settle_hyper_smt(
+                    &request,
+                    &outcome,
+                    None,
+                    Default::default(),
+                    &mut owner,
+                    &mut ctx()
+                ),
                 Err(HyperSettleRefusal::RequestBinding(
                     fsl_replay::ReplayRequestRefusal::AdmissionMismatch
                 ))
@@ -89,52 +93,59 @@ fn hyper_settlement_refuses_conflicting_caps_before_identity_or_metadata() {
 
 #[test]
 #[trace("FR-1051-AC-43", "FSpec-FR-331-AC-87")]
-fn hyper_smt_binding_keeps_the_outer_owners_prior_work_denial() {
+fn hyper_smt_binding_keeps_the_outer_owners_prior_node_denial() {
     let world = World::new(&["v"], false, &non_interference("", ""));
     let subjects = [world.subject()];
     let key = instance("v");
-    let mut meter = Meter::new(UNLIMITED);
-    let product = HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &key,
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    })
+    let product = HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance: &key,
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    )
     .expect("the original native product");
     let cancel = filament_exact::Cancel::new();
     let request = settlement_request(&world, "v", &[], &cancel);
     let mut owner = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 3,
-            output_bytes: 4096,
-        },
+        fsl_foundation::budget::OutputAdmissionLimits { projected_nodes: 3 },
     );
-    owner.admit_work(3).unwrap();
+    owner.admit_projected_nodes(3).unwrap();
     let outcome = HyperSmtOutcome {
         product: Ok(product),
         result: HyperSmtResult::Inductive { depth: 1 },
     };
-    let Err(HyperSettleRefusal::Settlement(error)) =
-        settle_hyper_smt(&request, &outcome, None, Default::default(), &mut owner)
-    else {
+    let Err(HyperSettleRefusal::Settlement(error)) = settle_hyper_smt(
+        &request,
+        &outcome,
+        None,
+        Default::default(),
+        &mut owner,
+        &mut ctx(),
+    ) else {
         panic!("the original output owner must refuse before a terminal record");
     };
     assert!(matches!(
         error.admission_failure(),
-        Some(fsl_foundation::budget::OutputAdmissionFailure::Work {
-            limit: 3,
-            consumed: 3,
-            requested: 1,
-        })
+        Some(
+            fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
+                limit: 3,
+                consumed: 3,
+                requested: 1,
+            }
+        )
     ));
 }
 
 fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::HyperTrace {
     let subject = world.subject();
-    let system = ModelSystem::new(subject.simulation.clone()).expect("the model admits");
+    let system =
+        ModelSystem::new(subject.simulation.clone(), &mut ctx()).expect("the model admits");
     let state = system
-        .try_initial()
+        .try_initial(&mut ctx())
         .expect("the fixture native initial domain constructs")
         .into_iter()
         .nth(initial)
@@ -143,11 +154,12 @@ fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::Hype
         .state_key(
             &state,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &ctx(),
         )
         .expect("state key");
     let key = fsl_eval::simulation::StateKey::from_canonical_bytes(key);
     let expansion = system
-        .successors(&state)
+        .successors(&state, &mut ctx())
         .expect("the initial state expands");
     let (transition, _) = expansion
         .successors
@@ -158,6 +170,7 @@ fn reset_loop(world: &World, variable: &str, initial: usize) -> fsl_replay::Hype
                     .state_key(
                         post,
                         filament_semantic_value::identity_limits::IdentityLimits::default(),
+                        &ctx(),
                     )
                     .is_ok_and(|(bytes, _)| bytes == key.as_bytes())
         })
@@ -199,17 +212,19 @@ fn settle_with(
         _ => Vec::new(),
     };
     let subjects = [world.subject()];
-    let mut meter = Meter::new(UNLIMITED);
     let product = match outcome_key {
         Some(key) => {
             let named = instance(key);
-            Ok(HyperProductIdentity::of(&HyperQueryRequest {
-                clause: world.clause(),
-                subjects: &subjects,
-                instance: &named,
-                meter: &mut meter,
-                encoding: SmtEncodingLimits::default(),
-            })
+            Ok(HyperProductIdentity::of(
+                &HyperQueryRequest {
+                    clause: world.clause(),
+                    subjects: &subjects,
+                    instance: &named,
+                    bounds: bounds(),
+                    encoding: SmtEncodingLimits::default(),
+                },
+                &mut ctx(),
+            )
             .expect("the outcome's identity"))
         }
         None => Err(InternalFault::new("smt-encoding", "the identity faulted")),
@@ -223,6 +238,7 @@ fn settle_with(
         None,
         fsl_replay::ReplayLimits::default(),
         &mut owner,
+        &mut ctx(),
     )
 }
 
@@ -264,15 +280,15 @@ fn an_inductive_outcome_with_a_match_and_no_witness_is_vacuous() {
 #[test]
 fn an_outcome_for_another_product_is_refused() {
     let world = World::new(&["v", "w"], false, &non_interference("", ""));
-    let result = HyperSmtResult::Inductive { depth: 1 };
+    let result = || HyperSmtResult::Inductive { depth: 1 };
     assert!(matches!(
-        settle(&world, "v", "w", result.clone()).unwrap_err(),
+        settle(&world, "v", "w", result()).unwrap_err(),
         HyperSettleRefusal::ProductMismatch {
             member: ProductMember::Instance
         }
     ));
     assert!(matches!(
-        settle_with(&world, "v", None, result).unwrap_err(),
+        settle_with(&world, "v", None, result()).unwrap_err(),
         HyperSettleRefusal::ProductMismatch {
             member: ProductMember::Clause
         }
@@ -680,16 +696,15 @@ fn settle_with_witness_limits(
     replay_limits: fsl_replay::ReplayLimits,
 ) -> fsl_replay::HyperRecord {
     let subjects = [world.subject()];
-    let mut meter = Meter::new(UNLIMITED);
     let key = instance("v");
     let item = HyperQueryRequest {
         clause: world.clause(),
         subjects: &subjects,
         instance: &key,
-        meter: &mut meter,
+        bounds: bounds(),
         encoding: SmtEncodingLimits::default(),
     };
-    let product = HyperProductIdentity::of(&item).expect("the outcome identity");
+    let product = HyperProductIdentity::of(&item, &mut ctx()).expect("the outcome identity");
     let cancel = filament_exact::Cancel::new();
     let request = settlement_request(world, "v", &[], &cancel);
     let mut owner = crate::vault_world::settlement_output_owner();
@@ -702,6 +717,7 @@ fn settle_with_witness_limits(
         Some(witness),
         replay_limits,
         &mut owner,
+        &mut ctx(),
     )
     .expect("the outcome answers the item")
 }
@@ -732,8 +748,11 @@ fn rejected_and_over_limit_match_witnesses_remain_vacuous() {
         traces: vec![reset_loop(&world, "a", 0), reset_loop(&world, "b", 0)],
         loop_entry: 0,
     };
-    let mut other_instance = witness.clone();
-    other_instance.instance = instance("w");
+    let other_instance = fsl_replay::MatchWitness {
+        instance: instance("w"),
+        traces: vec![reset_loop(&world, "a", 0), reset_loop(&world, "b", 0)],
+        loop_entry: 0,
+    };
     assert!(matches!(
         (settle_with_witness(&world, &other_instance).value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
@@ -745,7 +764,7 @@ fn rejected_and_over_limit_match_witnesses_remain_vacuous() {
             fsl_replay::ReplayLimits::default().with_input_bytes(0),
         )
         .value())
-            .native_value(),
+        .native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
     ));
 }

@@ -245,20 +245,27 @@ pub fn interval_key(
 
 /// The FSpec FR-255 key of the timed interval `node` carries, under the
 /// clause's profile and clock binding, with each end's openness
-/// (FR-234-AC-2); `None` when `node` carries no timed interval.
+/// (FR-234-AC-2); `None` when `node` carries no timed interval. The key's
+/// interval is a copy under `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The kernel's stop copying the interval.
 pub fn timed_interval_key(
     clause: &CheckedTemporalClause,
     facts: &TemporalClauseFacts,
     node: TemporalNodeId,
-) -> Option<TimedIntervalKey> {
-    match interval_of(facts, node)? {
-        CheckedInterval::Timed(interval) => Some(fsl_foundation::bound::TimedIntervalKey::new(
-            interval.clone(),
-            facts.profile_ref().clone(),
-            clause.clock_binding().clone(),
-        )),
-        CheckedInterval::Steps(_) => None,
-    }
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<TimedIntervalKey>, filament_semantic_value::bound::TimedIntervalError> {
+    let Some(CheckedInterval::Timed(interval)) = interval_of(facts, node) else {
+        return Ok(None);
+    };
+    Ok(Some(fsl_foundation::bound::TimedIntervalKey::new(
+        super::copy_timed_interval(interval, Exact::new(bounds, storage))?,
+        facts.profile_ref().clone(),
+        clause.clock_binding().clone(),
+    )))
 }
 
 /// The time unit node of each `duration` window of the clause's window

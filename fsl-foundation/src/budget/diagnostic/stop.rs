@@ -5,7 +5,7 @@ use super::super::BudgetStop;
 use crate::diagnostic::RefusalRecord;
 use alloc::collections::BTreeMap;
 use alloc::{boxed::Box, string::String};
-use filament_exact::{Incomplete, LimitKind, Meter, Refusal, Undefined};
+use filament_exact::{PhysicalStop, Refusal, SemanticStop, Stop, Undefined};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault, UndefinedRecord};
 use ix_trace_rs::implements;
@@ -33,15 +33,9 @@ pub enum DiagnosticContextUnavailable {
 #[must_use = "retain the native stop with the incomplete diagnostic stream"]
 #[implements("FR-226-AC-13")]
 pub enum DiagnosticStop {
-    /// The original allowance denial or cancellation, including its owner data.
+    /// The original allowance denial, kernel bound stop or cancellation,
+    /// including its owner data.
     Budget(BudgetStop),
-    /// A kernel denial with the actual active cap, including injected denials.
-    KernelAccounting {
-        /// The original native record, without rewriting its `limit` member.
-        record: Box<Incomplete>,
-        /// The actual configured cap of the meter/session that denied the charge.
-        configured_limit: u64,
-    },
     /// A catalogued refusal with its original named fields and source locus.
     Refused(Box<RefusalRecord>),
     /// A kernel refusal with its original structured target and reason.
@@ -85,15 +79,6 @@ pub enum DiagnosticStop {
         /// The exact requested reservation, retained without formatting it.
         requested: usize,
     },
-    /// A representable SDK storage request was denied, retaining its original
-    /// amount and Bytes/AdditionalElements unit. No byte conversion is made.
-    StorageAllocation(filament_semantic_value::declaration::StorageRequest),
-    /// The SDK's original capacity/representation failure for this request.
-    /// This is not allocator denial or a caller limit.
-    StorageCapacity(filament_semantic_value::declaration::StorageRequest),
-    /// The original native structural/value-copy failure. Its impossible
-    /// policy arm is never fabricated; allocator and capacity remain distinct.
-    IdentityCopy(filament_exact::IdentityCopyError<core::convert::Infallible>),
     /// Original reservation arithmetic could not be represented.
     SizeOverflow,
     /// The original raw identity-input limit, including its actual setting,
@@ -124,7 +109,6 @@ pub enum DiagnosticStop {
     ContextUnavailable(DiagnosticContextUnavailable),
 }
 
-
 impl From<BudgetStop> for DiagnosticStop {
     #[implements("FR-226-AC-13")]
     fn from(stop: BudgetStop) -> Self {
@@ -146,25 +130,22 @@ impl From<crate::diagnostic::DiagnosticFrameError> for DiagnosticStop {
     }
 }
 
-/// The actual native cap that governed this incomplete record. An injected
-/// denial's raw `limit` is preserved separately; it does not replace the cap.
-/// LiveOccurrences is session policy rather than a scalar setting.
-#[implements("FR-226-AC-13", "FSpec-FR-331-AC-80")]
-pub fn diagnostic_configured_limit(meter: &Meter, record: &Incomplete) -> u64 {
-    let limits = meter.limits();
-    match record.limit_kind {
-        LimitKind::IntegerBits => limits.integer_bits,
-        LimitKind::DecimalDigits => limits.decimal_digits,
-        LimitKind::ScaleExpansion => limits.scale_expansion,
-        LimitKind::TextInputBytes => limits.text_input_bytes,
-        LimitKind::TextScalars => limits.text_scalars,
-        LimitKind::NormalizedScalars => limits.normalized_scalars,
-        LimitKind::UnitEdges => limits.unit_edges,
-        LimitKind::ValueOccurrences => limits.value_occurrences,
-        LimitKind::WorkUnits => limits.work_units,
-        LimitKind::ResultUnits => limits.result_units,
-        LimitKind::ProjectionBytes => limits.projection_bytes,
-        // This is an evaluation-session policy, not a scalar grant.
-        LimitKind::LiveOccurrences => record.limit,
+impl From<Stop> for DiagnosticStop {
+    #[implements("FR-226-AC-13")]
+    fn from(stop: Stop) -> Self {
+        match stop {
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Self::Allocation {
+                requested: requested_bytes,
+            },
+            Stop::Physical(PhysicalStop::Capacity { .. }) => Self::SizeOverflow,
+            Stop::Semantic(SemanticStop::Undefined(undefined)) => Self::KernelUndefined(undefined),
+            Stop::Semantic(SemanticStop::Refused(refusal)) => Self::KernelRefused(refusal),
+            other @ (Stop::ValueLimit { .. }
+            | Stop::Cancelled { .. }
+            | Stop::Semantic(_)
+            | Stop::Physical(PhysicalStop::WorkspaceLimit { .. })) => {
+                Self::Budget(BudgetStop::from(other))
+            }
+        }
     }
 }

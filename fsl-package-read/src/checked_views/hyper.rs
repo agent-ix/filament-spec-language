@@ -118,11 +118,23 @@ fn binding(term: &CheckedTerm) -> Option<(&str, &CheckedTerm)> {
     }
 }
 
-fn integer(term: &CheckedTerm) -> Option<usize> {
-    match term.literal_read()?.value {
-        CheckedLiteralValue::Integer(value) => usize::try_from(value.to_u64()?).ok(),
+/// `term`'s literal as an index, read under the caller's bounds and storage
+/// owner; a stop is the error.
+fn integer(
+    term: Option<&CheckedTerm>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<usize>, filament_exact::Stop> {
+    let Some(term) = term else {
+        return Ok(None);
+    };
+    Ok(match term.literal_read(bounds, storage)? {
+        Some(filament_contract_model::CheckedLiteralRead {
+            value: CheckedLiteralValue::Integer(value),
+            ..
+        }) => value.to_u64().and_then(|value| usize::try_from(value).ok()),
         _ => None,
-    }
+    })
 }
 
 /// Decode FR-488's escaped identifier field, preserving UTF-8 bytes.
@@ -228,12 +240,15 @@ impl BarePackage<'_> {
     pub fn hyper_clause_profile(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<TemporalProfile, BareClauseRefusal> {
         let package = self.package();
-        let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
+        let root = crate::resolve_hyper_root(package, claim, bounds, storage)?
+            .map_err(|_| malformed(claim))?;
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)?
+            .node_by_key(wrapper_key, bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { operation, .. } = &wrapper.body else {
             return Err(malformed(claim));
@@ -259,11 +274,14 @@ impl BarePackage<'_> {
     pub fn hyper_clause_hp4_reason(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Option<filament_checked::model::hyper::HyperUnsupported>, BareClauseRefusal> {
         let package = self.package();
-        let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
+        let root = crate::resolve_hyper_root(package, claim, bounds, storage)?
+            .map_err(|_| malformed(claim))?;
         let node = self
-            .node_by_key(claim.node())?
+            .node_by_key(claim.node(), bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let entries = group_member(&node.body, "quantifiers")
             .and_then(members)
@@ -292,7 +310,7 @@ impl BarePackage<'_> {
         }
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)?
+            .node_by_key(wrapper_key, bounds, storage)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { arguments, .. } = &wrapper.body else {
             return Err(malformed(claim));
@@ -305,7 +323,7 @@ impl BarePackage<'_> {
             .map_err(|_| malformed(claim))?;
         // FR-173: a body under the event-position profile meets every rule
         // that requires the safety fragment.
-        let safety = self.hyper_clause_profile(claim)?
+        let safety = self.hyper_clause_profile(claim, bounds, storage)?
             == TemporalProfile::EventPositionFalseExtension
             || package_body_is_safety(&formula, claim)?;
         Ok(fsl_semantics::check::hyper_unsupported_reason(
@@ -326,9 +344,17 @@ impl BarePackage<'_> {
     pub fn hyper_clause_form(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<PackageHyperForm, BareClauseRefusal> {
-        self.read_hyper(claim, Mode::<BareClauseRefusal>::Bare, |_, _, _| Ok(()))?
-            .form(claim)
+        self.read_hyper(
+            claim,
+            bounds,
+            storage,
+            Mode::<BareClauseRefusal>::Bare,
+            |_, _, _| Ok(()),
+        )?
+        .form(claim)
     }
 
     /// Read the same package facts, lending the form's work and storage
@@ -341,19 +367,23 @@ impl BarePackage<'_> {
     pub fn hyper_clause_form_with_owner_check<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         check: impl FnMut(
             filament_exact::EffectiveId,
             &str,
             &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
         ) -> Result<(), E>,
     ) -> Result<PackageHyperForm, E> {
-        self.read_hyper(claim, Mode::Bare, check)?
+        self.read_hyper(claim, bounds, storage, Mode::Bare, check)?
             .form(claim)
             .map_err(E::from)
     }
 
     /// Read the selected claim against its admitted model, including inherited
     /// argument operations. The separate fairness check requires exact ownership.
+    /// `model` is the admitted state model with its type environment and
+    /// operation table.
     ///
     /// # Errors
     /// Returns the reader's first refusal or `shape` on a failed typed join.
@@ -361,9 +391,13 @@ impl BarePackage<'_> {
     pub fn hyper_clause_form_with_model<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
-        model: &fsl_semantics::model::state::StateModel,
-        types: &filament_semantic_value::declaration::TypeEnvironment,
-        operations: &filament_checked::model::operation::OperationTable,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+        model: (
+            &fsl_semantics::model::state::StateModel,
+            &filament_semantic_value::declaration::TypeEnvironment,
+            &filament_checked::model::operation::OperationTable,
+        ),
         shape: fn() -> E,
         check: impl FnMut(
             filament_exact::EffectiveId,
@@ -371,8 +405,11 @@ impl BarePackage<'_> {
             &mut dyn FnMut(usize, usize) -> Result<(), BareClauseRefusal>,
         ) -> Result<(), E>,
     ) -> Result<PackageHyperForm, E> {
+        let (model, types, operations) = model;
         self.read_hyper(
             claim,
+            bounds,
+            storage,
             Mode::Model {
                 model,
                 types,
@@ -390,6 +427,8 @@ impl BarePackage<'_> {
     fn read_hyper<E: From<BareClauseRefusal>>(
         &self,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
         mode: Mode<'_, E>,
         mut check: impl FnMut(
             filament_exact::EffectiveId,
@@ -398,9 +437,11 @@ impl BarePackage<'_> {
         ) -> Result<(), E>,
     ) -> Result<View, E> {
         let package = self.package();
-        let root = crate::resolve_hyper_root(package, claim).map_err(|_| malformed(claim))?;
+        let root = crate::resolve_hyper_root(package, claim, bounds, storage)
+            .map_err(BareClauseRefusal::from)?
+            .map_err(|_| malformed(claim))?;
         let node = self
-            .node_by_key(claim.node())
+            .node_by_key(claim.node(), bounds, storage)
             .map_err(BareClauseRefusal::from)?
             .ok_or_else(|| malformed(claim))?;
         let row = package
@@ -421,13 +462,13 @@ impl BarePackage<'_> {
             .collect();
         let wrapper_key = root.body().ok_or_else(|| malformed(claim))?;
         let wrapper = self
-            .node_by_key(wrapper_key)
+            .node_by_key(wrapper_key, bounds, storage)
             .map_err(BareClauseRefusal::from)?
             .ok_or_else(|| malformed(claim))?;
         let CheckedTerm::Application { arguments, .. } = &wrapper.body else {
             return Err(malformed(claim).into());
         };
-        let profile = self.hyper_clause_profile(claim)?;
+        let profile = self.hyper_clause_profile(claim, bounds, storage)?;
         if !matches!(
             profile,
             TemporalProfile::InfiniteTrace | TemporalProfile::EventPositionFalseExtension
@@ -442,7 +483,7 @@ impl BarePackage<'_> {
         let quantifiers_term =
             group_member(&node.body, "quantifiers").ok_or_else(|| malformed(claim))?;
         let elements = members(quantifiers_term).ok_or_else(|| malformed(claim))?;
-        let mut budget = normal::new_budget(&node.node_id);
+        let mut budget = normal::new_budget(bounds, storage);
         let mut quantifiers = Vec::new();
         for entry in elements {
             let variable = group_member(entry, "variable")
@@ -469,13 +510,13 @@ impl BarePackage<'_> {
                     &mut budget,
                     false,
                     |_, document, name, owner, constraint, budget| -> Result<_, E> {
-                        budget.charge(1 + selected.len().min(document.len()), 0)?;
+                        budget.poll()?;
                         if document != selected.as_ref() {
                             return Err(malformed(claim).into());
                         }
                         budget.effective(owner)?;
-                        check(owner.clone(), name, &mut |work, storage| {
-                            budget.charge(work, storage)
+                        check(owner.clone(), name, &mut |_, storage| {
+                            budget.retain(storage)
                         })?;
                         Ok(constraint)
                     },
@@ -499,7 +540,7 @@ impl BarePackage<'_> {
             declared_parameters.push((
                 name.to_owned(),
                 model,
-                self.protocol_role_model(model)
+                self.protocol_role_model(model, bounds, storage)
                     .map_err(BareClauseRefusal::from)?,
             ));
         }
@@ -550,7 +591,9 @@ impl BarePackage<'_> {
             .map_err(|_| malformed(claim))?;
         let mut formula = Vec::with_capacity(uses.len());
         let mut atoms = Vec::new();
-        let graph = crate::read::wire_graph(package).map_err(|_| malformed(claim))?;
+        let (bounds, owner) = (budget.bounds, budget.owner);
+        let graph =
+            crate::read::wire_graph(package, bounds, owner).map_err(hyper_key(claim))?;
         let mut reachable = BTreeSet::new();
         let mut work = vec![reference(over).ok_or_else(|| malformed(claim))?];
         for (index, entry) in uses.iter().enumerate() {
@@ -561,7 +604,11 @@ impl BarePackage<'_> {
                     if kind.direction().is_some() =>
                 {
                     budget.visit()?;
-                    Some(checked_interval(interval).ok_or_else(|| malformed(claim))?)
+                    Some(
+                        checked_interval(interval, budget.bounds, budget.owner)
+                            .map_err(BareClauseRefusal::from)?
+                            .ok_or_else(|| malformed(claim))?,
+                    )
                 }
                 Some(_) => return Err(pending(entry.node, "hyper-interval").into()),
             };
@@ -588,7 +635,9 @@ impl BarePackage<'_> {
                     work.push(expression);
                     atoms.push((
                         index,
-                        graph.key(expression).map_err(|_| malformed(claim))?,
+                        graph
+                            .key(expression, bounds, owner)
+                            .map_err(hyper_key(claim))?,
                         0,
                     ));
                     PackageFormulaNode::Holds { span }
@@ -657,8 +706,8 @@ impl BarePackage<'_> {
                         .iter()
                         .position(|q| q.variable == trace)
                         .ok_or_else(|| malformed(claim))?;
-                    let level = group_member(&found.body, "level")
-                        .and_then(integer)
+                    let level = integer(group_member(&found.body, "level"), bounds, owner)
+                        .map_err(BareClauseRefusal::from)?
                         .ok_or_else(|| malformed(claim))?;
                     if slots
                         .insert(
@@ -669,7 +718,10 @@ impl BarePackage<'_> {
                     {
                         return Err(malformed(claim).into());
                     }
-                    slots_by_node.insert((*id).clone(), normal::HyperNormalSlot::Ordinary(parameter, trace));
+                    slots_by_node.insert(
+                        (*id).clone(),
+                        normal::HyperNormalSlot::Ordinary(parameter, trace),
+                    );
                     continue;
                 }
             }
@@ -751,11 +803,13 @@ impl BarePackage<'_> {
             };
             let mut binders = Vec::new();
             let (input, reads) = selection.conjunct(root, &mode, budget, |id| {
-                binders.push(graph.key(id).map_err(|_| malformed(claim))?);
+                binders.push(graph.key(id, bounds, owner).map_err(hyper_key(claim))?);
                 Ok(())
             })?;
             conjunct_inputs.push(input);
-            let condition = graph.key(root).map_err(|_| malformed(claim))?;
+            let condition = graph
+                .key(root, bounds, owner)
+                .map_err(hyper_key(claim))?;
             if matches!(mode, Mode::Projection) {
                 projected.push(ProjectionConjunct { condition, binders });
             } else {
@@ -767,7 +821,7 @@ impl BarePackage<'_> {
                 });
             }
         }
-        let align_skip = self.hyper_align_skip(node, &graph, claim)?;
+        let align_skip = self.hyper_align_skip(node, &graph, claim, bounds, owner)?;
         let inputs = normal::Inputs {
             nodes: &nodes,
             graph: &graph,
@@ -794,7 +848,7 @@ impl BarePackage<'_> {
                 match_conjuncts: projected,
             }));
         }
-        budget.charge(1, size_of::<PackageHyperForm>())?;
+        budget.retain(size_of::<PackageHyperForm>())?;
         Ok(View::Form(Box::new(PackageHyperForm {
             name,
             span,
@@ -821,6 +875,8 @@ impl BarePackage<'_> {
         node: &CheckedSemanticNodeV2,
         graph: &crate::wire_id::WireGraph,
         claim: &OccurrenceKey,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<PackageAlignSkip>, BareClauseRefusal> {
         let mut align_skip = Vec::new();
         for term in group_member(&node.body, "align_skip")
@@ -829,7 +885,7 @@ impl BarePackage<'_> {
         {
             let anchor = reference(term).ok_or_else(|| malformed(claim))?;
             let (context, operation) = self
-                .operation_anchor(anchor)
+                .operation_anchor_ref(anchor, bounds, storage)?
                 .ok_or_else(|| malformed(claim))?;
             let declaring = self
                 .object_declaration_key(context)
@@ -837,10 +893,10 @@ impl BarePackage<'_> {
             align_skip.push(PackageAlignSkip {
                 operation: filament_checked::model::operation::OperationKey {
                     declaring,
-                    operation: filament_exact::Identifier::new(operation)
-                        .map_err(|_| malformed(claim))?,
+                    operation: crate::exact::identifier(operation, bounds, storage)?
+                        .ok_or_else(|| malformed(claim))?,
                 },
-                anchor: graph.key(anchor).map_err(|_| malformed(claim))?,
+                anchor: graph.key(anchor, bounds, storage).map_err(hyper_key(claim))?,
             });
         }
         Ok(align_skip)
@@ -848,6 +904,17 @@ impl BarePackage<'_> {
 }
 
 /// Builds the typed refusal for a missing hyper-clause identity.
+/// A structural-key failure of the hyper read of `claim`: a stop stays a
+/// stop, any other failure is a malformed claim.
+pub(super) fn hyper_key(
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> impl Fn(crate::wire_id::WireIdError) -> crate::BareClauseRefusal + '_ {
+    move |error| match error {
+        crate::wire_id::WireIdError::Stopped(stop) => crate::BareClauseRefusal::Stopped(stop),
+        _ => malformed(claim),
+    }
+}
+
 fn malformed(
     claim: &filament_semantic_value::provenance::OccurrenceKey,
 ) -> crate::BareClauseRefusal {

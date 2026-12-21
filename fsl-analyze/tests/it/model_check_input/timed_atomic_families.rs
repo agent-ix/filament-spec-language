@@ -2,30 +2,50 @@
 //! Atomic quantified guards preserve the original live-slot domain.
 
 use super::*;
-use filament_exact::{Integer, Rational};
 use fsl_eval::simulation::model::{ClockValuation, TimedState, TimedSystem};
+use fsl_replay_base::test_support::fixture_rational;
 use serde_json::{json, Value};
 
-fn live_state(timed: &TimedSystem<'_, '_>, populated: bool) -> TimedState {
-    let initial = timed.initial().expect("original snapshot admission");
+fn live_state(
+    timed: &TimedSystem<'_, '_>,
+    populated: bool,
+    exec: &fsl_eval::context::EvalContext<'_>,
+) -> TimedState {
+    let initial = timed.initial(exec).expect("original snapshot admission");
     let [initial] = initial.as_slice() else {
         panic!("one original initial state")
     };
-    let mut values = initial.clocks().values().to_vec();
+    let mut values: Vec<_> = initial
+        .clocks()
+        .values()
+        .iter()
+        .map(|value| {
+            value
+                .checked_copy(exec.bounds(), exec.builder())
+                .expect("the initial clock copies")
+        })
+        .collect();
     let mut live = Vec::new();
     for (index, place) in timed.places().iter().enumerate() {
-        if timed.live(place, initial.discrete()) {
+        if timed
+            .live(place, initial.discrete(), exec)
+            .expect("live-place query")
+        {
             let value = match place.slots() {
                 [0] => 3_i64,
                 [1] => 7_i64,
                 other => panic!("original sequence slots: {other:?}"),
             };
-            values[index] = Rational::from_integer(Integer::from(value));
+            values[index] = fixture_rational(value, 1);
             live.push(value);
         }
     }
     assert_eq!(live, if populated { vec![3, 7] } else { Vec::new() });
-    TimedState::new(initial.discrete().clone(), ClockValuation::new(values))
+    TimedState::new(
+        initial.discrete().clone(),
+        ClockValuation::new(values, exec.bounds(), exec.builder())
+            .expect("fixture clock valuation"),
+    )
 }
 
 #[trace("FR-940-AC-6", "FR-230-AC-70")]
@@ -66,10 +86,15 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
             &format!("{DIRECT_DENSE}pre Atomic using v on M::Call::send {{ {quantifier}(e in self.ts: e.x < 5 ms) }}\n"),
             &json!({"ts": {"sequence": timers}}),
         );
-        let source_system = world.system();
-        let source = TimedSystem::new(&source_system, "M").expect("original timed model");
-        let source_state = live_state(&source, populated);
-        let source_steps = source.steps(&source_state).expect("original atomic guard");
+        let root = crate::route::TestRoot::new();
+        let mut exec = root.exec();
+        let source_system =
+            ModelSystem::new(world.request(), &mut exec).expect("source model system");
+        let source = TimedSystem::new(&source_system, "M", &exec).expect("original timed model");
+        let source_state = live_state(&source, populated, &exec);
+        let source_steps = source
+            .steps(&source_state, &mut exec)
+            .expect("original atomic guard");
         assert_eq!(
             source_steps.len(),
             expected,
@@ -78,8 +103,12 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
 
         let handoff = timed_forms::admitted(&world);
         let bare = bare(&handoff);
-        let roots = fsl_package::TimedModelNodes::from_admitted(bare.package())
-            .expect("admitted atomic guard rows");
+        let roots = fsl_package::TimedModelNodes::from_admitted(
+            bare.package(),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .expect("admitted atomic guard rows");
         let binders: Vec<_> = roots
             .iter()
             .flat_map(|root| &root.guards)
@@ -102,18 +131,21 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
             .find(|member| member["name"] == "name")
             .expect("parameter name");
         assert_eq!(name["value"]["value"], "e", "the authored name survives");
-        let owner = PackageModelInput::of(
+        let owner = PackageModelInput::of_bounded(
             &bare,
             world.request().packages,
             ModelNormalizationLimits::default(),
+            exec.bounds(),
+            exec.builder(),
         )
         .expect("strictly admitted atomic family input");
         assert!(owner.input().source_package().is_none());
         let mut request = world.request();
         request.input = owner.input();
-        let package_system = ModelSystem::new(request).expect("same admitted model");
-        let package = TimedSystem::new(&package_system, "test/timed").expect("package timed model");
-        let state = live_state(&package, populated);
+        let package_system = ModelSystem::new(request, &mut exec).expect("same admitted model");
+        let package =
+            TimedSystem::new(&package_system, "test/timed", &exec).expect("package timed model");
+        let state = live_state(&package, populated, &exec);
         assert_eq!(source.places(), package.places(), "original clock places");
         for index in 0..source.places().len() {
             assert_eq!(
@@ -122,7 +154,9 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
             );
         }
         assert_eq!(source_state.clocks(), state.clocks());
-        let steps = package.steps(&state).expect("same atomic family semantics");
+        let steps = package
+            .steps(&state, &mut exec)
+            .expect("same atomic family semantics");
         assert_eq!(
             steps.len(),
             expected,
@@ -130,9 +164,11 @@ fn admitted_atomic_each_and_some_keep_live_slot_and_empty_semantics() {
         );
         for (source_step, package_step) in source_steps.iter().zip(&steps) {
             assert_eq!(
-                source.state_key(&source_step.1).expect("source successor"),
+                source
+                    .state_key(&source_step.1, &exec)
+                    .expect("source successor"),
                 package
-                    .state_key(&package_step.1)
+                    .state_key(&package_step.1, &exec)
                     .expect("package successor")
             );
         }

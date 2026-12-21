@@ -20,7 +20,10 @@ pub trait ZoneCertificateScope {
         &mut self,
         certificate: &ZoneCertificate<O>,
         identity: Value,
-        source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
+        source: Option<(
+            &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+            &fsl_eval::context::EvalContext<'_>,
+        )>,
     ) -> Result<ReferenceOutput, ReferenceOutputError>;
 }
 
@@ -30,7 +33,10 @@ impl ZoneCertificateScope for ReferenceScope<'_, '_, '_, '_> {
         &mut self,
         certificate: &ZoneCertificate<O>,
         identity: Value,
-        source: Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>>,
+        source: Option<(
+            &fsl_eval::simulation::model::TimedSystem<'_, '_>,
+            &fsl_eval::context::EvalContext<'_>,
+        )>,
     ) -> Result<ReferenceOutput, ReferenceOutputError> {
         self.retain_carrier(
             #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]

@@ -117,10 +117,13 @@ decided on the digital-clock route with an exact value.
   undefined is not expanded and the breadth-first search goes on past it; its
   state refutes the instance with an `UndefinedEvaluation` only when it has a
   time-divergent continuation (FR-241), and otherwise lies on no admitted
-  behaviour and is dropped. The run-level ends are `max_states`,
-  `max_transitions`, the evaluation meter, `analysis.retained_bytes`,
-  `model_check.max_clocks` and cancellation; any other stop ends only its
-  instance.
+  behaviour and is dropped. The run-level bounds are `max_states`,
+  `max_transitions`, `max_automaton_states`,
+  `model_check.spill_memory_ceiling_bytes`, `analysis.retained_bytes`,
+  `model_check.max_clocks`, and the finite caller deadline and cancellation.
+  Search, storage and value stops retain their typed incomplete outcomes; a
+  deadline stop retains `Cancelled{source: Deadline}`. Any instance-local
+  stop ends only its instance.
 - Of the state-graph forms (FR-852), EN-1's digital-clock route SHALL decide
   `possible` and SHALL decline `always possible` and `unique path`
   `invalid-input` naming the form: each quantifies over every reachable

@@ -864,8 +864,9 @@ pub(super) fn build(
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Cases, Error> {
-    build_cases(table(), base, selection, evidence, environment)
+    build_cases(table(), base, selection, evidence, environment, exec)
 }
 
 /// [`build`] over `cases`, the rows of one table.
@@ -875,6 +876,7 @@ fn build_cases(
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Cases, Error> {
     let mut value: Value = serde_json::from_slice(base).map_err(|source| Error::Encode {
         what: "checked-package.json",
@@ -899,9 +901,17 @@ fn build_cases(
     // FR-322 "Operand index segments": the cases are authored against the
     // resolved form, whose node ids name graph positions, and written back
     // with operand slots and rows.
-    fsl_package_base::wire_id::resolve_operand_slots(&mut value).map_err(|detail| {
-        Error::ReadBackDiffers {
-            detail: detail.to_string(),
+    fsl_package_base::wire_id::resolve_operand_slots_bounded(
+        &mut value,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|error| match error {
+        fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
+        fsl_package_base::wire_id::BoundedWireGraphError::Graph(detail) => {
+            Error::ReadBackDiffers {
+                detail: detail.to_string(),
+            }
         }
     })?;
     let mut manifest_cases = Vec::new();
@@ -914,7 +924,7 @@ fn build_cases(
             what: "mutations case",
             source,
         })?;
-        verify(&case, &made, &bytes, base, selection, evidence, environment)?;
+        verify(&case, &made, &bytes, base, selection, evidence, environment, exec)?;
         let file = format!("mutations/{}.json", case.identity);
         manifest_cases.push(json!({
             "identity": case.identity,
@@ -948,11 +958,16 @@ fn verify(
     selection: &CheckedHandoffSelection,
     evidence: &CheckedPackageEvidence,
     environment: &dyn Environment,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<(), Error> {
     if bytes == base {
         return Err(mismatch(case.identity));
     }
-    let result = environment.read(bytes, READ_LIMITS, evidence);
+    let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
+        .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
+    let result = environment
+        .read(bytes, limits, evidence, exec.bounds(), exec.storage().budget())
+        .map_err(Error::Stopped)?;
     match &made.expected {
         Expected::Reader(declared) => {
             if refusal_of(&result).as_ref() == Some(declared) {
@@ -988,8 +1003,9 @@ mod tests {
     use std::path::Path;
 
     use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-        CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedPackageV2,
+        CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageRefusal,
+        CheckedPackageRefusalData, CheckedPackageRefusalLocation, CheckedPackageRefusalCode,
+        CheckedPackageV2,
     };
     use serde_json::{json, Value};
 
@@ -1011,22 +1027,33 @@ mod tests {
         fn read(
             &self,
             _bytes: &[u8],
-            _limits: CheckedPackageReadLimits,
+            _limits: fsl_package_base::V2ReadLimits,
             _evidence: &CheckedPackageEvidence,
-        ) -> CheckedPackageDispatchResult {
-            CheckedPackageDispatchResult::Refused(CheckedPackageRefusal {
-                code: CheckedPackageRefusalCode::InvalidPackage,
-                loci: vec![],
-                cause: None,
-                locus: None,
-                contract_version: None,
-                document_pointer: None,
-                extension_detail: None,
-                protocol_detail: None,
-                type_argument_detail: None,
-                selected_function_name: None,
-                clause_occurrence: None,
-            })
+            bounds: &filament_exact::Bounds,
+            storage: &filament_exact::StorageBudget,
+        ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+            Ok(CheckedPackageDispatchResult::Refused(
+                CheckedPackageRefusal::from_data(
+                    CheckedPackageRefusalData {
+                        code: CheckedPackageRefusalCode::InvalidPackage,
+                        loci: vec![CheckedPackageRefusalLocation {
+                            path: None,
+                            source_region: None,
+                        }],
+                        cause: None,
+                        locus: None,
+                        contract_version: None,
+                        document_pointer: None,
+                        extension_detail: None,
+                        protocol_detail: None,
+                        type_argument_detail: None,
+                        selected_function_name: None,
+                        clause_occurrence: None,
+                    },
+                    bounds,
+                    storage,
+                )?,
+            ))
         }
 
         fn check(
@@ -1083,12 +1110,15 @@ mod tests {
             home: EVENT,
             make: unchanged,
         }];
+        let context = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let exec = context.exec();
         let result = build_cases(
             cases,
             &base_bytes,
             &empty_selection(),
             &CheckedPackageEvidence::default(),
             &Agreeing,
+            &exec,
         );
         match result {
             Err(Error::CaseMismatch { identity }) => assert_eq!(identity, "unchanged-case"),

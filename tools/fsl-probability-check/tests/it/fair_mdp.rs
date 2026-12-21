@@ -2,7 +2,8 @@
 //! FR-1041-AC-1: the analyzer's fair-MDP W document is accepted by the
 //! independent `fsl-probability-check` process.
 
-use super::bounded::{document, mutate, request_with, requests_with_accounting, run};
+use super::bounded::{document, mutate, try_request_with, try_requests_with_mode, run};
+use filament_exact::Stop;
 use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use fsl_replay::{ProofBasis, TerminalValue};
@@ -14,8 +15,6 @@ pub(crate) mod mutation;
 const DOMAIN: &[u8] = include_bytes!("../fixtures/link.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
 const LINK_SOURCE: &str = include_str!("../fixtures/link.native");
-// Checker conformance fixtures need room for analyzer certificate production.
-const CHECKER_FIXTURE_WORK: u64 = 10_000_000;
 
 fn fair_w_source() -> String {
     let header = LINK_SOURCE.lines().take(4).collect::<Vec<_>>().join("\n");
@@ -53,7 +52,7 @@ fn rational_rows(document: &Value) -> Vec<String> {
 /// source fair objective, including the omitted zero-valued continuation.
 #[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5", "FR-201-AC-67")]
 #[test]
-fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
+fn a_partial_fair_lower_is_checked_with_its_source_fairness() -> Result<(), Stop> {
     let source = fair_w_source()
         .replace("rational(1,2)", "rational(2,5)")
         .replace(
@@ -62,26 +61,32 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
         );
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = try_requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = &settlement else {
         panic!("a partial fair lower settles terminal: {settlement:?}");
     };
-    assert!(
-        matches!(
-            record.value(),
-            TerminalValue::Proved {
-                basis: ProofBasis::ValueBounds {
+    let one = super::fixture_rational(1, 1)?;
+    let comparison = match record.value() {
+        TerminalValue::Proved {
+            basis:
+                ProofBasis::ValueBounds {
                     upper: fsl_replay::ExactBound::Finite(upper),
                     exploration: fsl_replay::BoundsExploration::Partial,
                     ..
                 },
-                certification: fsl_replay::Certification::Certified,
-            } if upper.value() == &filament_exact::Rational::from_integer(1_i64.into())
+            certification: fsl_replay::Certification::Certified,
+        } => Some(super::fixture_compare_rationals(
+            upper.value(),
+            &one,
+        )),
+        _ => None,
+    };
+    assert!(
+        matches!(
+            &comparison,
+            Some(filament_exact::Outcome::Completed(order)) if order.is_eq()
         ),
-        "a fair partial proof has no invented exact value: {record:?}"
+        "a fair partial proof has no invented exact value; comparison: {comparison:?}; record: {record:?}"
     );
     let [request] = requests.as_slice() else {
         panic!("one fair lower without a counterpart: {requests:?}");
@@ -140,20 +145,18 @@ fn a_partial_fair_lower_is_checked_with_its_source_fairness() {
         });
         assert_ne!(run(&stripped).0, 0, "source fairness cannot be erased");
     }
+    Ok(())
 }
 
 /// When the target is the omitted branch, its least continuation is zero.
 /// A synthetic dead end must not be mistaken for the absence of fair runs.
 #[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
-fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
+fn a_partial_fair_lower_cannot_credit_an_omitted_target() -> Result<(), Stop> {
     let source = fair_w_source().replace("rational(1,2)", "rational(2,5)");
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = 2;
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = try_requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
     let fsl_analyze::analyze::AnalysisSettlement::Terminal(record) = settlement else {
         panic!("the unproved prefix settles terminal: {settlement:?}");
     };
@@ -169,6 +172,7 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
         "the complete original max-states cause is retained: {record:?}"
     );
     assert!(requests.is_empty(), "no unproved document is emitted");
+    Ok(())
 }
 
 /// Fairness on `wait` permits its closed self-loop, so the minimum is zero.
@@ -176,23 +180,23 @@ fn a_partial_fair_lower_cannot_credit_an_omitted_target() {
 /// own fair-end-component classification must still reject it.
 #[trace("TC-3151", "FSpec-FR-411-AC-8", "FSpec-FR-412-AC-5")]
 #[test]
-fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() {
+fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() -> Result<(), Stop> {
     let source = fair_w_source()
         .replace("strong M::Msg::send_b", "strong M::Msg::send_a")
         .replace(
             "probability >= rational(1,2)",
             "probability <= rational(3,5)",
         );
-    let (request, settlement) = request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
+    let (request, settlement) = try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     let mut request =
         request.unwrap_or_else(|| panic!("the fair maximum is one half: {settlement:?}"));
-    super::bounded::replace_source(
+    super::bounded::try_replace_source(
         &mut request,
         &source.replace(
             "probability <= rational(3,5)",
             "probability >= rational(2,5)",
         ),
-    );
+    )?;
     let exact = document(&request);
     let initial = exact["values"]
         .as_array()
@@ -229,14 +233,15 @@ fn a_partial_fair_lower_cannot_hide_a_fair_zero_component() {
         assert_eq!(output["rule"], "inequality-fails", "{output}");
         assert_eq!(output["at"]["product_key"], initial, "{output}");
     }
+    Ok(())
 }
 
 /// The literal fair-minimum W document is admitted in a fresh checker process.
 #[trace("TC-3150", "FR-1041-AC-1")]
 #[test]
-fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() {
+fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() -> Result<(), Stop> {
     let source = fair_w_source();
-    let (request, settlement) = request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
+    let (request, settlement) = try_request_with(&source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
     let request =
         request.unwrap_or_else(|| panic!("the analyzer emits AC-1 evidence: {settlement:?}"));
     let document: Value =
@@ -271,6 +276,7 @@ fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() {
         checked["value"],
         json!({"numerator": "1", "denominator": "2"})
     );
+    Ok(())
 }
 
 /// FR-1041-AC-1's `W` at one rational bit: both interval documents over the
@@ -278,17 +284,14 @@ fn the_emitted_fair_w_document_is_accepted_in_a_separate_process() {
 /// value in either document is rejected.
 #[trace("TC-3212", "FR-1042-AC-22")]
 #[test]
-fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes() {
+fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes() -> Result<(), Stop> {
     let source = fair_w_source().replace("rational(1,2)", "rational(2,5)");
     let limits = ExactProbLimits {
         max_rational_bits: 1,
         max_precision_bits: 16,
         ..ExactProbLimits::default()
     };
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = CHECKER_FIXTURE_WORK;
-    let (requests, settlement) =
-        requests_with_accounting(&source, SNAPSHOT, limits, DOMAIN, accounting, false);
+    let (requests, settlement) = try_requests_with_mode(&source, SNAPSHOT, limits, DOMAIN, false)?;
     let [lower, upper] = requests.as_slice() else {
         panic!("the interval proof carries both documents: {settlement:?}");
     };
@@ -352,4 +355,5 @@ fn fair_eventual_interval_documents_are_accepted_by_separate_checker_processes()
         assert_eq!(output["status"], "rejected", "{kind}: {output}");
         assert_eq!(output["at"]["product_key"], initial, "{kind}: {output}");
     }
+    Ok(())
 }

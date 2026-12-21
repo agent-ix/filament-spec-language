@@ -13,14 +13,14 @@ use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Integer, Rational};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay_base::statistical::claim::{MeasureHorizon, MeasureValue};
+use fsl_replay_base::statistical::claim::MeasureValue;
 
 use ix_trace_rs::implements;
 
-use super::{judged, MeasureJudge};
-use crate::statistical::Sample;
+use super::{judged, HorizonOf, MeasureJudge};
+use crate::statistical::numbers::Numbers;
+use crate::statistical::{Sample, SampleHalt};
 
 /// The reading of a completion that activates a measure at a stutter
 /// position where `B`, constant on the tail, holds or does not: the value 0
@@ -28,19 +28,21 @@ use crate::statistical::Sample;
 /// and a stutter has reward 0), censored where it does not.
 #[implements("FSpec-FR-410-AC-7")]
 pub(super) fn activated_reading(
-    judge: &MeasureJudge,
+    judge: &MeasureJudge<'_>,
     until: bool,
-    horizon: Option<MeasureHorizon>,
-) -> Sample {
+    horizon: HorizonOf<'_>,
+    n: &Numbers<'_>,
+) -> Result<Sample, SampleHalt> {
     if until {
         judged(
             judge,
-            Some(MeasureValue::Value(Rational::from_integer(Integer::zero()))),
+            Some(MeasureValue::Value(n.int(0)?)),
             true,
             horizon,
+            n,
         )
     } else {
-        judged(judge, None, true, horizon)
+        judged(judge, None, true, horizon, n)
     }
 }
 
@@ -50,11 +52,12 @@ pub(super) fn activated_reading(
 /// two differ, so the sample is not stochastic on its idle tail.
 #[implements("FSpec-FR-410-AC-7")]
 pub(super) fn settled_over(
-    judge: &MeasureJudge,
+    judge: &MeasureJudge<'_>,
     activated: Sample,
-    horizon: Option<MeasureHorizon>,
-) -> Option<Sample> {
-    (judged(judge, None, false, horizon) == activated).then_some(activated)
+    horizon: HorizonOf<'_>,
+    n: &Numbers<'_>,
+) -> Result<Option<Sample>, SampleHalt> {
+    Ok((judged(judge, None, false, horizon, n)? == activated).then_some(activated))
 }
 
 test_support_public!(pub(crate),
@@ -168,35 +171,32 @@ mod tests {
     use ix_trace_rs::trace;
 
     use filament_checked::model::probabilistic::Bound;
+    use fsl_replay_base::statistical::claim::MeasureHorizon;
 
     use super::*;
     use crate::statistical::claim::{Comparison, MeasureEvent};
+    use crate::statistical::numbers::fixture::Run;
 
-    fn ms(value: i64) -> Rational {
-        Rational::from_integer(Integer::from(value))
-    }
-
-    fn three_halves_ms() -> Option<MeasureHorizon> {
+    fn three_halves_ms(n: &Numbers<'_>) -> Option<MeasureHorizon> {
         Some(MeasureHorizon::Time {
-            value: Rational::new(Integer::from(3_i64), Integer::from(2_i64))
+            value: n
+                .div(&n.int(3).expect("3"), &n.int(2).expect("2"))
+                .expect("a ratio")
                 .expect("nonzero denominator"),
             unit: "ms".to_owned(),
         })
     }
 
-    /// `probability op 0.5 [M <= 1 ms]`.
-    fn compare(claim: Comparison) -> MeasureJudge {
-        MeasureJudge::Compare {
-            threshold: Bound::AtMost(ms(1)),
-            claim,
-        }
+    /// The bound `M <= 1 ms` of `probability op 0.5 [M <= 1 ms]`.
+    fn at_most_one(n: &Numbers<'_>) -> Bound {
+        Bound::AtMost(n.int(1).expect("1"))
     }
 
     /// `quantile 0.5 of (M) <= 1 ms`.
-    fn quantile() -> MeasureJudge {
+    fn quantile(n: &Numbers<'_>) -> MeasureJudge<'static> {
         MeasureJudge::Quantile(MeasureEvent {
             strict: false,
-            threshold: ms(1),
+            threshold: n.boxed(n.int(1).expect("1")).expect("boxed"),
         })
     }
 
@@ -206,22 +206,22 @@ mod tests {
     #[trace("TC-709")]
     #[test]
     fn a_quantile_activated_on_the_tail_is_not_stochastic() {
-        let judge = quantile();
+        let run = Run::new();
+        let n = run.numbers();
+        let judge = quantile(&n);
+        let horizon = || Ok(three_halves_ms(&n));
+        let activated = activated_reading(&judge, false, &horizon, &n).expect("a reading");
         assert_eq!(
-            activated_reading(&judge, false, three_halves_ms()),
+            activated,
             Sample::Measured {
                 holds: false,
                 value: MeasureValue::Censored {
-                    horizon: three_halves_ms(),
+                    horizon: three_halves_ms(&n),
                 }
             }
         );
         assert_eq!(
-            settled_over(
-                &judge,
-                activated_reading(&judge, false, three_halves_ms()),
-                three_halves_ms()
-            ),
+            settled_over(&judge, activated, &horizon, &n).expect("a reading"),
             None
         );
     }
@@ -233,13 +233,17 @@ mod tests {
     #[trace("TC-709")]
     #[test]
     fn an_unconditioned_comparison_activated_and_censored_reads_false_on_every_completion() {
-        let judge = compare(Comparison::AtLeast);
+        let run = Run::new();
+        let n = run.numbers();
+        let threshold = at_most_one(&n);
+        let judge = MeasureJudge::Compare {
+            threshold: &threshold,
+            claim: Comparison::AtLeast,
+        };
+        let horizon = || Ok(three_halves_ms(&n));
+        let activated = activated_reading(&judge, false, &horizon, &n).expect("a reading");
         assert_eq!(
-            settled_over(
-                &judge,
-                activated_reading(&judge, false, three_halves_ms()),
-                three_halves_ms()
-            ),
+            settled_over(&judge, activated, &horizon, &n).expect("a reading"),
             Some(Sample::Event(false))
         );
     }
@@ -251,22 +255,26 @@ mod tests {
     #[trace("TC-709")]
     #[test]
     fn an_activated_value_decides_only_where_it_matches_the_unactivated_side() {
-        let at_least = compare(Comparison::AtLeast);
+        let run = Run::new();
+        let n = run.numbers();
+        let threshold = at_most_one(&n);
+        let horizon = || Ok(three_halves_ms(&n));
+        let at_least = MeasureJudge::Compare {
+            threshold: &threshold,
+            claim: Comparison::AtLeast,
+        };
+        let activated = activated_reading(&at_least, true, &horizon, &n).expect("a reading");
         assert_eq!(
-            settled_over(
-                &at_least,
-                activated_reading(&at_least, true, three_halves_ms()),
-                three_halves_ms()
-            ),
+            settled_over(&at_least, activated, &horizon, &n).expect("a reading"),
             None
         );
-        let at_most = compare(Comparison::AtMost);
+        let at_most = MeasureJudge::Compare {
+            threshold: &threshold,
+            claim: Comparison::AtMost,
+        };
+        let activated = activated_reading(&at_most, true, &horizon, &n).expect("a reading");
         assert_eq!(
-            settled_over(
-                &at_most,
-                activated_reading(&at_most, true, three_halves_ms()),
-                three_halves_ms()
-            ),
+            settled_over(&at_most, activated, &horizon, &n).expect("a reading"),
             Some(Sample::Event(true))
         );
     }
@@ -336,13 +344,16 @@ mod direction_tests {
         FormulaNodeId::from_arena_index(index)
     }
 
+    fn from_zero() -> TimedInterval {
+        let run = crate::statistical::numbers::fixture::Run::new();
+        let zero = run.numbers().int(0).expect("zero");
+        TimedInterval::unbounded(zero, true, run.bounds()).expect("a zero lower bound is admitted")
+    }
+
     fn timed(operator: UnaryTemporal, operand: usize) -> FormulaNode {
         FormulaNode::Unary {
             operator,
-            interval: Some(CheckedInterval::Timed(
-                TimedInterval::unbounded(Rational::from_integer(Integer::zero()), true)
-                    .expect("a zero lower bound is admitted"),
-            )),
+            interval: Some(CheckedInterval::Timed(from_zero())),
             operand: id(operand),
         }
     }

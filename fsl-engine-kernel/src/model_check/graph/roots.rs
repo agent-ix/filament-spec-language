@@ -205,11 +205,13 @@ impl Seeds {
         graph: &mut RetainedGraph<S::State, S::TransitionId, S::Finding, S::Reconstruction>,
         max_states: usize,
         mut admit: impl FnMut(&S::State, usize) -> Result<(), CatalogCode>,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Option<Outcome>, RetainError> {
         let mut roots = Vec::new();
-        for initial in system.initial_iter() {
+        let mut initials = system.initial_iter();
+        while let Some(initial) = initials.next_with(ctx) {
             let state = initial.map_err(|error| RetainError::Initial(error.into()))?;
-            let state = match canonical(system, group, state, identity) {
+            let state = match canonical(system, group, state, identity, ctx) {
                 Ok((state, _)) => state,
                 Err(ModelKeyExpansionError::Key(error)) => return Err(RetainError::Key(error)),
                 Err(ModelKeyExpansionError::Expansion(stop)) => {
@@ -245,7 +247,17 @@ impl Seeds {
                     cause,
                 }));
             }
-            let reconstruction = system.reconstruction_with_identity(&state, identity)?;
+            let reconstruction = match system.reconstruction_with_identity(&state, identity, ctx) {
+                Ok(reconstruction) => reconstruction,
+                Err(ReconstructionError::Stopped(stop)) => {
+                    return Ok(Some(Outcome::Stopped {
+                        stats: graph.stats(0),
+                        frontier: self.keys.frontier(count, graph, width)?,
+                        cause: stop.cause,
+                    }));
+                }
+                Err(ReconstructionError::Encoding(error)) => return Err(error.into()),
+            };
             let (exact, digest) = if width == 0 {
                 let bytes = self.keys.take_key(handle, width)?;
                 self.known

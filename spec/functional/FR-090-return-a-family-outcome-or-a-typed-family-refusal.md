@@ -31,19 +31,9 @@ the evaluated family's `ReferenceEvaluation::Observed`. `CheckedPackage::call`
 and `CheckedPackage::evaluate` return `Evaluation<Value>`, written
 `Evaluation`: `FamilyOutcome<Value>` beside the location and the losses.
 The public `fsl_eval::value::ApplicationObservation` passed to checked
-function-body evaluation SHALL expose that same evaluation's outcome and
-losses, its ten accounting-counter totals (FR-255), and an ordered
-charge-operation ledger. FSL SHALL capture each charge request and its
-admission result at the `Meter::charge` call boundary. For each admitted
-request, the ledger SHALL append one record in call order containing the
-charge point and every requested counter amount, including `work_units`,
-`result_units` and semantic-size requests. A request refused by the Meter
-does not produce a record. A partial evaluation retains the admitted prefix.
-The ledger is FSL-owned evaluation evidence, captured as each request is
-admitted; it is not reconstructed from the Meter's optional diagnostic log.
-The per-binder aggregation remains the separate contract of FR-520; FR-397
-defines the ordered charge points for IEEE evaluation. The observation does
-not redefine the Meter's charge points or counter semantics.
+function-body evaluation SHALL expose that evaluation's typed outcome and
+losses. Value and storage bounds are specified by FR-255 and the owning storage
+requirements; a reached bound is a typed stop, not a verdict.
 `FamilyOutcome` is a layer-E `filament-eval` type with exactly two variants:
 `Evaluated(filament_exact::Outcome<T>)`, which carries the kernel evaluation
 outcome unchanged, and `FamilyEvaluated(FamilyResult)`, which carries a
@@ -52,7 +42,7 @@ exactly three variants: `Refused(Box<dyn CatalogCoded>)`, category
 `refusal`; `Undefined(Box<dyn UndefinedCoded>)`, category `undefined`; and
 `Incomplete(Box<dyn IncompleteCoded>)`, category `incomplete`. The incomplete
 cause retains its shared catalog code and fields plus its optional source
-occurrence index, and remains distinct from kernel meter exhaustion.
+occurrence index, and remains distinct from a kernel value or search-limit stop.
 `CatalogCoded` and `UndefinedCoded` are SV `catalog` traits; `IncompleteCoded`
 is the SV `incomplete` trait. A family's invariant identity is ADR-013 T-4's
 type in SV `catalog` (`filament_semantic_value::catalog::InternalFault`). At
@@ -131,11 +121,11 @@ This requirement carries testable criteria for decisions already taken:
 - An S6a family kind, a checked declaration identity of that family, the
   family's evaluation environment (for `Value`, the checked package, the
   caller's object environment and argument values) and a
-  `filament_exact::Meter`.
+  caller's finite execution limits.
 - For a clause expression (a postcondition, an invariant or another checked
   expression that is not a function declaration): the checked package, the
   `CheckedExpression`, its argument values, the caller's object environment
-  and a `filament_exact::Meter`, passed to `CheckedPackage::evaluate`.
+  and the caller's finite execution limits, passed to `CheckedPackage::evaluate`.
 - For argument admission: the caller's argument values, including
   `Value::Population(PopulationId)` arguments.
 - For the `wrong_snapshot` path: a postcondition whose `pre(..)` reads a
@@ -163,11 +153,11 @@ This requirement carries testable criteria for decisions already taken:
   - `FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(cause))`, where
     `cause` retains its `IncompleteCoded` catalog code, catalog fields and
     optional occurrence index. This is distinct from
-    `FamilyOutcome::Evaluated(Outcome::Incomplete(_))`, which represents meter
-    exhaustion.
+  `FamilyOutcome::Evaluated(Outcome::Incomplete(_))`, which represents a
+  kernel limit stop.
 - `e.location`, the `filament_semantic_value::location::ExpressionLocation` of the node at which an evaluation that
-  did not complete stopped. A root `function.call` charge denied or cancelled
-  after successful Begin carries the checked body root location
+  did not complete stopped. A root call stopped by a configured value or
+  search bound after successful Begin carries the checked body root location
   (FR-262-AC-13). A completed evaluation carries `None`. A refusal raised
   before any node runs without an established root call site, such as the
   FR-380-AC-7 population-bound refusal, also carries `None`.
@@ -198,7 +188,7 @@ one hand-written arm per variant and no `_` arm (ADR-012 §5.1 S1). Each
 arm SHALL call its family's `evaluate` hook, whose design-level shape is
 
 ```text
-fn evaluate(checked: &Self::Checked, env: &mut EvalEnv, meter: &mut Meter)
+fn evaluate(checked: &Self::Checked, env: &mut EvalEnv, limits: &mut EvalLimits)
     -> Result<EvalOutcome<Self::Observed>, InternalFault>;
 
 enum EvalOutcome<T> {
@@ -224,11 +214,11 @@ identity, below), and FR-090-AC-3 requires both to reach the caller as
 O-16), so a hook returns them in `Ok`, never in `Err`.
 
 `Completed`, `Undefined` and kernel `Refused` keep their variant and payload.
-A meter-budget `Incomplete` is an `Evaluated` outcome, never a
+A value-limit or search-limit `Incomplete` is an `Evaluated` outcome, never a
 `FamilyResult` and never an `InternalFault` (ADR-013 T-4: `Incomplete` is an
-S6a outcome only). When the `evaluate` hook's own meter charge is denied, the
-hook returns `Ok(EvalOutcome::Kernel(Outcome::Incomplete(i)))` and the seam
-SHALL return `Ok(e)` with `e.outcome` equal to
+S6a outcome only). When a configured value or search bound stops the hook, it
+returns `Ok(EvalOutcome::Kernel(Outcome::Incomplete(i)))` and the seam SHALL
+return `Ok(e)` with `e.outcome` equal to
 `FamilyOutcome::Evaluated(Outcome::Incomplete(i))`.
 
 ### `Evaluation` carries the location and the loss records
@@ -245,8 +235,8 @@ location.
 `location` is `filament_semantic_value::location::ExpressionLocation`, the declaration
 origin and child-index path that every checked expression node carries. It
 is the one locus of the evaluation: the node at which an evaluation that did
-not complete stopped. A root `function.call` charge denied or cancelled after
-successful Begin carries the checked body root location (FR-262-AC-13). A
+not complete stopped. A root call stopped by a finite value or search bound
+after successful Begin carries the checked body root location (FR-262-AC-13). A
 completed evaluation carries `None`. A refusal raised before any node runs
 without an established root call site, such as the FR-380-AC-7
 population-bound refusal, also carries `None`; a consumer reports `None` as
@@ -280,7 +270,7 @@ fn evaluate(
     expression: &CheckedExpression,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
+    limits: &mut EvalLimits,
 ) -> Result<Evaluation, CallFailure>;
 ```
 
@@ -585,22 +575,17 @@ ordinary `Completed`, `Undefined`, `Refused` and `Incomplete` outcomes returned
 by a successfully constructed kernel operation.
 
 The IEEE-to-rational caller SHALL use the kernel's Rational-only
-`ieee_to_exact(&RationalDomain, Meter) -> Outcome<IeeeExact>` API. Because
+`ieee_to_exact(&RationalDomain, limits) -> Outcome<IeeeExact>` API. Because
 conversion directly returns a kernel outcome, it has no outer construction
 error to map to an S6a fault. The obsolete `ieee-conversion-rejected`
 producer classification and its temporary Inspection exception are retired.
 Float operand checks, IEEE profile checks, ordinary IEEE
-Completed/Undefined/Refused/Incomplete outcomes and exact charge prefixes
-remain executable obligations. Cancellation remains FSL-owned; the kernel
-Outcome has no cancellation variant.
-
-FSL SHALL preserve the charges already performed before the detected break
-and SHALL perform no fault-specific charge, retry, query rerun or result
-retention after that break. An earlier denied charge or cancellation remains
-`Incomplete`; it does not become a fault for a producer not reached. Shape
-checks before a model query retain zero query charges. Bridge conversion and
-option wrapping after a successful model query preserve that query's visit,
-bound and retention charges without charging them again.
+Completed/Undefined/Refused/Incomplete outcomes remain executable obligations.
+An internal fault does not trigger a retry, query rerun or result retention.
+Earlier value or search-limit stops retain their existing outcome and are not
+reclassified as faults for producers not reached. Shape checks precede model
+queries; bridge conversion and option wrapping preserve a successful query
+result without evaluating it again.
 
 Public `CheckedPackage::call` and `CheckedPackage::evaluate` SHALL propagate
 these faults as `CallFailure::Fault`, not `CallFailure::Input`. Replay SHALL
@@ -639,7 +624,7 @@ undefined cause type.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-090-AC-1 | Given a checked `Value` function `f(x: Float[binary64]): Rational[-9..9 / 1..9] = convert(x)`, which the checker admits (an IEEE-to-rational conversion carries no definedness obligation), S6a returns `Ok(e)` with exactly these `e.outcome` values. For `x = 0.5` with an unlimited meter: `FamilyOutcome::Evaluated(Outcome::Completed(Value::Rational(1/2)))`, with `e.location` `None` and `e.losses` empty. For `x = NaN`: `FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::IeeeNotFinite))`, with `e.location` `Some` and `e.losses` empty. For `x = 20.0`: `FamilyOutcome::Evaluated(Outcome::Refused(Refusal::IeeeRationalOutOfDomain))`, with `e.location` `Some` and `e.losses` empty. For `x = 0.5` with a meter whose work limit is zero, the hook's `Ok(EvalOutcome::Kernel(Outcome::Incomplete(i)))` becomes `FamilyOutcome::Evaluated(Outcome::Incomplete(i))`, and `i` names `ChargePoint::FunctionCall`. None of the four is returned as `FamilyOutcome::FamilyEvaluated` or as `Err`. | Test |
+| FR-090-AC-1 | Given a checked `Value` function `f(x: Float[binary64]): Rational[-9..9 / 1..9] = convert(x)`, S6a returns completed `Rational(1/2)` for `x = 0.5`, undefined `IeeeNotFinite` for `NaN`, and refused `IeeeRationalOutOfDomain` for `20.0`, with the locations and losses specified by the family contract. A value-limit stop remains a kernel `Incomplete` result with its named bound; no case is mapped to `FamilyEvaluated` or `Err`. | Test |
 | FR-090-AC-3 | Each S6a invariant break returns `Err(fault)` without panicking. The cases are: a second S6a call on a `Value` evaluation environment whose arguments an earlier S6a call already consumed; and an S6a call with a checked identity the package does not resolve. For each, `fault.stage()` names S6a, `fault.invariant()` is the stable identifier of that invariant (distinct for the two cases), and `fault.category()` is `Category::InternalFailure`. The result is not an `Ok(e)` whose `e.outcome` is `FamilyOutcome::Evaluated(Outcome::Refused(_))` or a `FamilyOutcome::FamilyEvaluated`. | Test |
 | FR-090-AC-4 | S6a's input type admits no `Relation`. The S6a family kind has no `Relation` variant, and the S6a seam's family parameter has that type; `FamilyOutcome` has exactly the two variants `Evaluated` and `FamilyEvaluated`. A test holds an exhaustive `match` with no `_` arm over each type whose arms name neither `Relation` nor a third `FamilyOutcome` variant, so adding either variant fails to compile, and the test passes each S6a family kind variant to the S6a seam's dispatch, which compiles only if the seam takes that type. This is the precise form of FR-062-AC-6. | Test |
 | FR-090-AC-5 | F `diagnostic`'s catalog-code-to-category map returns `Category::Refusal` for every code the `ProtocolClause` snapshot cause's `catalog_code()` returns and for every code `ModelRefusal::catalog_code()` returns; `fsl-foundation` has no dependency on the crate that defines `FamilyOutcome` or on any crate at layer 3 or above. | Test |
@@ -654,30 +639,18 @@ undefined cause type.
 | FR-090-AC-13 | For an admitted population binding containing a selected member with empty object identity, public `allInstances` evaluation returns `CallFailure::Fault` with stage `S6a` and invariant `model-query-object-identity-empty`. The fault has no synthetic kernel cause. | Test |
 | FR-090-AC-14 | Each model-query shape producer in the table returns the table's `S6a` fault when its stated condition is supplied through a private seam, including option wrapping after a successful query. | Test |
 | FR-090-AC-15 | Each production evaluator producer in the table other than `record-present-value-missing`, exercised at the detecting site with its stated malformed state, returns the table's `S6a` fault rather than a manufactured kernel CheckedInvariant. | Test |
-| FR-090-AC-16 | A metered run reaching a table producer records precisely its ordinary charge prefix through that producer; a run stopped by an earlier denied charge or cancellation records its existing Incomplete outcome instead. | Test |
+| FR-090-AC-16 | A run reaching a fault-table producer returns that typed fault; a run stopped by a value or search bound returns its corresponding stopped result instead. | Test |
 | FR-090-AC-17 | An FSL-owned table fault propagated through public call, public evaluate or replay retains its stage and invariant identifier in the existing fault channel. | Test |
 | FR-090-AC-18 | Inspection of the Record producer establishes that `record-present-value-missing` is locally unreachable: `pop_many(present)` either stops earlier or supplies exactly the number of Present slots counted, and `zip(slots, declared)` consumes at most that many values. | Inspection |
-| FR-090-AC-20 | The production IEEE-to-rational caller uses `ieee_to_exact(&RationalDomain, Meter) -> Outcome<IeeeExact>` directly. The evaluator contains no outer construction-error arm or `ieee-conversion-rejected` producer row, and the producer inventory retains verification obligations for every remaining producer. | Inspection |
+| FR-090-AC-20 | The production IEEE-to-rational caller uses `ieee_to_exact(&RationalDomain, limits) -> Outcome<IeeeExact>` directly. The evaluator contains no outer construction-error arm or `ieee-conversion-rejected` producer row, and the producer inventory retains verification obligations for every remaining producer. | Inspection |
 | FR-090-AC-22 | When an admitted state predicate reads an attribute through a reference to an object absent from the current state, S6a returns `Err(InternalFault)` with stage `S6a`, invariant `attribute-slot-unresolved` and category `Category::InternalFailure`; the public call or evaluate seam preserves it as `CallFailure::Fault`. The evaluator does not panic or manufacture a kernel/family result. | Test (TC-917) |
-| FR-090-AC-23 | Given one checked function-body evaluation, `ApplicationObservation` exposes an `outcome` and ordered `losses` equal to that evaluation, along with its ten final Meter counter totals. Its charge ledger contains the fixture's expected requests admitted by `Meter::charge`, in call order, with each point and every requested counter amount. A completed evaluation and a typed refusal retain their full expected ledger; an incomplete evaluation retains its admitted prefix and omits the known refused request. The fixture's expected requests are the ledger oracle; the test does not read the Meter's optional diagnostic log. The observation adds no outcome or accounting semantics. | Test (TC-1338) |
-| FR-090-AC-24 | Given explicit whole-call event and size-request capacities, an observing call that exceeds either capacity returns a typed admitted-prefix ledger with explicitly partial interval amounts; its evaluation and final global meter totals match an adequately sized capture of the same call. | Test |
-| FR-090-AC-25 | Given an unread caller capture, the observing report returns that capture intact as displaced evidence, including when it was truncated or the observing call fails. | Test |
-| FR-090-AC-26 | After any observing-call return, event capture is disabled until the caller explicitly enables a new capture. | Test |
-| FR-090-AC-27 | Given an S6a evaluation whose model atom or temporal certificate clause returns `FamilyResult::Incomplete`, FSL preserves the semantic family cause as an incomplete result with the same catalog code, cause fields and optional occurrence index through atom evaluation, temporal closure checking and the native temporal/call result readers. The result has no fabricated meter limit. A kernel meter `Outcome::Incomplete` remains a meter incomplete, and a typed family refusal remains a refusal. | Test |
+| FR-090-AC-23 | Given one checked function-body evaluation, `ApplicationObservation` exposes the typed outcome and ordered losses equal to that evaluation, with its source location and any stop record. | Test (TC-1338) |
+| FR-090-AC-27 | Given an S6a evaluation whose model atom or temporal certificate clause returns `FamilyResult::Incomplete`, FSL preserves the semantic family cause as an incomplete result with the same catalog code, cause fields and optional occurrence index through atom evaluation, temporal closure checking and the native temporal/call result readers. The result has no fabricated kernel limit. A kernel value or search-limit `Outcome::Incomplete` remains a kernel stop, and a typed family refusal remains a refusal. | Test |
 | FR-090-AC-28 | When an FSL-owned evaluation boundary retains a concrete source error for an internal fault, its `FaultEnvelope` exposes that error through the standard error source chain while preserving the underlying SV `InternalFault` stage and invariant unchanged; absent source errors remain absent. | Test |
 
-The observing API SHALL return one owned report containing the actual evaluation
-or call failure, completed applications, import availability and function-case
-accounting. Capture SHALL start before the call's first meter charge. Every
-boundary, including denial, SHALL count against the explicit whole-call event
-and size-entry capacities. An overflowing event SHALL be omitted whole. Denied
-boundaries SHALL have no admitted ledger row. Complete ledgers SHALL retain the
-canonical exact payload: ordered duplicate size requests, exact work/result
-amounts and optional reservations, including those of opaque kernel operations.
-The observer SHALL detach unread caller capture before enabling its requested
-capacities. Ordinary calls SHALL NOT enable event capture. Final global totals
-SHALL remain distinct from ledger interval amounts: a complete ledger owns the
-complete interval; a typed truncated ledger exposes only admitted-prefix amounts.
+The observation API SHALL return one owned report containing the actual
+evaluation or call failure, completed applications, import availability and
+function-case results.
 
 ## Dependencies
 

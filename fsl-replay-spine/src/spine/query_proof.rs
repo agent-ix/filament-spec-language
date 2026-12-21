@@ -10,7 +10,7 @@ use filament_exact::{NodeKey, ValueType};
 use fsl_package_base::CheckedPackage;
 
 /// The typed proof-transfer outcome for a selected checked clause.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum QueryProofDisposition {
     /// No map/filter collection value occurs in the selected clause.
     NoCollectionQuery,
@@ -20,7 +20,7 @@ pub enum QueryProofDisposition {
 }
 
 /// A checked query representation the proof route cannot transfer.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct UnsupportedQueryProof {
     /// The typed reason for the unsupported proof transfer.
     pub cause: QueryProofCause,
@@ -36,7 +36,7 @@ pub enum QueryProofCause {
 }
 
 /// The exact checked query form and its inferred result representation.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct CheckedQueryProof {
     /// Exact S3 identity of the containing checked clause.
     pub clause: NodeKey,
@@ -54,6 +54,9 @@ pub enum QueryProofSelectionError {
     /// The checked package has no state clause with this authored name.
     #[error("checked package has no state clause named {0}")]
     MissingClause(String),
+    /// Copying the selected result type stopped under the caller's bounds.
+    #[error("the query proof selection stopped under the caller's bounds")]
+    Stopped(filament_exact::Stop),
 }
 
 /// Select the proof-value boundary for `clause_name` from the checked graph.
@@ -64,12 +67,20 @@ pub enum QueryProofSelectionError {
 pub fn select_query_proof(
     package: &CheckedPackage,
     clause_name: &str,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<QueryProofDisposition, QueryProofSelectionError> {
     let clause = package
         .checked()
         .state_clause(clause_name)
         .ok_or_else(|| QueryProofSelectionError::MissingClause(clause_name.to_owned()))?;
-    let Some(query) = unsupported_collection_query(clause.identity().clone(), clause.body().root())
+    let Some(query) = unsupported_collection_query(
+        clause.identity().clone(),
+        clause.body().root(),
+        bounds,
+        storage,
+    )
+    .map_err(QueryProofSelectionError::Stopped)?
     else {
         return Ok(QueryProofDisposition::NoCollectionQuery);
     };
@@ -84,7 +95,9 @@ pub fn select_query_proof(
 fn unsupported_collection_query(
     clause: NodeKey,
     root: CheckedNode<'_>,
-) -> Option<CheckedQueryProof> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<CheckedQueryProof>, filament_exact::Stop> {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
         if let NodeKind::Query {
@@ -93,15 +106,15 @@ fn unsupported_collection_query(
         } = node.kind()
         {
             if matches!(node.value_type(), ValueType::Collection(_)) {
-                return Some(CheckedQueryProof {
+                return Ok(Some(CheckedQueryProof {
                     clause,
                     node: node.id(),
                     visit: *visit,
-                    result_type: node.value_type().clone(),
-                });
+                    result_type: node.value_type().checked_copy(bounds, storage)?,
+                }));
             }
         }
         pending.extend(node.children().into_iter().rev());
     }
-    None
+    Ok(None)
 }

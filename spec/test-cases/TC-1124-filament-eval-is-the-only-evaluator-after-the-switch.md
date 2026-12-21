@@ -41,14 +41,16 @@ against recorded expectations. Scope: FR-405-AC-1 to FR-405-AC-10.
    `p: Population<T>[3]` through `check_postcondition_expression`. Begin it
    through the `Value`-family entry. Evaluate it through the clause entry
    with a pre observation recording members `a`, `b` and a post observation
-   recording `a`, `b`, `c`, with the charge log. Compare the charges with
+   recording `a`, `b`, `c`, with the evaluator outputs. Compare completed
+   values and value/search-limit outcomes with
    the checked-in fixture the switch base's reference produced.
 7. At the switch head, read the checked-in bundle and
    `tests/fixtures/evaluator-corpus/generated/cases.jsonl`. Compare each
    `expected` with the switch base's std compared record for that case.
    Run the generator for count 256.
 8. At the switch head, run `make ci`. Run `evaluator-regression` over a
-   bundle holding `fr402/count-3` with `expected.consumed.work_units` one
+   bundle holding `fr402/count-3` with `expected.stop.setting` set to the
+   relevant value/search limit one
    less than the run's, and again with `expected` `null`. Feed the
    comparator expectations and a `filament-eval` record set that differ only
    in one `charges` entry's `sizes`, and a record set that lacks one
@@ -88,7 +90,7 @@ against recorded expectations. Scope: FR-405-AC-1 to FR-405-AC-10.
    replaced by `null`, byte for byte.
 8. `make ci` runs `evaluator-regression` with zero divergences. The first
    bundle reports `fr402/count-3` with pair `expected/filament-eval` and
-   pointer `/consumed/work_units`, and every other case still runs. The
+   pointer `/stop`, and every other case still runs. The
    second reports `missing_expected`. The `sizes` difference reports pair
    `expected/filament-eval` and a pointer under `/charges`; the missing case is
    reported as a divergence with `filament-eval` producing no record.

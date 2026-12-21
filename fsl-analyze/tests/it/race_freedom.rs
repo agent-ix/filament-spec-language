@@ -19,7 +19,6 @@ use fsl_analyze::zone_check::manifest as en6;
 use ix_trace_rs::trace;
 
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::PropertyForm;
 use filament_semantic_value::memory::MemoryModelName;
@@ -31,6 +30,7 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{Location, SubjectSystem, TransitionSystem};
 use fsl_replay::node_occurrence;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, FixtureCheckedCopy};
 use fsl_replay::{
     check_protocol_closure, CertificateRule, CounterexampleKind, DisagreementCause,
     IncompleteCause, MemoryBound, MemoryBoundMember, ModelCheckItem, ModelCheckLimit,
@@ -156,19 +156,19 @@ fn models_of(subject: &ProtocolSubject<'_>) -> Vec<(String, MemoryModelName)> {
 
 /// A second caller item's claim over `SB`, beside the unit's clause.
 fn other_claim() -> OccurrenceKey {
-    OccurrenceKey::generated(crate::fixture_ids::node_key([9]))
+    OccurrenceKey::generated(crate::fixture_ids::node_key([9]), fixture_bounds(), fixture_storage())
+        .expect("bounded claim occurrence")
 }
 
 /// The request over `case`'s two temporal items over `SB` under
 /// `selection`, its unit's clause and [`other_claim`], when the caller has
 /// found a non-atomic shared access or not.
-fn race_freedom_request(
+fn race_freedom_request<'s>(
     case: &Case,
-    selection: &[MemorySelection],
+    subject: &'s ProtocolSubject<'_>,
     non_atomic_access: bool,
-) -> WrittenRequest<String> {
-    let subject = case.subject(selection);
-    let models = models_of(&subject);
+) -> WrittenRequest<'s, String> {
+    let models = models_of(subject);
     let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
@@ -188,7 +188,8 @@ fn race_freedom_request(
 /// under `selection`.
 fn race_freedom_obligation(case: &Case, selection: &[MemorySelection]) -> String {
     let accesses = case.accesses(selection);
-    let written = race_freedom_request(case, selection, !accesses.non_atomic().is_empty());
+    let subject = case.subject(selection);
+    let written = race_freedom_request(case, &subject, !accesses.non_atomic().is_empty());
     let [(_, obligation)] = &items_of_kind(&written, ItemKind::RaceFreedom)[..] else {
         panic!("one race-freedom item");
     };
@@ -199,7 +200,8 @@ fn race_freedom_obligation(case: &Case, selection: &[MemorySelection]) -> String
 /// race-freedom items its two items over `SB` give.
 fn race_freedom_item_count(case: &Case, selection: &[MemorySelection]) -> usize {
     let accesses = case.accesses(selection);
-    let written = race_freedom_request(case, selection, !accesses.non_atomic().is_empty());
+    let subject = case.subject(selection);
+    let written = race_freedom_request(case, &subject, !accesses.non_atomic().is_empty());
     derived_subjects(&written, ItemKind::RaceFreedom).len()
 }
 
@@ -225,22 +227,24 @@ fn has_reachable_non_atomic_access<M: MemoryModel>(
     let system = case
         .concrete_system(selection, memory)
         .expect("protocol system");
-    let mut queue: VecDeque<_> = system.try_initial().expect("initial states settle").into();
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let mut queue: VecDeque<_> = system.try_initial(&mut exec).expect("initial states settle").into();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = system.state_key(&state).expect("state key");
+        let (key, _) = system.state_key(&state, &exec).expect("state key");
         if !seen.insert(key) {
             continue;
         }
         let has_access = system
-            .has_non_atomic_access_at(&state)
+            .has_non_atomic_access_at(&state, &mut exec)
             .expect("state access classification");
         if has_access {
             return true;
         }
-        let expansion = system.successors(&state).expect("state successors");
+        let expansion = system.successors(&state, &mut exec).expect("state successors");
         for (_, successor) in expansion.successors {
-            let (key, _) = system.state_key(&successor).expect("successor key");
+            let (key, _) = system.state_key(&successor, &exec).expect("successor key");
             if !seen.contains(&key) {
                 queue.push_back(successor);
             }
@@ -352,7 +356,7 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         .into_counterexample()
         .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&ra(), (*counterexample).clone())
+        .replay_race(&ra(), *counterexample)
         .expect("the race replays");
     assert!(
         matches!(
@@ -397,10 +401,10 @@ fn disagreement_under(
 fn a_forged_race_settles_inconclusive_under_ra() {
     let relaxed = unit(&message_passing("", "relaxed", "relaxed"), &MP);
     let counterexample = violated(relaxed.check(&ra(), ModelCheckItem::RaceFreedom, None));
-    let CounterexampleKind::Race(race) = counterexample.kind.clone() else {
+    let CounterexampleKind::Race(race) = counterexample.kind.copy_within(fixture_bounds(), fixture_storage()).expect("bounded race kind") else {
         panic!("a race counterexample");
     };
-    let mut forged = counterexample.clone();
+    let mut forged = counterexample.fixture_copy();
     forged.kind = CounterexampleKind::Race(Race {
         earlier: position_of(&counterexample, "Sy"),
         ..race.clone()
@@ -455,14 +459,16 @@ fn forged_race_under<M: MemoryModel>(
     later: u64,
 ) -> TemporalCounterexample<ProtocolTransition> {
     let system = case.concrete_system(selection, memory).expect("builds");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .remove(0);
     let mut prefix = Vec::new();
     for hop in path {
         let (transition, next) = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("expands")
             .successors
             .into_iter()
@@ -479,7 +485,7 @@ fn forged_race_under<M: MemoryModel>(
                 }
             })
             .unwrap_or_else(|| panic!("a step for the hop of the path is enabled"));
-        let (_, state_key) = SubjectSystem::state_key(&system, &next).expect("a key");
+        let (_, state_key) = SubjectSystem::state_key(&system, &next, &exec).expect("a key");
         prefix.push(ModelStep {
             transition: system.reported(transition, &next).expect("reports"),
             post_state: state_key,
@@ -751,20 +757,20 @@ fn a_store_after_the_send_races_with_the_receivers_load() {
 /// criterion; it backs a refusal no AC names.
 #[test]
 fn the_race_freedom_item_over_a_model_subject_is_refused() {
-    use crate::counter::{package_with_clauses, subject as model_subject, CONTRACT, UNLIMITED};
+    use crate::counter::{package_with_clauses, subject as model_subject, CONTRACT};
     let documents = ModelDocuments::new(crate::counter::document(false));
     let (package, _) = package_with_clauses(&documents.document, CONTRACT, &[]);
     let mut documents = documents;
     let start = documents.start("s0", &[("c", 0)]);
     let second = start.clone();
-    let subject = model_subject(&package, &documents, vec![start], &["c"], UNLIMITED);
+    let subject = model_subject(&package, &documents, vec![start], &["c"]);
     let refusal = fsl_analyze::model_check::check_model(
         fsl_analyze::model_check::ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: model_subject(&package, &documents, vec![second], &["c"], UNLIMITED),
+            subject: model_subject(&package, &documents, vec![second], &["c"]),
             item: ModelCheckItem::RaceFreedom,
             max_depth: None,
             limits: ModelCheckLimits::default(),
@@ -772,7 +778,7 @@ fn the_race_freedom_item_over_a_model_subject_is_refused() {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("refused");
     assert!(
@@ -785,6 +791,7 @@ fn the_race_freedom_item_over_a_model_subject_is_refused() {
         ModelCheckItem::RaceFreedom,
         fsl_replay::SmtQueryKind::InductionBase { depth: 1 },
         &fsl_replay::SmtEncodingLimits::default(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect_err("refused");
     assert_eq!(refused.code(), Some("invalid-value"));
@@ -816,6 +823,7 @@ fn a_closure_certificate_over_a_racy_edge_is_rejected_bad_state() {
     let checked = check_protocol_closure(
         &fsl_analyze::model_check::protocol_certificate_request(
             relaxed.subject(&ra()),
+            &crate::route::TestRoot::new().exec(),
             &[],
             ModelCheckItem::RaceFreedom,
             None,
@@ -823,10 +831,11 @@ fn a_closure_certificate_over_a_racy_edge_is_rejected_bad_state() {
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the protocol item names its package"),
         &forged,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the request is checked");
     let TemporalCertificateCheck::Rejected(rejection) = checked else {
@@ -1106,7 +1115,7 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
         .into_counterexample()
         .expect("the original race witness is retained");
     let replayed = case
-        .replay_race(&tso(), (*counterexample).clone())
+        .replay_race(&tso(), *counterexample)
         .expect("the race replays");
     assert!(
         matches!(
@@ -1144,14 +1153,16 @@ fn tso_keys_after(case: &Case, path: &[Hop]) -> Vec<Json> {
     let system = case
         .concrete_system(&tso(), Tso::default())
         .expect("builds");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut state = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .remove(0);
     let mut keys = Vec::new();
     for hop in path {
         let (_, next) = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("expands")
             .successors
             .into_iter()
@@ -1161,7 +1172,7 @@ fn tso_keys_after(case: &Case, path: &[Hop]) -> Vec<Json> {
                 Hop::Node(node) | Hop::At(node, _) => is_at(transition, node),
             })
             .unwrap_or_else(|| panic!("a step for the hop of the path is enabled"));
-        let (key, _) = system.state_key(&next).expect("a key");
+        let (key, _) = system.state_key(&next, &exec).expect("a key");
         keys.push(serde_json::from_slice::<Json>(&key).expect("JSON"));
         state = next;
     }
@@ -1610,7 +1621,8 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
         &selections,
     );
     request.protocol(&protocol_item(&other), &record);
-    let written = request.derived(&registry(), None, &DerivedLimits::default());
+    let written = request.derived(&registry(), None, &DerivedLimits::default(), (fixture_bounds(), fixture_storage()))
+        .expect("bounded derived request");
 
     let kinds: Vec<_> = written.items().iter().map(RequestItem::item_kind).collect();
     assert_eq!(
@@ -1628,10 +1640,10 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
         .items()
         .iter()
         .map(|item| {
-            written
+            (*written
                 .obligation(item.index())
                 .expect("its obligation")
-                .subject
+                .subject)
                 .clone()
         })
         .collect();
@@ -1644,7 +1656,7 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
             sb.clone(),
             sb.clone(),
             sb,
-            model_subject
+            model_subject.clone()
         ]
     );
     for (position, item) in written.items().iter().enumerate() {
@@ -1652,7 +1664,8 @@ fn a_protocol_subjects_derived_items_follow_the_callers_at_its_clause_node() {
     }
 
     let node = protocol.node().expect("SB's clause has a node");
-    let anchor = OccurrenceKey::declaration(node.clone());
+    let anchor = OccurrenceKey::declaration(node.clone(), fixture_bounds(), fixture_storage())
+        .expect("bounded declaration anchor");
     let package = case.checked();
     let selections = tcb_01_event_position_selection(package);
     let emission = fsl_package::emit(
@@ -1725,7 +1738,8 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
     let graph = case.checked().checker_record();
     let (protocol, protocol_facts) = protocol_of(graph, "SB");
     let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
-    let between = OccurrenceKey::generated(crate::fixture_ids::node_key([8]));
+    let between = OccurrenceKey::generated(crate::fixture_ids::node_key([8]), fixture_bounds(), fixture_storage())
+        .expect("bounded claim occurrence");
     let other = other_claim();
     let sb = under_ra.protocol.clone();
     let elsewhere = "Elsewhere".to_owned();
@@ -1748,7 +1762,7 @@ fn each_set_of_resolved_models_of_one_subject_gets_its_derived_items() {
             let obligation = written.obligation(item.index()).expect("its obligation");
             (
                 item.item_kind(),
-                obligation.subject.clone(),
+                (*obligation.subject).clone(),
                 obligation.kind.clone(),
             )
         })
@@ -1819,7 +1833,8 @@ fn one_clause_under_two_sets_of_resolved_models_is_two_items() {
     let second = request.protocol(&item(&tso_models), &record);
     assert_eq!(request.protocol(&item(&ra_models), &record), first);
     assert_ne!(first, second);
-    let written = request.derived(&registry(), None, &DerivedLimits::default());
+    let written = request.derived(&registry(), None, &DerivedLimits::default(), (fixture_bounds(), fixture_storage()))
+        .expect("bounded derived request");
     let items: Vec<_> = written
         .items()
         .iter()
@@ -1976,6 +1991,7 @@ fn protocol_run<'c>(
         },
         certificate: fsl_analyze::model_check::protocol_certificate_request(
             case.subject(selection),
+            &crate::route::TestRoot::new().exec(),
             case.temporal_clock_selections(),
             certified,
             None,
@@ -1983,8 +1999,10 @@ fn protocol_run<'c>(
             None,
             None,
         )
+        .expect("the protocol certificate route remains bounded")
         .expect("the protocol item names its package"),
         engines: Default::default(),
+        value: crate::route::value_limits(),
         replay: Ok(case.replay_data(race)),
     }
 }
@@ -2004,20 +2022,14 @@ fn profiled_stores(b_cell: &str) -> Case {
     Case::protocol_profiled(&(contracts() + &protocol("SB", &run) + NO_BOTH_ZERO), &MP)
 }
 
-/// The written request over `case`'s clause on `SB` under `ra`, with the
+/// The written request over `case`'s clause on the resolved subject, with the
 /// caller's derived-item settings `limits`.
-fn derived_request(case: &Case, limits: &DerivedLimits) -> WrittenRequest<String> {
-    derived_request_over(case, &ra(), limits)
-}
-
-/// [`derived_request`] with `SB` resolved by `selection`.
-fn derived_request_over(
+fn derived_request<'s>(
     case: &Case,
-    selection: &[MemorySelection],
+    subject: &'s ProtocolSubject<'_>,
     limits: &DerivedLimits,
-) -> WrittenRequest<String> {
-    let subject = case.subject(selection);
-    let models = models_of(&subject);
+) -> WrittenRequest<'s, String> {
+    let models = models_of(subject);
     let graph = case.checked().checker_record();
     let clause = node_occurrence(&graph.checked().temporal_clauses()[0]);
     protocol_request_under(
@@ -2035,13 +2047,12 @@ fn derived_request_over(
 
 /// The one written item of `kind` in `written`, with its obligation.
 fn written_item(
-    written: &WrittenRequest<String>,
+    written: &WrittenRequest<'_, String>,
     kind: ItemKind,
 ) -> (RequestItem, ItemObligation<String>) {
-    let [written] = &items_of_kind(written, kind)[..] else {
-        panic!("one {kind:?} item");
-    };
-    written.clone()
+    let mut items = items_of_kind(written, kind);
+    assert_eq!(items.len(), 1, "one {kind:?} item");
+    items.remove(0)
 }
 
 /// `analyze` over EN-1 alone of `items`.
@@ -2054,10 +2065,12 @@ fn analyzed(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items_with_diagnostics(
         &Engines::fsl().expect("the layer-A manifests register"),
         items,
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         diagnostics,
         &mut output_admission,
@@ -2093,7 +2106,8 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
         Vec<(usize, String, TerminalKind, Option<CounterexampleKind>)>,
         Vec<fsl_analyze::analyze::ItemCounterexample>,
     ) {
-        let written = derived_request(case, &DerivedLimits::default());
+        let subject = case.subject(&selection);
+        let written = derived_request(case, &subject, &DerivedLimits::default());
         let kinds: Vec<_> = written.items().iter().map(RequestItem::item_kind).collect();
         assert_eq!(
             kinds,
@@ -2132,13 +2146,13 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
                     terminal_kind(value),
                     record
                         .protocol_counterexample()
-                        .map(|counterexample| counterexample.kind.clone()),
+                        .map(|counterexample| counterexample.kind.copy_within(fixture_bounds(), fixture_storage()).expect("bounded counterexample kind")),
                 )
             })
             .collect();
         (
             summary,
-            fsl_analyze::analyze::split_records(records, case.checked()).1,
+            fsl_analyze::analyze::split_records(records, case.checked(), &crate::route::TestRoot::new().exec()).1,
         )
     };
 
@@ -2195,7 +2209,8 @@ fn a_protocol_subjects_derived_items_settle_through_analyze_on_en1() {
 fn a_refuted_protocol_item_without_a_subject_settles_failed() {
     let case = profiled_stores("x");
     let selection = ra();
-    let written = derived_request(&case, &DerivedLimits::default());
+    let subject = case.subject(&selection);
+    let written = derived_request(&case, &subject, &DerivedLimits::default());
     let (derived, obligation) = written_item(&written, ItemKind::RaceFreedom);
     let item = derived_protocol_item(
         &derived,
@@ -2214,10 +2229,12 @@ fn a_refuted_protocol_item_without_a_subject_settles_failed() {
     );
     assert!(records[0].protocol_counterexample().is_some());
     records[0].protocol_subject = None;
-    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, case.checked());
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let (mut terminals, found) = fsl_analyze::analyze::split_records(records, case.checked(), &exec);
     assert!(found.is_empty());
-    assert!(matches!(terminals[0].value(), TerminalValue::Failed));
-    fsl_analyze::analyze::analyze_document(&mut terminals, &found, &mut output_admission)
+    assert!(matches!(terminals[0].value().native_value(), TerminalValue::Failed));
+    fsl_analyze::analyze::analyze_document(&mut terminals, &found, &exec, &mut output_admission)
         .expect("the document survives");
 }
 
@@ -2254,7 +2271,8 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
     let case = profiled_stores("y");
     let selection = ra();
     let settle = |limits: &DerivedLimits| {
-        let written = derived_request(&case, limits);
+        let subject = case.subject(&selection);
+        let written = derived_request(&case, &subject, limits);
         let (derived, obligation) = written_item(&written, ItemKind::RaceFreedom);
         let item = protocol_run(
             &case,
@@ -2272,7 +2290,7 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
 
     let one_state = DerivedLimits::from_settings([("max_states", 1)]).expect("a member");
     assert!(matches!(
-        settled(&settle(&one_state)).1,
+        settled(&settle(&one_state)).1.native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
@@ -2297,7 +2315,7 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
     let bounded = settle(&two);
     assert_eq!(bound(&bounded), Some(messages(2)));
     assert!(
-        matches!(settled(&bounded).1, TerminalValue::Proved { .. }),
+        matches!(settled(&bounded).1.native_value(), TerminalValue::Proved { .. }),
         "{bounded:?}"
     );
 }
@@ -2309,8 +2327,9 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
 fn a_protocol_derived_item_refuses_another_items_run() {
     let case = profiled_stores("y");
     let selection = ra();
-    let written = derived_request(&case, &DerivedLimits::default());
-    let formula = written.items()[0].clone();
+    let subject = case.subject(&selection);
+    let written = derived_request(&case, &subject, &DerivedLimits::default());
+    let formula = &written.items()[0];
     let (deadlock, deadlock_obligation) = written_item(&written, ItemKind::DeadlockFreedom);
     let (race, race_obligation) = written_item(&written, ItemKind::RaceFreedom);
     let run = |item, certified| protocol_run(&case, &selection, item, certified);
@@ -2326,7 +2345,7 @@ fn a_protocol_derived_item_refuses_another_items_run() {
     };
     assert_eq!(
         refusal(
-            &formula,
+            formula,
             run(
                 ModelCheckItem::DeadlockFreedom,
                 ModelCheckItem::DeadlockFreedom
@@ -2375,7 +2394,7 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
             ModelCheckItem::DeadlockFreedom
         };
         let (derived, obligation) = written_item(
-            &derived_request_over(&case, &ra_selection, &DerivedLimits::default()),
+            &derived_request(&case, &case.subject(&ra_selection), &DerivedLimits::default()),
             kind,
         );
         let mismatch = Some(DerivedItemMismatch::OtherItem {
@@ -2397,7 +2416,7 @@ fn a_protocol_derived_item_refuses_a_run_over_other_resolved_models() {
             "{kind:?}: a tso certificate check for the ra item"
         );
         let (tso_derived, tso_obligation) = written_item(
-            &derived_request_over(&case, &tso_selection, &DerivedLimits::default()),
+            &derived_request(&case, &case.subject(&tso_selection), &DerivedLimits::default()),
             kind,
         );
         assert!(derived_protocol_item(
@@ -2431,7 +2450,8 @@ fn a_protocol_derived_items_max_store_buffer_reaches_the_run_and_the_check() {
     let case = Case::protocol_profiled(&(contracts() + &protocol("SB", &run) + NO_BOTH_ZERO), &MP);
     let selection = tso();
     let settle = |limits: &DerivedLimits| {
-        let written = derived_request_over(&case, &selection, limits);
+        let subject = case.subject(&selection);
+        let written = derived_request(&case, &subject, limits);
         let (derived, obligation) = written_item(&written, ItemKind::DeadlockFreedom);
         let item = protocol_run(
             &case,

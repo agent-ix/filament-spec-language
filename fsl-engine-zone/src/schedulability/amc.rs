@@ -3,6 +3,7 @@
 
 use ix_trace_rs::implements;
 
+use crate::numbers::Numbers;
 use crate::task_admission::schedule as admission;
 
 use filament_checked::model::task::Criticality;
@@ -14,17 +15,21 @@ use fsl_replay_base::proof_result::closed_form_outcome::{
     AmcEvidence, ClosedFormEvidence, ClosedFormOutcome, HighModeMiss, MissEvidence, TaskFixpoint,
 };
 
-use super::arith::{ceil, int, quotient};
+use super::arith::ceil_quotient;
 use super::busy_period::{jobs, Jobs, Level, Term};
 use super::{Analysed, Pace};
 
 /// Low mode: every budget is `C(LO)`.
 #[implements("FR-247-AC-3")]
-fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Level<'a> {
-    Level {
+fn low_level<'a>(
+    num: &Numbers<'_>,
+    subject: &'a ScheduleSubject,
+    task: &'a ClosedFormTask,
+) -> Analysed<Level<'a>> {
+    Ok(Level {
         own: admission::low_budget(&task.wcet),
         blocking: &task.blocking,
-        constant: int(0),
+        constant: num.zero()?,
         terms: admission::higher_priority(subject, task)
             .map(|other| Term {
                 period: admission::interval(&other.arrival),
@@ -32,7 +37,7 @@ fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Leve
                 budget: admission::low_budget(&other.wcet),
             })
             .collect(),
-    }
+    })
 }
 
 /// High mode of a `HI` task: `C(HI)` over higher-priority `HI` tasks, and
@@ -40,11 +45,12 @@ fn low_level<'a>(subject: &'a ScheduleSubject, task: &'a ClosedFormTask) -> Leve
 /// low-mode response time.
 #[implements("FR-247-AC-3")]
 fn high_level<'a>(
+    num: &Numbers<'_>,
     subject: &'a ScheduleSubject,
     task: &'a ClosedFormTask,
     low_response: &Rational,
-) -> Level<'a> {
-    let mut constant = int(0);
+) -> Analysed<Level<'a>> {
+    let mut constant = num.zero()?;
     let mut terms = Vec::new();
     for other in admission::higher_priority(subject, task) {
         match other.criticality {
@@ -54,20 +60,24 @@ fn high_level<'a>(
                 budget: admission::high_budget(&other.wcet),
             }),
             Criticality::Lo => {
-                let count = ceil(&quotient(
-                    &low_response.add(&other.jitter),
+                let count = ceil_quotient(
+                    num,
+                    &num.add(low_response, &other.jitter)?,
                     admission::interval(&other.arrival),
-                ));
-                constant = constant.add(&count.mul(admission::low_budget(&other.wcet)));
+                )?;
+                constant = num.add(
+                    &constant,
+                    &num.mul(&count, admission::low_budget(&other.wcet))?,
+                )?;
             }
         }
     }
-    Level {
+    Ok(Level {
         own: admission::high_budget(&task.wcet),
         blocking: &task.blocking,
         constant,
         terms,
-    }
+    })
 }
 
 #[implements("FR-247-AC-3")]
@@ -75,13 +85,19 @@ pub(super) fn analyse(
     subject: &ScheduleSubject,
     pace: &mut Pace<'_>,
 ) -> Analysed<ClosedFormOutcome> {
+    let num = pace.num;
     let mut low = Vec::new();
     let mut low_responses: Vec<(&Identifier, Rational)> = Vec::new();
     for task in admission::by_priority(subject) {
-        match jobs(task, &low_level(subject, task), &task.deadline, pace)? {
+        match jobs(
+            task,
+            &low_level(&num, subject, task)?,
+            &task.deadline,
+            pace,
+        )? {
             Jobs::Met(jobs) => {
                 if let Some(fixpoint) = jobs.first().and_then(|job| job.last()) {
-                    low_responses.push((&task.name, fixpoint.clone()));
+                    low_responses.push((&task.name, num.copy(fixpoint)?));
                 }
                 low.push(TaskFixpoint {
                     task: task.name.clone(),
@@ -102,13 +118,13 @@ pub(super) fn analyse(
         .into_iter()
         .filter(|task| task.criticality == Criticality::Hi)
     {
-        let low_response = low_responses
-            .iter()
-            .find(|(name, _)| **name == task.name)
-            .map_or_else(|| int(0), |(_, response)| response.clone());
+        let low_response = match low_responses.iter().find(|(name, _)| **name == task.name) {
+            Some((_, response)) => num.copy(response)?,
+            None => num.zero()?,
+        };
         match jobs(
             task,
-            &high_level(subject, task, &low_response),
+            &high_level(&num, subject, task, &low_response)?,
             &task.deadline,
             pace,
         )? {
@@ -169,7 +185,9 @@ mod tests {
             .into_iter()
             .map(|task| ClosedFormTask {
                 arrival: Arrival::Sporadic {
-                    min_interarrival: admission::interval(&task.arrival).clone(),
+                    min_interarrival: crate::zone_check::test_exec::numbers()
+                        .copy(admission::interval(&task.arrival))
+                        .expect("copy"),
                 },
                 ..task
             })

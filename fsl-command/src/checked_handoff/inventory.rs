@@ -292,13 +292,13 @@ impl Inventory {
     pub(super) fn derive(
         outcome: &SourceInventoryOutcome,
         package_bytes: &[u8],
+        exec: &fsl_foundation::exec::Exec<'_>,
     ) -> Result<Self, Error> {
         let unnameable = |what: String| Error::Unnameable { what };
         if outcome.completeness() != &SourceInventoryCompleteness::Complete {
             return Err(unnameable("a complete inventory".to_owned()));
         }
-        let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(package_bytes)
-            .map_err(|error| unnameable(error.to_string()))?;
+        let wire = super::package_graph(package_bytes, exec)?;
         let count = |value: usize, what: &str| {
             u64::try_from(value).map_err(|_| unnameable(format!("inventory {what}")))
         };
@@ -306,11 +306,13 @@ impl Inventory {
         for item in outcome.items() {
             rows.push(match item.identity() {
                 SourceInventoryIdentity::RequirementRecord(record) => {
-                    let key = wire
-                        .key(&record.node)
-                        .ok()
-                        .filter(|key| wire.index_of(key).is_some())
-                        .ok_or_else(|| unnameable("requirement node in the package".to_owned()))?;
+                    let key = match wire.key(&record.node, exec.bounds(), exec.storage().budget()) {
+                        Ok(key) if wire.index_of(&key).is_some() => key,
+                        Err(fsl_package_base::wire_id::WireIdError::Stopped(stop)) => {
+                            return Err(Error::Stopped(stop));
+                        }
+                        _ => return Err(unnameable("requirement node in the package".to_owned())),
+                    };
                     let node = wire
                         .wire_id(&key)
                         .map_err(|_| unnameable("requirement node id".to_owned()))?;
@@ -358,8 +360,10 @@ mod tests {
         SourceInventoryOwner, SourceInventoryRow, SourceInventoryScope, SourceObligationSite,
         SourcePendingObligationId, SourceRequirementOccurrenceId, SourceUnitHandle,
     };
-    use filament_contract_model::{SourceDocumentId, SourceIdentity, SourceRevision};
-    use filament_exact::{NodeKey, PathSegment};
+    use filament_contract_model::{
+        CheckedNodeId, CheckedNodePathSegment, SourceDocumentId, SourceIdentity, SourceRevision,
+    };
+    use std::sync::Arc;
 
     use super::*;
 
@@ -418,16 +422,21 @@ mod tests {
         .unwrap()
     }
 
-    fn requirement(name: &str) -> SourceInventoryIdentity {
-        let key = NodeKey::new(
-            "p",
-            vec![
-                PathSegment::Text("scalar_type".into()),
-                PathSegment::Text(name.into()),
+    fn requirement(
+        name: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> SourceInventoryIdentity {
+        let id = CheckedNodeId {
+            package: Arc::from("p"),
+            path: vec![
+                CheckedNodePathSegment::Name(Arc::from("scalar_type")),
+                CheckedNodePathSegment::Name(Arc::from(name)),
             ],
-            0,
-        )
-        .unwrap();
+            ordinal: 0,
+        };
+        let graph = fsl_package_base::wire_id::WireGraph::new([&id], bounds, storage).unwrap();
+        let key = graph.key(&id, bounds, storage).unwrap();
         SourceInventoryIdentity::RequirementRecord(SourceRequirementOccurrenceId {
             node: fsl_package_base::wire_id::structural_id(&key),
             role: "expression".into(),
@@ -458,14 +467,16 @@ mod tests {
     #[ix_trace_rs::trace("FR-517-AC-11", "TC-1312")]
     #[test]
     fn a_node_the_package_holds_is_named_by_its_wire_id() {
+        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let exec = fixture.exec();
         let found = outcome(
             vec![
-                requirement("integer"),
+                requirement("integer", exec.bounds(), exec.storage().budget()),
                 obligation(SourcePendingObligationKind::CapabilityKind("k".into())),
             ],
             None,
         );
-        let inventory = Inventory::derive(&found, PACKAGE.as_bytes()).unwrap();
+        let inventory = Inventory::derive(&found, PACKAGE.as_bytes(), &exec).unwrap();
         let wire: serde_json::Value = serde_json::from_str(PACKAGE).unwrap();
         let expected: CheckedNodeId =
             serde_json::from_value(wire["semantic_graph"]["nodes"][0]["node_id"].clone()).unwrap();
@@ -491,9 +502,14 @@ mod tests {
     #[ix_trace_rs::trace("FR-517-AC-11", "TC-1312")]
     #[test]
     fn a_node_the_package_does_not_hold_is_unnameable() {
-        let found = outcome(vec![requirement("boolean")], None);
+        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let exec = fixture.exec();
+        let found = outcome(
+            vec![requirement("boolean", exec.bounds(), exec.storage().budget())],
+            None,
+        );
         assert_eq!(
-            unnameable(Inventory::derive(&found, PACKAGE.as_bytes())),
+            unnameable(Inventory::derive(&found, PACKAGE.as_bytes(), &exec)),
             "requirement node in the package"
         );
     }
@@ -501,8 +517,10 @@ mod tests {
     #[ix_trace_rs::trace("FR-517-AC-7", "FR-517-AC-11", "TC-1312")]
     #[test]
     fn an_incomplete_outcome_is_never_written() {
+        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let exec = fixture.exec();
         let stopped = outcome(
-            vec![requirement("integer")],
+            vec![requirement("integer", exec.bounds(), exec.storage().budget())],
             Some(SourceInventoryIncompleteReason::EarlyStop {
                 owner: SourceInventoryOwner::Fsl,
             }),
@@ -512,7 +530,7 @@ mod tests {
             SourceInventoryCompleteness::Incomplete(_)
         ));
         assert_eq!(
-            unnameable(Inventory::derive(&stopped, PACKAGE.as_bytes())),
+            unnameable(Inventory::derive(&stopped, PACKAGE.as_bytes(), &exec)),
             "a complete inventory"
         );
     }
@@ -520,12 +538,14 @@ mod tests {
     #[ix_trace_rs::trace("FR-517-AC-11", "TC-1312")]
     #[test]
     fn an_obligation_without_a_capability_kind_is_unnameable() {
+        let fixture = fsl_replay_base::test_support::prelude::FixtureContext::new();
+        let exec = fixture.exec();
         let found = outcome(
             vec![obligation(SourcePendingObligationKind::Presence)],
             None,
         );
         assert_eq!(
-            unnameable(Inventory::derive(&found, PACKAGE.as_bytes())),
+            unnameable(Inventory::derive(&found, PACKAGE.as_bytes(), &exec)),
             "capability kind of an obligation"
         );
     }

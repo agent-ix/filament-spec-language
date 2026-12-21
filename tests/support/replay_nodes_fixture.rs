@@ -3,8 +3,7 @@
 //! Original private Nodes package and source-request inputs shared by owner tests.
 use crate::clause_request_fixture::{document_identity_json, source};
 use fsl_replay_spine::spine::{
-    default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    SpineLimits,
+    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, SpineLimits,
 };
 use fsl_semantics::model::observation::{
     ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, SelectedAnchor,
@@ -138,7 +137,10 @@ pub(crate) fn domain_document() -> Vec<u8> {
 /// `NoCycle` and the `Function`-selection fixtures.
 pub(crate) fn unit_and_packages() -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = domain_document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let packages =
+        fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+            .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -225,7 +227,8 @@ pub(crate) fn request(selection: ClauseRunSelection) -> ClauseRunRequest {
         package_name: "fixture".to_owned(),
         limits: SpineLimits::default(),
         observation_limits: ObservationLimits::default(),
-        accounting: default_accounting(1_000_000),
+        accounting: fsl_replay_base::limits::default_value_limits(),
+        cancel: filament_exact::Cancel::new(),
     }
 }
 

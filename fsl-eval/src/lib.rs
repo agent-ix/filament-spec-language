@@ -97,11 +97,11 @@
 //! use fsl_package_base::CheckedPackage;
 //! use filament_checked::model::expression::ExpressionRecord;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! fn accepted(package: &CheckedPackage, name: &QualifiedName, expression: &ExpressionRecord,
-//!             objects: &ObjectEnvironment, meter: &mut Meter) {
-//!     let _ = package.call(name, vec![], objects, meter);
-//!     let _ = package.evaluate(expression, vec![], objects, meter);
+//!             objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
+//!     let _ = package.call(name, vec![], objects, ctx);
+//!     let _ = package.evaluate(expression, vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -109,10 +109,10 @@
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! struct WireExpression { name: &'static str }
-//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, meter: &mut Meter) {
-//!     let _ = package.call(b"unchecked".as_slice(), vec![], objects, meter);
+//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
+//!     let _ = package.call(b"unchecked".as_slice(), vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -145,9 +145,10 @@
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_checked::{NodeKind, NodeRead};
-//! use filament_exact::{Meter, Value, ValueType};
+//! use filament_exact::{Value, ValueType};
+//! use fsl_eval::context::EvalContext;
 //! use filament_semantic_value::location::{ExpressionLocation as Location, ExpressionOwner as Origin};
-//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, meter: &mut Meter) {
+//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
 //!     let value_type = ValueType::Boolean;
 //!     let location = Location::root(Origin::Expression);
 //!     let descriptor = NodeRead {
@@ -155,7 +156,7 @@
 //!         value_type: &value_type,
 //!         location: &location,
 //!     };
-//!     let _ = package.evaluate(&descriptor, vec![], objects, meter);
+//!     let _ = package.evaluate(&descriptor, vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -166,10 +167,11 @@
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
 //! use filament_checked::NodeKind;
-//! use filament_exact::{Meter, Value};
-//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, meter: &mut Meter) {
+//! use filament_exact::Value;
+//! use fsl_eval::context::EvalContext;
+//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
 //!     let operation = NodeKind::<usize, &Value>::Local(0);
-//!     let _ = package.evaluate(&operation, vec![], objects, meter);
+//!     let _ = package.evaluate(&operation, vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -177,10 +179,10 @@
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! struct WireExpression { name: &'static str }
-//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, meter: &mut Meter) {
-//!     let _ = package.call(&WireExpression { name: "unchecked" }, vec![], objects, meter);
+//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
+//!     let _ = package.call(&WireExpression { name: "unchecked" }, vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -188,10 +190,10 @@
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! struct WireExpression { name: &'static str }
-//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, meter: &mut Meter) {
-//!     let _ = package.evaluate(b"unchecked".as_slice(), vec![], objects, meter);
+//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
+//!     let _ = package.evaluate(b"unchecked".as_slice(), vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -199,10 +201,10 @@
 //! use fsl_eval::value::CheckedPackageEvaluation;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! struct WireExpression { name: &'static str }
-//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, meter: &mut Meter) {
-//!     let _ = package.evaluate(&WireExpression { name: "unchecked" }, vec![], objects, meter);
+//! fn rejected(package: &CheckedPackage, objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
+//!     let _ = package.evaluate(&WireExpression { name: "unchecked" }, vec![], objects, ctx);
 //! }
 //! ```
 //!
@@ -230,11 +232,11 @@
 //! use fsl_foundation::QualifiedName;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
-//!             objects: &ObjectEnvironment, meter: &mut Meter) {
+//!             objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
 //!     let authority = ("legacy", r#"{ "version": 1, "name": "orders" }"#);
-//!     let _ = package.call(name, vec![], objects, meter, authority);
+//!     let _ = package.call(name, vec![], objects, ctx, authority);
 //! }
 //! ```
 //!
@@ -243,11 +245,11 @@
 //! use fsl_foundation::QualifiedName;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
-//!             objects: &ObjectEnvironment, meter: &mut Meter) {
+//!             objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
 //!     let authority = ("legacy", r#"{ "objects": ["Order", "Line"], "id": "orders-model" }"#);
-//!     let _ = package.call(name, vec![], objects, meter, authority);
+//!     let _ = package.call(name, vec![], objects, ctx, authority);
 //! }
 //! ```
 //!
@@ -256,11 +258,11 @@
 //! use fsl_foundation::QualifiedName;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
-//!             objects: &ObjectEnvironment, meter: &mut Meter) {
+//!             objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
 //!     let authority = ("legacy", r#"{ "limits": {"depth": 8}, "profile": "strict" }"#);
-//!     let _ = package.call(name, vec![], objects, meter, authority);
+//!     let _ = package.call(name, vec![], objects, ctx, authority);
 //! }
 //! ```
 //!
@@ -269,11 +271,11 @@
 //! use fsl_foundation::QualifiedName;
 //! use fsl_package_base::CheckedPackage;
 //! use fsl_semantics::model::object_environment::ObjectEnvironment;
-//! use filament_exact::Meter;
+//! use fsl_eval::context::EvalContext;
 //! fn rejected(package: &CheckedPackage, name: &QualifiedName,
-//!             objects: &ObjectEnvironment, meter: &mut Meter) {
+//!             objects: &ObjectEnvironment, ctx: &mut EvalContext<'_>) {
 //!     let authority = ("legacy", r#"{ "enabled": true, "mode": "batch" }"#);
-//!     let _ = package.call(name, vec![], objects, meter, authority);
+//!     let _ = package.call(name, vec![], objects, ctx, authority);
 //! }
 //! ```
 //!
@@ -313,6 +315,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 
 pub mod automaton;
 pub mod bare;
+pub mod context;
 pub mod execution;
 pub mod fairness;
 mod fault;

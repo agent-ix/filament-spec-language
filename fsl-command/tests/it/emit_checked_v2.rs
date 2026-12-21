@@ -197,7 +197,15 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
     let mut command = strings(&["--package-name", PACKAGE_NAME, "--model"]);
     command.extend(args(&[model, program]));
     let bytes = emit(&Request::parse(&command).unwrap()).expect("the transition form emits");
-    let wire = fsl_package::wire_id::resolved_package_value(&bytes)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let reader =
+        filament_contract_model::CheckedNativeTraversalBudget::new(fixture.bounds(), fixture.storage());
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: fsl_foundation::Setting::IdentityInputBytes.default_bound().unwrap(),
+    };
+    let wire = fsl_package::wire_id::resolved_package_value(
+        &bytes, &reader, identity, fixture.bounds().cancel(),
+    )
         .expect("the original emitted graph's operand slots resolve");
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let claims: Vec<_> = wire["claim_names"]
@@ -748,7 +756,7 @@ fn a_malformed_switch_transition_is_refused_not_read_as_a_generic_term() {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        for (identity, document) in fsl_model_intake::package_input([document.as_slice()])
+        for (identity, document) in crate::fixture_package_input([document.as_slice()])
             .unwrap()
             .iter()
         {

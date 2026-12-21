@@ -15,6 +15,7 @@ use ix_trace_rs::implements;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
@@ -77,12 +78,36 @@ pub(crate) fn over_instance(
 /// target construction will use when available.
 #[implements("FR-620-AC-17")]
 #[implements("FR-620-AC-22")]
+///
+/// # Errors
+///
+/// The kernel stop that ended forming the model-root occurrence.
 pub(crate) fn model_subject_replay_route(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     binding: &SubjectBinding<'_>,
     item_kind: ItemKind,
     protocol: Option<&ProtocolBinding>,
-) -> Option<Option<OccurrenceKey>> {
+    exec: &EvalContext<'_>,
+) -> Result<Option<Option<OccurrenceKey>>, filament_exact::Stop> {
+    let Some(package) = model_subject_replay_package(binding, item_kind, protocol) else {
+        return Ok(None);
+    };
+    match package {
+        Some(package) => {
+            super::clause_item::selected_model_subject_occurrence(input, &package, exec).map(Some)
+        }
+        None => Ok(Some(None)),
+    }
+}
+
+/// The model-subject replay route's selection for a node-less protocol item:
+/// `None` when the item does not take that route, otherwise the package of
+/// the `over` instance's population whose model root the replay targets.
+fn model_subject_replay_package(
+    binding: &SubjectBinding<'_>,
+    item_kind: ItemKind,
+    protocol: Option<&ProtocolBinding>,
+) -> Option<Option<String>> {
     let is_node_less_item = match item_kind {
         ItemKind::Formula => false,
         ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom | ItemKind::RaceFreedom => true,
@@ -96,13 +121,7 @@ pub(crate) fn model_subject_replay_route(
         protocol
             .over
             .as_ref()
-            .map(|over| over_instance(binding, over))
-            .and_then(|over| {
-                super::clause_item::selected_model_subject_occurrence(
-                    input,
-                    &over.population.package,
-                )
-            })
+            .map(|over| over_instance(binding, over).population.package)
     }))
 }
 
@@ -118,7 +137,8 @@ pub(crate) fn uses_model_subject_replay(
     let Some(super::request::ItemForm::Temporal(form)) = item.form.as_ref() else {
         return false;
     };
-    model_subject_replay_route(input, binding, form.item_kind, form.protocol.as_ref()).is_some()
+    let _ = input;
+    model_subject_replay_package(binding, form.item_kind, form.protocol.as_ref()).is_some()
 }
 
 fn simulation<'a>(
@@ -137,7 +157,6 @@ fn simulation<'a>(
             normalization: limits.subject.normalization,
             observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     }
@@ -168,7 +187,6 @@ pub(crate) fn subject_of<'a>(
             normalization: limits.subject.normalization,
             observation: limits.subject.observation,
             expansion: ExpansionLimits { max_candidates },
-            meter: limits.subject.meter,
             emit: limits.subject.emit,
         },
     )
@@ -190,18 +208,15 @@ fn selection_bound(_limits: &AnalyzeLimits) -> u64 {
 /// enumeration cannot establish either presence or absence of an obligation.
 #[implements("FR-220-AC-16", "FR-224-AC-7", "FR-224-AC-8", "FR-224-AC-9")]
 fn race_candidate(
-    model: &ModelSystem<'_>,
     max_candidates: u64,
     scan: Result<WeakAccesses, ProtocolRefusal>,
 ) -> Result<bool, SelectionStop> {
     match scan {
         Ok(accesses) => Ok(!accesses.non_atomic().is_empty()),
         Err(ProtocolRefusal::InitialStop(stop)) => {
-            let bound = stop.limit.map(|limit| match limit {
-                ExpansionLimit::MaxCandidates => max_candidates,
-                ExpansionLimit::EvaluationMeter(kind) => {
-                    crate::plan_search::accounting_limit(model, kind)
-                }
+            let bound = stop.limit.and_then(|limit| match limit {
+                ExpansionLimit::MaxCandidates => Some(max_candidates),
+                ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_) => None,
             });
             Err((stop, bound))
         }
@@ -218,6 +233,7 @@ pub(super) fn has_non_atomic_access(
     binding: &SubjectBinding<'_>,
     limits: &AnalyzeLimits,
     protocol: &ProtocolBinding,
+    exec: &mut EvalContext<'_>,
 ) -> Result<bool, SelectionStop> {
     if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
         return Ok(false);
@@ -233,12 +249,10 @@ pub(super) fn has_non_atomic_access(
         return Ok(false);
     };
     let bound = selection_bound(limits);
-    let Ok(model) = ModelSystem::new(simulation(
-        &ModelCheckInput::source(package),
-        binding,
-        limits,
-        bound,
-    )) else {
+    let Ok(model) = ModelSystem::new(
+        simulation(&ModelCheckInput::source(package), binding, limits, bound),
+        exec,
+    ) else {
         return Ok(false);
     };
     let scan = classify_accesses(
@@ -248,8 +262,9 @@ pub(super) fn has_non_atomic_access(
         &over,
         &protocol.capacities,
         ClassificationMode::Potential,
+        exec,
     );
-    race_candidate(&model, bound, scan)
+    race_candidate(bound, scan)
 }
 
 /// Use the admitted binding and its resolved memory without constructing a
@@ -260,33 +275,60 @@ pub(super) fn package_race_candidate<'a>(
     binding: &SubjectBinding<'a>,
     limits: &AnalyzeLimits,
     protocol: &ProtocolBinding,
-) -> Option<Result<bool, SelectionStop>> {
+    exec: &mut EvalContext<'_>,
+) -> Result<Option<Result<bool, SelectionStop>>, filament_exact::Stop> {
     use fsl_eval::simulation::model::ProtocolDefinition;
     use fsl_eval::simulation::protocol::{Capacities, PackageProtocolProgram};
 
     if !protocol.effective.iter().any(|(_, model)| model.is_weak()) {
-        return Some(Ok(false));
+        return Ok(Some(Ok(false)));
     }
-    let over = over_instance(binding, protocol.over.as_ref()?);
-    let bound = selection_bound(limits);
-    let selected = subject_of(input, binding, limits, bound, protocol, &over).ok()?;
-    let model = ModelSystem::new(selected.model.simulation.clone()).ok()?;
-    let input = &selected.model.simulation.input;
-    let ProtocolDefinition::Package(form) = input.protocol_definition(&selected.protocol)? else {
-        return None;
+    let Some(over) = protocol.over.as_ref() else {
+        return Ok(None);
     };
-    let program =
-        PackageProtocolProgram::with_memory(input, *form, selected.memory.clone()).ok()?;
-    let capacities =
-        Capacities::admit_input(input, &selected.protocol, &selected.capacities).ok()?;
+    let over = over_instance(binding, over);
+    let bound = selection_bound(limits);
+    let Ok(selected) = subject_of(input, binding, limits, bound, protocol, &over) else {
+        return Ok(None);
+    };
+    let model = match ModelSystem::new(selected.model.simulation.clone(), exec) {
+        Ok(model) => model,
+        Err(fsl_semantics::model::observation::AdmissionFailure::Stopped(stop)) => {
+            return Err(stop);
+        }
+        Err(_) => return Ok(None),
+    };
+    let input = &selected.model.simulation.input;
+    let Some(ProtocolDefinition::Package(form)) = input.protocol_definition(&selected.protocol) else {
+        return Ok(None);
+    };
+    let program = match PackageProtocolProgram::with_memory(
+        input,
+        *form,
+        selected.memory.clone(),
+        exec,
+    ) {
+        Ok(program) => program,
+        Err(refusal) => {
+            return Ok(Some(race_candidate(
+                bound,
+                Err(refusal.into_protocol()),
+            )));
+        }
+    };
+    let capacities = match Capacities::admit_input(input, &selected.protocol, &selected.capacities) {
+        Ok(capacities) => capacities,
+        Err(refusal) => return Ok(Some(race_candidate(bound, Err(refusal.into())))),
+    };
     let candidates = fsl_eval::simulation::protocol::classify_package_accesses(
         &model,
         &program,
         &selected.over,
         ClassificationMode::Potential,
         &capacities,
+        exec,
     );
-    Some(race_candidate(&model, bound, candidates))
+    Ok(Some(race_candidate(bound, candidates)))
 }
 
 /// The `temporal-satisfaction` item that decides the claim at `claim` over
@@ -312,13 +354,12 @@ pub(super) fn protocol_clause_item<'a>(
     provision: &'a SourceProvision,
     claim: &OccurrenceKey,
     index: RequestIndex,
-    form: &TemporalItem,
+    form: &'a TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let protocol = form.protocol.as_ref()?;
     let diagnostic_grant_required = super::diagnostics::protocol_requires_grant(protocol);
-    let model_subject_route =
-        model_subject_replay_route(input, binding, form.item_kind, Some(protocol));
+    let model_subject_route = model_subject_replay_package(binding, form.item_kind, Some(protocol));
     if matches!(
         form.item_kind,
         ItemKind::TimeLockFreedom | ItemKind::Refinement
@@ -365,12 +406,9 @@ pub(super) fn protocol_clause_item<'a>(
     {
         return None;
     }
-    if let Some(node) = node {
-        clause_name(node).ok()?;
-    }
     let family = claim_family(package, form.item_kind, claim);
     let anchored = claim_for(node, claim);
-    let model_subject_occurrence = model_subject_route.flatten();
+    let model_subject_package = model_subject_route.flatten();
     let (binding, form, protocol, claim, input, invocation, source_observation) = (
         binding.clone(),
         form.clone(),
@@ -426,20 +464,25 @@ pub(super) fn protocol_clause_item<'a>(
                         (Ok(run), Ok(certificate)) => (run, certificate),
                         (Err(refusal), _) | (_, Err(refusal)) => return Ok(refused(&refusal)),
                     };
-                let system = match ModelSystem::new(simulation(
-                    &input,
-                    &binding,
-                    &limits,
-                    form.max_candidates,
-                )) {
+                let root = limits.route_root(cancel);
+                let mut exec = root.exec();
+                let system = match ModelSystem::new(
+                    simulation(&input, &binding, &limits, form.max_candidates),
+                    &mut exec,
+                ) {
                     Ok(system) => system,
                     Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
                 };
                 let clause_letters;
                 let letters: &dyn ModelLetters = match node {
                     Some(node) => {
-                        clause_letters = match system.clause_letters(node) {
+                        clause_letters = match system.clause_letters(node, &exec) {
                             Ok(letters) => letters,
+                            Err(fsl_eval::simulation::model::LettersRefusal::Stopped(stop)) => {
+                                return Ok(EngineReport::Refused(
+                                    super::items::kernel_stop_refusal(stop),
+                                ))
+                            }
                             Err(_) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
                         };
                         &clause_letters
@@ -479,7 +522,7 @@ pub(super) fn protocol_clause_item<'a>(
                     source_observation: source_observation.as_ref(),
                 };
                 let shape = match node {
-                    Some(node) => clause_name(node)
+                    Some(node) => clause_name(node, exec.bounds(), exec.builder())
                         .map(|name| ReplayShape {
                             target: RequestTargetWire::state_clause(name.clone()),
                             members: ReplayTargetMembers::state_clause(name),
@@ -493,34 +536,44 @@ pub(super) fn protocol_clause_item<'a>(
                         .map_err(|_| {
                             ReplayRefusal::Fault(InternalFault::new("analyze", "clause-name"))
                         }),
-                    None => model_subject_occurrence
-                        .clone()
-                        .map(|occurrence| ReplayShape {
+                    None => match model_subject_package.as_deref().map(|package| {
+                        super::clause_item::selected_model_subject_occurrence(
+                            &input, package, &exec,
+                        )
+                    }) {
+                        Some(Ok(Some(occurrence))) => Ok(ReplayShape {
                             target: RequestTargetWire::default(),
                             members: Default::default(),
                             node: occurrence.node().clone(),
                             occurrence,
                             transcript: CLAUSE_TRANSCRIPT,
-                        })
-                        .ok_or_else(|| {
-                            ReplayRefusal::Fault(InternalFault::new(
-                                "analyze",
-                                "model-subject-root",
-                            ))
                         }),
+                        Some(Err(stop)) => Err(super::clause_item::replay_stop(stop, &exec)),
+                        Some(Ok(None)) | None => Err(ReplayRefusal::Fault(InternalFault::new(
+                            "analyze",
+                            "model-subject-root",
+                        ))),
+                    },
                 };
                 let replay =
                     shape.and_then(|shape| super::clause_item::source_replay_data(&inputs, shape));
-                let Some(certificate) = crate::model_check::protocol_certificate_request(
+                let certificate = match crate::model_check::protocol_certificate_request(
                     certificate_subject,
+                    &exec,
                     &[],
                     item(),
                     form.max_store_buffer,
                     form.max_messages,
                     form.max_live_instances,
                     Some(&claim),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+                ) {
+                    Ok(Some(certificate)) => certificate,
+                    Ok(None) => return Ok(EngineReport::Refused(Refusal::Failed(BROKEN))),
+                    Err(stop) => {
+                        return Ok(EngineReport::Refused(super::items::kernel_stop_refusal(
+                            stop,
+                        )));
+                    }
                 };
                 let search = limits.effective_model_check_search();
                 super::items::settle_protocol_item_with_diagnostics(
@@ -549,6 +602,7 @@ pub(super) fn protocol_clause_item<'a>(
                         },
                         certificate,
                         engines: limits.engines,
+                        value: limits.value,
                         replay,
                     },
                     super::items::ProtocolSettlementInputs {

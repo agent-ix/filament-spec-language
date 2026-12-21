@@ -331,7 +331,23 @@ fn analyze_items_name_certificate_replay_target_and_gaps() {
     members.sort_unstable();
     assert_eq!(members, ["model", "node_id", "ordinal"]);
     assert_eq!(identity["model"], "test/counter", "{proved}");
-    crate::analyze_cli_support::assert_identity_names_claim(&ws, &proved);
+    let claim_node = fsl_foundation::node_wire::node_key_from_json(
+        &proved["request"]["claim"]["node"],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the requested claim node key is valid");
+    let claim_identity = fsl_package::wire_id::try_structural_id_bounded(
+        &claim_node,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the requested claim identity fits fixture bounds");
+    assert_eq!(
+        proved["certificate"]["identity"]["node_id"],
+        serde_json::to_value(claim_identity).expect("the claim identity is JSON"),
+        "the certificate names the structurally identical request claim: {proved}"
+    );
     assert_eq!(
         identity["ordinal"],
         proved["request"]["claim"]["occurrence"]["ordinal"]
@@ -416,7 +432,7 @@ fn analyze_defaults_universes_and_limit_names() {
     assert!(message.contains("nowhere"), "{message}");
 
     for (normalization, exit) in [
-        (json!({"work_units": 5_000_000}), 0),
+        (json!({"declaration_records": 100_000}), 0),
         (json!({"bogus": 1}), 20),
     ] {
         let mut request = request_members(Some(json!([{"claim": "Bounded"}])));
@@ -493,8 +509,8 @@ fn an_analyze_request_supplies_the_integer_division_law() {
 fn hashed_bytes_is_not_a_normalization_limit() {
     for (n, (normalization, exit)) in [
         (json!({"hashed_bytes": 1}), 20),
-        (json!({"hashed_bytes": 1, "work_units": 5_000_000}), 20),
-        (json!({"work_units": 5_000_000}), 0),
+        (json!({"hashed_bytes": 1, "declaration_records": 100_000}), 20),
+        (json!({"declaration_records": 100_000}), 0),
     ]
     .into_iter()
     .enumerate()

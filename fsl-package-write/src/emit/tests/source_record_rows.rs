@@ -120,12 +120,17 @@ fn a_source_record_emits_its_declaration_and_ordered_member_rows() {
     // keeps `Option<T>`.
     assert_eq!(
         row.members[0].value_type,
-        Some(ValueType::Composite(declaration(&package, "Point").key()))
+        Some(std::sync::Arc::new(ValueType::Composite(
+            declaration(&package, "Point").key()
+        )))
     );
-    assert_eq!(row.members[1].value_type, Some(ValueType::Boolean));
+    assert_eq!(
+        row.members[1].value_type,
+        Some(std::sync::Arc::new(ValueType::Boolean))
+    );
     assert_eq!(
         row.members[2].value_type,
-        Some(ValueType::Option(std::sync::Arc::new(ValueType::Integer)))
+        Some(std::sync::Arc::new(option_of(ValueType::Integer)))
     );
 
     // The type nodes are the targets of the emitted bindings, in order.
@@ -186,7 +191,7 @@ fn a_recursive_record_row_names_type_nodes_in_its_own_recursion_group() {
     let tree = ValueType::Composite(row.record_key.clone());
     assert_eq!(
         row.members[2].value_type,
-        Some(ValueType::Option(std::sync::Arc::new(tree)))
+        Some(std::sync::Arc::new(option_of(tree)))
     );
 }
 
@@ -281,6 +286,7 @@ fn ir_admits_the_row_nodes_as_record_declarations_and_their_type_nodes() {
 #[trace("TC-1312", "TC-1331", "FR-531-AC-19", "FR-517-AC-23")]
 #[test]
 fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(RECORDS);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -296,35 +302,39 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .expect("final producer rows");
     assert_eq!(rows.source_records().len(), 2);
     let bytes = rows
-        .to_bytes(&package)
+        .to_bytes(&package, &bounds, &storage)
         .expect("the required carrier encodes");
     let read = crate::ReadIdentityRows::read(
         &bytes,
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .expect("native joins accept the rows");
     assert_eq!(read, rows);
-    assert_eq!(read.to_bytes(&package).unwrap(), bytes);
+    assert_eq!(read.to_bytes(&package, &bounds, &storage).unwrap(), bytes);
     drop(rows);
     drop(emission);
     let selected = read
         .selected(
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect("the native record witness");
     for row in read.source_records() {
         let projection = package
-            .project_exact_type(
+            .project_exact_type_bounded(
                 &row.structural_node,
                 &selected,
-                &mut crate::V2ReadLimits::fixture().native_join_budget(),
+                &bounds,
+                &storage,
             )
             .expect("native source record projects");
         assert_eq!(projection.source_record_view(), Some(row));
@@ -356,13 +366,16 @@ fn required_identity_handoff_preserves_original_record_keys_and_native_views() {
         .unwrap();
     assert_eq!(
         tagged.members[0].value_type,
-        Some(ValueType::Composite(point.record_key.clone()))
+        Some(std::sync::Arc::new(ValueType::Composite(
+            point.record_key.clone()
+        )))
     );
 }
 
 #[trace("TC-1331", "FR-531-AC-20")]
 #[test]
 fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (_, emission, wire) = emitted(RECORDS);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -378,10 +391,11 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .unwrap();
-    let bytes = rows.to_bytes(&package).unwrap();
+    let bytes = rows.to_bytes(&package, &bounds, &storage).unwrap();
     let good: Value = serde_json::from_slice(&bytes).unwrap();
     let mut missing = good.clone();
     missing.as_object_mut().unwrap().remove("source_records");
@@ -389,7 +403,7 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
         crate::ReadIdentityRows::read(
             &crate::emit::tests::wire_bytes(&missing).unwrap(),
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget()
+            &bounds, &storage
         ),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::SourceRecords,
@@ -400,7 +414,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&stale).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     ) else {
         panic!("a stale binding must refuse natively");
     };
@@ -413,7 +428,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&foreign).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     ) else {
         panic!("a foreign source owner must refuse natively");
     };
@@ -430,7 +446,8 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let Err(crate::IdentityFileRefusal::Native(error)) = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&conflicting).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     ) else {
         panic!("duplicate source rows must refuse natively");
     };
@@ -443,32 +460,37 @@ fn required_source_record_rows_refuse_missing_fields_and_stale_native_bindings()
     let missing = crate::ReadIdentityRows::read(
         &crate::emit::tests::wire_bytes(&missing).unwrap(),
         &package,
-        &mut crate::V2ReadLimits::fixture().native_join_budget(),
+        &bounds,
+        &storage,
     )
     .expect("a carrier read is not a whole-witness validator");
     let incomplete = missing
         .selected(
             &package,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .unwrap();
     let requested = &rows.source_records()[0].structural_node;
     let refusal = package
-        .project_exact_type(
+        .project_exact_type_bounded(
             requested,
             &incomplete,
-            &mut crate::V2ReadLimits::fixture().native_join_budget(),
+            &bounds,
+            &storage,
         )
         .expect_err("the actual missing record request refuses natively");
-    assert_eq!(
-        refusal.code,
-        filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
-    );
+    assert!(matches!(
+        refusal,
+        filament_contract_model::ExactTypeProjectionBoundedError::Refused(refusal)
+            if refusal.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+    ));
 }
 
 #[trace("TC-1331", "FR-531-AC-20")]
 #[test]
 fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
+    let (bounds, storage) = crate::emit::tests::execution();
     const CHILD: &str = "QSL1760_DEEP_IDENTITY_CHILD";
     const TEST: &str = "emit::tests::source_record_rows::required_identity_handoff_refuses_deep_original_keys_without_stack_growth";
     if std::env::var_os(CHILD).is_none() {
@@ -499,36 +521,40 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
     let rows = crate::emit::identity_rows::identity_rows(
         &emission,
         &package,
-        &mut filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000),
+        &bounds,
+        &storage,
     )
     .unwrap();
-    let mut key = NodeKey::new(
+    let mut key = crate::emit::tests::node_key(
         "deep-original",
         vec![filament_exact::PathSegment::Text("leaf".into())],
         0,
-    )
-    .unwrap();
+    );
     for ordinal in 1..2000 {
-        key = NodeKey::new(
+        key = crate::emit::tests::node_key(
             "deep-original",
             vec![filament_exact::PathSegment::Node(key)],
             ordinal,
-        )
-        .unwrap();
+        );
     }
-    let shallow: Value = serde_json::from_slice(&rows.to_bytes(&package).unwrap()).unwrap();
+    let shallow: Value =
+        serde_json::from_slice(&rows.to_bytes(&package, &bounds, &storage).unwrap()).unwrap();
     let good = serde_json::to_string(&shallow).unwrap();
-    let original =
-        fsl_foundation::node_wire::node_key_to_text(&rows.source_records()[0].record_key).unwrap();
-    let deep = fsl_foundation::node_wire::node_key_to_text(&key).unwrap();
-    assert!(good.contains(&original));
-    let input = good.replace(&original, &deep);
+    let original = fsl_foundation::node_wire::node_key_to_text(
+        &rows.source_records()[0].record_key,
+        &bounds,
+        &storage,
+    )
+    .unwrap();
+    let deep = fsl_foundation::node_wire::node_key_to_text(&key, &bounds, &storage).unwrap();
+    assert!(good.contains(original.as_str()));
+    let input = good.replace(original.as_str(), &deep);
     assert!(
         matches!(
             crate::ReadIdentityRows::read(
                 input.as_bytes(),
                 &package,
-                &mut crate::V2ReadLimits::fixture().native_join_budget()
+                &bounds, &storage
             ),
             Err(crate::IdentityFileRefusal::Malformed { .. })
         ),
@@ -544,7 +570,7 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
         rows.source_unions().to_vec(),
     );
     assert_eq!(
-        carried.to_bytes(&package),
+        carried.to_bytes(&package, &bounds, &storage),
         Err(crate::IdentityFileRefusal::Malformed {
             member: crate::IdentityMember::SourceRecords
         }),
@@ -553,14 +579,14 @@ fn required_identity_handoff_refuses_deep_original_keys_without_stack_growth() {
 }
 
 /// The declared fields, node bindings and emitted ids of `Tagged`.
-type GuardInputs = (
-    Vec<filament_semantic_value::declaration::FieldDeclaration>,
+type GuardInputs<'a> = (
+    &'a [filament_semantic_value::declaration::FieldDeclaration],
     Vec<(String, NodeKey)>,
     HashMap<NodeKey, CheckedNodeId>,
 );
 
 /// The declared fields of `Tagged` and the bindings its node holds.
-fn guard_inputs(package: &CheckedPackage) -> GuardInputs {
+fn guard_inputs(package: &CheckedPackage) -> GuardInputs<'_> {
     let CompositeShape::Record(declared) = declaration(package, "Tagged").shape() else {
         panic!("Tagged is a record");
     };
@@ -580,23 +606,26 @@ fn guard_inputs(package: &CheckedPackage) -> GuardInputs {
         .nodes()
         .map(|node| (node.key(), node_id(node.key())))
         .collect();
-    (declared.to_vec(), bindings, emitted)
+    (declared, bindings, emitted)
 }
 
 #[trace("FR-092-AC-21", "TC-1021")]
 #[test]
 fn bindings_that_disagree_with_the_declaration_are_a_writer_fault() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, _, _) = emitted(RECORDS);
     let (declared, bindings, emitted) = guard_inputs(&package);
     let call = |bindings: &[(String, NodeKey)], emitted: &HashMap<NodeKey, CheckedNodeId>| {
         crate::emit::record_member_rows(
-            &declared,
+            declared,
             bindings
                 .iter()
                 .map(|(n, k)| (n.as_str(), k.clone()))
                 .collect(),
             emitted,
             None,
+            &bounds,
+            &storage,
         )
     };
     assert_eq!(call(&bindings, &emitted).expect("they agree").len(), 3);
@@ -642,6 +671,7 @@ fn bindings_that_disagree_with_the_declaration_are_a_writer_fault() {
 #[trace("FR-092-AC-21", "TC-1021")]
 #[test]
 fn an_emitted_source_record_node_no_declaration_joins_to_is_a_writer_fault() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let (package, emission, _) = emitted(RECORDS);
     let emitted: HashMap<NodeKey, CheckedNodeId> = package
         .checker_record()
@@ -650,9 +680,14 @@ fn an_emitted_source_record_node_no_declaration_joins_to_is_a_writer_fault() {
         .map(|node| (node.key(), node_id(node.key())))
         .collect();
     let graph = package.checker_record();
-    let all =
-        crate::emit::source_record_rows_over(graph, &emitted, graph.scope().types().composites())
-            .expect("every declared record joins");
+    let all = crate::emit::source_record_rows_over(
+        graph,
+        &emitted,
+        graph.scope().types().composites(),
+        &bounds,
+        &storage,
+    )
+    .expect("every declared record joins");
     assert_eq!(all.len(), emission.selected_source_record_rows().len());
 
     let without_tagged = graph
@@ -661,8 +696,14 @@ fn an_emitted_source_record_node_no_declaration_joins_to_is_a_writer_fault() {
         .composites()
         .filter(|declaration| declaration.name() != "Tagged");
     assert_eq!(
-        crate::emit::source_record_rows_over(graph, &emitted, without_tagged),
+        crate::emit::source_record_rows_over(graph, &emitted, without_tagged, &bounds, &storage),
         Err(EmitRefusal::SourceMapInvariant),
         "an emitted record node with no matching declaration gets a fault, not no row"
     );
+}
+
+/// `Option<payload>` under the fixture bounds.
+fn option_of(payload: ValueType) -> ValueType {
+    let (bounds, storage) = crate::emit::tests::execution();
+    ValueType::option(payload, &bounds, &storage).expect("an option type")
 }

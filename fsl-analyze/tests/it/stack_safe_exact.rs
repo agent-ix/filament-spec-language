@@ -2,18 +2,18 @@
 //! FR-356-AC-9 (TC-902): the exact probabilistic route decides a
 //! 100,000-deep input on a 512 KiB stack.
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Rational, StorageBox};
 use fsl_analyze::exact_probabilistic::{
     decide_bounded_event, ExactProbLimits, FhResult, MonitorVerdict, ProbEdge, ProbKey,
     ProbProduct, ProductAction, ProductKind,
 };
+use fsl_replay_base::test_support::{fixture_boxed_rational, fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 const CHAIN: usize = 100_000;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero denominator")
+    fixture_rational(numerator, denominator)
 }
 
 fn key(id: usize) -> ProbKey {
@@ -47,15 +47,19 @@ fn deep_zero_time_chain() -> ProbProduct {
         fairness: Vec::new(),
     };
     let ids = product.ids().collect::<Vec<_>>();
+    let probability = fixture_boxed_rational(1, 1);
+    let elapsed = fixture_boxed_rational(0, 1);
+    let rewards = StorageBox::admitted(Vec::new(), fixture_bounds(), fixture_storage())
+        .expect("the fixture empty reward list fits bounds");
     let edge = |from: usize, action: usize, to: usize| ProbEdge {
         from: ids[from],
         choice: ProductAction::PostState(Box::new(key(action))),
         action: None,
         draw: None,
         to: ids[to],
-        probability: ratio(1, 1),
-        elapsed: ratio(0, 1),
-        rewards: Vec::new(),
+        probability: probability.clone(),
+        elapsed: elapsed.clone(),
+        rewards: rewards.clone(),
     };
     let mut edges: Vec<ProbEdge> = (0..CHAIN)
         .map(|state| edge(state, state, state + 1))
@@ -82,7 +86,7 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
                 &product,
                 &filament_checked::model::probabilistic::Bound::AtLeast(ratio(1, 2)),
                 &ExactProbLimits::default(),
-                &Cancel::new(),
+                &crate::prob_world::item_exec(&ExactProbLimits::default()),
             )
             .expect("the chain is decided");
             let FhResult::Exact { values, .. } = result else {
@@ -94,5 +98,6 @@ fn a_deep_zero_time_chain_is_decided_on_a_small_stack() {
         .join()
         .expect("the decision does not overflow the stack");
     assert_eq!(values.len(), CHAIN + 2);
-    assert!(values.iter().all(|value| *value == ratio(1, 1)));
+    let one = ratio(1, 1);
+    assert!(values.iter().all(|value| value.as_ref() == &one));
 }

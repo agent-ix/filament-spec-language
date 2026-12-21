@@ -2,7 +2,7 @@
 //! TC-1390: the `execute` row.
 
 use filament_eval::{CallFailure, FamilyOutcome, UnsupportedCause};
-use filament_exact::{CancelCause, Incomplete, LimitKind, Outcome};
+use filament_exact::{CancelCause, LimitKind, Outcome, Stop};
 use fsl_qualification::{run_case, CaseInput, CaseOutcome, OutcomeKind, Verb};
 use ix_trace_rs::trace;
 
@@ -19,7 +19,7 @@ fn failure_of(outcome: &CaseOutcome) -> &CallFailure {
 }
 
 /// The kernel's actual incomplete arm, rather than its Debug rendering.
-fn incomplete_of(outcome: &CaseOutcome) -> &Incomplete {
+fn stop_of(outcome: &CaseOutcome) -> &Stop {
     let evaluated = outcome
         .execution()
         .expect("typed result")
@@ -27,7 +27,7 @@ fn incomplete_of(outcome: &CaseOutcome) -> &Incomplete {
         .as_ref()
         .expect("an incomplete evaluation is not a call failure");
     match &evaluated.outcome {
-        FamilyOutcome::Evaluated(Outcome::Incomplete(limit)) => limit,
+        FamilyOutcome::Evaluated(Outcome::Stopped(stop)) => stop,
         other => panic!("expected the kernel incomplete arm, got {other:?}"),
     }
 }
@@ -91,9 +91,12 @@ fn execute_returns_each_applicable_kind() {
     assert_eq!(incomplete_document["result"]["kind"], "incomplete");
     assert_eq!(
         incomplete_document["result"]["limit"]["field"],
-        "work_units"
+        "value.value_occurrences"
     );
-    assert_eq!(incomplete_of(&incomplete).limit_kind, LimitKind::WorkUnits);
+    assert!(matches!(
+        stop_of(&incomplete),
+        Stop::ValueLimit { limit: LimitKind::ValueOccurrences, bound: 0, .. }
+    ));
 
     let fault = outcome_of(Verb::Execute, OutcomeKind::ToolFailure);
     assert_eq!(fault.exit_code(), 30);
@@ -103,10 +106,10 @@ fn execute_returns_each_applicable_kind() {
         .is_none_or(|result| result.is_null()));
 }
 
-/// A non-work counter supplied by the case reaches both execution paths.
+/// An integer magnitude bound supplied by the case reaches both execution paths.
 #[trace("TC-1390", "FR-286-AC-5")]
 #[test]
-fn execute_preserves_the_cases_non_work_accounting_limit() {
+fn execute_preserves_the_cases_integer_magnitude_bound() {
     let mut case = case_of(Verb::Execute, OutcomeKind::Success);
     let CaseInput::Execute(input) = &mut case.input else {
         panic!("an execute case holds execution input");
@@ -122,11 +125,12 @@ function seven using v(): Integer pure { 3 + 4 }
     case.parameters.accounting.integer_bits = 0;
     let limited = run_case(&case).expect("the limited case runs");
     assert_eq!(limited.exit_code(), 22);
-    let native = incomplete_of(&limited);
-    assert_eq!(native.limit_kind, LimitKind::IntegerBits);
-    assert_eq!(native.limit, 0);
+    assert!(matches!(
+        stop_of(&limited),
+        Stop::ValueLimit { limit: LimitKind::IntegerBits, bound: 0, .. }
+    ));
     let document = written(&limited);
-    assert_eq!(document["result"]["kind"], "incomplete");
-    assert_eq!(document["result"]["limit"]["field"], "integer_bits");
+    assert_eq!(document["result"]["kind"], "incomplete", "{document}");
+    assert_eq!(document["result"]["limit"]["field"], "value.integer_bits");
     assert_eq!(document["result"]["limit"]["bound"], "0");
 }

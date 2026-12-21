@@ -12,6 +12,7 @@ use fsl_analyze::provider::ProviderOptions;
 use fsl_foundation::{Setting, SettingLimits};
 use fsl_package::{CheckedPackage, DependencyArtifact};
 use fsl_replay::CertificationPolicy;
+use fsl_replay_base::limits::ValueLimitsExt as _;
 use fsl_semantics::model::observation::DocumentProvision;
 use serde::Serialize;
 
@@ -47,6 +48,7 @@ pub(super) fn normalize_then_bind(
     items: &Option<Vec<ItemSelection>>,
     documents: &DocumentProvision,
     request: &[u8],
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<
     fsl_analyze::analyze::document::SettledRun,
     fsl_analyze::analyze::document::AnalyzeDocumentError,
@@ -54,7 +56,7 @@ pub(super) fn normalize_then_bind(
     if operation == fsl_replay::Operation::Prove {
         run = normalize(run)?;
     }
-    run.bind_effect_decisions(items.as_deref().unwrap_or_default(), documents)?;
+    run.bind_effect_decisions(items.as_deref().unwrap_or_default(), documents, route_ctx)?;
     run.bind_run(request)?;
     Ok(run)
 }
@@ -140,7 +142,7 @@ pub(super) mod outcome_read_tests {
         fs::write(directory.path().join("start.json"), snapshot.to_string()).unwrap();
         let grant = DiagnosticGrant {
             retained_bytes: 1_000_000,
-            scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
+            scalar_limits: fsl_replay_base::limits::default_value_limits(),
             max_candidates: 1_000_000,
         };
         let request = json!({"format":"native-prove/1","request":{
@@ -273,17 +275,6 @@ impl super::AnalyzeExecution<'_> {
     }
 }
 
-/// Why the selected package has no readable node graph.
-#[derive(Debug, thiserror::Error)]
-pub(super) enum AnalyzeGraphError {
-    /// A source package did not emit completely.
-    #[error("no complete emission")]
-    NoEmission,
-    /// The package bytes hold no readable graph.
-    #[error(transparent)]
-    Graph(#[from] fsl_package_base::wire_id::WireGraphError),
-}
-
 /// Why an admitted operation could not supply bounded canonical meaning.
 #[derive(Debug, thiserror::Error)]
 pub enum AnalyzeMeaningError {
@@ -396,20 +387,24 @@ impl<'a> AnalyzeInputs<'a> {
     pub(super) fn wire_graph(
         &self,
         selected: &AnalyzeSelection<'_>,
-    ) -> Result<fsl_package_base::wire_id::WireGraph, AnalyzeGraphError> {
-        match &self.package {
+        ctx: &fsl_eval::context::EvalContext<'_>,
+    ) -> Result<fsl_package_base::wire_id::WireGraph, super::persisted::AnalyzeReadError> {
+        let bytes = match &self.package {
             Package::Source(_) => {
-                let emission = selected
-                    .source_emission()
-                    .ok_or(AnalyzeGraphError::NoEmission)?;
-                Ok(fsl_package_base::wire_id::WireGraph::read_package_bytes(
-                    emission.package().bytes(),
-                )?)
+                let emission = selected.source_emission().ok_or_else(|| {
+                    super::persisted::AnalyzeReadError::Identity("no complete emission".to_owned())
+                })?;
+                emission.package().bytes()
             }
-            Package::Admitted(_, bytes, _, _) => Ok(
-                fsl_package_base::wire_id::WireGraph::read_package_bytes(bytes)?,
-            ),
-        }
+            Package::Admitted(_, bytes, _, _) => bytes,
+        };
+        Ok(
+            fsl_package_base::wire_id::WireGraph::read_package_bytes_bounded(
+                bytes,
+                ctx.bounds(),
+                ctx.builder(),
+            )?,
+        )
     }
 
     #[implements("FR-620-AC-19")]
@@ -568,7 +563,8 @@ impl<'a> AnalyzeInputs<'a> {
         let diagnostics = self.limits.diagnostics.map(|grant| DiagnosticMeaning {
             retained_bytes: grant.retained_bytes.to_string(),
             max_candidates: grant.max_candidates.to_string(),
-            scalar: fsl_replay::AccountingLimits(grant.scalar_limits)
+            scalar: grant
+                .scalar_limits
                 .bounds()
                 .into_iter()
                 .map(|(setting, bound)| (setting.name(), bound.to_string()))
@@ -755,7 +751,8 @@ struct Meaning<'a> {
 #[implements("FR-620-AC-19")]
 #[implements("FR-621-AC-34")]
 fn meaning_settings(limits: &AnalyzeLimits) -> BTreeMap<&'static str, u64> {
-    let mut settings: BTreeMap<_, _> = fsl_replay::AccountingLimits(limits.subject.meter)
+    let mut settings: BTreeMap<_, _> = limits
+        .value
         .bounds()
         .into_iter()
         .map(|(setting, bound)| (setting.name(), bound))

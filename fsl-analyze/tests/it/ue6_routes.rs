@@ -20,7 +20,6 @@
 //! row. The source scan (`ue6_routes_scan`) finds a re-derived pair, not an
 //! omitted arm.
 
-use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_model, ModelCheckRequest};
 use fsl_eval::temporal::UndefinedCause;
@@ -31,7 +30,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{document, UNLIMITED};
+use crate::counter::document;
 use crate::graph_world::counter_kernel_world;
 use crate::liveness_support::fixture_in_mode;
 use crate::model_world::{self, Atom, Clause, Letters, World, INFINITE};
@@ -77,7 +76,7 @@ fn graph_run(
 
     let body = format!("{extra}possible AtThree using v over (c: C::Counter) {{ c.value = 3 }}\n");
     let world = counter_kernel_world("", &body);
-    let mut result = run(
+    let result = run(
         world.request(&["c"], vec![world.item("AtThree")], no_samples()),
         &mut graph_output_owner,
     );
@@ -97,7 +96,10 @@ fn ue6_state_graph_undefined_guard_refutes() {
     };
     assert_eq!(stem.steps.len(), 2);
     assert!(undefined.locus.is_some());
-    assert_eq!(undefined.transition, Some(stem.steps[1].transition.clone()));
+    assert_eq!(
+        undefined.transition.as_ref(),
+        Some(&stem.steps[1].transition)
+    );
     assert_eq!(undefined.cause, DIVISION_BY_ZERO);
 }
 
@@ -196,17 +198,18 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
         &[("c", json!({"value": {"integer": "0"}}))],
     );
     let atoms: Vec<Atom> = vec![Box::new(|_, _| Some(true))];
-    let letters = Letters::new(&world.extra.clauses[0], atoms);
+    let letters = Letters::new(world.clause(0), atoms);
     let selections = crate::fill::tcb_01_event_position_selection(&world.package);
+    let root = crate::route::TestRoot::new();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &selections,
-            subject: world.subject(&["c"], UNLIMITED),
+            subject: world.subject(&["c"]),
             item: ModelCheckItem::Clause {
-                clause: &world.extra.clauses[0],
+                clause: world.clause(0),
                 letters: &letters,
             },
             max_depth: None,
@@ -215,7 +218,7 @@ fn safety_with(contract: &str) -> (World, ModelCheckOutcome) {
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut root.exec(),
     )
     .expect("checked");
     (world, outcome)
@@ -350,9 +353,16 @@ fn ue6_state_graph_undefined_beats_refused_in_either_order() {
         };
         assert_eq!(stem.steps.len(), 2);
         assert_eq!(site.transition, None);
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         assert_eq!(
             site.locus,
-            crate::state_graph::system(&world, &["c"]).state_clause_locus(undefined)
+            Some(
+                crate::state_graph::system(&world, &["c"])
+                    .state_clause_locus(undefined, &exec)
+                    .expect("the clause locus reads within the fixture bounds")
+                    .expect("the undefined clause has a locus"),
+            )
         );
     }
 }
@@ -421,7 +431,7 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .find(|state| world.value(state, "c", "value") == 2)
         .expect("the counter reaches 2");
     let by_actions = system
-        .actions(state)
+        .actions(state, &mut crate::route::TestRoot::new().exec())
         .expect("expands")
         .expect_err("a stopped state");
     let workload = system
@@ -429,7 +439,8 @@ fn undecided_at_two(contract: &str) -> fsl_eval::simulation::model::UndecidedSuc
         .probabilistic
         .workload("Steady")
         .expect("declared");
-    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) = system.weighted_steps(state, workload)
+    let Ok(Err(Unsteppable::UndecidedSuccessor(by_steps))) =
+        system.weighted_steps(state, workload, &mut crate::route::TestRoot::new().exec())
     else {
         panic!("weighted_steps gives an UndecidedSuccessor");
     };

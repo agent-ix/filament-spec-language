@@ -3,20 +3,19 @@
 //! (FR-091 "Integer power spelling", FR-093 "Integer power", FR-093-AC-58,
 //! TC-1336; FSpec TC-187 U12, U13, U21).
 
-use filament_eval::FamilyOutcome;
+use filament_eval::{CallFailure, FamilyOutcome};
 use filament_exact::{
-    ChargePoint, IllTypedCause, Incomplete, Integer, LimitKind, Meter, Outcome, ScalarLimits,
-    Undefined,
+    CancelCause, IllTypedCause, LimitKind, Outcome, SemanticStop, Stop, Undefined, ValueLimits,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_eval::value::CheckedPackageEvaluation;
-use fsl_foundation::QualifiedName;
 use fsl_semantics::check::{CheckCause, Obligation, SemanticCheckRefusal};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
-use super::quantity_literals::{package_with, truth, UNLIMITED};
+use super::quantity_literals::{package_with, qualified, truth};
+use crate::support::route;
 
 /// FR-091-AC-44's units, `Length` and its square, and a temperature scale
 /// with an affine unit.
@@ -93,8 +92,8 @@ fn an_integer_power_evaluates_to_the_repeated_product_in_its_compound_unit() {
 }
 
 /// FR-093-AC-58 w8 (TC-1336; FSpec TC-187 U13): an exponent above `u64::MAX`
-/// is an exact integer; the package checks, and a call under U13's budget is
-/// `incomplete` at the first rational charge before the power is computed.
+/// is an exact integer; the package checks, and a call under U13's 64-bit
+/// integer bound stops at that bound before the power is computed.
 #[trace("FR-093-AC-58", "TC-1336", "FSpec-TC-187")]
 #[test]
 fn an_exponent_above_u64_max_checks_and_is_incomplete_before_it_is_computed() {
@@ -102,40 +101,29 @@ fn an_exponent_above_u64_max_checks_and_is_incomplete_before_it_is_computed() {
         "function w8 using v(): Boolean pure { 2 m ^ 18446744073709551616 = 2 m ^ 18446744073709551616 }\n",
     ))
     .expect("the 2^64 exponent checks");
-    let limits = ScalarLimits {
+    let bounds = route::bounds_of(ValueLimits {
         integer_bits: 64,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 1,
-        work_units: 5,
-        result_units: 1,
-        projection_bytes: 1,
-    };
+        ..route::LIMITS
+    });
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("w8").expect("an identifier"),
+            &qualified("w8"),
             vec![],
             &ObjectEnvironment::default(),
-            &mut Meter::new(limits),
+            &mut route::root(&bounds),
         )
         .expect("the call runs");
-    let next: Integer = "36893488147419103232".parse().unwrap();
-    let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
-        panic!("an incomplete outcome, not {:?}", evaluation.outcome);
-    };
-    assert_eq!(
-        incomplete,
-        Incomplete {
-            limit_kind: LimitKind::IntegerBits,
-            limit: 64,
-            consumed: 2,
-            next_charge: next,
-            charge_point: ChargePoint::UnitRationalArithmetic,
-        }
+    assert!(
+        matches!(
+            evaluation.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::IntegerBits,
+                bound: 64,
+                ..
+            }))
+        ),
+        "a stop at the integer bound, not {:?}",
+        evaluation.outcome
     );
 }
 
@@ -182,8 +170,8 @@ fn a_negative_exponent_over_a_base_not_proved_nonzero_refuses() {
 
 /// FR-093-AC-58 r2 under `CheckMode::Kernel` (FSpec TC-187 U21, FR-495): the
 /// checker records no nonzero obligation, and the first power of a zero base
-/// under a negative exponent is `Undefined::DivisionByZero` after one
-/// `unit.identity-read`; with no budget for that read it is `incomplete`.
+/// under a negative exponent is `Undefined::DivisionByZero`; a route
+/// cancelled before it starts stops with the cancellation instead.
 #[trace("FR-093-AC-58", "TC-1336", "FR-495-AC-3", "FSpec-TC-187")]
 #[test]
 fn kernel_mode_evaluates_a_zero_base_under_a_negative_exponent_to_division_by_zero() {
@@ -200,54 +188,28 @@ fn kernel_mode_evaluates_a_zero_base_under_a_negative_exponent_to_division_by_ze
             CheckingLimits::default(),
         )
         .expect("Kernel mode records no nonzero obligation");
-    let run = |limits: ScalarLimits| {
-        let mut meter = Meter::new(limits);
-        let evaluation = package
-            .evaluate(
-                &checked,
-                Vec::new(),
-                &ObjectEnvironment::default(),
-                &mut meter,
-            )
-            .expect("the evaluation runs");
-        match evaluation.outcome {
-            FamilyOutcome::Evaluated(outcome) => outcome,
-            other => panic!("an evaluated outcome, not {other:?}"),
-        }
+    let run = |bounds: &filament_exact::Bounds| {
+        package.evaluate(
+            &checked,
+            Vec::new(),
+            &ObjectEnvironment::default(),
+            &mut route::root(bounds),
+        )
     };
+    let evaluation = run(&route::bounds()).expect("the evaluation runs");
     assert!(matches!(
-        run(UNLIMITED),
-        Outcome::Undefined(Undefined::DivisionByZero)
+        evaluation.outcome,
+        FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(
+            Undefined::DivisionByZero
+        ))))
     ));
-    let budget = |work_units| ScalarLimits {
-        integer_bits: 1,
-        decimal_digits: 0,
-        scale_expansion: 0,
-        text_input_bytes: 0,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        unit_edges: 0,
-        value_occurrences: 1,
-        work_units,
-        result_units: 0,
-        projection_bytes: 0,
-    };
-    assert!(matches!(
-        run(budget(1)),
-        Outcome::Undefined(Undefined::DivisionByZero)
-    ));
-    let Outcome::Incomplete(incomplete) = run(budget(0)) else {
-        panic!("an incomplete outcome");
-    };
-    assert_eq!(
-        incomplete,
-        Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 0,
-            consumed: 0,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::UnitIdentityRead,
-        }
+    let cancelled = run(&route::cancelled(CancelCause::Requested));
+    assert!(
+        matches!(
+            cancelled,
+            Err(CallFailure::Cancelled(CancelCause::Requested))
+        ),
+        "cancelled before admission: {cancelled:?}"
     );
 }
 

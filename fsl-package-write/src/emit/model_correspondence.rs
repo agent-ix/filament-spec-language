@@ -9,13 +9,15 @@ use filament_contract_model::{
     CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRegion,
     CheckedTerm, LiteralKind,
 };
-use filament_exact::EffectiveId;
+use filament_exact::{Bounds, EffectiveId, Stop, StorageBudget};
 use fsl_foundation::source::provenance::SourceRegion;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::model::view_declarations::DeclarationRef;
 use ix_trace_rs::implements;
 
-use super::{node_id, push_scalar_type, source_artifact, EmitRefusal, OutputMeter, GRAPH_V2};
+use super::{
+    node_id, push_scalar_type, source_artifact, Admission, EmitRefusal, OutputMeter, GRAPH_V2,
+};
 
 /// Append one model-correspondence node per `model_root` that has an admitted
 /// effective view, in `model_roots` order. Aliases that select one package
@@ -38,6 +40,7 @@ pub(super) fn append<'a>(
     nodes: &mut Vec<CheckedSemanticNodeV2>,
     source_map: &mut Vec<CheckedSourceMapEntry>,
     meter: &mut OutputMeter,
+    admission: Admission<'_>,
 ) -> Result<
     Vec<(
         filament_exact::NodeKey,
@@ -45,6 +48,7 @@ pub(super) fn append<'a>(
     )>,
     EmitRefusal,
 > {
+    let Admission { bounds, storage } = admission;
     // The source model is selected under the empty alias.
     let views: Vec<_> = graph
         .selected_model_views()
@@ -79,13 +83,19 @@ pub(super) fn append<'a>(
     };
     let text_type = node_id(
         ids,
-        fsl_semantics::check::builtin_text_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        fsl_semantics::check::builtin_text_type_key(
+            graph.checked().package_name(),
+            bounds,
+            storage,
+        )?,
     );
     let integer_type = node_id(
         ids,
-        fsl_semantics::check::builtin_integer_type_key(graph.checked().package_name())
-            .map_err(encoding)?,
+        fsl_semantics::check::builtin_integer_type_key(
+            graph.checked().package_name(),
+            bounds,
+            storage,
+        )?,
     );
     push_scalar_type(nodes, source_map, &text_type, "text", first_region);
     push_scalar_type(nodes, source_map, &integer_type, "integer", first_region);
@@ -103,7 +113,7 @@ pub(super) fn append<'a>(
             Ok(())
         })?;
         meter.section(|section| {
-            visit_model_literals(view, &mut |kind, value| {
+            visit_model_literals(view, admission, EmitRefusal::from, &mut |kind, value| {
                 let type_ref = match kind {
                     LiteralKind::Integer => 0,
                     LiteralKind::Text => 1,
@@ -115,7 +125,7 @@ pub(super) fn append<'a>(
         let key = graph
             .model_correspondence_key(index)
             .ok_or(fsl_package_base::EmitRefusal::SourceMapInvariant)?
-            .map_err(encoding)?
+            .map_err(|stop| EmitRefusal::from(stop.clone()))?
             .clone();
         let id = node_id(ids, key.clone());
         let occurrence = CheckedOccurrence {
@@ -169,22 +179,28 @@ fn source_region(region: &SourceRegion) -> CheckedSourceRegion {
 /// then its original declaration key. Counts delimit every variable list.
 fn visit_model_literals<E>(
     view: &fsl_semantics::model::normalize::EffectiveView,
+    admission: Admission<'_>,
+    stopped: impl Fn(Stop) -> E,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
     visit(LiteralKind::Integer, &view.declarations().len().to_string())?;
     for entry in view.declarations() {
-        visit_preimage(entry, visit)?;
+        visit_preimage(entry, admission, &stopped, visit)?;
     }
     Ok(())
 }
 
 fn visit_preimage<E>(
     entry: DeclarationRef<'_>,
+    admission: Admission<'_>,
+    stopped: &impl Fn(Stop) -> E,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
     visit_optional_effective_id(entry.owner_effective_type().as_ref(), visit)?;
     visit_declaration(entry.original(), visit)?;
-    let derivation = entry.derivation();
+    let derivation = entry
+        .derivation(admission.bounds, admission.storage)
+        .map_err(stopped)?;
     visit(LiteralKind::Integer, &derivation.len().to_string())?;
     for fact in &derivation {
         visit(LiteralKind::Integer, &fact.ordinal.to_string())?;
@@ -202,22 +218,27 @@ fn visit_optional_effective_id<E>(
     identity: Option<&EffectiveId>,
     visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
 ) -> Result<(), E> {
-    let mut chain = Vec::new();
-    let mut current = identity.cloned();
-    while let Some(value) = current {
-        current = value.owner_effective_type().clone();
-        chain.push(value);
+    let chain = identity.map_or(&[][..], EffectiveId::owner_chain);
+    visit_chain(
+        chain
+            .iter()
+            .map(|original| (original.package(), original.node())),
+        visit,
+    )
+}
+
+/// An effective ID's owner chain: one `some` per key, then `none`, then each
+/// `(package, node)` key, the root type first. An empty chain is `none`.
+fn visit_chain<'k, E>(
+    chain: impl Iterator<Item = (&'k str, &'k str)> + Clone,
+    visit: &mut impl FnMut(LiteralKind, &str) -> Result<(), E>,
+) -> Result<(), E> {
+    for _ in chain.clone() {
+        visit(LiteralKind::Text, "some")?;
     }
-    if chain.is_empty() {
-        visit(LiteralKind::Text, "none")?;
-    } else {
-        for _ in &chain {
-            visit(LiteralKind::Text, "some")?;
-        }
-        visit(LiteralKind::Text, "none")?;
-        for value in chain.iter().rev() {
-            visit_original_pair(value.original().package(), value.original().node(), visit)?;
-        }
+    visit(LiteralKind::Text, "none")?;
+    for (package, node) in chain {
+        visit_original_pair(package, node, visit)?;
     }
     Ok(())
 }
@@ -252,6 +273,11 @@ pub(super) enum StreamingBody<'a> {
         literal_types: Vec<CheckedNodeId>,
         type_refs: Vec<(LiteralKind, u32)>,
         view: &'a fsl_semantics::model::normalize::EffectiveView,
+        bounds: Bounds,
+        storage: StorageBudget,
+        /// The kernel stop that ended the final encode, which the
+        /// canonical error cannot carry.
+        stop: std::cell::OnceCell<Stop>,
     },
 }
 
@@ -260,6 +286,7 @@ pub(super) fn streaming_body<'a>(
     term: CheckedTerm,
     view: Option<&'a fsl_semantics::model::normalize::EffectiveView>,
     type_kinds: &std::collections::BTreeMap<CheckedNodeId, LiteralKind>,
+    admission: Admission<'_>,
 ) -> Result<StreamingBody<'a>, EmitRefusal> {
     let Some(view) = view else {
         return if matches!(term, CheckedTerm::ModelCorrespondence { .. }) {
@@ -296,6 +323,9 @@ pub(super) fn streaming_body<'a>(
         literal_types: ordered_ids,
         type_refs,
         view,
+        bounds: admission.bounds.clone(),
+        storage: admission.storage.clone(),
+        stop: std::cell::OnceCell::new(),
     })
 }
 
@@ -306,6 +336,16 @@ fn canonical_term(term: CheckedTerm) -> Result<CanonicalValue, EmitRefusal> {
     let bytes = filament_canonical::to_vec(&term, filament_canonical::Limits::new(u64::MAX))?;
     drop(term);
     CanonicalValue::new(&bytes, u64::MAX).map_err(encoding)
+}
+
+impl StreamingBody<'_> {
+    /// The kernel stop that ended an encode of this body, if one did.
+    pub(super) fn stopped(&self) -> Option<&Stop> {
+        match self {
+            Self::Encoded(_) => None,
+            Self::Correspondence { stop, .. } => stop.get(),
+        }
+    }
 }
 
 impl Encode for StreamingBody<'_> {
@@ -320,6 +360,9 @@ impl Encode for StreamingBody<'_> {
                 literal_types,
                 type_refs,
                 view,
+                bounds,
+                storage,
+                stop,
             } => {
                 writer.begin_object()?;
                 writer.name("term")?;
@@ -332,7 +375,14 @@ impl Encode for StreamingBody<'_> {
                 writer.end_array()?;
                 writer.name("members")?;
                 writer.begin_array()?;
-                visit_model_literals(view, &mut |kind, value| {
+                let stopped = |denial: Stop| {
+                    let _first = stop.set(denial);
+                    filament_canonical::Error::Internal {
+                        invariant: "model correspondence derivation was stopped",
+                    }
+                };
+                let admission = Admission { bounds, storage };
+                visit_model_literals(view, admission, stopped, &mut |kind, value| {
                     let type_ref = type_refs
                         .iter()
                         .find_map(|(candidate, index)| (*candidate == kind).then_some(*index))

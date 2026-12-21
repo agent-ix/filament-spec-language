@@ -12,7 +12,9 @@ use std::path::Path;
 
 use fsl_analyze::analyze::document::SubjectSelection;
 use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
-use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal, PlanPackage, ResolvedPlan};
+use fsl_analyze::plan::{
+    execute_plan, plan_consumers, PlanInputs, PlanPackage, PlanRefusal, ResolvedPlan,
+};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
@@ -111,7 +113,8 @@ pub(super) fn run_bytes(
             extensions: request.extensions.len(),
         },
         limits.dependent_bytes,
-    )?;
+    )?
+    .with_cancel(settle.cancel);
     let source = intake.source(&program.source, "program.source")?;
     require_native_header(source.source())?;
     let compile = compile_verification_plan_request(&mut request)?;
@@ -128,9 +131,10 @@ pub(super) fn run_bytes(
         super::SourceClockSelections::Available,
         |intake, checked, selections, _, packages, units, _, _, _, _, _| {
             let package = checked.package();
-            let plans = emit_verification_plans(package).map_err(|refusal| {
-                RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
-            })?;
+            let plans = emit_verification_plans(package, intake.bounds(), intake.storage())
+                .map_err(|refusal| {
+                    RunCause::AnalyzeEmission(GraphUnavailable::EmitRefused(Box::new(refusal)))
+                })?;
             let non_plan_form = plan_request
                 .plan
                 .as_deref()
@@ -167,9 +171,28 @@ pub(super) fn run_bytes(
                 ),
                 overrides,
             );
-            let plan = ResolvedPlan::admit(PlanPackage::Source(package), plan, &analyze_limits, settle.cancel)
-                .map_err(plan_refusal)?;
-            run_selected(&plan, &plan_request, &packages, inputs, intake, &analyze_limits, settle)
+            let bounds = fsl_replay_spine::route::route_bounds(analyze_limits.value, settle.cancel);
+            let route_ctx = fsl_replay_spine::route::route_ctx(
+                &bounds,
+                filament_eval::StorageLimits::default(),
+            );
+            let plan = ResolvedPlan::admit(
+                PlanPackage::Source(package),
+                plan,
+                &analyze_limits,
+                settle.cancel,
+            )
+            .map_err(|failure| plan_refusal(failure, &route_ctx))?;
+            run_selected(
+                &plan,
+                &plan_request,
+                &packages,
+                inputs,
+                intake,
+                &analyze_limits,
+                settle,
+                &route_ctx,
+            )
         },
     )?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -179,15 +202,19 @@ pub(super) fn run_bytes(
 /// Load consumed inputs and execute the one admitted coordinator on either route.
 #[implements("FR-1038-AC-2", "FR-1038-AC-4", "FR-753-AC-8", "FR-753-AC-10")]
 pub(super) fn run_selected(
-    plan: &ResolvedPlan<'_>, plan_request: &request::PlanRequest,
+    plan: &ResolvedPlan<'_>,
+    plan_request: &request::PlanRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    inputs: PlanInputs<'_>, intake: &mut super::Intake<'_>,
-    analyze_limits: &fsl_analyze::analyze::AnalyzeLimits, settle: &Settle<'_>,
+    inputs: PlanInputs<'_>,
+    intake: &mut super::Intake<'_>,
+    analyze_limits: &fsl_analyze::analyze::AnalyzeLimits,
+    settle: &Settle<'_>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<RunResult> {
     let input = plan.model_input();
     if plan_request.universe_snapshot.is_some()
-        && plan_consumers(plan, &inputs, &analyze_limits)
-            .map_err(plan_refusal)?
+        && plan_consumers(plan, &inputs, &analyze_limits, settle.cancel)
+            .map_err(|failure| plan_refusal(failure, route_ctx))?
             .state_tester_universe
             .is_empty()
     {
@@ -228,6 +255,7 @@ pub(super) fn run_selected(
         universe = Some(read.reference.clone());
         documents.insert(read.reference.clone(), read.bytes);
         let input = plan.model_input();
+        // The admission's route root: the run's value limits and cancel handle.
         fsl_semantics::model::observation::admit_current_snapshot(
             fsl_semantics::model::observation::ModelSelections::new(
                 input.model_selections,
@@ -239,6 +267,8 @@ pub(super) fn run_selected(
             &documents,
             &read.reference,
             fsl_semantics::model::observation::ObservationLimits::default(),
+            route_ctx.bounds(),
+            route_ctx.builder(),
         )
         .map_err(|failure| match failure {
             fsl_semantics::model::observation::AdmissionFailure::Refused(record)
@@ -259,16 +289,16 @@ pub(super) fn run_selected(
                     }
                 }
                 refuse(
-                    Code::from_code(record.catalog.code())
-                        .unwrap_or(Code::InvalidRuntimeInput),
+                    Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput),
                     &pointer,
                     record.catalog.cause(),
                     format!("universe snapshot admission: {record:?}"),
                 )
             }
-            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-                RunCause::AnalyzeFault
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                super::ctx_stop(route_ctx, stop)
             }
+            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
         })?;
     }
     if let Some(file) = &plan_request.initial {
@@ -309,11 +339,7 @@ pub(super) fn run_selected(
         }];
     }
     let mut binding = selection
-        .binding_with_source_packages(
-            packages,
-            &documents,
-            input.source_packages,
-        )
+        .binding_with_source_packages(packages, &documents, input.source_packages)
         .map_err(|ambiguity| {
             refuse(
                 Code::AmbiguousDeclaration,
@@ -324,11 +350,15 @@ pub(super) fn run_selected(
         })?;
     binding.initial = initial;
     let inputs = PlanInputs {
-        bindings: plan.nodes.iter().map(|node| (node.name.clone(), binding.clone())).collect(),
+        bindings: plan
+            .nodes
+            .iter()
+            .map(|node| (node.name.clone(), binding.clone()))
+            .collect(),
         ..inputs
     };
-    let consumers =
-        plan_consumers(plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
+    let consumers = plan_consumers(plan, &inputs, &analyze_limits, settle.cancel)
+        .map_err(|failure| plan_refusal(failure, route_ctx))?;
     plan_request.close_by_plan(&request::Consumers {
         initial: first(&consumers.initial),
         universe: first(&consumers.state_tester_universe),
@@ -346,12 +376,13 @@ pub(super) fn run_selected(
             &analyze_limits,
             settle.cancel,
         )
-        .map_err(plan_refusal)?
+        .map_err(|failure| plan_refusal(failure, route_ctx))?
         .into_value();
-        Some(
-            outcome::dispositions(outcome, plan.package.as_str())
-                .map_err(RunCause::clause_output)?,
-        )
+        Some(outcome::dispositions(
+            outcome,
+            plan.package.as_str(),
+            route_ctx,
+        )?)
     } else {
         None
     };
@@ -362,9 +393,7 @@ pub(super) fn run_selected(
             Some(
                 fsl_foundation::unique_json::read(&write_verification_plan(plan)?)
                     .map_err(|message| {
-                        RunCause::Output(serde_json::Error::io(std::io::Error::other(
-                            message,
-                        )))
+                        RunCause::Output(serde_json::Error::io(std::io::Error::other(message)))
                     })?
                     .into_inner(),
             )
@@ -466,6 +495,7 @@ fn compile_verification_plan_request(request: &mut wire::Request) -> Result<wire
         })
         .collect::<Result<Vec<_>>>()?;
     Ok(wire::CompileRequest {
+        deadline_ms: None,
         models: Some(std::mem::take(&mut request.models)),
         program: wire::CompileProgram {
             sources: Vec::new(),
@@ -628,10 +658,20 @@ fn non_plan_declaration_form(
 /// `/initial`, and a plan document of another package at `/document`.
 #[implements("FR-753-AC-11")]
 #[implements("FR-1039-AC-22")]
-pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
+pub(super) fn plan_refusal(
+    failure: StageFailure<PlanRefusal>,
+    route_ctx: &fsl_eval::context::EvalContext<'_>,
+) -> RunCause {
     let refusal = match failure {
-        StageFailure::Fault(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
-        StageFailure::Cancelled(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(original))),
+        StageFailure::Fault(original) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
+        }
+        StageFailure::Cancelled(original) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(original)))
+        }
+        StageFailure::Stopped(stop) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::KernelStop(stop)))
+        }
         StageFailure::Refused(refusal) => refusal,
         _ => return RunCause::AnalyzeFault,
     };
@@ -641,7 +681,9 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
             format!("domain {package}::{name} has no retained declaration: domain-declaration-not-retained"),
         ),
         PlanRefusal::PackageInput { package, failure } => {
-            super::analyze::package_input_refusal(*failure, &package)
+            super::analyze::package_input_refusal(*failure, &package, |stop| {
+                super::ctx_stop(route_ctx, stop)
+            })
         }
         PlanRefusal::InvalidMember { pointer, reason } => refuse(
             Code::InvalidRuntimeInput, &format!("/document{pointer}"), "invalid-value", reason,
@@ -653,6 +695,13 @@ pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
             format!("the step `{step}` consumes `{member}`"),
         ),
         PlanRefusal::OutputAdmission(failure) => RunCause::PlanOutputAdmission(failure),
+        PlanRefusal::Stopped(stop) => super::ctx_stop(route_ctx, stop),
+        PlanRefusal::ModelBasedTest(error) => {
+            super::model_based_test::model_input_error(*error, route_ctx)
+        }
+        PlanRefusal::Initial(
+            fsl_semantics::model::observation::AdmissionFailure::Stopped(stop),
+        ) => super::ctx_stop(route_ctx, stop),
         refusal @ PlanRefusal::Initial(_) => {
             // FSpec FR-824: the snapshot admission's own refusal, at `/initial`.
             let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&refusal);
@@ -765,15 +814,25 @@ mod tests {
     #[test]
     #[trace("FR-255-AC-68")]
     fn plan_output_admission_refusal_keeps_its_typed_owner_failure() {
-        let cause = super::plan_refusal(fsl_foundation::diagnostic::StageFailure::Refused(
-            fsl_analyze::plan::PlanRefusal::OutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
-                    limit: 5,
-                    consumed: 4,
-                    requested: 2,
-                },
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
+        let cause = super::plan_refusal(
+            fsl_foundation::diagnostic::StageFailure::Refused(
+                fsl_analyze::plan::PlanRefusal::OutputAdmission(
+                    fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
+                        limit: 5,
+                        consumed: 4,
+                        requested: 2,
+                    },
+                ),
             ),
-        ));
+            &ctx,
+        );
         assert_eq!(cause.code(), Code::StageLimitExceeded);
         let error = super::super::RunError::new(
             fsl_replay::Operation::Execute,
@@ -782,14 +841,14 @@ mod tests {
         );
         assert_eq!(error.category().exit_code(), 22);
         let envelope = error.value().unwrap();
-        assert_eq!(envelope["cause"], "output-bytes-exceeded");
-        assert_eq!(envelope["details"]["setting"], "emit.output_bytes");
+        assert_eq!(envelope["cause"], "node-count-exceeded");
+        assert_eq!(envelope["details"]["setting"], "output.projected_nodes");
         assert_eq!(envelope["details"]["bound"], "5");
         assert_eq!(envelope["details"]["actual"], "6");
         assert!(matches!(
             error.cause,
             RunCause::PlanOutputAdmission(
-                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                fsl_foundation::budget::OutputAdmissionFailure::ProjectedNodes {
                     limit: 5,
                     consumed: 4,
                     requested: 2,
@@ -801,12 +860,20 @@ mod tests {
     #[trace("FR-753-AC-11")]
     #[test]
     fn source_plan_admission_cancellation_keeps_its_original_command_cause() {
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &cancel,
+        );
+        let ctx =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         for original in [
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,
         ] {
             let cause = super::plan_refusal(
                 fsl_foundation::diagnostic::StageFailure::Cancelled(original),
+                &ctx,
             );
             assert_eq!(cause.code(), Code::Cancelled);
             let RunCause::SpineRun(failure) = cause else {

@@ -5,12 +5,11 @@ use ix_trace_rs::trace;
 fn leaf() -> MeasureProbabilityDocument {
     assemble_measure_probability_document(
         ObligationIdentity::new(
-            filament_exact::NodeKey::new(
+            fsl_replay_base::test_support::fixture_key(
                 "deep",
                 vec![filament_exact::PathSegment::Text("ratio".into())],
                 0,
-            )
-            .unwrap(),
+            ),
             None,
             0,
         ),
@@ -50,8 +49,10 @@ fn validate_ranges_walks_a_deep_ratio_chain_on_a_small_stack() {
                 )));
                 document = outer;
             }
-            let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
-            let result = validate_ranges(&document, &Cancel::new(), &mut meter);
+            let limits = crate::probability_certificate::document::tests::limits();
+            let bounds = ProbabilityBounds::new(&limits, &Cancel::new());
+            let meter = ProbabilityCheck::start(&bounds);
+            let result = validate_ranges(&document, &Cancel::new(), &meter);
             assert_eq!((result).unwrap(), ());
         })
         .expect("the thread starts")

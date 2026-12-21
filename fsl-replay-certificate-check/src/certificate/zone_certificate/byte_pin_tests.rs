@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The bytes a zone certificate is written as, charged at and retained at.
+//! The bytes a zone certificate is written as and measured at.
 
-use filament_exact::{Integer, NodeKey, Origin, PathSegment, Role};
-use filament_semantic_value::provenance::OccurrenceKey;
+use filament_exact::Integer;
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use ix_trace_rs::trace;
@@ -12,17 +12,19 @@ use super::{
     certificate_bytes, read_stored_certificate, CertEdge, LuBounds, ZoneCertificate,
     ZoneCertificateWire, ZoneObligation,
 };
-use crate::model_check::state_graph::GraphEvidenceEnvelope;
+use crate::exec_fixture::Root;
 
 /// Two nodes over a strict, a non-strict, an infinite and a many-limb bound,
 /// and one edge.
 fn certificate<O: Clone + ZoneObligation>(obligation: O) -> ZoneCertificate<O> {
-    read_stored_certificate(&stored(obligation)).expect("four bounds")
+    let root = Root::new();
+    let ctx = root.ctx();
+    read_stored_certificate(&stored(obligation), &ctx).expect("four bounds")
 }
 
 /// The same certificate as an engine stores it.
 fn stored<O>(obligation: O) -> StoredZoneCertificate<O> {
-    let bound = |value: i64, strict: bool| Some((Integer::from(value), strict));
+    let bound = |value: i64, strict: bool| Some((fixture_integer_value(i128::from(value)), strict));
     let node = |key: &[u8], cells: Vec<Option<(Integer, bool)>>| StoredCertNode {
         state_key: fsl_eval::simulation::StateKey::from_canonical_bytes(key.to_vec()),
         automaton_state: 0,
@@ -32,7 +34,7 @@ fn stored<O>(obligation: O) -> StoredZoneCertificate<O> {
     };
     StoredZoneCertificate {
         obligation,
-        scale: Integer::from(3_i64),
+        scale: fixture_integer_value(3),
         lu_bounds: LuBounds {
             lower: Vec::new(),
             upper: Vec::new(),
@@ -72,39 +74,6 @@ fn stored<O>(obligation: O) -> StoredZoneCertificate<O> {
     }
 }
 
-fn envelope() -> GraphEvidenceEnvelope {
-    let node = NodeKey::new("fixture", vec![PathSegment::Text("claim".to_owned())], 0)
-        .expect("a fixture node key");
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("claim"), 0));
-    GraphEvidenceEnvelope::new(
-        crate::ObligationIdentity::new(node.clone(), None, 0),
-        ItemObligation {
-            subject: crate::SubjectIdentity::default(),
-            kind: ObligationKind::DeadlockFreedom,
-            reductions: ObligationReductions::default(),
-        },
-        occurrence,
-        node,
-        Vec::new(),
-        filament_exact::ScalarLimits {
-            integer_bits: 1,
-            decimal_digits: 1,
-            scale_expansion: 1,
-            text_input_bytes: 1,
-            text_scalars: 1,
-            normalized_scalars: 1,
-            unit_edges: 1,
-            value_occurrences: 1,
-            work_units: 1,
-            result_units: 1,
-            projection_bytes: 1,
-        },
-        Vec::new(),
-        fsl_foundation::BackendId::new("en-6"),
-        Vec::new(),
-    )
-}
-
 fn unit_obligation() -> ItemObligation<()> {
     ItemObligation {
         subject: (),
@@ -127,8 +96,13 @@ fn the_wire_spells_each_stored_bound() {
 
 #[trace("FR-244-AC-8")]
 #[test]
-fn the_certificate_byte_charge_counts_each_node_cell_and_edge() {
-    assert_eq!(certificate_bytes(&certificate(unit_obligation())), 151);
+fn the_certificate_byte_count_covers_each_node_cell_and_edge() {
+    let root = Root::new();
+    let exec = root.exec();
+    assert_eq!(
+        certificate_bytes(&certificate(unit_obligation()), &exec).expect("bounded byte count"),
+        151
+    );
 }
 
 #[trace("FR-1051-AC-42", "FR-1051-AC-43", "FSpec-FR-418-AC-11")]
@@ -168,19 +142,10 @@ fn concrete_scope_data_keeps_unit_and_name_certificate_wire() {
             .to_wire(serde_json::Value::String("c".to_owned()))
             .unwrap()
     );
-    assert_eq!(certificate_bytes(&original), certificate_bytes(&concrete));
-}
-
-#[trace("FR-170-AC-11")]
-#[cfg(target_pointer_width = "64")]
-#[test]
-fn an_envelope_retains_its_certificate_at_its_node_and_edge_sizes() {
-    let plain = envelope();
-    let retaining = envelope().with_zone_certificate(stored(unit_obligation()));
-
-    assert_eq!(std::mem::size_of::<GraphEvidenceEnvelope>(), 456);
+    let root = Root::new();
+    let exec = root.exec();
     assert_eq!(
-        retaining.fixture_measured_bytes() - plain.fixture_measured_bytes(),
-        528
+        certificate_bytes(&original, &exec).expect("bounded original byte count"),
+        certificate_bytes(&concrete, &exec).expect("bounded concrete byte count")
     );
 }

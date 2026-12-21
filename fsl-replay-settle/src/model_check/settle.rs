@@ -34,12 +34,10 @@ use fsl_replay_base::model_check::settle::vocabulary;
 use ix_trace_rs::implements;
 pub(super) use vocabulary::Row;
 
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 
 use crate::settling::attach_warnings;
-use crate::settling::{
-    record_provenance, refuted_record, settled_record, RetainedProvenance, SettledEvidence,
-};
+use crate::settling::{record_provenance, settled_record, RetainedProvenance, SettledEvidence};
 use crate::TerminalRecord;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::protocol::{
@@ -52,15 +50,14 @@ use fsl_replay_base::model_check::outcome::{
     MemoryCause, ModelCheckOutcome, ReductionCause, RunStats,
 };
 use fsl_replay_base::proof_result::proof_certificate::ProofCertificate;
-use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
-    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound,
-    StatedMemoryBound, TerminalRecordRefusal, TerminalValue, UnavailabilityCause,
-    WeakAccessFailure,
-};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 #[cfg(test)]
 use fsl_replay_base::proof_result::RecordWarning;
+use fsl_replay_base::proof_result::{
+    Certification, InconclusiveCause, InstanceBound, MemoryBound, MemoryBoundMember, ProofBasis,
+    SettlementBasis, SharedCertificateLocus, StaleIdentity, StatedInstanceBound, StatedMemoryBound,
+    TerminalRecordRefusal, TerminalValue, UnavailabilityCause, WeakAccessFailure,
+};
+use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_certificate_check::certificate::closure::{
     check_closure, check_components, check_components_over_stutter_closure, check_protocol_closure,
@@ -94,8 +91,6 @@ pub struct ModelSettlementRequest<'r, 'p> {
     pub certificate: &'r CertificateRequest<'p>,
     /// Original effective exploration and identity bounds.
     pub limits: &'r ModelCheckLimits,
-    /// Original invocation cancellation handle.
-    pub cancel: &'r Cancel,
     /// Original item-scoped native clock selection.
     pub clocks: fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     /// Original native dense or digital reading, with its original ceiling.
@@ -120,8 +115,6 @@ pub struct ProtocolSettlementRequest<'r, 'p> {
     pub certificate: &'r ProtocolCertificateRequest<'p>,
     /// Original effective bounds.
     pub limits: &'r ModelCheckLimits,
-    /// Original invocation cancellation handle.
-    pub cancel: &'r Cancel,
     /// Original item-scoped native clock selection.
     pub clocks: fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     /// Original transport data, without a replay result or semantic callback.
@@ -156,6 +149,7 @@ pub fn settle_global_conformance(
     mut outcome: ModelCheckOutcome<ProtocolTransition>,
     request: &GlobalConformanceRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     use fsl_replay_certificate_check::model_check::replay::global_conformance::{
         check_global_conformance_pending, global_conformance_has_unchecked_premises,
@@ -170,7 +164,7 @@ pub fn settle_global_conformance(
     );
     if holding {
         let stats = outcome.stats();
-        match check_global_conformance_pending(request, output_owner)
+        match check_global_conformance_pending(request, output_owner, ctx)
             .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?
         {
             GlobalConformanceScan::Absent => {}
@@ -190,7 +184,8 @@ pub fn settle_global_conformance(
         }
     }
     let certificate = ProtocolCertificateRequest {
-        subject: request.subject.clone(),
+        subject: crate::settling::copy_protocol_subject(request.subject, ctx)
+            .map_err(|stop| settlement_stop(ctx, stop))?,
         package_provision: Ok(None),
         temporal_clock_selections: &[],
         item: fsl_replay_base::model_check::item::OwnedCheckItem::DeadlockFreedom,
@@ -203,13 +198,13 @@ pub fn settle_global_conformance(
         &outcome,
         ModelCheckOutcome::Holds { .. } | ModelCheckOutcome::HoldsReduced { .. }
     ) {
-        match global_conformance_has_unchecked_premises(request) {
+        match global_conformance_has_unchecked_premises(request, ctx) {
             Ok(true) => Certification::Uncertified,
             Ok(false) => Certification::Certified,
-            Err(ReplayRefusal::Cancelled(source)) => {
+            Err(ReplayRefusal::Stopped(stop)) => {
                 outcome = ModelCheckOutcome::Stopped {
                     stats: outcome.stats(),
-                    cause: IncompleteCause::Cancelled { source },
+                    cause: IncompleteCause::Stopped { stop },
                     limit: None,
                 };
                 Certification::Certified
@@ -231,8 +226,8 @@ pub fn settle_global_conformance(
             clocks: None,
         },
         output_owner,
-        request.cancel,
-        |payload, _| replay_global_conformance(request, payload),
+        ctx,
+        |payload, _, ctx| replay_global_conformance(request, payload, ctx),
         true,
         certification,
     )
@@ -321,27 +316,7 @@ impl<T: SubjectTransition, D> SettledModelCheck<T, D> {
 
     /// Consume the holder and restore the original Holds or Violated outcome.
     pub fn into_source(self) -> Option<ModelCheckOutcome<T>> {
-        let SettlementProduct { mut record, source } = self.inner;
-        match source {
-            RetainedModelCheckSource::Holds { certificate, stats } => {
-                Some(ModelCheckOutcome::Holds { certificate, stats })
-            }
-            RetainedModelCheckSource::ViolatedInRecord { stats } => record
-                .counterexample
-                .take()
-                .map(|counterexample| ModelCheckOutcome::Violated {
-                    counterexample,
-                    stats,
-                }),
-            RetainedModelCheckSource::ViolatedInSource {
-                counterexample,
-                stats,
-            } => Some(ModelCheckOutcome::Violated {
-                counterexample,
-                stats,
-            }),
-            RetainedModelCheckSource::Unavailable => None,
-        }
+        self.inner.into_source()
     }
 }
 
@@ -387,6 +362,39 @@ enum RetainedModelCheckSource<T: SubjectTransition> {
 impl<T: SubjectTransition, D> SettlementProduct<T, D> {
     fn into_record(self) -> ModelCheckRecord<T, D> {
         self.record
+    }
+
+    fn into_source(mut self) -> Option<ModelCheckOutcome<T>> {
+        match self.source {
+            RetainedModelCheckSource::Holds { certificate, stats } => {
+                Some(ModelCheckOutcome::Holds { certificate, stats })
+            }
+            RetainedModelCheckSource::ViolatedInRecord { stats } => self
+                .record
+                .counterexample
+                .take()
+                .map(|counterexample| ModelCheckOutcome::Violated {
+                    counterexample,
+                    stats,
+                }),
+            RetainedModelCheckSource::ViolatedInSource {
+                counterexample,
+                stats,
+            } => Some(ModelCheckOutcome::Violated {
+                counterexample,
+                stats,
+            }),
+            RetainedModelCheckSource::Unavailable => None,
+        }
+    }
+
+    fn has_source(&self) -> bool {
+        matches!(
+            &self.source,
+            RetainedModelCheckSource::Holds { .. }
+                | RetainedModelCheckSource::ViolatedInRecord { .. }
+                | RetainedModelCheckSource::ViolatedInSource { .. }
+        )
     }
 
     fn clear_counterexample(&mut self) {
@@ -487,6 +495,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
 ) -> Result<ModelCheckRecord<T, E>, (ModelCheckRecord<T, D>, F)> {
     let verdict_cancellation = model_record_cancellation(&record);
     let ModelCheckRecord {
+        retained_metadata,
         canonical_refusal,
         transfer_context,
         value,
@@ -510,6 +519,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
     } = record;
     match convert(load_buffering_diagnostics) {
         Ok(load_buffering_diagnostics) => Ok(model_record_from_parts(
+            retained_metadata,
             canonical_refusal,
             value,
             label,
@@ -533,6 +543,7 @@ pub fn try_map_model_diagnostics<T: SubjectTransition, D, E, F>(
         )),
         Err((load_buffering_diagnostics, original)) => Err((
             model_record_from_parts(
+                retained_metadata,
                 canonical_refusal,
                 value,
                 label,
@@ -573,7 +584,7 @@ pub enum ModelCheckTerminalRetentionError<T: SubjectTransition> {
         /// The original record restored with its original value.
         original: ModelCheckRecord<T>,
         /// The original typed output-admission failure.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
 }
 
@@ -622,7 +633,8 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
     record: ModelCheckRecord<T>,
     request_index: RequestIndex,
     backend: BackendId,
-    output_owner: &mut OutputAdmission,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     diagnostic_link: impl FnOnce(
         Option<&fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
     ) -> Option<DLink>,
@@ -638,6 +650,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 
     let verdict_cancellation = model_record_cancellation(&record);
     let ModelCheckRecord {
+        retained_metadata,
         canonical_refusal,
         transfer_context,
         value,
@@ -660,11 +673,12 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
         ..
     } = record;
     let (warnings, value, terminal_value, retained_warnings) =
-        match warnings.try_split_with_value(value, output_owner) {
+        match warnings.try_split_with_value(value, bounds, storage) {
             Ok(parts) => parts,
             Err((warnings, value, failure)) => {
                 return Err(ModelCheckTerminalRetentionError::OutputAdmission {
                     original: model_record_from_parts(
+                        retained_metadata,
                         canonical_refusal,
                         value,
                         label,
@@ -706,6 +720,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
     Ok((
         terminal,
         model_record_from_parts(
+            retained_metadata,
             canonical_refusal,
             value,
             label,
@@ -784,10 +799,11 @@ pub fn model_terminal_with_owner<T: SubjectTransition, D>(
     record: &mut ModelCheckRecord<T, D>,
     request_index: RequestIndex,
     backend: BackendId,
-    output_owner: &mut OutputAdmission,
-) -> Result<TerminalRecord, OutputAdmissionFailure> {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<TerminalRecord, filament_exact::Stop> {
     let original = std::mem::replace(&mut record.value, TerminalValue::Failed);
-    let (terminal_value, record_value) = match original.try_split_for_retention(output_owner) {
+    let (terminal_value, record_value) = match original.try_split_for_retention(bounds, storage) {
         Ok(values) => values,
         Err((value, failure)) => {
             record.value = value;
@@ -831,6 +847,7 @@ pub fn settle_model_check(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     settle_model_check_product(
         outcome,
@@ -838,8 +855,8 @@ pub fn settle_model_check(
         request.certificate,
         &request.clocks,
         output_owner,
-        request.cancel,
-        |payload, owner| {
+        ctx,
+        |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.model(
                     ModelTraceReplaySelection {
@@ -851,7 +868,7 @@ pub fn settle_model_check(
                     payload,
                     false,
                     owner,
-                    request.cancel,
+                    ctx,
                 )
             })
         },
@@ -878,6 +895,7 @@ pub fn settle_model_check_with_source(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SettledModelCheck, Box<(ModelCheckOutcome, ModelCheckSettlementError)>> {
     settle_model_check_product(
         outcome,
@@ -885,8 +903,8 @@ pub fn settle_model_check_with_source(
         request.certificate,
         &request.clocks,
         output_owner,
-        request.cancel,
-        |payload, owner| {
+        ctx,
+        |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.model(
                     ModelTraceReplaySelection {
@@ -898,7 +916,7 @@ pub fn settle_model_check_with_source(
                     payload,
                     false,
                     owner,
-                    request.cancel,
+                    ctx,
                 )
             })
         },
@@ -913,49 +931,52 @@ fn settle_model_check_product(
     certificate: &CertificateRequest<'_>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &TemporalCounterexample,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<SettlementProduct<ModelTransition>, Box<(ModelCheckOutcome, ModelCheckSettlementError)>>
 {
-    if let Err(failure) = admit_temporal_transfer_context(certificate, output_owner) {
-        return Err(Box::new((outcome, failure)));
-    }
+    let transfer_storage = match reserve_temporal_transfer_context(certificate, ctx) {
+        Ok(storage) => storage,
+        Err(failure) => return Err(Box::new((outcome, failure))),
+    };
     let mut settled = settle_with_source(
         outcome,
         limits,
         output_owner,
-        |proof, output_owner| {
-            let prepared = prepare_model_certificate(certificate, clocks, cancel)?;
+        ctx,
+        |proof, output_owner, ctx| {
+            let prepared = prepare_model_certificate(certificate, clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
-                    check_closure(certificate, closure, limits, cancel),
+                    check_closure(certificate, closure, limits, ctx),
                     || {
                         Ok(row_proved(
                             ProofBasis::Exhaustive,
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
-                    check_components(certificate, components, limits, cancel),
+                    check_components(certificate, components, limits, ctx),
                     || {
                         Ok(row_proved(
                             ProofBasis::Exhaustive,
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
             }
         },
         replay,
     )?;
-    retain_temporal_transfer_context(&mut settled.record, certificate, false);
+    retain_temporal_transfer_context(&mut settled.record, certificate, false, transfer_storage);
     Ok(settled)
 }
 
@@ -963,7 +984,7 @@ fn settle_model_check_product(
 fn prepare_model_certificate<'r, 'p: 'r>(
     request: &'r CertificateRequest<'p>,
     clocks: &fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<CertificateRequest<'r>>, ModelCheckSettlementError> {
     let package_provision = match (
         &request.package_provision,
@@ -982,7 +1003,7 @@ fn prepare_model_certificate<'r, 'p: 'r>(
                 package,
                 request.temporal_clock_selections,
                 request.subject.limits.emit,
-                cancel,
+                ctx.bounds().cancel(),
             )
             .map(Some),
         ),
@@ -997,6 +1018,7 @@ fn prepare_model_certificate<'r, 'p: 'r>(
             request.item,
             request.temporal_clock_selections,
             clocks,
+            ctx,
         ) {
             Ok(()) => {}
             Err(error) if missing_source_root(request, &error) => {}
@@ -1007,15 +1029,17 @@ fn prepare_model_certificate<'r, 'p: 'r>(
             }
         }
     }
-    Ok(
-        package_provision.map(|package_provision| CertificateRequest {
-            subject: request.subject.clone(),
-            item: request.item,
-            temporal_clock_selections: request.temporal_clock_selections,
-            smt_encoding: request.smt_encoding,
-            package_provision,
-        }),
-    )
+    let Some(package_provision) = package_provision else {
+        return Ok(None);
+    };
+    Ok(Some(CertificateRequest {
+        subject: crate::settling::copy_subject(&request.subject, ctx)
+            .map_err(|stop| settlement_stop(ctx, stop))?,
+        item: request.item,
+        temporal_clock_selections: request.temporal_clock_selections,
+        smt_encoding: request.smt_encoding,
+        package_provision,
+    }))
 }
 
 /// The clock reader reports the same refusal for an absent declaration and
@@ -1059,7 +1083,7 @@ pub(crate) fn provision_refused(
 fn prepare_protocol_certificate<'r, 'p: 'r>(
     request: &'r ProtocolCertificateRequest<'p>,
     clocks: Option<&fsl_replay_base::certificate::subject::vocabulary::SettlementClockSelection>,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<Option<ProtocolCertificateRequest<'r>>, ModelCheckSettlementError> {
     let package_provision = match (
         &request.package_provision,
@@ -1078,7 +1102,7 @@ fn prepare_protocol_certificate<'r, 'p: 'r>(
                 package,
                 request.temporal_clock_selections,
                 request.subject.model.limits.emit,
-                cancel,
+                ctx.bounds().cancel(),
             )
             .map(Some),
         ),
@@ -1093,27 +1117,30 @@ fn prepare_protocol_certificate<'r, 'p: 'r>(
             request.item.as_ref(),
             request.temporal_clock_selections,
             clocks,
+            ctx,
         )
         .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
     }
-    Ok(
-        package_provision.map(|package_provision| ProtocolCertificateRequest {
-            subject: request.subject.clone(),
-            item: request.item.clone(),
-            temporal_clock_selections: request.temporal_clock_selections,
-            package_provision,
-            max_store_buffer: request.max_store_buffer,
-            max_messages: request.max_messages,
-            max_live_instances: request.max_live_instances,
-        }),
-    )
+    let Some(package_provision) = package_provision else {
+        return Ok(None);
+    };
+    Ok(Some(ProtocolCertificateRequest {
+        subject: crate::settling::copy_protocol_subject(&request.subject, ctx)
+            .map_err(|stop| settlement_stop(ctx, stop))?,
+        item: request.item.clone(),
+        temporal_clock_selections: request.temporal_clock_selections,
+        package_provision,
+        max_store_buffer: request.max_store_buffer,
+        max_messages: request.max_messages,
+        max_live_instances: request.max_live_instances,
+    }))
 }
 
 #[implements("FR-1030-AC-13")]
-fn admit_temporal_transfer_context(
+fn reserve_temporal_transfer_context(
     request: &CertificateRequest<'_>,
-    owner: &mut OutputAdmission,
-) -> Result<(), ModelCheckSettlementError> {
+    ctx: &EvalContext<'_>,
+) -> Result<Option<filament_exact::StorageLease>, ModelCheckSettlementError> {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
     if request.subject.proof_bounds.is_empty() {
@@ -1122,17 +1149,19 @@ fn admit_temporal_transfer_context(
                 SubjectPackage::Source { package, .. } => package.checked().package_name(),
                 SubjectPackage::Package(input) => input.package().package().name(),
             };
-            crate::settling::admit_transfer_context(
+            return crate::settling::reserve_transfer_context(
                 package,
                 claim,
                 &request.subject.binding,
                 None,
-                owner,
+                ctx.bounds(),
+                ctx.builder(),
             )
-            .map_err(|failure| ModelCheckSettlementError::RunEndAdmission { failure })?;
+            .map(Some)
+            .map_err(|failure| ModelCheckSettlementError::RunEndAdmission { failure });
         }
     }
-    Ok(())
+    Ok(None)
 }
 
 #[implements("FR-1030-AC-13")]
@@ -1140,12 +1169,11 @@ fn retain_temporal_transfer_context(
     record: &mut ModelCheckRecord,
     request: &CertificateRequest<'_>,
     stutter_closure: bool,
+    storage: Option<filament_exact::StorageLease>,
 ) {
     use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
     use fsl_replay_base::model_check::item::CheckItem;
-    if !request.subject.proof_bounds.is_empty() {
-        return;
-    }
+    let Some(storage) = storage else { return };
     if let CheckItem::Clause { claim } = request.item {
         use fsl_replay_base::proof_result::transfer_context::TransferOwner;
         let package = match request.subject.package {
@@ -1157,14 +1185,17 @@ fn retain_temporal_transfer_context(
         };
         record.transfer_context = Some(crate::settling::transfer_context(
             package,
-            claim,
-            &request.subject.binding,
-            None,
-            stutter_closure,
+            crate::settling::TransferSubject {
+                claim,
+                binding: &request.subject.binding,
+                abstract_initial: None,
+                stutter_closure,
+            },
             &record.value,
             filament_checked::model::capability::Capability::TemporalSatisfaction,
             None,
             None,
+            storage,
         ));
     }
 }
@@ -1183,9 +1214,9 @@ pub fn settle_smt_proof(
     outcome: &SmtProofOutcome,
     limits: &fsl_replay_base::limits::CertificateCheckLimits,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<TerminalValue, ModelCheckSettlementError> {
-    settle_smt_proof_with_evidence(request, outcome, None, limits, output_owner, cancel)
+    settle_smt_proof_with_evidence(request, outcome, None, limits, output_owner, ctx)
         .map(|settlement| settlement.value)
 }
 
@@ -1217,9 +1248,7 @@ impl SmtProofSettlement {
     /// Consume the settlement into its terminal result and retained proof evidence.
     #[implements("FR-290-AC-16", "FR-290-AC-17")]
     #[must_use]
-    pub fn into_parts(
-        self,
-    ) -> SmtProofParts {
+    pub fn into_parts(self) -> SmtProofParts {
         (
             self.value,
             self.checker,
@@ -1286,12 +1315,23 @@ pub fn settle_smt_proof_with_evidence(
     cross_check: Option<fsl_replay_base::proof_result::cross_check_vocabulary::CrossCheckRun>,
     limits: &fsl_replay_base::limits::CertificateCheckLimits,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SmtProofSettlement, ModelCheckSettlementError> {
     let basis = outcome.basis.proof_basis();
-    if let Err(rejection) = validate_smt_proof_basis(request, &outcome.basis) {
+    let validated = match validate_smt_proof_basis(request, &outcome.basis, ctx) {
+        Ok(validated) => validated,
+        Err(stop) => {
+            return Ok(SmtProofSettlement {
+                value: smt_stop_row(ctx, stop)?.value,
+                checker: None,
+                query_digests: None,
+                cross_check,
+            })
+        }
+    };
+    if let Err(rejection) = validated {
         return Ok(SmtProofSettlement {
-            value: row_of_smt_check(Err(rejection), basis, output_owner)?.value,
+            value: row_of_smt_check(Err(rejection), basis, ctx)?.value,
             checker: None,
             query_digests: None,
             cross_check,
@@ -1308,7 +1348,7 @@ pub fn settle_smt_proof_with_evidence(
             cross_check,
         });
     };
-    let check = check_smt_proof(request, &outcome.basis, certificate, limits, cancel);
+    let check = check_smt_proof(request, &outcome.basis, certificate, limits, ctx);
     let checker =
         matches!(&check, Ok(SmtProofCheck::Verified)).then_some(CertificateChecker::SmtProof);
     let query_digests = checker.map(|_| match certificate {
@@ -1330,7 +1370,7 @@ pub fn settle_smt_proof_with_evidence(
         ],
     });
     Ok(SmtProofSettlement {
-        value: row_of_smt_check(check, basis, output_owner)?.value,
+        value: row_of_smt_check(check, basis, ctx)?.value,
         checker,
         query_digests,
         cross_check,
@@ -1353,48 +1393,50 @@ pub fn settle_model_check_over_stutter_closure(
     outcome: ModelCheckOutcome,
     request: ModelSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord, ModelCheckSettlementError> {
     let limits = request.limits;
     let certificate = request.certificate;
-    let cancel = request.cancel;
-    admit_temporal_transfer_context(certificate, output_owner)?;
+    let transfer_storage = reserve_temporal_transfer_context(certificate, ctx)?;
     let mut record = settle(
         outcome,
         limits,
         output_owner,
-        |proof, output_owner| {
+        ctx,
+        |proof, output_owner, ctx| {
             fsl_replay_certificate_check::certificate::clock_selection::validate_stutter_reading(
                 &certificate.subject,
                 certificate.item,
                 request.reading.is_some(),
+                ctx,
             )
             .map_err(|error| ModelCheckSettlementError::ReplayMaterialization(Box::new(error)))?;
-            let prepared = prepare_model_certificate(certificate, &request.clocks, cancel)?;
+            let prepared = prepare_model_certificate(certificate, &request.clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
-                    check_closure(certificate, closure, limits, cancel),
+                    check_closure(certificate, closure, limits, ctx),
                     || {
                         Ok(row_proved(
                             ProofBasis::Exhaustive,
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
-                    check_components_over_stutter_closure(certificate, components, limits, cancel),
+                    check_components_over_stutter_closure(certificate, components, limits, ctx),
                     || {
                         Ok(row_proved(
                             ProofBasis::Exhaustive,
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
             }
         },
-        |payload, owner| {
+        |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.model(
                     ModelTraceReplaySelection {
@@ -1406,12 +1448,12 @@ pub fn settle_model_check_over_stutter_closure(
                     payload,
                     true,
                     owner,
-                    cancel,
+                    ctx,
                 )
             })
         },
     )?;
-    retain_temporal_transfer_context(&mut record, certificate, true);
+    retain_temporal_transfer_context(&mut record, certificate, true, transfer_storage);
     Ok(record)
 }
 
@@ -1438,6 +1480,7 @@ pub fn settle_protocol_check(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     request: ProtocolSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
@@ -1447,8 +1490,8 @@ pub fn settle_protocol_check(
             clocks: Some(&request.clocks),
         },
         output_owner,
-        request.cancel,
-        |payload, owner| {
+        ctx,
+        |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.protocol(
                     request.certificate,
@@ -1456,7 +1499,7 @@ pub fn settle_protocol_check(
                     &request.clocks,
                     payload,
                     owner,
-                    request.cancel,
+                    ctx,
                 )
             })
         },
@@ -1482,6 +1525,7 @@ pub fn settle_protocol_check_with_source(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     request: ProtocolSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<
     SettledModelCheck<ProtocolTransition>,
     Box<(
@@ -1497,8 +1541,8 @@ pub fn settle_protocol_check_with_source(
             clocks: Some(&request.clocks),
         },
         output_owner,
-        request.cancel,
-        |payload, owner| {
+        ctx,
+        |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.protocol(
                     request.certificate,
@@ -1506,7 +1550,7 @@ pub fn settle_protocol_check_with_source(
                     &request.clocks,
                     payload,
                     owner,
-                    request.cancel,
+                    ctx,
                 )
             })
         },
@@ -1528,6 +1572,7 @@ pub fn settle_protocol_verdict_before_diagnostics(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     request: ProtocolSettlementRequest<'_, '_>,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
     settle_protocol_check_using(
         outcome,
@@ -1537,8 +1582,8 @@ pub fn settle_protocol_verdict_before_diagnostics(
             clocks: Some(&request.clocks),
         },
         output_owner,
-        request.cancel,
-        |payload, owner| {
+        ctx,
+        |payload, owner, ctx| {
             request.replay.and_then(|data| {
                 data.protocol(
                     request.certificate,
@@ -1546,7 +1591,7 @@ pub fn settle_protocol_verdict_before_diagnostics(
                     &request.clocks,
                     payload,
                     owner,
-                    request.cancel,
+                    ctx,
                 )
             })
         },
@@ -1567,10 +1612,11 @@ fn settle_protocol_check_using(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     evidence: ProtocolSettlementEvidence<'_, '_, '_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
 ) -> Result<ModelCheckRecord<ProtocolTransition>, ModelCheckSettlementError> {
@@ -1578,7 +1624,7 @@ fn settle_protocol_check_using(
         outcome,
         evidence,
         output_owner,
-        cancel,
+        ctx,
         replay,
         legacy_warnings,
         Certification::Certified,
@@ -1591,10 +1637,11 @@ fn settle_protocol_check_product(
     outcome: ModelCheckOutcome<ProtocolTransition>,
     evidence: ProtocolSettlementEvidence<'_, '_, '_, '_>,
     output_owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &TemporalCounterexample<ProtocolTransition>,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
     legacy_warnings: bool,
     certification: Certification,
@@ -1619,12 +1666,13 @@ fn settle_protocol_check_product(
         outcome,
         limits,
         output_owner,
-        |proof, output_owner| {
-            let prepared = prepare_protocol_certificate(certificate, clocks, cancel)?;
+        ctx,
+        |proof, output_owner, ctx| {
+            let prepared = prepare_protocol_certificate(certificate, clocks, ctx)?;
             let certificate = prepared.as_ref().unwrap_or(certificate);
             match proof {
                 ProofCertificate::Closure(closure) => row_of_check(
-                    check_protocol_closure(certificate, closure, limits, cancel),
+                    check_protocol_closure(certificate, closure, limits, ctx),
                     || {
                         Ok(row_proof(
                             ProofBasis::Exhaustive,
@@ -1632,10 +1680,10 @@ fn settle_protocol_check_product(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
                 ProofCertificate::Component(components) => row_of_check(
-                    check_protocol_components(certificate, components, limits, cancel),
+                    check_protocol_components(certificate, components, limits, ctx),
                     || {
                         Ok(row_proof(
                             ProofBasis::Exhaustive,
@@ -1643,7 +1691,7 @@ fn settle_protocol_check_product(
                             SettlementBasis::ClosedScope,
                         ))
                     },
-                    output_owner,
+                    ctx,
                 ),
             }
         },
@@ -1651,7 +1699,9 @@ fn settle_protocol_check_product(
     )?;
     store_model_record_cancellation(
         &mut product.record,
-        Some(fsl_foundation::budget::VerdictCancellation::capture(cancel)),
+        Some(fsl_foundation::budget::VerdictCancellation::capture(
+            ctx.bounds().cancel(),
+        )),
     );
     let bound = match SubjectMemory::of(
         &certificate.subject.memory,
@@ -1676,14 +1726,37 @@ fn settle_protocol_check_product(
         }),
     };
     if legacy_warnings {
-        match diagnostics::load_buffering_warnings(&certificate.subject) {
+        match diagnostics::load_buffering_warnings(&certificate.subject, ctx) {
             Ok(warnings) => product.record.warnings = warnings.into(),
             // FR-220, FR-126: the pre-check stopped on the budget the run's own
             // construction stopped on, before any state was explored. It decided
             // no shared location, so FR-226 has no shape to warn of, and the
             // record is the run's `Stopped`.
             Err(Some(_)) if stopped => {}
-            Err(_) => {
+            Err(Some(stop)) => {
+                if product.has_source() {
+                    let error = match stop.into_kernel_stop() {
+                        Ok(stop) => settlement_stop(ctx, stop),
+                        Err(stop) => ModelCheckSettlementError::NativeConstruction(stop),
+                    };
+                    let outcome = product
+                        .into_source()
+                        .expect("a retained settlement source restores its original outcome");
+                    return Err(Box::new((outcome, error)));
+                }
+                let row = match stop.into_kernel_stop() {
+                    Ok(stop) => stop_row(ctx, stop),
+                    Err(stop) if stop.is_internal_failure() => row_failed(),
+                    Err(_) => row_incomplete(IncompleteCause::ResourceExhausted, None),
+                };
+                product.record.value = row.value;
+                product.record.label = row.label;
+                product.record.basis = row.basis;
+                product.record.execution = row.execution;
+                product.record.truth = row.truth;
+                product.record.limit_reached = row.limit_reached;
+            }
+            Err(None) => {
                 // The pre-check could not classify a subject the run explored:
                 // an internal fault, so the item fails rather than settle
                 // without the warnings it owes.
@@ -1763,16 +1836,19 @@ fn settle<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
     check: impl FnOnce(
         &ProofCertificate,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<Row, ModelCheckSettlementError>,
     replay: impl FnOnce(
         &TemporalCounterexample<T>,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> Result<ModelCheckRecord<T>, ModelCheckSettlementError> {
-    settle_with_source(outcome, limits, output_owner, check, replay)
+    settle_with_source(outcome, limits, output_owner, ctx, check, replay)
         .map_err(|failure| failure.1)
         .map(SettlementProduct::into_record)
 }
@@ -1783,13 +1859,16 @@ fn settle_with_source<T: SubjectTransition>(
     outcome: ModelCheckOutcome<T>,
     limits: &ModelCheckLimits,
     output_owner: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
     check: impl FnOnce(
         &ProofCertificate,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<Row, ModelCheckSettlementError>,
     replay: impl FnOnce(
         &TemporalCounterexample<T>,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<ModelTraceReplayResult, ReplayRefusal>,
 ) -> NativeSettlementResult<
     SettlementProduct<T, fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>,
@@ -1831,7 +1910,7 @@ fn settle_with_source<T: SubjectTransition>(
     let mut depth = None;
     let row_result = (|| -> Result<Row, ModelCheckSettlementError> {
         Ok(match &outcome {
-            ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner)?,
+            ModelCheckOutcome::Holds { certificate, .. } => check(certificate, output_owner, ctx)?,
             // ADR-021 RV-1: a reduced proof is its own technique, and a
             // constraint-only proof explored the subject without a certificate.
             ModelCheckOutcome::HoldsReduced { reductions, .. } => row_proof(
@@ -1939,7 +2018,8 @@ fn settle_with_source<T: SubjectTransition>(
             ModelCheckOutcome::Violated {
                 counterexample: payload,
                 ..
-            } => match replay(payload, output_owner).map(ModelTraceReplayResult::into_observations)
+            } => match replay(payload, output_owner, ctx)
+                .map(ModelTraceReplayResult::into_observations)
             {
                 Ok((observation, replayed_hints, _)) => {
                     if matches!(observation, ModelTraceObservation::Reproduced { .. }) {
@@ -1978,6 +2058,7 @@ fn settle_with_source<T: SubjectTransition>(
         _ => None,
     };
     let mut record = model_record_from_parts(
+        None,
         row.canonical_refusal,
         row.value,
         row.label,
@@ -2028,6 +2109,7 @@ fn stopped_record<T: SubjectTransition>(
     exploration: Option<RunStats>,
 ) -> ModelCheckRecord<T> {
     model_record_from_parts(
+        None,
         row.canonical_refusal,
         row.value,
         row.label,
@@ -2169,6 +2251,50 @@ pub(super) fn row_inconclusive(cause: InconclusiveCause) -> Row {
 /// `failed`, `resource-incomplete`, for `cause`, naming the limit
 /// reached.
 #[implements("FR-127-AC-1")]
+/// A kernel stop raised preparing a settlement under `ctx`, carried as the
+/// replay refusal of its portable record; a semantic or physical stop keeps
+/// its kernel stop as a native construction stop.
+pub(super) fn settlement_stop(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> ModelCheckSettlementError {
+    match ctx.portable_stop(stop, None) {
+        Ok(record) => ModelCheckSettlementError::ReplayMaterialization(Box::new(
+            ReplayRefusal::Stopped(record),
+        )),
+        Err(fsl_foundation::stop_record::NotAStop(stop)) => {
+            ModelCheckSettlementError::NativeConstruction(ExpansionStop::from_stop(stop))
+        }
+    }
+}
+
+/// The row of a kernel stop raised under `ctx`: `incomplete` with its
+/// carried cause, or `failed` for a semantic stop, which is no route stop.
+pub(super) fn stop_row(
+    ctx: &fsl_eval::context::EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Row {
+    match crate::settling::ctx_stop_cause(ctx, stop) {
+        Some(cause) => row_incomplete(cause, None),
+        None => row_failed(),
+    }
+}
+
+fn smt_stop_row(
+    ctx: &EvalContext<'_>,
+    stop: filament_exact::Stop,
+) -> Result<Row, ModelCheckSettlementError> {
+    use filament_exact::{PhysicalStop, Stop};
+
+    match stop {
+        Stop::Semantic(_)
+        | Stop::Physical(PhysicalStop::Allocation { .. } | PhysicalStop::Capacity { .. }) => {
+            Err(settlement_stop(ctx, stop))
+        }
+        stop => Ok(stop_row(ctx, stop)),
+    }
+}
+
 pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Row {
     Row {
         value: TerminalValue::Incomplete(cause),
@@ -2209,7 +2335,18 @@ pub(super) fn row_stale_refinement(requested: String, recompiled: String) -> Row
 #[implements("FR-1051-AC-43", "FR-128-AC-20")]
 #[implements("FR-255-AC-1")]
 pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettlementError> {
+    use fsl_eval::simulation::NotSimulated;
+    use fsl_semantics::model::observation::AdmissionFailure;
+
     let refusal = match refusal {
+        ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => return row_replay_stop(stop),
+        ReplayRefusal::ModelTrace(trace) => match *trace {
+            ModelTraceRefusal::NotSimulated(refusal) => match *refusal {
+                NotSimulated::Stopped(stop) => return row_replay_stop(stop),
+                _ => ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::NotSimulated(refusal))),
+            },
+            _ => ReplayRefusal::ModelTrace(trace),
+        },
         original @ ReplayRefusal::Admission(_)
             if original.native_allocation_requested().is_some() =>
         {
@@ -2221,10 +2358,16 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
         | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::InitialMapping(_)
+        | ReplayRefusal::ValueMaterialization(_)
         | ReplayRefusal::Provision(_)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 original,
             )))
+        }
+        ReplayRefusal::ConsumingUse { failure } if failure.stop().is_some() => {
+            return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                ReplayRefusal::ConsumingUse { failure },
+            )));
         }
         ReplayRefusal::NativeExpansion(stop) if stop.allocation_requested.is_some() => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
@@ -2252,13 +2395,23 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
             ExpansionStop::allocation(requested),
         ));
     }
-    Ok(match &refusal {
+    Ok(match refusal {
         ReplayRefusal::Fault(_) => row_failed(),
-        ReplayRefusal::Cancelled(source) => {
-            row_stopped_run(IncompleteCause::Cancelled { source: *source }, None)
-        }
-        refusal => row_inconclusive(InconclusiveCause::from(refusal)),
+        ReplayRefusal::Stopped(stop) => row_stopped_run(IncompleteCause::Stopped { stop }, None),
+        refusal => row_inconclusive(InconclusiveCause::from(&refusal)),
     })
+}
+
+fn row_replay_stop(stop: filament_exact::Stop) -> Result<Row, ModelCheckSettlementError> {
+    match stop {
+        filament_exact::Stop::Cancelled { cause } => Ok(row_stopped_run(
+            IncompleteCause::Cancelled { source: cause },
+            None,
+        )),
+        stop => Err(ModelCheckSettlementError::NativeConstruction(
+            ExpansionStop::from_stop(stop),
+        )),
+    }
 }
 
 /// A run that `cause` stopped at `limit`: a limit stop names it as
@@ -2280,10 +2433,10 @@ pub(super) fn row_stopped_run(cause: IncompleteCause, limit: Option<ReachedLimit
 /// resource stop into its terminal limit row.
 #[implements("FR-169-AC-8", "FSpec-FR-331-AC-87")]
 pub(super) fn row_stopped_shared_run(
-    cause: &std::sync::Arc<IncompleteCause>,
+    cause: &fsl_replay_base::proof_result::SharedOutput<IncompleteCause>,
     limit: Option<ReachedLimit>,
 ) -> Row {
-    if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
+    if matches!(cause.as_ref().as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
         return row_stopped_run(IncompleteCause::ResourceExhausted, limit);
     }
     Row {
@@ -2307,42 +2460,67 @@ pub(super) fn row_stopped_shared_run(
 pub(super) fn row_of_check(
     check: Result<TemporalCertificateCheck, ClosureRefusal>,
     accepted: impl FnOnce() -> Result<Row, ExpansionStop>,
-    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
-    if let Err(ClosureRefusal::Admission(failure)) = &check {
-        if let Some(requested) = failure.allocation_requested() {
-            return Err(ModelCheckSettlementError::NativeConstruction(
-                ExpansionStop::allocation(requested),
-            ));
-        }
-    }
-    if let Err(ClosureRefusal::NotSimulated(refusal)) = &check {
-        if let Some(requested) = refusal.allocation_requested() {
-            return Err(ModelCheckSettlementError::NativeConstruction(
-                ExpansionStop::allocation(requested),
-            ));
-        }
-    }
+    use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
+    use fsl_semantics::model::observation::AdmissionFailure;
+
     Ok(match check {
+        Err(ClosureRefusal::Admission(failure)) => match *failure {
+            AdmissionFailure::Stopped(stop) => {
+                return Err(settlement_stop(ctx, stop));
+            }
+            failure => {
+                if let Some(requested) = failure.allocation_requested() {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(requested),
+                    ));
+                }
+                row_failed()
+            }
+        },
+        Err(ClosureRefusal::NotSimulated(refusal)) => match *refusal {
+            NotSimulated::Stopped(stop) => {
+                return Err(settlement_stop(ctx, stop));
+            }
+            refusal => {
+                if let Some(requested) = refusal.allocation_requested() {
+                    return Err(ModelCheckSettlementError::NativeConstruction(
+                        ExpansionStop::allocation(requested),
+                    ));
+                }
+                row_failed()
+            }
+        },
+        Err(ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop))) => {
+            return Err(settlement_stop(ctx, stop));
+        }
+        Err(ClosureRefusal::Item(fsl_replay_base::model_check::item::ItemRefusal::Stopped(
+            stop,
+        ))) => {
+            return Err(settlement_stop(ctx, stop));
+        }
         Err(ClosureRefusal::NativeClause(original)) => {
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 ReplayRefusal::NativeClause(original),
             )))
         }
         Err(ClosureRefusal::RefinementPreparation(original)) => {
+            use fsl_eval::simulation::model::PendingPackageForm;
             use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
-            return row_refused(ReplayRefusal::RefinementSubject(Box::new(
-                ProtocolSystemsRefusal::Package(Box::new(
-                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
-                )),
-            )));
+            return match PendingPackageForm::Preparation(original).into_stop() {
+                Ok(stop) => Err(settlement_stop(ctx, stop)),
+                Err(refusal) => row_refused(ReplayRefusal::RefinementSubject(Box::new(
+                    ProtocolSystemsRefusal::Package(Box::new(refusal)),
+                ))),
+            };
         }
         Ok(TemporalCertificateCheck::Accepted) => {
             return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
         }
         Ok(TemporalCertificateCheck::Rejected(rejection)) => {
             let CertificateRejection { rule, at } = rejection;
-            let at = match SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ModelCheckSettlementError::OutputAdmission {
@@ -2360,6 +2538,8 @@ pub(super) fn row_of_check(
                 }
                 IncompleteCause::TimedOut
                 | IncompleteCause::Cancelled { .. }
+                | IncompleteCause::Stopped { .. }
+                | IncompleteCause::KernelStopped(_)
                 | IncompleteCause::ResourceExhausted
                 | IncompleteCause::UnresolvedDynamics
                 | IncompleteCause::CertificateUnchecked
@@ -2423,9 +2603,10 @@ pub(super) fn row_of_check(
 pub(super) fn row_of_smt_check(
     check: Result<SmtProofCheck, CertificateRejection>,
     basis: ProofBasis,
-    output_owner: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<Row, ModelCheckSettlementError> {
     Ok(match check {
+        Ok(SmtProofCheck::Kernel(stop)) => smt_stop_row(ctx, stop)?,
         Ok(SmtProofCheck::NativeConstruction(stop)) => {
             return Err(ModelCheckSettlementError::NativeConstruction(stop))
         }
@@ -2448,7 +2629,7 @@ pub(super) fn row_of_smt_check(
         Ok(SmtProofCheck::Fault(_)) => row_failed(),
         Err(rejection) => {
             let CertificateRejection { rule, at } = rejection;
-            let at = match SharedCertificateLocus::try_new(at, output_owner) {
+            let at = match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
                 Ok(at) => at,
                 Err((at, failure)) => {
                     return Err(ModelCheckSettlementError::OutputAdmission {
@@ -2465,8 +2646,7 @@ pub(super) fn row_of_smt_check(
 #[cfg(test)]
 fn unlimited_test_output_owner() -> OutputAdmission {
     OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: u64::MAX,
-        output_bytes: u64::MAX,
+        projected_nodes: u64::MAX,
     })
 }
 
@@ -2479,7 +2659,7 @@ mod replay_materialization_settlement_tests {
     #[test]
     #[trace("FR-259-AC-7")]
     fn replay_materialization_refusals_remain_typed_settlement_errors() {
-        let failure = OutputAdmissionFailure::OutputBytes {
+        let failure = OutputAdmissionFailure::ProjectedNodes {
             limit: 12,
             consumed: 8,
             requested: 5,
@@ -2517,44 +2697,115 @@ mod replay_materialization_settlement_tests {
 #[cfg(test)]
 mod family_incomplete_settlement_tests {
     use super::{
-        row_of_check, ClosureRefusal, Execution, ModelCheckSettlementError, SharedCertificateLocus,
+        row_of_check, ClosureRefusal, EvalContext, Execution, ModelCheckSettlementError,
+        SharedCertificateLocus,
     };
+    use filament_eval::StorageLimits;
+    use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+    use fsl_eval::context::StorageSettings;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
     use fsl_replay_base::certificate::closure::vocabulary::CertificateRejection;
     use fsl_replay_base::proof_result::{SettlementBasis, TerminalValue};
     use fsl_replay_base::result::terminal_data::IncompleteCause;
+    use fsl_replay_base::test_support::fixture_bounds;
     use fsl_replay_certificate_check::certificate::closure::TemporalCertificateCheck;
     use ix_trace_rs::trace;
-    fn output_owner() -> fsl_foundation::budget::OutputAdmission {
-        fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: u64::MAX,
-                output_bytes: u64::MAX,
+    fn context(builder_bytes: u64) -> EvalContext<'static> {
+        EvalContext::route_root(
+            fixture_bounds(),
+            StorageLimits {
+                builder_bytes,
+                ..StorageLimits::default()
+            },
+            StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
             },
         )
     }
 
     #[test]
     #[trace("FR-090-AC-27", "FR-259-AC-7")]
+    fn certificate_setup_keeps_portable_and_native_stops() {
+        use super::ReplayRefusal;
+        use filament_exact::CancelCause;
+        use fsl_eval::simulation::{model::ModelKeyError, NotSimulated};
+        use fsl_foundation::stop_record::StopCause;
+        use fsl_semantics::model::observation::AdmissionFailure;
+
+        let context = context(0);
+        let wrap: [fn(Stop) -> ClosureRefusal; 3] = [
+            |stop| ClosureRefusal::Admission(Box::new(AdmissionFailure::Stopped(stop))),
+            |stop| ClosureRefusal::NotSimulated(Box::new(NotSimulated::Stopped(stop))),
+            |stop| ClosureRefusal::KeyConstruction(ModelKeyError::Stopped(stop)),
+        ];
+        for wrap in wrap {
+            let deadline = Stop::Cancelled {
+                cause: CancelCause::Deadline,
+            };
+            let stopped = row_of_check(
+                Err(wrap(deadline)),
+                || panic!("a stopped check cannot accept a certificate"),
+                &context,
+            );
+            assert!(matches!(
+                stopped,
+                Err(ModelCheckSettlementError::ReplayMaterialization(refusal))
+                    if matches!(refusal.as_ref(), ReplayRefusal::Stopped(record)
+                        if record.cause == StopCause::Deadline)
+            ));
+
+            let allocation = Stop::Physical(PhysicalStop::Allocation {
+                requested_bytes: 64,
+            });
+            let stopped = row_of_check(
+                Err(wrap(allocation.clone())),
+                || panic!("a stopped check cannot accept a certificate"),
+                &context,
+            );
+            let Err(ModelCheckSettlementError::NativeConstruction(native)) = stopped else {
+                panic!("the original allocation stop must remain typed");
+            };
+            assert_eq!(native.kernel_stop(), Some(&allocation));
+        }
+    }
+
+    #[test]
+    #[trace("FR-127-AC-14", "FR-259-AC-7")]
+    fn smt_check_preserves_the_original_native_stop() {
+        use super::{row_of_smt_check, ProofBasis, SmtProofCheck};
+
+        let stop = Stop::Physical(PhysicalStop::Allocation {
+            requested_bytes: 64,
+        });
+        let result = row_of_smt_check(
+            Ok(SmtProofCheck::Kernel(stop.clone())),
+            ProofBasis::BoundedComplete { depth: 3 },
+            &context(0),
+        );
+        let Err(ModelCheckSettlementError::NativeConstruction(original)) = result else {
+            panic!("the SMT check must return the original native construction failure");
+        };
+        assert_eq!(original.kernel_stop(), Some(&stop));
+    }
+
+    #[test]
+    #[trace("FR-090-AC-27", "FR-259-AC-7")]
     fn rejected_locus_denial_keeps_rule_locus_and_typed_owner_failure() {
-        use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
         use fsl_replay_base::proof_result::certificate_locus::CertificateLocus;
         use fsl_replay_base::proof_result::certificate_rule::CertificateRule;
         use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 
         let locus = "/proof/rejected".to_owned();
         let original_ptr = locus.as_ptr();
-        let mut owner = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let context = context(0);
         let result = row_of_check(
             Ok(TemporalCertificateCheck::Rejected(CertificateRejection {
                 rule: CertificateRule::ShapeMismatch,
                 at: CertificateLocus::CertificatePointer(locus),
             })),
             || panic!("a rejected certificate cannot be accepted"),
-            &mut owner,
+            &context,
         );
         let Err(ModelCheckSettlementError::OutputAdmission { rejection, failure }) = result else {
             panic!("the original output-owner denial must remain typed")
@@ -2567,17 +2818,19 @@ mod family_incomplete_settlement_tests {
         assert_eq!(locus.as_ptr(), original_ptr);
         assert_eq!(
             failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: 0,
-                consumed: 0,
-                requested: u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap(),
-            }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 0,
+                requested: Needed::Exact(
+                    u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap()
+                ),
+            })
         );
     }
 
     #[test]
     #[trace("FR-090-AC-27")]
-    fn temporal_settlement_preserves_family_cause_without_a_meter_limit() {
+    fn temporal_settlement_preserves_the_original_family_cause() {
         let cause = SemanticIncomplete {
             code: "unavailable_observation".to_owned(),
             cause: "missing-required-valuation".to_owned(),
@@ -2587,11 +2840,11 @@ mod family_incomplete_settlement_tests {
             source: None,
         };
         let code_ptr = cause.code.as_ptr();
-        let mut owner = output_owner();
+        let context = context(0);
         let row = row_of_check(
             Ok(TemporalCertificateCheck::FamilyIncomplete(Box::new(cause))),
             || panic!("an incomplete certificate is not accepted"),
-            &mut owner,
+            &context,
         )
         .expect("a semantic incomplete report needs no native construction");
 
@@ -2613,6 +2866,33 @@ mod family_incomplete_settlement_tests {
         assert!(actual.value_path.is_none());
         assert!(actual.source.is_none());
     }
+
+    #[test]
+    #[trace("FR-090-AC-27")]
+    fn kernel_stopped_certificate_is_incomplete_without_a_limit_row() {
+        let stop = Stop::Physical(PhysicalStop::WorkspaceLimit {
+            class: StorageClass::Workspace,
+            bound: 4,
+            requested: Needed::Exact(5),
+        });
+        let context = context(0);
+        let row = row_of_check(
+            Ok(TemporalCertificateCheck::Stopped(IncompleteCause::KernelStopped(
+                stop.clone(),
+            ))),
+            || panic!("a kernel-stopped certificate cannot be accepted"),
+            &context,
+        )
+        .expect("a stopped certificate needs no further native construction");
+
+        assert_eq!(row.limit_reached, None);
+        assert_eq!(row.execution, Execution::ResourceIncomplete);
+        assert!(matches!(
+            row.value,
+            TerminalValue::Incomplete(IncompleteCause::KernelStopped(actual)) if actual == stop
+        ));
+    }
+
     #[trace("FR-259-AC-7", "FR-259-AC-8")]
     #[test]
     fn checker_identity_resources_never_settle_certified_or_failed() {
@@ -2635,11 +2915,11 @@ mod family_incomplete_settlement_tests {
                     ),
                 ),
             ] {
-                let mut owner = output_owner();
+                let context = context(0);
                 let settled = row_of_check(
                     Err(refusal),
                     || panic!("a resource stop cannot accept"),
-                    &mut owner,
+                    &context,
                 );
                 if let EncodingRefusal::Allocation { requested } = &error {
                     let Err(ModelCheckSettlementError::NativeConstruction(stop)) = settled else {
@@ -2671,9 +2951,15 @@ mod shared_stop_outcome_tests {
     #[trace("FR-126-AC-26", "FR-169-AC-8", "FSpec-FR-331-AC-87")]
     #[test]
     fn shared_stop_outcome_updates_stats_and_forwards_original_cause_handle() {
-        let cause = std::sync::Arc::new(IncompleteCause::Cancelled {
-            source: CancelCause::Requested,
-        });
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let cause = fsl_replay_base::proof_result::RetainedOutput::admit(
+            IncompleteCause::Cancelled {
+                source: CancelCause::Requested,
+            },
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the stop cause is retained before settlement");
         let stats = RunStats {
             product_states: 3,
             ..RunStats::default()
@@ -2687,12 +2973,21 @@ mod shared_stop_outcome_tests {
         assert_eq!(outcome.stats(), stats);
 
         let mut request_owner = unlimited_test_output_owner();
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let record = settle(
             outcome,
             &ModelCheckLimits::default(),
             &mut request_owner,
-            |_, _| panic!("a stopped run has no certificate to check"),
-            |_, _| panic!("a stopped run has no counterexample to replay"),
+            &mut context,
+            |_, _, _| panic!("a stopped run has no certificate to check"),
+            |_, _, _| panic!("a stopped run has no counterexample to replay"),
         )
         .expect("sharing an already admitted stop cannot fail settlement");
         assert_eq!(record.exploration, Some(stats));
@@ -2706,14 +3001,23 @@ mod shared_stop_outcome_tests {
 #[cfg(test)]
 mod retained_terminal_tests {
     use super::*;
-    use filament_exact::{CancelCause, Integer, Rational};
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use filament_exact::{CancelCause, Needed, PhysicalStop, Stop, StorageBudget, StorageClass};
     use fsl_replay_base::proof_result::settling::storage_value;
     use fsl_replay_base::result::terminal_data::ExactRational;
+    use fsl_replay_base::test_support::fixture_bounds;
     use ix_trace_rs::trace;
 
     fn record_with(value: TerminalValue) -> ModelCheckRecord {
         let mut request_owner = unlimited_test_output_owner();
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let mut context = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut record = settle(
             ModelCheckOutcome::<ModelTransition>::BoundReached {
                 depth: 1,
@@ -2721,8 +3025,9 @@ mod retained_terminal_tests {
             },
             &ModelCheckLimits::default(),
             &mut request_owner,
-            |_, _| panic!("a bound-reached run has no certificate"),
-            |_, _| panic!("a bound-reached run has no counterexample"),
+            &mut context,
+            |_, _, _| panic!("a bound-reached run has no certificate"),
+            |_, _, _| panic!("a bound-reached run has no counterexample"),
         )
         .expect("bound-reached settlement");
         record.value = value;
@@ -2730,13 +3035,24 @@ mod retained_terminal_tests {
     }
 
     fn dynamically_retained_cause() -> IncompleteCause {
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
         IncompleteCause::PrecisionBudget {
-            lower: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-                0_i64,
-            )))),
-            upper: Box::new(ExactRational::new(Rational::from_integer(Integer::from(
-                1_i64,
-            )))),
+            lower: Box::new(
+                ExactRational::new(
+                    fsl_replay_base::test_support::fixture_rational(0_i64, 1_i64),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture rational is admissible"),
+            ),
+            upper: Box::new(
+                ExactRational::new(
+                    fsl_replay_base::test_support::fixture_rational(1_i64, 1_i64),
+                    fixture.bounds(),
+                    fixture.storage(),
+                )
+                .expect("fixture rational is admissible"),
+            ),
         }
     }
 
@@ -2744,15 +3060,14 @@ mod retained_terminal_tests {
     #[test]
     fn model_terminal_retention_splits_value_and_returns_original_on_denial() {
         let cause = dynamically_retained_cause();
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
+        let bounds = fixture_bounds();
+        let owner = StorageBudget::new(StorageClass::Retained, u64::MAX);
         let (terminal, native) = retain_model_terminal(
             record_with(TerminalValue::Incomplete(cause)),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut owner,
+            bounds,
+            &owner,
             |_| None::<()>,
         )
         .expect("the owner admits one shared source");
@@ -2768,10 +3083,7 @@ mod retained_terminal_tests {
         };
         assert!(std::sync::Arc::ptr_eq(terminal_cause, native_cause));
 
-        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        });
+        let denied_owner = StorageBudget::new(StorageClass::Retained, 0);
         let denied_cause = dynamically_retained_cause();
         let denied_lower = match &denied_cause {
             IncompleteCause::PrecisionBudget { lower, .. } => lower.as_ref() as *const _,
@@ -2781,7 +3093,8 @@ mod retained_terminal_tests {
             record_with(TerminalValue::Incomplete(denied_cause)),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut denied_owner,
+            bounds,
+            &denied_owner,
             |_| None::<()>,
         )
         .expect_err("the owner refuses an unfunded source");
@@ -2800,19 +3113,21 @@ mod retained_terminal_tests {
         assert!(std::ptr::eq(denied_lower, lower.as_ref()));
         assert!(matches!(
             failure,
-            OutputAdmissionFailure::OutputBytes { limit: 0, .. }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound: 0,
+                ..
+            })
         ));
-        assert_eq!(denied_owner.output_bytes(), 0);
+        assert_eq!(denied_owner.live(), 0);
 
-        let mut invalid_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
+        let invalid_owner = StorageBudget::new(StorageClass::Retained, u64::MAX);
         let error = retain_model_terminal(
             record_with(TerminalValue::Refuted),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut invalid_owner,
+            bounds,
+            &invalid_owner,
             |_| None::<()>,
         )
         .expect_err("a refuted value needs reproduced evidence before splitting");
@@ -2823,7 +3138,7 @@ mod retained_terminal_tests {
                 ..
             }
         ));
-        assert_eq!(invalid_owner.output_bytes(), 0);
+        assert_eq!(invalid_owner.live(), 0);
     }
 
     #[trace("FR-226-AC-6", "FR-226-AC-13")]
@@ -2842,15 +3157,14 @@ mod retained_terminal_tests {
         }));
         record.warnings = warnings.into();
 
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
+        let bounds = fixture_bounds();
+        let owner = StorageBudget::new(StorageClass::Retained, u64::MAX);
         let (terminal, native) = retain_model_terminal(
             record,
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut owner,
+            bounds,
+            &owner,
             |_| None::<()>,
         )
         .expect("the original warning list and value share one admitted source transaction");
@@ -2861,21 +3175,20 @@ mod retained_terminal_tests {
         assert_eq!(load.operation().as_ptr(), load_operation);
         assert_eq!(terminal.warnings().count(), 1);
 
-        let mut value_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: u64::MAX,
-        });
-        retain_model_terminal(
+        let value_owner = StorageBudget::new(StorageClass::Retained, u64::MAX);
+        let value_only = retain_model_terminal(
             record_with(TerminalValue::Incomplete(IncompleteCause::Cancelled {
                 source: CancelCause::Requested,
             })),
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut value_owner,
+            bounds,
+            &value_owner,
             |_| None::<()>,
         )
         .expect("the value-only baseline is admitted");
-        let value_only_bytes = value_owner.output_bytes();
+        let value_only_bytes = value_owner.live();
+        drop(value_only);
 
         let limits = filament_canonical::Limits::new(1024);
         let load = ModelTransition::new(r#""Cell::load""#.to_owned(), None, vec![], limits)
@@ -2889,25 +3202,27 @@ mod retained_terminal_tests {
             source: CancelCause::Requested,
         }));
         record.warnings = warnings.into();
-        let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: value_only_bytes,
-        });
+        let denied_owner = StorageBudget::new(StorageClass::Retained, value_only_bytes);
         let error = retain_model_terminal(
             record,
             RequestIndex::new(3),
             BackendId::new("en-1"),
-            &mut denied_owner,
+            bounds,
+            &denied_owner,
             |_| None::<()>,
         )
         .expect_err("the same owner must admit the extra warning source too");
         let ModelCheckTerminalRetentionError::OutputAdmission { original, failure } = error else {
             panic!("the denial returns the original full native record");
         };
-        assert_eq!(denied_owner.output_bytes(), 0);
+        assert_eq!(denied_owner.live(), 0);
         assert!(matches!(
             failure,
-            OutputAdmissionFailure::OutputBytes { .. }
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Retained,
+                bound,
+                requested: Needed::Exact(requested),
+            }) if bound == value_only_bytes && requested > bound
         ));
         assert_eq!(original.warnings.as_ptr(), warnings_storage);
         let [RecordWarning::LoadBufferingShape { load, .. }] = &original.warnings[..] else {

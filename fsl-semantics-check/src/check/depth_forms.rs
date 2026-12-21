@@ -5,7 +5,7 @@
 //! tests and the package emitter tests (FR-264-AC-2) both build their deep
 //! packages from here, so there is one list of forms.
 
-use filament_exact::{CollectionKind, Integer, NodeKey, Presence, ValueType};
+use filament_exact::{CollectionKind, NodeKey, Presence, ValueType};
 use filament_semantic_value::declaration::{
     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
 };
@@ -16,6 +16,21 @@ use fsl_forms::{
 
 use super::family::fixtures::fixture_source;
 use super::PackageDeclarations;
+
+thread_local! {
+    /// One roomy execution context per thread, under which the fixture's kernel
+    /// values are built.
+    static ROOM: &'static super::stage_exec::StageExec =
+        Box::leak(Box::new(super::stage_exec::StageExec::roomy()));
+}
+
+fn bounds() -> &'static filament_exact::Bounds {
+    ROOM.with(|room| room.bounds())
+}
+
+fn storage() -> &'static filament_exact::StorageBudget {
+    ROOM.with(|room| room.storage())
+}
 
 const SPAN: fsl_foundation::Span = fsl_foundation::Span { start: 0, end: 0 };
 
@@ -37,7 +52,7 @@ pub fn name_expr(name: &str) -> Expression {
 
 /// An integer literal expression.
 pub fn integer_expr(value: i64) -> Expression {
-    Expression::integer(Integer::from(value))
+    Expression::integer(value)
 }
 
 /// A binary expression.
@@ -66,17 +81,19 @@ pub fn function(
 }
 
 fn handle(label: &str) -> NodeKey {
-    NodeKey::new(
-        "fixture",
+    NodeKey::construct(
+        "fixture".to_owned(),
         vec![filament_exact::PathSegment::Text(label.to_owned())],
         0,
+        bounds(),
+        storage(),
     )
     .expect("a fixture node key is well formed")
 }
 
 /// `record N { v: Boolean; next: N?; }` and `tuple T(Boolean)`.
 pub fn types() -> TypeEnvironment {
-    TypeEnvironment::new(
+    TypeEnvironment::bounded(
         vec![
             CompositeDeclaration::new(
                 handle("N"),
@@ -97,6 +114,9 @@ pub fn types() -> TypeEnvironment {
             ),
         ],
         [],
+        filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+        bounds(),
+        storage(),
     )
     .expect("FR-143 admits N and T")
 }

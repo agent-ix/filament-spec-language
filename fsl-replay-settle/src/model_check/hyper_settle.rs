@@ -23,7 +23,7 @@ use crate::model_check::settle::{
     K_INDUCTION,
 };
 use filament_checked::model::hyper::HyperForm;
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
@@ -44,6 +44,7 @@ use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceObservation, ModelTraceSettlement,
 };
 use fsl_replay_engine::execute::ReplayRefusal;
+use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::proof_result::{
@@ -296,7 +297,7 @@ pub enum HyperSettleRefusal {
         /// The complete original rejection, returned without copying its locus.
         rejection: Box<fsl_replay_base::certificate::closure::vocabulary::CertificateRejection>,
         /// The original cumulative request-owner denial.
-        failure: OutputAdmissionFailure,
+        failure: filament_exact::Stop,
     },
     /// A reduction whose preservation row reads "no" for a hyper form settles
     /// `ReductionNotPreserving` naming that form (ADR-023 section 5), and the
@@ -360,7 +361,9 @@ impl HyperSettleRefusal {
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(refusal) => match refusal.as_ref() {
                 SmtEncodingRefusal::Allocation { requested } => Some(*requested),
-                SmtEncodingRefusal::Refused(_) | SmtEncodingRefusal::Fault(_) => None,
+                SmtEncodingRefusal::Refused(_)
+                | SmtEncodingRefusal::Fault(_)
+                | SmtEncodingRefusal::Stopped(_) => None,
             },
             Self::RequestBinding(_)
             | Self::CertificateRequestMissing
@@ -417,25 +420,32 @@ impl HyperSettlementRequest<'_, '_> {
 
     fn certificate(
         &self,
-    ) -> fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_> {
-        fsl_replay_certificate_check::certificate::product::ProductClosureRequest {
-            subject: self.replay.subject.clone(),
-            meter: self.replay.meter,
-        }
+        ctx: &EvalContext<'_>,
+    ) -> Result<
+        fsl_replay_certificate_check::certificate::product::ProductClosureRequest<'_>,
+        HyperSettleRefusal,
+    > {
+        Ok(
+            fsl_replay_certificate_check::certificate::product::ProductClosureRequest {
+                subject: crate::settling::copy_product_subject(&self.replay.subject, ctx)
+                    .map_err(|stop| super::existential_settle::product_stop(ctx, stop))?,
+            },
+        )
     }
 
     fn replay(
         &self,
         payload: &HyperCounterexample,
         relation: bool,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelTraceSettlement, ReplayRefusal> {
         use fsl_replay_certificate_check::model_check::hyper_replay::{
             replay_hyper_trace_tuple, replay_model_relation_tuple,
         };
         if relation {
-            replay_model_relation_tuple(&self.replay, payload)
+            replay_model_relation_tuple(&self.replay, payload, ctx)
         } else {
-            replay_hyper_trace_tuple(&self.replay, payload)
+            replay_hyper_trace_tuple(&self.replay, payload, ctx)
         }
     }
 }
@@ -449,8 +459,9 @@ pub fn settle_hyper_check(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
-    settle_hyper_check_with_source(outcome, request, output)
+    settle_hyper_check_with_source(outcome, request, output, ctx)
         .map(SettledHyperCheck::into_record)
         .map_err(|failure| failure.1)
 }
@@ -469,19 +480,23 @@ pub fn settle_hyper_check_with_source(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SettledHyperCheck, Box<(HyperOutcome, HyperSettleRefusal)>> {
     if let Err(refusal) = request.validate() {
         return Err(Box::new((outcome, refusal)));
     }
-    let certificate = request.certificate();
+    let certificate = match request.certificate(ctx) {
+        Ok(certificate) => certificate,
+        Err(refusal) => return Err(Box::new((outcome, refusal))),
+    };
     settle_hyper_check_with(
         outcome,
         &request.limits,
         request.requested,
         Some(CertificateInputs::Product(&certificate)),
         output,
-        request.replay.cancel,
-        |payload, _| request.replay(payload, false),
+        ctx,
+        |payload, _, ctx| request.replay(payload, false, ctx),
     )
 }
 
@@ -497,17 +512,18 @@ pub fn settle_model_relation_check(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     request.validate()?;
-    let certificate = request.certificate();
+    let certificate = request.certificate(ctx)?;
     settle_hyper_check_with(
         outcome,
         &request.limits,
         request.requested,
         Some(CertificateInputs::Relation(&certificate)),
         output,
-        request.replay.cancel,
-        |payload, _| request.replay(payload, true),
+        ctx,
+        |payload, _, ctx| request.replay(payload, true, ctx),
     )
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
@@ -524,17 +540,18 @@ pub fn settle_package_hyper_check(
     outcome: HyperOutcome,
     request: &HyperSettlementRequest<'_, '_>,
     output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     request.validate()?;
-    let certificate = request.certificate();
+    let certificate = request.certificate(ctx)?;
     settle_hyper_check_with(
         outcome,
         &request.limits,
         request.requested,
         Some(CertificateInputs::PackageHyper(&certificate)),
         output,
-        request.replay.cancel,
-        |payload, _| request.replay(payload, false),
+        ctx,
+        |payload, _, ctx| request.replay(payload, false, ctx),
     )
     .map(SettledHyperCheck::into_record)
     .map_err(|failure| failure.1)
@@ -554,11 +571,11 @@ enum CertificateInputs<'a, 'p> {
 #[implements("FSpec-FR-331-AC-87")]
 fn certificate_rejection_cause(
     rejection: fsl_replay_base::certificate::closure::vocabulary::CertificateRejection,
-    output: &mut OutputAdmission,
+    ctx: &EvalContext<'_>,
 ) -> Result<InconclusiveCause, HyperSettleRefusal> {
     let fsl_replay_base::certificate::closure::vocabulary::CertificateRejection { rule, at } =
         rejection;
-    match SharedCertificateLocus::try_new(at, output) {
+    match SharedCertificateLocus::try_new(at, ctx.bounds(), ctx.builder()) {
         Ok(at) => Ok(InconclusiveCause::CertificateRejected { rule, at }),
         Err((at, failure)) => Err(HyperSettleRefusal::CertificateRetention {
             rejection: Box::new(
@@ -582,10 +599,11 @@ fn settle_hyper_check_with(
     requested: &[ModelCheckLimit],
     certificate: Option<CertificateInputs<'_, '_>>,
     output: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
     replay: impl FnOnce(
         &HyperCounterexample,
         &mut OutputAdmission,
+        &mut EvalContext<'_>,
     ) -> Result<ModelTraceSettlement, ReplayRefusal>,
 ) -> Result<SettledHyperCheck, Box<(HyperOutcome, HyperSettleRefusal)>> {
     let mut counterexample = None;
@@ -629,10 +647,11 @@ fn settle_hyper_check_with(
                         fsl_replay_certificate_check::certificate::product::complete_package_hyper_scope(
                             originals,
                             certificates,
+                            ctx,
                         )?
                     }
                     CertificateInputs::Product(originals) => {
-                        fsl_replay_certificate_check::certificate::product::complete_scope(originals, certificates)?
+                        fsl_replay_certificate_check::certificate::product::complete_scope(originals, certificates, ctx)?
                     }
                     CertificateInputs::Relation(_)
                         if certificates.len() == 1 && certificates[0].instance.is_empty() => {}
@@ -647,20 +666,20 @@ fn settle_hyper_check_with(
                 for proof in certificates {
                     let checked = match request {
                         CertificateInputs::PackageHyper(originals) => {
-                            fsl_replay_certificate_check::certificate::product::check_package_hyper_closure(originals, proof, limits, cancel)?
+                            fsl_replay_certificate_check::certificate::product::check_package_hyper_closure(originals, proof, limits, ctx)?
                         }
                         CertificateInputs::Product(originals) => {
-                            fsl_replay_certificate_check::certificate::product::check_product_closure(originals, proof, limits, cancel)?
+                            fsl_replay_certificate_check::certificate::product::check_product_closure(originals, proof, limits, ctx)?
                         }
                         CertificateInputs::Relation(originals) => {
-                            fsl_replay_certificate_check::certificate::product::check_model_relation_closure(originals, proof, limits, cancel)?
+                            fsl_replay_certificate_check::certificate::product::check_model_relation_closure(originals, proof, limits, ctx)?
                         }
                     };
                     match checked {
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Accepted => {}
                         fsl_replay_certificate_check::certificate::product::ProductClosureCheck::Rejected(rejection) => {
                             stopped = Some(row_inconclusive(certificate_rejection_cause(
-                                rejection, output,
+                                rejection, ctx,
                             )?));
                             break;
                         }
@@ -737,9 +756,13 @@ fn settle_hyper_check_with(
             HyperOutcome::Violated {
                 counterexample: payload,
                 ..
-            } => match replay(payload, output).map(ModelTraceSettlement::into_observation) {
+            } => match replay(payload, output, ctx).map(ModelTraceSettlement::into_observation) {
                 Ok(ModelTraceObservation::Reproduced { .. }) => {
-                    counterexample = Some(payload.as_ref().clone());
+                    counterexample = Some(
+                        payload
+                            .copy_within(ctx.bounds(), ctx.builder())
+                            .map_err(|stop| super::existential_settle::product_stop(ctx, stop))?,
+                    );
                     row_refuted(SettlementBasis::DecisiveCounterexample)
                 }
                 Ok(ModelTraceObservation::Inconclusive(cause)) => {
@@ -759,7 +782,7 @@ fn settle_hyper_check_with(
                     count = held;
                     row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                 }
-                Err(refusal) => row_refused(refusal)?,
+                Err(refusal) => replay_refused_row(refusal, ctx)?,
             },
             HyperOutcome::BoundReached {
                 depth: reached,
@@ -853,7 +876,7 @@ fn is_certified_proof(value: &TerminalValue) -> bool {
 /// Move an already retained semantic source directly into its terminal row.
 #[implements("FSpec-FR-331-AC-87")]
 fn shared_family_row(
-    cause: std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
+    cause: fsl_foundation::semantic_incomplete::SharedSemanticIncomplete,
 ) -> Row {
     row_stopped_run(IncompleteCause::SharedFamilySemanticIncomplete(cause), None)
 }
@@ -918,6 +941,7 @@ pub fn settle_hyper_smt(
     witness: Option<&MatchWitness>,
     replay_limits: ReplayLimits,
     output: &mut OutputAdmission,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<HyperRecord, HyperSettleRefusal> {
     request.validate()?;
     let mut row_counterexample = None;
@@ -947,15 +971,16 @@ pub fn settle_hyper_smt(
             &request.replay,
             named,
             output,
+            ctx,
         ) {
-            Err(refusal) => row_refused(refusal)?,
+            Err(refusal) => replay_refused_row(refusal, ctx)?,
             Ok(Some(member)) => return Err(HyperSettleRefusal::ProductMismatch { member }),
             Ok(None) => match &outcome.result {
                 HyperSmtResult::InductionNotClosed { depth } => {
                     row_inconclusive(InconclusiveCause::InductionNotClosed { depth: *depth })
                 }
                 HyperSmtResult::Inductive { depth } => {
-                    inductive_row(&request.replay, *depth, witness, replay_limits)?
+                    inductive_row(&request.replay, *depth, witness, replay_limits, ctx)?
                 }
                 HyperSmtResult::Violated { counterexample, .. } => {
                     if counterexample.instance != request.replay.instance {
@@ -963,11 +988,22 @@ pub fn settle_hyper_smt(
                             member: ProductMember::Instance,
                         });
                     }
-                    match replay_smt_counterexample(&request.replay, counterexample, replay_limits)
-                        .map(ModelTraceSettlement::into_observation)
+                    match replay_smt_counterexample(
+                        &request.replay,
+                        counterexample,
+                        replay_limits,
+                        ctx,
+                    )
+                    .map(ModelTraceSettlement::into_observation)
                     {
                         Ok(ModelTraceObservation::Reproduced { .. }) => {
-                            row_counterexample = Some((**counterexample).clone());
+                            row_counterexample = Some(
+                                counterexample
+                                    .copy_within(ctx.bounds(), ctx.builder())
+                                    .map_err(|stop| {
+                                        super::existential_settle::product_stop(ctx, stop)
+                                    })?,
+                            );
                             row_refuted(SettlementBasis::DecisiveCounterexample)
                         }
                         Ok(ModelTraceObservation::Inconclusive(cause)) => {
@@ -984,7 +1020,7 @@ pub fn settle_hyper_smt(
                             replay_count = count;
                             row_stopped_run(IncompleteCause::ResourceExhausted, Some(reached))
                         }
-                        Err(refusal) => row_refused(refusal)?,
+                        Err(refusal) => replay_refused_row(refusal, ctx)?,
                     }
                 }
                 HyperSmtResult::BoundReached { depth } => {
@@ -1009,7 +1045,7 @@ pub fn settle_hyper_smt(
                 HyperSmtResult::Cancelled { source, .. } => {
                     row_incomplete(IncompleteCause::Cancelled { source: *source }, None)
                 }
-                HyperSmtResult::EncodingRefused { refusal } => encoding_refusal(refusal)?,
+                HyperSmtResult::EncodingRefused { refusal } => encoding_refusal(refusal, ctx)?,
             },
         };
     Ok(HyperRecord {
@@ -1038,10 +1074,11 @@ fn inductive_row(
     depth: u64,
     witness: Option<&MatchWitness>,
     replay_limits: ReplayLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<Row, HyperSettleRefusal> {
     use fsl_replay_certificate_check::settlement_diagnostics::{hyper_initials, HyperInitials};
-    let universal_match = match hyper_initials(&request.subject) {
-        Err(refusal) => return row_refused(refusal).map_err(Into::into),
+    let universal_match = match hyper_initials(&request.subject, ctx) {
+        Err(refusal) => return replay_refused_row(refusal, ctx),
         Ok(HyperInitials::Empty) => return Ok(row_inconclusive(InconclusiveCause::NoInitialState)),
         Ok(HyperInitials::Stopped(stop)) => {
             return Err(HyperSettleRefusal::NativeConstruction(stop))
@@ -1049,8 +1086,18 @@ fn inductive_row(
         Ok(HyperInitials::Present { universal_match }) => universal_match,
     };
     let checked_witness =
-        witness.map(|witness| check_match_witness(request, witness, replay_limits));
-    if universal_match && !matches!(checked_witness, Some(MatchWitnessCheck::Accepted)) {
+        witness.map(|witness| check_match_witness(request, witness, replay_limits, ctx));
+    let witness_accepted = match checked_witness {
+        Some(MatchWitnessCheck::Accepted) => true,
+        Some(MatchWitnessCheck::Refused(
+            refusal @ (ReplayRefusal::Stopped(_)
+            | ReplayRefusal::NativeExpansion(_)
+            | ReplayRefusal::ValueMaterialization(_)
+            | ReplayRefusal::Admission(AdmissionFailure::Stopped(_))),
+        )) => return replay_refused_row(refusal, ctx),
+        Some(MatchWitnessCheck::Refused(_)) | None => false,
+    };
+    if universal_match && !witness_accepted {
         return Ok(row_inconclusive(InconclusiveCause::VacuousMatch));
     }
     Ok(row_proof(
@@ -1060,8 +1107,19 @@ fn inductive_row(
     ))
 }
 
-fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefusal> {
+fn encoding_refusal(
+    refusal: &SmtEncodingRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<Row, HyperSettleRefusal> {
     match refusal {
+        SmtEncodingRefusal::Stopped(stop) => {
+            match super::existential_settle::product_stop(ctx, stop.clone()) {
+                fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
+                    cause,
+                ) => Ok(row_stopped_run(cause, None)),
+                refusal => Err(refusal.into()),
+            }
+        }
         SmtEncodingRefusal::Allocation { .. } => {
             Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
         }
@@ -1106,11 +1164,35 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
     }
 }
 
+fn replay_refused_row(
+    refusal: ReplayRefusal,
+    ctx: &EvalContext<'_>,
+) -> Result<Row, HyperSettleRefusal> {
+    match refusal {
+        ReplayRefusal::Stopped(stop) => Ok(row_stopped_run(
+            IncompleteCause::Stopped { stop },
+            None,
+        )),
+        ReplayRefusal::NativeExpansion(stop) => Err(HyperSettleRefusal::NativeConstruction(stop)),
+        ReplayRefusal::ValueMaterialization(stop)
+        | ReplayRefusal::Admission(AdmissionFailure::Stopped(stop)) => {
+            match super::existential_settle::product_stop(ctx, stop) {
+                fsl_replay_certificate_check::certificate::product::ProductClosureRefusal::Stopped(
+                    cause,
+                ) => Ok(row_stopped_run(cause, None)),
+                refusal => Err(refusal.into()),
+            }
+        }
+        refusal => row_refused(refusal).map_err(Into::into),
+    }
+}
+
 #[implements("FR-182-AC-12")]
 fn replay_smt_counterexample(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
     replay_limits: ReplayLimits,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
     BoundExceeded::check(FamilyPayload::measured_bytes(counterexample), replay_limits).map_err(
         |bound| {
@@ -1119,7 +1201,7 @@ fn replay_smt_counterexample(
             )
         },
     )?;
-    replay_hyper_trace_tuple(request, counterexample)
+    replay_hyper_trace_tuple(request, counterexample, ctx)
 }
 
 #[cfg(test)]
@@ -1127,14 +1209,23 @@ mod replay_refusal_tests {
     use super::*;
     use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_replay_base::model_check::hyper_counterexample::{HyperCounterexampleKind, HyperTrace};
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-182-AC-1")]
     fn checker_fault_row_has_no_refuting_evidence() {
+        let fixture = FixtureContext::new();
+        let mut ctx = EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
+            projected_nodes: u64::MAX,
         });
         let settled = settle_hyper_check_with(
             HyperOutcome::Violated {
@@ -1150,8 +1241,8 @@ mod replay_refusal_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| {
+            &mut ctx,
+            |_, _, _| {
                 Err(ReplayRefusal::Fault(
                     filament_semantic_value::catalog::InternalFault::new("test", "replay-faults"),
                 ))
@@ -1167,6 +1258,15 @@ mod replay_refusal_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn hyper_replay_owner_denial_returns_the_original_refusal() {
+        let fixture = FixtureContext::new();
+        let mut ctx = EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let first = HyperTrace {
             variable: "first".to_owned(),
             alias: "model".to_owned(),
@@ -1193,8 +1293,7 @@ mod replay_refusal_tests {
             trace_position: 0,
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let original_owner = std::ptr::from_mut(&mut output);
         let payload = Box::new(payload);
@@ -1208,13 +1307,13 @@ mod replay_refusal_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |payload, loan| {
+            &mut ctx,
+            |payload, loan, _| {
                 assert_eq!(std::ptr::from_mut(loan), original_owner);
                 assert_eq!(payload.traces[0].variable.as_ptr(), original_variable);
-                loan.admit_output_materialization(1)
+                loan.admit_projected_nodes(1)
                     .map_err(ReplayRefusal::OutputAdmission)?;
-                panic!("the originating zero-byte owner must refuse this copy")
+                panic!("the originating projected-node owner must refuse this copy")
             },
         );
         let Err(failure) = result else {
@@ -1236,7 +1335,7 @@ mod replay_refusal_tests {
         );
         assert_eq!(
             error.admission_failure(),
-            Some(&OutputAdmissionFailure::OutputBytes {
+            Some(&OutputAdmissionFailure::ProjectedNodes {
                 limit: 0,
                 consumed: 0,
                 requested: 1,
@@ -1245,7 +1344,7 @@ mod replay_refusal_tests {
         assert!(matches!(
             error.replay_refusal(),
             Some(ReplayRefusal::OutputAdmission(
-                OutputAdmissionFailure::OutputBytes {
+                OutputAdmissionFailure::ProjectedNodes {
                     limit: 0,
                     consumed: 0,
                     requested: 1
@@ -1253,7 +1352,7 @@ mod replay_refusal_tests {
             ))
         ));
         assert_eq!(error.native_allocation_requested(), None);
-        assert_eq!(output.output_bytes(), 0);
+        assert_eq!(output.projected_nodes(), 0);
     }
 }
 
@@ -1261,7 +1360,6 @@ mod replay_refusal_tests {
 mod shared_family_tests {
     use super::*;
     use fsl_eval::temporal::TemporalOutcome;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_foundation::semantic_incomplete::{IncompleteFields, SemanticIncomplete};
     use ix_trace_rs::trace;
     use std::sync::Arc;
@@ -1269,10 +1367,8 @@ mod shared_family_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn temporal_family_source_moves_into_the_terminal_without_another_owner_charge() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 4096,
-        });
+        let storage =
+            filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         let outcome = TemporalOutcome::FamilyIncomplete(Box::new(SemanticIncomplete {
             code: "semantic_incomplete".to_owned(),
             cause: "missing-value".to_owned(),
@@ -1281,13 +1377,13 @@ mod shared_family_tests {
             value_path: None,
             source: None,
         }))
-        .try_share_family(&mut output)
+        .try_share_family(fsl_replay_base::test_support::fixture_bounds(), &storage)
         .unwrap();
         let TemporalOutcome::FamilyIncompleteShared(cause) = outcome else {
             panic!("the temporal provider retains its original source")
         };
         let original = Arc::as_ptr(&cause);
-        let charged = output.output_bytes();
+        let charged = storage.live();
         assert!(charged > 0);
         assert_eq!(Arc::strong_count(&cause), 1);
         let row = shared_family_row(cause);
@@ -1303,7 +1399,7 @@ mod shared_family_tests {
         assert_eq!(cause.code, "semantic_incomplete");
         assert_eq!(cause.cause, "missing-value");
         assert_eq!(cause.occurrence_index, Some(2));
-        assert_eq!(output.output_bytes(), charged);
+        assert_eq!(storage.live(), charged);
     }
 }
 
@@ -1314,11 +1410,21 @@ mod holding_source_tests {
     use fsl_replay_base::model_check::hyper_outcome::HyperReducedScope;
     use fsl_replay_base::model_check::outcome::AppliedReduction;
     use fsl_replay_base::model_check::outcome::RunStats;
+    use fsl_replay_base::test_support::prelude::FixtureContext;
     use ix_trace_rs::trace;
 
     #[test]
     #[trace("FR-182-AC-1", "FR-1051-AC-36", "FSpec-FR-331-AC-87")]
     fn committed_closed_proof_moves_its_original_reductions_into_the_record() {
+        let fixture = FixtureContext::new();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let reductions = vec![AppliedReduction::CopySwap {
             classes: vec![vec!["left".to_owned(), "right".to_owned()]],
         }];
@@ -1332,8 +1438,7 @@ mod holding_source_tests {
             ..RunStats::default()
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let settled = settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
@@ -1346,8 +1451,8 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| unreachable!("a closed proof has no counterexample"),
+            &mut ctx,
+            |_, _, _| unreachable!("a closed proof has no counterexample"),
         )
         .expect("closed execution scope settles uncertified without a product certificate");
         let record = settled.record();
@@ -1379,15 +1484,22 @@ mod holding_source_tests {
         };
         assert_eq!(classes[0][0], "left");
         assert_eq!(classes[0][0].as_ptr(), original_name);
-        assert_eq!(output.output_bytes(), 0);
     }
 
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn closed_tuple_proof_does_not_restore_as_an_infinite_product_proof() {
+        let fixture = FixtureContext::new();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let settled = settle_hyper_check_with(
             HyperOutcome::HoldsClosed {
@@ -1397,8 +1509,8 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| unreachable!("a closed proof has no counterexample"),
+            &mut ctx,
+            |_, _, _| unreachable!("a closed proof has no counterexample"),
         )
         .expect("the complete closed tuple scope holds");
         let record = settled.record();
@@ -1417,6 +1529,15 @@ mod holding_source_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn refused_holding_settlement_returns_the_original_source_untouched() {
+        let fixture = FixtureContext::new();
+        let mut ctx = fsl_eval::context::EvalContext::route_root(
+            fixture.bounds(),
+            filament_eval::StorageLimits::default(),
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        );
         let certificates = vec![
             fsl_replay_base::model_check::outcome::ProductClosureCertificate {
                 form: HyperForm::Universal,
@@ -1437,8 +1558,7 @@ mod holding_source_tests {
             ..RunStats::default()
         };
         let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
+            projected_nodes: 0,
         });
         let (source, refusal) = *settle_hyper_check_with(
             HyperOutcome::HoldsReduced {
@@ -1451,8 +1571,8 @@ mod holding_source_tests {
             &[],
             None,
             &mut output,
-            &Cancel::new(),
-            |_, _| unreachable!("a holding source has no counterexample"),
+            &mut ctx,
+            |_, _, _| unreachable!("a holding source has no counterexample"),
         )
         .expect_err("the original product request is required");
         assert!(matches!(
@@ -1478,14 +1598,12 @@ mod holding_source_tests {
             panic!("the original reduction is retained")
         };
         assert_eq!(classes[0], ["left", "right"]);
-        assert_eq!(output.output_bytes(), 0);
     }
 }
 
 #[cfg(test)]
 mod certified_proof_tests {
     use super::*;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
 
     #[test]
@@ -1496,10 +1614,8 @@ mod certified_proof_tests {
         "FSpec-FR-331-AC-87"
     )]
     fn byte_read_proof_cap_never_passes_certificate_retention() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 4096,
-        });
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         let original = TerminalValue::Proved {
             basis: ProofBasis::Reduced {
                 reductions: vec![
@@ -1511,7 +1627,7 @@ mod certified_proof_tests {
             certification: Certification::Certified,
         };
         let (original, to_cap) = original
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(bounds, &storage)
             .expect("the actual owner funds the original proof source");
         let (basis, certification) = original.proof_view().expect("original proof");
         assert_eq!(certification, Certification::Certified);
@@ -1522,7 +1638,7 @@ mod certified_proof_tests {
         assert_eq!(certification, Certification::Uncertified);
         assert!(!is_certified_proof(&capped));
         let (retained, terminal) = capped
-            .try_split_for_retention(&mut output)
+            .try_split_for_retention(bounds, &storage)
             .expect("both readers preserve the original certification ceiling");
         for value in [&retained, &terminal] {
             let (effective_basis, certification) = value.proof_view().expect("shared capped proof");
@@ -1536,10 +1652,8 @@ mod certified_proof_tests {
     #[test]
     #[trace("FR-182-AC-1", "FSpec-FR-331-AC-87")]
     fn certificate_retention_observes_original_certification_through_shared_storage() {
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 4096,
-        });
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Retained, 4096);
         for certification in [Certification::Certified, Certification::Uncertified] {
             let original = TerminalValue::Proved {
                 basis: ProofBasis::Reduced {
@@ -1550,7 +1664,7 @@ mod certified_proof_tests {
             let expected = certification == Certification::Certified;
             assert_eq!(is_certified_proof(&original), expected);
             let (retained, terminal) = original
-                .try_split_for_retention(&mut output)
+                .try_split_for_retention(bounds, &storage)
                 .expect("the request funds both original noncopy proof sources");
             assert!(matches!(&retained, TerminalValue::Shared(_)));
             assert!(std::ptr::eq(
@@ -1566,17 +1680,27 @@ mod certified_proof_tests {
 #[cfg(test)]
 mod rejection_retention_tests {
     use super::*;
-    use fsl_foundation::budget::OutputAdmissionLimits;
     use ix_trace_rs::trace;
+
+    fn eval(builder_bytes: u64) -> EvalContext<'static> {
+        EvalContext::route_root(
+            fsl_replay_base::test_support::fixture_bounds(),
+            filament_eval::StorageLimits {
+                pending_bytes: 1 << 20,
+                builder_bytes,
+            },
+            fsl_eval::context::StorageSettings {
+                builder: "storage.builder_bytes",
+                pending: "storage.pending_bytes",
+            },
+        )
+    }
 
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn certificate_rejection_retention_keeps_the_owner_and_original_on_denial() {
         let bytes = u64::try_from(SharedCertificateLocus::fixture_retained_bytes()).unwrap();
-        let mut output = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: bytes,
-        });
+        let mut ctx = eval(bytes);
         let point = "/proof/first".to_owned();
         let original = point.as_ptr();
         let cause = certificate_rejection_cause(
@@ -1584,7 +1708,7 @@ mod rejection_retention_tests {
                 rule: fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch,
                 at: fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point),
             },
-            &mut output,
+            &ctx,
         )
         .expect("the request funds exactly one retained locus");
         let InconclusiveCause::CertificateRejected { rule, at } = cause else {
@@ -1601,7 +1725,7 @@ mod rejection_retention_tests {
             panic!("retention must preserve the native locus kind")
         };
         assert_eq!(point.as_ptr(), original);
-        assert_eq!(output.output_bytes(), bytes);
+        assert_eq!(ctx.builder().live(), bytes);
 
         let point = "/proof/second".to_owned();
         let original = point.as_ptr();
@@ -1610,7 +1734,7 @@ mod rejection_retention_tests {
                 rule: fsl_replay_base::proof_result::certificate_rule::CertificateRule::ShapeMismatch,
                 at: fsl_replay_base::proof_result::certificate_locus::CertificateLocus::CertificatePointer(point),
             },
-            &mut output,
+            &ctx,
         )
         .expect_err("the same request owner cannot fund a second locus");
         let HyperSettleRefusal::CertificateRetention { rejection, failure } = refusal else {
@@ -1630,15 +1754,8 @@ mod rejection_retention_tests {
         };
         assert_eq!(point, "/proof/second");
         assert_eq!(point.as_ptr(), original);
-        assert_eq!(
-            failure,
-            OutputAdmissionFailure::OutputBytes {
-                limit: bytes,
-                consumed: bytes,
-                requested: bytes,
-            }
-        );
-        assert_eq!(output.output_bytes(), bytes);
+        assert!(matches!(failure, filament_exact::Stop::Physical(_)));
+        assert_eq!(ctx.builder().live(), bytes);
     }
 
     #[test]

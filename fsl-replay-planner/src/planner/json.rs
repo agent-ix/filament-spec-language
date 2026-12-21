@@ -410,15 +410,16 @@ fn write_canonical(value: &Value, out: &mut String) {
 
 /// Whether a result cause's `basis` is an FR-331 plugin basis other than a
 /// reduced one; `None` when it is not a plugin basis at all.
+/// A basis whose read stopped under the wire's bounds is not admitted.
 pub(super) fn plugin_basis_admits(basis: &Value) -> Option<bool> {
-    fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_basis(basis)
-        .ok()
-        .map(|read| {
-            !matches!(
-                read,
-                fsl_replay_base::proof_result::ProofBasis::Reduced { .. }
-            )
-        })
+    match fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_basis(basis) {
+        Ok(Ok(read)) => Some(!matches!(
+            read,
+            fsl_replay_base::proof_result::ProofBasis::Reduced { .. }
+        )),
+        Ok(Err(_)) => None,
+        Err(_) => Some(false),
+    }
 }
 
 #[cfg(test)]
@@ -437,40 +438,38 @@ mod deep_tests {
         let bytes = serde_json::to_vec(&value).unwrap();
         const STORAGE: u64 = 8192;
         assert!(bytes.len() < STORAGE as usize);
-        let original = (
-            std::sync::Arc::new(std::sync::Mutex::new(
-                filament_contract_model::NativeJoinBudget::new(1_000_000, STORAGE),
-            )),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
+        let bounds = filament_exact::Bounds::new(
+            fsl_package_base::V2ReadLimits::bounded(0).value_limits(),
+            filament_exact::Cancel::new(),
         );
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, STORAGE);
         let context = super::super::accounting::AccountingContext::new(
-            &original,
-            &filament_exact::Cancel::new(),
+            &bounds,
+            &storage,
+            filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
         let Err(error) = parse_strict_accounted(&bytes, Some(&context)) else {
             panic!("growing pointers must refuse before allocation");
         };
-        let super::super::RequestRefusal::Native {
-            denied,
-            configured_bound,
+        let super::super::RequestRefusal::Stopped {
+            stop:
+                filament_exact::Stop::Physical(filament_exact::PhysicalStop::WorkspaceLimit {
+                    bound,
+                    requested: filament_exact::Needed::Exact(requested),
+                    ..
+                }),
             locus: Some(locus),
-            attempted_total,
         } = error
         else {
-            panic!("original storage denial: {error:?}")
+            panic!("original storage stop: {error:?}")
         };
-        assert_eq!(
-            denied.kind,
-            filament_contract_model::NativeJoinChargeKind::Storage
-        );
-        assert_eq!(configured_bound, STORAGE);
+        assert_eq!(bound, STORAGE);
+        assert!(requested > STORAGE);
         assert_eq!(locus.form, "planner_json_member");
         assert!(
-            denied.amount > 2 * name.len() as u128,
-            "the growing retained paths are paid before allocation"
+            storage.live() <= STORAGE,
+            "the growing retained paths are leased before allocation"
         );
-        assert!(attempted_total > u128::from(STORAGE));
-        assert_eq!(original.0.lock().unwrap().first_unpaid(), Some(denied));
     }
 
     /// FR-356-AC-5: a value nested 100,000 deep is written on a 512 KiB stack.

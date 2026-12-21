@@ -6,9 +6,9 @@
 //! clause through the production letters over FR-124-AC-1's `Counter`
 //! subject.
 
-use filament_exact::{Cancel, Meter};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
+use crate::route::TestRoot;
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSystem};
 use fsl_eval::temporal::{CaptureReading, UndefinedCause};
@@ -21,7 +21,7 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
-use crate::counter::{CONTRACT, UNLIMITED};
+use crate::counter::CONTRACT;
 use crate::model_settle_support::{envelope_at, request};
 use crate::model_world::{self, Clause, World, BOUNDED, INFINITE};
 
@@ -49,7 +49,7 @@ fn each(guard: &str) -> String {
 
 /// The run of the world's one clause through its production letters.
 fn run(world: &World, limits: ModelCheckLimits) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    run_over(world, limits, world.subject(&["c"], UNLIMITED))
+    run_over(world, limits, world.subject(&["c"]))
 }
 
 /// [`run`] over `subject`, the world's subject or a variant of it.
@@ -58,10 +58,12 @@ fn run_over(
     limits: ModelCheckLimits,
     subject: fsl_eval::model_subject::ModelSubject<'_>,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-    let system = ModelSystem::new(subject.simulation.clone()).expect("the subject admits");
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
     let temporal_clock_selections = crate::fill::tcb_01_event_position_selection(&world.package);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     check_model(
         ModelCheckRequest {
             fingerprint: None,
@@ -79,7 +81,7 @@ fn run_over(
             smt_run: Default::default(),
             reductions: Default::default(),
         },
-        &Cancel::new(),
+        &mut exec,
     )
 }
 
@@ -203,7 +205,17 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
         let outcome =
             run(&world, limits).unwrap_or_else(|refusal| panic!("{refusal:?} for {formula}"));
         assert!(
-            matches!(outcome, ModelCheckOutcome::Stopped { .. }),
+            matches!(
+                outcome,
+                ModelCheckOutcome::Stopped {
+                    cause: fsl_replay::IncompleteCause::ResourceExhausted,
+                    limit: Some(fsl_replay::ReachedLimit {
+                        limit: fsl_replay::ModelCheckLimit::MaxStates,
+                        value: 0,
+                    }),
+                    ..
+                }
+            ),
             "{outcome:?} for {formula}"
         );
     }
@@ -257,7 +269,7 @@ fn a_holds_read_of_a_capture_is_refused_before_exploration() {
 #[test]
 fn a_capture_read_is_refused_before_the_no_initial_state_outcome() {
     let no_initial = |world: &World| {
-        let mut subject = world.subject(&["c"], UNLIMITED);
+        let mut subject = world.subject(&["c"]);
         subject.simulation.initial = Vec::new();
         run_over(world, ModelCheckLimits::default(), subject)
     };
@@ -334,25 +346,27 @@ fn a_capture_initializer_joins_the_activation_footprint() {
             &each("true"),
             &format!("{captures}always holds(true)"),
         );
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
         let instance = ModelInstance {
             population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned(),
         };
         let start = system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[0]
             .clone();
         if !captures.is_empty() {
+            let root = TestRoot::new();
+            let mut exec = root.exec();
             let reading = letters
-                .captures(&instance, &start, &mut Meter::new(UNLIMITED))
+                .captures(&instance, &start, &mut exec)
                 .expect("the captures read");
             assert_eq!(reading, CaptureReading::Fixed);
         }
-        let reads = letters.activation_reads().expect("a footprint");
+        let reads = letters.activation_reads(&TestRoot::new().exec()).expect("a footprint");
         (reads, world.extra.domain.key("Counter/value"))
     };
     let (none, _) = reads("");
@@ -379,16 +393,18 @@ fn a_capture_initializer_joins_the_activation_footprint() {
         "capture n: Int[0, 3] = q.value; always holds(true)",
     );
     let system =
-        ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation).expect("the subject admits");
+        ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let outcome = check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(&["c"], UNLIMITED),
+            subject: world.subject(&["c"]),
             item: ModelCheckItem::Clause {
                 clause: node.clause(),
                 letters: &letters,
@@ -402,7 +418,7 @@ fn a_capture_initializer_joins_the_activation_footprint() {
                 ..Default::default()
             },
         },
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("checked");
     assert!(
@@ -489,14 +505,20 @@ fn the_liveness_reader_fixes_captures_at_the_activation() {
 fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
     let formula = "capture z: Boolean = (q(2 - c.value) = 0); always holds(true)";
     let check = |world: &World, certificate: &fsl_replay::ClosureCertificate| {
-        let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation)
+        let system = ModelSystem::new(world.subject(&["c"]).simulation, &mut crate::route::TestRoot::new().exec())
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
-        let letters = system.clause_letters(node).expect("the clause has letters");
+        let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
         let claim = fsl_replay::node_occurrence(node);
         let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &world.subject(&["c"], UNLIMITED),
+            |subject| {
+                fsl_analyze::analyze::checked_model_subject(
+                    subject,
+                    &crate::route::TestRoot::new().exec(),
+                )
+                .expect("the fixture proof bounds fit")
+            },
+            &world.subject(&["c"]),
             &[],
             &ModelCheckItem::Clause {
                 clause: node.clause(),
@@ -511,11 +533,13 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
             &world.package,
             &[],
         );
+        let root = TestRoot::new();
+        let mut exec = root.exec();
         check_closure(
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut exec,
         )
         .expect("the request is checked")
     };
@@ -558,8 +582,6 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     let CounterexampleKind::UndefinedEvaluation(claimed) = &counterexample.kind else {
         panic!("expected an undefined evaluation: {counterexample:?}");
     };
-    let claimed = claimed.clone();
-
     let document = world.extra.domain.document.as_slice();
     let node = &world.package.checked().temporal_clauses()[0];
     let identity = node.identity().clone();
@@ -593,7 +615,13 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         .0
     };
 
-    let reproduced = replay(counterexample.as_ref().clone());
+    let fresh_payload = || {
+        let ModelCheckOutcome::Violated { counterexample, .. } = run(&world, ModelCheckLimits::default()).expect("checked") else {
+            panic!("the original clause has an undefined capture");
+        };
+        *counterexample
+    };
+    let reproduced = replay(fresh_payload());
     let ModelTraceObservation::Reproduced {
         value: ModelTraceValue::Undefined(found),
         trace_position,
@@ -601,7 +629,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
     else {
         panic!("the same undefined capture must reproduce")
     };
-    assert_eq!(found, claimed);
+    assert_eq!(&found, claimed);
     assert_eq!(trace_position, counterexample.trace_position());
     for edit in [
         (|evaluation: &mut UndefinedEvaluation| evaluation.site.locus = UndefinedLocus::Activation)
@@ -609,7 +637,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
         |evaluation| evaluation.site.locus = UndefinedLocus::Capture("other".to_owned()),
         |evaluation| evaluation.site.position = 1,
     ] {
-        let mut payload = counterexample.as_ref().clone();
+        let mut payload = fresh_payload();
         let CounterexampleKind::UndefinedEvaluation(evaluation) = &mut payload.kind else {
             panic!("an undefined evaluation");
         };
@@ -625,7 +653,7 @@ fn replay_reproduces_an_undefined_capture_located_at_it() {
 }
 
 /// Package activation captures retain the source route's reads, observations,
-/// failures and semantic charges, including compacted trigger/capture slots.
+/// failures and native storage admission, including compacted trigger/capture slots.
 #[trace(
     "FR-337-AC-11",
     "FR-337-AC-12",
@@ -650,36 +678,42 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
         let world = world(INFINITE, activation, &format!("{captures}{formula}"));
         let handoff = world.handoff();
         let bare = handoff.bare();
-        let source = world.subject(&["c"], UNLIMITED);
-        let native_budget = std::sync::Arc::new(std::sync::Mutex::new(
-            fsl_package::V2ReadLimits::fixture().native_join_budget()));
-        let input = PackageModelInput::of(&bare, source.simulation.packages,
-            ModelNormalizationLimits::default()).expect("the package model input")
-            .with_reference_budget(native_budget.clone(),
-                filament_semantic_value::identity_limits::IdentityLimits::default());
-        let mut bytes = world.subject(&["c"], UNLIMITED);
+        let source = world.subject(&["c"]);
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let input = PackageModelInput::of_bounded(
+            &bare,
+            source.simulation.packages,
+            ModelNormalizationLimits::default(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the package model input");
+        let mut bytes = world.subject(&["c"]);
         bytes.simulation.input = input.input();
         assert!(bytes.simulation.source_package().is_none());
-        let source_system = ModelSystem::new(source.simulation.clone()).expect("source system");
-        let bytes_system = ModelSystem::new(bytes.simulation.clone()).expect("package system");
+        let source_system = ModelSystem::new(source.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("source system");
+        let bytes_root = TestRoot::with_cancel(fixture.bounds().cancel());
+        let mut bytes_exec = bytes_root.exec();
+        let bytes_system = ModelSystem::new(bytes.simulation.clone(), &mut bytes_exec).expect("package system");
         let node = &world.package.checked().temporal_clauses()[0];
         let key = node.identity();
         let claim = OccurrenceKey::new(key.clone(), node.claim().clone());
         let (clause, _) = input.temporal_clause_with_source(&claim,
-            filament_semantic_value::checking::CheckingLimits::default().nodes())
+            filament_semantic_value::checking::CheckingLimits::default().nodes(),
+            fixture.bounds(), fixture.storage())
             .expect("package model-check clause with captures");
-        let source_letters = source_system.clause_letters(node).expect("source letters");
-        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim)
+        let source_letters = source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("source letters");
+        let bytes_letters = bytes_system.package_clause_letters_for_use(&clause, &claim, &bytes_exec)
             .expect("package letters");
         assert_eq!(bytes_letters.captured_read(), source_letters.captured_read());
-        let expected_reads = source_letters.activation_reads().expect("source reads");
+        let expected_reads = source_letters.activation_reads(&bytes_exec).expect("source reads");
         assert_eq!(expected_reads, std::collections::BTreeSet::from([
             SymbolicLocation::Field {
                 object: FootprintObject::Receiver,
                 field: world.extra.domain.key("Counter/value"),
             },
         ]), "initializer and earlier capture reads use the over receiver");
-        assert_eq!(bytes_letters.activation_reads().expect("package reads"), expected_reads,
+        assert_eq!(bytes_letters.activation_reads(&bytes_exec).expect("package reads"), expected_reads,
             "{activation} {captures}");
         let instance = ModelInstance { population: world.extra.domain.key(world.extra.domain.population),
             key: "c".to_owned() };
@@ -688,47 +722,35 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
             .keys.push("absent".to_owned());
         let mut capture_bytes = capture_source.clone();
         capture_bytes.input = input.input();
-        let capture_source_system = ModelSystem::new(capture_source).expect("capture source system");
-        let capture_bytes_system = ModelSystem::new(capture_bytes).expect("capture package system");
-        let capture_source_letters = capture_source_system.clause_letters(node).expect("capture source letters");
-        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim)
+        let capture_source_system = ModelSystem::new(capture_source, &mut crate::route::TestRoot::new().exec()).expect("capture source system");
+        let capture_bytes_system = ModelSystem::new(capture_bytes, &mut bytes_exec).expect("capture package system");
+        let capture_source_letters = capture_source_system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("capture source letters");
+        let capture_bytes_letters = capture_bytes_system.package_clause_letters_for_use(&clause, &claim, &bytes_exec)
             .expect("capture package letters");
-        let before_capture = native_budget.lock().expect("native budget").consumed();
+        let read_root = TestRoot::new();
+        let mut read_exec = read_root.exec();
         for key in ["c", "absent"] {
         let instance = ModelInstance { key: key.to_owned(), ..instance.clone() };
-        for limits in [UNLIMITED, filament_exact::ScalarLimits { work_units: 0, ..UNLIMITED }] {
-            let mut source_meter = Meter::new(limits);
-            let mut bytes_meter = Meter::new(limits);
-            let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states().expect("the fixture native initial domain constructs")[0],
-                &mut source_meter);
-            let bytes_read = capture_bytes_letters.captures(&instance, &capture_bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
-                &mut bytes_meter);
-            if limits.work_units == UNLIMITED.work_units {
-                if key == "c" {
-                    assert!(matches!(&source_read, Ok(CaptureReading::Fixed)));
-                } else {
-                    assert!(matches!(&source_read, Ok(CaptureReading::Undefined {
-                        cause: UndefinedCause::Family(record), ..
-                    }) if record.reason == filament_semantic_value::catalog::UndefinedReason::AbsentKey),
-                        "an admitted universe key with no object is absent-key undefined: {source_read:?}");
-                }
-            }
-            match (&bytes_read, &source_read) {
-                (Ok(bytes), Ok(source)) => assert_eq!(bytes, source),
-                (Err(fsl_eval::model_subject::AtomStop::Incomplete(bytes)),
-                 Err(fsl_eval::model_subject::AtomStop::Incomplete(source))) => assert_eq!(bytes, source),
-                _ => panic!("capture reading or metered stop differs: {bytes_read:?}, {source_read:?}"),
-            }
-            assert_eq!(bytes_meter.admitted_charges(), source_meter.admitted_charges());
-            assert_eq!(filament_exact::LimitKind::ALL.map(|kind| bytes_meter.consumed(kind)),
-                filament_exact::LimitKind::ALL.map(|kind| source_meter.consumed(kind)));
+        let source_read = capture_source_letters.captures(&instance, &capture_source_system.initial_states(&crate::route::TestRoot::new().exec()).expect("the fixture native initial domain constructs")[0],
+            &mut read_exec);
+        let bytes_state = &capture_bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs")[0];
+        let bytes_read = capture_bytes_letters.captures(&instance, bytes_state,
+            &mut bytes_exec);
+        if key == "c" {
+            assert!(matches!(&source_read, Ok(CaptureReading::Fixed)));
+        } else {
+            assert!(matches!(&source_read, Ok(CaptureReading::Undefined {
+                cause: UndefinedCause::Family(record), ..
+            }) if record.reason == filament_semantic_value::catalog::UndefinedReason::AbsentKey),
+                "an admitted universe key with no object is absent-key undefined: {source_read:?}");
+        }
+        match (&bytes_read, &source_read) {
+            (Ok(bytes), Ok(source)) => assert_eq!(bytes, source),
+            _ => panic!("capture reading differs: {bytes_read:?}, {source_read:?}"),
         }
         }
-        let after_capture = native_budget.lock().expect("native budget").consumed();
-        assert!(after_capture.work > before_capture.work,
-            "capture projection charges the retained invocation ledger");
         for reduced in [false, true] {
-            let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters| check_model(ModelCheckRequest {
+            let run = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'_>, clause, letters, exec: &mut fsl_eval::context::EvalContext<'_>| check_model(ModelCheckRequest {
                 workers: 1, temporal_clock_selections: &[],
                 subject: fsl_eval::model_subject::ModelSubject {
                     simulation: simulation.clone(), proof_bounds: Vec::new(),
@@ -738,9 +760,9 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                 limits: ModelCheckLimits::default(), smt_encoding: Default::default(),
                 smt_run: Default::default(), reductions: fsl_route::reductions::Reductions {
                     partial_order: reduced, ..Default::default() },
-            }, &Cancel::new());
-            let expected = run(&source.simulation, node.clause(), &source_letters);
-            let actual = run(&bytes.simulation, &clause, &bytes_letters);
+            }, exec);
+            let expected = run(&source.simulation, node.clause(), &source_letters, &mut read_exec);
+            let actual = run(&bytes.simulation, &clause, &bytes_letters, &mut bytes_exec);
             // FR-337-AC-12: keyability follows the declared capture type on
             // both routes. An Integer capture stays unkeyable even when its
             // initializer reads a bounded field.
@@ -756,23 +778,23 @@ fn package_captures_join_activation_reads_and_preserve_model_outcomes() {
                     ModelCheckOutcome::HoldsReduced { .. })));
             }
         }
-        {
-            let mut budget = native_budget.lock().expect("native budget");
-            let remaining = budget.work_limit() - budget.consumed().work;
-            budget.accounted_charge(filament_contract_model::NativeJoinChargeKind::Work,
-                u128::from(remaining), filament_contract_model::NativeJoinLocus {
-                    source: filament_contract_model::NativeJoinLocusSource::Package,
-                    form: "capture-budget-control",
-                }).expect("consume the remaining invocation work");
-        }
-        let denied = bytes_letters.captures(&instance, &bytes_system.initial_states().expect("the fixture native initial domain constructs")[0],
-            &mut Meter::new(UNLIMITED));
-        assert!(denied.is_err(), "capture selection must stop at the native work ceiling");
-        assert!(bytes_letters.take_use_failure().is_some(),
-            "the native consuming-use refusal survives the letter boundary");
-        let budget = native_budget.lock().expect("native budget");
-        assert!(budget.first_unpaid().is_some());
-        assert!(budget.first_unpaid_locus().is_some());
+        let storage = bytes_exec.builder().clone();
+        let bound = storage.bound();
+        let held = storage.reserve(bound - storage.live()).expect("hold the remaining native storage");
+        let bytes_state = &bytes_system.initial_states(&bytes_exec).expect("the fixture native initial domain constructs")[0];
+        let denied = bytes_letters.captures(&instance, bytes_state, &mut bytes_exec);
+        assert!(denied.is_err(), "capture selection must stop when original native storage is full");
+        let failure = bytes_letters.take_use_failure().expect("the native consuming-use refusal survives the letter boundary");
+        assert!(
+            matches!(
+                failure.stop(),
+                Some(filament_exact::Stop::Physical(
+                    filament_exact::PhysicalStop::WorkspaceLimit { bound: stopped_bound, .. }
+                )) if *stopped_bound == bound
+            ),
+            "{failure:?}"
+        );
+        drop(held);
     }
 }
 
@@ -789,17 +811,19 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
         &each("true"),
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
     );
-    let system = ModelSystem::new(world.subject(&["c"], UNLIMITED).simulation.clone())
+    let system = ModelSystem::new(world.subject(&["c"]).simulation.clone(), &mut crate::route::TestRoot::new().exec())
         .expect("the subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("the clause has letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("the clause has letters");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let refused = check_model(
         ModelCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             workers: 1,
             temporal_clock_selections: &[],
-            subject: world.subject(&["c"], UNLIMITED),
+            subject: world.subject(&["c"]),
             item: ModelCheckItem::Clause {
                 clause: node.clause(),
                 letters: &letters,
@@ -813,7 +837,7 @@ fn a_reduction_over_a_keyable_capture_read_is_refused() {
                 ..Default::default()
             },
         },
-        &Cancel::new(),
+        &mut exec,
     );
     assert!(
         matches!(&refused, Err(ModelCheckRefusal::CaptureRead { capture, .. }) if capture == "n"),
@@ -919,13 +943,19 @@ fn check_capture_closure(
     world: &World,
     certificate: &fsl_replay::ClosureCertificate,
 ) -> TemporalCertificateCheck {
-    let subject = world.subject(&["c"], UNLIMITED);
-    let system = ModelSystem::new(subject.simulation.clone()).expect("subject admits");
+    let subject = world.subject(&["c"]);
+    let system = ModelSystem::new(subject.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("clause letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("clause letters");
     let claim = fsl_replay::node_occurrence(node);
     let request = ModelCheckRequest::certificate_request_over(
-        fsl_analyze::analyze::checked_model_subject,
+        |subject| {
+            fsl_analyze::analyze::checked_model_subject(
+                subject,
+                &crate::route::TestRoot::new().exec(),
+            )
+            .expect("the fixture proof bounds fit")
+        },
         &subject,
         &[],
         &ModelCheckItem::Clause {
@@ -938,11 +968,13 @@ fn check_capture_closure(
     .expect("request names clause");
     let request =
         crate::model_intake_support::with_model_certificate_provision(request, &world.package, &[]);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     check_closure(
         &request,
         certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut exec,
     )
     .expect("certificate check completes")
 }
@@ -957,33 +989,37 @@ fn capture_vector_values_preserve_the_identity_byte_limit() {
         "on origin",
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
     );
-    let subject = world.subject(&["c"], UNLIMITED);
-    let system = ModelSystem::new(subject.simulation).expect("subject admits");
+    let subject = world.subject(&["c"]);
+    let system = ModelSystem::new(subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("production letters");
+    let letters = system.clause_letters(node, &crate::route::TestRoot::new().exec()).expect("production letters");
     let instance = ModelInstance {
         population: world.extra.domain.key(world.extra.domain.population),
         key: "c".to_owned(),
     };
-    let states = system.initial_states().expect("initial domain");
+    let states = system.initial_states(&crate::route::TestRoot::new().exec()).expect("initial domain");
     let state = states.first().expect("initial state");
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let (reading, values) = letters
-        .capture_values(&instance, state, &mut Meter::new(UNLIMITED))
+        .capture_values(&instance, state, &mut exec)
         .expect("captures fixed");
     assert_eq!(reading, CaptureReading::Fixed);
     let tiny = system
         .clause_letters_with_identity(
             node,
             filament_semantic_value::identity_limits::IdentityLimits { input_bytes: 3 },
+            &crate::route::TestRoot::new().exec(),
         )
         .expect("tiny identity allowance is admitted");
+    let stop = tiny
+        .capture_vector_values(&values, false)
+        .expect_err("capture encoding exceeds three bytes");
     let fsl_eval::model_subject::AtomStop::Encoding(
         fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
-    ) = tiny
-        .capture_vector_values(&values, false)
-        .expect_err("capture encoding exceeds three bytes")
+    ) = &stop
     else {
-        panic!("capture encoding must preserve the typed identity-byte limit");
+        panic!("capture encoding must preserve the typed identity-byte limit: {stop:?}");
     };
     assert_eq!(limit.setting(), fsl_foundation::Setting::IdentityInputBytes);
     assert_eq!(limit.configured_bound(), 3);

@@ -136,7 +136,7 @@ impl SubsystemBoundKindExt for SubsystemBoundKind {
 }
 
 /// One scheduler choice at a product state.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Debug, PartialEq)]
 pub enum ProbabilisticSchedulerChoice {
     /// A deterministic product action.
     Deterministic(ProductAction),

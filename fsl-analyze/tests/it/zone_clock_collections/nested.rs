@@ -50,11 +50,21 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
         &json!({}),
     );
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", NonZeroU64::MIN).unwrap();
-    for (states, expected) in [
-        (1, ZoneCheckLimit::MaxSymbolicStates(1)),
-        (10, ZoneCheckLimit::MaxClocks(1)),
+    for (states, max_clocks, expected) in [
+        (
+            1,
+            NonZeroU64::new(64).expect("a positive clock capacity"),
+            ZoneCheckLimit::MaxSymbolicStates(1),
+        ),
+        (10, NonZeroU64::MIN, ZoneCheckLimit::MaxClocks(1)),
     ] {
+        let timed = TimedSystem::with_max_clocks(
+            &system,
+            "M",
+            max_clocks,
+            &crate::route::TestRoot::new().exec(),
+        )
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let outcome = check_timed_model(
             ZoneCheckRequest {
                 subject: &timed,
@@ -70,7 +80,7 @@ fn nested_initial_budget_stops_before_the_first_live_excess() {
                 },
                 reductions: &Default::default(),
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap();
         assert!(
@@ -102,7 +112,10 @@ fn nested_abstract_clock_banks_cannot_use_static_refinement_blocks() {
     ),
     )
     .unwrap_or_else(|reasons| panic!("{reasons:?}"));
-    let outcome = check_timed_refinement(safety_request(&world), &Cancel::new());
+    let outcome = check_timed_refinement(
+        safety_request(&world),
+        &mut crate::route::TestRoot::new().exec(),
+    );
     assert!(
         matches!(
             outcome,
@@ -278,83 +291,6 @@ fn slots(row: &Value) -> Vec<String> {
         .collect()
 }
 
-/// Stop at the restoration request for the first state key, after the
-/// surrounding carrier has already consumed a nonempty work prefix.
-struct KeyCharge {
-    key_bytes: u64,
-    seen: u64,
-    cancel: Option<Cancel>,
-}
-
-impl filament_exact::Reservation for KeyCharge {
-    fn reserve(&mut self, _: usize) -> Result<(), filament_exact::ReservationDenied> {
-        Ok(())
-    }
-}
-
-impl filament_exact::IntegerDecimalBudget for KeyCharge {
-    fn work(&mut self, units: u64) -> Result<(), filament_exact::ReservationDenied> {
-        if units == self.key_bytes {
-            assert!(self.seen > 0);
-            if let Some(cancel) = &self.cancel {
-                cancel.cancel(filament_exact::CancelCause::Requested);
-            } else {
-                return Err(filament_exact::ReservationDenied);
-            }
-        }
-        self.seen += units;
-        Ok(())
-    }
-}
-
-fn check_resource_stops(
-    world: &World,
-    timed: &TimedSystem<'_, '_>,
-    certificate: &ZoneCertificate<ItemObligation<serde_json::Value>>,
-) {
-    use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_replay::{ReferenceCodecError, ZoneCertificateReferenceError};
-    let mut joins = fsl_package::NativeJoinBudget::new(10_000_000, 10_000_000);
-    let catalog = fsl_package::ReferenceCatalog::from_checked_model(
-        &world.package,
-        timed.system().reference_model(),
-        &mut joins,
-    )
-    .unwrap();
-    let codec = fsl_replay::ReferenceCodec::new(&catalog, timed.system()).unwrap();
-    for cancel_mid_key in [false, true] {
-        let cancel = Cancel::new();
-        let mut budget = KeyCharge {
-            key_bytes: u64::try_from(certificate.nodes[0].state_key.as_bytes().len()).unwrap(),
-            seen: 0,
-            cancel: cancel_mid_key.then(|| cancel.clone()),
-        };
-        let mut scope = codec.scope(
-            &mut budget,
-            &cancel,
-            usize::MAX,
-            filament_canonical::Limits::new(1 << 20),
-        );
-        let error = certificate
-            .to_wire_with_references(json!({}), Some(timed), &mut scope)
-            .unwrap_err();
-        let ZoneCertificateReferenceError::Reference(ReferenceCodecError::Key { pointer, source }) =
-            error
-        else {
-            panic!("expected a typed layout stop, got {error:?}")
-        };
-        assert_eq!(pointer, "/nodes/0/state");
-        assert_eq!(
-            source,
-            if cancel_mid_key {
-                ModelKeyError::Cancelled(filament_exact::CancelCause::Requested)
-            } else {
-                ModelKeyError::Denied
-            }
-        );
-    }
-}
-
 #[trace("FR-230-AC-78", "FR-244-AC-9", "FR-245-AC-20", "FSpec-FR-418-AC-23")]
 #[test]
 fn nested_zone_clock_argument_names_the_later_occupant() {
@@ -368,13 +304,17 @@ fn nested_zone_clock_argument_names_the_later_occupant() {
         "{checked:?}"
     );
     let system = world.system();
-    let timed = TimedSystem::with_max_clocks(&system, "M", max).unwrap();
-    let wire = certificate.to_wire_with_source(json!({}), &timed).unwrap();
+    let timed =
+        TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
+    let wire = certificate
+        .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
     let row = &wire["bounds"][1];
     assert_eq!(slots(row), ["2", "0"]);
     assert_eq!(
         certificate.lu_bounds.lower[0],
-        Some(filament_exact::Integer::from(5_i64))
+        Some(fixture_integer_value(i128::from(5_i64)))
     );
     assert!(
         certificate.edges.iter().any(|edge| {
@@ -401,19 +341,28 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         let world = snapshots(trailing, all, false);
         let system = world.system();
         let max = NonZeroU64::new(max).unwrap();
-        let timed = TimedSystem::with_max_clocks(&system, "M", max).unwrap();
+        let timed =
+            TimedSystem::with_max_clocks(&system, "M", max, &crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let certificate = proved(claim_within(&world, max)).checked();
         let wire = certificate
-            .to_wire_with_source(json!({}), &timed)
-            .expect("source layout");
+            .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         let read = |wire: &Value| {
-            ZoneCertificate::from_wire_with_source(wire, certificate.obligation.clone(), &timed)
+            ZoneCertificate::from_wire_with_source(
+                wire,
+                certificate.obligation.clone(),
+                &timed,
+                &crate::route::TestRoot::new().exec(),
+            )
         };
         let (restored, identity) = read(&wire).unwrap();
         assert_eq!(restored.lu_bounds.lower, certificate.lu_bounds.lower);
         assert_eq!(restored.lu_bounds.upper, certificate.lu_bounds.upper);
         assert_eq!(
-            restored.to_wire_with_source(identity, &timed).unwrap(),
+            restored
+                .to_wire_with_source(identity, &timed, &crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|refusal| std::panic::panic_any(refusal)),
             wire
         );
         let verdict = |cert: &ZoneCertificate<ItemObligation<serde_json::Value>>| {
@@ -436,16 +385,22 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
             assert_eq!(paths, [vec![], first, vec![], last, vec![]]);
             assert_eq!(timed.bank_start(1), Some(0));
             let mut split = restored;
-            let bound = split.lu_bounds.lower[0].clone().expect("later guard");
-            split.lu_bounds.lower[1] = Some(bound.add(&filament_exact::Integer::one()));
+            let bound = split.lu_bounds.lower[0].as_ref().expect("later guard");
+            split.lu_bounds.lower[1] = Some(fixture_integer_add(bound, &fixture_integer_value(1)));
             assert_verdict(&verdict(&split), &insufficient);
-            assert!(split.to_wire_with_source(json!({}), &timed).is_err());
+            assert!(matches!(
+                split.to_wire_with_source(
+                    json!({}),
+                    &timed,
+                    &crate::route::TestRoot::new().exec()
+                ),
+                Err(ZoneCertificateWireError::Shape(_))
+            ));
             continue;
         }
         assert_eq!(paths, [first, last]);
         assert!(restored.edges.iter().any(|edge| edge.transition.is_some()
             && wire["nodes"][edge.from]["state"] == rows[1]["state"]));
-        check_resource_stops(&world, &timed, &certificate);
         let reject = |wire: Value, pointer: &str| {
             assert!(
                 matches!(read(&wire), Err(ZoneCertificateWireError::Shape(error)) if error.pointer == pointer)
@@ -473,7 +428,9 @@ fn nested_zone_rows_follow_each_restored_shape_and_bank() {
         reject(appended, "/bounds");
         let mut weak = restored;
         assert!(weak.lu_bounds.lower[0].take().is_some());
-        let weak_wire = weak.to_wire_with_source(json!({}), &timed).unwrap();
+        let weak_wire = weak
+            .to_wire_with_source(json!({}), &timed, &crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|refusal| std::panic::panic_any(refusal));
         assert_verdict(&verdict(&read(&weak_wire).unwrap().0), &insufficient);
     }
 }

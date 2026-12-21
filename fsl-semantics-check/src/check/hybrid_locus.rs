@@ -169,7 +169,6 @@ impl SourceCheckedGraph {
         path: &[usize],
         node: &NodeKey,
     ) -> Option<Origin> {
-        let expression = OccurrenceRole::Expression.kernel_role();
         let location = hybrid_location(site);
         let mut origins: Vec<_> = self
             .checked()
@@ -177,7 +176,7 @@ impl SourceCheckedGraph {
             .at(&location)
             .iter()
             .filter_map(|(key, origin)| {
-                (key == node && *origin.role() == expression).then_some(origin)
+                (key == node && OccurrenceRole::of(origin.role()) == Some(OccurrenceRole::Expression)).then_some(origin)
             })
             .collect();
         if origins.is_empty() {
@@ -665,8 +664,8 @@ mod stack_safe_tests {
     use ix_trace_rs::trace;
 
     fn key(index: usize) -> NodeKey {
-        NodeKey::new(
-            "fixture".to_owned(),
+        crate::check::test_exact::node_key_of(
+            "fixture",
             vec![PathSegment::Text(format!("n{index}"))],
             0,
         )

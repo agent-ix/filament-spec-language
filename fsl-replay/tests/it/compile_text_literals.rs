@@ -3,11 +3,13 @@
 //! source compile spine under their selected text profile.
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{admit_text, Meter, Outcome, TextPayload, TextProfile, TextType, Value};
+use filament_exact::{admit_text, Outcome, TextPayload, TextProfile, TextType, Value};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::spine::{self, ParseRequest, SpineLimits};
 use fsl_replay::{DependencyInput, SourceIdentity};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+use fsl_replay_spine::route::{route_ctx, test_bounds};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 
@@ -29,9 +31,15 @@ fn compile(source: &str) -> spine::CheckedUnit {
     )
     .expect("source parses")
     .into_value();
-    let models = spine::select(&parsed, &Default::default(), limits.model, &cancel)
-        .expect("models select")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &Default::default(),
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("models select")
+    .into_value();
     spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -39,7 +47,8 @@ fn compile(source: &str) -> spine::CheckedUnit {
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )
     .expect("source checks")
@@ -48,14 +57,16 @@ fn compile(source: &str) -> spine::CheckedUnit {
 
 fn text_value(value: &str, profile: TextProfile) -> Value {
     let text_type = TextType::new(0, 8, profile).expect("the fixture Text type is valid");
-    let payload = TextPayload::from_source_literal(value, format!("{value:?}"));
-    let text = admit_text(
-        &payload,
-        &text_type,
-        &mut Meter::new(fsl_replay::spine::default_accounting(1_000_000)),
+    let payload = TextPayload::construct(
+        value,
+        Some(&format!("{value:?}")),
+        fixture_bounds(),
+        fixture_storage(),
     )
-    .completed()
-    .expect("the supplied fixture Text value is admitted");
+    .expect("the fixture source text admits");
+    let text = admit_text(&payload, &text_type, fixture_bounds(), fixture_storage())
+        .completed()
+        .expect("the supplied fixture Text value is admitted");
     Value::Text(text)
 }
 
@@ -65,13 +76,16 @@ fn evaluate_bool(
     argument: &str,
     profile: TextProfile,
 ) -> bool {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
     let evaluation = compiled
         .package()
         .call(
-            &QualifiedName::unqualified(function).expect("the fixture function name is valid"),
+            &QualifiedName::unqualified(function, fixture_bounds(), fixture_storage())
+                .expect("the fixture function name is valid"),
             vec![text_value(argument, profile)],
             &ObjectEnvironment::default(),
-            &mut Meter::new(fsl_replay::spine::default_accounting(1_000_000)),
+            &mut ctx,
         )
         .expect("the admitted function runs");
     match evaluation.outcome {
@@ -81,13 +95,16 @@ fn evaluate_bool(
 }
 
 fn evaluate_text(compiled: &spine::CheckedUnit, function: &str) -> filament_exact::Text {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, filament_eval::StorageLimits::default());
     let evaluation = compiled
         .package()
         .call(
-            &QualifiedName::unqualified(function).expect("the fixture function name is valid"),
+            &QualifiedName::unqualified(function, fixture_bounds(), fixture_storage())
+                .expect("the fixture function name is valid"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(fsl_replay::spine::default_accounting(1_000_000)),
+            &mut ctx,
         )
         .expect("the admitted function runs");
     match evaluation.outcome {

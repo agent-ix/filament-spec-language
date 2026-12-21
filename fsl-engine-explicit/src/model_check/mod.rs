@@ -21,6 +21,7 @@ mod cycle_reads;
 pub mod digital;
 #[doc(hidden)]
 pub mod digitisable;
+mod exec;
 #[cfg(any(test, feature = "test-support"))]
 #[doc(hidden)]
 pub use fsl_engine_kernel::model_check::scripted;

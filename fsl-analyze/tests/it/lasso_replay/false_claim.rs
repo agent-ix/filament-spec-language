@@ -3,6 +3,7 @@
 //! forged for a true claim is not reproduced.
 
 use fsl_replay::{DisagreementCause, ModelCheckOutcome, ModelTraceObservation};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 
 use super::{found, is_three, replay_with, FORMULA};
@@ -84,22 +85,36 @@ fn r50_a_lasso_forged_for_a_true_claim_is_not_reproduced_from_the_package_bytes(
         },
     )
     .expect("the package emits");
-    let packages = fsl_model_intake::package_input([fixture.documents.document.as_slice()])
-        .expect("the domain document admits");
+    let package_root = crate::route::TestRoot::new();
+    let package_exec = package_root.exec();
+    let packages = crate::shared_world::package_input_or_panic(fsl_model_intake::package_input(
+        [fixture.documents.document.as_slice()],
+        package_root.bounds(),
+        package_exec.builder(),
+    ));
     let admitted = fsl_package::admit_checked_package(
         emission.package().bytes(),
         &packages,
         fsl_package::V2ReadLimits::fixture(),
     )
     .expect("the strict reader admits the bytes");
-    let mut budget = fsl_package::V2ReadLimits::fixture().native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget)
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("identity rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
         .expect("identities.json");
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget)
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        fixture_bounds(),
+        fixture_storage(),
+    )
         .expect("equality rows")
-        .to_bytes(&admitted)
+        .to_bytes(&admitted, fixture_bounds(), fixture_storage())
         .expect("equality.json");
     let result = crate::model_intake_support::replay_model_trace_from_package(
         wire,

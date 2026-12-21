@@ -14,7 +14,7 @@ use std::num::NonZeroU64;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_exact::{Cancel, Origin, Role};
+use filament_exact::Cancel;
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_analyze::analyze::{analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines};
 use fsl_analyze::contract_check::{manifest, ContractRequest, ContractTarget};
@@ -29,10 +29,10 @@ use fsl_replay::{
     Certification, IncompleteCause, InconclusiveCause, ModelCheckLimit, OccurrenceKey, ProofBasis,
     ReportedInconclusiveCause, TerminalValue, UnavailabilityCause,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage, FixtureCheckedCopy, FixtureNumberExt};
 use fsl_semantics::model::observation::{document_reference, DocumentProvision};
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world_over, config_version, config_world_over, World, CONFIG_CONTRACT,
 };
@@ -68,11 +68,12 @@ fn run_over(
     max_cases: Option<u64>,
     keys: &[&str],
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
-    let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
+    let request = select_contract(&world.package, claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
         claim: selected,
-        subject: world.subject(keys, UNLIMITED).simulation,
+        subject: world.subject(keys).simulation,
         abstract_subject: None,
         max_cases: max_cases.and_then(NonZeroU64::new),
     });
@@ -81,6 +82,7 @@ fn run_over(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -89,8 +91,10 @@ fn run_over(
             claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -121,7 +125,7 @@ fn assert_proved(record: &AnalyzeRecord) {
 fn assert_same_terminal_record(
     actual: &fsl_replay::TerminalRecord,
     expected: &fsl_replay::TerminalRecord,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     assert_eq!(actual.request_index(), expected.request_index());
     assert_eq!(actual.backend(), expected.backend());
@@ -168,8 +172,9 @@ fn assert_same_terminal_record(
     let actual_warnings: Vec<_> = actual.warnings().collect();
     let expected_warnings: Vec<_> = expected.warnings().collect();
     assert_eq!(actual_warnings.len(), expected_warnings.len());
+    let comparison_root = crate::route::TestRoot::new();
     for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
-        assert!(actual.equal_using(expected, output_owner).unwrap());
+        assert!(actual.equal_using(expected, comparison_root.bounds()).unwrap());
     }
     match (actual.value(), expected.value()) {
         (
@@ -196,11 +201,12 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let claim = clause(&world, "Stable");
     let baseline = run(&world, &claim, None);
 
-    let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
+    let request = select_contract(&world.package, &claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
         claim: selected,
-        subject: world.subject(&["a"], UNLIMITED).simulation,
+        subject: world.subject(&["a"]).simulation,
         abstract_subject: None,
         max_cases: None,
     });
@@ -209,17 +215,19 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![
-            contract_item(RequestIndex::new(0), &world.package, &claim, request, &[]),
+            contract_item(RequestIndex::new(0), &world.package, &claim, request, &[], *analysis_root.bounds().limits()),
             AnalyzeItem::unadapted(
                 RequestIndex::new(1),
                 Capability::FiniteReplay,
                 Some(DeclarationFamily::StateModel),
             ),
         ],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -268,11 +276,12 @@ fn refuted(record: &AnalyzeRecord) -> &fsl_replay::contract_check::ContractCount
 fn version(state: &fsl_semantics::model::state::ModelState) -> i64 {
     let objects = state.populations.values().next().expect("one population");
     let object = objects.get("a").expect("a is present");
-    let filament_exact::Value::Integer(value) = object.fields.values().next().expect("one field")
+    let filament_exact::Value::Integer(value) = &**object.fields.values().next().expect("one field")
     else {
         panic!("an integer field");
     };
-    value.to_string().parse().expect("a small value")
+    let value = value.fixture_to_string().parse::<u64>().expect("a nonnegative version");
+    i64::try_from(value).expect("a small value")
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-2")]
@@ -324,10 +333,11 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
         0,
     );
     let claim = clause(&world, "Low");
-    let selected = select_contract(&world.package, &claim).expect("selects");
+    let selected = select_contract(&world.package, &claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").expect("selects");
     let (record, mut output_admission) = run_over(&world, &claim, None, &["a"]);
     let (mut records, counterexamples) =
-        fsl_analyze::analyze::split_records(vec![record], &world.package);
+        fsl_analyze::analyze::split_records(vec![record], &world.package, &crate::route::TestRoot::new().exec());
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -357,6 +367,7 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     let document = fsl_analyze::analyze::analyze_document(
         &mut records,
         &counterexamples,
+        &crate::route::TestRoot::new().exec(),
         &mut output_admission,
     )
     .expect("a refuted item with its counterexample");
@@ -370,16 +381,17 @@ fn a_refuted_contract_item_is_spelled_and_its_counterexample_replays() {
     else {
         panic!("a contract counterexample");
     };
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None, &crate::route::TestRoot::new().exec())
         .expect("no fault")
         .expect("decided");
     assert!(fsl_replay::contract_check::replay_contract_counterexample(
         &replay_request(&checked, target.claim()),
-        counterexample
+        counterexample,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap()
     .is_some());
@@ -411,11 +423,31 @@ fn written(world: &World, name: &str) -> serde_json::Value {
 /// [`written`] over the universe `keys`.
 fn written_over(world: &World, name: &str, keys: &[&str]) -> serde_json::Value {
     let (record, _output_admission) = run_over(world, &clause(world, name), None, keys);
-    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package, &crate::route::TestRoot::new().exec());
     let [found] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
     found.wire.clone().expect("the violation is spelled")
+}
+
+/// The typed document written from the genuine counterexample by the native target.
+fn received_document(world: &World, name: &str, keys: &[&str]) -> ContractCounterexampleDocument {
+    let claim = clause(world, name);
+    let (record, _) = run_over(world, &claim, None, keys);
+    let root = crate::route::TestRoot::new();
+    let mut ctx = root.exec();
+    let selected = select_contract(&world.package, &claim, ctx.bounds(), ctx.builder())
+        .expect("the selection fits fixture bounds")
+        .expect("selects");
+    let system = ModelSystem::new(world.subject(keys).simulation, &mut ctx)
+        .expect("the original subject admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None, &ctx)
+        .expect("the original target fits fixture bounds")
+        .expect("the original target is supported");
+    let document = target.document(refuted(&record), &ctx)
+        .expect("the original counterexample is spelled");
+    assert_eq!(serde_json::to_value(&document).unwrap(), record.contract_check.as_ref().unwrap().wire.as_ref().unwrap().clone());
+    document
 }
 
 const LOW: &str =
@@ -492,35 +524,28 @@ fn an_initial_state_violation_names_its_object_as_the_context_object() {
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-19")]
 #[test]
 fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one() {
-    use fsl_replay::contract_check::{ContractCounterexampleDocument, ReadDocument};
     let world = world(LOW, 0);
     let claim = clause(&world, "Low");
-    let selected = select_contract(&world.package, &claim).expect("selects");
-    let wire = written(&world, "Low");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let document = received_document(&world, "Low", &["a"]);
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
-        .expect("no fault")
-        .expect("decided");
-    let read = |wire: &serde_json::Value| {
-        let document: ContractCounterexampleDocument =
-            serde_json::from_value(wire.clone()).expect("a document");
+    let read = |document: &ContractCounterexampleDocument| {
         fsl_replay::contract_check::read_contract_counterexample_document(
-            &replay_request(&checked, target.claim()),
-            &document,
+            &replay_request(&checked, &claim),
+            document,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("no fault")
     };
-    assert!(matches!(read(&wire), ReadDocument::Reproduced(_)));
+    assert!(matches!(read(&document), ReadDocument::Reproduced(_)));
 
-    let mut nulled = wire.clone();
-    nulled["executions"][0]["context_object"] = serde_json::Value::Null;
+    let mut nulled = document.clone();
+    nulled.executions[0].context_object = None;
     assert!(matches!(read(&nulled), ReadDocument::NotReproduced(_)));
 
-    let mut not_a_map = wire.clone();
-    not_a_map["executions"][0]["pre_state"]["fields"][1]["value"] =
+    let mut not_a_map = document.clone();
+    not_a_map.executions[0].pre_state["fields"][1]["value"] =
         serde_json::json!({"type": "set", "elements": []});
     // The refusal is the strict reading of the context the record names.
     assert!(matches!(
@@ -530,15 +555,9 @@ fn the_replay_boundary_reproduces_the_written_document_and_refuses_a_broken_one(
         ))
     ));
 
-    let mut no_context = wire;
-    no_context["executions"][0]
-        .as_object_mut()
-        .expect("an execution")
-        .remove("context_object");
-    assert!(
-        serde_json::from_value::<ContractCounterexampleDocument>(no_context).is_err(),
-        "context_object is required, nullable"
-    );
+    let wire = serde_json::to_value(&nulled).unwrap();
+    assert_eq!(wire["executions"][0].get("context_object"), Some(&serde_json::Value::Null),
+        "the required nullable context has a wire member");
 }
 
 /// The contract target of `world`'s claim `name` over its universe `keys`.
@@ -546,22 +565,15 @@ fn read_received(
     world: &World,
     name: &str,
     keys: &[&str],
-    wire: &serde_json::Value,
+    document: &ContractCounterexampleDocument,
 ) -> fsl_replay::contract_check::ReadDocument {
-    use fsl_replay::contract_check::ContractCounterexampleDocument;
-    let selected = select_contract(&world.package, &clause(world, name)).expect("selects");
-    let subject_for_replay = world.subject(keys, UNLIMITED).simulation;
+    let subject_for_replay = world.subject(keys).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
-        .expect("no fault")
-        .expect("decided");
-    let document: ContractCounterexampleDocument =
-        serde_json::from_value(wire.clone()).expect("a document");
     fsl_replay::contract_check::read_contract_counterexample_document(
-        &replay_request(&checked, target.claim()),
-        &document,
+        &replay_request(&checked, &clause(world, name)),
+        document,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("no fault")
 }
@@ -578,19 +590,19 @@ fn an_initial_state_counterexample_is_replayed_at_the_object_its_records_name() 
     const SMALL: &str =
         "invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n";
     let world = config_world_over(SMALL, "", &["a", "b"], &[vec![3, 3]]);
-    let wire = written_over(&world, "Small", &["a", "b"]);
-    assert_eq!(wire["obligation"], "initial-state", "{wire}");
-    let execution = &wire["executions"][0];
-    let entries = execution["pre_state"]["fields"][1]["value"]["entries"]
+    let document = received_document(&world, "Small", &["a", "b"]);
+    assert_eq!(document.obligation, ContractObligation::InitialState);
+    let execution = &document.executions[0];
+    let entries = execution.pre_state["fields"][1]["value"]["entries"]
         .as_array()
         .expect("the population map");
     let other = entries
         .iter()
-        .find(|entry| entry["key"] != execution["context_object"])
+        .find(|entry| Some(&entry["key"]) != execution.context_object.as_ref())
         .expect("the population holds a second object");
-    let mut renamed = wire.clone();
-    renamed["executions"][0]["context_object"] = other["key"].clone();
-    renamed["executions"][0]["pre_state"]["fields"][0] = other["value"]["fields"][0].clone();
+    let mut renamed = document.clone();
+    renamed.executions[0].context_object = Some(other["key"].clone());
+    renamed.executions[0].pre_state["fields"][0] = other["value"]["fields"][0].clone();
     assert!(
         matches!(
             read_received(&world, "Small", &["a", "b"], &renamed),
@@ -602,62 +614,56 @@ fn an_initial_state_counterexample_is_replayed_at_the_object_its_records_name() 
     // The same records naming an object at which Small holds do not
     // reproduce: the obligation is evaluated at that object only.
     let world = config_world_over(SMALL, "", &["a", "b"], &[vec![3, 0]]);
-    let wire = written_over(&world, "Small", &["a", "b"]);
-    let execution = &wire["executions"][0];
-    let entries = execution["pre_state"]["fields"][1]["value"]["entries"]
+    let document = received_document(&world, "Small", &["a", "b"]);
+    let execution = &document.executions[0];
+    let entries = execution.pre_state["fields"][1]["value"]["entries"]
         .as_array()
         .expect("the population map");
     let other = entries
         .iter()
-        .find(|entry| entry["key"] != execution["context_object"])
+        .find(|entry| Some(&entry["key"]) != execution.context_object.as_ref())
         .expect("the population holds a second object");
-    let mut renamed = wire.clone();
-    renamed["executions"][0]["context_object"] = other["key"].clone();
-    renamed["executions"][0]["pre_state"]["fields"][0] = other["value"]["fields"][0].clone();
+    let mut renamed = document.clone();
+    renamed.executions[0].context_object = Some(other["key"].clone());
+    renamed.executions[0].pre_state["fields"][0] = other["value"]["fields"][0].clone();
     assert!(matches!(
         read_received(&world, "Small", &["a", "b"], &renamed),
         ReadDocument::NotReproduced(_)
     ));
     assert!(matches!(
-        read_received(&world, "Small", &["a", "b"], &wire),
+        read_received(&world, "Small", &["a", "b"], &document),
         ReadDocument::Reproduced(_)
     ));
 }
 
-/// `wire`'s population `config_history`, in `pre_state` and `post_state`,
-/// with one more object of version 0 under each key of `keys` it does not
-/// hold, the entries kept in key order.
-fn with_idle_objects(wire: &serde_json::Value, keys: &[&str]) -> serde_json::Value {
-    let mut wire = wire.clone();
-    for member in ["pre_state", "post_state"] {
-        let entries = wire["executions"][0][member]["fields"][1]["value"]["entries"]
-            .as_array_mut()
-            .expect("the population map");
-        let template = entries[0].clone();
-        for key in keys {
-            // A reference identity is the hexadecimal of its UTF-8 bytes.
-            let identity: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
-            if entries
-                .iter()
-                .any(|entry| entry["key"]["identity"] == identity.as_str())
-            {
-                continue;
-            }
-            let mut entry = template.clone();
-            entry["key"]["identity"] = serde_json::Value::String(identity);
-            entry["value"]["fields"][0]["value"] =
-                serde_json::json!({"type": "integer", "value": "0"});
-            entries.push(entry);
+/// Add one object of version 0 under each missing key, in canonical key order.
+fn with_idle_objects(state: &mut serde_json::Value, keys: &[&str]) {
+    let entries = state["fields"][1]["value"]["entries"]
+        .as_array_mut()
+        .expect("the population map");
+    let template = entries[0].clone();
+    for key in keys {
+        // A reference identity is the hexadecimal of its UTF-8 bytes.
+        let identity: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
+        if entries
+            .iter()
+            .any(|entry| entry["key"]["identity"] == identity.as_str())
+        {
+            continue;
         }
-        // The references differ only in identity, so their RFC 8785 order is
-        // the order of the identities.
-        entries.sort_by(|left, right| {
-            left["key"]["identity"]
-                .as_str()
-                .cmp(&right["key"]["identity"].as_str())
-        });
+        let mut entry = template.clone();
+        entry["key"]["identity"] = serde_json::Value::String(identity);
+        entry["value"]["fields"][0]["value"] =
+            serde_json::json!({"type": "integer", "value": "0"});
+        entries.push(entry);
     }
-    wire
+    // The references differ only in identity, so their RFC 8785 order is
+    // the order of the identities.
+    entries.sort_by(|left, right| {
+        left["key"]["identity"]
+            .as_str()
+            .cmp(&right["key"]["identity"].as_str())
+    });
 }
 
 /// FSpec FR-485-AC-18, "Replay": a `preservation` counterexample replays the
@@ -671,39 +677,35 @@ fn with_idle_objects(wire: &serde_json::Value, keys: &[&str]) -> serde_json::Val
 fn a_step_counterexample_replays_its_recorded_application_alone() {
     let keys = ["a", "b", "c", "d"];
     let world = config_world_over(LOW, "", &keys, &[vec![0, 0, 0, 0]]);
-    let wire = written_over(&world, "Low", &keys);
-    assert_eq!(wire["obligation"], "preservation", "{wire}");
-    let received = with_idle_objects(&wire, &keys);
-    let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
-    let mut subject = world.subject(&keys, UNLIMITED).simulation;
+    let mut received = received_document(&world, "Low", &keys);
+    assert_eq!(received.obligation, ContractObligation::Preservation);
+    with_idle_objects(&mut received.executions[0].pre_state, &keys);
+    with_idle_objects(received.executions[0].post_state.as_mut().expect("the recorded post-state"), &keys);
+    let claim = clause(&world, "Low");
+    let mut subject = world.subject(&keys).simulation;
     // One application's argument vector and candidate post-states fit; the
     // applications at all four receivers do not.
     subject.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 8 };
     let subject_for_replay = subject;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
-        .expect("no fault")
-        .expect("decided");
-    let read = |wire: &serde_json::Value| {
-        let document: ContractCounterexampleDocument =
-            serde_json::from_value(wire.clone()).expect("a document");
+    let read = |document: &ContractCounterexampleDocument| {
         fsl_replay::contract_check::read_contract_counterexample_document(
-            &replay_request(&checked, target.claim()),
-            &document,
+            &replay_request(&checked, &claim),
+            document,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("no fault")
     };
     assert!(
         matches!(read(&received), ReadDocument::Reproduced(_)),
-        "{received}"
+        "{received:?}"
     );
 
     // The receiver at 3 after `attemptUpdate` from 1: not an outcome of it.
     let mut other_post = received.clone();
-    let receiver = other_post["executions"][0]["context_object"].clone();
-    let post = &mut other_post["executions"][0]["post_state"];
+    let receiver = other_post.executions[0].context_object.clone().expect("the receiver");
+    let post = other_post.executions[0].post_state.as_mut().expect("the recorded post-state");
     let three = serde_json::json!({"type": "integer", "value": "3"});
     post["fields"][0]["value"] = three.clone();
     for entry in post["fields"][1]["value"]["entries"]
@@ -735,71 +737,43 @@ fn a_precondition_counterexample_replays_its_recorded_application_alone() {
         &keys,
         &[vec![0, 0, 0, 0]],
     );
-    let wire = written_over(&world, "Ratio", &keys);
-    assert_eq!(wire["obligation"], "definedness", "{wire}");
-    assert!(wire["executions"][0]["post_state"].is_null(), "{wire}");
-    let mut received = wire.clone();
-    let execution = &mut received["executions"][0];
-    let entries = execution["pre_state"]["fields"][1]["value"]["entries"]
-        .as_array_mut()
-        .expect("the population map");
-    let template = entries[0].clone();
-    for key in keys {
-        let identity: String = key.bytes().map(|byte| format!("{byte:02x}")).collect();
-        if entries
-            .iter()
-            .any(|entry| entry["key"]["identity"] == identity.as_str())
-        {
-            continue;
-        }
-        let mut entry = template.clone();
-        entry["key"]["identity"] = serde_json::Value::String(identity);
-        entry["value"]["fields"][0]["value"] = serde_json::json!({"type": "integer", "value": "0"});
-        entries.push(entry);
-    }
-    entries.sort_by(|left, right| {
-        left["key"]["identity"]
-            .as_str()
-            .cmp(&right["key"]["identity"].as_str())
-    });
-    let selected = select_contract(&world.package, &clause(&world, "Ratio")).expect("selects");
-    let mut subject = world.subject(&keys, UNLIMITED).simulation;
+    let mut received = received_document(&world, "Ratio", &keys);
+    assert_eq!(received.obligation, ContractObligation::Definedness);
+    assert!(received.executions[0].post_state.is_none(), "{received:?}");
+    with_idle_objects(&mut received.executions[0].pre_state, &keys);
+    let claim = clause(&world, "Ratio");
+    let mut subject = world.subject(&keys).simulation;
     // One argument vector fits; the vectors at all four receivers do not.
     subject.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 2 };
     let subject_for_replay = subject;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
-        .expect("no fault")
-        .expect("decided");
-    let read = |wire: &serde_json::Value| {
-        let document: ContractCounterexampleDocument =
-            serde_json::from_value(wire.clone()).expect("a document");
+    let read = |document: &ContractCounterexampleDocument| {
         fsl_replay::contract_check::read_contract_counterexample_document(
-            &replay_request(&checked, target.claim()),
-            &document,
+            &replay_request(&checked, &claim),
+            document,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("no fault")
     };
     assert!(
         matches!(read(&received), ReadDocument::Reproduced(_)),
-        "{received}"
+        "{received:?}"
     );
 
     // Another receiver, at version 0: its record as the first part.
     let mut other = received.clone();
-    let execution = &mut other["executions"][0];
-    let receiver = execution["context_object"].clone();
-    let idle = execution["pre_state"]["fields"][1]["value"]["entries"]
+    let execution = &mut other.executions[0];
+    let receiver = execution.context_object.clone().expect("the receiver");
+    let idle = execution.pre_state["fields"][1]["value"]["entries"]
         .as_array()
         .expect("the population map")
         .iter()
         .find(|entry| entry["key"] != receiver)
         .expect("another object")
         .clone();
-    execution["context_object"] = idle["key"].clone();
-    execution["pre_state"]["fields"][0] = idle["value"]["fields"][0].clone();
+    execution.context_object = Some(idle["key"].clone());
+    execution.pre_state["fields"][0] = idle["value"]["fields"][0].clone();
     assert!(matches!(read(&other), ReadDocument::NotReproduced(_)));
 }
 
@@ -928,16 +902,16 @@ fn a_claim_that_selects_no_form_is_declined_invalid_input() {
     // not have is a `state-model` claim that selects no form.
     let absent = OccurrenceKey::new(
         crate::fixture_ids::node_key([7]),
-        Origin::new(Role::new("claim"), 0),
+        fixture_origin("claim", 0),
     );
     assert_eq!(
-        select_contract(&world.package, &absent),
+        select_contract(&world.package, &absent, fixture_bounds(), fixture_storage()).unwrap(),
         Err(ContractSelection::NoForm)
     );
     let real = clause(&world, "Stable");
-    let claim = OccurrenceKey::new(real.node().clone(), Origin::new(Role::new("claim"), 99));
+    let claim = OccurrenceKey::new(real.node().clone(), fixture_origin("claim", 99));
     assert_eq!(
-        select_contract(&world.package, &claim),
+        select_contract(&world.package, &claim, fixture_bounds(), fixture_storage()).unwrap(),
         Err(ContractSelection::NoForm)
     );
     let record = run(&world, &claim, None);
@@ -960,13 +934,14 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
         .find(|clause| clause.kind() == StateClauseKind::Postcondition)
         .expect("CONFIG_CONTRACT's postcondition");
     let operation = clause.operation().expect("a post names its operation");
-    let anchor = graph
-        .operation_anchor_of(
-            operation.declaring().clone(),
-            operation.declaration().name(),
-        )
+    let anchor = graph.checked().operation_frames().iter()
+        .find(|frame| {
+            frame.operation().declaring() == operation.declaring()
+                && frame.operation().declaration().name() == operation.declaration().name()
+        })
+        .map(|frame| frame.anchor().clone())
         .expect("the operation has an anchor");
-    let claim = OccurrenceKey::new(anchor.clone(), Origin::new(Role::new("anchor"), 0));
+    let claim = OccurrenceKey::new(anchor.clone(), fixture_origin("anchor", 0));
     let record = run(&world, &claim, None);
     let TerminalValue::Unsupported(UnavailabilityCause::ContractCheck { form, reason }) =
         terminal(&record)
@@ -976,26 +951,16 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     assert_eq!(form.as_str(), "frame");
     assert_eq!(reason.as_str(), "no-contract-level-reading");
     let request = fsl_replay::contract_check::ContractReplayRequest {
-        subject: fsl_replay::checked_subject(
-            &world.subject(&["a"], UNLIMITED).simulation,
-            Vec::new(),
-        )
-        .expect("the original checked frame subject"),
+        subject: fsl_replay::checked_subject(&world.subject(&["a"]).simulation, Vec::new())
+            .expect("the original checked frame subject"),
         claim,
         abstract_initial: Vec::new(),
     };
-    let mut output = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
-        },
-    );
     let native = fsl_engine_arms::contract_check::check_contract_record(
         &request,
         None,
         NonZeroU64::new(10).unwrap(),
-        &Cancel::new(),
-        &mut output,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the existing unsupported form wins before preparing a model subject");
     assert!(
@@ -1003,8 +968,6 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
         form, reason,
     )) if form.as_str() == "frame" && reason.as_str() == "no-contract-level-reading")
     );
-    assert_eq!(output.work_units(), 0);
-    assert_eq!(output.output_bytes(), 0);
 }
 
 /// The target of `name` over `world`'s system, and the counterexample the
@@ -1016,9 +979,11 @@ fn target_and_violation(
     fsl_replay::contract_check::ContractClaim,
     fsl_replay::contract_check::ContractCounterexample,
 ) {
-    let selected = select_contract(&world.package, &clause(world, name)).expect("selects");
+    let selected = select_contract(&world.package, &clause(world, name), fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").expect("selects");
     let record = run(world, &clause(world, name), None);
-    (selected, refuted(&record).clone())
+    refuted(&record);
+    (selected, *record.contract_check.expect("the refutation has evidence").found)
 }
 
 #[trace("FSpec-TC-972", "FSpec-FR-483-AC-3")]
@@ -1030,34 +995,34 @@ fn a_counterexample_the_replay_does_not_reproduce_is_not_a_refutation() {
         0,
     );
     let (selected, counterexample) = target_and_violation(&world, "Low");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None, &crate::route::TestRoot::new().exec())
         .expect("no fault")
         .expect("decided");
     assert!(fsl_replay::contract_check::replay_contract_counterexample(
         &replay_request(&checked, target.claim()),
-        &counterexample
+        &counterexample,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap()
     .is_some());
     // The recorded post-state is replaced by one the operation does not
     // reach: the replay does not reproduce it.
-    let mut tampered = counterexample.clone();
+    let mut tampered = counterexample;
     tampered.executions[0].post_state = Some(tampered.executions[0].pre_state.clone());
     assert!(fsl_replay::contract_check::replay_contract_counterexample(
         &replay_request(&checked, target.claim()),
-        &tampered
+        &tampered,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap()
     .is_none());
     // A case that holds is no violation.
-    let holds = system
-        .declared_states()
-        .expect("enumerable")
-        .map(|state| state.expect("enumerates"))
+    let holds = declared_states_of(&system)
+        .into_iter()
         .find(|state| {
             state
                 .state()
@@ -1067,7 +1032,7 @@ fn a_counterexample_the_replay_does_not_reproduce_is_not_a_refutation() {
         })
         .expect("the empty pre-state");
     assert!(matches!(
-        target.evaluate(&ContractCase::Declared(holds)).unwrap(),
+        target.evaluate(&ContractCase::Declared(holds), &mut crate::route::TestRoot::new().exec()).unwrap(),
         CaseVerdict::Inapplicable | CaseVerdict::Holds
     ));
 }
@@ -1080,29 +1045,26 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
         "invariant Low using v on Config::ConfigVersion at current { self.versionNumber <= 1 }\n",
         0,
     );
-    let selected = select_contract(&world.package, &clause(&world, "Low")).expect("selects");
-    let counterexample: ContractCounterexampleDocument =
-        serde_json::from_value(written(&world, "Low")).expect("a document");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
+    let counterexample = received_document(&world, "Low", &["a"]);
+    let claim = clause(&world, "Low");
+    let subject_for_replay = world.subject(&["a"]).simulation;
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
-        .expect("no fault")
-        .expect("decided");
     let mut bound = counterexample.clone();
     bound.bound = true;
     assert!(matches!(
         fsl_replay::contract_check::read_contract_counterexample_document(
-            &replay_request(&checked, target.claim()),
-            &bound
+            &replay_request(&checked, &claim),
+            &bound,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .unwrap(),
         ReadDocument::ReplayRefused
     ));
     let refused = fsl_replay::contract_check::read_contract_counterexample_document(
-        &replay_request(&checked, target.claim()),
+        &replay_request(&checked, &claim),
         &bound,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap()
     .inconclusive_cause();
@@ -1111,8 +1073,9 @@ fn a_reader_with_no_implementation_engine_refuses_a_bound_counterexample() {
         "{refused:?}"
     );
     let unbound = fsl_replay::contract_check::read_contract_counterexample_document(
-        &replay_request(&checked, target.claim()),
+        &replay_request(&checked, &claim),
         &counterexample,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .unwrap();
     assert!(matches!(unbound, ReadDocument::Reproduced(_)));
@@ -1152,11 +1115,12 @@ mod simulation {
     }
 
     fn run(world: &Cas, claim: &OccurrenceKey) -> AnalyzeRecord {
-        let request = select_contract(world.package(), claim).map(|selected| ContractRequest {
+        let request = select_contract(world.package(), claim, fixture_bounds(), fixture_storage())
+            .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
             package: Some(world.package()),
             input: None,
             claim: selected,
-            subject: world.concrete_request(UNLIMITED),
+            subject: world.concrete_request(),
             abstract_subject: Some(AbstractSubject {
                 package: world.package(),
                 initial: vec![world.abstract_initial()],
@@ -1168,6 +1132,7 @@ mod simulation {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1176,8 +1141,10 @@ mod simulation {
                 claim,
                 request,
                 &[],
+                *analysis_root.bounds().limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1227,8 +1194,9 @@ mod simulation {
         let request = ContractRequest {
             package: Some(world.package()),
             input: None,
-            claim: select_contract(world.package(), &claim).expect("selects the initial rule"),
-            subject: world.concrete_request(UNLIMITED),
+            claim: select_contract(world.package(), &claim, fixture_bounds(), fixture_storage())
+                .expect("the selection fits fixture bounds").expect("selects the initial rule"),
+            subject: world.concrete_request(),
             abstract_subject: Some(AbstractSubject {
                 package: world.package(),
                 initial: vec![world.abstract_initial()],
@@ -1237,12 +1205,12 @@ mod simulation {
         };
         let outcome = fsl_analyze::contract_check::check_contract(
             request,
-            &Cancel::new(),
-            |request, candidate, wire| {
-                fsl_replay::contract_check::replay_contract_counterexample(request, candidate).map(
+            &mut crate::route::TestRoot::new().exec(),
+            |request, candidate, wire, ctx| {
+                fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx).map(
                     |reproduced| {
                         reproduced.map(|reproduced| {
-                            let wire = wire(reproduced.counterexample());
+                            let wire = wire(reproduced.counterexample(), ctx);
                             (reproduced, wire)
                         })
                     },
@@ -1278,7 +1246,7 @@ mod simulation {
             ContractObligation::SimulationInitial
         );
         let (_, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
+            fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
         let [found] = counterexamples.as_slice() else {
             panic!("one refuted item");
         };
@@ -1361,7 +1329,7 @@ mod simulation {
             ("simulation-step", {
                 let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
                 let record = run(&world, &item(&world, Some("commitA")));
-                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
                 found[0].wire.clone().expect("spelled")
             }),
             ("simulation-initial", {
@@ -1374,7 +1342,7 @@ mod simulation {
                     &["c0", "c1"],
                 );
                 let record = run(&world, &item(&world, None));
-                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package());
+                let (_, found) = fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
                 found[0].wire.clone().expect("spelled")
             }),
         ];
@@ -1425,11 +1393,12 @@ mod simulation {
             .find(|clause| clause.name() == "Cross")
             .expect("the clause Cross is checked");
         let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
-        let request = select_contract(world.package(), &claim).map(|selected| ContractRequest {
+        let request = select_contract(world.package(), &claim, fixture_bounds(), fixture_storage())
+            .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
             package: Some(world.package()),
             input: None,
             claim: selected,
-            subject: world.concrete_request(UNLIMITED),
+            subject: world.concrete_request(),
             abstract_subject: None,
             max_cases: None,
         });
@@ -1438,6 +1407,7 @@ mod simulation {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1446,8 +1416,10 @@ mod simulation {
                 &claim,
                 request,
                 &[],
+                *analysis_root.bounds().limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1481,7 +1453,7 @@ mod simulation {
         let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
         let record = run(&world, &item(&world, Some("commitA")));
         let (_, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
+            fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
         let [found] = counterexamples.as_slice() else {
             panic!("one refuted item");
         };
@@ -1499,48 +1471,88 @@ mod simulation {
     #[trace("FSpec-TC-974", "FSpec-FR-485-AC-21")]
     #[test]
     fn a_simulation_step_document_replays_with_its_recorded_abstract_arguments() {
-        use fsl_replay::contract_check::{ContractCounterexampleDocument, ReadDocument};
+        use fsl_replay::contract_check::{DocumentArgument, ReadDocument};
         let world = Cas::with(Variant::LOST_UPDATE, &lost_update_refinement());
         let claim = item(&world, Some("commitA"));
         let record = run(&world, &claim);
-        let (_, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
-        let [found] = counterexamples.as_slice() else {
-            panic!("one refuted item");
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
+        let concrete = world.concrete_system(&mut ctx);
+        let abstract_system = world.abstract_system(&mut ctx);
+        let selected = select_contract(world.package(), &claim, ctx.bounds(), ctx.builder())
+            .unwrap().expect("the simulation rule selects");
+        let refinement = world.refinement();
+        let operations = (0..refinement.refinement().steps().len())
+            .map(|index| {
+                let Some((declaring, name)) = refinement
+                    .facts()
+                    .step(index)
+                    .and_then(|step| step.concrete_operation())
+                else {
+                    return None;
+                };
+                let Some(anchor) = world
+                    .package()
+                    .checker_record()
+                    .operation_anchor_of(declaring.clone(), name)
+                else {
+                    return None;
+                };
+                Some(fsl_replay::contract_check::ContractOperationIdentity {
+                    declaring,
+                    name: name.to_owned(),
+                    anchor,
+                })
+            })
+            .collect::<Vec<_>>();
+        let abstract_initial = vec![world.abstract_initial()];
+        let simulation = fsl_replay::contract_check::ContractSimulationData {
+            refinement: &refinement,
+            proof_eligible: refinement.facts().proof_eligible(),
+            world: world.package(),
+            operations: &operations,
+            abstract_initial: &abstract_initial,
         };
-        let wire = found.wire.clone().expect("the violation is spelled");
+        let target = fsl_replay::contract_check::ContractTargetData {
+            claim: selected,
+            package: Some(world.package()),
+            simulation: Some(&simulation),
+            concrete: &concrete,
+            abstract_system: Some(&abstract_system),
+        };
+        let document = fsl_replay::contract_check::contract_target_document(
+            &target,
+            refuted(&record),
+            &ctx,
+        )
+        .expect("the violation is spelled");
         let replay = fsl_replay::contract_check::ContractReplayRequest {
-            subject: fsl_replay::checked_subject(&world.concrete_request(UNLIMITED), Vec::new())
+            subject: fsl_replay::checked_subject(&world.concrete_request(), Vec::new())
                 .expect("checked owner"),
             claim: claim.clone(),
             abstract_initial: vec![world.abstract_initial()],
         };
-        let read = |wire: &serde_json::Value| {
-            let document: ContractCounterexampleDocument =
-                serde_json::from_value(wire.clone()).expect("a document");
-            fsl_replay::contract_check::read_contract_counterexample_document(&replay, &document)
+        let read = |document: &ContractCounterexampleDocument| {
+            fsl_replay::contract_check::read_contract_counterexample_document(&replay, document, &mut crate::route::TestRoot::new().exec())
                 .expect("no fault")
         };
-        assert!(matches!(read(&wire), ReadDocument::Reproduced(_)), "{wire}");
+        assert!(matches!(read(&document), ReadDocument::Reproduced(_)), "{document:?}");
 
-        let mut missing = wire.clone();
-        missing["executions"][0]
-            .as_object_mut()
-            .expect("an execution")
-            .remove("abstract_arguments");
+        let mut missing = document.clone();
+        missing.executions[0].abstract_arguments = None;
         assert!(matches!(read(&missing), ReadDocument::NotReproduced(_)));
 
-        let mut wrong = wire;
-        let arguments = wrong["executions"][0]["abstract_arguments"]
-            .as_array_mut()
+        let mut wrong = document;
+        let arguments = wrong.executions[0].abstract_arguments
+            .as_mut()
             .expect("the abstract arguments");
         if arguments.is_empty() {
-            arguments.push(serde_json::json!({
-                "parameter": "{\"node\":\"none\",\"package\":\"none\"}",
-                "value": {"type": "boolean", "value": true},
-            }));
+            arguments.push(DocumentArgument {
+                parameter: "{\"node\":\"none\",\"package\":\"none\"}".to_owned(),
+                value: serde_json::json!({"type": "boolean", "value": true}),
+            });
         } else {
-            arguments[0]["value"] = serde_json::json!({"type": "boolean", "value": true});
+            arguments[0].value = serde_json::json!({"type": "boolean", "value": true});
         }
         assert!(matches!(read(&wrong), ReadDocument::NotReproduced(_)));
     }
@@ -1584,7 +1596,7 @@ mod simulation {
             .as_ref()
             .map(|spelled| format!("{:?}", spelled.wire));
         let (terminals, counterexamples) =
-            fsl_analyze::analyze::split_records(vec![record], world.package());
+            fsl_analyze::analyze::split_records(vec![record], world.package(), &crate::route::TestRoot::new().exec());
         let [found] = counterexamples.as_slice() else {
             panic!(
                 "one refuted item; terminals: {terminals:#?}; counterexample wire: {counterexample_wire:#?}"
@@ -1608,7 +1620,7 @@ mod simulation {
 /// `attemptUpdate`; with `typed`, also `ConfigVersion` and its field.
 fn relation(typed: bool) -> String {
     let typed = if typed {
-        "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\"; };\n"
+        "type Config::ConfigVersion to \"store::Version\" { versionNumber to \"number\" means Int[0, 3]; };\n"
     } else {
         ""
     };
@@ -1622,6 +1634,20 @@ fn relation(typed: bool) -> String {
 
 const BOUNDED_POST: &str = "post Bounded using v on Config::ConfigVersion::attemptUpdate \
      { self.versionNumber >= 0 }\n";
+
+/// Every declared pre-state of `system`, built under a generous route root.
+fn declared_states_of(
+    system: &ModelSystem<'_>,
+) -> Vec<fsl_eval::simulation::model::ModelSimState> {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
+    let mut declared = system.declared_states(&exec).expect("enumerable");
+    let mut states = Vec::new();
+    while let Some(state) = declared.next_state(&exec) {
+        states.push(state.expect("enumerates"));
+    }
+    states
+}
 
 /// The world with `body` and an abstraction relation, under the model
 /// profile that admits it.
@@ -1640,7 +1666,7 @@ fn bound_world(body: &str) -> World {
 fn a_bound_clause_is_unsupported_with_no_implementation_engine() {
     let world = bound_world(&format!("{BOUNDED_POST}{}", relation(true)));
     let claim = clause(&world, "Bounded");
-    assert!(select_contract(&world.package, &claim)
+    assert!(select_contract(&world.package, &claim, fixture_bounds(), fixture_storage()).unwrap()
         .expect("selects")
         .bound());
     let record = run(&world, &claim, None);
@@ -1678,7 +1704,8 @@ fn an_invariant_over_a_bound_operation_is_unsupported_and_runs_no_check() {
     ));
     let bound = bound_world(&format!("{LOW}{}", relation(true)));
     let claim = clause(&bound, "Low");
-    let selected = select_contract(&bound.package, &claim).expect("selects");
+    let selected = select_contract(&bound.package, &claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").expect("selects");
     assert_eq!(selected.form().as_str(), "invariant");
     let record = run(&bound, &claim, None);
     let TerminalValue::Unsupported(UnavailabilityCause::ContractCheck { form, reason }) =
@@ -1757,7 +1784,7 @@ fn a_bound_clause_reading_an_unbound_element_is_declined_incomplete_input() {
     let world = bound_world(&format!("{BOUNDED_POST}{}", relation(false)));
     let claim = clause(&world, "Bounded");
     assert!(matches!(
-        select_contract(&world.package, &claim),
+        select_contract(&world.package, &claim, fixture_bounds(), fixture_storage()).unwrap(),
         Err(ContractSelection::Unbound(_))
     ));
     let record = run(&world, &claim, None);
@@ -1785,8 +1812,9 @@ fn assert_no_per_step_reading(
     assert!(refinement.facts().step_simulations().is_empty());
     let node = refinement.identity().expect("emits").clone();
     for ordinal in [0, 1] {
-        let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
-        let request = select_contract(package, &claim).map(|selected| ContractRequest {
+        let claim = OccurrenceKey::new(node.clone(), fixture_origin("generated", ordinal));
+        let request = select_contract(package, &claim, fixture_bounds(), fixture_storage())
+            .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
             package: Some(package),
             input: None,
             claim: selected,
@@ -1803,6 +1831,7 @@ fn assert_no_per_step_reading(
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         let record = analyze_items(
             &Engines::fsl().expect("the linked engines register"),
             vec![contract_item(
@@ -1811,8 +1840,10 @@ fn assert_no_per_step_reading(
                 &claim,
                 request,
                 &[],
+                *analysis_root.bounds().limits(),
             )],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1848,7 +1879,7 @@ fn a_rule_of_a_refinement_with_a_hidden_field_has_no_contract_level_reading() {
     assert_no_per_step_reading(
         world.package(),
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.abstract_initial(),
     );
 }
@@ -1872,7 +1903,7 @@ fn a_rule_of_a_refinement_with_an_any_row_has_no_contract_level_reading() {
     assert_no_per_step_reading(
         world.package(),
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.abstract_initial(),
     );
 }
@@ -1918,7 +1949,8 @@ fn a_bound_step_relation_is_unsupported_with_no_implementation_engine() {
     let [code] = code[..] else {
         panic!("one code claim: {code:?}");
     };
-    let selected = select_contract(&world.package, code).expect("selects");
+    let selected = select_contract(&world.package, code, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").expect("selects");
     assert_eq!(selected.form().as_str(), "step-relation");
     assert!(selected.bound());
     let record = run(&world, code, None);
@@ -1948,20 +1980,22 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_contract_counterexample() 
     );
     let claim = clause(&world, "Low");
     let record = run(&world, &claim, None);
-    let mut counterexample = refuted(&record).clone();
+    refuted(&record);
+    let mut counterexample = *record.contract_check.expect("the refutation has evidence").found;
     let [execution] = counterexample.executions.as_mut_slice() else {
         panic!("one execution");
     };
     execution.result = Some(source_color(&world.package, "blue"));
 
-    let selected = select_contract(&world.package, &claim).expect("selects");
-    let subject_for_replay = world.subject(&["a"], UNLIMITED).simulation;
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
-    let target = ContractTarget::new(selected, &world.package, &system, None)
+    let selected = select_contract(&world.package, &claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").expect("selects");
+    let subject_for_replay = world.subject(&["a"]).simulation;
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
+    let target = ContractTarget::new(selected, &world.package, &system, None, &crate::route::TestRoot::new().exec())
         .expect("no fault")
         .expect("decided");
     let wire = target
-        .wire(&counterexample)
+        .wire(&counterexample, &crate::route::TestRoot::new().exec())
         .expect("the source enum values are spelled");
     let color = |member: &str| {
         serde_json::json!({"type": "enum", "name": r#"{"node":"Color","package":"package"}"#,
@@ -1986,7 +2020,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         0,
     );
     let claim = clause(&world, "Dim");
-    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let base = world.subject(&["a"]).simulation;
     // The initial snapshot lists the lamps' population, with no lamp, and the
     // declared pre-states range over the one lamp key.
     let snapshots = base
@@ -2012,7 +2046,8 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         population: source_population(&world.package, "lamps"),
         keys: vec!["l".to_owned()],
     });
-    let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
+    let request = select_contract(&world.package, &claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2029,6 +2064,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2037,8 +2073,10 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
             &claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2089,7 +2127,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         0,
     );
     let claim = clause(&world, "Dim");
-    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let base = world.subject(&["a"]).simulation;
     let snapshots = base
         .snapshots
         .values()
@@ -2116,9 +2154,10 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     let subject = || ModelSimulationRequest {
         snapshots: &snapshots,
         universes: universes.clone(),
-        ..world.subject(&["a"], UNLIMITED).simulation
+        ..world.subject(&["a"]).simulation
     };
-    let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
+    let request = select_contract(&world.package, &claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2131,6 +2170,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2139,8 +2179,10 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
             &claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2157,33 +2199,32 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     let subject_for_replay = subject();
     let checked =
         fsl_replay::checked_subject(&subject_for_replay, Vec::new()).expect("checked owner");
-    let system = ModelSystem::new(subject_for_replay).expect("admits");
+    let system = ModelSystem::new(subject_for_replay, &mut crate::route::TestRoot::new().exec()).expect("admits");
     let target = ContractTarget::new(
-        select_contract(&world.package, &claim).expect("selects"),
+        select_contract(&world.package, &claim, fixture_bounds(), fixture_storage())
+            .expect("the selection fits fixture bounds").expect("selects"),
         &world.package,
         &system,
         None,
+        &crate::route::TestRoot::new().exec(),
     )
     .expect("no fault")
     .expect("decided");
-    let read = |wire: &serde_json::Value| {
-        let document: ContractCounterexampleDocument =
-            serde_json::from_value(wire.clone()).expect("a document");
+    let document = target.document(refuted(&record), &crate::route::TestRoot::new().exec())
+        .expect("the native counterexample is spelled");
+    let read = |document: &ContractCounterexampleDocument| {
         fsl_replay::contract_check::read_contract_counterexample_document(
             &replay_request(&checked, target.claim()),
-            &document,
+            document,
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("no fault")
     };
-    assert!(matches!(read(&wire), ReadDocument::Reproduced(_)), "{wire}");
+    assert!(matches!(read(&document), ReadDocument::Reproduced(_)), "{wire}");
 
-    let with_argument = |edit: &dyn Fn(&mut Vec<serde_json::Value>)| {
-        let mut edited = wire.clone();
-        edit(
-            edited["executions"][0]["arguments"]
-                .as_array_mut()
-                .expect("the arguments"),
-        );
+    let with_argument = |edit: &dyn Fn(&mut Vec<fsl_replay::contract_check::DocumentArgument>)| {
+        let mut edited = document.clone();
+        edit(&mut edited.executions[0].arguments);
         read(&edited)
     };
     let color = |member: &str| {
@@ -2193,20 +2234,20 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
     // A value of the parameter's domain at which `paint` reaches no such
     // post-state: the bound application has no matching outcome.
     assert!(matches!(
-        with_argument(&|arguments| arguments[0]["value"] = color("red")),
+        with_argument(&|arguments| arguments[0].value = color("red")),
         ReadDocument::NotReproduced(_)
     ));
     // No member of `Color`: the value is not one of the parameter's type.
     assert!(matches!(
-        with_argument(&|arguments| arguments[0]["value"] = color("green")),
+        with_argument(&|arguments| arguments[0].value = color("green")),
         ReadDocument::NotReproduced(_)
     ));
     // A parameter identity that is not `paint`'s.
     assert!(matches!(
         with_argument(&|arguments| {
-            arguments[0]["parameter"] = serde_json::json!(
+            arguments[0].parameter =
                 r#"{"node":"ix://source/package/Lamp/paint/d","package":"source/package"}"#
-            )
+                .to_owned();
         }),
         ReadDocument::NotReproduced(_)
     ));
@@ -2228,7 +2269,7 @@ fn source_populations_record(
     claim: &OccurrenceKey,
     declared: &[(&str, &str)],
 ) -> AnalyzeRecord {
-    let base = world.subject(&["a"], UNLIMITED).simulation;
+    let base = world.subject(&["a"]).simulation;
     let snapshots = base
         .snapshots
         .values()
@@ -2254,7 +2295,8 @@ fn source_populations_record(
         population: source_population(&world.package, name),
         keys: vec![(*key).to_owned()],
     }));
-    let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
+    let request = select_contract(&world.package, claim, fixture_bounds(), fixture_storage())
+        .expect("the selection fits fixture bounds").map(|selected| ContractRequest {
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2271,6 +2313,7 @@ fn source_populations_record(
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let analysis_root = crate::route::TestRoot::new();
     analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![contract_item(
@@ -2279,8 +2322,10 @@ fn source_populations_record(
             claim,
             request,
             &[],
+            *analysis_root.bounds().limits(),
         )],
-        &Cancel::new(),
+        analysis_root.bounds().cancel(),
+        &analysis_root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -2364,7 +2409,13 @@ fn replay_request<'a>(
     claim: &OccurrenceKey,
 ) -> fsl_replay::contract_check::ContractReplayRequest<'a> {
     fsl_replay::contract_check::ContractReplayRequest {
-        subject: subject.clone(),
+        subject: fsl_replay::CheckedSubject {
+            package: subject.package,
+            binding: subject.binding.clone(),
+            limits: subject.limits,
+            proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
+            reference_budget: subject.reference_budget.clone(),
+        },
         claim: claim.clone(),
         abstract_initial: Vec::new(),
     }

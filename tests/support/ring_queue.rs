@@ -15,6 +15,7 @@
 )]
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_replay_base::test_support::prelude::*;
 
 use filament_checked::key::DeclarationKey;
 use filament_semantic_value::checking::CheckingLimits;
@@ -23,6 +24,34 @@ use fsl_semantics::check::{PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::{admit_unit, meaning, ModelPackageInput};
 use serde_json::{json, Value};
+
+thread_local! {
+    /// One roomy fixture context per thread, which admits every unit and
+    /// package below.
+    static ROOM: &'static FixtureContext = {
+        let limit = 1 << 20;
+        Box::leak(Box::new(FixtureContext::new().with_limits(
+            filament_exact::ValueLimits {
+                    integer_bits: limit,
+                    decimal_digits: limit,
+                    scale_expansion: limit,
+                    text_input_bytes: limit,
+                    text_scalars: limit,
+                    normalized_scalars: limit,
+                    unit_edges: limit,
+                    value_occurrences: limit,
+                },
+        )))
+    };
+}
+
+fn bounds() -> &'static filament_exact::Bounds {
+    ROOM.with(|context| context.bounds())
+}
+
+fn storage() -> &'static filament_exact::StorageBudget {
+    ROOM.with(|context| context.storage())
+}
 
 /// The ring fixtures declare no reward, so the checker never asks for one.
 struct NoRewards;
@@ -33,11 +62,13 @@ impl fsl_semantics::model::reward::RewardEvaluator for NoRewards {
         _graph: &filament_checked::CheckedGraph,
         _reward: &filament_checked::model::probabilistic::CheckedReward,
         _arguments: Vec<filament_exact::Value>,
-        _meter: &mut filament_exact::Meter,
-    ) -> Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure> {
-        Ok(filament_exact::Value::Integer(
-            filament_exact::Integer::from(0_i64),
-        ))
+        _bounds: &filament_exact::Bounds,
+        _storage: &filament_exact::StorageBudget,
+    ) -> Result<
+        Result<filament_exact::Value, fsl_semantics::model::reward::RewardEvaluationFailure>,
+        filament_exact::Stop,
+    > {
+        Ok(Ok(filament_exact::Value::Integer(fixture_integer_value(0))))
     }
 }
 
@@ -502,6 +533,8 @@ pub(super) fn check_models_with_profiles(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("I1 refused: {refusal:?}"));
     let declarations = PackageDeclarations::assemble(
@@ -510,6 +543,8 @@ pub(super) fn check_models_with_profiles(
         built,
         selected,
         vec![],
+        bounds(),
+        storage(),
     )
     .unwrap_or_else(|refusal| panic!("{body}: the unit assembles: {refusal:?}"))
     .with_unwritten_refinements();

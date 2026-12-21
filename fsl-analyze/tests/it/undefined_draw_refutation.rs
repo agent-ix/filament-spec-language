@@ -21,12 +21,19 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
          { probability >= 0.5 [ always[0,1] holds(c.v = 0) ] }\n",
     ));
 
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let initial = system
-        .try_initial()
+        .try_initial(&mut crate::route::TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
         .remove(0);
-    let actions = system.actions(&initial).unwrap().unwrap();
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .unwrap()
+        .unwrap();
     let toss = actions
         .iter()
         .find(|action| action.identity.operation.contains("toss"))
@@ -42,13 +49,16 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let record = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             RequestIndex::new(0),
             analysis_request,
+            output_limits.value,
         )],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -98,7 +108,8 @@ fn an_undefined_draw_with_multiple_post_states_refutes_the_item() {
         "the post-state taken by the scheduler deletes the referenced coin"
     );
 
-    let mut forged_witness = undefined.clone();
+    let mut forged_witness =
+        crate::exact_probabilistic_item::copy_undefined_with_system(&system, undefined);
     let [forged_path] = forged_witness.path.paths.as_mut_slice() else {
         panic!("forged undefined evidence retains one path")
     };

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The matrix table (FR-564): each cell's inputs, as this crate's own bytes.
 
-use filament_exact::{CancelCause, ScalarLimits};
+use filament_exact::{CancelCause, ValueLimits};
 use filament_semantic_value::catalog::Category;
 use fsl_analyze::analyze::DeadlineSupply;
 use fsl_replay::ToolFailure;
@@ -14,7 +14,7 @@ use crate::matrix::{
 };
 
 /// Ample accounting for every fixture of the matrix.
-const AMPLE: ScalarLimits = ScalarLimits {
+const AMPLE: ValueLimits = ValueLimits {
     integer_bits: 1 << 20,
     decimal_digits: 1 << 20,
     scale_expansion: 1 << 20,
@@ -23,9 +23,6 @@ const AMPLE: ScalarLimits = ScalarLimits {
     normalized_scalars: 1 << 20,
     unit_edges: 1 << 20,
     value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
 };
 
 /// The parameters every case runs under unless its cell says otherwise.
@@ -49,16 +46,25 @@ const fn under(cell: MatrixCell, parameters: RequestParameters) -> MatrixCell {
     }
 }
 
-/// FR-283-AC-12's `work_units` 0.
-const NO_WORK: RequestParameters = RequestParameters {
-    accounting: ScalarLimits {
-        work_units: 0,
+/// A value limit no value fits, so the first value built is refused.
+const NO_VALUE_ROOM: RequestParameters = RequestParameters {
+    accounting: ValueLimits {
+        value_occurrences: 0,
         ..AMPLE
     },
     ..PARAMETERS
 };
 
-/// FR-100-AC-6's `work_units` 0 and FR-281-AC-6 (a)'s `max_states` 1.
+/// A scalar snapshot value fits, but the predicate's sequence does not.
+const MONITOR_ONE_VALUE_OCCURRENCE: RequestParameters = RequestParameters {
+    accounting: ValueLimits {
+        value_occurrences: 1,
+        ..AMPLE
+    },
+    ..PARAMETERS
+};
+
+/// FR-100-AC-6 and FR-281-AC-6 (a)'s `max_states` 1.
 const ONE_STATE: RequestParameters = RequestParameters {
     max_states: Some(1),
     ..PARAMETERS
@@ -116,6 +122,17 @@ const REPEAT_NO_PROGRESS: Input = input(
 const COUNTER_MONITOR: Input = input(
     "counter-monitor.native",
     include_bytes!("../../fsl-conformance/cases/counter-monitor.native"),
+);
+
+const COUNTER_MONITOR_VALUE_LIMIT: Input = input(
+    "counter-monitor-value-limit.native",
+    br#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+profile t0 = "filament.temporal.infinite-trace/v1";
+model M = "test/counter";
+function pairFits using v(x: Integer): Boolean pure { size(sequence[x, x]) = 2 }
+temporal P using t0 over (c: M::Counter) clock "model-steps" on origin { always holds(pairFits(c.value)) }
+"#,
 );
 
 /// The Counter subject (FR-564 "The analyze fixtures"): `model M =
@@ -492,7 +509,7 @@ static MATRIX: &[MatrixCell] = &[
             Category::Incomplete,
             22,
         ),
-        NO_WORK,
+        NO_VALUE_ROOM,
     ),
     case(
         Verb::Execute,
@@ -644,12 +661,15 @@ static MATRIX: &[MatrixCell] = &[
         case(
             Verb::Monitor,
             OutcomeKind::Incomplete,
-            CaseInput::Monitor(monitor_input(TRACE_FINITE, &["P"])),
+            CaseInput::Monitor(MonitorInput {
+                unit: COUNTER_MONITOR_VALUE_LIMIT,
+                ..monitor_input(TRACE_FINITE, &["P"])
+            }),
             Cancellation::None,
             Category::Incomplete,
             22,
         ),
-        NO_WORK,
+        MONITOR_ONE_VALUE_OCCURRENCE,
     ),
     not_applicable(Verb::Monitor, OutcomeKind::ToolFailure, NO_BACKEND),
     // prove (FSL half)
@@ -785,7 +805,7 @@ mod differential_route_tests {
         AnalyzeInput, Cancellation, CaseInput, EngineItem, Input, MatrixCell, OutcomeKind, Verb,
     };
     use crate::{run_case, Report};
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{Bounds, Cancel, Stop};
     use filament_semantic_value::catalog::Category;
     use fsl_analyze::analyze::DeadlineSupply;
     use ix_trace_rs::trace;
@@ -817,36 +837,68 @@ mod differential_route_tests {
         })
     }
 
-    #[derive(Clone, Debug, Eq, PartialEq)]
+    #[derive(Debug, Eq, PartialEq)]
     enum ProbabilityEvidence {
         Sampled {
             decision: bool,
-            lower: Rational,
-            upper: Rational,
+            lower: (i64, i64),
+            upper: (i64, i64),
         },
         Exact {
             decision: bool,
-            value: Rational,
+            value: (i64, i64),
         },
     }
 
-    #[derive(Clone, Debug, Eq, PartialEq)]
+    #[derive(Debug, Eq, PartialEq)]
     struct ProbabilityObservation {
         category: String,
         exit_code: u8,
         evidence: ProbabilityEvidence,
     }
 
-    fn rational(value: &serde_json::Value) -> Option<Rational> {
-        let numerator = value["numerator"].as_str()?.parse::<Integer>().ok()?;
-        let denominator = value["denominator"].as_str()?.parse::<Integer>().ok()?;
-        Rational::new(numerator, denominator).ok()
+    fn rational(
+        value: &serde_json::Value,
+        bounds: &Bounds,
+    ) -> Result<Option<(i64, i64)>, Stop> {
+        let Some(numerator) = value["numerator"].as_str().and_then(|s| s.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        let Some(denominator) = value["denominator"]
+            .as_str()
+            .and_then(|s| s.parse::<i64>().ok())
+        else {
+            return Ok(None);
+        };
+        if denominator <= 0 {
+            return Ok(None);
+        }
+        bounds.poll()?;
+        let operand_bits = |value: i64| {
+            let magnitude = value.unsigned_abs();
+            if magnitude == 0 {
+                1
+            } else {
+                u64::from(magnitude.ilog2() + 1)
+            }
+        };
+        bounds.check(
+            filament_exact::LimitKind::IntegerBits,
+            operand_bits(numerator).max(operand_bits(denominator)),
+        )?;
+        Ok(Some((numerator, denominator)))
     }
 
     fn route(
         model: &GeneratedModel,
         item: EngineItem,
     ) -> RouteResult<ProbabilityObservation, String> {
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_foundation::default_value_limits(),
+            &cancel,
+        );
         let source = Box::leak(model.source.clone().into_boxed_slice());
         let mut subject = LINK_SUBJECT;
         subject.unit = Input {
@@ -870,7 +922,13 @@ mod differential_route_tests {
         case.parameters.statistical_seed = model.seed.wrapping_add(model.index);
         let outcome = match run_case(&case) {
             Ok(outcome) => outcome,
-            Err(error) => return RouteResult::NonDecision(format!("case-error:{error}")),
+            Err(error) => {
+                let message = format!("case-error:{error}");
+                if let Some(stop) = error.stop {
+                    return RouteResult::Stopped(stop);
+                }
+                return RouteResult::NonDecision(message);
+            }
         };
         let category = format!("{:?}", outcome.category());
         let exit_code = outcome.exit_code();
@@ -892,11 +950,25 @@ mod differential_route_tests {
                 Some("rejected") => false,
                 _ => return RouteResult::NonDecision(format!("unclassified-sample:{item}")),
             };
-            let Some(lower) = rational(&item["verdict"]["interval"]["lower"]) else {
-                return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"));
+            let lower = match rational(
+                &item["verdict"]["interval"]["lower"],
+                &bounds,
+            ) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return RouteResult::NonDecision(format!("sample-without-lower-bound:{item}"))
+                }
+                Err(stop) => return RouteResult::Stopped(stop),
             };
-            let Some(upper) = rational(&item["verdict"]["interval"]["upper"]) else {
-                return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"));
+            let upper = match rational(
+                &item["verdict"]["interval"]["upper"],
+                &bounds,
+            ) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return RouteResult::NonDecision(format!("sample-without-upper-bound:{item}"))
+                }
+                Err(stop) => return RouteResult::Stopped(stop),
             };
             ProbabilityEvidence::Sampled {
                 decision,
@@ -909,8 +981,15 @@ mod differential_route_tests {
                 Some("disproved") => false,
                 _ => return RouteResult::NonDecision(format!("unclassified-exact:{item}")),
             };
-            let Some(value) = rational(&item["basis"]["entries"][0]["value"]["value"]) else {
-                return RouteResult::NonDecision(format!("exact-without-value:{item}"));
+            let value = match rational(
+                &item["basis"]["entries"][0]["value"]["value"],
+                &bounds,
+            ) {
+                Ok(Some(value)) => value,
+                Ok(None) => {
+                    return RouteResult::NonDecision(format!("exact-without-value:{item}"))
+                }
+                Err(stop) => return RouteResult::Stopped(stop),
             };
             ProbabilityEvidence::Exact { decision, value }
         };
@@ -958,7 +1037,13 @@ mod differential_route_tests {
                                 decision: exact_decision,
                                 value,
                             },
-                        ) => sampled_decision == exact_decision && lower <= value && value <= upper,
+                        ) => {
+                            sampled_decision == exact_decision
+                                && lower.0 as i128 * value.1 as i128
+                                    <= value.0 as i128 * lower.1 as i128
+                                && value.0 as i128 * upper.1 as i128
+                                    <= upper.0 as i128 * value.1 as i128
+                        }
                         _ => false,
                     }
             },

@@ -14,7 +14,9 @@ use super::{
     HistoryRowDraft, ObjectRowDraft, RefinementDraft, RowDraft, StepRowDraft, StepTargetDraft,
     UseDraft,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::source_facts::{RefinementFacts, RowFacts, StepFacts};
+use filament_exact::Stop;
 
 /// Row expressions as publication meets them, in the order of
 /// [`crate::check::source_facts::refinement_rows`].
@@ -153,8 +155,15 @@ impl Rows {
 impl RefinementDraft {
     /// The provider refinement and its facts. Every stage that builds a
     /// refinement has run: the draft is consumed.
-    pub(crate) fn publish(self) -> (CheckedRefinement, RefinementFacts) {
-        let v2_identity = self.v2_identity();
+    ///
+    /// # Errors
+    ///
+    /// The kernel [`Stop`] of minting the refinement's identity under `exact`.
+    pub(crate) fn publish(
+        self,
+        exact: Exact<'_>,
+    ) -> Result<(CheckedRefinement, RefinementFacts), Stop> {
+        let v2_identity = self.v2_identity(exact)?;
         let v2_emittable = self.v2_emittable();
         let proof_eligible = self.proof_eligible();
         let Self {
@@ -263,6 +272,6 @@ impl RefinementDraft {
             v2_emittable,
             proof_eligible,
         };
-        (refinement, facts)
+        Ok((refinement, facts))
     }
 }

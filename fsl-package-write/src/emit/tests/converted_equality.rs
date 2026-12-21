@@ -18,6 +18,7 @@ const RAT: &str = "Rational[-100, 100; 1, 1]";
 
 /// `declarations` through S1 to S4 and the v2 emitter, with nothing omitted.
 pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::SourceCheckedGraph {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(
@@ -31,7 +32,7 @@ pub(super) fn checked_graph(declarations: &str) -> fsl_semantics::check::SourceC
     assert_eq!(parsed.diagnostics(), []);
     let raw = parsed.source().reference().clone();
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new())
+    PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
         .expect("the unit assembles")
         .check(
             CheckMode::Linked,
@@ -233,6 +234,7 @@ fn float_equality_schedule_roundtrips_as_float() {
 #[ix_trace_rs::trace("FSpec-FR-290")]
 #[test]
 fn boolean_body_equality_selects_its_expression_occurrence() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declarations = "function same using v(a: Integer, b: Integer): Boolean pure { a = b }";
     let graph = checked_graph(declarations);
     let (application, expression_location) = graph
@@ -241,7 +243,8 @@ fn boolean_body_equality_selects_its_expression_occurrence() {
         .next()
         .expect("the Boolean function body is an equality");
     let mut roles = graph
-        .occurrences()
+        .occurrences(&bounds, &storage)
+        .expect("the generous fixture allowance admits")
         .filter(|(node, _, location)| node == application && *location == expression_location)
         .map(|(_, origin, _)| origin.role().as_str().to_owned())
         .collect::<Vec<_>>();
@@ -407,6 +410,7 @@ fn structurally_reused_equality_keys_retain_each_occurrence() {
 #[ix_trace_rs::trace("IR-FR-353-AC-1", "FSpec-FR-322-AC-288")]
 #[test]
 fn emission_retains_unit_and_dimension_identity_roles() {
+    let (bounds, storage) = crate::emit::tests::execution();
     use filament_exact::UnitDomain;
 
     let declarations = "dimension Length; dimension Area = Length;\n\
@@ -581,7 +585,12 @@ fn emission_retains_unit_and_dimension_identity_roles() {
                             && *operand_position == unit_fact.operand_position
                             && *ordinal == term.ordinal
                             && base == &term.base
-                            && exponent.as_ref() == term.exponent.to_string())
+                            && exponent.as_ref()
+                                == term
+                                    .exponent
+                                    .to_decimal_text(&bounds, &storage)
+                                    .expect("a small exponent")
+                                    .to_string())
                     })
                     .expect("dimension term joins its declaration and base");
                 let base_row = witness_rows
@@ -628,8 +637,8 @@ fn emission_retains_unit_and_dimension_identity_roles() {
                 let Some(NominalPayload::Unit(payload)) = source.nominal_payload() else {
                     panic!("unit edge payload")
                 };
-                assert_eq!(scale, &checked_rational(payload.factor()));
-                assert_eq!(offset, &checked_rational(payload.offset()));
+                assert_eq!(scale, &checked_rational(payload.factor(), &bounds, &storage).expect("an admissible rational"));
+                assert_eq!(offset, &checked_rational(payload.offset(), &bounds, &storage).expect("an admissible rational"));
             }
         }
     }
@@ -738,6 +747,7 @@ fn emission_retains_unit_and_dimension_identity_roles() {
 #[ix_trace_rs::trace("QSL-1430", "IR-FR-353")]
 #[test]
 fn equality_fact_witness_join_refuses_missing_foreign_and_mismatched_rows() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let graph = checked_graph(
         "dimension Length; unit m : Length = rational(1, 1);\n\
          function quantity using v(a: Quantity<m>, b: Quantity<m>): Boolean pure { a = b }",
@@ -750,7 +760,7 @@ fn equality_fact_witness_join_refuses_missing_foreign_and_mismatched_rows() {
     let rows = emission.equality_producer_identity_rows();
     assert!(!rows.is_empty());
 
-    let missing = equality_fact_witness_rows(&graph, &std::collections::HashMap::new(), &[], rows);
+    let missing = equality_fact_witness_rows(&graph, &std::collections::HashMap::new(), &[], rows, &bounds, &storage);
     assert!(matches!(
         missing,
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
@@ -759,7 +769,7 @@ fn equality_fact_witness_join_refuses_missing_foreign_and_mismatched_rows() {
     let row = rows.first().expect("one equality identity row");
     let mut foreign = std::collections::HashMap::new();
     foreign.insert(row.application().clone(), row.checked_node().clone());
-    let foreign = equality_fact_witness_rows(&graph, &foreign, &[], rows);
+    let foreign = equality_fact_witness_rows(&graph, &foreign, &[], rows, &bounds, &storage);
     assert!(matches!(
         foreign,
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
@@ -770,7 +780,7 @@ fn equality_fact_witness_join_refuses_missing_foreign_and_mismatched_rows() {
          function quantity using v(a: Quantity<s>, b: Quantity<s>): Boolean pure { a = b }",
     );
     let mismatched =
-        equality_fact_witness_rows(&other, &std::collections::HashMap::new(), &[], rows);
+        equality_fact_witness_rows(&other, &std::collections::HashMap::new(), &[], rows, &bounds, &storage);
     assert!(matches!(
         mismatched,
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
@@ -785,8 +795,8 @@ fn unit_identity_join_refuses_missing_and_ambiguous_compound_keys() {
 
     let compound_key = fixture_type_key("compound_type");
     let foreign_key = fixture_type_key("other_compound_type");
-    let first_id = filament_exact::UnitId::declared(fixture_type_key("unit_a"));
-    let second_id = filament_exact::UnitId::declared(fixture_type_key("unit_b"));
+    let first_id = filament_exact::UnitId::Declared(fixture_type_key("unit_a"));
+    let second_id = filament_exact::UnitId::Declared(fixture_type_key("unit_b"));
     let fact = |unit_id, structural_node| EqualityUnitIdentityFact {
         unit_id,
         structural_node,
@@ -1172,6 +1182,7 @@ fn compound_quantity_equality_emits_exact_unit_facts() {
 #[ix_trace_rs::trace("QSL-1390")]
 #[test]
 fn equality_emission_refuses_missing_or_duplicate_witnesses() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declarations =
         "function text using v(a: Text[0, 8; nfc], b: Text[0, 8; nfc]): Boolean pure { a = b }";
     let graph = checked_graph(declarations);
@@ -1188,7 +1199,7 @@ fn equality_emission_refuses_missing_or_duplicate_witnesses() {
         .collect::<Vec<_>>();
     ids.remove(rows[0].application());
     assert!(matches!(
-        equality_producer_emission_rows(&graph, &ids, &source_map),
+        equality_producer_emission_rows(&graph, &ids, &source_map, &bounds, &storage),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 
@@ -1199,7 +1210,7 @@ fn equality_emission_refuses_missing_or_duplicate_witnesses() {
     let mut duplicate_sources = source_map;
     duplicate_sources.push(rows[0].source_map_entry().clone());
     assert!(matches!(
-        equality_producer_emission_rows(&graph, &ids, &duplicate_sources),
+        equality_producer_emission_rows(&graph, &ids, &duplicate_sources, &bounds, &storage),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 
@@ -1212,7 +1223,7 @@ fn equality_emission_refuses_missing_or_duplicate_witnesses() {
         identity: "different-document".into(),
     };
     assert!(matches!(
-        equality_producer_emission_rows(&graph, &ids, &wrong_document),
+        equality_producer_emission_rows(&graph, &ids, &wrong_document, &bounds, &storage),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 
@@ -1222,7 +1233,7 @@ fn equality_emission_refuses_missing_or_duplicate_witnesses() {
         .collect::<Vec<_>>();
     mismatched_ordinal[0].ordinal = mismatched_ordinal[0].ordinal.saturating_add(1);
     assert!(matches!(
-        equality_producer_emission_rows(&graph, &ids, &mismatched_ordinal),
+        equality_producer_emission_rows(&graph, &ids, &mismatched_ordinal, &bounds, &storage),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 }
@@ -1491,6 +1502,7 @@ fn length_units() -> (
     ValueType,
     ValueType,
 ) {
+    let (bounds, storage) = crate::emit::tests::execution();
     use fsl_semantics::value::{
         admit_unit_graph, DimensionPreimage, NodeOwner, OwnerSelection, UnitPreimage,
     };
@@ -1500,11 +1512,11 @@ fn length_units() -> (
         "owner": owner,
         "qualified_declaration": ["Example", "Length"],
         "terms": [],
-    }))
+    }), &bounds, &storage)
     .expect("a base dimension");
-    let length_key = length.key().expect("a dimension declaration key");
+    let length_key = length.key(&bounds, &storage).expect("a dimension declaration key");
     let node_ref = |key: &NodeKey| {
-        fsl_foundation::node_wire::node_key_to_json(key).expect("a structural fixture key")
+        fsl_foundation::node_wire::node_key_to_json(key, &bounds, &storage).expect("a structural fixture key")
     };
     let unit = |name: &str, target: Option<NodeKey>, scale: &str| {
         UnitPreimage::from_json(json!({
@@ -1515,13 +1527,13 @@ fn length_units() -> (
             "target_unit_node_id": target.as_ref().map(node_ref),
             "scale": {"numerator": scale, "denominator": "1"},
             "offset": {"numerator": "0", "denominator": "1"},
-        }))
+        }), &bounds, &storage)
         .expect("a unit")
     };
     let metre = unit("metre", None, "1");
-    let metre_key = metre.key().expect("a unit declaration key");
+    let metre_key = metre.key(&bounds, &storage).expect("a unit declaration key");
     let kilometre = unit("kilometre", Some(metre_key.clone()), "1000");
-    let kilometre_key = kilometre.key().expect("a unit declaration key");
+    let kilometre_key = kilometre.key(&bounds, &storage).expect("a unit declaration key");
     let selection: NodeOwner = serde_json::from_value(owner).expect("an owner");
     let graph = admit_unit_graph(
         [(length, length_key)],
@@ -1530,12 +1542,12 @@ fn length_units() -> (
             (kilometre, kilometre_key.clone()),
         ],
         &OwnerSelection::new([selection]),
-    )
+     &bounds, &storage)
     .expect("the unit graph admits");
     (
-        filament_semantic_value::quantity::UnitTable::declared(&graph),
-        ValueType::Quantity(filament_exact::UnitId::declared(metre_key)),
-        ValueType::Quantity(filament_exact::UnitId::declared(kilometre_key)),
+        filament_semantic_value::quantity::UnitTable::declared(&graph, &bounds, &storage).expect("the generous fixture allowance admits"),
+        ValueType::Quantity(filament_exact::UnitId::Declared(metre_key)),
+        ValueType::Quantity(filament_exact::UnitId::Declared(kilometre_key)),
     )
 }
 
@@ -1544,7 +1556,6 @@ fn length_units() -> (
 #[trace("FR-093-AC-31", "TC-415")]
 #[test]
 fn a_converted_quantity_equality_converts_the_quantity_operand() {
-    let (units, metre, kilometre) = length_units();
     let named = |text: &str| TypeForm::name(text, SPAN);
     for (operator, suffix, converted_first) in [
         (BinaryOperator::Equal, "eq", true),
@@ -1552,6 +1563,7 @@ fn a_converted_quantity_equality_converts_the_quantity_operand() {
         (BinaryOperator::Equal, "eq", false),
         (BinaryOperator::NotEqual, "ne", false),
     ] {
+        let (units, metre, kilometre) = length_units();
         let converted = Expression::convert(named("Km"), name("a"));
         let (left, right) = if converted_first {
             (converted, name("b"))
@@ -1573,10 +1585,10 @@ fn a_converted_quantity_equality_converts_the_quantity_operand() {
             "pkg",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::default().with_units(units.clone());
+        declarations.types = TypeEnvironment::default().with_units(units);
         declarations.aliases = vec![
-            ("Length".to_owned(), metre.clone()),
-            ("Km".to_owned(), kilometre.clone()),
+            ("Length".to_owned(), metre),
+            ("Km".to_owned(), kilometre),
         ];
         declarations.functions = vec![declared];
         let graph = declarations
@@ -1635,6 +1647,7 @@ fn a_guard_over_an_integer_conversion_bounds_the_converted_operand() {
 #[trace("FR-093-AC-32", "TC-415")]
 #[test]
 fn a_guard_over_an_integer_conversion_bounds_only_what_it_states() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     for body in [
         "if convert<Integer>(x) = 4 then x else 0",
@@ -1656,7 +1669,7 @@ fn a_guard_over_an_integer_conversion_bounds_only_what_it_states() {
         let raw = parsed.source().reference().clone();
         let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
         let refused =
-            PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new())
+            PackageDeclarations::assemble(raw, "pkg".to_owned(), unit, Vec::new(), Vec::new(), &bounds, &storage)
                 .expect("the unit assembles")
                 .check(
                     CheckMode::Linked,
@@ -1718,6 +1731,7 @@ fn the_host_conversion_sources_lower_a_convert_and_read_back_verified() {
 #[ix_trace_rs::trace("QSL-1448", "IR-FR-353")]
 #[test]
 fn equality_fact_witness_rows_omit_only_foreign_package_keys() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let graph = checked_graph(
         "dimension Length; unit m : Length = rational(1, 1);\n\
          function quantity using v(a: Quantity<m>, b: Quantity<m>): Boolean pure { a = b }",
@@ -1737,7 +1751,7 @@ fn equality_fact_witness_rows_omit_only_foreign_package_keys() {
         .iter()
         .all(|row| row.structural_key().package() == rows[0].application().package()));
     assert!(matches!(
-        equality_fact_witness_rows(&graph, &HashMap::new(), &[], rows),
+        equality_fact_witness_rows(&graph, &HashMap::new(), &[], rows, &bounds, &storage),
         Err(EmitRefusal::MissingEqualityIdentityContext { .. })
     ));
 }
@@ -1767,14 +1781,14 @@ fn integer_division_operands_retain_integer_source_witnesses() {
                 EqualityFactWitness::OperandType {
                     position,
                     role: EqualityOperandTypeRole::Source,
-                } => Some((*position, row.value_type().cloned())),
+                } => Some((*position, row.value_type())),
                 _ => None,
             })
             .collect();
         for position in positions {
             assert!(
                 sources.iter().any(|(at, value_type)| *at == position
-                    && value_type == &Some(filament_exact::ValueType::Integer)),
+                    && value_type == &Some(&filament_exact::ValueType::Integer)),
                 "{body}: operand {position} keeps an Integer Source witness, got {sources:?}"
             );
         }
@@ -1807,7 +1821,7 @@ fn different_integer_division_ranges_emit_and_read_integer_source_witnesses() {
                 EqualityFactWitness::OperandType {
                     position,
                     role: EqualityOperandTypeRole::Source,
-                } if *position < 2 => Some((*position, row.value_type().cloned())),
+                } if *position < 2 => Some((*position, row.value_type())),
                 _ => None,
             })
             .collect();
@@ -1819,7 +1833,7 @@ fn different_integer_division_ranges_emit_and_read_integer_source_witnesses() {
         for position in 0..2 {
             assert!(
                 source_types.iter().any(|(at, value_type)| {
-                    *at == position && value_type == &Some(filament_exact::ValueType::Integer)
+                    *at == position && value_type == &Some(&filament_exact::ValueType::Integer)
                 }),
                 "{body}: operand {position} keeps builtin Integer, got {source_types:?}"
             );

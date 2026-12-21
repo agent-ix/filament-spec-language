@@ -112,7 +112,13 @@ impl Ord for Term {
                                 value: other_value,
                                 real: other_real,
                             },
-                        ) => value.cmp(other_value).then(real.cmp(other_real)),
+                        ) => value
+                            // A key order over the reduced parts, which
+                            // agrees with equality; never a numeric order.
+                            .numerator()
+                            .cmp(other_value.numerator())
+                            .then_with(|| value.denominator().cmp(other_value.denominator()))
+                            .then(real.cmp(other_real)),
                         (Term::App(f, xs), Term::App(g, ys)) => {
                             stack.push(Job::Lengths(xs.len(), ys.len()));
                             stack.extend(xs.iter().zip(ys).rev().map(|(x, y)| Job::Pair(x, y)));

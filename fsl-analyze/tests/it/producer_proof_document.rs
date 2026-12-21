@@ -4,7 +4,7 @@
 //! from the spec and with the checker's own reading of the same document.
 use crate::cyclic_mdp_certificate::world;
 use crate::long_run_support::limits;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::analyze::{claim_identity, cyclic_mdp_proof_document, probability_proof_document};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::{
@@ -12,10 +12,11 @@ use fsl_replay::{
     ExactProbabilityCertificateCheck as Check, ExactProbabilityValue,
     ProbabilityCertificateRule as Rule, ProbabilityObjective, ProbabilityProductKey,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    fixture_rational(numerator, denominator)
 }
 
 fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
@@ -26,13 +27,16 @@ fn produce(world: &crate::prob_world::World, name: &str) -> Vec<u8> {
     );
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
     let records = analyze_items(
         &Engines::fsl().unwrap(),
         vec![exact_probabilistic_item(
             fsl_foundation::RequestIndex::new(0),
             analysis_request,
+            crate::route::value_limits(),
         )],
-        &Cancel::new(),
+        root.bounds().cancel(),
+        &root.exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -92,7 +96,7 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
         let mut rows = vec![
             ExactProbabilityValue {
                 state: live.clone(),
-                value: value.clone(),
+                value: value.fixture_copy(),
             },
             ExactProbabilityValue {
                 state: target.clone(),
@@ -105,32 +109,37 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
         ];
         rows.sort_by(|left, right| left.state.cmp(&right.state));
         let certificate = ExactProbabilityCertificate {
-            values: rows.clone(),
+            values: rows,
         };
         let mut ranks = vec![(live.clone(), 1), (target.clone(), 0), (fail.clone(), 0)];
         ranks.sort();
-        let system = ModelSystem::new(fixture.subject().simulation).unwrap();
+        let system = ModelSystem::new(
+            fixture.subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .unwrap();
         let claim = fixture.claim("Likely");
         let item = claim_identity(claim).unwrap();
         let claims = fixture.package.checked().probabilistic_model().claims();
+        let root = crate::route::TestRoot::new();
+        let direct_exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
         let direct = cyclic_mdp_proof_document(
             &system,
             claim,
             &item,
             &certificate,
             limits(),
-            &Cancel::new(),
-            None,
+            &direct_exec,
         )
         .unwrap();
+        let ordered_exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
         let ordered = probability_proof_document(
             &system,
             claim,
             &item,
             &certificate,
             limits(),
-            &Cancel::new(),
-            None,
+            &ordered_exec,
         )
         .unwrap();
         for proof in [direct, ordered] {
@@ -138,7 +147,7 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
             let document = proof.document();
             assert!(!document.cyclic_dtmc);
             assert_eq!(document.targets, vec![target.clone()]);
-            assert_eq!(document.values, rows);
+            assert_eq!(document.values, certificate.values);
             assert_eq!(document.ranking, ranks);
             assert_eq!(document.optimization, optimization);
             assert_eq!(document.event, None);
@@ -151,7 +160,7 @@ fn the_producer_cyclic_mdp_document_carries_the_spec_ranks_and_targets() {
                 panic!("the checker accepts the producer document: {checked:?}");
             };
             assert_eq!(accepted.value(), &value);
-            let mut flat = proof.clone();
+            let mut flat = proof;
             for (state, rank) in &mut flat.document_mut().ranking {
                 if *state == live {
                     *rank = 0;
@@ -193,9 +202,15 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
         },
     ];
     rows.sort_by(|left, right| left.state.cmp(&right.state));
-    let system = ModelSystem::new(fixture.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        fixture.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let claim = fixture.claim("Likely");
     let item = claim_identity(claim).unwrap();
+    let root = crate::route::TestRoot::new();
+    let exec = fsl_analyze::exact_probabilistic::ItemExec::new(root.exec(), limits().state_edge_visits);
     assert!(matches!(
         cyclic_mdp_proof_document(
             &system,
@@ -203,8 +218,7 @@ fn values_off_the_cyclic_mdp_equations_are_refused_by_the_producer() {
             &item,
             &ExactProbabilityCertificate { values: rows },
             limits(),
-            &Cancel::new(),
-            None,
+            &exec,
         ),
         Err(fsl_replay::ProbabilityDocumentError::MalformedMember(
             "values"

@@ -4,7 +4,8 @@
 //! counterexamples' replay and its settlement, over `RegisterHistory` and
 //! `Coin`.
 
-use filament_exact::{Cancel, Undefined};
+use crate::route::TestRoot;
+use filament_exact::Undefined;
 use filament_semantic_value::catalog::{UndefinedReason, UndefinedRecord};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
@@ -23,7 +24,7 @@ use ix_trace_rs::trace;
 
 use crate::refinement_aux::{
     coin_refines, coin_refines_extended, int, register_history, Unit, World, INV, LAST, PARITY,
-    UNLIMITED, WRITES,
+    WRITES,
 };
 
 mod package_history;
@@ -37,7 +38,7 @@ fn run(world: &World<'_>) -> SafetyOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -46,7 +47,7 @@ fn run(world: &World<'_>) -> SafetyOutcome {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     safety
@@ -65,12 +66,11 @@ fn replay(
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_refinement_trace(
         &fsl_replay::RefinementReplayRequest {
-            cancel: &filament_exact::Cancel::new(),
             subject: SimulationCertificateRequest {
                 concrete_protocol_binding: None,
                 abstract_protocol_binding: None,
                 concrete: fsl_analyze::analyze::checked_subject(
-                    &world.concrete_request(UNLIMITED),
+                    &world.concrete_request(),
                     Vec::new(),
                 )
                 .expect("the native concrete subject"),
@@ -81,6 +81,7 @@ fn replay(
             retained: None,
         },
         payload,
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -91,11 +92,8 @@ fn settle(
     let certified = SimulationCertificateRequest {
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
+        concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -106,10 +104,10 @@ fn settle(
         &fsl_replay::RefinementReplayRequest {
             subject: certified,
             limits: ModelCheckLimits::default(),
-            cancel: &Cancel::new(),
             retained: None,
         },
         &mut output_admission,
+        &mut TestRoot::new().exec(),
     )
     .expect("the fixture native construction succeeds")
 }
@@ -184,16 +182,27 @@ fn a_wrong_history_update_is_refuted_at_the_first_write() {
         panic!("an abstract step is rejected");
     };
     assert_eq!((position, cause), (1, StepRejection::Postcondition));
-    let abstracted = world.abstract_system(UNLIMITED);
+    let root = TestRoot::new();
+    let mut ctx = root.exec();
+    let abstracted = world.abstract_system(&mut ctx);
     let written = abstracted
-        .expand_state(&world.abstract_state(&[("value", int(0)), ("prev", int(0))]))
+        .expand_state(
+            &world.abstract_state(&[("value", int(0)), ("prev", int(0))]),
+            &mut ctx,
+        )
         .expect("the state expands")
         .successors
         .into_iter()
         .find(|(_, reached)| {
-            abstracted.state_key_of(reached.state()).expect("a key").0
+            abstracted
+                .state_key_of(reached.state(), &crate::route::TestRoot::new().exec())
+                .expect("a key")
+                .0
                 == abstracted
-                    .state_key_of(&world.abstract_state(&[("value", int(1)), ("prev", int(0))]))
+                    .state_key_of(
+                        &world.abstract_state(&[("value", int(1)), ("prev", int(0))]),
+                        &crate::route::TestRoot::new().exec(),
+                    )
                     .expect("a key")
                     .0
         })
@@ -408,7 +417,7 @@ fn the_product_key_holds_the_candidate_set() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -417,7 +426,7 @@ fn the_product_key_holds_the_candidate_set() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     let SafetyOutcome::BoundReached { stats, .. } = safety else {
@@ -441,11 +450,8 @@ fn a_certificate_position_carries_its_history() {
     let request = SimulationCertificateRequest {
         concrete_protocol_binding: None,
         abstract_protocol_binding: None,
-        concrete: fsl_analyze::analyze::checked_subject(
-            &world.concrete_request(UNLIMITED),
-            Vec::new(),
-        )
-        .expect("the concrete input names its package"),
+        concrete: fsl_analyze::analyze::checked_subject(&world.concrete_request(), Vec::new())
+            .expect("the concrete input names its package"),
         refinement: fsl_replay::RefinementRead::name(&world.refinement()).to_owned(),
         abstract_initial: vec![world.abstract_initial()].into(),
     };
@@ -454,7 +460,7 @@ fn a_certificate_position_carries_its_history() {
             &request,
             certificate,
             &ModelCheckLimits::default(),
-            &Cancel::new(),
+            &mut TestRoot::new().exec(),
         )
         .expect("the certificate is checked")
     };
@@ -506,15 +512,16 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
     let hidden = unit.world(&coin_refines(""));
     let systems = open_systems(
         &hidden.refinement(),
-        &hidden.concrete_request(UNLIMITED),
+        &hidden.concrete_request(),
         hidden.package(),
         fsl_replay::AbstractInitial::Mapped,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the subjects open");
     assert_eq!(
         systems
             .abstract_system
-            .initial_states()
+            .initial_states(&crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .len(),
         2
@@ -527,7 +534,7 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
             spill_memory_ceiling_bytes: None,
             refinement: &hidden.refinement(),
             concrete: ModelSubject {
-                simulation: hidden.concrete_request(UNLIMITED),
+                simulation: hidden.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: hidden.package(),
@@ -536,7 +543,7 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     assert!(matches!(safety, SafetyOutcome::Holds { .. }), "{safety:?}");
@@ -552,7 +559,7 @@ fn a_hidden_side_ranges_over_the_abstract_initial_states_the_mapping_leaves_open
 fn the_open_field_assignments_count_against_the_candidate_bound() {
     let unit = Unit::coin(1);
     let world = unit.world(&coin_refines(""));
-    let mut concrete = world.concrete_request(UNLIMITED);
+    let mut concrete = world.concrete_request();
     concrete.limits.expansion = fsl_eval::simulation::model::ExpansionLimits { max_candidates: 1 };
     let RefinementOutcome { safety, liveness } = check_refinement(
         RefinementCheckRequest {
@@ -571,7 +578,7 @@ fn the_open_field_assignments_count_against_the_candidate_bound() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
     .expect("the stop is an outcome, not a refusal");
     assert!(liveness.is_none());

@@ -38,10 +38,11 @@ contract. This requirement makes the ruling checkable.
   be defined inside `fsl_jit::exec`, each a module symbol fixed at link time:
   no function pointer to a shim is held in writable frame memory. The frame
   the generated code runs over is `EntryFrame`, a typed structure defined in
-  `exec` that holds the argument handles, the meter and the call's result and stop
-  record, and holds neither a `KernelTable` nor any function pointer;
-  cancellation is polled through the meter
-  (FR-277). The one entry signature is `extern "C" fn(*const EntryFrame) -> u32`, and no
+  `exec` that holds the argument handles, caller bounds, a direct cancellation
+  handle, and the call's result and common stop record; it holds neither a
+  `KernelTable` nor any function pointer. Cancellation is polled directly at
+  FR-277's defined checkpoints, independently of bounds. The one entry
+  signature is `extern "C" fn(*const EntryFrame) -> u32`, and no
   opaque handle crosses the boundary of `exec` in its place. No `unsafe` item, and no `extern "C"` function that
   generated code calls, exists outside `exec`.
 - `tools/arch-lint` SHALL provide the check `unsafe-confinement`, run as

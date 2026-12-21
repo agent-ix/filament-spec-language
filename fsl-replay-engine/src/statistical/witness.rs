@@ -17,9 +17,9 @@
 //! replay reaches its `holds` atoms through `ModelLetters`.
 
 use filament_checked::model::task::Workload;
-use filament_exact::Cancel;
-use filament_exact::{Integer, Rational};
+use filament_exact::{Bounds, Integer, Stop, StorageBudget};
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSystem, TimedSystem, TransitionId};
 use fsl_eval::simulation::{
     replay_record, SampleStop, SampledDisagreement, SampledRecord, SampledReplay,
@@ -33,7 +33,9 @@ use vocabulary::WitnessReader;
 pub use vocabulary::{RecordedReading, WitnessReadStop, WitnessReading};
 
 use super::{SampledWitness, StatisticalProvenance, TestProvenance, WitnessValue};
-use fsl_replay_base::model_check::counterexample::{CounterexampleKind, ModelStep, TemporalCounterexample};
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, ModelStep, TemporalCounterexample,
+};
 
 /// The subject a witness replays over: the admitted system, the workload
 /// the claim runs under, and what the verdict recorded (FR-191).
@@ -48,12 +50,10 @@ pub struct WitnessReplay<'a> {
     /// The verdict's provenance: the seed, the sampler and each test's
     /// initial state and binding.
     pub provenance: &'a StatisticalProvenance,
-    /// The cancellation handle (FR-276).
-    pub cancel: &'a Cancel,
 }
 
 /// Where a replayed witness disagrees with its record (FR-193 "Replay").
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum SampledParity {
     /// A re-derived draw, a replayed step, the run end or the path
     /// probability differs.
@@ -76,7 +76,7 @@ pub enum SampledParity {
 
 /// A sampled witness's replay (FR-193 "Outputs"). It never changes the
 /// item's `measured` record, which the caller holds.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum SampledWitnessReplay {
     /// Every check agrees.
     Reproduced,
@@ -111,6 +111,10 @@ pub enum SampledWitnessRefusal {
     /// The claim could not be read on the recomputed sample.
     #[error("the claim could not be read on the recomputed sample: {0:?}")]
     Read(WitnessReadStop),
+    /// The kernel stopped the replay under the route's bounds: a cancellation
+    /// (FR-276), a deadline, a value limit or a storage limit.
+    #[error("the witness replay stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 /// `invalid_runtime_input`/`invalid-value`: a witness no subject has.
@@ -152,6 +156,8 @@ impl SampledWitnessRefusal {
         Some(match self {
             Self::NativeConstruction(stop) => stop.cause,
             Self::UnknownTest { .. } | Self::UnknownInitial { .. } => INVALID_VALUE,
+            // A kernel stop carries its own cause; a code would narrow it.
+            Self::Stopped(_) => return None,
             Self::Draw(refusal) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Record(refusal)) => refusal_code(refusal),
             Self::Read(WitnessReadStop::Sample(stop)) => stop_code(stop),
@@ -212,6 +218,7 @@ pub fn replay_sampled_witness(
     replay: &WitnessReplay<'_>,
     witness: &SampledWitness,
     reader: &mut dyn WitnessReader,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<SampledWitnessReplay, SampledWitnessRefusal> {
     let test = test_of(replay.provenance, witness)?;
     // A timed claim's reader owns the rule that starts and ends a sample's
@@ -229,7 +236,7 @@ pub fn replay_sampled_witness(
             WitnessReadStop::TimedUnsupported,
         ))?;
         let initial_count = timed
-            .initial()
+            .initial(ctx)
             .map_err(SampledWitnessRefusal::NativeConstruction)?
             .len();
         if usize::try_from(test.initial)
@@ -256,20 +263,32 @@ pub fn replay_sampled_witness(
                 )));
             }
         };
-        let recomputed = reading
-            .steps
-            .iter()
-            .fold(Rational::from_integer(Integer::one()), |product, step| {
-                product.mul(&step.probability)
-            });
+        let numbers = crate::exact_numbers::Numbers::under(ctx.bounds(), ctx.builder());
+        let mut recomputed = numbers
+            .whole(&Integer::one())
+            .map_err(SampledWitnessRefusal::Stopped)?;
+        for step in &reading.steps {
+            ctx.bounds()
+                .poll()
+                .map_err(SampledWitnessRefusal::Stopped)?;
+            recomputed = numbers
+                .mul(&recomputed, &step.probability)
+                .map_err(SampledWitnessRefusal::Stopped)?;
+        }
         if recomputed != witness.path_probability {
+            let recomputed =
+                filament_exact::StorageBox::admitted(recomputed, ctx.bounds(), ctx.builder())
+                    .map_err(SampledWitnessRefusal::Stopped)?;
             return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Draw(
                 SampledDisagreement::PathProbability { recomputed },
             )));
         }
         if reading.value.as_ref() != Some(&witness.value) {
             return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
-                recorded: Box::new(witness.value.clone()),
+                recorded: Box::new(
+                    copy_value(&witness.value, ctx.bounds(), ctx.builder())
+                        .map_err(SampledWitnessRefusal::Stopped)?,
+                ),
                 replayed: reading.value.map(Box::new),
             }));
         }
@@ -277,7 +296,7 @@ pub fn replay_sampled_witness(
     }
     let initials = replay
         .system
-        .try_initial()
+        .try_initial(ctx)
         .map_err(SampledWitnessRefusal::NativeConstruction)?;
     let start = usize::try_from(test.initial)
         .ok()
@@ -297,7 +316,7 @@ pub fn replay_sampled_witness(
             steps: &witness.steps,
             path_probability: &witness.path_probability,
         },
-        replay.cancel,
+        ctx,
     )?;
     let positions = match drawn {
         SampledReplay::Reproduced(positions) => positions,
@@ -328,7 +347,10 @@ pub fn replay_sampled_witness(
     }
     if reading.value.as_ref() != Some(&witness.value) {
         return Ok(SampledWitnessReplay::Inconclusive(SampledParity::Value {
-            recorded: Box::new(witness.value.clone()),
+            recorded: Box::new(
+                copy_value(&witness.value, ctx.bounds(), ctx.builder())
+                    .map_err(SampledWitnessRefusal::Stopped)?,
+            ),
             replayed: reading.value.map(Box::new),
         }));
     }
@@ -361,6 +383,8 @@ fn test_of<'p>(
 pub fn sampled_witness_counterexample(
     witness: &SampledWitness,
     provenance: &StatisticalProvenance,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<TemporalCounterexample, SampledWitnessRefusal> {
     let test = test_of(provenance, witness)?;
     let initial_state =
@@ -381,9 +405,11 @@ pub fn sampled_witness_counterexample(
         })
         .collect();
     let kind = match &witness.value {
-        WitnessValue::Undefined(evaluation) => {
-            CounterexampleKind::UndefinedEvaluation(evaluation.clone())
-        }
+        WitnessValue::Undefined(evaluation) => CounterexampleKind::UndefinedEvaluation(
+            evaluation
+                .copy_within(bounds, storage)
+                .map_err(SampledWitnessRefusal::Stopped)?,
+        ),
         WitnessValue::Event(_) | WitnessValue::Fraction(_) | WitnessValue::Measure(_) => {
             CounterexampleKind::Formula
         }
@@ -402,9 +428,43 @@ pub fn sampled_witness_counterexample(
     })
 }
 
+/// A copy of a recorded witness value under `bounds` and `storage`, for the
+/// parity report that names it beside the value the replay read.
+fn copy_value(
+    value: &WitnessValue,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<WitnessValue, Stop> {
+    use super::{MeasureHorizon, MeasureValue};
+    Ok(match value {
+        WitnessValue::Event(value) => WitnessValue::Event(*value),
+        WitnessValue::Fraction(value) => {
+            WitnessValue::Fraction(value.checked_copy(bounds, storage)?)
+        }
+        WitnessValue::Measure(MeasureValue::Value(value)) => {
+            WitnessValue::Measure(MeasureValue::Value(value.checked_copy(bounds, storage)?))
+        }
+        WitnessValue::Measure(MeasureValue::Censored { horizon }) => {
+            WitnessValue::Measure(MeasureValue::Censored {
+                horizon: match horizon {
+                    None => None,
+                    Some(MeasureHorizon::Steps(steps)) => Some(MeasureHorizon::Steps(*steps)),
+                    Some(MeasureHorizon::Time { value, unit }) => Some(MeasureHorizon::Time {
+                        value: value.checked_copy(bounds, storage)?,
+                        unit: unit.clone(),
+                    }),
+                },
+            })
+        }
+        WitnessValue::Undefined(evaluation) => {
+            WitnessValue::Undefined(evaluation.copy_within(bounds, storage)?)
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use filament_exact::{CancelCause, ObjectId, ObjectReference};
+    use filament_exact::CancelCause;
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_eval::simulation::model::ClauseOutcome;
     use fsl_eval::simulation::model::{NotMarkov, ScheduledIdentity};
@@ -439,14 +499,19 @@ mod tests {
     #[test]
     fn shared_family_stop_keeps_original_source_instead_of_static_code() {
         use std::sync::Arc;
-        let source = Arc::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
-            code: "unavailable_observation".into(),
-            cause: "missing-required-valuation".into(),
-            fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
-            occurrence_index: Some(3),
-            value_path: None,
-            source: None,
-        });
+        let source = fsl_foundation::semantic_incomplete::RetainedSemanticIncomplete::admit(
+            Box::new(fsl_foundation::semantic_incomplete::SemanticIncomplete {
+                code: "unavailable_observation".into(),
+                cause: "missing-required-valuation".into(),
+                fields: fsl_foundation::semantic_incomplete::IncompleteFields::Projected(None),
+                occurrence_index: Some(3),
+                value_path: None,
+                source: None,
+            }),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .expect("retain the fixture family cause");
         let refusal = SampledWitnessRefusal::Read(WitnessReadStop::FamilyIncompleteShared(
             Arc::clone(&source),
         ));
@@ -473,10 +538,10 @@ mod tests {
         );
         let transition = ScheduledIdentity {
             operation: r#""tick""#.to_owned(),
-            receiver: ObjectReference::new(
+            receiver: fsl_replay_base::test_support::fixture_object_reference(
                 fsl_replay_base::test_support::fixture_universe(1),
                 fsl_replay_base::test_support::fixture_effective(2),
-                ObjectId::new("n").expect("a key"),
+                "n",
             ),
             arguments: Vec::new(),
         };

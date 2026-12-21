@@ -6,7 +6,7 @@ use std::fmt;
 
 use crate::check::ConstraintTargetNodes;
 use filament_checked::model::protocol::{CheckedJoinPolicy, CheckedProtocolNodeKeys};
-use filament_exact::{NodeKey, PathSegment};
+use filament_exact::PathSegment;
 use filament_semantic_value::node_table::scoped;
 
 /// Keys retained by timed and protocol records join the package's node
@@ -28,9 +28,9 @@ fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
         .stack_size(512 * 1024)
         .spawn(|| {
             let mut key =
-                NodeKey::new("retained", vec![PathSegment::Text("leaf".into())], 0).unwrap();
+                crate::check::test_exact::node_key_of("retained", vec![PathSegment::Text("leaf".into())], 0).unwrap();
             for ordinal in 0..1_000 {
-                key = NodeKey::new(
+                key = crate::check::test_exact::node_key_of(
                     "retained",
                     vec![PathSegment::Text("operand".into()), PathSegment::Node(key)],
                     ordinal,
@@ -63,11 +63,11 @@ fn retained_timed_and_protocol_keys_share_one_complete_debug_table() {
                 "every distinct node is written once"
             );
             assert_eq!(text.matches("\"leaf\"").count(), 1);
-            assert!(text.contains("operation: #0"), "{text}");
-            assert!(text.contains("function: #0"), "{text}");
-            assert!(text.contains("clause: Some(#0)"), "{text}");
-            assert!(text.contains("compensations: [(0, #0)]"), "{text}");
-            assert!(text.contains("terminal: Some(#0)"), "{text}");
+            assert!(text.contains("operation: #1000"), "{text}");
+            assert!(text.contains("function: #1000"), "{text}");
+            assert!(text.contains("clause: Some(#1000)"), "{text}");
+            assert!(text.contains("compensations: [(0, #1000)]"), "{text}");
+            assert!(text.contains("terminal: Some(#1000)"), "{text}");
         })
         .unwrap()
         .join()

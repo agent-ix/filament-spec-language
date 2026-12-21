@@ -18,7 +18,7 @@
 use filament_checked::model::capability::Capability;
 use filament_checked::model::hyper::HyperForm;
 use filament_checked::model::hyper::HyperUnsupported;
-use filament_exact::{Cancel, Origin, Role, Undefined};
+use filament_exact::{Cancel, Undefined};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -35,10 +35,11 @@ use fsl_replay::{
     ModelCheckLimits, ReachedLimit, ResultLabel, RunStats, SettlementBasis, TerminalValue, Truth,
     UnavailabilityCause, UndecidedCause, EXPLICIT_STATE,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use fsl_route::reductions::Reductions;
 use fsl_route::request::items_from_requirements;
 use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, Registry};
-use fsl_semantics::check::RequirementRecord;
+use fsl_semantics::check::{RequirementMap, RequirementRecord};
 use fsl_semantics::family::{ClaimExtent, Requirements, UnsupportedItem};
 use ix_trace_rs::trace;
 
@@ -48,8 +49,7 @@ use crate::hyper_world::{non_interference, opaque, Vault, World, EQUAL_INPUTS, S
 
 fn fixture_output_admission() -> fsl_foundation::budget::OutputAdmission {
     fsl_foundation::budget::OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: 10_000_000,
-        output_bytes: 16_777_216,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     })
 }
 
@@ -87,6 +87,7 @@ fn try_settle_under(
             requested,
         },
         &mut output_owner,
+        &mut crate::route::TestRoot::with_cancel(&cancel).exec(),
     )
 }
 
@@ -130,7 +131,7 @@ fn a_counterexample_that_replays_settles_refuted_and_is_carried() {
     for world in [leaky_lockstep(), leaky_opaque()] {
         let outcome = run(&world, ModelCheckLimits::default());
         let counterexample = match &outcome {
-            HyperOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+            HyperOutcome::Violated { counterexample, .. } => crate::hyper_replay::copy_counterexample(&world, counterexample),
             other => panic!("expected a violation, got {other:?}"),
         };
         let record = settle(&world, outcome);
@@ -215,11 +216,11 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
     assert_eq!(stopped.counterexample(), None);
 
     // A counterexample of one trace more than the clause has is refused.
-    let mut extra = match &outcome {
-        HyperOutcome::Violated { counterexample, .. } => counterexample.as_ref().clone(),
+    let mut extra = match outcome {
+        HyperOutcome::Violated { counterexample, .. } => *counterexample,
         other => panic!("expected a violation, got {other:?}"),
     };
-    extra.traces.push(extra.traces[0].clone());
+    extra.traces.push(crate::hyper_replay::copy_counterexample(&world, &extra).traces.remove(0));
     let refused = settle(
         &world,
         HyperOutcome::Violated {
@@ -239,11 +240,11 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
 /// `refuted`, `decisive-counterexample`, with the
 /// `Undefined` counterexample that names `a` and `b` and the division-by-zero
 /// cause, after its replay reproduces it; the outcomes of a `match` whose
-/// reading is incomplete (FR-177-AC-6, FR-178-AC-6) settle `inconclusive`,
-/// `MatchUndetermined`.
+/// reading is cancelled (FR-177-AC-6, FR-178-AC-6) retain that Stop through
+/// settlement as incomplete.
 #[trace("TC-607", "FR-182-AC-8")]
 #[test]
-fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
+fn an_undefined_tuple_refutes_and_a_cancelled_match_stops_as_incomplete() {
     let divided = " and (if present(b.step.Vault::step.i) then q(value(b.step.Vault::step.i)) \
                    else 0) = 0";
     let world = World::new_with_kernel_function(
@@ -305,18 +306,22 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
         let record = settle(world, outcome);
         assert!(matches!(
             record.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::MatchUndetermined)
+            TerminalValue::Incomplete(IncompleteCause::Cancelled {
+                source: filament_exact::CancelCause::Requested
+            })
         ));
         assert_eq!(
             row(&record),
             (
-                ResultLabel::Inconclusive,
-                SettlementBasis::Unsettled,
-                Execution::Completed,
-                Truth::Pending,
-                Category::Inconclusive
+                ResultLabel::Failed,
+                SettlementBasis::Unavailable,
+                Execution::ResourceIncomplete,
+                Truth::Unavailable,
+                Category::Incomplete
             )
         );
+        assert_eq!(record.limit_reached(), None);
+        assert_eq!(record.count(), None);
         assert_eq!(record.counterexample(), None);
     }
 }
@@ -712,7 +717,7 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
         .find(|node| node.semantic_form() == "hyperproperty")
         .expect("the world holds a hyper clause node")
         .key();
-    let occurrence = OccurrenceKey::new(node.clone(), Origin::new(Role::new("claim"), 0));
+    let occurrence = OccurrenceKey::new(node.clone(), fixture_origin("claim", 0));
     let extent = ClaimExtent::from_domains(
         [(
             DomainKey::Node {
@@ -729,8 +734,19 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
         requirements.unsupported(),
         Some(&UnsupportedItem::HyperForm { reason })
     );
-    let record = RequirementRecord::model_claim(requirements, crate::fixture_ids::node_key([18]));
-    let records = [(occurrence, record)].into_iter().collect();
+    let record = RequirementRecord::model_claim(
+        requirements,
+        crate::fixture_ids::node_key([18]),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the requirement record fits the fixture bounds");
+    let records = RequirementMap::from_records(
+        [(occurrence, record)],
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the requirement map fits the fixture bounds");
     let mut registry = Registry::new();
     registry
         .register(
@@ -766,10 +782,12 @@ fn routed_hp4_hyper_item_settles_unsupported_requested_capability() {
         );
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let analysis_root = crate::route::TestRoot::new();
         analyze_items(
             &Engines::default(),
             vec![analyze_item],
-            &Cancel::new(),
+            analysis_root.bounds().cancel(),
+            &analysis_root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )

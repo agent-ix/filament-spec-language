@@ -11,16 +11,15 @@ mod tests {
 
     #[trace("FR-226-AC-6", "FR-226-AC-16")]
     #[test]
-    fn retained_model_record_charge_is_unchanged() {
-        assert_eq!(model_record_charge::<ModelTransition>(), 928);
-        assert_eq!(model_record_charge::<ProtocolTransition>(), 928);
+    fn retained_model_record_charge_matches_current_layout() {
+        assert_eq!(model_record_charge::<ModelTransition>(), 752);
+        assert_eq!(model_record_charge::<ProtocolTransition>(), 752);
     }
 
-    fn output_admission(limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
+    fn output_admission(_limits: AnalyzeLimits) -> fsl_foundation::budget::OutputAdmission {
         fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
+                projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
             },
         )
     }
@@ -28,6 +27,9 @@ mod tests {
     #[trace("FR-621-AC-11")]
     #[test]
     fn ordinary_sparse_reordered_records_resolve_each_detail_once() {
+        let cancel = filament_exact::Cancel::new();
+        let route_root = AnalyzeLimits::published(DeadlineSupply::Unbounded).route_root(&cancel);
+        let exec = route_root.exec();
         let indices = [5001, 7, 83].map(RequestIndex::new);
         let mut records: Vec<_> = indices
             .into_iter()
@@ -44,7 +46,7 @@ mod tests {
             .iter()
             .map(|detail| (detail.request_index, detail))
             .collect();
-        let (mut records, counterexamples) = split_records_over(records, None);
+        let (mut records, counterexamples) = split_records_over(records, None, &exec);
         let mut looked_up = Vec::new();
         let mut owner = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let document = analyze_document_routed_with_conformance(
@@ -60,6 +62,7 @@ mod tests {
                 looked_up.push(index);
                 details.get(&index).copied()
             },
+            &exec,
             &mut owner,
         )
         .unwrap();
@@ -83,106 +86,6 @@ mod tests {
         );
         for item in wire["items"].as_array().unwrap() {
             assert!(item.get("replay").is_none() && item.get("counterexample").is_none());
-        }
-    }
-
-    /// FR-226 pre-admits one terminal item before native diagnostics; the
-    /// real document writer must reuse both success and the original refusal.
-    #[trace("FR-226-AC-13", "FR-226-AC-16")]
-    #[test]
-    fn precomputed_protocol_outcome_is_admitted_once_by_the_real_document_writer() {
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
-        use fsl_replay::OutcomeItem;
-
-        let index = RequestIndex::new(0);
-        let proved_terminal = || TerminalRecord::proved(index, BackendId::new("native"), 1);
-        let mut probe = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: u64::MAX,
-            output_bytes: u64::MAX,
-        });
-        let _item = OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut probe)
-            .expect("the probe owner admits the real terminal item");
-        let (work_units, output_bytes) = (probe.work_units(), probe.output_bytes());
-
-        let mut exact = OutputAdmission::new(OutputAdmissionLimits {
-            work_units,
-            output_bytes,
-        });
-        let item = OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut exact)
-            .expect("the exact owner admits once before diagnostics");
-        let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
-        record.precomputed_outcome = Some(Ok(item));
-        let (mut records, counterexamples, _, mut precomputed) =
-            split_records_over_retaining_with_precomputed(vec![record], None);
-        let document = analyze_document_routed_with_precomputed(
-            RoutedRecordViews {
-                records: &mut records,
-                counterexamples: &counterexamples,
-                routes: &Default::default(),
-            },
-            &mut precomputed,
-            Default::default(),
-            &Default::default(),
-            &Default::default(),
-            |_| None,
-            &mut exact,
-        )
-        .expect("the canonical writer reuses the single admitted item");
-        assert_eq!(exact.work_units(), work_units);
-        assert_eq!(exact.output_bytes(), output_bytes);
-        assert_eq!(document.items().len(), 1);
-
-        for limits in [
-            OutputAdmissionLimits {
-                work_units,
-                output_bytes: output_bytes.saturating_sub(1),
-            },
-            OutputAdmissionLimits {
-                work_units: 0,
-                output_bytes,
-            },
-        ] {
-            let mut refused_owner = OutputAdmission::new(limits);
-            let refusal =
-                OutcomeItem::from_terminal_using(&mut proved_terminal(), &mut refused_owner)
-                    .expect_err("the first native admission refusal is retained");
-            assert!(matches!(
-                refusal,
-                fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { .. }
-                        | OutputAdmissionFailure::Work { .. }
-                )
-            ));
-            let refusal = OutcomeItemError::CauseProjection(refusal);
-            let refusal_debug = format!("{refusal:?}");
-            let mut record = AnalyzeRecord::of(index, terminal(proved_terminal()));
-            record.precomputed_outcome = Some(Err(refusal));
-            let (mut records, counterexamples, _, mut precomputed) =
-                split_records_over_retaining_with_precomputed(vec![record], None);
-            let returned = analyze_document_routed_with_precomputed(
-                RoutedRecordViews {
-                    records: &mut records,
-                    counterexamples: &counterexamples,
-                    routes: &Default::default(),
-                },
-                &mut precomputed,
-                Default::default(),
-                &Default::default(),
-                &Default::default(),
-                |_| None,
-                &mut refused_owner,
-            )
-            .expect_err("the document returns the original first refusal");
-            assert!(matches!(
-                returned,
-                OutcomeItemError::CauseProjection(fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { .. }
-                        | OutputAdmissionFailure::Work { .. }
-                ))
-            ));
-            assert_eq!(format!("{returned:?}"), refusal_debug);
         }
     }
 
@@ -218,12 +121,19 @@ mod tests {
             memory: Vec::new(),
             effective: Vec::new(),
         };
-        let claim = filament_semantic_value::provenance::OccurrenceKey::declaration(
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
+        let claim = match filament_semantic_value::provenance::OccurrenceKey::declaration(
             package
                 .checker_record()
                 .function_identity("marker")
                 .expect("fixture function identity"),
-        );
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(claim) => claim,
+            Err(stop) => std::panic::panic_any(stop),
+        };
         let mut temporal = request::TemporalItem::default();
         temporal.item_kind = fsl_route::request::ItemKind::RaceFreedom;
         temporal.protocol = Some(protocol.clone());
@@ -240,15 +150,15 @@ mod tests {
             form: Some(request::ItemForm::Temporal(temporal)),
         };
 
-        assert!(matches!(
-            protocol_item::model_subject_replay_route(
+        let replay_route = protocol_item::model_subject_replay_route(
                 &model,
                 &binding,
                 fsl_route::request::ItemKind::RaceFreedom,
                 Some(&protocol),
-            ),
-            Some(None)
-        ));
+                &exec,
+            )
+            .unwrap_or_else(|error| std::panic::panic_any(error));
+        assert_eq!(replay_route, Some(None));
         assert!(!claim_requires_function_invocation(
             &model,
             &binding,
@@ -277,10 +187,7 @@ mod tests {
     #[trace("FR-255-AC-49", "FSpec-FR-461-AC-16")]
     #[test]
     #[trace("FR-128-AC-20")]
-    fn replay_document_copies_preserve_bytes_and_the_cumulative_admitted_prefix() {
-        use fsl_foundation::budget::{
-            OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
-        };
+    fn replay_document_copies_preserve_bytes_and_the_cumulative_bounded_prefix() {
         let documents = [
             b"a\0b".as_slice(),
             b"\xff\x01".as_slice(),
@@ -288,51 +195,71 @@ mod tests {
         ];
         let first = std::mem::size_of::<Vec<u8>>() + 3;
         let second = std::mem::size_of::<Vec<u8>>() + 2;
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 7,
-            output_bytes: (first + second) as u64,
-        });
-        let copied = copy_replay_documents(documents[..2].iter().copied(), &mut owner)
-            .expect("exact initialized storage and copy work admit");
+
+        let cancel = filament_exact::Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: first as u64,
+                builder_bytes: (first + second) as u64,
+            },
+        );
+        let (copied, lease) = copy_replay_documents(documents[..2].iter().copied(), &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(copied.len(), 2);
         for (actual, original) in copied.iter().zip(&documents[..2]) {
             assert_eq!(actual.as_slice(), *original);
         }
         assert_ne!(copied[0].as_ptr(), documents[0].as_ptr());
-        assert_eq!(owner.work_units(), 7);
-        assert_eq!(owner.output_bytes(), (first + second) as u64);
-        let repeated = copy_replay_documents([b"".as_slice()], &mut owner)
-            .expect_err("the same request owner is already spent");
+        assert_eq!(lease.bytes(), (first + second) as u64);
+        let repeated = copy_replay_documents([b"".as_slice()], &exec)
+            .expect_err("the retained lease leaves no storage for another document");
         assert!(matches!(
             repeated,
-            fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::Work {
-                limit: 7,
-                consumed: 7,
-                requested: 1
-            })
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+                if matches!(
+                    stop,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
         ));
-        assert_eq!(owner.output_bytes(), (first + second) as u64);
-        let mut prefix_owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 100,
-            output_bytes: first as u64,
-        });
+
+        let prefix_bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let prefix_exec = fsl_replay_spine::route::route_ctx(
+            &prefix_bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: first as u64,
+                builder_bytes: (first + second - 1) as u64,
+            },
+        );
         let visited = std::cell::Cell::new(0);
         let error = copy_replay_documents(
             documents.iter().map(|bytes| {
                 visited.set(visited.get() + 1);
                 *bytes
             }),
-            &mut prefix_owner,
+            &prefix_exec,
         )
         .expect_err("the second document exceeds the exact admitted prefix");
-        assert!(
-            matches!(error, fsl_replay::ReplayRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit, consumed, requested }) if limit == first as u64 && consumed == first as u64 && requested == second as u64)
-        );
+        assert!(matches!(
+            error,
+            fsl_replay::ReplayRefusal::ValueMaterialization(stop)
+                if matches!(
+                    stop,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. }
+                    )
+                )
+        ));
         assert_eq!(visited.get(), 2);
-        assert_eq!(
-            (prefix_owner.work_units(), prefix_owner.output_bytes()),
-            (7, first as u64)
-        );
         assert_eq!(
             documents,
             [
@@ -400,6 +327,8 @@ mod tests {
         let point = function.body().location().clone();
         let path = serde_json::to_value(point.path()).expect("native point path");
         let engine = Engine::model_check().expect("the original EN-1 manifest registers");
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         for atom in [false, true] {
             for location in [None, Some(point.clone())] {
                 let located = location.is_some();
@@ -410,6 +339,7 @@ mod tests {
                 let refusal = if atom {
                     items::model_refusal(
                         crate::model_check::refusal::ModelCheckRefusal::AtomRefused(original),
+                        &exec,
                     )
                 } else {
                     items::native_evaluation(original)
@@ -420,6 +350,7 @@ mod tests {
                     &engine,
                     EngineReport::Refused(refusal),
                     &mut output_admission,
+                    &exec,
                 )
                 .expect("the original allocation source is only forwarded");
                 let terminal = match &mut record.settlement {
@@ -440,6 +371,10 @@ mod tests {
                 .with_items(vec![fsl_replay::OutcomeItem::from_terminal_using(
                     terminal,
                     &mut output_admission,
+                    &fsl_foundation::identity_text::WireLimits::new(
+                        exec.bounds(),
+                        exec.builder(),
+                    ),
                 )
                 .expect("the declared owner admits the original native point")]);
                 let wire: serde_json::Value = serde_json::from_slice(
@@ -570,22 +505,9 @@ mod tests {
         let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(output_limits);
         let request = Cancel::new();
-        let _counting = request.count_charges();
         let grant = DiagnosticGrant {
-            retained_bytes: 0,
-            scalar_limits: ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 2,
-                result_units: 0,
-                projection_bytes: 0,
-            },
+            retained_bytes: 2,
+            scalar_limits: crate::test_context::value_limits(),
             max_candidates: 0,
         };
         let observations = std::cell::RefCell::new(Vec::<(
@@ -608,12 +530,7 @@ mod tests {
                         let context = context.expect("the actual request owner");
                         let arena = std::ptr::from_ref(context.load_buffering) as *const ();
                         let owner = context.load_buffering.diagnostic_budget();
-                        let result = owner.charge(
-                            filament_exact::Charge::new(
-                                filament_exact::ChargePoint::CollectionVisit,
-                            )
-                            .work(filament_exact::Integer::one()),
-                        );
+                        let result = owner.retain(1);
                         observations.borrow_mut().push((
                             owner.clone(),
                             arena,
@@ -633,10 +550,13 @@ mod tests {
         engines
             .with(engine_all("native"))
             .expect("one registered engine");
+        let root = crate::test_context::TestRoot::with_cancel(&request);
+        let exec = root.exec();
         let records = analyze_items_with_diagnostics(
             &engines,
             items,
             &request,
+            &exec,
             CertificationPolicy::AdmitAny,
             Some(grant),
             &mut output_admission,
@@ -651,17 +571,13 @@ mod tests {
             .iter()
             .all(|(_, arena, _, _)| std::ptr::eq(*arena, observations[0].1)));
         assert!(observations[0].3.is_ok() && observations[1].3.is_ok());
-        assert_eq!(observations[0].2.work_units, 1);
-        assert_eq!(observations[1].2.work_units, 2);
-        assert_eq!(observations[2].2.work_units, 2);
-        assert!(matches!(&observations[2].3,
-            Err(fsl_foundation::budget::BudgetStop::Accounting(denied))
-                if denied.limit_kind == filament_exact::LimitKind::WorkUnits
-                && denied.limit == 2 && denied.consumed == 2
+        assert_eq!(observations[0].2.retained_bytes, 1);
+        assert_eq!(observations[1].2.retained_bytes, 2);
+        assert_eq!(observations[2].2.retained_bytes, 2);
+        assert!(matches!(
+            &observations[2].3,
+            Err(fsl_foundation::budget::BudgetStop::Limit(_))
         ));
-        assert!(observations
-            .iter()
-            .all(|(_, _, usage, _)| usage.retained_bytes == 0));
         assert_eq!(
             records
                 .iter()
@@ -674,7 +590,6 @@ mod tests {
             ]
         );
         assert_eq!(request.tripped(), None);
-        assert_eq!(request.charges(), 0);
     }
 
     #[trace("FSpec-FR-520-AC-11", "FSpec-FR-331-AC-81")]
@@ -717,6 +632,7 @@ mod tests {
             &engines,
             inactive,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -743,6 +659,7 @@ mod tests {
             &engines,
             active,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -761,19 +678,7 @@ mod tests {
         let active = vec![required(9, "native"), quiet];
         let zero = fsl_foundation::budget::DiagnosticGrant {
             retained_bytes: 0,
-            scalar_limits: ScalarLimits {
-                integer_bits: 0,
-                decimal_digits: 0,
-                scale_expansion: 0,
-                text_input_bytes: 0,
-                text_scalars: 0,
-                normalized_scalars: 0,
-                unit_edges: 0,
-                value_occurrences: 0,
-                work_units: 0,
-                result_units: 0,
-                projection_bytes: 0,
-            },
+            scalar_limits: crate::test_context::value_limits(),
             max_candidates: 0,
         };
         diagnostics::admit_request(&engines, &active, Some(&zero))
@@ -782,6 +687,7 @@ mod tests {
             &engines,
             active,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             CertificationPolicy::AdmitAny,
             Some(zero),
             &mut output_admission,
@@ -845,6 +751,8 @@ mod tests {
         let engine = engine("conformance", Capability::GlobalConformance);
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(limits);
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let mut record = settle(
             index,
             Capability::GlobalConformance,
@@ -860,6 +768,7 @@ mod tests {
                 },
             )),
             &mut output_admission,
+            &exec,
         )
         .expect("the conformance report settles");
         assert!(record.protocol_conformance.is_none());
@@ -886,6 +795,8 @@ mod tests {
             panic!("the conformance report settles with a terminal record");
         };
         let mut records = [*settled];
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
                 records: &mut records,
@@ -896,6 +807,7 @@ mod tests {
             &shared,
             &std::collections::BTreeMap::new(),
             |_| None,
+            &exec,
             &mut output_admission,
         )
         .unwrap();
@@ -962,12 +874,9 @@ mod tests {
             replay: None,
             prefixes: None,
         };
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000,
-                output_bytes: 1_000_000,
-            },
-        );
+        let mut output_admission = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
                 records: &mut [terminal],
@@ -978,6 +887,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             |_| None,
+            &exec,
             &mut output_admission,
         )
         .expect("the settled item serializes");
@@ -1007,12 +917,9 @@ mod tests {
                 .into_iter()
                 .collect(),
         );
-        let mut output_admission = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 10_000,
-                output_bytes: 1_000_000,
-            },
-        );
+        let mut output_admission = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
+        let route_root = crate::test_context::TestRoot::new();
+        let exec = route_root.exec();
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
                 records: &mut [terminal],
@@ -1023,6 +930,7 @@ mod tests {
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             |_| None,
+            &exec,
             &mut output_admission,
         )
         .expect("the declined item serializes");
@@ -1117,6 +1025,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1194,6 +1103,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1278,6 +1188,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1325,6 +1236,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1351,6 +1263,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1416,6 +1329,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1483,6 +1397,7 @@ mod tests {
             &engines,
             items,
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1523,6 +1438,7 @@ mod tests {
                 &Engines::default(),
                 vec![AnalyzeItem::unadapted(RequestIndex::new(7), kind, None)],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -1642,6 +1558,7 @@ mod tests {
                 &ran,
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1674,15 +1591,20 @@ mod tests {
         let capacity = records.capacity();
         let denied_terminal =
             records[1].terminal().expect("original terminal") as *const TerminalRecord;
-        let mut owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: 32,
-                output_bytes: 0,
+        let cancel = Cancel::new();
+        let bounds = fsl_replay_spine::route::route_bounds(
+            crate::test_context::value_limits(),
+            &cancel,
+        );
+        let exec = fsl_replay_spine::route::route_ctx(
+            &bounds,
+            filament_eval::StorageLimits {
+                pending_bytes: 0,
+                builder_bytes: 0,
             },
         );
-        let error =
-            apply_certification_policy(CertificationPolicy::RequireCertified, records, &mut owner)
-                .expect_err("the actual owner denies retaining the original uncertified proof");
+        let error = apply_certification_policy(CertificationPolicy::RequireCertified, records, &exec)
+            .expect_err("the actual storage bound denies retaining the original uncertified proof");
         let AnalyzeRefusal::CertificationRetention { records, failure } = error else {
             panic!("policy admission must retain the original request records");
         };
@@ -1709,9 +1631,12 @@ mod tests {
             records[2].terminal().expect("last record").value(),
             TerminalValue::Failed
         ));
-        assert!(
-            matches!(failure, fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { limit: 0, consumed: 0, requested } if requested > 0)
-        );
+        assert!(matches!(
+            failure,
+            filament_exact::Stop::Physical(
+                filament_exact::PhysicalStop::WorkspaceLimit { .. }
+            )
+        ));
     }
 
     /// FR-1052 (TC-3240): the library batch entry settles an uncertified
@@ -1750,6 +1675,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 certification,
                 &mut output_admission,
             )
@@ -1805,6 +1731,7 @@ mod tests {
                 &ran,
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1830,6 +1757,7 @@ mod tests {
                 &ran,
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1875,6 +1803,7 @@ mod tests {
                 ),
             ],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1901,16 +1830,26 @@ mod tests {
             .expect("first");
         let ran = std::cell::Cell::new(false);
         let mut written = |item: AnalyzeItem<'_>| {
+            let route_root = crate::test_context::TestRoot::new();
+            let exec = route_root.exec();
             let records = analyze_items(
                 &engines,
                 vec![item],
                 &Cancel::new(),
+                &exec,
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
             .expect("the declared fixture request admits");
             let records = terminal_records(records);
-            OutcomeItem::wire_from_terminal_using(&records[0], &mut output_admission)
+            OutcomeItem::wire_from_terminal_using(
+                &records[0],
+                &mut output_admission,
+                &fsl_foundation::identity_text::WireLimits::new(
+                    exec.bounds(),
+                    exec.builder(),
+                ),
+            )
                 .expect("the declared output owner admits the original terminal")
         };
 
@@ -1991,6 +1930,8 @@ mod tests {
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
+        let route_root = crate::test_context::TestRoot::new();
+        let route_exec = route_root.exec();
         let mut write = |available| {
             let item = refusing(|| Refusal::RequiresBound).operation_contract_extent(
                 Capability::OperationContract,
@@ -2003,6 +1944,7 @@ mod tests {
                     &engines,
                     vec![item],
                     &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -2012,6 +1954,7 @@ mod tests {
             let document = analyze_document(
                 std::slice::from_mut(&mut record),
                 &[],
+                &route_exec,
                 &mut output_admission,
             )
             .expect("the disposed analyzer record serializes");
@@ -2114,6 +2057,8 @@ mod tests {
         engines
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
+        let route_root = crate::test_context::TestRoot::new();
+        let route_exec = route_root.exec();
         let diagnostic = unsupported_kind(Capability::OperationContract);
         let item = refusing(|| {
             Refusal::Failed(CatalogCode::new(
@@ -2127,6 +2072,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2136,6 +2082,7 @@ mod tests {
         let document = analyze_document(
             std::slice::from_mut(&mut record),
             &[],
+            &route_exec,
             &mut output_admission,
         )
         .expect("the negotiated disposition serializes");
@@ -2220,6 +2167,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2256,6 +2204,7 @@ mod tests {
                 &engines,
                 vec![item],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2290,15 +2239,18 @@ mod tests {
             .with(engine("test-a", Capability::OperationContract))
             .expect("first");
         let expected = bound.clone();
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         let refused = move || {
             items::protocol_refusal(crate::model_check::ModelCheckRefusal::RequiresBound(
                 expected.clone(),
-            ))
+            ), &exec)
         };
         let records = analyze_items(
             &engines,
             vec![refusing(refused)],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2339,6 +2291,7 @@ mod tests {
                 &engines,
                 vec![refusing(refusal)],
                 &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2431,6 +2384,7 @@ mod tests {
             &engines,
             vec![refusing(move || Refusal::Failed(wrong))],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2474,6 +2428,7 @@ mod tests {
             &engines,
             vec![item(0, |_| failed())],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2510,10 +2465,14 @@ mod tests {
                 failed()
             }),
         ];
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
         let records = analyze_items(
             &engines,
             items,
             &cancel,
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2525,6 +2484,7 @@ mod tests {
             OutcomeItem::wire_from_terminal_using(
                 records[0].terminal().expect("the actual item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the actual full terminal wire is admitted"),
             OutcomeItem::wire_from_terminal_using(
@@ -2532,6 +2492,7 @@ mod tests {
                     .terminal()
                     .expect("the control item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the control full terminal wire is admitted"),
         );
@@ -2546,10 +2507,10 @@ mod tests {
         assert!(!third_ran.get());
     }
     /// FR-621-AC-37: an engine refusal that settles as a disposition, followed
-    /// by a verdict-phase cancel, still yields a valid result-settled accounting.
+    /// by a verdict-phase cancel, settles the item incomplete.
     #[trace("FR-621-AC-37")]
     #[test]
-    fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_result_accounting() {
+    fn a_verdict_phase_cancel_after_a_disposition_refusal_keeps_the_cancel_stop() {
         let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let mut output_admission = output_admission(output_limits);
         let mut engines = Engines::default();
@@ -2573,6 +2534,7 @@ mod tests {
             &engines,
             vec![item],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2584,65 +2546,6 @@ mod tests {
                 source: CancelCause::Requested,
             }))
         ));
-        let accounting = (*records[0].accounting).as_ref().expect("valid accounting");
-        assert_eq!(
-            accounting.settled_by(),
-            fsl_replay::outcome::accounting::AccountingSettlement::Result
-        );
-        assert!(accounting.tool().is_some());
-    }
-    /// FR-621-AC-37: a cancellation observed after the engine ran settles the
-    /// item incomplete but keeps the engine's limits and tool in its accounting.
-    #[trace("FR-621-AC-37")]
-    #[test]
-    fn a_verdict_phase_cancel_keeps_the_engine_accounting() {
-        let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        let mut output_admission = output_admission(output_limits);
-        let mut engines = Engines::default();
-        engines.with(engine_all("test-all")).expect("one engine");
-        let item = AnalyzeItem::new(
-            RequestIndex::new(0),
-            Capability::OperationContract,
-            Some(DeclarationFamily::StateModel),
-            Mode::Bounded,
-            "test-all",
-            |cancel: &Cancel| {
-                cancel.cancel(CancelCause::Requested);
-                assert!(cancel.poll(), "the item's last charge sees the cancel");
-                let mut accounting = fsl_replay::outcome::accounting::ItemAccounting::new(
-                    RequestIndex::new(0),
-                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
-                );
-                if let Ok(owner) = accounting.as_mut() {
-                    owner.set_limit("max_states", 7).expect("a valid limit");
-                }
-                EngineReport::Accounted {
-                    original: Box::new(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                        "runtime_invariant",
-                        "established-invariant-broken",
-                    )))),
-                    accounting: Box::new(accounting),
-                }
-            },
-        );
-        let records = analyze_items(
-            &engines,
-            vec![item],
-            &Cancel::new(),
-            fsl_replay::CertificationPolicy::AdmitAny,
-            &mut output_admission,
-        )
-        .expect("the declared fixture request admits");
-
-        assert!(matches!(
-            records[0].terminal().map(TerminalRecord::value),
-            Some(TerminalValue::Incomplete(IncompleteCause::Cancelled {
-                source: CancelCause::Requested,
-            }))
-        ));
-        let accounting = (*records[0].accounting).as_ref().expect("accounting");
-        assert_eq!(accounting.configured_limit("max_states"), Some(7));
-        assert!(accounting.tool().is_some());
     }
 
     #[trace("FR-226-AC-13", "FR-276-AC-4")]
@@ -2656,7 +2559,15 @@ mod tests {
         };
         use fsl_semantics::model::intake::admit_unit;
 
-        let packages = package_input(std::iter::empty::<&[u8]>()).expect("empty domain input");
+        let request = Cancel::new();
+        let root = crate::test_context::TestRoot::with_cancel(&request);
+        let mut context = root.exec();
+        let packages = package_input(
+            std::iter::empty::<&[u8]>(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("empty domain input");
         let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
         let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
         let parsed = fsl_cst::parse(
@@ -2674,6 +2585,8 @@ mod tests {
             &unit.selections().models,
             &packages,
             limits.subject.normalization,
+            context.bounds(),
+            context.builder(),
         )
         .expect("fixture declares no model imports");
         let graph = fsl_semantics::check::PackageDeclarations::assemble(
@@ -2682,6 +2595,8 @@ mod tests {
             unit,
             models,
             Vec::new(),
+            context.bounds(),
+            context.builder(),
         )
         .expect("fixture assembles")
         .check(
@@ -2728,13 +2643,7 @@ mod tests {
             max_messages: None,
             max_live_instances: None,
         };
-        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: limits.subject.meter.work_units,
-                output_bytes: limits.subject.emit.output_bytes,
-            },
-        );
-        let request = Cancel::new();
+        let mut output_owner = output_admission(limits);
         let record = fsl_replay::settle_protocol_verdict_before_diagnostics(
             ModelCheckOutcome::Stopped {
                 cause: IncompleteCause::ResourceExhausted,
@@ -2751,9 +2660,9 @@ mod tests {
                         "stopped-verdict-must-not-demand-replay",
                     ),
                 )),
-                cancel: &request,
             },
             &mut output_owner,
+            &mut context,
         )
         .expect("the original verdict settles");
         let snapshot = record
@@ -2771,13 +2680,23 @@ mod tests {
             identity: "recording".to_owned(),
         };
         let report = report.with_recording_identity(Some(&identity));
+        let role = filament_exact::Role::construct(
+            "claim".to_owned(),
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("a bounded claim role");
+        let origin = filament_exact::Origin::construct(
+            role,
+            0,
+            context.bounds(),
+            context.builder(),
+        )
+        .expect("a bounded claim origin");
         let report = reference_output::consuming_use(
             report,
             fsl_package::occurrence_source::UseSourceRefusal::SizeOverflow,
-            &OccurrenceKey::new(
-                crate::test_ids::node_key(b"claim"),
-                filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
-            ),
+            &OccurrenceKey::new(crate::test_ids::node_key(b"claim"), origin),
         );
         request.cancel(CancelCause::Deadline);
         assert!(request.poll());
@@ -2814,10 +2733,14 @@ mod tests {
                 failed()
             },
         );
+        let root = crate::test_context::TestRoot::with_cancel(&cancel);
+        let exec = root.exec();
+        let wire = fsl_foundation::identity_text::WireLimits::new(exec.bounds(), exec.builder());
         let records = analyze_items(
             &engines,
             vec![item],
             &cancel,
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2836,6 +2759,7 @@ mod tests {
                 |_| failed(),
             )],
             &Cancel::new(),
+            &crate::test_context::TestRoot::new().exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2844,6 +2768,7 @@ mod tests {
             OutcomeItem::wire_from_terminal_using(
                 records[0].terminal().expect("the actual item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the actual full terminal wire is admitted"),
             OutcomeItem::wire_from_terminal_using(
@@ -2851,6 +2776,7 @@ mod tests {
                     .terminal()
                     .expect("the control item is terminal"),
                 &mut output_admission,
+                &wire,
             )
             .expect("the control full terminal wire is admitted"),
         );

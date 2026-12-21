@@ -23,7 +23,8 @@ fn binding<'a>(
     field: &str,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<&'a filament_contract_model::CheckedTerm, TaskInputRefusal> {
-    use filament_contract_model::{CheckedTerm, NativeJoinChargeKind::Work};
+    use crate::native_row::NativeChargeKind::Work;
+    use filament_contract_model::CheckedTerm;
     let CheckedTerm::Aggregate { members, .. } = body else {
         return Err(PackageTaskRefusal::Shape.into());
     };
@@ -74,7 +75,7 @@ pub(super) fn time_type<'a>(
     let CheckedTerm::Aggregate { members, .. } = binding(claim.body(), "tasks", funding)? else {
         return Err(PackageTaskRefusal::Shape.into());
     };
-    funding.charge(filament_contract_model::NativeJoinChargeKind::Work, 1)?;
+    funding.charge(crate::native_row::NativeChargeKind::Work, 1)?;
     let first = members.first().ok_or(PackageTaskRefusal::Shape)?;
     let CheckedTerm::Literal { type_id, .. } = binding(first, "deadline", funding)? else {
         return Err(PackageTaskRefusal::Shape.into());
@@ -94,10 +95,8 @@ pub(super) fn task_set(
     dimension_node: Option<NodeKey>,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<CheckedTaskSet, TaskInputRefusal> {
-    use filament_contract_model::{
-        CheckedTerm,
-        NativeJoinChargeKind::{Storage, Work},
-    };
+    use crate::native_row::NativeChargeKind::{Storage, Work};
+    use filament_contract_model::CheckedTerm;
     let CheckedTerm::Aggregate {
         members: task_bodies,
         ..
@@ -183,7 +182,7 @@ pub(super) fn schedule_claim(
     node: NodeKey,
     funding: &mut TaskFunding<'_, '_>,
 ) -> Result<CheckedScheduleClaim, TaskInputRefusal> {
-    use filament_contract_model::NativeJoinChargeKind::{Storage, Work};
+    use crate::native_row::NativeChargeKind::{Storage, Work};
     funding.charge(Work, 1)?;
     let policy = match claim.policy() {
         CheckedSchedulingPolicy::FixedPriority => SchedulingPolicy::FixedPriority,

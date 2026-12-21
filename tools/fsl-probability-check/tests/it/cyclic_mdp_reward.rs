@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Finite MDP reward evidence checked in an analyzer-free process.
 use super::bounded::{
-    alter_keys, check_kernel_document, document, mutate, replace_kernel_source_and_rebind,
-    request_with, request_with_accounting, run,
+    alter_keys, check_kernel_document, document, mutate, try_replace_kernel_source_and_rebind,
+    try_request_with, try_replace_source, run,
 };
-use fsl_analyze::analyze::{
-    exact_work_checkpoints, reset_exact_work_checkpoints, AnalysisSettlement,
-};
+use filament_exact::Stop;
+use fsl_analyze::analyze::AnalysisSettlement;
 use fsl_analyze::exact_probabilistic::ExactProbLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 const DOMAIN: &[u8] = include_bytes!("../fixtures/reward.semantic-ir.json");
 const SNAPSHOT: &[u8] = include_bytes!("../fixtures/link.snapshot.json");
-// This forgery fixture pays for production and the in-process certificate
-// check. The separate default-bound control retains the published allowance.
-const MIXED_INFINITE_WORK: u64 = 10_000_000;
 fn source(wait: bool, a: &str, b: &str, bound: &str, target: &str) -> String {
     let apost = if wait {
         "self.attempts = 0 and not self.delivered"
@@ -28,11 +24,10 @@ fn source(wait: bool, a: &str, b: &str, bound: &str, target: &str) -> String {
     };
     format!("language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nprofile inf = \"filament.temporal.infinite-trace/v1\";\nmodel M = \"test/link\";\npre A using v on M::Msg::send_a {{ self.attempts = 0 }}\npost AD using v on M::Msg::send_a {{ {apost} }}\npre B using v on M::Msg::send_b {{ self.attempts = 0 }}\npost BD using v on M::Msg::send_b {{ {bpost} }}\npre C using v on M::Msg::send_c {{ self.attempts > 0 }}\npost CD using v on M::Msg::send_c {{ self.attempts - (if pre(self.attempts) = 1 then 2 else 1) = 0 and self.delivered }}\nrandom Msg::send_a(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_b(lost) ~ {{ true: 1, false: 1 }};\nrandom Msg::send_c(lost) ~ {{ true: 1, false: 1 }};\nreward cost on Msg::send_a = {a};\nreward cost on Msg::send_b = {b};\nreward cost on Msg::send_c = 100;\nprobabilistic Likely using inf on M over (m: M::Msg) under every scheduler on origin {{ expected accumulate cost until holds({target}) {bound} }}\n")
 }
-fn proof(source: &str) -> Value {
-    let (request, settlement) = request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN);
-    request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}\n{source}"))
+fn proof(source: &str) -> Result<Value, Stop> {
+    let (request, settlement) = try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)?;
+    Ok(request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}\n{source}")))
 }
-use super::bounded::replace_source;
 fn non_target(doc: &Value) -> Value {
     doc["values"]
         .as_array()
@@ -49,13 +44,13 @@ fn non_target(doc: &Value) -> Value {
 }
 #[trace("TC-1405", "FR-201-AC-43", "FR-201-AC-45")]
 #[test]
-fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() {
+fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() -> Result<(), Stop> {
     for (bound, value, miss) in [
         (">= 2", "2", ">= rational(5,2)"),
         ("<= 4", "4", "<= rational(7,2)"),
     ] {
         let src = source(false, "1", "2", bound, "m.delivered");
-        let request = proof(&src);
+        let request = proof(&src)?;
         let doc = document(&request);
         assert_eq!(
             doc["objective"]["profile"],
@@ -66,10 +61,10 @@ fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() {
         assert_eq!(code, 0, "{out}");
         assert_eq!(out["value"], json!({"numerator":value,"denominator":"1"}));
         let mut stricter = request.clone();
-        replace_source(&mut stricter, &source(false, "1", "2", miss, "m.delivered"));
+        try_replace_source(&mut stricter, &source(false, "1", "2", miss, "m.delivered"))?;
         assert_eq!(run(&stricter).1["rule"], "threshold-missed");
         let mut changed = request.clone();
-        replace_source(
+        try_replace_source(
             &mut changed,
             &source(
                 false,
@@ -78,10 +73,10 @@ fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() {
                 bound,
                 "m.delivered",
             ),
-        );
+        )?;
         assert_eq!(run(&changed).1["rule"], "inequality-fails");
         let mut post_b = request.clone();
-        replace_kernel_source_and_rebind(
+        try_replace_kernel_source_and_rebind(
             &mut post_b,
             &(source(
                 false,
@@ -90,7 +85,7 @@ fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() {
                 bound,
                 "if m.attempts = 2 then (partial_remainder(0) = 0) else m.delivered",
             ) + "\nfunction partial_remainder using v(x: Integer): Integer pure { 1 mod x }\n"),
-        );
+        )?;
         let output = check_kernel_document(&post_b, &filament_exact::Cancel::new());
         assert!(
             matches!(
@@ -107,11 +102,12 @@ fn same_distribution_distinct_costs_check_both_extrema_and_thresholds() {
         assert_eq!(refused["status"], "refused", "{refused}");
         assert!(refused.get("value").is_none());
     }
+    Ok(())
 }
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
 #[test]
-fn zero_wait_cannot_justify_tight_minimum_or_universal_maximum_progress() {
-    let request = proof(&source(true, "0", "1", ">= 1", "m.delivered"));
+fn zero_wait_cannot_justify_tight_minimum_or_universal_maximum_progress() -> Result<(), Stop> {
+    let request = proof(&source(true, "0", "1", ">= 1", "m.delivered"))?;
     assert_eq!(run(&request).0, 0);
     let initial = non_target(&document(&request));
     for (n, d) in [("0", "1"), ("1", "2")] {
@@ -130,23 +126,24 @@ fn zero_wait_cannot_justify_tight_minimum_or_universal_maximum_progress() {
     let mut false_max = mutate(&request, |doc| {
         doc["objective"]["optimization"] = json!("maximum")
     });
-    replace_source(
+    try_replace_source(
         &mut false_max,
         &source(true, "0", "1", "<= 1", "m.delivered"),
-    );
+    )?;
     assert_eq!(run(&false_max).1["rule"], "rank-broken");
-    let (native, settlement) = request_with(
+    let (native, settlement) = try_request_with(
         &source(true, "0", "1", "<= 1", "m.delivered"),
         SNAPSHOT,
         ExactProbLimits::default(),
         DOMAIN,
-    );
+    )?;
     assert!(native.is_none(), "{settlement:?}");
+    Ok(())
 }
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
 #[test]
-fn proper_zero_reward_keeps_positive_rank_and_strict_rows_are_closed() {
-    let request = proof(&source(false, "0", "0", "<= 0", "m.delivered"));
+fn proper_zero_reward_keeps_positive_rank_and_strict_rows_are_closed() -> Result<(), Stop> {
+    let request = proof(&source(false, "0", "0", "<= 0", "m.delivered"))?;
     assert_eq!(run(&request).0, 0);
     let initial = non_target(&document(&request));
     let zero_rank = mutate(&request, |doc| {
@@ -177,6 +174,7 @@ fn proper_zero_reward_keeps_positive_rank_and_strict_rows_are_closed() {
         assert_ne!(run(&bad).0, 0);
     }
     assert_eq!(run(&request).0, 0);
+    Ok(())
 }
 
 fn mixed_infinite_base() -> String {
@@ -197,48 +195,30 @@ fn mixed_infinite_base() -> String {
 
 #[trace("FR-255-AC-23", "FR-201-AC-46")]
 #[test]
-fn mixed_infinite_base_preserves_the_default_work_limit() {
-    reset_exact_work_checkpoints();
-    let (request, settlement) = request_with(
-        &mixed_infinite_base(),
-        SNAPSHOT,
-        ExactProbLimits::default(),
-        DOMAIN,
-    );
-    eprintln!("default base: {:?}", exact_work_checkpoints());
+fn mixed_infinite_base_stops_at_the_state_edge_visit_limit() -> Result<(), Stop> {
+    let limits = ExactProbLimits {
+        max_state_edge_visits: 1,
+        ..ExactProbLimits::default()
+    };
+    let (request, settlement) = try_request_with(&mixed_infinite_base(), SNAPSHOT, limits, DOMAIN)?;
     assert!(request.is_none(), "{settlement:?}");
     let AnalysisSettlement::Terminal(record) = settlement else {
-        panic!("the default work stop is terminal: {settlement:?}");
+        panic!("the visit-limit stop is terminal: {settlement:?}");
     };
     assert!(
         matches!(
             record.value(),
-            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
-                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
-                    counter: filament_exact::LimitKind::WorkUnits
-                },
-                value: 1_000_000,
-                ..
-            })
+            fsl_replay::TerminalValue::Incomplete(fsl_replay::IncompleteCause::Stopped { stop })
+                if stop.setting == Some("exact_prob.max_state_edge_visits")
+                    && stop.bound == Some(1)
         ),
         "{record:?}"
     );
+    Ok(())
 }
 
-fn mixed_request(source: &str, label: &str) -> (Option<Value>, AnalysisSettlement) {
-    let mut accounting = fsl_replay::AccountingLimits::default().0;
-    accounting.work_units = MIXED_INFINITE_WORK;
-    reset_exact_work_checkpoints();
-    let result = request_with_accounting(
-        source,
-        SNAPSHOT,
-        ExactProbLimits::default(),
-        DOMAIN,
-        accounting,
-        false,
-    );
-    eprintln!("{label}: {:?}", exact_work_checkpoints());
-    result
+fn mixed_request(source: &str, _label: &str) -> Result<(Option<Value>, AnalysisSettlement), Stop> {
+    try_request_with(source, SNAPSHOT, ExactProbLimits::default(), DOMAIN)
 }
 
 fn assert_mixed_native_proof(
@@ -246,7 +226,7 @@ fn assert_mixed_native_proof(
     settlement: &AnalysisSettlement,
     trap: &Value,
     label: &str,
-) {
+) -> Result<(), Stop> {
     assert_eq!(request["limits"]["stages"], json!({}));
     let AnalysisSettlement::Terminal(record) = settlement else {
         panic!("a mixed-infinity minimum has a checked proof: {settlement:?}");
@@ -258,10 +238,8 @@ fn assert_mixed_native_proof(
     else {
         panic!("a mixed-infinity minimum is exactly one: {settlement:?}");
     };
-    assert_eq!(
-        value.value(),
-        &filament_exact::Rational::from_integer(1_i64.into())
-    );
+    let one = super::fixture_rational(1, 1)?;
+    assert_eq!(value.value(), &one);
     let doc = document(request);
     let rows = doc["values"].as_array().unwrap();
     assert_eq!(rows.len(), 3);
@@ -280,13 +258,15 @@ fn assert_mixed_native_proof(
     );
     assert_eq!(code, 0, "{checked}");
     assert_eq!(checked["value"], json!({"numerator":"1","denominator":"1"}));
+    Ok(())
 }
 
 #[trace("TC-1405", "FR-201-AC-44", "FR-201-AC-45")]
 #[test]
-fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs() {
+fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
+) -> Result<(), Stop> {
     let base = mixed_infinite_base();
-    let (request, settlement) = mixed_request(&base, "finite base");
+    let (request, settlement) = mixed_request(&base, "finite base")?;
     let request = request.unwrap_or_else(|| panic!("expected finite reward proof: {settlement:?}"));
     assert_eq!(request["limits"]["stages"], json!({}));
     assert_eq!(document(&request)["values"].as_array().unwrap().len(), 3);
@@ -312,10 +292,10 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         } else {
             "zero-cost self trap"
         };
-        let (native, settlement) = mixed_request(&src, label);
+        let (native, settlement) = mixed_request(&src, label)?;
         let native =
             native.unwrap_or_else(|| panic!("expected mixed-infinity proof: {settlement:?}"));
-        assert_mixed_native_proof(&native, &settlement, &trap, label);
+        assert_mixed_native_proof(&native, &settlement, &trap, label)?;
         let mut forged = mutate(&request, |d| {
             for row in d["values"].as_array_mut().unwrap() {
                 if row["state"] == trap {
@@ -323,7 +303,7 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
                 }
             }
         });
-        replace_source(&mut forged, &src);
+        try_replace_source(&mut forged, &src)?;
         let (code, out) = run(&forged);
         assert_eq!(code, 1, "{out}");
         eprintln!(
@@ -346,14 +326,15 @@ fn mixed_infinite_minimum_and_false_terminal_forgery_never_become_finite_proofs(
         assert_eq!(refused["rule"], "malformed");
         assert_eq!(refused["at"]["member"], "values");
     }
+    Ok(())
 }
 #[trace("TC-1405", "FR-201-AC-43", "FR-201-AC-45")]
 #[test]
-fn checked_comparison_unit_converts_exactly_and_rejects_foreign_unit_identity() {
+fn checked_comparison_unit_converts_exactly_and_rejects_foreign_unit_identity() -> Result<(), Stop> {
     let src = source(false, "1 ms", "2 ms", "<= 0.004 s", "m.delivered")
          .replace("reward cost on Msg::send_c = 100;", "reward cost on Msg::send_c = 100 ms;")
         + "\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(1000,1) * ms;\nunit other : Time = rational(1,1) * ms;\n";
-    let request = proof(&src);
+    let request = proof(&src)?;
     assert_eq!(run(&request).0, 0);
     let d = document(&request);
     assert_eq!(d["objective"]["unit"][0], "declared");
@@ -363,7 +344,7 @@ fn checked_comparison_unit_converts_exactly_and_rejects_foreign_unit_identity() 
     let foreign_source = source(false, "1 other", "2 other", "<= 4 other", "m.delivered")
         .replace("reward cost on Msg::send_c = 100;", "reward cost on Msg::send_c = 100 other;")
         + "\ndimension Time;\nunit ms : Time = rational(1,1);\nunit s : Time = rational(1000,1) * ms;\nunit other : Time = rational(1,1) * ms;\n";
-    let foreign = proof(&foreign_source);
+    let foreign = proof(&foreign_source)?;
     let foreign_unit = document(&foreign)["objective"]["unit"].clone();
     assert_ne!(foreign_unit, d["objective"]["unit"]);
     let changed = mutate(&request, |doc| {
@@ -373,4 +354,5 @@ fn checked_comparison_unit_converts_exactly_and_rejects_foreign_unit_identity() 
         run(&changed).1["reason"],
         "invalid_runtime_input: probability certificate objective mismatch"
     );
+    Ok(())
 }

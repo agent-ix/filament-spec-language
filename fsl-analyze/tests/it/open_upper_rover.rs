@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Dense liveness under the two Rover deadlines, through both analyze routes.
 
-use fsl_foundation::Setting;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_under, label, package_selection, request_members, Fr290, Run, Workspace,
+    analyze, label, package_selection, request_members, Fr290, Run, Workspace,
 };
 
 const SOURCE: &str = r#"
@@ -106,62 +105,6 @@ fn the_open_upper_rover_claims_decide_from_source_and_package() {
     }
 }
 
-/// The refutable item has no certificate to check. A work stop here
-/// therefore exercises the producer's meter.
-#[trace("FR-239-AC-9")]
-#[test]
-fn an_explicit_work_bound_stops_the_open_upper_rover_producer() {
-    let ws = Workspace::new("open-upper-rover-work");
-    rover(&ws);
-    let source = request_members(Some(json!([{
-        "claim": "MovesAfter200ms",
-        "temporal": {"limits": {"max_check_work": 4}}
-    }])));
-    let (package, _) = package_selection(&ws, &source);
-    let mut caller = package.clone();
-    caller["items"][0]["temporal"]["limits"]
-        .as_object_mut()
-        .expect("limits")
-        .remove("max_check_work");
-    let source = analyze(&request(&ws, source));
-    let package = analyze(&request(&ws, package));
-    let caller = analyze_under(
-        &request(&ws, caller),
-        &[(Setting::ZoneCheckMaxCheckWork, 4)],
-    );
-    for run in [source, package, caller] {
-        let item = run.item(0);
-        assert_eq!(run.exit, 22, "{}", run.document());
-        assert_eq!(label(&item), "incomplete", "{item}");
-        let cause = &item["record"]["cause"];
-        assert_eq!(cause["kind"], "limit-reached", "{item}");
-        assert_eq!(cause["limit"], "max_check_work", "{item}");
-        assert_eq!(cause["setting"], "zone_check.max_check_work", "{item}");
-        assert_eq!(cause["value"], 4, "{item}");
-        assert!(item.get("replay").is_none(), "{item}");
-    }
-}
-
-#[trace("FR-239-AC-9", "FR-255-AC-49")]
-#[test]
-fn the_rover_work_bound_cannot_be_stated_twice() {
-    let ws = Workspace::new("open-upper-rover-duplicate-work");
-    rover(&ws);
-    let source = request_members(Some(json!([{
-        "claim": "MovesAfter200ms",
-        "temporal": {"limits": {"max_check_work": 4}}
-    }])));
-    let (package, _) = package_selection(&ws, &source);
-    let setting = Setting::ZoneCheckMaxCheckWork;
-    for selection in [source, package] {
-        let run = analyze_under(&request(&ws, selection), &[(setting, 5)]);
-        let document = run.document().to_string();
-        assert_eq!(run.exit, 20, "{document}");
-        assert!(document.contains("items[0]"), "{document}");
-        assert!(document.contains(setting.name()), "{document}");
-    }
-}
-
 /// An expired request cannot certify or replay either open-upper claim.
 #[trace("FR-620-AC-6", "FR-239-AC-9")]
 #[test]
@@ -186,11 +129,7 @@ fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
         let document = run.document();
         assert_eq!(run.exit, 22, "{document}");
         assert_eq!(document["category"], "incomplete", "{document}");
-        assert_eq!(
-            cancel.cause(),
-            Some(CancelCause::Deadline),
-            "{document}"
-        );
+        assert_eq!(cancel.cause(), Some(CancelCause::Deadline), "{document}");
         if let Some(item) = document["items"].get(0) {
             assert_eq!(
                 item["record"]["cause"],
@@ -206,17 +145,17 @@ fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
 #[trace("FR-245-AC-2", "FR-1034-AC-3")]
 #[test]
 fn the_checker_validates_the_observer_bound() {
-    use filament_exact::Integer;
     use fsl_replay::{
         CertificateCheckLimits, CertificateLocus, CertificateMember, CertificateRejection,
         CertificateRule, ZoneCertificateVerdict,
     };
+    use fsl_replay_base::test_support::prelude::*;
 
     let world = crate::zone_mitl::settles(4, "[0 ms, 3 ms]");
     let certificate = crate::zone_search::proved(crate::zone_liveness::decide(&world));
     assert_eq!(
-        certificate.lu_bounds.lower.last(),
-        Some(&Some(certificate.scale.clone()))
+        certificate.lu_bounds.lower.last().and_then(Option::as_ref),
+        Some(&certificate.scale)
     );
     let check = |certificate: &crate::zone_search::Certificate| {
         crate::zone_search::check(&world, certificate, CertificateCheckLimits::default())
@@ -226,8 +165,12 @@ fn the_checker_validates_the_observer_bound() {
         check(&certificate),
         ZoneCertificateVerdict::Accepted
     ));
-    for bound in [None, Some(Integer::zero()), Some(Integer::from(-1_i64))] {
-        let mut bad = certificate.clone();
+    for bound in [
+        None,
+        Some(fixture_integer_value(0)),
+        Some(fixture_integer_value(i128::from(-1_i64))),
+    ] {
+        let mut bad = crate::timed_zone_checker::copy_certificate(&certificate);
         *bad.lu_bounds.lower.last_mut().expect("the observer") = bound;
         assert!(matches!(
             check(&bad),
@@ -237,9 +180,11 @@ fn the_checker_validates_the_observer_bound() {
             })
         ));
     }
-    let mut bad = certificate.clone();
-    *bad.lu_bounds.lower.last_mut().expect("the observer") =
-        Some(certificate.scale.add(&Integer::one()));
+    let mut bad = crate::timed_zone_checker::copy_certificate(&certificate);
+    *bad.lu_bounds.lower.last_mut().expect("the observer") = Some(fixture_integer_add(
+        &certificate.scale,
+        &fixture_integer_value(1),
+    ));
     assert!(matches!(
         check(&bad),
         ZoneCertificateVerdict::Rejected(CertificateRejection {

@@ -4,16 +4,15 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::observation::Observation;
-use filament_checked::model::operation::{ClauseOperation, OperationTable};
+use filament_checked::model::operation::ClauseOperation;
 use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeId, CheckedNodeKind, ExpressionForm,
 };
 use fsl_semantics::check::package_clause_operation;
-use fsl_semantics::model::state::StateModel;
 use fsl_semantics::source::TimedModelDraft;
 use ix_trace_rs::implements;
 
-use super::BareTimedModelFailure;
+use super::{BareTimedModelFailure, ModelTables};
 use crate::bare_term::BareStateClauseDeclaration;
 use crate::{BarePackage, BareSelectionFailure, CheckedResetTarget, TimedModelNodes};
 
@@ -22,6 +21,8 @@ impl BarePackage<'_> {
     pub(super) fn timed_condition_is_true(
         &self,
         condition: &CheckedNodeId,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<bool, BareSelectionFailure> {
         let mut at = condition;
         let mut visited = BTreeSet::new();
@@ -33,7 +34,11 @@ impl BarePackage<'_> {
                 .iter()
                 .find(|node| &node.node_id == at)
                 .ok_or_else(|| crate::bare_term::fault("timed-condition-node-is-admitted"))?;
-            if let Some(literal) = node.body.literal_read() {
+            if let Some(literal) = node
+                .body
+                .literal_read(bounds, storage)
+                .map_err(BareSelectionFailure::stopped("timed-condition-literal"))?
+            {
                 return Ok(matches!(literal.value, CheckedLiteralValue::Boolean(true)));
             }
             if self.package().node_kind(at)
@@ -54,13 +59,15 @@ impl BarePackage<'_> {
         &self,
         anchor: &CheckedNodeId,
         name: &str,
-        state: &StateModel,
-        operations: &OperationTable,
+        tables: ModelTables<'_>,
         model: &str,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<usize, BareTimedModelFailure> {
+        let ModelTables { state, operations } = tables;
         let bad = || BareTimedModelFailure::Unread(anchor.clone());
         let frame = self
-            .protocol_operation(anchor)
+            .protocol_operation(anchor, bounds, storage)
             .map_err(|failure| BareTimedModelFailure::Selection(Box::new(failure)))?;
         let key = state.type_key(frame.declaring.clone()).ok_or_else(bad)?;
         if state.model_name_declaring(key).as_deref() != Some(model) {
@@ -84,10 +91,12 @@ impl BarePackage<'_> {
         &self,
         root: &TimedModelNodes,
         model: &TimedModelDraft,
-        state: &StateModel,
-        operations: &OperationTable,
+        tables: ModelTables<'_>,
         clauses: &[BareStateClauseDeclaration],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<Vec<(ClauseOperation, BTreeSet<usize>)>, BareTimedModelFailure> {
+        let ModelTables { state, operations } = tables;
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let mut reset_positions: BTreeMap<(filament_exact::EffectiveId, String), BTreeSet<usize>> =
             BTreeMap::new();
@@ -96,14 +105,15 @@ impl BarePackage<'_> {
                 continue;
             };
             let frame = self
-                .protocol_operation(&reset.operation)
+                .protocol_operation(&reset.operation, bounds, storage)
                 .map_err(|failure| BareTimedModelFailure::Selection(Box::new(failure)))?;
             let position = self.timed_clock_parameter(
                 &reset.operation,
                 parameter,
-                state,
-                operations,
+                tables,
                 model.model(),
+                bounds,
+                storage,
             )?;
             reset_positions
                 .entry((frame.declaring, frame.operation))
@@ -138,7 +148,12 @@ impl BarePackage<'_> {
                 continue;
             }
             ranges.push((
-                package_clause_operation(operation.declaring.clone(), declaration.clone()),
+                package_clause_operation(
+                    operation.declaring.clone(),
+                    declaration
+                        .checked_copy(bounds, storage)
+                        .map_err(BareTimedModelFailure::Stopped)?,
+                ),
                 reset_positions.remove(&key).unwrap_or_default(),
             ));
         }

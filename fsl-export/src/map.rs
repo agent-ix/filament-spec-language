@@ -15,7 +15,7 @@ use filament_contract_model::{
     CheckedPackageV2, CheckedTerm, LiteralKind,
 };
 use filament_exact::NodeKey;
-use fsl_foundation::setting::Setting;
+use fsl_eval::context::EvalContext;
 use fsl_package::wire_id::WireGraph;
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -104,10 +104,17 @@ impl PopulationBound {
 /// Resolve export obligations from the admitted V2 package's name rows.
 /// No source program is read or compiled on this route.
 #[implements("FSpec-FR-121-AC-1")]
-pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
+pub fn package_clauses(
+    package: &CheckedPackageV2,
+    exec: &EvalContext<'_>,
+) -> Result<Vec<ClauseFact>> {
     let nodes = &package.resolved_graph().nodes;
-    let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
-        .map_err(|_| internal("the package's node identities do not rebuild"))?;
+    let wire = WireGraph::new(
+        nodes.iter().map(|node| &node.node_id),
+        exec.bounds(),
+        exec.builder(),
+    )
+    .map_err(|error| wire_error(error, "the package's node identities do not rebuild"))?;
     let mut clauses = Vec::new();
     // `None` means the admitted optional carrier was absent. Strict V2
     // admission rejects a claim-bearing node whose required name row is
@@ -118,8 +125,8 @@ pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
             .find(|node| node.node_id == row.declaration)
             .ok_or_else(|| internal("a claim name has no package node"))?;
         let key = wire
-            .key(&row.declaration)
-            .map_err(|_| internal("a claim name has no structural key"))?
+            .key(&row.declaration, exec.bounds(), exec.builder())
+            .map_err(|error| wire_error(error, "a claim name has no structural key"))?
             .clone();
         let kind = package.node_kind(&row.declaration);
         let (obligation, construct) = match kind {
@@ -149,8 +156,8 @@ pub fn package_clauses(package: &CheckedPackageV2) -> Result<Vec<ClauseFact>> {
     }
     for row in package.temporal_clause_names().unwrap_or_default() {
         let key = wire
-            .key(&row.declaration)
-            .map_err(|_| internal("a temporal claim name has no structural key"))?
+            .key(&row.declaration, exec.bounds(), exec.builder())
+            .map_err(|error| wire_error(error, "a temporal claim name has no structural key"))?
             .clone();
         clauses.push(ClauseFact {
             name: row.name.to_string(),
@@ -167,6 +174,13 @@ fn internal(reason: &str) -> ExportError {
     ExportError::Mapper {
         construct: "checked package".to_owned(),
         reason: reason.to_owned(),
+    }
+}
+
+fn wire_error(error: fsl_package::wire_id::WireIdError, reason: &str) -> ExportError {
+    match error {
+        fsl_package::wire_id::WireIdError::Stopped(stop) => ExportError::Stopped(stop),
+        _ => internal(reason),
     }
 }
 
@@ -364,24 +378,18 @@ fn validate_capacity_bindings(
     Ok(())
 }
 
-/// The export's FR-255 charges: one node and one work unit per node of the
-/// dependency closures read.
-struct Meter<'a> {
+/// The distinct package nodes admitted for one projection.
+struct ProjectionProgress<'a> {
     limits: &'a EffectiveLimits,
     nodes: u64,
-    work: u64,
 }
 
-impl Meter<'_> {
-    /// Charge one node; the denied setting and its bound when a limit is hit.
-    fn charge(&mut self) -> std::result::Result<(), (Setting, u64)> {
+impl ProjectionProgress<'_> {
+    /// Admit one node, returning its bound when the projection is too large.
+    fn admit_node(&mut self) -> std::result::Result<(), u64> {
         self.nodes = self.nodes.saturating_add(1);
-        self.work = self.work.saturating_add(1);
         if self.nodes > self.limits.nodes {
-            return Err((Setting::ExportNodes, self.limits.nodes));
-        }
-        if self.work > self.limits.work_units {
-            return Err((Setting::ExportWorkUnits, self.limits.work_units));
+            return Err(self.limits.nodes);
         }
         Ok(())
     }
@@ -395,16 +403,20 @@ pub(super) struct Graph<'a> {
 }
 
 impl<'a> Graph<'a> {
-    pub(super) fn new(package: &'a CheckedPackageV2) -> Result<Self> {
+    pub(super) fn new(package: &'a CheckedPackageV2, exec: &EvalContext<'_>) -> Result<Self> {
         let nodes = &package.resolved_graph().nodes;
-        let wire = WireGraph::new(nodes.iter().map(|node| &node.node_id))
-            .map_err(|_| internal("the package's node identities do not rebuild"))?;
+        let wire = WireGraph::new(
+            nodes.iter().map(|node| &node.node_id),
+            exec.bounds(),
+            exec.builder(),
+        )
+        .map_err(|error| wire_error(error, "the package's node identities do not rebuild"))?;
         let mut by_key = BTreeMap::new();
         let mut by_id = BTreeMap::new();
         for (position, node) in nodes.iter().enumerate() {
             let key = wire
-                .key(&node.node_id)
-                .map_err(|_| internal("a package node has no structural key"))?;
+                .key(&node.node_id, exec.bounds(), exec.builder())
+                .map_err(|error| wire_error(error, "a package node has no structural key"))?;
             by_key.insert(key, position);
             let id = serde_json::to_value(&node.node_id)
                 .and_then(|id| serde_json::to_string(&id))
@@ -562,6 +574,7 @@ impl<'a> Graph<'a> {
 #[implements("FSpec-FR-813-AC-24")]
 pub fn map_package(
     package: &CheckedPackageV2,
+    exec: &EvalContext<'_>,
     identity: &str,
     clauses: &[ClauseFact],
     models: &[Vec<u8>],
@@ -569,12 +582,11 @@ pub fn map_package(
     selection: &MapSelection<'_>,
     effective: &EffectiveLimits,
 ) -> Result<Mapped> {
-    let graph = Graph::new(package)?;
-    validate_protocol_bindings(&graph, clauses, initial, selection)?;
-    let mut meter = Meter {
+    let graph = Graph::new(package, exec)?;
+    validate_protocol_bindings(&graph, exec, clauses, initial, selection)?;
+    let mut progress = ProjectionProgress {
         limits: effective,
         nodes: 0,
-        work: 0,
     };
     let mut charged = BTreeSet::new();
     // One slot per requested name, in request order. The slot of an
@@ -606,9 +618,11 @@ pub fn map_package(
         let closure = graph.closure(root);
         for &position in &closure {
             if charged.insert(position) {
-                if let Err((setting, bound)) = meter.charge() {
-                    let setting = setting.name();
-                    return Ok(Mapped::Incomplete { setting, bound });
+                if let Err(bound) = progress.admit_node() {
+                    return Ok(Mapped::Incomplete {
+                        setting: "export.nodes",
+                        bound,
+                    });
                 }
             }
         }
@@ -680,6 +694,7 @@ pub fn map_package(
             .collect::<Vec<_>>();
         match lower::lower(
             &graph,
+            exec,
             models,
             initial,
             selection.target,
@@ -707,7 +722,8 @@ pub fn map_package(
                 }
                 lowered = Some(done);
             }
-            Err(refusal) => {
+            Err(lower::LowerFailure::Stop(stop)) => return Err(ExportError::Stopped(stop)),
+            Err(lower::LowerFailure::Refusal(refusal)) => {
                 let obligation = match refusal.obligation {
                     Some(obligation) => obligation,
                     None => lowerable
@@ -773,7 +789,7 @@ pub fn map_package(
             name_map: Vec::new(),
             records: slots.into_iter().flatten().collect(),
             unlowered,
-            work: meter.work,
+            projected_nodes: progress.nodes,
             regions_written: 0,
         });
     }
@@ -819,7 +835,7 @@ pub fn map_package(
         name_map,
         records,
         unlowered: None,
-        work: meter.work,
+        projected_nodes: progress.nodes,
         regions_written,
     })
 }
@@ -910,6 +926,7 @@ fn hybrid_mode_skeleton(
 #[ix_trace_rs::string_edge]
 fn validate_protocol_bindings(
     graph: &Graph<'_>,
+    exec: &EvalContext<'_>,
     clauses: &[ClauseFact],
     initial: Option<&Value>,
     selection: &MapSelection<'_>,
@@ -942,21 +959,26 @@ fn validate_protocol_bindings(
         // exposes requirements. The admitted activation relation carries the
         // requirement edges independently, so preflight can still validate
         // supplied bindings without replacing the lowerer's typed refusal.
-        let protocols: Vec<CheckedNodeId> =
-            match fsl_package::checked_views::temporal_subject(graph.package, &node.node_id) {
-                Ok(subject) => subject
-                    .requirements()
-                    .iter()
-                    .map(|id| (*id).clone())
-                    .collect(),
-                Err(_) => graph
-                    .package
-                    .protocol_activation_relation()
-                    .into_iter()
-                    .filter(|row| row.required_temporal == node.node_id)
-                    .map(|row| row.clause)
-                    .collect(),
-            };
+        let protocols: Vec<CheckedNodeId> = match fsl_package::checked_views::temporal_subject(
+            graph.package,
+            &node.node_id,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Err(stop) => return Err(ExportError::Stopped(stop)),
+            Ok(Ok(subject)) => subject
+                .requirements()
+                .iter()
+                .map(|id| (*id).clone())
+                .collect(),
+            Ok(Err(_)) => graph
+                .package
+                .protocol_activation_relation()
+                .into_iter()
+                .filter(|row| row.required_temporal == node.node_id)
+                .map(|row| row.clause)
+                .collect(),
+        };
         for protocol_id in &protocols {
             let Some(protocol_position) = graph.position(protocol_id) else {
                 return Err(internal("a temporal requirement names no package protocol"));
@@ -1201,9 +1223,13 @@ fn pointer_token(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fsl_eval::context::EvalContext;
     use ix_trace_rs::trace;
 
     fn guard_family_refusal(target: Target) {
+        let bounds = fsl_replay_spine::route::test_bounds();
+        let exec =
+            fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
         let directory = fsl_package::test_support::fspec_directory().unwrap();
         let mut wire: Value = serde_json::from_slice(
             &std::fs::read(
@@ -1255,11 +1281,12 @@ mod tests {
             "ix://acme/orders/Gadget"
         );
         let mapped_for = |package: &CheckedPackageV2, name: &str| {
-            let clauses = package_clauses(package).unwrap();
+            let clauses = package_clauses(package, &exec).unwrap();
             let names = vec![name.to_owned()];
             let selection = MapSelection::new(target, &names, &[], false);
             map_package(
                 package,
+                &exec,
                 "guard-families",
                 &clauses,
                 std::slice::from_ref(&document),
@@ -1310,11 +1337,15 @@ mod tests {
             include_bytes!("../../tests/fixtures/guard-families-legacy.canonical.json"),
         )
         .unwrap();
-        assert!(fsl_package::TimedModelNodes::from_admitted(&legacy)
-            .unwrap()
-            .iter()
-            .flat_map(|model| &model.guards)
-            .all(|guard| guard.parts.iter().all(|part| part.families.is_empty())));
+        assert!(fsl_package::TimedModelNodes::from_admitted(
+            &legacy,
+            exec.bounds(),
+            exec.builder()
+        )
+        .unwrap()
+        .iter()
+        .flat_map(|model| &model.guards)
+        .all(|guard| guard.parts.iter().all(|part| part.families.is_empty())));
         assert!(legacy
             .resolved_graph()
             .nodes
@@ -1322,7 +1353,7 @@ mod tests {
             .any(|node| node.node_id == nodes[97].node_id));
         let with_family = mapped_for(&admitted, "UnrelatedSubject");
         let without_family = mapped_for(&legacy, "UnrelatedSubject");
-        assert_same_family_mapping(&with_family, &without_family, &admitted, &legacy);
+        assert_same_family_mapping(&with_family, &without_family, &admitted, &legacy, &exec);
     }
 
     fn assert_same_family_mapping(
@@ -1330,6 +1361,7 @@ mod tests {
         right: &Mapped,
         left_package: &CheckedPackageV2,
         right_package: &CheckedPackageV2,
+        exec: &EvalContext<'_>,
     ) {
         let (
             Mapped::Assembled {
@@ -1337,7 +1369,7 @@ mod tests {
                 name_map: ln,
                 records: lr,
                 unlowered: Some(lu),
-                work: lw,
+                projected_nodes: lw,
                 regions_written: lg,
             },
             Mapped::Assembled {
@@ -1345,7 +1377,7 @@ mod tests {
                 name_map: rn,
                 records: rr,
                 unlowered: Some(ru),
-                work: rw,
+                projected_nodes: rw,
                 regions_written: rg,
             },
         ) = (left, right)
@@ -1374,8 +1406,8 @@ mod tests {
             )
         );
         assert_eq!(
-            gadget_clause_key(left_package, &lu.node),
-            gadget_clause_key(right_package, &ru.node),
+            gadget_clause_key(left_package, &lu.node, exec),
+            gadget_clause_key(right_package, &ru.node, exec),
             "the exact native node fields resolve to the same structural clause key"
         );
         assert_eq!(lu.obligation, "UnrelatedSubject");
@@ -1383,13 +1415,17 @@ mod tests {
         assert!(lu.detail.contains("outside the supported infinite-trace"));
     }
 
-    fn gadget_clause_key(package: &CheckedPackageV2, native_node: &str) -> NodeKey {
-        let graph = Graph::new(package).unwrap();
+    fn gadget_clause_key(
+        package: &CheckedPackageV2,
+        native_node: &str,
+        exec: &EvalContext<'_>,
+    ) -> NodeKey {
+        let graph = Graph::new(package, exec).unwrap();
         let id: Value = serde_json::from_str(native_node).unwrap();
         let position = graph
             .position_of(&id)
             .expect("the reported native node exists unchanged");
-        let clauses = package_clauses(package).unwrap();
+        let clauses = package_clauses(package, exec).unwrap();
         let clause = clauses
             .iter()
             .find(|clause| clause.name == "UnrelatedSubject")

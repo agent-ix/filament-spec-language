@@ -5,7 +5,7 @@ use super::document::{ProbabilityDocumentError, ProbabilityDocumentLimits};
 use super::{CertificateRole, ObligationIdentity};
 use crate::spine::{FrontEndFailure, SourceComponent, SpineLimits};
 use crate::{ByteProvision, DefinitionSourceRef};
-use filament_exact::{Cancel, ScalarLimits};
+use filament_exact::{Cancel, ValueLimits};
 use fsl_eval::simulation::model::{ExpansionLimits, PopulationUniverse};
 use fsl_foundation::source::{SourceReadCause, SourceReadError};
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -47,7 +47,7 @@ pub struct ProbabilitySourceLimits {
     /// Per-state expansion ceiling.
     pub expansion: ExpansionLimits,
     /// Per-evaluation scalar ceilings.
-    pub scalar: ScalarLimits,
+    pub scalar: ValueLimits,
     /// Document and independent graph ceilings.
     pub document: ProbabilityDocumentLimits,
 }

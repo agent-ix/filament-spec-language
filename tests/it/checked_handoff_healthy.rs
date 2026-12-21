@@ -6,8 +6,8 @@
 use std::collections::BTreeMap;
 
 use filament_exact::{
-    admit_text, Cancel, FieldValue, Integer, Meter, NodeKey, ObjectId, ObjectReference, Outcome,
-    PathSegment, TextPayload, TextProfile, TextType, UniverseId, Value,
+    text_from_str, Cancel, FieldValue, NodeKey, ObjectId, ObjectReference, Outcome, PathSegment,
+    TextProfile, TextType, UniverseId, Value,
 };
 use filament_semantic_value::object_closure::ObjectClosure;
 use fsl_eval::value::CheckedPackageEvaluation;
@@ -16,6 +16,7 @@ use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, CheckedUnit, DependencyInput, ParseRequest, SpineLimits, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{AdmittedObservations, DocumentRef, Observation, SelfKind};
 use ix_trace_rs::trace;
@@ -57,10 +58,15 @@ fn checked() -> CheckedUnit {
         bytes: library,
     }])
     .expect("the library is supplied once");
-    let packages =
-        fsl_model_intake::package_input([model.as_slice()]).expect("the model is admitted");
+    let packages = fsl_model_intake::package_input(
+        [model.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model is admitted");
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let identity = SourceIdentity::new("a", "unit");
     let parsed = spine::parse(
         &ParseRequest {
@@ -73,12 +79,25 @@ fn checked() -> CheckedUnit {
     )
     .expect("R parses")
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)
-        .expect("R selects its model")
-        .into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("R selects its model")
+    .into_value();
     spine::check(
         &parsed,
-        spine::UnitCheckOptions::new("r".to_owned(), &models, &dependencies, limits, &cancel),
+        spine::UnitCheckOptions::new(
+            "r".to_owned(),
+            &models,
+            &dependencies,
+            limits,
+            fixture.bounds(),
+            fixture.storage(),
+        ),
     )
     .expect("R checks")
     .into_value()
@@ -86,12 +105,14 @@ fn checked() -> CheckedUnit {
 
 /// A `Text[0, 128; nfc]` value holding `payload`.
 fn text(payload: &str) -> Value {
-    let admitted = admit_text(
-        &TextPayload::from_utf8(payload.as_bytes()).expect("valid UTF-8"),
-        &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
-        &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
-    )
-    .completed()
+    let admitted = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        fsl_eval::value::stop::into_stop(text_from_str(
+            payload,
+            &TextType::new(0, 128, TextProfile::Nfc).expect("a text type"),
+            ctx.bounds(),
+            ctx.builder(),
+        ))
+    })
     .expect("the text admits");
     Value::Text(admitted)
 }
@@ -100,14 +121,17 @@ fn text(payload: &str) -> Value {
 /// total is `total` U: the Boolean the checked invariant evaluates to.
 fn healthy(unit: &CheckedUnit, total: i64) -> bool {
     let package = unit.package();
-    let called = package
-        .call(
-            &QualifiedName::unqualified("twoAndThree").expect("an identifier"),
+    let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let function = QualifiedName::unqualified("twoAndThree", ctx.bounds(), ctx.builder())
+            .expect("the function name fits fixture bounds");
+        package.call(
+            &function,
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+            ctx,
         )
-        .expect("the receipts are formed");
+    })
+    .expect("the receipts are formed");
     let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(receipts)) = called.outcome
     else {
         panic!("a completed receipts value, not {:?}", called.outcome);
@@ -124,17 +148,27 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         .find(|declared| declared.name() == "M::Workflow")
         .expect("M::Workflow is declared")
         .key();
-    let this = ObjectReference::new(
-        UniverseId::new(
-            NodeKey::new("fixture", vec![PathSegment::Text("u".to_owned())], 0)
-                .expect("a node identity"),
-        ),
+    let fixture = FixtureContext::new();
+    let (bounds, storage) = (fixture.bounds(), fixture.storage());
+    let node = NodeKey::construct(
+        "fixture".to_owned(),
+        vec![PathSegment::Text("u".to_owned())],
+        0,
+        bounds,
+        storage,
+    )
+    .expect("a node identity");
+    let this = ObjectReference::construct(
+        UniverseId::construct(node, bounds, storage).expect("a universe"),
         workflow,
-        ObjectId::new("w1".to_owned()).expect("an object id"),
-    );
-    let whole = |value: i64| Value::Integer(Integer::from(value));
+        ObjectId::construct("w1".to_owned(), bounds, storage).expect("an object id"),
+        bounds,
+        storage,
+    )
+    .expect("a fixture reference");
+    let whole = |value: i64| Value::Integer(fixture_integer_value(i128::from(value)));
     let amount = Value::Quantity(filament_exact::Quantity::new(
-        filament_exact::Rational::from_integer(Integer::from(total)),
+        fixture_rational(total, 1),
         first.unit().clone(),
     ));
     let closure = ObjectClosure::new(
@@ -144,13 +178,22 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
             vec![
                 ("id", FieldValue::Present(text("w1"))),
                 ("ready", FieldValue::Present(Value::Boolean(true))),
-                ("receipts", FieldValue::Present(receipts.clone())),
+                (
+                    "receipts",
+                    FieldValue::Present(
+                        receipts
+                            .checked_copy(fixture.bounds(), fixture.storage())
+                            .expect("fixture receipts copy within bounds"),
+                    ),
+                ),
                 ("total", FieldValue::Present(amount)),
                 ("tally", FieldValue::Present(whole(0))),
                 ("wide", FieldValue::Present(whole(0))),
             ],
         )],
         &[],
+        bounds,
+        storage,
     )
     .expect("the workflow closes");
     let current = Observation {
@@ -185,13 +228,12 @@ fn healthy(unit: &CheckedUnit, total: i64) -> bool {
         created: Vec::new(),
         deleted: Vec::new(),
     };
-    let evaluation = package
-        .evaluate_clause(
-            &QualifiedName::unqualified("Healthy").expect("an identifier"),
-            &observations,
-            &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
-        )
-        .expect("the clause evaluates");
+    let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let clause = QualifiedName::unqualified("Healthy", ctx.bounds(), ctx.builder())
+            .expect("the clause name fits fixture bounds");
+        package.evaluate_clause(&clause, &observations, ctx)
+    })
+    .expect("the clause evaluates");
     match evaluation.evaluation.outcome {
         filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) => truth,
         other => panic!("a completed Boolean, not {other:?}"),
@@ -223,15 +265,21 @@ fn unit_queries_over_duplicate_items_evaluate_on_the_checked_route() {
             .into_iter()
             .enumerate()
     {
-        let called = unit
-            .package()
-            .call(
-                &QualifiedName::unqualified(format!("query{index}")).expect("an identifier"),
+        let called = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+            let function = QualifiedName::unqualified(
+                format!("query{index}"),
+                ctx.bounds(),
+                ctx.builder(),
+            )
+            .expect("the query name fits fixture bounds");
+            unit.package().call(
+                &function,
                 Vec::new(),
                 &ObjectEnvironment::default(),
-                &mut Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED),
+                ctx,
             )
-            .unwrap_or_else(|error| panic!("{label}: the call runs: {error:?}"));
+        })
+        .unwrap_or_else(|error| panic!("{label}: the call runs: {error:?}"));
         let filament_eval::FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(held))) =
             called.outcome
         else {

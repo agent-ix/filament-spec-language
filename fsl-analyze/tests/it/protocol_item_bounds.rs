@@ -12,8 +12,12 @@ use crate::analyze_cli_support::{
 fn root() -> Value {
     let universe = crate::fixture_ids::universe_id("u");
     let effective = crate::fixture_ids::effective_id("e");
-    let universe = fsl_foundation::node_wire::node_key_to_text(universe.root_type())
-        .expect("universe identity encodes");
+    let universe = fsl_foundation::node_wire::node_key_to_text(
+        &universe.root_type(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("universe identity encodes");
     let effective = Value::Array(
         effective
             .owner_chain()
@@ -22,7 +26,7 @@ fn root() -> Value {
             .collect(),
     );
     json!({"observation": {"authority": "test", "identity": "protocol-claim"},
-        "subject": {"tag": "object", "universe": universe, "type": effective.to_string(), "object_identity": "flow-1"}})
+        "subject": {"tag": "object", "universe": universe.to_string(), "type": effective.to_string(), "object_identity": "flow-1"}})
 }
 
 fn subject() -> Value {
@@ -182,6 +186,7 @@ fn native_premise_presence_reaches_structural_keys() {
     }
     let selections = input.items.expect("explicit items");
     let limits = input.limits;
+    let root = crate::route::TestRoot::new();
     let items = resolve_items(
         package,
         &input.subject,
@@ -190,6 +195,7 @@ fn native_premise_presence_reaches_structural_keys() {
         &[package.checker_record().source().clone()],
         &binding,
         &limits,
+        &mut root.exec(),
     );
     let settled = settle_run(
         AnalyzeRun {
@@ -205,7 +211,7 @@ fn native_premise_presence_reaches_structural_keys() {
             selections: &selections,
         },
         &crate::analyze_cli_support::Fr290,
-        &filament_exact::Cancel::new(),
+        root.bounds().cancel(),
     )
     .expect("native selections settle");
     let keys: Vec<_> = settled
@@ -271,10 +277,12 @@ fn native_premise_presence_reaches_structural_keys() {
             record.protocol_analysis_key().expect("native key").clone(),
             &settlement,
             None,
+            root.bounds(),
+            root.exec().builder(),
         )
-            .expect("native key and settlement have a protocol wire record")
-            .to_bytes()
-            .expect("protocol record encodes");
+        .expect("native key and settlement have a protocol wire record")
+        .to_bytes()
+        .expect("protocol record encodes");
         let wire: Value = serde_json::from_slice(&wire).expect("protocol wire JSON");
         assert_eq!(
             wire["analysis"]["settlement"]["cause"],

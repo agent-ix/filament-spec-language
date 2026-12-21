@@ -4,7 +4,7 @@
 //! record. No source is compiled; the counter guarantee of FSpec TC-984
 //! case 1 is built as plain data.
 
-use filament_exact::{NodeKey, Origin, PathSegment, Role};
+use filament_exact::{NodeKey, PathSegment};
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
@@ -19,16 +19,40 @@ use super::*;
 use fsl_replay_base::outcome::label::ItemLabel;
 use fsl_replay_base::proof_result::{
     Certification, FslOnlyCause, InconclusiveCause, PluginResultRefusal, PremiseOutcome,
-    ProofBasis, RetainedUncertifiedProof, TerminalValue, TransferReason,
+    ProofBasis, RetainedOutput, RetainedUncertifiedProof, TerminalValue, TransferReason,
 };
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause;
 use fsl_replay_settle::TerminalRecord;
 use std::sync::Arc;
 
+fn read_entry(
+    value: &Value,
+    item_index: usize,
+    origin: ProviderParty,
+) -> Result<
+    fsl_replay_settle::settle::entry::ResultEntry,
+    fsl_replay_settle::settle::entry::ResultEntryRefusal,
+> {
+    let bounds = filament_exact::Bounds::new(
+        fsl_replay_spine::route::test_limits(),
+        filament_exact::Cancel::new(),
+    );
+    let storage = fsl_foundation::exec::StorageOwner::new(
+        filament_exact::StorageBudget::new(filament_exact::StorageClass::Workspace, 10_000_000),
+        "storage.builder_bytes",
+    );
+    let exec = fsl_foundation::exec::Exec::route_root(&bounds, storage);
+    match fsl_replay_settle::settle::entry::read_result_entry(value, item_index, origin, &exec) {
+        Ok(result) => result,
+        Err(stop) => panic!("result entry read stopped: {stop:?}"),
+    }
+}
+
 pub(super) const PACKAGE: &str = "app@1";
 
 pub(super) fn node_in(package: &str, label: &str) -> NodeKey {
-    NodeKey::new(package, vec![PathSegment::Text(label.to_owned())], 0).expect("a node")
+    super::test_values::node_key(package, vec![PathSegment::Text(label.to_owned())], 0)
 }
 
 pub(super) fn node(label: &str) -> NodeKey {
@@ -74,7 +98,7 @@ fn subject_text() -> String {
 }
 
 fn claim(label: &str) -> OccurrenceKey {
-    OccurrenceKey::new(node(label), Origin::new(Role::new("claim"), 0))
+    OccurrenceKey::new(node(label), super::test_values::origin("claim", 0))
 }
 
 pub(super) fn model_claim_key(stutter: bool, fairness: &[FairnessConstraint]) -> ItemKey {
@@ -298,7 +322,7 @@ pub(super) fn record_json() -> Value {
 }
 
 pub(super) fn node_key_json(node: &NodeKey) -> Value {
-    fsl_foundation::node_wire::node_key_to_json(node).expect("a node")
+    super::key::node_value(node).expect("a node")
 }
 
 /// The request for `declaration` with every item slot `proved`.
@@ -640,7 +664,10 @@ fn a_result_for_another_slot_key_is_invalid_value_at_the_result() {
     let mut rebound = request_for(&declaration);
     let key = key_of(&declaration, TRANSITION);
     let mut other = key.clone();
-    other.claim = OccurrenceKey::new(node_in("app@2", "G"), Origin::new(Role::new("claim"), 0));
+    other.claim = OccurrenceKey::new(
+        node_in("app@2", "G"),
+        super::test_values::origin("claim", 0),
+    );
     rebound["slots"][TRANSITION]["result"] = json!({
         "request": item_json(&other, TRANSITION),
         "result": proved_entry(&other, TRANSITION),
@@ -951,7 +978,7 @@ fn a_work_budget_below_the_slot_count_settles_incomplete_naming_max_work() {
 fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
     let cause = json!({"type": "provider-answer-unconfirmed", "premise": 1});
     assert!(matches!(
-        read_plugin_inconclusive_cause(&cause),
+        read_plugin_inconclusive_cause(&cause).expect("bounded cause read"),
         Err(PluginResultRefusal::FslOnlyCause(
             FslOnlyCause::ProviderAnswerUnconfirmed
         ))
@@ -970,7 +997,7 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
             "cause": cause,
         });
         for origin in [ProviderParty::FirstParty, ProviderParty::ThirdParty] {
-            let refusal = read_result_entry(&entry, 4, origin).expect_err("refused");
+            let refusal = read_entry(&entry, 4, origin).expect_err("refused");
             assert_eq!(refusal.pointer, "/cause/type", "{kind}");
             assert_eq!(refusal.cause, EntryCause::UnknownCause, "{kind}");
             assert_eq!(refusal.cause.code(), "invalid_result", "{kind}");
@@ -992,11 +1019,8 @@ fn provider_answer_unconfirmed_is_refused_in_every_provider_entry() {
     // The producer writes it, with its premise, in the outcome document's
     // own spelling (`kind`, FSpec FR-621); a provider's entry spells the
     // member `type` (FSpec FR-331), which the readers above refuse.
-    let mut record = TerminalRecord::inconclusive(
-        RequestIndex::new(0),
-        BackendId::new("en-1"),
-        unconfirmed,
-    );
+    let mut record =
+        TerminalRecord::inconclusive(RequestIndex::new(0), BackendId::new("en-1"), unconfirmed);
     let item = serde_json::to_value(fsl_replay_outcome::outcome::OutcomeItem::from_terminal(
         &mut record,
     ))
@@ -1024,7 +1048,7 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
         ),
     ] {
         assert!(matches!(
-            read_plugin_inconclusive_cause(&cause),
+            read_plugin_inconclusive_cause(&cause).expect("bounded cause read"),
             Err(PluginResultRefusal::FslOnlyCause(found)) if found == only
         ));
         let entry = json!({
@@ -1035,7 +1059,7 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
             "cause": cause,
         });
         for origin in [ProviderParty::FirstParty, ProviderParty::ThirdParty] {
-            let refusal = read_result_entry(&entry, 4, origin).expect_err("refused");
+            let refusal = read_entry(&entry, 4, origin).expect_err("refused");
             assert_eq!(refusal.item_index, 4);
             assert_eq!(refusal.pointer, "/cause/type");
             assert_eq!(refusal.cause, EntryCause::UnknownCause);
@@ -1084,10 +1108,16 @@ fn planner_only_causes_are_refused_in_every_provider_entry_and_written_by_the_pl
 #[trace("FSpec-FR-331-AC-87")]
 #[test]
 fn retained_uncertified_proof_serializes_the_original_basis_and_certification() {
-    let source = Arc::new(TerminalValue::Proved {
-        basis: ProofBasis::BoundedComplete { depth: 7 },
-        certification: Certification::Trusted,
-    });
+    let fixture = FixtureContext::new();
+    let source = RetainedOutput::admit(
+        TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 7 },
+            certification: Certification::Trusted,
+        },
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the native proof fits the fixture storage");
     let proof = RetainedUncertifiedProof::new(source).expect("an uncertified proof source");
     let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
 
@@ -1107,10 +1137,16 @@ fn retained_uncertified_proof_serializes_the_original_basis_and_certification() 
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-331-AC-87")]
 #[test]
 fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
-    let source = Arc::new(TerminalValue::Proved {
-        basis: ProofBasis::BoundedComplete { depth: 7 },
-        certification: Certification::Certified,
-    });
+    let fixture = FixtureContext::new();
+    let source = RetainedOutput::admit(
+        TerminalValue::Proved {
+            basis: ProofBasis::BoundedComplete { depth: 7 },
+            certification: Certification::Certified,
+        },
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("the native proof fits the fixture storage");
     let original_basis = source.proof_view().expect("original proof").0;
     let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
     let (basis, certification) = capped.proof_view().expect("capped proof view");
@@ -1121,7 +1157,9 @@ fn retained_shared_byte_cap_serializes_effective_uncertified_certification() {
         Certification::Certified
     );
 
-    let proof = RetainedUncertifiedProof::new(Arc::new(capped))
+    let capped = RetainedOutput::admit(capped, fixture.bounds(), fixture.storage())
+        .expect("the capped proof fits the same fixture storage");
+    let proof = RetainedUncertifiedProof::new(capped)
         .expect("the effective byte-read proof is uncertified");
     let cause = PlannerCause::Inconclusive(InconclusiveCause::RetainedProofNotCertified(proof));
 
@@ -1523,7 +1561,7 @@ fn a_malformed_slot_key_member_is_refused_and_other_members_are_skipped() {
 }
 
 fn entry_defect(entry: &Value, origin: ProviderParty) -> (String, EntryCause) {
-    let refusal = read_result_entry(entry, 0, origin).expect_err("the entry is refused");
+    let refusal = read_entry(entry, 0, origin).expect_err("the entry is refused");
     (refusal.pointer, refusal.cause)
 }
 
@@ -1547,7 +1585,7 @@ fn with(mut entry: Value, members: Value) -> Value {
 #[test]
 fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -1573,7 +1611,7 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
             "task_search": search
         }),
     );
-    let read = read_result_entry(&entry, 0, ProviderParty::FirstParty).expect("task search reads");
+    let read = read_entry(&entry, 0, ProviderParty::FirstParty).expect("task search reads");
     let evidence = read.task_search.expect("task search is retained");
     assert_eq!(evidence.nodes.len(), 1);
     assert_eq!(evidence.frontier[0].reason, "work-limit");
@@ -1601,7 +1639,7 @@ fn incomplete_schedulability_entries_read_and_bind_task_search_frontiers() {
 #[test]
 fn a_task_search_zone_bound_is_read_by_the_shared_dbm_entry() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -1622,7 +1660,7 @@ fn a_task_search_zone_bound_is_read_by_the_shared_dbm_entry() {
             }),
         )
     };
-    read_result_entry(&entry("-4"), 0, ProviderParty::FirstParty).expect("a canonical bound reads");
+    read_entry(&entry("-4"), 0, ProviderParty::FirstParty).expect("a canonical bound reads");
     for bound in ["01", "-0"] {
         let (pointer, cause) = entry_defect(&entry(bound), ProviderParty::FirstParty);
         assert!(pointer.ends_with("/bound"), "{bound}: {pointer}");
@@ -1634,7 +1672,7 @@ fn a_task_search_zone_bound_is_read_by_the_shared_dbm_entry() {
 #[test]
 fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -1653,8 +1691,7 @@ fn unresolved_task_search_requires_the_unresolved_dynamics_cause() {
             }
         }),
     );
-    let read =
-        read_result_entry(&entry, 0, ProviderParty::FirstParty).expect("unresolved frontier reads");
+    let read = read_entry(&entry, 0, ProviderParty::FirstParty).expect("unresolved frontier reads");
     assert!(read
         .task_search
         .expect("task search is retained")
@@ -1884,7 +1921,7 @@ fn a_result_entry_is_refused_at_its_first_defect_in_the_reading_order() {
 #[test]
 fn every_result_value_reads_into_its_terminal_value() {
     let read = |entry: Value, origin| {
-        read_result_entry(&entry, 0, origin)
+        read_entry(&entry, 0, origin)
             .expect("the entry reads")
             .record
     };
@@ -1997,7 +2034,7 @@ fn every_result_value_reads_into_its_terminal_value() {
 #[test]
 fn task_search_state_keys_are_unpadded_base64url() {
     let identity = json!({
-        "node_id": fsl_foundation::node_wire::node_key_to_json(&node("Task"))
+        "node_id": super::key::node_value(&node("Task"))
             .expect("node identity writes"),
         "model": "app@1",
         "ordinal": 0
@@ -2018,7 +2055,7 @@ fn task_search_state_keys_are_unpadded_base64url() {
             }),
         )
     };
-    let read = read_result_entry(&entry_with("_-8"), 0, ProviderParty::FirstParty)
+    let read = read_entry(&entry_with("_-8"), 0, ProviderParty::FirstParty)
         .expect("an unpadded base64url key reads");
     assert!(matches!(
         read.record.value(),
@@ -2045,7 +2082,7 @@ fn a_certificate_unchecked_cause_reads_without_task_search_evidence() {
             "cause": {"type": "bounded-search-incomplete", "reason": "certificate-unchecked"}
         }),
     );
-    let read = read_result_entry(&entry, 0, ProviderParty::FirstParty).expect("the cause reads");
+    let read = read_entry(&entry, 0, ProviderParty::FirstParty).expect("the cause reads");
     assert!(matches!(
         read.record.value(),
         TerminalValue::Incomplete(
@@ -2155,7 +2192,7 @@ fn a_not_stochastic_cause_names_exactly_one_of_identity_and_idle_tail() {
 #[trace("FR-990-AC-16", "FR-990-AC-18")]
 #[test]
 fn planner_recording_entry_uses_shared_contract_and_preserves_other_kinds() {
-    use crate::planner::{read_result_entry, EntryCause, ProviderParty};
+    use crate::planner::{EntryCause, ProviderParty};
     use fsl_replay_base::test_support::recording_result_entry as entry;
     let mut value = entry();
     value["request_index"] = json!(0);
@@ -2166,19 +2203,18 @@ fn planner_recording_entry_uses_shared_contract_and_preserves_other_kinds() {
         .as_object_mut()
         .expect("item")
         .remove("unrelated_extension");
-    read_result_entry(&value, 4, ProviderParty::FirstParty)
-        .expect("validated recording fields admitted");
+    read_entry(&value, 4, ProviderParty::FirstParty).expect("validated recording fields admitted");
     value["obligations"][0]
         .as_object_mut()
         .expect("row")
         .remove("witness");
-    let error = read_result_entry(&value, 4, ProviderParty::FirstParty)
-        .expect_err("shared missing witness");
+    let error =
+        read_entry(&value, 4, ProviderParty::FirstParty).expect_err("shared missing witness");
     assert_eq!(error.item_index, 4);
     assert_eq!(error.cause, EntryCause::MissingMember);
     assert_eq!(error.pointer, "/obligations/0/witness");
     value["kind"] = json!("composition");
-    let error = read_result_entry(&value, 4, ProviderParty::FirstParty)
+    let error = read_entry(&value, 4, ProviderParty::FirstParty)
         .expect_err("composition does not admit recording members");
     assert_eq!(error.cause, EntryCause::UnknownMember);
     assert_ne!(error.pointer, "/obligations/0/witness");

@@ -15,7 +15,7 @@ use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalValue};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::shared_wire::node_id_text::node_text;
 use fsl_replay_engine::protocol_analysis::ProtocolAnalysisKey;
@@ -26,8 +26,7 @@ use fsl_replay_engine::protocol_analysis::{
 };
 use fsl_replay_spine::spine::{read_native_run_result, NativeRunResult};
 use fsl_replay_spine::spine::{
-    NativeRunReadError, ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolAnalysisSettlement,
-    ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry,
+    NativeRunReadError, ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolRecordError,
 };
 
 fn id(name: &str) -> CheckedNodeId {
@@ -76,10 +75,10 @@ fn witness() -> SeparatingWitnessRecord {
             authority: "test".to_owned(),
             identity: "protocol-claim".to_owned(),
         }),
-        object: Some(filament_exact::ObjectReference::new(
+        object: Some(fsl_replay_base::test_support::fixture_object_reference(
             fsl_replay_base::test_support::fixture_universe(1),
             fsl_replay_base::test_support::fixture_effective(2),
-            filament_exact::ObjectId::new("flow-1").unwrap(),
+            "flow-1",
         )),
     }))
     .unwrap()
@@ -90,9 +89,17 @@ fn witness() -> SeparatingWitnessRecord {
 type Outcome = AnalysisOutcome<(), ()>;
 
 fn record(key: &ProtocolAnalysisKey, outcome: Outcome) -> ProtocolAnalysisRecord {
+    let context = fsl_replay_base::test_support::FixtureContext::new();
     let witness = matches!(outcome, AnalysisOutcome::Refuted(())).then(witness);
     let settlement = ProtocolAnalysisSettlement::of(&key, &outcome);
-    ProtocolAnalysisRecord::new(key.clone(), &settlement, witness.as_ref()).unwrap()
+    ProtocolAnalysisRecord::new(
+        key.clone(),
+        &settlement,
+        witness.as_ref(),
+        context.bounds(),
+        context.storage(),
+    )
+    .unwrap()
 }
 
 fn read(bytes: &[u8]) -> Result<ProtocolAnalysisRecord, NativeRunReadError> {
@@ -263,12 +270,25 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
             if decisive {
                 let mut owner = fsl_foundation::budget::OutputAdmission::new(
                     fsl_foundation::budget::OutputAdmissionLimits {
-                        work_units: 100_000,
-                        output_bytes: 100_000,
+                        projected_nodes: 100_000,
                     },
                 );
-                assert!(back.witness_is(&witness(), &mut owner).unwrap());
-                assert!(written.witness_is(&witness(), &mut owner).unwrap());
+                assert!(back
+                    .witness_is(
+                        &witness(),
+                        &mut owner,
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap());
+                assert!(written
+                    .witness_is(
+                        &witness(),
+                        &mut owner,
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap());
                 assert_eq!(back.deciding_node(), Some(id("PickedUp")));
                 assert_eq!(back.trace_position(), Some(2));
             }
@@ -406,33 +426,57 @@ fn the_strict_reader_refuses_each_defect_naming_the_member() {
 #[test]
 #[trace("FSpec-FR-352-AC-14", "FR-574-AC-8", "FSpec-FR-331-AC-87")]
 fn shared_protocol_settlement_rows_preserve_the_native_wire() {
-    use std::sync::Arc;
+    use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
+
+    fn retained<T: std::fmt::Debug>(value: T) -> SharedOutput<T> {
+        RetainedOutput::admit(
+            value,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap_or_else(|_| panic!("the protocol fixture storage admits the shared value"))
+    }
+
+    fn shared(value: TerminalValue) -> TerminalValue {
+        TerminalValue::Shared(retained(value))
+    }
+
+    fn incomplete_shared(cause: IncompleteCause) -> TerminalValue {
+        TerminalValue::IncompleteShared(retained(cause))
+    }
+
     for (key, realizable) in [(projection(), false), (realizability(), true)] {
         for sharing in 0..4 {
             for (outcome, _, _, _) in rows(realizable) {
                 let witness = matches!(&outcome, AnalysisOutcome::Refuted(())).then(witness);
                 let native = ProtocolAnalysisSettlement::of(&key, &outcome);
-                let expected = ProtocolAnalysisRecord::new(key.clone(), &native, witness.as_ref())
+                let expected = ProtocolAnalysisRecord::new(
+                    key.clone(),
+                    &native,
+                    witness.as_ref(),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
                     .unwrap()
                     .to_bytes()
                     .unwrap();
                 let value = match (sharing, native.value) {
-                    (0, value) => TerminalValue::Shared(Arc::new(value)),
-                    (1, value) => {
-                        TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(value))))
-                    }
-                    (2, TerminalValue::Incomplete(cause)) => {
-                        TerminalValue::IncompleteShared(Arc::new(cause))
-                    }
-                    (2, value) => TerminalValue::Shared(Arc::new(value)),
-                    (3, TerminalValue::Incomplete(cause)) => TerminalValue::Shared(Arc::new(
-                        TerminalValue::IncompleteShared(Arc::new(cause)),
-                    )),
-                    (3, value) => TerminalValue::Shared(Arc::new(value)),
+                    (0, value) => shared(value),
+                    (1, value) => shared(shared(value)),
+                    (2, TerminalValue::Incomplete(cause)) => incomplete_shared(cause),
+                    (2, value) => shared(value),
+                    (3, TerminalValue::Incomplete(cause)) => shared(incomplete_shared(cause)),
+                    (3, value) => shared(value),
                     _ => unreachable!("the fixture has four storage forms"),
                 };
                 let shared = ProtocolAnalysisSettlement { value, ..native };
-                let actual = ProtocolAnalysisRecord::new(key.clone(), &shared, witness.as_ref())
+                let actual = ProtocolAnalysisRecord::new(
+                    key.clone(),
+                    &shared,
+                    witness.as_ref(),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
                     .expect("sharing retains the same protocol settlement")
                     .to_bytes()
                     .unwrap();
@@ -448,29 +492,44 @@ fn shared_protocol_settlement_rows_preserve_the_native_wire() {
 #[test]
 #[trace("FR-529-AC-12", "FSpec-FR-492-AC-8", "FSpec-FR-352-AC-14")]
 fn capped_protocol_settlement_preserves_effective_certification_and_source() {
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
+    use fsl_replay_base::proof_result::{RetainedOutput, SharedOutput};
+
+    fn retained<T: std::fmt::Debug>(value: T) -> SharedOutput<T> {
+        RetainedOutput::admit(
+            value,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap_or_else(|_| panic!("the protocol fixture storage admits the shared value"))
+    }
+
+    fn shared(value: TerminalValue) -> TerminalValue {
+        TerminalValue::Shared(retained(value))
+    }
 
     for key in [projection(), realizability()] {
         let expected = ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()));
-        let expected_bytes = ProtocolAnalysisRecord::new(key.clone(), &expected, None)
+        let expected_bytes = ProtocolAnalysisRecord::new(
+            key.clone(),
+            &expected,
+            None,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .unwrap()
             .to_bytes()
             .unwrap();
-        let source = Arc::new(TerminalValue::Proved {
+        let source = retained(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
-        });
-        let owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 0,
-            output_bytes: 0,
         });
         for sharing in 0..3 {
             let capped = TerminalValue::Shared(Arc::clone(&source)).cap_certification_from_bytes();
             let capped = match sharing {
                 0 => capped,
-                1 => TerminalValue::Shared(Arc::new(capped)),
-                2 => TerminalValue::Shared(Arc::new(TerminalValue::Shared(Arc::new(capped)))),
+                1 => shared(capped),
+                2 => shared(shared(capped)),
                 _ => unreachable!(),
             };
             assert!(matches!(capped.native_value(), TerminalValue::ProofView(_)));
@@ -482,7 +541,13 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 value: capped,
                 ..ProtocolAnalysisSettlement::of(&key, &AnalysisOutcome::<(), ()>::Proved(()))
             };
-            let actual = ProtocolAnalysisRecord::new(key.clone(), &settlement, None)
+            let actual = ProtocolAnalysisRecord::new(
+                key.clone(),
+                &settlement,
+                None,
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
                 .expect("the existing protocol codec accepts an effective proof view")
                 .to_bytes()
                 .unwrap();
@@ -495,17 +560,11 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 source.proof_view().unwrap().0
             ));
         }
-        assert_eq!(owner.work_units(), 0);
-        assert_eq!(owner.output_bytes(), 0);
     }
 
-    let unsupported_basis = Arc::new(TerminalValue::Proved {
+    let unsupported_basis = retained(TerminalValue::Proved {
         basis: ProofBasis::Checks { success_checks: 1 },
         certification: Certification::Certified,
-    });
-    let _owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 0,
-        output_bytes: 0,
     });
     let capped = TerminalValue::Shared(unsupported_basis).cap_certification_from_bytes();
     assert!(matches!(
@@ -518,7 +577,9 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
                 truth: Truth::Satisfied,
                 basis: SettlementBasis::ClosedScope
             },
-            None
+            None,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         ),
         Err(ProtocolRecordError::NotProtocolSettlement)
     ));

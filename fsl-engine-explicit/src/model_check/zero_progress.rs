@@ -19,9 +19,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
 
+use fsl_eval::context::EvalContext;
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Vertex,
 };
@@ -38,7 +38,7 @@ pub(super) enum ZeroProgressError {
     /// A fairness constraint names an operation the subject does not admit.
     #[error(transparent)]
     Fairness(#[from] ProtocolFairnessError),
-    /// The caller's `Cancel` handle was cancelled.
+    /// The route's cancellation was observed.
     #[error("the run was cancelled")]
     Cancelled,
     /// The graph the search built is malformed.
@@ -155,13 +155,13 @@ impl<S: SubjectSystem> ZeroProgress<S> {
     /// # Errors
     ///
     /// [`ZeroProgressError`] when a constraint names an unknown operation, a
-    /// transition cannot be encoded, or `cancel` is cancelled.
+    /// transition cannot be encoded, or the route's cancellation is observed.
     pub(super) fn fair_loop(
         self,
         system: &S,
         authored: &[FairnessConstraint],
         authored_targets: &[filament_checked::model::protocol::CheckedProtocolFairness],
-        cancel: &Cancel,
+        ctx: &EvalContext<'_>,
     ) -> Result<Option<FairLoop<S::TransitionId>>, ZeroProgressError> {
         if self.edges.is_empty() {
             return Ok(None);
@@ -208,7 +208,7 @@ impl<S: SubjectSystem> ZeroProgress<S> {
                 ConstraintError::Unnumbered => ZeroProgressError::Graph,
             })?;
         let all: BTreeSet<Vertex> = graph.vertices().collect();
-        let analyses = match analyze(&graph, &all, &constraints, cancel) {
+        let analyses = match analyze(&graph, &all, &constraints, ctx.bounds().cancel()) {
             Ok(analyses) => analyses,
             Err(FairnessError::Cancelled) => return Err(ZeroProgressError::Cancelled),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {

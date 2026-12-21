@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The public source-object identity-row API preserves FR-531 member facts.
 
-
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
-    NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
@@ -39,12 +37,18 @@ fn checked_source_object(
     .expect("the source parses");
     assert_eq!(parsed.diagnostics(), []);
     let unit = fsl_forms::build_unit(&parsed).expect("the forms build");
-    let inputs: ModelPackageInput =
-        fsl_model_intake::package_input(std::iter::empty::<&[u8]>()).unwrap();
+    let inputs: ModelPackageInput = fsl_model_intake::package_input(
+        std::iter::empty::<&[u8]>(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let selected = admit_unit(
         &unit.selections().models,
         &inputs,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("empty selected models admit");
     let mut declarations = PackageDeclarations::assemble(
@@ -53,10 +57,16 @@ fn checked_source_object(
         unit,
         selected,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the package assembles");
     let pending = declarations
-        .link_dispatch(Default::default())
+        .link_dispatch(
+            Default::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let graph = declarations
         .check(
@@ -98,7 +108,8 @@ fn serialized_identities(source: &str, objects: usize) -> Value {
     let rows = fsl_package::identity_rows(
         &emission,
         &checked_package,
-        &mut NativeJoinBudget::new(10_000_000, 10_000_000),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("identity rows join");
     let member_facts: Vec<Vec<SourceObjectMemberFacts>> = emission
@@ -127,7 +138,11 @@ fn serialized_identities(source: &str, objects: usize) -> Value {
         operations,
     );
     let bytes = constructed
-        .to_bytes(&checked_package)
+        .to_bytes(
+            &checked_package,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("the public constructor serializes its object member facts");
     let identities: Value = serde_json::from_slice(&bytes).expect("identity JSON");
     identities

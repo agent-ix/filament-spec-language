@@ -18,16 +18,19 @@ pub(crate) fn reachable_states(
     system: &fsl_eval::simulation::model::ModelSystem<'_>,
     limit: usize,
 ) -> Vec<fsl_eval::simulation::model::ModelSimState> {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut seen = std::collections::BTreeSet::new();
     let mut states = Vec::new();
     let mut queue = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("the fixture native initial domain constructs");
     while let Some(state) = queue.pop() {
         let key = system
             .state_key(
                 &state,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &exec,
             )
             .expect("state encodes")
             .0;
@@ -37,7 +40,9 @@ pub(crate) fn reachable_states(
         if states.len() == limit {
             break;
         }
-        let expansion = system.successors(&state).expect("the state expands");
+        let expansion = system
+            .successors(&state, &mut exec)
+            .expect("the state expands");
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
         states.push(state);
     }
@@ -469,11 +474,28 @@ mod generated {
                     scope.spawn(move || {
                         let candidate = match run(subject, world, skew, selection) {
                             Ok(ModelCheckOutcome::Violated { counterexample, .. }) => {
-                                Some(counterexample.as_ref().clone())
+                                Some(
+                                    counterexample
+                                        .as_ref()
+                                        .copy_within(
+                                            fsl_replay_base::test_support::fixture_bounds(),
+                                            fsl_replay_base::test_support::fixture_storage(),
+                                        )
+                                        .expect("the temporal witness fits fixture limits"),
+                                )
                             }
-                            _ => None,
+                            Ok(
+                                ModelCheckOutcome::Holds { .. }
+                                | ModelCheckOutcome::HoldsReduced { .. },
+                            ) => None,
+                            other => {
+                                return Err(format!(
+                                    "{label} did not settle a holds/refuted result: {other:?}\n{}",
+                                    subject.describe(skew)
+                                ));
+                            }
                         };
-                        (label, candidate)
+                        Ok((label, candidate))
                     })
                 })
                 .collect::<Vec<_>>()
@@ -481,6 +503,7 @@ mod generated {
                 .map(|handle| handle.join().expect("a reduction search does not panic"))
                 .collect::<Vec<_>>()
         });
+        let candidates: Vec<_> = candidates.into_iter().collect::<Result<_, _>>()?;
         let candidates: Vec<_> = candidates
             .into_iter()
             .filter_map(|(label, candidate)| candidate.map(|witness| (label, witness)))
@@ -491,7 +514,14 @@ mod generated {
                 if witnesses.contains(witness) {
                     false
                 } else {
-                    witnesses.push(witness.clone());
+                    witnesses.push(
+                        witness
+                            .copy_within(
+                                fsl_replay_base::test_support::fixture_bounds(),
+                                fsl_replay_base::test_support::fixture_storage(),
+                            )
+                            .expect("the temporal witness fits fixture limits"),
+                    );
                     true
                 }
             })
@@ -685,20 +715,37 @@ mod generated {
         let group = group(subject);
         let states = super::reachable_states(&system, 64);
         let state = &states[pick % states.len()];
+        let root = crate::route::TestRoot::new();
+        let exec = root.exec();
         let key = |state: &ModelSimState| {
             system
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &exec,
                 )
                 .expect("encodes")
                 .0
         };
-        let canon =
-            |state: &ModelSimState| system.canonicalise(state, &group).expect("canonicalises").0;
+        let canon = |state: &ModelSimState| {
+            system
+                .canonicalise(
+                    state,
+                    &group,
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
+                .expect("canonicalises")
+                .0
+        };
         let n = subject.keys().len();
         let permuted = system
-            .permute(state, &permutation(subject, &images(shuffle, n)))
+            .permute(
+                state,
+                &permutation(subject, &images(shuffle, n)),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
             .map_err(|stop| format!("permute: {stop:?}"))?;
         let once = canon(state);
         let canonical = key(&once);
@@ -719,7 +766,12 @@ mod generated {
         let mut indices: Vec<usize> = (0..n).collect();
         loop {
             let image = system
-                .permute(state, &permutation(subject, &indices))
+                .permute(
+                    state,
+                    &permutation(subject, &indices),
+                    fsl_replay_base::test_support::fixture_bounds(),
+                    fsl_replay_base::test_support::fixture_storage(),
+                )
                 .map_err(|stop| format!("permute: {stop:?}"))?;
             if key(&image) == canonical {
                 return Ok(());
@@ -772,21 +824,37 @@ mod generated {
                 let world = subject.world();
                 let system = world.system();
                 let group = group(&subject);
+                let root = crate::route::TestRoot::new();
+                let exec = root.exec();
                 let key = |s: &ModelSimState| {
                     system
                         .state_key(
                             s,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &exec,
                         )
                         .expect("encodes")
                         .0
                 };
                 for state in super::reachable_states(&system, 64) {
                     let once = system
-                        .canonicalise(&state, &group)
+                        .canonicalise(
+                            &state,
+                            &group,
+                            fsl_replay_base::test_support::fixture_bounds(),
+                            fsl_replay_base::test_support::fixture_storage(),
+                        )
                         .expect("canonicalises")
                         .0;
-                    let twice = system.canonicalise(&once, &group).expect("canonicalises").0;
+                    let twice = system
+                        .canonicalise(
+                            &once,
+                            &group,
+                            fsl_replay_base::test_support::fixture_bounds(),
+                            fsl_replay_base::test_support::fixture_storage(),
+                        )
+                        .expect("canonicalises")
+                        .0;
                     prop_assert_eq!(key(&once), key(&twice), "{}", subject.describe(false));
                 }
                 Ok(())

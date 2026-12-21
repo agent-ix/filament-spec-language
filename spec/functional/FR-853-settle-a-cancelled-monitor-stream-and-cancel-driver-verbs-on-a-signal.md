@@ -49,8 +49,9 @@ passes to `command::monitor`.
 
 ## Outputs
 
-For `command::monitor`, `Ok(MonitorSummary)` with the cancelled clauses; for
-the other entries, their FR-276 cancelled outcomes.
+For an opened `command::monitor` stream, `Ok(MonitorSummary)` with the
+cancelled clauses; for a stopped open or resume and for the other entries,
+the FR-276 cancelled outcome.
 
 ## Behavior
 
@@ -75,10 +76,10 @@ the other entries, their FR-276 cancelled outcomes.
 - A step the cancellation interrupts is atomic (FR-643 "Atomic steps"): the
   session is unchanged by it, it is not counted, and no event is handed to
   the sink for it.
-- A handle already tripped when `command::monitor` is called SHALL return the
-  summary after the request is read and the session opened, with no record
-  read, every clause cancelled at step 0, and no event; a request-file defect
-  still refuses first (FR-644).
+- A handle already tripped when `command::monitor` is called SHALL return a
+  cancelled open outcome with its direct cause, with no request work, session,
+  record, event or verdict. Cancellation during open or resume follows the
+  same rule; the frontend SHALL never retry under a fresh handle (FR-644).
 - `cancelled` is a `settlement.trigger` value of the monitor event and
   summary objects beside `decided`, `finish` and `limit`, used only in the
   summary.
@@ -107,7 +108,7 @@ The stream fixture is FR-644-AC-1's `Reaches`
 |----|----------|--------------|
 | FR-853-AC-1 | `command::monitor` over `Reaches` and `Never` with the records `level` 0 and 1, whose iterator trips the handle with `Requested` and then ends, returns `Ok` with a summary in which both clauses have `settled` `false`, category `incomplete`, `settlement` `{"step": "2", "trigger": "cancelled", "cause": "requested"}`, `cancelled` `requested` and 2 records read, makes no `finish` call, and exits 22; the same records followed by `{"end": true}` and no cancellation settle the clauses by `finish` instead. | Test (TC-2413) |
 | FR-853-AC-2 | Over `Reaches` and `Never` with records `level` 0 and 2 then a trip with `Deadline`, both clauses keep the `decided` settlements of record 1 (`Reaches` success, `Never` violation), the summary's `cancelled` is `deadline`, and the exit is 10; over `Never` alone with records `level` 0 and 1 then a `Deadline` trip, `Never` is cancelled with `cause` `deadline` and the exit is 22. | Test (TC-2413) |
-| FR-853-AC-3 | `command::monitor` called with a handle already tripped with `Requested` reads no record, hands the sink no event, and returns every clause cancelled at step `"0"`, exit 22; called with that handle over a request naming a clause the program lacks, it returns FR-644-AC-4's refusal instead. | Test (TC-2413) |
+| FR-853-AC-3 | `command::monitor` called with a handle already tripped with `Requested` returns a cancelled open outcome, exit 22, with no session, record, event or verdict. It performs no request work, including a lookup of a selected clause the program lacks. | Test (TC-2413) |
 | FR-853-AC-4 | `fsl monitor` reading from a standard input the test holds open, after two records, receives SIGINT and writes AC-1's summary as its last stdout line within one second, exit 22; `fsl analyze` and `fsl run` over FR-276-AC-4's and FR-276-AC-3's inputs, signalled with SIGTERM while running, write their cancelled outcomes with cause `requested`, exit 22. | Driver test (TC-2413): only the driver binary installs signal handlers and reads standard input, so the driver code ticket adds the test in the driver repository. |
 
 ## Dependencies

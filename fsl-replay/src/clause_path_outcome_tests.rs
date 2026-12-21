@@ -39,18 +39,20 @@ fn report(disposition: ClauseDisposition) -> ClauseRunReport {
 
 fn sum_out_of_domain_report() -> ClauseRunReport {
     let compiled = compiled();
+    let bounds = fsl_replay_spine::route::test_bounds();
     let mapped = fsl_replay_spine::spine::call::convert_outcome(
         filament_eval::Evaluation {
-            outcome: FamilyOutcome::Evaluated(Outcome::Undefined(
-                filament_exact::Undefined::SumOutOfDomain,
-            )),
+            outcome: FamilyOutcome::Evaluated(Outcome::Stopped(filament_exact::Stop::Semantic(
+                filament_exact::SemanticStop::Undefined(filament_exact::Undefined::SumOutOfDomain),
+            ))),
             location: None,
             losses: Vec::new(),
-            frame_depth: 0,
+            stop: None,
             peak_live_occurrences: 0,
         },
         compiled.package.checker_record(),
         std::slice::from_ref(&compiled.source),
+        &fsl_replay_spine::route::route_exec(&bounds),
     )
     .expect("a typed undefined outcome maps to a clause outcome");
     report(ClauseDisposition::Evaluate(mapped))

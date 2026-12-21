@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-265: shared derivation of state-clause separating witnesses.
 
-use fsl_replay_base::result::SeparatingWitnessRecordExt as _;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
 use filament_checked::CheckedNode;
-use filament_eval::FamilyOutcome;
-use filament_exact::{Outcome, Value};
+use filament_exact::{Bounds, StorageBudget};
 use filament_semantic_value::catalog::InternalFault;
+use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{ClauseEvaluation, StopReport};
+use fsl_replay_base::result::SeparatingWitnessRecordExt as _;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
 
@@ -18,7 +18,7 @@ use fsl_replay_base::result::SeparatingWitnessRecord;
 
 /// FR-265's output for a clause that completed a Boolean: the basis, and
 /// the record exactly when the basis is decisive.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 #[doc(hidden)]
 pub struct Derived {
     /// `decisive-counterexample`, `decisive-witness` or `closed-scope`.
@@ -33,6 +33,24 @@ impl Derived {
     #[doc(hidden)]
     pub fn into_parts(self) -> (SettlementBasis, Option<SeparatingWitnessRecord>) {
         (self.basis, self.record)
+    }
+}
+
+/// Why FR-265 derived no witness: an evaluation that broke an invariant
+/// of S6a's record, or a route stop met while reading the clause's
+/// occurrences. A stop is the route's, carried to the caller unchanged.
+#[derive(Debug)]
+#[doc(hidden)]
+pub enum DerivationError {
+    /// A node the walk reaches has no recorded decision or no occurrence.
+    Fault(InternalFault),
+    /// The route's bounds or cancellation stopped the occurrence read.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<InternalFault> for DerivationError {
+    fn from(fault: InternalFault) -> Self {
+        Self::Fault(fault)
     }
 }
 
@@ -53,53 +71,80 @@ impl Derived {
 /// path (ADR-031 SW-3).
 ///
 /// `Ok(None)` when the evaluation completed no Boolean (FR-266 gives that
-/// result basis `unavailable`). It reads only the clause, the evaluation's
-/// recorded decisions and stop reports, and evaluates nothing.
+/// result basis `unavailable`). It evaluates nothing: the record takes the
+/// deciding stop or comparison report, and the receiver path, out of
+/// `evaluation`, which keeps its outcome and every other report.
 ///
 /// # Errors
 ///
-/// An `InternalFault` when a node the walk reaches has no recorded
+/// [`DerivationError::Fault`] when a node the walk reaches has no recorded
 /// decision: every such node is on the claim's own level and was evaluated,
-/// so S6a recorded it.
+/// so S6a recorded it. [`DerivationError::Stopped`] when the route's bounds
+/// or cancellation stop the read of the graph's occurrences.
 #[doc(hidden)]
 #[implements("FR-265-AC-3")]
 pub fn derive_separating_witness(
     graph: &SourceCheckedGraph,
     clause: &CheckedStateClause,
-    evaluation: &ClauseEvaluation,
-) -> Result<Option<Derived>, InternalFault> {
-    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) =
-        &evaluation.evaluation.outcome
-    else {
+    evaluation: &mut ClauseEvaluation,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<Derived>, DerivationError> {
+    let Some(truth) = evaluation.completed_boolean() else {
         return Ok(None);
     };
-    let (stop, comparison) = decision_end(graph, clause.body().root(), evaluation)?;
-    Ok(Some(match (stop, comparison) {
-        (Some(report), _) => Derived {
-            basis: SettlementBasis::decisive(*truth),
-            record: Some(SeparatingWitnessRecord::from_stop(report)),
-        },
-        (None, Some((report, path))) => match evaluation.receiver_path() {
-            Some(root) => Derived {
-                basis: SettlementBasis::decisive(*truth),
-                record: Some(SeparatingWitnessRecord::from_comparison(
-                    report,
-                    path,
-                    root.clone(),
-                )),
-            },
-            None => closed_scope(),
-        },
-        (None, None) => closed_scope(),
-    }))
+    let (end, node) = walk_decision_path(&SourceNodes {
+        graph,
+        root: clause.body().root(),
+        evaluation,
+        bounds,
+        storage,
+    })?;
+    Ok(Some(settle(truth, evaluation, end, Some(node.location()))))
 }
 
-/// Follow the clause's decision path and return its stopped quantifier, or
-/// its authored comparison and the occurrence keys on the path to it.
-type DecisionEnd<'e> = (
-    Option<&'e StopReport>,
-    Option<(&'e fsl_eval::value::ComparisonReport, Vec<OccurrenceKey>)>,
-);
+/// Where the decision path ended: at a stopped quantifier, at an authored
+/// comparison with the occurrence keys on the path to it, or anywhere else.
+enum PathEnd {
+    Stop,
+    Comparison(Vec<OccurrenceKey>),
+    Closed,
+}
+
+/// Settle the basis for `truth` from where the path ended (`at`, the end
+/// node's location), moving the deciding report and the receiver path out
+/// of `evaluation` into the record.
+fn settle(
+    truth: bool,
+    evaluation: &mut ClauseEvaluation,
+    end: PathEnd,
+    at: Option<&ExpressionLocation>,
+) -> Derived {
+    let record = match (end, at) {
+        (PathEnd::Stop, Some(at)) => evaluation
+            .take_stop(at)
+            .map(SeparatingWitnessRecord::from_stop),
+        (PathEnd::Comparison(path), Some(at)) if evaluation.receiver_path().is_some() => {
+            match (
+                evaluation.take_comparison(at),
+                evaluation.take_receiver_path(),
+            ) {
+                (Some(report), Some(root)) => {
+                    Some(SeparatingWitnessRecord::from_comparison(report, path, root))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    };
+    match record {
+        Some(record) => Derived {
+            basis: SettlementBasis::decisive(truth),
+            record: Some(record),
+        },
+        None => closed_scope(),
+    }
+}
 
 /// What the decision path does at one node, the same for a node of a checked
 /// source graph and of an admitted package projection.
@@ -121,7 +166,7 @@ enum PathStep<N> {
 /// The reads the decision-path walk makes of a clause's nodes. A checked
 /// source graph and an admitted package projection each give them, and
 /// [`walk_decision_path`] is the one walk over either.
-trait DecisionNodes<'e> {
+trait DecisionNodes {
     /// A handle on one node.
     type Node: Copy;
 
@@ -134,14 +179,14 @@ trait DecisionNodes<'e> {
     /// The decision S6a recorded at `node`.
     fn decision(&self, node: Self::Node) -> Result<bool, InternalFault>;
 
-    /// The stop report of the quantifier at `node`.
-    fn stop(&self, node: Self::Node) -> Option<&'e StopReport>;
+    /// Whether the quantifier at `node` has a stop report.
+    fn stopped(&self, node: Self::Node) -> bool;
 
-    /// The comparison S6a retained at `node`.
-    fn comparison(&self, node: Self::Node) -> Option<&'e fsl_eval::value::ComparisonReport>;
+    /// Whether S6a retained a comparison at `node`.
+    fn compared(&self, node: Self::Node) -> bool;
 
     /// The occurrence `node` was admitted under.
-    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, InternalFault>;
+    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, DerivationError>;
 }
 
 /// The step an authored connective takes: the operand evaluation stopped on
@@ -159,9 +204,8 @@ fn connective_step<N>(connective: Connective, left: N, right: N) -> PathStep<N> 
     }
 }
 
-fn walk_decision_path<'e, W: DecisionNodes<'e>>(
-    nodes: &W,
-) -> Result<DecisionEnd<'e>, InternalFault> {
+/// Walk the decision path; the end and the node it ended at.
+fn walk_decision_path<W: DecisionNodes>(nodes: &W) -> Result<(PathEnd, W::Node), DerivationError> {
     let mut node = nodes.root();
     let mut path = Vec::new();
     loop {
@@ -177,14 +221,15 @@ fn walk_decision_path<'e, W: DecisionNodes<'e>>(
                     if_false
                 }
             }
-            PathStep::Synthesized => return Ok((None, None)),
-            PathStep::Quantifier => return Ok((nodes.stop(node), None)),
+            PathStep::Synthesized => return Ok((PathEnd::Closed, node)),
+            PathStep::Quantifier if nodes.stopped(node) => return Ok((PathEnd::Stop, node)),
+            PathStep::Quantifier => return Ok((PathEnd::Closed, node)),
             PathStep::Other => {
-                let Some(report) = nodes.comparison(node) else {
-                    return Ok((None, None));
-                };
+                if !nodes.compared(node) {
+                    return Ok((PathEnd::Closed, node));
+                }
                 path.push(nodes.occurrence(node)?);
-                return Ok((None, Some((report, path))));
+                return Ok((PathEnd::Comparison(path), node));
             }
         };
         path.push(nodes.occurrence(node)?);
@@ -197,9 +242,11 @@ struct SourceNodes<'g, 'e> {
     graph: &'g SourceCheckedGraph,
     root: CheckedNode<'g>,
     evaluation: &'e ClauseEvaluation,
+    bounds: &'e Bounds,
+    storage: &'e StorageBudget,
 }
 
-impl<'g, 'e> DecisionNodes<'e> for SourceNodes<'g, 'e> {
+impl<'g> DecisionNodes for SourceNodes<'g, '_> {
     type Node = CheckedNode<'g>;
 
     fn root(&self) -> Self::Node {
@@ -232,17 +279,23 @@ impl<'g, 'e> DecisionNodes<'e> for SourceNodes<'g, 'e> {
         recorded_decision(self.evaluation, node)
     }
 
-    fn stop(&self, node: Self::Node) -> Option<&'e StopReport> {
-        self.evaluation.stop(node.location())
+    fn stopped(&self, node: Self::Node) -> bool {
+        self.evaluation.stop(node.location()).is_some()
     }
 
-    fn comparison(&self, node: Self::Node) -> Option<&'e fsl_eval::value::ComparisonReport> {
-        self.evaluation.comparison(node.location())
+    fn compared(&self, node: Self::Node) -> bool {
+        self.evaluation.comparison(node.location()).is_some()
     }
 
-    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, InternalFault> {
-        occurrence_at(self.graph, node.location())
-            .ok_or_else(|| InternalFault::new("witness", "decision-path-node-has-occurrence"))
+    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, DerivationError> {
+        occurrence_at(self.graph, node.location(), self.bounds, self.storage)
+            .map_err(DerivationError::Stopped)?
+            .ok_or_else(|| {
+                DerivationError::Fault(InternalFault::new(
+                    "witness",
+                    "decision-path-node-has-occurrence",
+                ))
+            })
     }
 }
 
@@ -252,7 +305,7 @@ struct ProjectionNodes<'p, 'e> {
     evaluation: &'e ClauseEvaluation,
 }
 
-impl<'p, 'e> DecisionNodes<'e> for ProjectionNodes<'p, 'e> {
+impl DecisionNodes for ProjectionNodes<'_, '_> {
     type Node = usize;
 
     fn root(&self) -> Self::Node {
@@ -292,37 +345,28 @@ impl<'p, 'e> DecisionNodes<'e> for ProjectionNodes<'p, 'e> {
         .ok_or_else(|| InternalFault::new("witness", "decision-path-node-recorded"))
     }
 
-    fn stop(&self, node: Self::Node) -> Option<&'e StopReport> {
+    fn stopped(&self, node: Self::Node) -> bool {
         self.projection
             .location(node)
             .and_then(|location| self.evaluation.stop(location))
+            .is_some()
     }
 
-    fn comparison(&self, node: Self::Node) -> Option<&'e fsl_eval::value::ComparisonReport> {
+    fn compared(&self, node: Self::Node) -> bool {
         self.projection
             .location(node)
             .and_then(|location| self.evaluation.comparison(location))
+            .is_some()
     }
 
-    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, InternalFault> {
-        self.projection
-            .occurrence(node)
-            .cloned()
-            .ok_or_else(|| InternalFault::new("witness", "decision-path-node-has-occurrence"))
+    fn occurrence(&self, node: Self::Node) -> Result<OccurrenceKey, DerivationError> {
+        self.projection.occurrence(node).cloned().ok_or_else(|| {
+            DerivationError::Fault(InternalFault::new(
+                "witness",
+                "decision-path-node-has-occurrence",
+            ))
+        })
     }
-}
-
-#[implements("FR-265-AC-3")]
-fn decision_end<'e>(
-    graph: &SourceCheckedGraph,
-    root: CheckedNode<'_>,
-    evaluation: &'e ClauseEvaluation,
-) -> Result<DecisionEnd<'e>, InternalFault> {
-    walk_decision_path(&SourceNodes {
-        graph,
-        root,
-        evaluation,
-    })
 }
 
 /// FR-1039, FR-265: [`derive_separating_witness`] over a state clause the
@@ -332,49 +376,27 @@ fn decision_end<'e>(
 ///
 /// # Errors
 ///
-/// An `InternalFault` when a node the walk reaches has no recorded decision
-/// or no admitted occurrence.
+/// [`DerivationError::Fault`] when a node the walk reaches has no recorded
+/// decision or no admitted occurrence.
 #[implements("FR-265-AC-3", "FR-1039-AC-14")]
 #[doc(hidden)]
 pub fn derive_package_separating_witness(
     projection: &fsl_package::ReaderProtocolProjection,
-    evaluation: &ClauseEvaluation,
-) -> Result<Option<Derived>, InternalFault> {
-    let FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(truth))) =
-        &evaluation.evaluation.outcome
-    else {
+    evaluation: &mut ClauseEvaluation,
+) -> Result<Option<Derived>, DerivationError> {
+    let Some(truth) = evaluation.completed_boolean() else {
         return Ok(None);
     };
-    let (stop, comparison) = package_decision_end(projection, evaluation)?;
-    Ok(Some(match (stop, comparison) {
-        (Some(report), _) => Derived {
-            basis: SettlementBasis::decisive(*truth),
-            record: Some(SeparatingWitnessRecord::from_stop(report)),
-        },
-        (None, Some((report, path))) => match evaluation.receiver_path() {
-            Some(root) => Derived {
-                basis: SettlementBasis::decisive(*truth),
-                record: Some(SeparatingWitnessRecord::from_comparison(
-                    report,
-                    path,
-                    root.clone(),
-                )),
-            },
-            None => closed_scope(),
-        },
-        (None, None) => closed_scope(),
-    }))
-}
-
-#[implements("FR-265-AC-3", "FR-1039-AC-14")]
-fn package_decision_end<'e>(
-    projection: &fsl_package::ReaderProtocolProjection,
-    evaluation: &'e ClauseEvaluation,
-) -> Result<DecisionEnd<'e>, InternalFault> {
-    walk_decision_path(&ProjectionNodes {
+    let (end, node) = walk_decision_path(&ProjectionNodes {
         projection,
         evaluation,
-    })
+    })?;
+    Ok(Some(settle(
+        truth,
+        evaluation,
+        end,
+        projection.location(node),
+    )))
 }
 
 fn recorded_decision(
@@ -389,12 +411,14 @@ fn recorded_decision(
 #[ix_trace_rs::string_edge]
 fn occurrence_at(
     graph: &SourceCheckedGraph,
-    location: &filament_semantic_value::location::ExpressionLocation,
-) -> Option<OccurrenceKey> {
-    graph
-        .occurrences()
+    location: &ExpressionLocation,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<OccurrenceKey>, filament_exact::Stop> {
+    Ok(graph
+        .occurrences(bounds, storage)?
         .find(|(_, origin, at)| *at == location && origin.role().as_str() == "expression")
-        .map(|(key, origin, _)| OccurrenceKey::new(key.clone(), origin))
+        .map(|(key, origin, _)| OccurrenceKey::new(key, origin)))
 }
 
 /// FR-265's decision-path walk from `root` over `evaluation`'s recorded
@@ -412,6 +436,22 @@ pub fn decisive_stop<'e>(
     root: CheckedNode<'_>,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<Option<&'e StopReport>, InternalFault> {
+    Ok(decisive_stop_at(root, evaluation)?.and_then(|at| evaluation.stop(at)))
+}
+
+/// The location of the quantifier [`decisive_stop`]'s walk ends at, or `None`
+/// when it ends at any other node: a caller that owns the evaluation moves
+/// the report out with [`ClauseEvaluation::take_stop`] instead of copying it.
+///
+/// # Errors
+///
+/// An `InternalFault` when a node the walk reaches has no recorded decision.
+#[doc(hidden)]
+#[implements("FR-265-AC-3")]
+pub fn decisive_stop_at<'r>(
+    root: CheckedNode<'r>,
+    evaluation: &ClauseEvaluation,
+) -> Result<Option<&'r ExpressionLocation>, InternalFault> {
     let decision = |node: CheckedNode<'_>| {
         evaluation
             .decision(node.location())
@@ -421,7 +461,7 @@ pub fn decisive_stop<'e>(
     loop {
         match decisive_step(node.kind(), || decision(node))? {
             DecisiveStep::Child(next) => node = node.at(*next),
-            DecisiveStep::Quantifier => return Ok(evaluation.stop(node.location())),
+            DecisiveStep::Quantifier => return Ok(Some(node.location())),
             DecisiveStep::End => return Ok(None),
         }
     }
@@ -436,6 +476,23 @@ pub fn decisive_package_stop<'e>(
     projection: &fsl_package::ReaderProtocolProjection,
     evaluation: &'e ClauseEvaluation,
 ) -> Result<Option<&'e StopReport>, InternalFault> {
+    Ok(decisive_package_stop_at(projection, evaluation)?.and_then(|at| evaluation.stop(at)))
+}
+
+/// The admitted location of the quantifier [`decisive_package_stop`]'s walk
+/// ends at, or `None` when it ends at any other node: a caller that owns the
+/// evaluation moves the report out with [`ClauseEvaluation::take_stop`].
+///
+/// # Errors
+///
+/// An `InternalFault` when a node the walk reaches has no recorded decision
+/// or the quantifier has no admitted location.
+#[implements("FR-531-AC-71", "FR-265-AC-3")]
+#[doc(hidden)]
+pub fn decisive_package_stop_at<'p>(
+    projection: &'p fsl_package::ReaderProtocolProjection,
+    evaluation: &ClauseEvaluation,
+) -> Result<Option<&'p ExpressionLocation>, InternalFault> {
     let fault = || InternalFault::new("witness", "decision-path-node-recorded");
     let mut node = projection.root();
     loop {
@@ -450,8 +507,7 @@ pub fn decisive_package_stop<'e>(
         })? {
             DecisiveStep::Child(next) => node = *next,
             DecisiveStep::Quantifier => {
-                let location = projection.location(node).ok_or_else(fault)?;
-                return Ok(evaluation.stop(location));
+                return projection.location(node).ok_or_else(fault).map(Some);
             }
             DecisiveStep::End => return Ok(None),
         }

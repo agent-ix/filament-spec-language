@@ -20,13 +20,15 @@ pub mod manifest;
 mod test_support;
 
 use filament_checked::model::task::SchedulingPolicy;
-use filament_exact::{Cancel, CancelCause};
+use crate::numbers::Numbers;
+use fsl_foundation::exec::Exec;
+use fsl_foundation::stop_record::StopRecord;
+use fsl_foundation::Setting;
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
     ClosedFormScheduleClaim, ScheduleSubject,
 };
 use fsl_replay_base::proof_result::closed_form_outcome::ClosedFormOutcome;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// FR-247's published default for `max_demand_points`: 2^20.
 pub const DEFAULT_MAX_DEMAND_POINTS: u64 = 1_048_576;
@@ -49,53 +51,61 @@ impl Default for ScheduleLimits {
 }
 
 /// Why an analysis stopped before it decided.
-enum Stop {
-    Cancelled(CancelCause),
-    DemandPoints,
+enum Halt {
+    /// The route's record of a cancel, a deadline or the demand-point bound.
+    Record(Box<StopRecord>),
+    /// A kernel bound or storage stop of an exact operation.
+    Kernel(filament_exact::Stop),
 }
 
-type Analysed<T> = Result<T, Stop>;
+impl From<Box<StopRecord>> for Halt {
+    fn from(record: Box<StopRecord>) -> Self {
+        Self::Record(record)
+    }
+}
 
-/// Cancellation and the one count every recurrence step charges: a QPA demand
+impl From<filament_exact::Stop> for Halt {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Kernel(stop)
+    }
+}
+
+type Analysed<T> = Result<T, Halt>;
+
+/// The route and the one count every recurrence step charges: a QPA demand
 /// point, a busy-period window iteration or a fixed-priority window iteration
 /// each cost one unit of `max_demand_points` (FR-247-AC-5).
 struct Pace<'a> {
-    cancel: &'a Cancel,
+    exec: &'a Exec<'a>,
+    num: Numbers<'a>,
     limit: u64,
-    used: u64,
 }
 
 impl<'a> Pace<'a> {
-    fn new(cancel: &'a Cancel, limit: u64) -> Self {
+    fn new(exec: &'a Exec<'a>, limit: u64) -> Self {
         Self {
-            cancel,
+            exec,
+            num: Numbers::of(exec),
             limit,
-            used: 0,
         }
     }
 
-    /// Poll cancellation, then charge one unit before the step it pays for.
+    /// Poll the route, then count one demand point before the step it pays for.
     fn step(&mut self) -> Analysed<()> {
-        if self.cancel.poll() {
-            if let Some(cause) = self.cancel.cause() {
-                return Err(Stop::Cancelled(cause));
-            }
-        }
-        if self.used >= self.limit {
-            return Err(Stop::DemandPoints);
-        }
-        self.used += 1;
+        self.exec.poll()?;
+        self.exec
+            .visit(Setting::ScheduleMaxDemandPoints.name(), self.limit)?;
         Ok(())
     }
 }
 
-/// Decide `subject` under `limits`, polling `cancel` as it iterates.
+/// Decide `subject` under `limits`, polling the route `exec` as it iterates.
 pub fn analyze(
     subject: &ScheduleSubject,
     limits: &ScheduleLimits,
-    cancel: &Cancel,
+    exec: &Exec<'_>,
 ) -> ClosedFormOutcome {
-    let mut pace = Pace::new(cancel, limits.max_demand_points);
+    let mut pace = Pace::new(exec, limits.max_demand_points);
     let decided = match subject.claim() {
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
             edf::analyse(subject, &mut pace)
@@ -106,13 +116,12 @@ pub fn analyze(
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::FixedPriority)
         | ClosedFormScheduleClaim::Response { .. } => fixed_priority::analyse(subject, &mut pace),
     };
-    decided.unwrap_or_else(|stop| {
-        ClosedFormOutcome::Stopped(match stop {
-            Stop::Cancelled(source) => IncompleteCause::Cancelled { source },
-            Stop::DemandPoints => IncompleteCause::LimitReached {
-                limit: ModelCheckLimit::ScheduleMaxDemandPoints,
-                value: limits.max_demand_points,
-                required: None,
+    decided.unwrap_or_else(|halt| {
+        ClosedFormOutcome::Stopped(match halt {
+            Halt::Record(stop) => IncompleteCause::Stopped { stop },
+            Halt::Kernel(stop) => match exec.stop_record(stop) {
+                Ok(stop) => IncompleteCause::Stopped { stop },
+                Err(_) => IncompleteCause::ResourceExhausted,
             },
         })
     })

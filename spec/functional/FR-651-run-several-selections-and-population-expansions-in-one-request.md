@@ -64,8 +64,8 @@ object:
   selection that names its key.
   A population or state document reaches a run through this member and the
   population selector below; the request has no separate member for one.
-- `accounting`: optional, FR-100's closed accounting object. It sets the
-  budget of each item separately.
+- `bounds`: optional, FR-100's closed execution-bounds object. It sets value,
+  search, live-frame and storage limits for each item separately.
 - `observation_limits`: optional, FR-106's `ObservationLimits` overrides,
   applied to each admission.
 
@@ -134,8 +134,8 @@ object with exactly these members:
   request's: FR-267's command-error envelope with the refusing stage, and no
   result document.
 - The run SHALL then select, admit and evaluate the items in item order,
-  each against the same compiled package, each with a fresh evaluation
-  budget from `accounting`, so an item's result does not depend on the
+  each against the same compiled package, each with a fresh live-storage owner
+  and the shared execution bounds, so an item's result does not depend on the
   items before it. Each item's select, admit and call-stage refusals,
   undefined outcomes, exhausted limits and violations SHALL be that item's
   `result`; the run SHALL continue with the next item.
@@ -162,7 +162,7 @@ object with exactly these members:
 | FR-651-AC-1 | Through `run`, an `items` request over FR-108's ConfigVersion unit with two `clause` selections of `ParentOrder`, one over the healthy-parent current snapshot and one over the violating-parent snapshot, returns one `native-run-items/1` document with two items whose `result`s equal, byte for byte, the documents FR-312-AC-1's two single runs return (`success`, then `violation`), `selections` `[{"index": 0, "expanded": 1}, {"index": 1, "expanded": 1}]`, `category` `violation`, exit 10. | Test (TC-1708) |
 | FR-651-AC-2 | An `items` request with one `clause` selection of `ParentOrder` over the healthy-parent snapshot whose `self` is `{"each": {"population": "ix://example/config-version/config_history"}}` returns two items in document order, `object` `{"population": ..., "key": "root"}` then `key` `child`, each `result` equal to the single run with that `self`, and `selections` `[{"index": 0, "expanded": 2}]`. A `call` selection of FR-109-AC-4's `sameIdentity` with `a` a selector and `b` the reference to `child` returns one item per object, the item for `child` completing `{"boolean": true}`. | Test (TC-1709) |
 | FR-651-AC-3 | An `items` request over the FR-650 identity fixture with the `call` selections `id_big` with `4`, `id_rec` with a record lacking `y`, and `id_big` with `7` returns three items: completed `{"integer": "4"}`, the `native-run-result/2` command-error envelope `invalid_runtime_input`/`missing-member` at stage `call` with `details.position` 0, and completed `{"integer": "7"}`; the first and third `result`s equal the single runs; `category` `refusal`, exit 20. | Test (TC-1710) |
-| FR-651-AC-4 | An `items` request holding FR-312-AC-1's violating-parent `clause` selection and a `call` of FR-100-AC-1's `seven` with `accounting` `{"work_units": 0}` returns a violation item and an incomplete item, `category` `incomplete`, exit 22; the same request with `accounting` set to the units one `seven` call consumes completes `seven` in the second item even when the same `seven` call is listed twice, because each item has its own budget. | Test (TC-1711) |
+| FR-651-AC-4 | An `items` request holding FR-312-AC-1's violating-parent `clause` selection and a `call` of FR-100-AC-1's `seven` with a value bound below its result size returns a violation item and a stopped item, exit 22; the same request with a bound that admits the result completes `seven` in the second item even when the same `seven` call is listed twice, because each item has its own bounds and storage owner. | Test (TC-1711) |
 | FR-651-AC-5 | Each refuses `invalid-request` at stage `request`, exit 20, no result document, naming the member: a request carrying `items` and `call`; `selections` `[]`; a selection entry holding `call` and `clause`; a selection with two selectors; a selector as an argument `value` of a `call` request; a selector in a `clause` request; a selection naming an `observations` key that is absent. A request whose program has a syntax error refuses at stage `source` with one command-error envelope and no `native-run-items/1` document. | Test (TC-1712) |
 | FR-651-AC-6 | A selector naming a population the snapshot does not hold gives its selection one item refused `invalid_runtime_input`/`wrong-role-mapping` naming the population, with no `object`, and the request's other items run; a selector over a complete population with no object gives no item and `expanded` 0, and a request whose only selection is that one returns `items` `[]`, `category` `success`, exit 0. | Test (TC-1713) |
 

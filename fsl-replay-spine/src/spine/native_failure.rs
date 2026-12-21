@@ -23,6 +23,8 @@ pub enum NativeConstructionFailure {
         /// The evaluation's original point, absent when its reader has none.
         location: Option<ExpressionLocation>,
     },
+    /// The original kernel stop when construction produces no portable record.
+    KernelStop(filament_exact::Stop),
     /// Any other evaluator outcome, kept as its debug text; it names no
     /// allocation, so no consumer reads more than that it happened.
     Other(String),
@@ -61,6 +63,7 @@ impl core::fmt::Debug for NativeConstructionFailure {
                 .field("requested", requested)
                 .field("location", location)
                 .finish(),
+            Self::KernelStop(stop) => f.debug_tuple("KernelStop").field(stop).finish(),
             Self::Other(text) => f.write_str(text),
         }
     }

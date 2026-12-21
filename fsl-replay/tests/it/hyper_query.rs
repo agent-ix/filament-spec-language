@@ -2,7 +2,6 @@
 //! FR-315 "Hyper self-composition queries": the scripts and refusals of
 //! `encode_hyper_query` over ADR-023 section 8's vault.
 
-use filament_exact::{LimitKind, Meter};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::hyper::{CheckedStepMatch, StepLabel, StepMatch};
 use fsl_eval::simulation::model::ModelSystem;
@@ -16,8 +15,8 @@ use ix_trace_rs::trace;
 
 use crate::script_search::{assert_unsat, assertions, nonlinear, operands, satisfiable};
 use crate::vault_world::{
-    non_interference, with_body, Build, World, EQUAL_INPUTS, FORALL_EXISTS, LIVENESS, MONITORED,
-    SAVES_POWER, SECURE, UNLIMITED,
+    bounds, ctx, non_interference, with_body, Build, World, EQUAL_INPUTS, FORALL_EXISTS, LIVENESS,
+    MONITORED, SAVES_POWER, SECURE,
 };
 
 /// FR-176-AC-4's conjunct, which has no value on a joint step whose `a` step
@@ -28,8 +27,7 @@ const DIVIDED: &str = "match { a.step.op = b.step.op and \
 
 const KERNEL_REMAINDER: &str = "function remainder using v(x: Integer): Integer pure { 1 mod x }\n";
 
-/// A third conjunct that calls a declared function, which a budget that
-/// covers the first two conjuncts of `(step(0), step(0))` does not cover.
+/// A third conjunct that calls a declared function.
 const CALLING: &str = "match { a.step.op = b.step.op and \
      a.step.Vault::step.i = b.step.Vault::step.i and Noop() }";
 
@@ -56,7 +54,6 @@ fn query(
     world: &World,
     key: &str,
     kind: SmtQueryKind,
-    meter: &mut Meter,
     encoding: SmtEncodingLimits,
 ) -> Result<HyperQuery, SmtEncodingRefusal> {
     let subjects = [world.subject()];
@@ -66,7 +63,7 @@ fn query(
             clause: world.clause(),
             subjects: &subjects,
             instance: &instance,
-            meter,
+            bounds: bounds(),
             encoding,
         },
         kind,
@@ -74,9 +71,8 @@ fn query(
 }
 
 fn script(world: &World, kind: SmtQueryKind) -> String {
-    let mut meter = Meter::new(UNLIMITED);
-    let query = query(world, "v", kind, &mut meter, SmtEncodingLimits::default())
-        .expect("the request encodes");
+    let query =
+        query(world, "v", kind, SmtEncodingLimits::default()).expect("the request encodes");
     String::from_utf8(query.script).expect("a script is UTF-8")
 }
 
@@ -326,48 +322,19 @@ fn the_atom_is_read_from_its_checked_condition_in_each_component() {
 // Refusals.
 // ---------------------------------------------------------------------------
 
-fn refusal_of(world: &World, kind: SmtQueryKind, meter: &mut Meter) -> SmtEncodingRefusal {
-    query(world, "v", kind, meter, SmtEncodingLimits::default()).expect_err("the request refuses")
-}
-
-fn conjunct_refusal(refusal: &SmtEncodingRefusal) -> (usize, String, Vec<String>) {
-    match refusal {
-        SmtEncodingRefusal::Refused(Refusal::MatchConjunct {
-            conjunct,
-            site,
-            tuple,
-            ..
-        }) => (*conjunct, site.clone(), tuple.clone()),
-        other => panic!("expected match-conjunct, got {other:?}"),
-    }
-}
-
-/// The work units that cover the first two conjuncts of `(step(0), step(0))`
-/// and no more: what the plain `match` consumes there.
-fn two_conjuncts_budget() -> Meter {
-    let world = secure(EQUAL_INPUTS);
-    let (zero, _) = steps(&world);
-    let mut meter = Meter::new(UNLIMITED);
-    let evaluator_clause = world.clause();
-    CheckedStepMatch::new(world.package(), evaluator_clause)
-        .universal(
-            &[binding(&world)],
-            &[StepLabel::Operation(&zero), StepLabel::Operation(&zero)],
-            &mut meter,
-        )
-        .expect("complete");
-    let mut limits = UNLIMITED;
-    limits.work_units = meter.consumed(LimitKind::WorkUnits);
-    Meter::new(limits)
+fn refusal_of(world: &World, kind: SmtQueryKind) -> SmtEncodingRefusal {
+    query(world, "v", kind, SmtEncodingLimits::default()).expect_err("the request refuses")
 }
 
 fn binding(world: &World) -> fsl_eval::hyper::ParameterBinding {
-    let system = ModelSystem::new(world.subject().simulation).expect("admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut ctx()).expect("admits");
     let parameter = &world.clause().parameters()[0];
     let instance = system
-        .instances(&filament_exact::ValueType::Reference(
-            parameter.object().clone(),
-        ))
+        .instances(
+            &filament_exact::ValueType::Reference(parameter.object().clone()),
+            bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
         .expect("lists")
         .into_iter()
         .next()
@@ -380,13 +347,17 @@ fn binding(world: &World) -> fsl_eval::hyper::ParameterBinding {
 
 /// The `step(0)` and `step(1)` transitions out of the first initial state.
 fn steps(world: &World) -> (ModelTransition, ModelTransition) {
-    let system = ModelSystem::new(world.subject().simulation).expect("admits");
+    let system = ModelSystem::new(world.subject().simulation, &mut ctx()).expect("admits");
     let state = system
-        .try_initial()
+        .try_initial(&mut ctx())
         .expect("the fixture native initial domain constructs")[0]
         .clone();
     let mut found = [None, None];
-    for (transition, _) in system.successors(&state).expect("expands").successors {
+    for (transition, _) in system
+        .successors(&state, &mut ctx())
+        .expect("expands")
+        .successors
+    {
         let [argument] = transition.arguments() else {
             continue;
         };
@@ -402,29 +373,21 @@ fn steps(world: &World) -> (ModelTransition, ModelTransition) {
     (zero, one)
 }
 
-/// FR-315-AC-10: each request is refused with the code and locus given, and
-/// an equal request with an equal budget gives the same refusal.
+/// FR-315-AC-10: each request is refused with the code and locus given.
 #[trace("TC-1120", "FR-315-AC-10")]
 #[test]
 fn each_refusal_names_its_code_and_construct() {
-    let mut meter = Meter::new(UNLIMITED);
     let base = SmtQueryKind::InductionBase { depth: 1 };
 
     let hp3 = World::new(&["v"], false, FORALL_EXISTS);
-    assert_eq!(
-        refusal_of(&hp3, base, &mut meter).code(),
-        Some("hyper-form")
-    );
+    assert_eq!(refusal_of(&hp3, base).code(), Some("hyper-form"));
 
     let liveness = World::new(&["v"], false, LIVENESS);
-    assert_eq!(
-        refusal_of(&liveness, base, &mut meter).code(),
-        Some("hyper-body")
-    );
+    assert_eq!(refusal_of(&liveness, base).code(), Some("hyper-body"));
 
     let world = secure(EQUAL_INPUTS);
     assert_eq!(
-        refusal_of(&world, SmtQueryKind::Unrolling { depth: 1 }, &mut meter).code(),
+        refusal_of(&world, SmtQueryKind::Unrolling { depth: 1 }).code(),
         Some("query-kind")
     );
 
@@ -439,7 +402,7 @@ fn each_refusal_names_its_code_and_construct() {
             clause: saves.clause(),
             subjects: &subjects,
             instance: &both,
-            meter: &mut meter,
+            bounds: bounds(),
             encoding: SmtEncodingLimits::default(),
         },
         base,
@@ -447,108 +410,74 @@ fn each_refusal_names_its_code_and_construct() {
     .expect_err("one subject for two aliases");
     assert_eq!(refusal.code(), Some("subject-binding"));
     assert!(refusal.to_string().contains("`N`"), "{refusal}");
-
-    let calling = secure(CALLING);
-    let first = refusal_of(&calling, base, &mut two_conjuncts_budget());
-    let (conjunct, site, tuple) = conjunct_refusal(&first);
-    assert_eq!(conjunct, 2);
-    assert!(site.ends_with(" match 2"), "{site}");
-    assert!(site.starts_with("hyper "), "{site}");
-    assert_eq!(tuple, ["step(0)", "step(0)"]);
-    assert_eq!(
-        first,
-        refusal_of(&calling, base, &mut two_conjuncts_budget())
-    );
 }
 
-/// FR-315-AC-47: a conjunct the checker cannot finish names `match-conjunct`
-/// at that conjunct, its site and the first tuple on which the conjuncts
-/// before it hold, and `HyperProductIdentity::of` returns its identity and
-/// charges nothing. Only the exhausting-function conjunct is exercised here:
-/// the `ieee_not_exact` conjunct of the AC's text needs a float literal,
-/// which S2 does not represent, so the `MatchReading::Refused` arm, which
-/// shares the refusal's construction with the exhausting arm, has no test
-/// until it does.
+/// FR-315-AC-47: `HyperProductIdentity::of` identifies a request whose
+/// `match` calls a declared function, since it evaluates no `μ_U` conjunct.
+///
+/// The `match-conjunct` refusal at a conjunct the evaluator cannot finish was
+/// reached by a work-unit budget that covered the leading conjuncts and no
+/// more. The kernel has no work counter, so that refusal is no longer
+/// reachable through `encode_hyper_query`; a stop inside a conjunct is covered
+/// at the matcher by
+/// `a_stop_inside_a_match_conjunct_is_incomplete_never_a_reading`.
 #[trace("TC-1120", "FR-315-AC-47")]
 #[test]
-fn a_refused_conjunct_names_the_first_tuple_on_which_the_earlier_ones_hold() {
+fn a_calling_conjunct_does_not_stop_the_identity_of_its_request() {
     let calling = secure(CALLING);
-    for kind in [
-        SmtQueryKind::InductionBase { depth: 1 },
-        SmtQueryKind::InductionStep { depth: 1 },
-    ] {
-        let refusal = refusal_of(&calling, kind, &mut two_conjuncts_budget());
-        let (conjunct, site, tuple) = conjunct_refusal(&refusal);
-        assert_eq!(conjunct, 2);
-        assert!(site.ends_with(" match 2"), "{site}");
-        assert_eq!(tuple, ["step(0)", "step(0)"]);
-        assert_eq!(
-            refusal,
-            refusal_of(&calling, kind, &mut two_conjuncts_budget()),
-            "equal budgets, equal refusals"
-        );
-    }
     let subjects = [calling.subject()];
     let instance = instance("v");
-    let mut meter = two_conjuncts_budget();
-    HyperProductIdentity::of(&HyperQueryRequest {
-        clause: calling.clause(),
-        subjects: &subjects,
-        instance: &instance,
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    })
+    HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: calling.clause(),
+            subjects: &subjects,
+            instance: &instance,
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    )
     .expect("identified");
-    assert_eq!(meter.admission_count(), 0);
-    assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
 }
 
-/// FR-487-AC-8: a conjunct placed before the calling one makes the refusal
-/// name the calling conjunct and the tuple `(step(1), step(1))`.
+/// FR-487: a stop inside a `match` conjunct (here a cancellation at the first
+/// dispatch) is `MatchIncomplete`, carrying the kernel's stop; it is neither a
+/// matched joint step nor an unmatched one.
 #[trace("TC-1264", "FR-487-AC-8")]
 #[test]
-fn a_conjunct_before_the_calling_one_moves_the_refused_tuple() {
-    let guarded = "match { a.step.op = b.step.op and \
-         a.step.Vault::step.i = b.step.Vault::step.i and \
-         (if present(a.step.Vault::step.i) then value(a.step.Vault::step.i) = 1 else true) \
-         and Noop() }";
-    let world = secure(guarded);
-    let base = SmtQueryKind::InductionBase { depth: 1 };
-    // A budget that covers the three leading conjuncts on the tuples up to
-    // and including `(step(1), step(1))`, and no more.
-    let leading = secure(
-        "match { a.step.op = b.step.op and \
-         a.step.Vault::step.i = b.step.Vault::step.i and \
-         (if present(a.step.Vault::step.i) then value(a.step.Vault::step.i) = 1 else true) }",
+fn a_stop_inside_a_match_conjunct_is_incomplete_never_a_reading() {
+    let world = secure(CALLING);
+    let (zero, _) = steps(&world);
+    let labels = [StepLabel::Operation(&zero), StepLabel::Operation(&zero)];
+    let stopped = filament_eval::StopAtStep {
+        step: std::num::NonZeroU64::MIN,
+        cause: filament_exact::CancelCause::Requested,
+    };
+    let mut stopping = ctx().stopping_at(stopped);
+    let evaluator_clause = world.clause();
+    let reading = CheckedStepMatch::new(world.package(), evaluator_clause).universal(
+        &[binding(&world)],
+        &labels,
+        &mut stopping,
     );
-    let (zero, one) = steps(&leading);
-    let (zero, one) = (StepLabel::Operation(&zero), StepLabel::Operation(&one));
-    let mut measured = Meter::new(UNLIMITED);
-    for labels in [
-        [zero, zero],
-        [zero, one],
-        [zero, StepLabel::Stutter],
-        [one, zero],
-        [one, one],
-    ] {
-        let evaluator_clause = leading.clause();
-        CheckedStepMatch::new(leading.package(), evaluator_clause)
-            .universal(&[binding(&leading)], &labels, &mut measured)
-            .expect("complete");
-    }
-    let mut limits = UNLIMITED;
-    limits.work_units = measured.consumed(LimitKind::WorkUnits);
-    let mut meter = Meter::new(limits);
-    let refusal = refusal_of(&world, base, &mut meter);
-    let (conjunct, _, tuple) = conjunct_refusal(&refusal);
-    assert_eq!(conjunct, 3);
-    assert_eq!(tuple, ["step(1)", "step(1)"]);
+    assert!(
+        matches!(
+            &reading,
+            Err(incomplete) if matches!(
+                incomplete.stop,
+                filament_exact::Stop::Cancelled {
+                    cause: filament_exact::CancelCause::Requested
+                }
+            )
+        ),
+        "{reading:?}"
+    );
 }
 
 /// FR-315-AC-48: a body whose divisors are not literals is refused
-/// `out-of-fragment` at the atom's site naming the component copy, and a
-/// `match` that exhausts the meter is refused first; the scripts of
-/// FR-315-AC-7, AC-9 and AC-43 are in the fragment the checker reads.
+/// `out-of-fragment` at the atom's site naming the component copy; the
+/// scripts of FR-315-AC-7, AC-9 and AC-43 are in the fragment the checker
+/// reads.
 #[trace("TC-1120", "FR-315-AC-48")]
 #[test]
 fn a_divisor_outside_the_fragment_is_refused_after_the_match_conjuncts() {
@@ -563,7 +492,7 @@ fn a_divisor_outside_the_fragment_is_refused_after_the_match_conjuncts() {
         SmtQueryKind::InductionBase { depth: 1 },
         SmtQueryKind::InductionStep { depth: 1 },
     ] {
-        let refusal = refusal_of(&world, kind, &mut Meter::new(UNLIMITED));
+        let refusal = refusal_of(&world, kind);
         assert_eq!(refusal.code(), Some("out-of-fragment"), "{refusal}");
         let text = refusal.to_string();
         assert!(text.contains("`hyper 0 holds "), "{text}");
@@ -571,23 +500,8 @@ fn a_divisor_outside_the_fragment_is_refused_after_the_match_conjuncts() {
             text.contains("component `a`") || text.contains("component `b`"),
             "{text}"
         );
-        assert_eq!(
-            refusal,
-            refusal_of(&world, kind, &mut Meter::new(UNLIMITED))
-        );
+        assert_eq!(refusal, refusal_of(&world, kind));
     }
-    let exhausting = World::build_with_kernel_function(
-        &["v"],
-        &with_body(CALLING, "", body),
-        &SECURE,
-        KERNEL_REMAINDER,
-    );
-    let refusal = refusal_of(
-        &exhausting,
-        SmtQueryKind::InductionBase { depth: 1 },
-        &mut two_conjuncts_budget(),
-    );
-    assert_eq!(refusal.code(), Some("match-conjunct"));
 
     // The scripts of AC-7, AC-9 and AC-43 are linear and the checker reads
     // them to the answers the vault has: the secure vault is unsat, and the
@@ -624,18 +538,17 @@ fn a_divisor_outside_the_fragment_is_refused_after_the_match_conjuncts() {
     assert!(!nonlinear("(assert (= (mod s0.a.v.h 2) (* 2 s0.b.v.h)))"));
 }
 
-/// FR-315-AC-46: the meter ends with the charges of the `μ_U` evaluations of
-/// the nine tuples in order, whatever the kind, depth or instance, and no
-/// other charge.
+/// FR-315-AC-46: the `μ_U` evaluations of the nine tuples each read complete,
+/// and the request encodes whatever the kind, depth or instance.
 ///
 /// The universe holds only the instance's vault (`{v}`, or `{w}` for the
 /// request at `w`), not FR-315-AC-12's `{v, w}`: with two vaults each
-/// component has more disjuncts and the count is not nine. The counters
-/// compared are the work units and the admission count, the two a
-/// `universal` call charges.
+/// component has more disjuncts and the count is not nine. The charge count
+/// the AC states (work units and admissions of a `universal` call) is not
+/// asserted: the kernel has no work counter.
 #[trace("TC-1120", "FR-315-AC-46")]
 #[test]
-fn the_meter_is_charged_for_the_nine_tuples_and_nothing_else() {
+fn the_nine_tuples_read_complete_and_the_request_encodes() {
     for key in ["v", "w"] {
         let world = World::build(&[key], false, &non_interference(EQUAL_INPUTS, ""), &SECURE);
         let (zero, one) = steps(&world);
@@ -646,29 +559,22 @@ fn the_meter_is_charged_for_the_nine_tuples_and_nothing_else() {
         ];
         let evaluator_clause = world.clause();
         let matcher = CheckedStepMatch::new(world.package(), evaluator_clause);
-        let mut expected = Meter::new(UNLIMITED);
         let bound = [binding_for(&world, key)];
+        let mut read = ctx();
         for first in labels {
             for second in labels {
                 matcher
-                    .universal(&bound, &[first, second], &mut expected)
+                    .universal(&bound, &[first, second], &mut read)
                     .expect("complete");
             }
         }
-        assert!(expected.consumed(LimitKind::WorkUnits) > 0);
         for kind in [
             SmtQueryKind::InductionBase { depth: 1 },
             SmtQueryKind::InductionBase { depth: 3 },
             SmtQueryKind::InductionStep { depth: 1 },
         ] {
-            let mut meter = Meter::new(UNLIMITED);
-            query(&world, key, kind, &mut meter, SmtEncodingLimits::default()).expect("encodes");
-            assert_eq!(
-                meter.consumed(LimitKind::WorkUnits),
-                expected.consumed(LimitKind::WorkUnits),
-                "{key} {kind:?}"
-            );
-            assert_eq!(meter.admission_count(), expected.admission_count());
+            query(&world, key, kind, SmtEncodingLimits::default())
+                .unwrap_or_else(|refusal| panic!("{key} {kind:?}: {refusal:?}"));
         }
     }
 }
@@ -693,7 +599,6 @@ fn a_monitor_over_the_state_limit_is_too_large() {
         &world,
         "v",
         SmtQueryKind::InductionBase { depth: 1 },
-        &mut Meter::new(UNLIMITED),
         encoding,
     )
     .expect_err("too many monitor states");
@@ -755,7 +660,7 @@ const IMPLIES_ALWAYS_MOVES: [(usize, u64, usize); 12] = [
 // TC-1190: the encoder half of the identity and its four first refusals.
 // ---------------------------------------------------------------------------
 
-/// `of` and `encode_hyper_query` over one request, each with a fresh meter.
+/// `of` and `encode_hyper_query` over one request.
 fn both(
     clause: &filament_checked::model::hyper::CheckedHyperClause,
     subjects: &[fsl_eval::model_subject::ModelSubject<'_>],
@@ -763,27 +668,28 @@ fn both(
 ) -> (
     Result<HyperProductIdentity, SmtEncodingRefusal>,
     Result<HyperQuery, SmtEncodingRefusal>,
-    Meter,
 ) {
-    let mut meter = Meter::new(UNLIMITED);
-    let identity = HyperProductIdentity::of(&HyperQueryRequest {
-        clause,
-        subjects,
-        instance,
-        meter: &mut meter,
-        encoding: SmtEncodingLimits::default(),
-    });
+    let identity = HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause,
+            subjects,
+            instance,
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    );
     let query = encode_hyper_query(
         HyperQueryRequest {
             clause,
             subjects,
             instance,
-            meter: &mut meter,
+            bounds: bounds(),
             encoding: SmtEncodingLimits::default(),
         },
         SmtQueryKind::InductionBase { depth: 1 },
     );
-    (identity, query, meter)
+    (identity, query)
 }
 
 /// FR-315-AC-12: the base and step queries of one request carry equal
@@ -798,27 +704,23 @@ fn every_query_of_a_request_carries_the_identity_of_the_request() {
         &SECURE,
     );
     let subjects = [world.subject()];
-    let identity = HyperProductIdentity::of(&HyperQueryRequest {
-        clause: world.clause(),
-        subjects: &subjects,
-        instance: &instance("v"),
-        meter: &mut Meter::new(UNLIMITED),
-        encoding: SmtEncodingLimits::default(),
-    })
+    let identity = HyperProductIdentity::of(
+        &HyperQueryRequest {
+            clause: world.clause(),
+            subjects: &subjects,
+            instance: &instance("v"),
+            bounds: bounds(),
+            encoding: SmtEncodingLimits::default(),
+        },
+        &mut ctx(),
+    )
     .expect("identified");
     for kind in [
         SmtQueryKind::InductionBase { depth: 1 },
         SmtQueryKind::InductionStep { depth: 1 },
         SmtQueryKind::InductionStep { depth: 2 },
     ] {
-        let query = query(
-            &world,
-            "v",
-            kind,
-            &mut Meter::new(UNLIMITED),
-            SmtEncodingLimits::default(),
-        )
-        .expect("encodes");
+        let query = query(&world, "v", kind, SmtEncodingLimits::default()).expect("encodes");
         assert_eq!(query.product, identity, "{kind:?}");
         assert_eq!(query.kind, kind);
     }
@@ -835,19 +737,19 @@ fn the_encoder_refuses_what_the_identity_refuses_in_the_same_words() {
         (Vec::new(), "instance-binding"),
         (instance("x"), "instance-binding"),
     ] {
-        let (identity, query, _) = both(plain.clause(), &subjects, &bad);
+        let (identity, query) = both(plain.clause(), &subjects, &bad);
         let refusal = identity.expect_err("refused");
         assert_eq!(refusal.code(), Some(code));
         assert_eq!(query.expect_err("refused"), refusal);
     }
     let hp3 = World::new(&["v"], false, FORALL_EXISTS);
-    let (identity, query, _) = both(hp3.clause(), &[hp3.subject()], &[]);
+    let (identity, query) = both(hp3.clause(), &[hp3.subject()], &[]);
     let refusal = identity.expect_err("refused");
     assert_eq!(refusal.code(), Some("hyper-form"));
     assert_eq!(query.expect_err("refused"), refusal);
 
     let liveness = World::new(&["v"], false, LIVENESS);
-    let (identity, query, _) = both(liveness.clause(), &[liveness.subject()], &[]);
+    let (identity, query) = both(liveness.clause(), &[liveness.subject()], &[]);
     let refusal = identity.expect_err("refused");
     assert_eq!(refusal.code(), Some("instance-binding"));
     assert_eq!(query.expect_err("refused"), refusal);
@@ -862,7 +764,7 @@ fn the_encoder_refuses_what_the_identity_refuses_in_the_same_words() {
         vec![saves.subject()],
         vec![saves.subject(), elsewhere.subject()],
     ] {
-        let (identity, query, _) = both(saves.clause(), &subjects, &pairs);
+        let (identity, query) = both(saves.clause(), &subjects, &pairs);
         let refusal = identity.expect_err("refused");
         assert_eq!(refusal.code(), Some("subject-binding"));
         assert_eq!(query.expect_err("refused"), refusal);
@@ -870,17 +772,16 @@ fn the_encoder_refuses_what_the_identity_refuses_in_the_same_words() {
 }
 
 /// FR-315-AC-49: the clause as S3 checked it names `product-identity` in
-/// both calls and charges nothing; the assembled clause is identified.
+/// both calls; the assembled clause is identified.
 #[trace("TC-1190", "FR-315-AC-49")]
 #[test]
 fn an_unassembled_clause_is_refused_by_the_encoder_too() {
     let world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
-    let (identity, query, meter) = both(&world.unassembled, &[world.subject()], &instance("v"));
+    let (identity, query) = both(&world.unassembled, &[world.subject()], &instance("v"));
     let refusal = identity.expect_err("refused");
     assert_eq!(refusal.code(), Some("product-identity"));
     assert_eq!(query.expect_err("refused"), refusal);
-    assert_eq!(meter.admission_count(), 0);
-    let (identity, query, _) = both(world.clause(), &[world.subject()], &instance("v"));
+    let (identity, query) = both(world.clause(), &[world.subject()], &instance("v"));
     assert_eq!(
         query.expect("encodes").product,
         identity.expect("identified")
@@ -894,7 +795,7 @@ fn an_unassembled_clause_is_refused_by_the_encoder_too() {
 #[test]
 fn a_subject_that_fr_120_does_not_admit_is_refused_at_its_alias() {
     let world = secure(EQUAL_INPUTS);
-    let (identity, query, _) = both(
+    let (identity, query) = both(
         world.clause(),
         &[world.unadmitted_subject()],
         &instance("v"),
@@ -906,7 +807,7 @@ fn a_subject_that_fr_120_does_not_admit_is_refused_at_its_alias() {
 
     // Before `hyper-body`: a liveness body over the same subject.
     let liveness = World::build(&["v"], false, LIVENESS, &SECURE);
-    let (identity, query, _) = both(
+    let (identity, query) = both(
         liveness.clause(),
         &[liveness.unadmitted_subject()],
         &instance("v"),
@@ -922,7 +823,7 @@ fn a_subject_that_fr_120_does_not_admit_is_refused_at_its_alias() {
 fn an_unknown_alias_is_the_same_fault_in_both_calls() {
     let world = secure(EQUAL_INPUTS);
     let altered = crate::altered_clause::with_parameter_alias(world.clause(), "Z");
-    let (identity, query, _) = both(&altered, &[world.subject()], &instance("v"));
+    let (identity, query) = both(&altered, &[world.subject()], &instance("v"));
     let fault = identity.expect_err("a fault");
     assert!(
         matches!(
@@ -945,13 +846,16 @@ fn a_key_no_initial_state_admits_is_no_instance_binding() {
     let mut world = World::new(&["v"], false, &non_interference(EQUAL_INPUTS, ""));
     world.universe.push("w".to_owned());
     let identify = |world: &World, key: &str| {
-        HyperProductIdentity::of(&HyperQueryRequest {
-            clause: world.clause(),
-            subjects: &[world.subject()],
-            instance: &instance(key),
-            meter: &mut Meter::new(UNLIMITED),
-            encoding: SmtEncodingLimits::default(),
-        })
+        HyperProductIdentity::of(
+            &HyperQueryRequest {
+                clause: world.clause(),
+                subjects: &[world.subject()],
+                instance: &instance(key),
+                bounds: bounds(),
+                encoding: SmtEncodingLimits::default(),
+            },
+            &mut ctx(),
+        )
     };
     identify(&world, "v").expect("`v` is identified");
     let refusal = identify(&world, "w").expect_err("no initial state admits `w`");
@@ -984,7 +888,6 @@ fn limited(encoding: SmtEncodingLimits, world: &World) -> SmtEncodingRefusal {
         world,
         "v",
         SmtQueryKind::InductionBase { depth: 1 },
-        &mut Meter::new(UNLIMITED),
         encoding,
     )
     .expect_err("the limit refuses")
@@ -1026,44 +929,6 @@ fn the_hyper_limits_count_the_product() {
     );
 }
 
-/// FR-315: `match-conjunct` is decided before `applications`: with
-/// `max_applications` 1 over a vault whose `match` the meter cannot finish,
-/// the refusal names the conjunct, not the count.
-#[trace("TC-1120", "FR-315-AC-10")]
-#[test]
-fn a_match_conjunct_is_refused_before_the_application_count() {
-    let calling = secure(CALLING);
-    let encoding = SmtEncodingLimits {
-        max_applications: 1,
-        ..SmtEncodingLimits::default()
-    };
-    let refusal = query(
-        &calling,
-        "v",
-        SmtQueryKind::InductionBase { depth: 1 },
-        &mut two_conjuncts_budget(),
-        encoding,
-    )
-    .expect_err("the conjunct refuses");
-    assert_eq!(conjunct_refusal(&refusal).0, 2);
-}
-
-/// FR-315: a subject that holds more than one object names a refused
-/// tuple's components led by the receiver's key, `v.step(0)`.
-#[trace("TC-1120", "FR-315-AC-47")]
-#[test]
-fn a_tuple_of_a_multi_object_subject_is_led_by_the_receivers_key() {
-    let world = World::build(&["v", "w"], false, &non_interference(CALLING, ""), &SECURE);
-    let refusal = refusal_of(
-        &world,
-        SmtQueryKind::InductionBase { depth: 1 },
-        &mut two_conjuncts_budget(),
-    );
-    let (conjunct, _, tuple) = conjunct_refusal(&refusal);
-    assert_eq!(conjunct, 2);
-    assert_eq!(tuple, ["v.step(0)", "v.step(0)"]);
-}
-
 /// FR-315-AC-7 over two aliases: `SavesPower` with disjoint universes
 /// encodes, each trace variable reading its own alias's subject. Alias `V`'s
 /// subject holds the vaults `n` and `v` and alias `N`'s holds `m` and `v`, so
@@ -1080,13 +945,12 @@ fn two_aliases_with_disjoint_universes_encode_per_component() {
     );
     let subjects = [world.subject(), world.subject_n()];
     let encode = |instance: &[(String, String)], kind| {
-        let mut meter = Meter::new(UNLIMITED);
         encode_hyper_query(
             HyperQueryRequest {
                 clause: world.clause(),
                 subjects: &subjects,
                 instance,
-                meter: &mut meter,
+                bounds: bounds(),
                 encoding: SmtEncodingLimits::default(),
             },
             kind,
@@ -1199,12 +1063,10 @@ fn a_hyper_query_over_a_too_large_parameter_domain_is_refused() {
         },
     );
     for max_applications in [SmtEncodingLimits::default().max_applications, 1 << 20] {
-        let mut meter = Meter::new(UNLIMITED);
         let refused = query(
             &world,
             "v",
             SmtQueryKind::InductionBase { depth: 1 },
-            &mut meter,
             SmtEncodingLimits {
                 max_applications,
                 ..SmtEncodingLimits::default()

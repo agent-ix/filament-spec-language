@@ -24,15 +24,15 @@ use fsl_replay::{
     IncompleteCause, ModelCheckLimit, ModelCheckLimits, StateGraphCertificate,
     StateGraphCertificateRequest, StateGraphOutcome, TemporalCertificateCheck,
 };
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
-use crate::counter::UNLIMITED;
 use crate::graph_world::{
     config_kernel_world, config_kernel_world_over, config_version, config_world,
     counter_kernel_world, fork_kernel_world, fork_world, game_world, job_world, World,
     CONFIG_CONTRACT, DIVIDES, REACHES_TWO,
 };
-use crate::state_graph::{no_samples, reachable, run, system, AB};
+use crate::state_graph::{copy_bound_reference, no_samples, reachable, run, system, AB};
 
 macro_rules! assert_certificate_check {
     ($actual:expr, $expected:expr $(,)?) => {{
@@ -84,12 +84,17 @@ fn check_cancelled(
     cancel: &Cancel,
 ) -> TemporalCertificateCheck {
     let request = StateGraphCertificateRequest {
-        subject: fsl_analyze::analyze::checked_model_subject(&world.subject(keys, UNLIMITED))
-            .expect("the subject names its package"),
+        subject: fsl_analyze::analyze::checked_model_subject(
+            &world.subject(keys),
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the fixture subject fits")
+        .expect("the subject names its package"),
         claim: world.claim(claim),
         over,
     };
-    check_state_graph(&request, certificate, limits, cancel).expect("the request admits")
+    let root = crate::route::TestRoot::with_cancel(cancel);
+    check_state_graph(&request, certificate, limits, &mut root.exec()).expect("the request admits")
 }
 
 fn rejected(rule: CertificateRule, at: StateKey) -> TemporalCertificateCheck {
@@ -174,7 +179,7 @@ fn reaches_two(world: &World) -> (Option<ObjectReference>, StateGraphCertificate
     let StateGraphOutcome::Witnessed { certificate, .. } = &instance.outcome else {
         panic!("witnessed: {:?}", instance.outcome);
     };
-    (instance.over.clone(), certificate.clone())
+    (copy_bound_reference(&instance.over), certificate.clone())
 }
 
 pub(crate) const GUARDED: &str =
@@ -253,7 +258,7 @@ fn the_checker_accepts_the_engines_rank_certificates() {
             &game,
             &["g"],
             "Guarded",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             certificate,
             &ModelCheckLimits::default()
         )),
@@ -269,8 +274,8 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
         .into_iter()
         .map(|(state_key, state)| {
             let next = system
-                .successors(&state)
-                .expect("expands")
+                .successors(&state, &mut crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|stop| std::panic::panic_any(stop))
                 .successors
                 .into_iter()
                 .map(|(_, next)| {
@@ -278,8 +283,9 @@ fn successors(world: &World, keys: &[&str]) -> BTreeMap<StateKey, Vec<StateKey>>
                         .state_key(
                             &next,
                             filament_semantic_value::identity_limits::IdentityLimits::default(),
+                            &crate::route::TestRoot::new().exec(),
                         )
-                        .expect("encodes")
+                        .unwrap_or_else(|stop| std::panic::panic_any(stop))
                         .0
                         .into()
                 })
@@ -342,7 +348,7 @@ fn the_checker_accepts_the_engines_count_certificate() {
             &world,
             &["j"],
             "InOneWay",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             certificate,
             &ModelCheckLimits::default()
         )),
@@ -370,7 +376,14 @@ fn the_checker_rejects_altered_rank_certificates() {
     let (over, certificate) = reaches_two(&world);
     let ranks = ranks_of(&certificate);
     let checked = |certificate: &StateGraphCertificate, limits: &ModelCheckLimits| {
-        check(&world, AB, "ReachesTwo", over.clone(), certificate, limits)
+        check(
+            &world,
+            AB,
+            "ReachesTwo",
+            copy_bound_reference(&over),
+            certificate,
+            limits,
+        )
     };
     let defaults = ModelCheckLimits::default();
 
@@ -440,7 +453,7 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
             &world,
             AB,
             "ReachesTwo",
-            over.clone(),
+            copy_bound_reference(&over),
             candidate,
             &ModelCheckLimits::default(),
         )
@@ -508,7 +521,7 @@ fn malformed_state_graph_certificate_members_have_typed_loci() {
             &world,
             &["j"],
             "InOneWay",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             &bad_count,
             &ModelCheckLimits::default()
         ),
@@ -536,7 +549,7 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
             &world,
             AB,
             "ReachesTwo",
-            over.clone(),
+            copy_bound_reference(&over),
             &wrong_counts,
             &ModelCheckLimits::default()
         ),
@@ -549,7 +562,7 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
             &world,
             AB,
             "ReachesTwo",
-            over.clone(),
+            copy_bound_reference(&over),
             &missing_count_entry,
             &ModelCheckLimits::default(),
         )),
@@ -587,7 +600,7 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
             &world,
             &["j"],
             "InOneWay",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             &wrong_ranks,
             &ModelCheckLimits::default()
         ),
@@ -598,7 +611,7 @@ fn certificates_reject_the_other_forms_list_and_accept_an_empty_one() {
             &world,
             &["j"],
             "InOneWay",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             certificate,
             &ModelCheckLimits::default()
         )),
@@ -741,7 +754,7 @@ fn the_checker_rejects_altered_count_certificates() {
             &world,
             &["j"],
             "InOneWay",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             &reversed,
             &ModelCheckLimits::default()
         ),
@@ -773,7 +786,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &world,
             AB,
             "ReachesTwo",
-            over.clone(),
+            copy_bound_reference(&over),
             &certificate,
             &limits,
         )),
@@ -790,7 +803,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &world,
             AB,
             "ReachesTwo",
-            over.clone(),
+            copy_bound_reference(&over),
             &certificate,
             &limits
         )),
@@ -804,7 +817,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             &world,
             AB,
             "ReachesTwo",
-            over.clone(),
+            copy_bound_reference(&over),
             &certificate,
             &limits,
         )),
@@ -818,6 +831,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
 
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
+    let fixture = FixtureContext::new().with_cancel(cancel);
     crate::state_graph::assert_certificate_fields(
         &(check_cancelled(
             &world,
@@ -826,7 +840,7 @@ fn the_checker_stops_at_its_budgets_and_on_cancellation() {
             over,
             &certificate,
             &ModelCheckLimits::default(),
-            &cancel,
+            fixture.bounds().cancel(),
         )),
         &(TemporalCertificateCheck::Stopped(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
@@ -928,7 +942,7 @@ fn a_count_two_cycle_certifies_only_where_no_from_node_sits() {
             &world,
             &["f"],
             "FromTwo",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             certificate,
             &ModelCheckLimits::default()
         )),
@@ -939,7 +953,7 @@ fn a_count_two_cycle_certifies_only_where_no_from_node_sits() {
             &world,
             &["f"],
             "FromZero",
-            instance.over.clone(),
+            copy_bound_reference(&instance.over),
             certificate,
             &ModelCheckLimits::default()
         ),
@@ -1074,8 +1088,12 @@ fn the_checker_refuses_no_initial_state_before_no_instance() {
         &[],
     );
     let request = StateGraphCertificateRequest {
-        subject: fsl_analyze::analyze::checked_model_subject(&empty.subject(AB, UNLIMITED))
-            .expect("the subject names its package"),
+        subject: fsl_analyze::analyze::checked_model_subject(
+            &empty.subject(AB),
+            &crate::route::TestRoot::new().exec(),
+        )
+        .expect("the fixture subject fits")
+        .expect("the subject names its package"),
         claim: empty.claim("ReachesTwo"),
         over,
     };
@@ -1083,7 +1101,7 @@ fn the_checker_refuses_no_initial_state_before_no_instance() {
         &request,
         &certificate,
         &ModelCheckLimits::default(),
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     assert!(
         matches!(checked, Err(ClosureRefusal::NoInitialState)),

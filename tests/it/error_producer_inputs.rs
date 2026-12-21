@@ -11,6 +11,7 @@ use fsl_cst::{
 use fsl_foundation::selection::ProfileCatalog;
 use fsl_foundation::source::SourceLabel;
 use fsl_foundation::{Phase, SourceIdentity, Span};
+use fsl_replay_base::test_support::prelude::*;
 use ix_trace_rs::trace;
 
 const DOCUMENTATION: &str = include_str!("../../docs/native-error-codes.md");
@@ -673,10 +674,19 @@ fn public_compile_semantic_inputs_keep_missing_typing_and_definedness_codes() {
 fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     use fsl_foundation::IntakeLimits;
     let original = crate::support::spine_model::DOCUMENT;
-    fsl_model_intake::parse_document(original, IntakeLimits::default())
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    fsl_model_intake::parse_document(original, IntakeLimits::default(), &bounds, &storage)
         .expect("authoritative same-repository model document is valid");
-    let malformed = fsl_model_intake::parse_document(b"{", IntakeLimits::default())
-        .expect_err("actual malformed document");
+    let fsl_model_intake::ReadFailure::Refused(malformed) = fsl_model_intake::parse_document(
+        b"{",
+        IntakeLimits::default(),
+        &bounds,
+        &storage,
+    )
+    .expect_err("actual malformed document") else {
+        panic!("malformed syntax is refused rather than stopped by bounds")
+    };
     assert_eq!(malformed.code, CompleteCode::InvalidModelBinding);
     let mut document: serde_json::Value =
         serde_json::from_slice(original).expect("original document JSON");
@@ -684,8 +694,12 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
         .pointer_mut("/types/0/fields/0/multiplicity/lower")
         .expect("existing numeric model member") = serde_json::json!(-1);
     let bytes = serde_json::to_vec(&document).expect("caller bytes encode the offered integer");
-    let malformed_bound = fsl_model_intake::parse_document(&bytes, IntakeLimits::default())
-        .expect_err("an exact negative multiplicity is rejected by the producer schema");
+    let fsl_model_intake::ReadFailure::Refused(malformed_bound) =
+        fsl_model_intake::parse_document(&bytes, IntakeLimits::default(), &bounds, &storage)
+        .expect_err("an exact negative multiplicity is rejected by the producer schema")
+    else {
+        panic!("the schema refusal is distinct from a kernel stop")
+    };
     assert_eq!(malformed_bound.code, CompleteCode::InvalidModelBinding);
 
     let mut document: serde_json::Value =
@@ -693,8 +707,12 @@ fn actual_model_document_inputs_reach_malformed_and_noncanonical_codes() {
     document["types"][0]["fields"][0]["multiplicity"]["upper"] =
         serde_json::json!((1_u64 << 60) + 1);
     let bytes = serde_json::to_vec(&document).expect("encode the original upper-bound lexeme");
-    let inexact = fsl_model_intake::parse_document(&bytes, IntakeLimits::default())
-        .expect_err("numeric canonicality precedes the multiplicity schema check");
+    let fsl_model_intake::ReadFailure::Refused(inexact) =
+        fsl_model_intake::parse_document(&bytes, IntakeLimits::default(), &bounds, &storage)
+        .expect_err("numeric canonicality precedes the multiplicity schema check")
+    else {
+        panic!("numeric canonicality refusal is distinct from a kernel stop")
+    };
     assert_eq!(inexact.code, CompleteCode::NoncanonicalWire, "{inexact:?}");
     let fsl_semantics::model::refusal::ModelRefusalCause::NoncanonicalNumber {
         inexact: kind,
@@ -769,11 +787,6 @@ fn source_lexer_and_parser_limits_reach_actual_stage_limit_causes() {
             LimitKind::NodeCount,
             Phase::Parse,
         ),
-        (
-            SyntaxLimits::default().with_work_units(1),
-            LimitKind::WorkBudget,
-            Phase::Parse,
-        ),
     ] {
         let diagnostic = refused(text.as_bytes(), limits);
         produced(
@@ -846,15 +859,26 @@ mod population_fixture;
 fn population_domain() -> fsl_semantics::model::domain_package::DomainPackage {
     use fsl_semantics::model::intake::{admit, read_domain_package};
     let document = population_fixture::document(false);
-    let input = fsl_model_intake::package_input([document.as_slice()])
-        .expect("authoritative same-repository package input");
+    let input = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("authoritative same-repository package input");
     let (selection, document) = admit(
         population_fixture::PACKAGE,
         &input,
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("exact public model selection");
-    read_domain_package(selection, &document).expect("valid source-owned domain records")
+    read_domain_package(
+        selection,
+        &document,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("domain reader is within fixture bounds")
+    .expect("valid source-owned domain records")
 }
 fn population_view(
     domain: &fsl_semantics::model::domain_package::DomainPackage,
@@ -863,6 +887,8 @@ fn population_view(
     match normalize(
         domain,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) {
         NormalizeOutcome::Completed(view) => view,
         other => panic!("model must normalize before runtime input tests: {other:?}"),
@@ -896,6 +922,8 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("a foreign model identity must refuse")
     };
@@ -907,6 +935,8 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         GeneralizationClosure::Open,
         Some(1),
         &mut meter(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("unknown subtype closure cannot admit a population")
     };
@@ -930,25 +960,17 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("well-formed closed members admit independently of a later query bound")
     };
-    let mut scalar = filament_exact::Meter::new(filament_exact::ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 256,
-        text_input_bytes: 4096,
-        text_scalars: 1024,
-        normalized_scalars: 1024,
-        unit_edges: 256,
-        value_occurrences: 1024,
-        work_units: 10_000,
-        result_units: 4096,
-        projection_bytes: 4096,
-    });
-    let AllInstancesOutcome::Refused(refusal) =
-        all_instances(&binding, &population_fixture::key("Counter"), &mut scalar)
-    else {
+    let AllInstancesOutcome::Refused(refusal) = all_instances(
+        &binding,
+        &population_fixture::key("Counter"),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) else {
         panic!("two selected members exceed the declared maximum of one")
     };
     assert_eq!(
@@ -965,11 +987,11 @@ fn real_population_inputs_reach_foreign_incomplete_and_cardinality_codes() {
     }
 }
 
-/// NFR-012-M-8/-9: a concrete admitted member cannot pass either population
-/// extent or admission-work ceiling when the configured bound is zero.
+/// NFR-012-M-8: a concrete admitted member cannot pass the population extent
+/// ceiling when the configured bound is zero.
 #[test]
-#[trace("NFR-012-M-8", "NFR-012-M-9")]
-fn population_member_and_admission_work_ceilings_return_typed_denials() {
+#[trace("NFR-012-M-8")]
+fn population_member_ceiling_returns_a_typed_denial() {
     use fsl_semantics::model::dispatch::GeneralizationClosure;
     use fsl_semantics::model::population::{
         admit_binding, AdmissionLimitKind, AdmissionMeter, AdmissionOutcome,
@@ -987,34 +1009,27 @@ fn population_member_and_admission_work_ceilings_return_typed_denials() {
         }],
     };
 
-    for (kind, limits, expected_setting) in [
-        (
-            AdmissionLimitKind::PopulationMembers,
-            PopulationAdmissionLimits::default().with_population_members(0),
-            "admission.population_members",
-        ),
-        (
-            AdmissionLimitKind::WorkUnits,
-            PopulationAdmissionLimits::default().with_work_units(0),
-            "admission.work_units",
-        ),
-    ] {
-        let mut meter = AdmissionMeter::new(limits);
-        let AdmissionOutcome::Incomplete(stop) = admit_binding(
-            &view,
-            &document,
-            &population_fixture::key("counters"),
-            GeneralizationClosure::Closed,
-            Some(1),
-            &mut meter,
-        ) else {
-            panic!("{expected_setting} must refuse the concrete member")
-        };
-        assert_eq!(stop.limit_kind, kind);
-        assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
-        assert_eq!(stop.denial().setting().name(), expected_setting);
-        assert_eq!(stop.charge_point.as_str(), "binding.member");
-    }
+    let mut meter =
+        AdmissionMeter::new(PopulationAdmissionLimits::default().with_population_members(0));
+    let AdmissionOutcome::Incomplete(stop) = admit_binding(
+        &view,
+        &document,
+        &population_fixture::key("counters"),
+        GeneralizationClosure::Closed,
+        Some(1),
+        &mut meter,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    ) else {
+        panic!("population member ceiling must refuse the concrete member")
+    };
+    assert_eq!(stop.limit_kind, AdmissionLimitKind::PopulationMembers);
+    assert_eq!((stop.limit, stop.consumed, stop.next_charge), (0, 0, 1));
+    assert_eq!(
+        stop.denial().setting().name(),
+        "admission.population_members"
+    );
+    assert_eq!(stop.charge_point.as_str(), "binding.member");
 }
 
 #[test]
@@ -1057,6 +1072,8 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
         GeneralizationClosure::Closed,
         Some(1),
         &mut meter,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     ) else {
         panic!("an abstract object type has no direct instance")
     };
@@ -1073,7 +1090,12 @@ fn an_actual_abstract_instance_produces_invalid_runtime_input() {
 fn duplicate_real_model_selections_produce_duplicate_selection() {
     use fsl_semantics::model::intake::admit_selections;
     let document = population_fixture::document(false);
-    let input = fsl_model_intake::package_input([document.as_slice()]).expect("real package bytes");
+    let input = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("real package bytes");
     let selected = vec![
         population_fixture::PACKAGE.to_owned(),
         population_fixture::PACKAGE.to_owned(),
@@ -1106,7 +1128,10 @@ fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
         model_identity: population_fixture::PACKAGE.into(),
         members: Vec::new(),
     };
-    let mut post = pre.clone();
+    let mut post = PopulationDocument {
+        model_identity: pre.model_identity.clone(),
+        members: Vec::new(),
+    };
     let effect = OperationEffect::default();
     let context = || InvocationContext {
         view: &view,
@@ -1127,6 +1152,8 @@ fn real_invocations_distinguish_recorded_delta_from_frame_permission() {
             },
             &mut meter(),
             &mut meter(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
     };
     assert!(matches!(invoke(&post, &[]), AdmissionOutcome::Admitted(_)));
@@ -1181,6 +1208,8 @@ fn real_snapshot_provisions_distinguish_absence_from_wrong_role() {
             provision,
             &selected,
             ObservationLimits::default(),
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
         )
     };
     let AdmissionFailure::Incomplete(record) =
@@ -1421,7 +1450,7 @@ fn an_original_call_request_reaches_unsupplied_execution_capability() {
     let mut call = fsl_replay::spine::Call::new(
         "parcel_cost".into(),
         Vec::new(),
-        fsl_replay::spine::default_accounting(1000),
+        fsl_replay_base::limits::default_value_limits(),
         Default::default(),
     );
     call.backend = filament_eval::ExecutionBackendChoice::Jit;
@@ -1470,6 +1499,7 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     let text =
         source("profile m = \"filament.model.complete/v1\"; object Parcel { population parcels; }");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -1483,11 +1513,13 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
     .expect("original source parses")
     .into_value();
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("source model selection")
     .into_value();
@@ -1498,7 +1530,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &models,
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("original source checks")
@@ -1522,6 +1555,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
         &packages,
         ModelNormalizationLimits::default(),
         member_type,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("admitted model view")
     .expect("authored member type");
@@ -1539,6 +1574,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
         }))
         .expect("original state encodes");
         let provision = BTreeMap::from([(selected.clone(), bytes)]);
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
         let (observation, _) = admit_value_invariants_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -1547,6 +1584,8 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &provision,
             &selected,
             ObservationLimits::default(),
+            bounds,
+            storage,
         )
         .expect("structurally valid snapshot admits");
         let node = observation
@@ -1557,10 +1596,10 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             .expect("admitted provenance");
         let seed = |object| {
             (
-                filament_exact::ObjectReference::new(
+                fsl_replay_base::test_support::fixture_object_reference(
                     universe.clone(),
                     effective.clone(),
-                    filament_exact::ObjectId::new(object).expect("authored object key"),
+                    object,
                 ),
                 node.clone(),
                 Vec::new(),
@@ -1571,12 +1610,16 @@ fn an_admitted_complete_population_distinguishes_dangling_protocol_seeds() {
             &observation,
             &[seed("parcel-present")],
             None,
+            bounds,
+            storage,
         );
         let missing = admit_protocol_reference_seeds(
             graph.scope().types(),
             &observation,
             &[seed("parcel-missing")],
             None,
+            bounds,
+            storage,
         );
         if complete {
             assert!(
@@ -1636,6 +1679,8 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
         &checked.packages,
         ModelNormalizationLimits::default(),
         &population_fixture::key("Other"),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("selected model admits")
     .expect("declared member type");
@@ -1652,6 +1697,8 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
                 "objects":[{"key":"parcel-present","type":population_fixture::ident("Other"),"fields":{}}]}]
         })).expect("original state encodes");
         let provision = BTreeMap::from([(selected.clone(), bytes)]);
+        let bounds = fsl_replay_base::test_support::fixture_bounds();
+        let storage = fsl_replay_base::test_support::fixture_storage();
         let (observation, _) = admit_value_invariants_snapshot(
             graph.model_inputs(),
             graph.scope().types(),
@@ -1660,6 +1707,8 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
             &provision,
             &selected,
             ObservationLimits::default(),
+            bounds,
+            storage,
         )
         .expect("well-formed state admits independently of seed reachability");
         let node = observation
@@ -1669,16 +1718,18 @@ fn selected_model_protocol_seeds_require_complete_present_targets() {
             ))
             .expect("admitted population provenance");
         for object in ["parcel-present", "parcel-missing"] {
-            let reference = filament_exact::ObjectReference::new(
+            let reference = fsl_replay_base::test_support::fixture_object_reference(
                 universe.clone(),
                 effective.clone(),
-                filament_exact::ObjectId::new(object).expect("original object key"),
+                object,
             );
             let result = admit_protocol_reference_seeds(
                 graph.scope().types(),
                 &observation,
                 &[(reference, node.clone(), Vec::new())],
                 None,
+                bounds,
+                storage,
             );
             match (complete, object, result) {
                 (true, "parcel-present", Ok(())) => {}
@@ -1737,6 +1788,8 @@ fn a_host_that_loses_the_checked_model_input_reaches_a_real_internal_fault() {
         &BTreeMap::new(),
         &selected,
         ObservationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     );
     let AdmissionFailure::Fault(fault) =
         result.expect_err("the host omitted its checked model package")
@@ -1842,9 +1895,14 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     use std::collections::BTreeMap;
     let text = source("profile m = \"filament.model.complete/v1\"; model Depot = \"test/counter\"; invariant First using m on Depot::Other at current { true } invariant Second using m on Depot::Other at current { false }");
     let document = population_fixture::document(false);
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("real selected domain");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("real selected domain");
     let cancel = Cancel::new();
+    let fixture = FixtureContext::new().with_cancel(cancel.clone());
     let source_identity = identity();
     let parsed = fsl_replay::spine::parse(
         &fsl_replay::spine::ParseRequest {
@@ -1857,11 +1915,13 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     )
     .expect("original replay source parses")
     .into_value();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new().with_cancel(cancel.clone());
     let models = fsl_replay::spine::select(
         &parsed,
         &packages,
         ModelNormalizationLimits::default(),
-        &cancel,
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("real model selection")
     .into_value();
@@ -1872,7 +1932,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             &models,
             &fsl_replay::spine::DependencyInput::default(),
             fsl_replay::spine::SpineLimits::default(),
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .expect("both original invariant declarations check")
@@ -1902,7 +1963,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     .into_value();
     let target = fsl_replay::ReplayTarget::state_clause(
         fsl_replay::QualifiedName::new(vec![
-            filament_exact::Identifier::new("Second").expect("original clause name")
+            fsl_replay_base::test_support::fixture_identifier("Second")
         ])
         .expect("qualified clause"),
     );
@@ -1910,7 +1971,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
     // does not read the envelope's obligation member; the stale clause and
     // occurrence come from the other real checked declaration above.
     let obligation = fsl_package::ObligationIdentity::new(current_node.clone(), None, 0);
-    let accounting = fsl_replay::spine::default_accounting(100_000);
+    let value_limits = fsl_replay_base::limits::default_value_limits();
     let wire = fsl_replay::ReplayRequestWire {
         certificate: None,
         package: fsl_replay::ReplayPackage::read(
@@ -1922,14 +1983,14 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         dependencies: Vec::new(),
         replay_target: fsl_replay::RequestTargetWire::try_from(target.clone())
             .expect("state-clause target has an external FR-323 representation"),
-        source: fsl_replay::ReplaySource::Input(Vec::new()),
+        source: std::sync::Arc::new(fsl_replay::ReplaySource::Input(Vec::new())),
         invocation: None,
         observation: None,
         source_invocation: None,
         obligation_identity: obligation.clone(),
         backend: "original:canonical-input".into(),
         state_environment: fsl_replay::StateEnvironment::new(Vec::new()),
-        accounting_limits: accounting,
+        value_limits,
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -1968,7 +2029,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             replay_target: fsl_replay::ReplayTargetMembers::try_from(target)
                 .expect("state-clause target has an external FR-323 representation"),
             profile_selections: Some(Vec::new()),
-            run_limits: Some(accounting),
+            run_limits: Some(value_limits),
             declared_domains: Some(Vec::new()),
             backend: Some("original:canonical-input".into()),
             trace_position: Some(None),
@@ -1976,6 +2037,8 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
             family_payload: Some(payload),
         },
         fsl_replay::ReplayLimits::default(),
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("complete original input envelope");
     let packages = crate::support::replay_model_packages(&wire);
@@ -1984,6 +2047,7 @@ fn an_original_replay_rejects_a_stale_clause_before_missing_observation_admissio
         &packages,
         &envelope,
         fsl_replay::ReplayLimits::default(),
+        &Cancel::new(),
     )
     .expect_err("stale identity settles before reading the absent snapshot");
     assert_eq!(refusal.code(), CompleteCode::StaleDependency, "{refusal:?}");
@@ -2062,12 +2126,18 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
     );
     let built = fsl_forms::build_unit(&parsed).expect("real source forms");
     let document = population_fixture::document(false);
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("actual domain input");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("actual domain input");
     let models = fsl_semantics::model::intake::admit_unit(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("actual selected model");
     let declarations = PackageDeclarations::assemble(
@@ -2076,6 +2146,8 @@ fn real_protocol_refusals_require_the_result_preserving_projection_entry() {
         built,
         models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("original declarations assemble");
     let graph = declarations

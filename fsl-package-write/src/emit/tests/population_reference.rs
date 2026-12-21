@@ -202,7 +202,7 @@ fn a_constraint_census_adds_anchor_only_populations_without_evaluator_bounds() {
             .iter()
             .map(|bound| {
                 let population_node = nodes(wire)
-                    .into_iter()
+                    .iter()
                     .find(|node| node["node_id"] == bound["bound"])
                     .expect("the bound node is emitted");
                 let maximum = population_node["body"]["members"]

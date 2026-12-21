@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::probabilistic::ProbScheduler;
 use filament_checked::node::NodeKind;
-use filament_exact::{Integer, Rational, Value};
+use filament_exact::{Rational, Value};
 use filament_semantic_value::temporal::StateClauseKind;
 use fsl_semantics::check::SourceCheckedGraph;
 use ix_trace_rs::implements;
@@ -17,6 +17,7 @@ use crate::interpreter::{
     evaluate_boolean, operation_frame_allows_transition, ReferenceFiniteState,
 };
 use crate::model::{data_states, ReferenceObject, ReferenceOperation};
+use crate::exact::{copy_values, exact};
 use crate::ReferenceRefusal;
 
 /// The product of valuations the post-state search reads per draw.
@@ -33,7 +34,7 @@ fn refuse(construct: impl Into<String>) -> ReferenceRefusal {
 
 /// One action of a state: its distribution over post-states and its expected
 /// step reward.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceAction {
     /// The expected reward of the step.
     pub reward: Rational,
@@ -46,7 +47,7 @@ pub struct ReferenceAction {
 /// one per enabled operation identity. A state with no enabled identity has
 /// one action that stays there with probability 1 and reward 0, FSpec
 /// FR-406's terminal stutter step.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ReferenceWeightedModel {
     states: Vec<ReferenceFiniteState>,
     actions: Vec<Vec<ReferenceAction>>,
@@ -78,12 +79,12 @@ fn identity<'graph>(
     reward: Option<&str>,
 ) -> Result<Identity<'graph>, ReferenceRefusal> {
     let name = operation.operation.as_str();
-    let receiver = objects
+    let receiver = &objects
         .iter()
         .find(|object| object.id == operation.receiver)
         .ok_or_else(|| refuse("operation receiver is not an object of the model"))?
-        .reference
-        .clone();
+        .reference;
+    let receiver = exact().copy_value(receiver)?;
     let clauses: Vec<_> = graph
         .checked()
         .state_clauses()
@@ -114,14 +115,15 @@ fn identity<'graph>(
     {
         return Err(refuse("operation parameter that is not random"));
     }
-    let mut draws = vec![(Vec::new(), Rational::from_integer(Integer::one()))];
+    let exact = exact();
+    let mut draws = vec![(Vec::new(), exact.one()?)];
     for parameter in random {
         let mut longer = Vec::new();
         for (drawn, probability) in &draws {
             for support in parameter.support() {
-                let mut drawn: Vec<Value> = drawn.clone();
-                drawn.push(support.value().0.clone());
-                longer.push((drawn, probability.mul(support.probability())));
+                let mut drawn: Vec<Value> = copy_values(drawn)?;
+                drawn.push(exact.copy_value(&support.value().0)?);
+                longer.push((drawn, exact.mul(probability, support.probability())?));
             }
         }
         if longer.len() > MAX_DRAWS {
@@ -141,8 +143,8 @@ fn identity<'graph>(
                 .ok_or_else(|| refuse("operation without a declared reward"))?;
             Some(match declared.body().root().kind() {
                 NodeKind::Literal(literal) => match &literal.0 {
-                    Value::Integer(value) => Rational::from_integer(value.clone()),
-                    Value::Rational(value) => value.clone(),
+                    Value::Integer(value) => exact.of_integer(value)?,
+                    Value::Rational(value) => exact.copy(value)?,
                     _ => return Err(refuse("reward that is not a plain number")),
                 },
                 _ => return Err(refuse("non-literal reward")),
@@ -180,8 +182,8 @@ impl Identity<'_> {
         let mut without = 0_usize;
         let mut guarded = None;
         for (arguments, probability) in &self.draws {
-            let mut locals = vec![self.receiver.clone()];
-            locals.extend(arguments.iter().cloned());
+            let mut locals = vec![exact().copy_value(&self.receiver)?];
+            locals.extend(copy_values(arguments)?);
             let mut holds = true;
             for clause in &self.preconditions {
                 holds &= evaluate_boolean(graph, clause.body().root(), &locals, source, source)?;
@@ -207,10 +209,12 @@ impl Identity<'_> {
             }
             match found {
                 Some(target) => {
-                    let mass = successors
-                        .entry(target)
-                        .or_insert_with(|| Rational::from_integer(Integer::zero()));
-                    *mass = mass.add(probability);
+                    let exact = exact();
+                    let held = match successors.remove(&target) {
+                        Some(held) => held,
+                        None => exact.zero()?,
+                    };
+                    successors.insert(target, exact.add(&held, probability)?);
                 }
                 None => without += 1,
             }
@@ -278,10 +282,10 @@ impl ReferenceWeightedModel {
                 if let Some(successors) = identity.step(graph, &valuations, source)? {
                     steps.push(Step {
                         operation,
-                        reward: identity
-                            .reward
-                            .clone()
-                            .unwrap_or_else(|| Rational::from_integer(Integer::zero())),
+                        reward: match &identity.reward {
+                            Some(reward) => exact().copy(reward)?,
+                            None => exact().zero()?,
+                        },
                         successors,
                     });
                 }
@@ -299,8 +303,8 @@ impl ReferenceWeightedModel {
             }
             actions.push(if steps.is_empty() {
                 vec![ReferenceAction {
-                    reward: Rational::from_integer(Integer::zero()),
-                    successors: vec![(next, Rational::from_integer(Integer::one()))],
+                    reward: exact().zero()?,
+                    successors: vec![(next, exact().one()?)],
                 }]
             } else if let Some(weights) = weights {
                 vec![under_workload(weights, &identities, &steps)?]
@@ -318,8 +322,8 @@ impl ReferenceWeightedModel {
         Ok(Self {
             states: order
                 .into_iter()
-                .map(|valuation| valuations[valuation].clone())
-                .collect(),
+                .map(|valuation| valuations[valuation].try_copy())
+                .collect::<Result<_, _>>()?,
             actions,
         })
     }
@@ -347,39 +351,51 @@ fn under_workload(
     identities: &[Identity<'_>],
     steps: &[Step],
 ) -> Result<ReferenceAction, ReferenceRefusal> {
-    let zero = Rational::from_integer(Integer::zero());
+    let exact = exact();
+    let zero = exact.zero()?;
     let mut enabled = BTreeMap::<&str, (Rational, u32)>::new();
     for step in steps {
         let name = identities[step.operation].name;
-        let weight = weights
-            .iter()
-            .find(|(operation, _)| operation.name() == name)
-            .map(|(_, weight)| weight.clone())
-            .ok_or_else(|| refuse("operation without a workload weight"))?;
+        let weight = exact.copy(
+            weights
+                .iter()
+                .find(|(operation, _)| operation.name() == name)
+                .map(|(_, weight)| weight)
+                .ok_or_else(|| refuse("operation without a workload weight"))?,
+        )?;
         enabled.entry(name).or_insert((weight, 0)).1 += 1;
     }
     if enabled.values().all(|(weight, _)| *weight == zero) {
         for (weight, _) in enabled.values_mut() {
-            *weight = Rational::from_integer(Integer::one());
+            *weight = exact.one()?;
         }
     }
-    let total = enabled
-        .values()
-        .fold(zero.clone(), |sum, (weight, _)| sum.add(weight));
-    let mut reward = zero.clone();
+    let mut total = exact.zero()?;
+    for (weight, _) in enabled.values() {
+        total = exact.add(&total, weight)?;
+    }
+    let mut reward = exact.zero()?;
     let mut successors = BTreeMap::<usize, Rational>::new();
     for step in steps {
         let (weight, count) = &enabled[identities[step.operation].name];
-        let chosen = weight
-            .div(&total.mul(&Rational::from_integer(Integer::from(i64::from(*count)))))
-            .ok_or_else(|| refuse("workload of total weight zero"))?;
+        let divisor = exact.mul(&total, &exact.of_i64(i64::from(*count))?)?;
+        if divisor == zero {
+            return Err(refuse("workload of total weight zero"));
+        }
+        let chosen = exact.div(weight, &divisor)?;
         if chosen == zero {
             continue;
         }
-        reward = reward.add(&chosen.mul(&step.reward));
+        reward = exact.add(&reward, &exact.mul(&chosen, &step.reward)?)?;
         for (target, probability) in &step.successors {
-            let mass = successors.entry(*target).or_insert_with(|| zero.clone());
-            *mass = mass.add(&chosen.mul(probability));
+            let held = match successors.remove(target) {
+                Some(held) => held,
+                None => exact.zero()?,
+            };
+            successors.insert(
+                *target,
+                exact.add(&held, &exact.mul(&chosen, probability)?)?,
+            );
         }
     }
     Ok(ReferenceAction {

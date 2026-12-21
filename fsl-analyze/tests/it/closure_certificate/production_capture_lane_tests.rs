@@ -2,7 +2,6 @@
 
 use crate::counter;
 use crate::counter::CounterStarts as _;
-use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::model_subject::{ModelLetters, ModelSubject};
@@ -10,6 +9,7 @@ use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::model::{ClauseLetters, PackageModelInput};
 use fsl_package::{EmitLimits, EmitRequest, V2ReadLimits};
 use fsl_replay::{ModelCheckItem, ModelCheckLimits, ModelCheckOutcome};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 
 fn routes(
@@ -32,11 +32,17 @@ fn routes(
     );
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let initial = vec![documents.start("initial", &[("c", 0)])];
-    let source = counter::subject(&package, &documents, initial, &["c"], counter::UNLIMITED);
-    let system = ModelSystem::new(source.simulation.clone()).expect("source subject admits");
+    let source = counter::subject(&package, &documents, initial, &["c"]);
+    let system = ModelSystem::new(
+        source.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("source subject admits");
     let node = &package.checked().temporal_clauses()[0];
     let claim = fsl_replay::node_occurrence(node);
-    let letters = system.clause_letters(node).expect("source letters");
+    let letters = system
+        .clause_letters(node, &crate::route::TestRoot::new().exec())
+        .expect("source letters");
     control(&package, &source, node.clause(), &letters, &claim);
 
     let emit = EmitLimits::fixture();
@@ -53,29 +59,36 @@ fn routes(
         fsl_package::SourceWitnessSupplier::new(&emission),
     )
     .expect("strict package read");
-    let mut budget = limits.native_join_limits().budget();
-    let supply = fsl_package::source_supply(&read, &mut budget).expect("original source witnesses");
-    let bare = supply.bare(&read, &mut budget).expect("witnesses join");
-    let owner = PackageModelInput::of(
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
+    let supply = fsl_package::source_supply(&read, witness_bounds, &witness_storage).expect("original source witnesses");
+    let bare = supply.bare(&read, witness_bounds, &witness_storage).expect("witnesses join");
+    let owner = PackageModelInput::of_bounded(
         &bare,
         &documents.packages,
         source.simulation.limits.normalization,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input")
     .with_reference_budget(
-        std::sync::Arc::new(std::sync::Mutex::new(budget)),
+        std::sync::Arc::new(fsl_eval::simulation::model::ReferenceExecution::new(witness_bounds, &witness_storage)),
         filament_semantic_value::identity_limits::IdentityLimits {
             input_bytes: 1 << 24,
         },
     );
     let (clause, _) = owner
-        .temporal_clause_with_source(&claim, 10_000)
+        .temporal_clause_with_source(&claim, 10_000, fixture_bounds(), fixture_storage())
         .expect("package clause");
     let mut packaged = source;
     packaged.simulation.input = owner.input();
-    let system = ModelSystem::new(packaged.simulation.clone()).expect("package subject admits");
+    let system = ModelSystem::new(
+        packaged.simulation.clone(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("package subject admits");
     let letters = system
-        .package_clause_letters(&clause, claim.node())
+        .package_clause_letters(&clause, claim.node(), &crate::route::TestRoot::new().exec())
         .expect("package letters");
     control(&package, &packaged, &clause, &letters, &claim);
 }
@@ -89,7 +102,7 @@ fn run(
         ModelCheckRequest {
             subject: ModelSubject {
                 simulation: subject.simulation.clone(),
-                proof_bounds: subject.proof_bounds.clone(),
+                proof_bounds: subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect(),
             },
             workers: 1,
             temporal_clock_selections: &[],
@@ -102,7 +115,7 @@ fn run(
             smt_encoding: Default::default(),
             smt_run: Default::default(),
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
 }
 
@@ -148,7 +161,7 @@ fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
             assert!(!certificate.states.is_empty());
             let request = ModelCheckRequest::certificate_request_over(
                 |subject| {
-                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.clone())
+                    fsl_replay::checked_subject(&subject.simulation, subject.proof_bounds.iter().map(FixtureCheckedCopy::fixture_copy).collect())
                 },
                 subject,
                 &[],
@@ -167,7 +180,7 @@ fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
                     &request,
                     &certificate,
                     &ModelCheckLimits::default(),
-                    &Cancel::new()
+                    &mut crate::route::TestRoot::new().exec()
                 )
                 .expect("independent checker runs"),
                 fsl_replay::TemporalCertificateCheck::Accepted

@@ -72,19 +72,54 @@ impl From<AdmissionStopped> for SlotFailure {
     }
 }
 
-pub(crate) struct SlotAdmission<'a>(pub(crate) Option<&'a dyn ReaderProvision>);
-impl SlotAdmission<'_> {
+/// How a slot read is admitted: through the caller's preparation provision,
+/// or on the plain route under the caller's own bounds and storage owner.
+#[derive(Clone, Copy)]
+pub(crate) enum SlotAdmission<'a> {
+    /// The caller's preparation provision admits every step.
+    Provision(&'a dyn ReaderProvision),
+    /// The plain route reads under the caller's bounds and storage owner.
+    Plain(&'a filament_exact::Bounds, &'a filament_exact::StorageBudget),
+}
+impl<'p> SlotAdmission<'p> {
+    /// The caller's preparation provision, absent on the plain route.
+    pub(crate) fn provision(&self) -> Option<&'p dyn ReaderProvision> {
+        match *self {
+            Self::Provision(caller) => Some(caller),
+            Self::Plain(..) => None,
+        }
+    }
+    /// The caller's bounds and storage owner on either route.
+    pub(crate) fn exact(&self) -> (&'p filament_exact::Bounds, &'p filament_exact::StorageBudget) {
+        match *self {
+            Self::Provision(caller) => (caller.bounds(), caller.storage_budget()),
+            Self::Plain(bounds, storage) => (bounds, storage),
+        }
+    }
+    /// A plain-route stop at `form`, carried as a stop.
+    pub(crate) fn stopped(
+        &self,
+        form: &'static str,
+    ) -> impl Fn(filament_exact::Stop) -> SlotFailure + 'p {
+        let admission = *self;
+        move |stop| match admission {
+            Self::Provision(caller) => SlotFailure::Admission(caller.stop(stop)),
+            Self::Plain(..) => SlotFailure::Selection(BareSelectionFailure::stopped(form)(stop)),
+        }
+    }
     #[implements("FR-226-AC-13")]
     pub(crate) fn work(&self, units: usize) -> Result<(), SlotFailure> {
-        if let Some(caller) = self.0 {
+        if let Some(caller) = self.provision() {
             caller.work(units)?;
+        } else {
+            self.exact().0.poll().map_err(self.stopped("slot-work"))?;
         }
         Ok(())
     }
     #[implements("FR-226-AC-13")]
     pub(crate) fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), SlotFailure> {
         self.work(1)?;
-        if let Some(caller) = self.0 {
+        if let Some(caller) = self.provision() {
             caller.storage(std::mem::size_of::<T>())?;
             caller.allocation(values.try_reserve_exact(1))?;
         }
@@ -94,7 +129,7 @@ impl SlotAdmission<'_> {
     #[implements("FR-226-AC-13")]
     pub(crate) fn text(&self, original: &str) -> Result<String, SlotFailure> {
         self.work(original.len())?;
-        if let Some(caller) = self.0 {
+        if let Some(caller) = self.provision() {
             caller.storage(original.len())?;
             let mut copied = String::new();
             caller.allocation(copied.try_reserve_exact(original.len()))?;
@@ -115,7 +150,7 @@ impl SlotAdmission<'_> {
         &self,
         key: &filament_exact::NodeKey,
     ) -> Result<filament_exact::NodeKey, SlotFailure> {
-        match self.0 {
+        match self.provision() {
             Some(caller) => Ok(caller.copy_key(key)?),
             None => Ok(key.clone()),
         }
@@ -128,7 +163,7 @@ impl SlotAdmission<'_> {
     ) -> Result<Option<&'a filament_contract_model::CheckedSemanticNodeV2>, SlotFailure> {
         for node in &package.resolved_graph().nodes {
             self.work(1)?;
-            let same = match self.0 {
+            let same = match self.provision() {
                 Some(caller) => caller.compare_ids(&node.node_id, id)?.is_eq(),
                 None => node.node_id == *id,
             };
@@ -156,7 +191,7 @@ impl SlotAdmission<'_> {
         match original {
             SlotFailure::Selection(original) => BareProtocolPreparationError::Selection(original),
             SlotFailure::Admission(_) => self
-                .0
+                .provision()
                 .expect("the paid unwind retains its caller")
                 .stopped(),
         }
@@ -172,7 +207,7 @@ impl SlotAdmission<'_> {
                 Err(SlotFailure::Selection(original))
             }
             Err(original) => Err(SlotFailure::Admission(
-                self.0
+                self.provision()
                     .expect("paid projection retains its caller")
                     .fail(original),
             )),
@@ -183,9 +218,13 @@ impl SlotAdmission<'_> {
         &self,
         term: &'a filament_contract_model::CheckedTerm,
     ) -> Result<Option<filament_contract_model::CheckedLiteralRead<'a>>, SlotFailure> {
-        match self.0 {
+        match self.provision() {
             Some(caller) => Ok(caller.literal_read(term)?),
-            None => Ok(term.literal_read()),
+            None => {
+                let (bounds, storage) = self.exact();
+                term.literal_read(bounds, storage)
+                    .map_err(self.stopped("slot-literal"))
+            }
         }
     }
     #[implements("FR-226-AC-13")]
@@ -194,7 +233,7 @@ impl SlotAdmission<'_> {
         arguments: core::fmt::Arguments<'_>,
     ) -> Result<String, SlotFailure> {
         use core::fmt::Write;
-        if self.0.is_none() {
+        if self.provision().is_none() {
             return Ok(arguments.to_string());
         }
         let mut output = SiteWriter {
@@ -218,7 +257,7 @@ impl SlotAdmission<'_> {
         key: filament_exact::NodeKey,
     ) -> Result<SlotFailure, SlotFailure> {
         self.work(package.len())?;
-        if let Some(caller) = self.0 {
+        if let Some(caller) = self.provision() {
             caller.storage(package.len())?;
             caller.storage(256)?;
         }
@@ -319,7 +358,7 @@ impl SlotAdmission<'_> {
         descriptor: &crate::protocol_selection::ProtocolSlotDescriptor,
     ) -> Result<Vec<String>, SlotFailure> {
         use crate::protocol_view::{ControlSiteFailure, ViewRefusal};
-        let result = match self.0 {
+        let result = match self.provision() {
             Some(caller) => {
                 crate::protocol_view::control_site_path_with(package, protocol, id, caller)
             }
@@ -351,7 +390,7 @@ impl SlotAdmission<'_> {
         protocol: &str,
         site: fsl_semantics::check::ProtocolSite<'_>,
     ) -> Result<String, SlotFailure> {
-        if self.0.is_none() {
+        if self.provision().is_none() {
             return Ok(fsl_semantics::check::protocol_site(protocol, site));
         }
         self.work(1)?;
@@ -384,7 +423,7 @@ impl core::fmt::Write for SiteWriter<'_, '_> {
         }
         let caller = self
             .admission
-            .0
+            .provision()
             .expect("the paid site writer borrows its actual caller");
         let result = (|| {
             caller.work(text.len())?;

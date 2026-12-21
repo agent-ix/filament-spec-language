@@ -2,10 +2,10 @@
 //! FR-880-AC-8 and FR-882-AC-6: evaluate a compiled post-test repeat whose
 //! guard reads the binder produced by its body.
 
+use crate::support::route;
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -30,20 +30,6 @@ use serde_json::json;
     reason = "the shared TC-1070 model fixture is used by sibling integration tests"
 )]
 mod tc1070;
-
-const METER: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 const SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile p = "filament.protocol.finite-global/v1";
@@ -76,8 +62,12 @@ fn fixture() -> Fixture {
 
 fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Value) -> Fixture {
     let domain = serde_json::to_vec(document).expect("domain fixture serializes");
-    let packages =
-        fsl_model_intake::package_input([domain.as_slice()]).expect("domain package admitted");
+    let packages = fsl_model_intake::package_input(
+        [domain.as_slice()],
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
+    )
+    .expect("domain package admitted");
     let parsed = fsl_cst::parse(
         &fsl_cst::ParserContext::new(),
         fsl_foundation::SourceIdentity::new("qsl-2220", "unit.native"),
@@ -92,6 +82,8 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         &unit.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("domain model selected");
     let mut declarations = PackageDeclarations::assemble(
@@ -100,6 +92,8 @@ fn fixture_of(source: &str, document: &serde_json::Value, fields: serde_json::Va
         unit,
         models,
         Vec::new(),
+        &route::bounds(),
+        &route::builder(route::STORAGE_BYTES),
     )
     .expect("unit assembled");
     declarations
@@ -166,7 +160,6 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
             expansion: ExpansionLimits {
                 max_candidates: 100_000,
             },
-            meter: METER,
             emit: fsl_package::EmitLimits::fixture(),
         },
     };
@@ -179,7 +172,8 @@ fn simulation(fixture: &Fixture) -> (ModelSimulationRequest<'_>, ModelInstance) 
 
 fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     let (request, over) = simulation(fixture);
-    let model = ModelSystem::new(request.clone()).expect("model subject built");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("model subject built");
     let protocol = fixture
         .package
         .checked()
@@ -199,7 +193,8 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
         capacities: Vec::new(),
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
-    ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+    ProtocolSystem::new(model, &subject, Sc, &mut route::root(&route::bounds()))
+        .expect("protocol subject built")
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {
@@ -245,10 +240,12 @@ fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {
 fn the_newly_compiled_forms_are_explored() {
     let fixture = fixture();
     let system = system(&fixture);
+    let bounds = route::bounds();
     let reachable = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite repeat exploration completes");
     let paths = terminal_event_paths(&reachable);
@@ -277,7 +274,8 @@ fn the_newly_compiled_forms_are_explored() {
 fn a_protocol_over_binding_names_the_admitted_member_type() {
     let fixture = base_fixture(SOURCE);
     let (request, over) = simulation(&fixture);
-    let model = ModelSystem::new(request.clone()).expect("the genuine protocol subject admits");
+    let model = ModelSystem::new(request.clone(), &mut route::root(&route::bounds()))
+        .expect("the genuine protocol subject admits");
     let protocol = request
         .input
         .evaluator
@@ -290,7 +288,11 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         .first()
         .expect("the over binder exists");
     let instances = model
-        .instances(binder.value_type())
+        .instances(
+            binder.value_type(),
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
         .expect("the original over domain reads");
     assert!(
         instances.contains(&over),
@@ -300,15 +302,23 @@ fn a_protocol_over_binding_names_the_admitted_member_type() {
         panic!("a reference over binder");
     };
     model
-        .written_reference(declared.clone(), &over)
+        .written_reference(
+            declared.clone(),
+            &over,
+            &route::bounds(),
+            &route::builder(route::STORAGE_BYTES),
+        )
+        .expect("the route admits the reference")
         .expect("the original admitted subtype reference writes");
-    let reference = over_reference(request, "Flow", &over).expect("the instance binds");
+    let reference = over_reference(request, "Flow", &over, &mut route::root(&route::bounds()))
+        .expect("the route admits the model")
+        .expect("the instance binds");
 
     assert_eq!(
         reference.object_type(),
-        &EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new(tc1070::model::PACKAGE, tc1070::model::id("Node")),
+        &crate::support::ids::declared_effective_id(
+            tc1070::model::PACKAGE,
+            tc1070::model::id("Node")
         )
     );
 }
@@ -367,15 +377,17 @@ fn a_replicated_role_object_is_the_over_binding() {
     );
     let fixture = base_fixture(&source);
     let system = system(&fixture);
+    let bounds = route::bounds();
     let reachable = system
         .reachable(
             NonZeroUsize::new(1).expect("one worker"),
             fsl_eval::simulation::ExplorationLimits::default().max_states,
+            &|| route::root(&bounds),
         )
         .expect("finite exploration completes");
-    let admitted = EffectiveId::new(
-        None,
-        OriginalDeclarationKey::new(tc1070::model::PACKAGE, tc1070::model::id("Node")),
+    let admitted = crate::support::ids::declared_effective_id(
+        tc1070::model::PACKAGE,
+        tc1070::model::id("Node"),
     );
     let (state, retire) = reachable
         .states
@@ -390,10 +402,10 @@ fn a_replicated_role_object_is_the_over_binding() {
         })
         .expect("`w = view` holds, so the spawned object retires");
     let state = reachable
-        .state_at(&system, state)
+        .state_at(&system, state, &route::root(&route::bounds()))
         .expect("the retire state replays from its parent path");
     let footprint = system
-        .footprint(&state, retire)
+        .footprint(&state, retire, &mut route::root(&route::bounds()))
         .expect("the retire step has a footprint");
     // The footprint of a read through `w` lists the field of the admitted
     // reference, so it covers the reference the role holds.

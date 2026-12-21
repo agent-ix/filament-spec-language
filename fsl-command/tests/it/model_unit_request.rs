@@ -6,11 +6,22 @@
 use fsl_command::command::{self, CheckInputs};
 use fsl_forms::cst::{self, CompleteCause, CompleteCode};
 use fsl_foundation::SourceIdentity;
-use fsl_model_intake::compile_model_unit;
+use fsl_model_intake::{compile_model_unit, CompileFailure};
+use fsl_replay_base::test_support::FixtureContext;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
+
+fn package_records(
+    identity: &str,
+    document: &fsl_semantics::model::intake::ModelPackageDocument,
+) -> Vec<fsl_semantics::model::domain_package::DomainPackageRecord> {
+    let fixture = FixtureContext::new();
+    fsl_semantics::model::intake::read_records(identity, document, fixture.bounds(), fixture.storage())
+        .expect("the fixture model read fits the execution context")
+        .expect("the admitted model document supplies its records")
+}
 
 /// FR-710-AC-1's model unit.
 const SHOP: &str = "language \"ix:native\" edition \"1-draft\";
@@ -74,7 +85,7 @@ fn original_effective_identity_reaches_native_requests() {
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("example/identity", &model_source)])
+        crate::fixture_package_input_from_sources([("example/identity", &model_source)])
             .unwrap();
     std::fs::write(
         directory.path().join("model.json"),
@@ -124,7 +135,7 @@ fn original_effective_identity_reaches_native_requests() {
         "../../../examples/model-identity/current.json"
     ))
     .unwrap();
-    snapshot["populations"][0]["objects"][0]["fields"]["field"]["integer"] = json!("8");
+    snapshot["populations"][0]["objects"][0]["fields"]["reading"]["integer"] = json!("8");
     std::fs::write(
         directory.path().join("current.json"),
         serde_json::to_vec(&snapshot).unwrap(),
@@ -146,9 +157,9 @@ fn original_effective_identity_reaches_native_requests() {
 
     let conflict = "language \"ix:native\" edition \"1-draft\";
         domain \"example/identity\";
-        object Base { inherited: Integer; field: Integer; }
-        object Mid extends Base { field: Integer redefines Base::field; }
-        object Other extends Base { field: Integer redefines Base::field; }
+        object Base { inherited: Integer; reading: Integer; }
+        object Mid extends Base { reading: Integer redefines Base::reading; }
+        object Other extends Base { reading: Integer redefines Base::reading; }
         object Leaf extends Mid, Other {}
         population leaves: Leaf;";
     std::fs::write(directory.path().join("model.fsl"), conflict).unwrap();
@@ -218,7 +229,7 @@ fn result_view_hint_is_accepted_by_the_public_check_command() {
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("example/result-view", &model_source)])
+        crate::fixture_package_input_from_sources([("example/result-view", &model_source)])
             .unwrap();
     let model_path = directory.path().join("model.json");
     std::fs::write(
@@ -241,8 +252,7 @@ fn result_view_hint_is_accepted_by_the_public_check_command() {
     let diagnostic = &refusal["diagnostics"][0];
     assert_eq!(diagnostic["code"], "invalid_model_binding", "{refusal}");
     assert_eq!(
-        diagnostic["cause"],
-        "unpreserved-model-meaning",
+        diagnostic["cause"], "unpreserved-model-meaning",
         "{refusal}"
     );
     let hint = diagnostic["message"]
@@ -323,7 +333,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
         )
         .unwrap();
         let packages =
-            fsl_model_intake::package_input_from_sources([("test/plant", &model_source)]).unwrap();
+            crate::fixture_package_input_from_sources([("test/plant", &model_source)]).unwrap();
         let wire = packages
             .get("test/plant")
             .expect("the model unit was admitted")
@@ -374,7 +384,7 @@ fn systems_source_compiles_to_the_same_checked_package_as_its_document() {
             fsl_foundation::IntakeLimits::default(),
         )
         .unwrap();
-        let records = fsl_semantics::model::intake::read_records("test/plant", &admitted).unwrap();
+        let records = package_records("test/plant", &admitted);
         assert_eq!(
             records
                 .iter()
@@ -569,11 +579,17 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
             fsl_cst::SyntaxLimits::default(),
         )
         .unwrap();
-        let errors = fsl_model_intake::compile_model_unit_with_causes(
+        let context = FixtureContext::new();
+        let failure = fsl_model_intake::compile_model_unit_with_causes(
             &parsed,
             ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.storage(),
         )
         .expect_err("invalid endpoint produces no document");
+        let CompileFailure::Diagnostics(errors) = failure else {
+            panic!("expected a model diagnostic, got {failure:?}");
+        };
         let [error] = errors.as_slice() else {
             panic!("{errors:?}")
         };
@@ -629,11 +645,17 @@ fn systems_source_rejects_each_invalid_endpoint_before_writing_a_document() {
                 fsl_cst::SyntaxLimits::default(),
             )
             .unwrap();
-            let errors = fsl_model_intake::compile_model_unit_with_causes(
+            let context = FixtureContext::new();
+            let failure = fsl_model_intake::compile_model_unit_with_causes(
                 &parsed,
                 ModelNormalizationLimits::default(),
+                context.bounds(),
+                context.storage(),
             )
             .expect_err("a declared non-system name has the wrong kind");
+            let CompileFailure::Diagnostics(errors) = failure else {
+                panic!("expected a model diagnostic, got {failure:?}");
+            };
             let [error] = errors.as_slice() else {
                 panic!("{errors:?}")
             };
@@ -805,7 +827,7 @@ fn run_request(
     let request = json!({"format": "native-run/1", "request": {
         "models": models,
         "program": {"source": source(program_file)},
-        "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+        "call": {"function": "one", "arguments": []}
     }});
     let path = directory.join("run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -835,7 +857,7 @@ fn write_route_request(directory: &Path, name: &str, format: &str, request: Valu
 
 fn format_cases(directory: &Path) -> [(String, String, &'static str); 2] {
     let compiled =
-        fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model unit compiles");
+        crate::fixture_package_input([SHOP.as_bytes()]).expect("the model unit compiles");
     let json_path = directory.join("model.semantic-ir.json");
     std::fs::write(
         &json_path,
@@ -883,7 +905,7 @@ fn assert_selected_model_format_refusal(error: &command::RunError, file: &str, r
 #[test]
 #[trace("TC-2998", "FR-710-AC-6")]
 fn a_package_input_compiles_a_model_unit_under_its_domain_identity() {
-    let packages = fsl_model_intake::package_input([SHOP.as_bytes()])
+    let packages = crate::fixture_package_input([SHOP.as_bytes()])
         .expect("a model unit is a package input");
     assert!(packages.get("example/shop").is_some(), "{packages:?}");
     let document = packages
@@ -892,7 +914,7 @@ fn a_package_input_compiles_a_model_unit_under_its_domain_identity() {
         .tree();
     assert_eq!(document["contractVersion"], "2.0.0", "{document}");
     let document_bytes = package_document_bytes(&packages, "example/shop");
-    let conflict = fsl_model_intake::package_input([SHOP.as_bytes(), document_bytes.as_slice()])
+    let conflict = crate::fixture_package_input([SHOP.as_bytes(), document_bytes.as_slice()])
         .expect_err("a model unit and its document collide");
     assert!(
         format!("{conflict:?}").contains("ConflictingPackage"),
@@ -924,7 +946,7 @@ fn a_native_model_unit_models_entry_compiles_like_its_document() {
         fsl_cst::SyntaxLimits::default().source_bytes,
     )
     .expect("the model source metadata is admitted");
-    let packages = fsl_model_intake::package_input_from_sources([("example/shop", &model_source)])
+    let packages = crate::fixture_package_input_from_sources([("example/shop", &model_source)])
         .expect("the source compiles to its Semantic IR document");
     let document = package_document_bytes(&packages, "example/shop");
     std::fs::write(
@@ -1065,7 +1087,7 @@ object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("test/relationship-export", &model_source)])
+        crate::fixture_package_input_from_sources([("test/relationship-export", &model_source)])
             .expect("the native model unit produces an admitted domain document");
     let canonical = "ix://test/relationship-export/relationship/Cell-owns-Cell";
     let (_, admitted) = fsl_semantics::model::intake::admit(
@@ -1074,8 +1096,7 @@ object Cell { relationship owns: Cell [0, 2] inverse ownedBy [0, 2]; }
         fsl_foundation::IntakeLimits::default(),
     )
     .expect("the relationship admits before any source selects it");
-    let records =
-        fsl_semantics::model::intake::read_records("test/relationship-export", &admitted).unwrap();
+    let records = package_records("test/relationship-export", &admitted);
     assert!(records.iter().any(|record| matches!(record,
         fsl_semantics::model::domain_package::DomainPackageRecord::Relationship(relationship)
             if relationship.key.node == canonical
@@ -1212,7 +1233,7 @@ function primary using v(): Boolean pure { true }
             fsl_cst::SyntaxLimits::default().source_bytes,
         )
         .unwrap();
-        let packages = fsl_model_intake::package_input_from_sources([(identity, &model_source)])
+        let packages = crate::fixture_package_input_from_sources([(identity, &model_source)])
             .expect("each model document admits independently");
         std::fs::write(
             directory.join(&document),
@@ -1470,16 +1491,14 @@ fn canonical_relationship_name_is_independent_of_roles_and_hyphenated_boundaries
         }
         let bytes = serde_json::to_vec(&document).unwrap();
         std::fs::write(document_path, &bytes).unwrap();
-        let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+        let packages = crate::fixture_package_input([bytes.as_slice()]).unwrap();
         let (_, admitted) = fsl_semantics::model::intake::admit(
             "test/relationship-export",
             &packages,
             fsl_foundation::IntakeLimits::default(),
         )
         .expect("independent navigation roles and the complete canonical boundaries admit");
-        let records =
-            fsl_semantics::model::intake::read_records("test/relationship-export", &admitted)
-                .unwrap();
+        let records = package_records("test/relationship-export", &admitted);
         let relationship =
             records
                 .iter()
@@ -1650,7 +1669,7 @@ fn check_takes_a_model_unit_as_a_selection_and_as_its_source() {
     assert_eq!(checked["category"], "success", "{checked}");
     assert_eq!(checked["last_stage"], "S4", "{checked}");
     let document =
-        fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the compiled document");
+        crate::fixture_package_input([SHOP.as_bytes()]).expect("the compiled document");
     let document_bytes = package_document_bytes(&document, "example/shop");
     let document_path = directory.path().join("shop.semantic-ir.json");
     std::fs::write(&document_path, document_bytes).unwrap();
@@ -1773,7 +1792,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
         let request = json!({
             "models": [{"format": format, "source": source(&file)}],
             "package": {"file": "package.json"},
-            "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+            "call": {"function": "one", "arguments": []}
         });
         let path = write_route_request(
             directory.path(),
@@ -1801,7 +1820,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
         r#"{"contract_version":"filament.checked-package/v2"}"#,
     )
     .unwrap();
-    let package = fsl_model_intake::package_input([SHOP.as_bytes()]).expect("the model compiles");
+    let package = crate::fixture_package_input([SHOP.as_bytes()]).expect("the model compiles");
     let document = package_document_bytes(&package, "example/shop");
     std::fs::write(directory.path().join("first.json"), &document).unwrap();
     std::fs::write(directory.path().join("second.json"), &document).unwrap();
@@ -1860,10 +1879,16 @@ fn a_compile_request_over_a_model_unit_writes_its_document() {
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("the model unit parses");
-    let expected = compile_model_unit(&parsed, ModelNormalizationLimits::default())
-        .expect("the model unit compiles")
-        .bytes()
-        .to_vec();
+    let context = FixtureContext::new();
+    let expected = compile_model_unit(
+        &parsed,
+        ModelNormalizationLimits::default(),
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("the model unit compiles")
+    .bytes()
+    .to_vec();
     assert_eq!(outcome.package_bytes(), expected.as_slice());
     let outcome_document: Value = serde_json::from_slice(
         &fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap(),
@@ -2093,7 +2118,7 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
 #[test]
 #[trace("FR-710-AC-13")]
 fn an_abstract_object_is_marked_abstract_in_the_compiled_document() {
-    let packages = fsl_model_intake::package_input([INSTANCES.as_bytes()])
+    let packages = crate::fixture_package_input([INSTANCES.as_bytes()])
         .expect("the instances model unit compiles");
     let document = packages
         .get("example/instances")
@@ -2287,7 +2312,7 @@ fn model_unit_file_with_parent_segment_inside_root() {
     )
     .unwrap();
     let packages =
-        fsl_model_intake::package_input_from_sources([("example/shop", &model_source)]).unwrap();
+        crate::fixture_package_input_from_sources([("example/shop", &model_source)]).unwrap();
     std::fs::write(
         dir.join("shop.semantic-ir.json"),
         package_document_bytes(&packages, "example/shop"),
@@ -2423,7 +2448,14 @@ fn model_unit_locator_aliases_keep_equal_bytes_and_authored_paths() {
         let parsed =
             fsl_forms::cst::parse_source(&parser, source.clone(), fsl_cst::SyntaxLimits::default())
                 .unwrap();
-        let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+        let context = FixtureContext::new();
+        let compiled = compile_model_unit(
+            &parsed,
+            ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the model unit compiles");
         assert_eq!(compiled.identity(), "example/shop");
         compilations.push(compiled.bytes().to_vec());
         outcomes.push(result.value.as_value().clone());
@@ -2509,12 +2541,20 @@ fn model_unit_operation_bounded_int_parameter() {
         fsl_cst::SyntaxLimits::default(),
     )
     .unwrap();
-    let compiled = compile_model_unit(&parsed, ModelNormalizationLimits::default()).unwrap();
+    let compile = || {
+        let context = FixtureContext::new();
+        compile_model_unit(
+            &parsed,
+            ModelNormalizationLimits::default(),
+            context.bounds(),
+            context.storage(),
+        )
+        .expect("the model unit compiles")
+    };
+    let compiled = compile();
     assert_eq!(
         compiled.bytes(),
-        compile_model_unit(&parsed, ModelNormalizationLimits::default())
-            .unwrap()
-            .bytes()
+        compile().bytes()
     );
     let document: Value = serde_json::from_slice(compiled.bytes()).unwrap();
     let types = document["types"].as_array().unwrap();
@@ -2615,11 +2655,17 @@ fn model_unit_operation_bounded_int_parameter() {
                     fsl_cst::SyntaxLimits::default(),
                 )
                 .unwrap();
-                let errors = fsl_model_intake::compile_model_unit_with_causes(
+                let context = FixtureContext::new();
+                let failure = fsl_model_intake::compile_model_unit_with_causes(
                     &parsed,
                     ModelNormalizationLimits::default(),
+                    context.bounds(),
+                    context.storage(),
                 )
                 .expect_err("generated types cannot collide with authored declarations");
+                let CompileFailure::Diagnostics(errors) = failure else {
+                    panic!("expected a model diagnostic, got {failure:?}");
+                };
                 assert_eq!(errors.len(), 1, "{errors:?}");
                 assert_eq!(errors[0].code, CompleteCode::AmbiguousDeclaration);
                 assert_eq!(errors[0].cause(), CompleteCause::AmbiguousName);

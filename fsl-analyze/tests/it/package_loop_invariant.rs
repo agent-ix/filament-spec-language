@@ -120,7 +120,7 @@ fn literal_loop_invariants_preserve_source_results_after_source_deletion() {
             assert_eq!(package.exit, source.exit, "{}", package.document());
             assert_eq!(
                 package.stdout, source.stdout,
-                "whole serialized result, including accounting"
+                "whole serialized result"
             );
         }
     }
@@ -174,17 +174,17 @@ fn application_invariants_execute_and_bounded_termination_is_inapplicable() {
     }
 }
 
-/// The actual source evaluator admits no scalar charge for either Boolean
-/// leaf. Package decision reads retain that same zero-charge behavior.
+/// The actual source evaluator needs no value allowance for either Boolean
+/// leaf: under all-zero value limits both literals still evaluate.
 #[trace("TC-2022", "FR-730-AC-1", "FR-940-AC-6")]
 #[test]
-fn literal_loop_invariant_source_evaluator_has_no_charges() {
-    use filament_exact::{Meter, ScalarLimits};
+fn literal_loop_invariant_source_evaluator_needs_no_value_allowance() {
     use fsl_eval::simulation::model::ModelEvaluator;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
     use fsl_semantics::model::accounting::ModelNormalizationLimits;
     use fsl_semantics::model::observation::{admit_trace_snapshot, ObservationLimits};
     for invariant in ["true", "false"] {
-        let ws = Workspace::new(&format!("literal-loop-charges-{invariant}"));
+        let ws = Workspace::new(&format!("literal-loop-values-{invariant}"));
         let path = request(&ws, invariant, "1", "true", "loop-invariant");
         let input = fsl_command::command::prepare_analyze(
             &path,
@@ -216,34 +216,23 @@ fn literal_loop_invariant_source_evaluator_has_no_charges() {
             &selected,
             ObservationLimits::default(),
             &[],
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("snapshot admits");
         let proof = graph.checked().protocol("P").expect("P").slots().repeats()[0]
             .loop_proof()
             .expect("proof");
-        let mut meter = Meter::new(ScalarLimits {
-            integer_bits: 0,
-            decimal_digits: 0,
-            scale_expansion: 0,
-            text_input_bytes: 0,
-            text_scalars: 0,
-            normalized_scalars: 0,
-            unit_edges: 0,
-            value_occurrences: 0,
-            work_units: 0,
-            result_units: 0,
-            projection_bytes: 0,
-        });
+        let root = crate::route::TestRoot::with_limits(
+            crate::counter::ZERO,
+            &filament_exact::Cancel::new(),
+        );
+        let mut exec = root.exec();
         let evaluated = checked
-            .evaluate_protocol_slot(proof.invariant(), vec![], &objects, &mut meter)
+            .evaluate_protocol_slot(proof.invariant(), vec![], &objects, &mut exec)
             .expect("literal evaluates");
         assert!(matches!(evaluated.outcome,
             filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(filament_exact::Value::Boolean(value)))
                 if value == (invariant == "true")));
-        assert_eq!(
-            meter.admission_count(),
-            0,
-            "literal invariant admitted scalar charges"
-        );
     }
 }

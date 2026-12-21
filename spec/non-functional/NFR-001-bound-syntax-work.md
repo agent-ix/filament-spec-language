@@ -15,7 +15,7 @@ relationships:
   - target: "ix://agent-ix/filament-spec-language/ADR-030"
     type: depends_on
 ---
-# NFR-001: Bound syntax work and storage
+# NFR-001: Bound syntax resources and storage
 
 ## Statement
 
@@ -42,13 +42,15 @@ This rule binds every S1 parser: the native parser
 lossless CST parser.
 
 Bracket nesting, binary-operator chains, prefix-operator chains and `let … in`
-and `if … else` chains are bounded only by the byte, token, syntax-node and
-work ceilings. Each S1 parser keeps its open delimiters and productions on
+and `if … else` chains are bounded by byte, token, syntax-node and discrete
+parser-visit ceilings. Each S1 parser keeps its open delimiters and productions on
 explicit heap stacks, so every source within the selected ceilings returns a
 parse result or a diagnostic, whatever its nesting
 ([FR-256](../functional/FR-256-parse-source-at-any-nesting-depth.md),
-ADR-030 D-4.1). Each ceiling is named by its setting (`s1.input_bytes`,
-`s1.tokens`, `s1.nodes`, `s1.work_units`;
+ADR-030 D-4.1). Total effort is bounded by the finite operation deadline
+(FR-287). Each size/count ceiling is named by its setting (`s1.input_bytes`,
+`s1.tokens`, `s1.nodes`, `s1.work_units`, where the latter counts only
+parser visits;
 [FR-255](../functional/FR-255-name-the-setting-that-raises-a-reached-limit.md)).
 
 ## Syntax node
@@ -69,10 +71,10 @@ and an `if … else` chain, and through the complete-V1 parser a temporal
 naming the token or syntax-node ceiling. The native parser also completes a
 20000-operator flat chain. Check that brackets nested 100,000 deep, including
 by `Option<…>` type nesting, parse through the complete-V1 parser on the same
-stack under ceilings raised to fit them (FR-256). Check that a work-budget
-refusal names the work limit. A caller-supplied ceiling is used as given,
-above or below the default; an implementation ceiling is not a domain
-bound.
+stack under ceilings raised to fit them (FR-256). Check that a deadline
+stop uses the common stop record and is not reported as a parse verdict. A
+caller-supplied ceiling is used as given, above or below the default; an
+implementation ceiling is not a domain bound.
 
 Formatter appends check prospective length, including its final newline, against
 the inclusive selected ceiling. Byte limits bound output content, not allocator

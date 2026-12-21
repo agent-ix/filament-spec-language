@@ -39,7 +39,7 @@ The interface is shared across FSL, RT and CG. It does not make any consumer a
 second semantic authority.
 
 The shared leaf owns the checked-expression execution interface, resumable
-application state, scheduler step, work-fuel accounting, and host-body
+application state, scheduler step, execution-bound enforcement, and host-body
 registration/admission. It depends only on the checked-term and semantic
 vocabulary it needs, `core`, `alloc`, and shared kernel crates. It has no
 dependency on FSL's checker, package linker, model intake, routing, replay, or
@@ -66,7 +66,7 @@ The source boundary is as follows.
 input crate. `CheckedPackage` is owned by `fsl-package`. The public evaluator
 trait `CheckedPackageEvaluation` and its `call` / `evaluate` implementation are
 in `fsl-eval/src/value/expression/mod.rs`; the implementation constructs an
-internal `Machine` over the checked graph, object environment, meter and
+internal `Machine` over the checked graph, object environment, execution limits and
 dispatch tables. `evaluate_closed_with_frame` is an additional internal-to-FSL entry
 point. There is no host-function registration API in the current FSL
 evaluator. These source locations explain why the new leaf cannot simply
@@ -94,8 +94,9 @@ representations are implementation details governed by FR-262:
 
 1. Register a resumable host-body factory against one exact callable identity
    and the signature already admitted in the selected checked closure.
-2. Begin one application with the checked input, admitted environment, one
-   existing FSL meter, cancellation handle, and a registry bound to that exact
+2. Begin one application with the checked input, admitted environment,
+   caller-supplied value, search, live-frame and storage limits, finite
+   operation deadline, cancellation handle, and a registry bound to that exact
    closure.
 3. Advance an opaque session by one finite saved body/task transition.
 4. Resume a suspended body with either its initial arguments or the matching
@@ -106,53 +107,51 @@ The registry is open only for registration and is permanently sealed by the
 first successful Begin. The core checks registration in the FR-262 order:
 sealed registry, admitted identity, exact signature, duplicate identity, then
 acceptance. A failed Begin does not seal it; successful Begin seals before
-factory invocation or application charge. Registrations never invoke a
-factory, consume application fuel, replace an existing binding, or alter the
+factory invocation or application. Registrations never invoke a
+factory, begin execution, replace an existing binding, or alter the
 checked closure. Each accepted factory creates fresh per-call state. The same
 sealed registry is reused across sessions; selecting different bodies requires
 a fresh registry.
 
 The session owns its explicit task stack, call frames, saved lexical values,
-package/import context, call-site locations, losses and cumulative
-accounting. A generated host body returns a child request and saved continuation
-to the scheduler instead of recursively calling the evaluator. The scheduler
-admits the child, charges it, pushes its frame, then delivers the result to the
-matching continuation exactly once. Every yield commits state. A scheduling
-boundary is not an outcome or a charge point. Synchronous FSL `call` and
+package/import context, call-site locations, losses and diagnostic-only step
+observations. A generated host body returns a child request and saved
+continuation to the scheduler instead of recursively calling the evaluator.
+The scheduler checks applicable value, search, live-frame and storage bounds,
+then pushes the admitted frame and delivers the result to the matching
+continuation exactly once. Every yield commits state. A scheduling boundary
+is not a semantic result. Synchronous FSL `call` and
 `evaluate` drive this same session to terminal. RT and CG call the shared
 interface directly; neither receives a wrapper at RT's old `exact::` path nor
 depends on evaluator internals.
 
-### Depth, fuel and outcomes
+### Depth, limits and outcomes
 
 The evaluator uses an explicit heap task/frame stack and does not recurse on
-the native stack in proportion to expression or call depth. There is no
-`MAX_*DEPTH`, call-depth setting, compiler ceiling, or depth refusal. Work
-fuel is the existing `work_units` counter in `filament.value.accounting/v1`, not a
-second scheduler budget. Each function application charges the existing
-`function.call` point exactly once. Source arguments are evaluated
-left-to-right before completed-input validation; validation precedes the call
-charge, which precedes parameter binding and body execution. A checked
-expression root with no application incurs no call charge.
-
-Yielding, saving a continuation, pushing or popping a frame, and delivering a
-child result add no charge. Existing kernel charge points and order remain
-unchanged. A denied charge produces the existing located `incomplete` result
-at that point, retains earlier spend, and does not record the denied charge.
-Cancellation is observed only at a charge: a charge a cancelled handle denies
-is that charge's located `incomplete` result, and the lifecycle operation
-holding the handle reports `Cancelled` from its `tripped()` cause.
-Terminal outcomes drop suspended continuations without executing them. These
-rules apply identically to the reference and no_std implementations.
+the native stack in proportion to expression or call depth. It has no fixed
+depth constant. Recursive calls are bounded by the caller's finite
+`evaluation.live_occurrences` limit; value size, search and each retained-storage
+class have their own finite caller limits. Each limit is checked before the
+corresponding frame, value, search state or retained data is admitted. A
+denial returns the common typed stop naming its kind, setting, configured
+bound, needed amount or count, and available source location and call stack.
+The evaluator polls the caller's cancellation handle directly at operation
+boundaries; cancellation returns a stopped outcome with its observed cause.
+The finite operation deadline is checked during long-running transitions and
+returns a deadline stop, never a value verdict. Terminal outcomes drop
+suspended continuations without executing them. These rules apply identically
+to the reference and no_std implementations.
 
 Deep acceptance is not a fixed-cap smoke test. FR-262 requires a recursive
-`count` call at depth 100,000 to complete on a 512 KiB stack when its measured
-fuel fits, to stop as `incomplete { limit_kind: work_units }` one unit below
-measured spend, and to complete when raised to that spend. The same no-depth
-rule covers nested values and `ValueType`, and no host stack overflow is an
+`count` call at depth 100,000 to complete on a 512 KiB stack when the caller
+raises the live-frame bound to admit that depth and supplies enough value,
+search and storage capacity within the finite operation deadline. A denied
+value or search bound yields its common stop with no value; the same request
+completes when that bound is raised to fit. The same no-fixed-depth rule
+covers nested values and `ValueType`, and no host stack overflow is an
 accepted runtime outcome. The std and no_std implementations must agree on
-outcome, refusal, location/loss behavior, and charge sequence for shared
-inputs.
+completed semantics and deterministic value-limit and search-limit outcomes;
+diagnostic steps, deadline stops and cancellation timing are not parity data.
 
 ### Staged ordering
 
@@ -246,12 +245,12 @@ the interface. RT acceptance therefore requires all of the following:
   FSL-local evaluator dependency.
 - Exercise checked-expression evaluation and generated host-body execution
   through the shared session, including child handoff, preserved locals,
-  cancellation, work-fuel denial, source location and loss propagation.
-- Run the 100,000-deep recursive call at fitting `work_units` on a 512 KiB
-  host stack, plus the `w - 1` denial and `w` restoration controls; verify
+  cancellation, value/search-limit stops, source location and loss propagation.
+- Run the 100,000-deep recursive call with caller limits raised to fit on a
+  512 KiB host stack; verify
   iterative value/type handling at the depth required by FR-262.
-- Compare the shared implementation on the common evaluation corpus,
-  including charge order and complete outcome data: with the FSL std
+- Compare the shared implementation on the common evaluation corpus for
+  completed semantics and deterministic value/search-limit outcomes: with the FSL std
   reference while it exists, and after S9 with the recorded corpus
   expectations that `evaluator-regression` checks (FR-405). RT's acceptance
   is not part of FSL's S9 switch criterion.
@@ -275,7 +274,7 @@ its items.
 
 | Interface type | Owner |
 | --- | --- |
-| `Meter` and its accounting vocabulary, `Cancel`, `NodeKey`, `Value`, `ValueType`, `Outcome` | K `filament-exact` |
+| `Cancel`, `NodeKey`, `Value`, `ValueType`, `Outcome` | K `filament-exact` |
 | `InputRefusal`, `Location`, losses, `EnvironmentFailure`, `ObjectClosure` | SV |
 | `InternalFault`, `Category`, `CatalogCode`, `CatalogCoded`, `UndefinedCoded`, `UndefinedRecord`, `UndefinedReason` | SV `catalog`, from `fsl-foundation` (S0) |
 | `CallFailure`'s supplied-value stop payloads | SV `supplied_stop`, from `fsl-semantics` (S0) |
@@ -306,9 +305,9 @@ item moves once.
 - Checked-term separation (IR-586) can proceed after STD-297 independently of
   IR-583. The no_std implementation (IR-590) still waits for S1-S5 and the
   shared interface (IR-583).
-- The evaluator has no fixed depth cap. Resource limits and `work_units` fuel
-  are the only bounds; scheduler steps are not a second fuel or externally
-  visible outcome.
+- The evaluator has no fixed depth constant. Caller-owned value, search,
+  live-frame and storage bounds plus a finite operation deadline govern
+  execution; diagnostic step observations do not affect outcomes.
 - RT and CG depend on the shared interface directly. A forwarding shim at the
   RT `exact::` path is prohibited.
 - The leaf is `filament-eval` (ADR-011 layer E) in `agent-ix/filament-eval`, and

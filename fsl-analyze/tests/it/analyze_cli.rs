@@ -124,91 +124,6 @@ fn explicit_state_items_prove_and_refute() {
         );
     }
     assert_eq!(run.exit, 10);
-    for index in 0..2 {
-        let item = run.item(index);
-        assert!(item["record"].get("accounting").is_none(), "{item}");
-        assert!(item["record"].get("record").is_none(), "{item}");
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], index);
-        assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["method"], "exploration");
-        assert_eq!(accounting["limits"]["max_states"], 10_000_000);
-        assert_eq!(accounting["limits"]["max_transitions"], 100_000_000);
-        assert_eq!(accounting["limits"]["max_automaton_states"], 1_048_576);
-        assert_eq!(accounting["limits"]["max_candidates"], 1_000_000);
-        assert_eq!(accounting["tool"]["name"], "fsl-analyze");
-        assert_eq!(accounting["tool"]["version"], env!("CARGO_PKG_VERSION"));
-        for absent in [
-            "seed",
-            "witness_samples",
-            "reached",
-            "load_buffering_diagnostics",
-            "work_units",
-        ] {
-            assert!(accounting.get(absent).is_none(), "{absent}: {item}");
-        }
-    }
-    let document = run.document();
-    let read =
-        fsl_replay::read_outcome_document(&serde_json::to_vec(&document).expect("wire bytes"))
-            .expect("schema and typed accounting read");
-    assert_eq!(
-        read.accounting(1)
-            .expect("second accounting")
-            .request_index(),
-        1
-    );
-    let core = serde_json::to_string(&document["items"][0]["accounting"]).unwrap();
-    let duplicate = core.replacen(
-        "\"request_index\":0",
-        "\"request_index\":0,\"request_index\":0",
-        1,
-    );
-    assert_ne!(core, duplicate);
-    let wire = serde_json::to_string(&document)
-        .unwrap()
-        .replacen(&core, &duplicate, 1);
-    assert!(
-        matches!(
-            fsl_replay::read_outcome_document(wire.as_bytes()),
-            Err(fsl_replay::OutcomeReadError::Canonical(_))
-        ),
-        "reject duplicate core member before Value dispatch"
-    );
-    for bad in [
-        json!({"request_index":1,"settled_by":"result"}),
-        json!({"request_index":0,"settled_by":"disposition","method":"exploration"}),
-        json!({"request_index":0,"settled_by":"result","unknown":1}),
-        json!({"request_index":0,"settled_by":"result","limits":{}}),
-        json!({"request_index":0,"settled_by":"result","max_depth":null}),
-        json!({"request_index":0,"settled_by":"result","seed":"18446744073709551616"}),
-        json!({"request_index":0,"settled_by":"result","seed":7}),
-        json!({"request_index":0,"settled_by":"result","load_buffering_diagnostics":null}),
-    ] {
-        let mut invalid = document.clone();
-        invalid["items"][0]["accounting"] = bad;
-        assert!(
-            fsl_replay::read_outcome_document(
-                &serde_json::to_vec(&invalid).expect("malformed wire")
-            )
-            .is_err(),
-            "{invalid}"
-        );
-    }
-    for removed in ["accounting", "record"] {
-        let mut invalid = document.clone();
-        invalid["items"][0]
-            .as_object_mut()
-            .expect("item")
-            .remove(removed);
-        assert!(
-            fsl_replay::read_outcome_document(
-                &serde_json::to_vec(&invalid).expect("malformed wire")
-            )
-            .is_err(),
-            "{removed}: {invalid}"
-        );
-    }
 }
 
 /// FR-625-AC-4: an invariant state clause is an explicit-state item.
@@ -503,31 +418,6 @@ fn a_simulation_stopped_by_the_candidate_bound_is_incomplete() {
     }
 }
 
-/// FR-634-AC-10: an expansion that runs out of an evaluation-meter counter
-/// is `incomplete` naming that counter and its `accounting.*` setting, never
-/// the candidate bound.
-#[trace("FR-634-AC-10")]
-#[test]
-fn a_simulation_stopped_by_an_accounting_counter_names_it() {
-    for mode in ["sample", "enumerate"] {
-        let ws = Workspace::new(&format!("cli-simulation-meter-stop-{mode}"));
-        let mut request = crate::analyze_cli_support::request_members(Some(
-            json!([{"kind": "simulation", "simulation": {"mode": mode}}]),
-        ));
-        request["limits"] = json!({"accounting": {"integer_bits": 1}});
-        let request = crate::analyze_cli_support::counter_request_with(&ws, "", request);
-        let run = analyze(&request);
-        let item = run.item(0);
-        assert_eq!(item["category"], "incomplete", "{item}");
-        assert_eq!(item["cause"]["limit"], "integer_bits", "{item}");
-        assert_eq!(
-            item["cause"]["setting"], "accounting.integer_bits",
-            "{item}"
-        );
-        assert_eq!(item["cause"]["value"], 1, "{item}");
-    }
-}
-
 /// FR-255-AC-25: `temporal.limits.max_states` on an item that reads no timed
 /// model bounds its own engine, so the caller's `zone_check.*` setting is not
 /// the same bound given twice.
@@ -617,69 +507,6 @@ fn a_step_bound_leaves_the_horizon_state_in_the_frontier() {
     );
     assert_eq!(item["coverage"]["states"], "3", "{item}");
     assert_eq!(run.exit, 22, "an incomplete item ranks in the exit code");
-}
-
-/// The Counter request with `items` under the request's FR-109 accounting
-/// limit `result_units`.
-fn metered_counter_request(ws: &Workspace, items: Value, result_units: u64) -> std::path::PathBuf {
-    let mut request = crate::analyze_cli_support::request_members(Some(items));
-    request["limits"] = json!({"accounting": {"result_units": result_units}});
-    crate::analyze_cli_support::counter_request_with(ws, "", request)
-}
-
-/// FR-109: an enumeration's store and its written traces are
-/// charged to the request's accounting limits, so a walk whose states and
-/// traces outgrow a small `result_units` stops `incomplete` with
-/// `limit-reached` naming the counter, writing only the traces admitted
-/// before it, and the same walk under the default limits completes.
-#[trace("TC-1594")]
-#[test]
-fn an_enumeration_over_the_result_budget_stops_incomplete() {
-    let item = json!([{"kind": "simulation", "simulation": {"mode": "enumerate"}}]);
-    let ws = Workspace::new("cli-simulation-metered");
-    let run = analyze(&metered_counter_request(&ws, item.clone(), 1_000));
-    let stopped = run.item(0);
-    assert_eq!(stopped["category"], "incomplete", "{stopped}");
-    assert_eq!(stopped["cause"]["kind"], "limit-reached", "{stopped}");
-    assert_eq!(stopped["cause"]["limit"], "result_units", "{stopped}");
-    assert_eq!(stopped["cause"]["value"], 1_000, "{stopped}");
-    let states: u64 = stopped["coverage"]["states"]
-        .as_str()
-        .and_then(|count| count.parse().ok())
-        .expect("a decimal count");
-    assert!(
-        states < 4,
-        "the store stopped before the walk ended: {stopped}"
-    );
-    assert!(
-        !stopped["frontier"].as_array().expect("frontier").is_empty(),
-        "{stopped}"
-    );
-    let ws = Workspace::new("cli-simulation-unmetered");
-    let run = analyze(&counter_request(&ws, "", item));
-    assert_eq!(run.item(0)["category"], "success", "{}", run.item(0));
-}
-
-/// FR-109: sampled traces are charged per reached state and per
-/// retained trace, so many requested samples under a small `result_units`
-/// stop `incomplete` naming the counter after the traces it admitted,
-/// never holding every requested trace.
-#[trace("TC-1594")]
-#[test]
-fn sampling_over_the_result_budget_stops_incomplete() {
-    let ws = Workspace::new("cli-simulation-sample-metered");
-    let run = analyze(&metered_counter_request(
-        &ws,
-        json!([{"kind": "simulation",
-            "simulation": {"mode": "sample", "seed": 5, "samples": 1_000_000}}]),
-        5_000,
-    ));
-    let stopped = run.item(0);
-    assert_eq!(stopped["category"], "incomplete", "{stopped}");
-    assert_eq!(stopped["cause"]["kind"], "limit-reached", "{stopped}");
-    assert_eq!(stopped["cause"]["limit"], "result_units", "{stopped}");
-    let traces = stopped["traces"].as_array().expect("traces").len();
-    assert!(traces < 10, "{traces} traces of a million requested");
 }
 
 /// FR-635-AC-3: an unregistered backend is an invalid request.
@@ -1473,7 +1300,6 @@ fn a_native_depth_stop_retains_its_actual_horizon_without_a_reached_resource_lim
         assert_eq!(accounting["limits"][limit.as_str()], value);
     }
     for absent in [
-        "reached",
         "seed",
         "witness_samples",
         "load_buffering_diagnostics",

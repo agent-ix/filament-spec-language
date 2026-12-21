@@ -57,14 +57,14 @@ pub struct StepRecordResult {
 }
 
 enum Source {
-    Native(TerminalRecord),
+    Native(Box<TerminalRecord>),
     Supplied {
-        request: RequirementItem,
-        entry: ResultEntry,
+        request: Box<RequirementItem>,
+        entry: Box<ResultEntry>,
         part: QueryPart,
     },
     NoCandidate {
-        request: RequirementItem,
+        request: Box<RequirementItem>,
         part: QueryPart,
     },
 }
@@ -82,7 +82,8 @@ impl StepRecordResult {
     /// Retain the actual native row handle, refusing generic or foreign-kind
     /// records without rewriting their original value or cause.
     #[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
-    pub fn from_terminal(record: TerminalRecord) -> Result<Self, TerminalRecord> {
+    pub fn from_terminal(record: TerminalRecord) -> Result<Self, Box<TerminalRecord>> {
+        let record = Box::new(record);
         let valid = record.transfer_context().is_some_and(|context| {
             context.kind == Capability::OperationContract
                 && context.matches_value(record.value())
@@ -104,7 +105,8 @@ impl StepRecordResult {
     /// Capture the original emitted request of an empty candidate route.
     /// Its absence of a result never grants proof or refutation standing.
     #[implements("FR-146-AC-3", "FR-146-AC-8")]
-    pub fn no_candidate(request: RequirementItem) -> Result<Self, RequirementItem> {
+    pub fn no_candidate(request: RequirementItem) -> Result<Self, Box<RequirementItem>> {
+        let request = Box::new(request);
         let Some(part) = emitted_part(&request) else {
             return Err(request);
         };
@@ -120,23 +122,23 @@ impl StepRecordResult {
     pub fn supplied(
         request: RequirementItem,
         mut entry: ResultEntry,
-    ) -> Result<Self, (RequirementItem, ResultEntry)> {
+    ) -> Result<Self, Box<(RequirementItem, ResultEntry)>> {
         let Some(part) = emitted_part(&request) else {
-            return Err((request, entry));
+            return Err(Box::new((request, entry)));
         };
         if entry.kind != ClaimKind::OperationContract
             || entry.record.request_index() != request.index()
             || u64::try_from(request.index().get()).ok() != Some(entry.request_index)
             || effective(entry.record.value()).is_none()
         {
-            return Err((request, entry));
+            return Err(Box::new((request, entry)));
         }
         entry.record = entry.record.cap_certification_from_bytes();
         entry.certification = entry.record.value().certification();
         Ok(Self {
             source: Source::Supplied {
-                request,
-                entry,
+                request: Box::new(request),
+                entry: Box::new(entry),
                 part,
             },
         })
@@ -219,16 +221,16 @@ impl StepRecordResult {
         match settlement {
             Some(settlement) => {
                 let output = match &self.source {
-                    Source::Supplied { .. } => Record::Supplied(
+                    Source::Supplied { .. } => Record::Supplied(Box::new(
                         fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
                             index,
                             backend.clone(),
                             settlement.value,
                         )
                         .cap_certification_from_bytes(),
-                    ),
+                    )),
                     Source::Native(_) | Source::NoCandidate { .. } => {
-                        Record::Native(settlement.into_terminal(index, backend.clone()))
+                        Record::Native(Box::new(settlement.into_terminal(index, backend.clone())))
                     }
                 };
                 StepSimulationRecord {
@@ -253,8 +255,8 @@ pub struct StepSimulationRecord {
 
 enum Record {
     Original(StepRecordResult),
-    Native(TerminalRecord),
-    Supplied(fsl_replay_base::proof_result::TerminalRecord),
+    Native(Box<TerminalRecord>),
+    Supplied(Box<fsl_replay_base::proof_result::TerminalRecord>),
 }
 
 impl std::fmt::Debug for StepSimulationRecord {
@@ -298,17 +300,17 @@ impl StepSimulationRecord {
     /// Read a genuinely native row for the higher output codec.
     pub fn native(&self) -> Option<&TerminalRecord> {
         match &self.output {
-            Record::Native(record) => Some(record),
-            Record::Original(StepRecordResult {
+            Record::Native(record)
+            | Record::Original(StepRecordResult {
                 source: Source::Native(record),
-            }) => Some(record),
+            }) => Some(&**record),
             Record::Original(_) | Record::Supplied(_) => None,
         }
     }
     /// Read a supplied row only as its observational storage type.
     pub fn supplied(&self) -> Option<&fsl_replay_base::proof_result::TerminalRecord> {
         match &self.output {
-            Record::Supplied(record) => Some(record),
+            Record::Supplied(record) => Some(&**record),
             Record::Original(StepRecordResult {
                 source: Source::Supplied { entry, .. },
             }) => Some(&entry.record),
@@ -318,14 +320,14 @@ impl StepSimulationRecord {
     pub(super) fn into_value(self) -> TerminalValue {
         match self.output {
             Record::Original(original) => match original.source {
-                Source::Native(record) => record.into_value(),
+                Source::Native(record) => (*record).into_value(),
                 Source::Supplied { entry, .. } => entry.record.into_value(),
                 Source::NoCandidate { .. } => {
                     unreachable!("an absent result has a generated unsupported row")
                 }
             },
-            Record::Native(record) => record.into_value(),
-            Record::Supplied(record) => record.into_value(),
+            Record::Native(record) => (*record).into_value(),
+            Record::Supplied(record) => (*record).into_value(),
         }
     }
 }
@@ -375,6 +377,8 @@ pub struct StepRecordVerdict<'a> {
     pub(super) supplied: bool,
 }
 
+/// One hypothesis row's original verdict, read against the request it
+/// answers.
 pub struct HypothesisVerdict<'a> {
     pub(super) occurrence: &'a OccurrenceKey,
     pub(super) label: ItemLabel,

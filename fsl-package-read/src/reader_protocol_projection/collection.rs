@@ -122,8 +122,10 @@ impl ReaderBuilder<'_, '_> {
         self.storage(256 + 8)?;
         let mapped = self
             .types()
-            .construct_type(|| ValueType::collection(CollectionType::new(kind, element, bound)))
-            .map_err(|_| BuildError::Preparation)?;
+            .construct_type(|bounds, storage| {
+                ValueType::collection(CollectionType::new(kind, element, bound), bounds, storage)
+            })
+            .map_err(BuildError::from)?;
         let mut map = ReaderProjectedNode::leaf(query, mapped);
         map.children = children;
         map.body_walk_node = true;

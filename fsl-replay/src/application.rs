@@ -1,38 +1,40 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use crate::spine::EmittedUnit;
 #[cfg(test)]
 use filament_checked::node::NodeKind;
 #[cfg(test)]
-use std::{collections::BTreeSet, sync::Arc};
-#[cfg(test)]
 use filament_eval::{Admission, BodyFactory, CallFailure, Evaluation, SessionLimits, Signature};
 #[cfg(test)]
-use filament_exact::{Meter, NodeKey, Presence, Value};
+use filament_exact::{NodeKey, Presence, Value};
 #[cfg(test)]
 use filament_semantic_value::{declaration::CompositeShape, object_closure::ObjectClosure};
 #[cfg(test)]
 use fsl_package::CheckedPackage;
+pub(crate) use fsl_replay_engine::application::*;
 #[cfg(test)]
 use fsl_semantics::library::LibraryName;
 #[cfg(test)]
-use crate::spine::EmittedUnit;
-pub(crate) use fsl_replay_engine::application::*;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+#[cfg(test)]
+use std::{collections::BTreeSet, sync::Arc};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acquire_checked_closure;
     use crate::bounds::ReplayLimits;
     use crate::limits::spine_limits::StageLimits;
     use crate::spine::{DependencyInput, SuppliedLibrary};
-    use crate::acquire_checked_closure;
     use filament_eval::{Body, BodyFailure, ChildRequest, FamilyOutcome, Resume, Transition};
     use filament_exact::{
-        Cancel, CancelCause, Integer, LimitKind, Outcome, ScalarLimits, ValueType,
+        Bounds, Cancel, CancelCause, Integer, LimitKind, Needed, Outcome, Stop, ValueType,
     };
     use filament_semantic_value::call::InputRefusal;
     use filament_semantic_value::location::ExpressionLocation as Location;
+    use fsl_eval::context::EvalContext;
     use fsl_foundation::SourceIdentity;
+    use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
     use ix_trace_rs::trace;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -54,6 +56,7 @@ mod tests {
             dependencies,
             StageLimits::default(),
             ReplayLimits::default(),
+            &FixtureContext::new().exec(),
         )
         .expect("checked acquisition")
     }
@@ -64,21 +67,13 @@ mod tests {
             .expect("function")
             .clone()
     }
-    fn meter(work_units: u64) -> Meter {
-        let large = u64::from(u32::MAX);
-        Meter::new(ScalarLimits {
-            integer_bits: large,
-            decimal_digits: large,
-            scale_expansion: large,
-            text_input_bytes: large,
-            text_scalars: large,
-            normalized_scalars: large,
-            unit_edges: large,
-            value_occurrences: large,
-            work_units,
-            result_units: large,
-            projection_bytes: large,
-        })
+    /// Generous value limits over `cancel`.
+    fn bounds(cancel: &Cancel) -> Bounds {
+        fsl_replay_spine::route::route_bounds(fsl_replay_spine::route::test_limits(), cancel)
+    }
+    /// A route-root context over `bounds`.
+    fn route(bounds: &Bounds) -> EvalContext<'_> {
+        fsl_replay_spine::route::route_ctx(bounds, filament_eval::StorageLimits::default())
     }
     fn int(value: u64) -> Value {
         Value::Integer(Integer::from(value))
@@ -111,7 +106,7 @@ mod tests {
             &mut self,
             input: Resume,
             _context: &mut filament_eval::LiveContext,
-            _meter: &mut Meter,
+            _exec: &mut filament_eval::Exec<'_>,
         ) -> Result<Transition, BodyFailure> {
             Ok(match input {
                 Resume::Start(arguments) => match self.child.clone() {
@@ -127,7 +122,7 @@ mod tests {
                         outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(7))),
                         location: None,
                         losses: vec![],
-                        frame_depth: 0,
+                        stop: None,
                         peak_live_occurrences: 0,
                     }),
                 },
@@ -153,22 +148,28 @@ mod tests {
             .into_bytes(),
         }])
         .expect("dependency input");
-        let expected = crate::compile_admitted(crate::CompileRequest::new(
-            crate::CompileUnit {
-                source: identity("unit"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: text.as_bytes(),
-            },
-            &Default::default(),
-            &input,
-            StageLimits::default(),
-            ReplayLimits::default(),
-        ))
+        let expected = crate::compile_admitted(
+            crate::CompileRequest::new(
+                crate::CompileUnit {
+                    source: identity("unit"),
+                    package_name: "fixture".to_owned(),
+                    path: "unit.native",
+                    bytes: text.as_bytes(),
+                },
+                &Default::default(),
+                &input,
+                StageLimits::default(),
+                ReplayLimits::default(),
+            ),
+            &FixtureContext::new().exec(),
+        )
         .expect("admitted");
         let spine_runs = fsl_replay_certificate_check::execute::recompile::spine_run_count();
         let acquired = acquire(&text, &input);
-        assert_eq!(fsl_replay_certificate_check::execute::recompile::spine_run_count(), spine_runs + 1);
+        assert_eq!(
+            fsl_replay_certificate_check::execute::recompile::spine_run_count(),
+            spine_runs + 1
+        );
         assert_eq!(
             acquired.package().package().bytes(),
             expected.package().bytes()
@@ -185,40 +186,41 @@ mod tests {
         let (bytes, context, handle) = acquired.into_parts();
         drop((bytes, context, text, input));
         let selection = handle
-            .lookup_callable(handle.package_name(), &own)
+            .lookup_callable(
+                handle.package_name(),
+                &own,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("retained callable");
         assert_eq!(selection.key(), &own);
         assert_eq!(selection.signature().parameters().len(), 1);
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin")
             .run()
             .expect("run");
         assert_eq!(completed(&result), Some(3));
-        assert!(meter.consumed(LimitKind::WorkUnits) > 0);
         use fsl_eval::value::CheckedPackageEvaluation;
         use fsl_foundation::QualifiedName;
-        let mut reference_meter = self::meter(1000);
+        let reference_bounds = self::bounds(&Cancel::new());
+        let mut reference_ctx = route(&reference_bounds);
+        let name = QualifiedName::unqualified("f", reference_ctx.bounds(), reference_ctx.builder())
+            .expect("function name");
         let reference = handle
             .fixture_package()
             .call(
-                &QualifiedName::unqualified("f").expect("function name"),
+                &name,
                 vec![int(3)],
                 &ObjectEnvironment::default(),
-                &mut reference_meter,
+                &mut reference_ctx,
             )
             .expect("reference call");
         assert_eq!(format!("{result:?}"), format!("{reference:?}"));
-        for kind in LimitKind::ALL {
-            assert_eq!(
-                meter.consumed(kind),
-                reference_meter.consumed(kind),
-                "{kind:?}"
-            );
-        }
     }
 
     /// NFR-130-AC-1: the public application evaluator forwards an explicit
@@ -232,32 +234,45 @@ mod tests {
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "d"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "d"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("recursive function");
         let limits = SessionLimits {
             live_occurrences: 8,
             held: 0,
+            held_frames: 0,
         };
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(100_000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let evaluation = registry
             .begin_call(
                 &selection,
                 vec![int(1_000)],
                 limits,
                 &environment,
-                &mut meter,
+                ctx.exec_mut(),
             )
             .expect("begin checked recursion")
             .run()
             .expect("bounded evaluation");
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
+        let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed: Needed::Exact(needed),
+        })) = evaluation.outcome
+        else {
             panic!("explicit live-occurrence limit should stop recursion");
         };
-        assert_eq!(incomplete.limit_kind, LimitKind::LiveOccurrences);
-        assert_eq!(incomplete.limit, limits.live_occurrences);
-        assert_eq!(incomplete.consumed, limits.live_occurrences);
+        assert_eq!(bound, limits.live_occurrences);
+        assert!(needed > limits.live_occurrences);
+        assert_eq!(evaluation.peak_live_occurrences, limits.live_occurrences);
+        assert!(evaluation.stop.is_some(), "the stop carries its record");
     }
 
     /// FR-013, NFR-130-AC-5: a host frame and its interpreted recursive child
@@ -271,10 +286,20 @@ mod tests {
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
         let f = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "f"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("recursive FSL function");
         let g = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "g"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "g"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("host root function");
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
@@ -292,21 +317,27 @@ mod tests {
         let limits = SessionLimits {
             live_occurrences: 10,
             held: 0,
+            held_frames: 0,
         };
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(100_000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let evaluation = registry
-            .begin_call(&g, vec![int(100)], limits, &environment, &mut meter)
+            .begin_call(&g, vec![int(100)], limits, &environment, ctx.exec_mut())
             .expect("begin bounded host call")
             .run()
-            .expect("host and FSL evaluation return an incomplete outcome");
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = evaluation.outcome else {
+            .expect("host and FSL evaluation return a stopped outcome");
+        let FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::LiveOccurrences,
+            bound,
+            needed,
+        })) = evaluation.outcome
+        else {
             panic!("host and FSL frames must share the live-occurrence bound");
         };
-        assert_eq!(incomplete.limit_kind, LimitKind::LiveOccurrences);
-        assert_eq!(incomplete.limit, limits.live_occurrences);
-        assert_eq!(incomplete.consumed, limits.live_occurrences);
-        assert_eq!(incomplete.next_charge, filament_exact::Integer::from(2_u64));
+        assert_eq!(bound, limits.live_occurrences);
+        // The live count at the limit plus the denied frame's two occurrences.
+        assert_eq!(needed, Needed::Exact(limits.live_occurrences + 2));
         assert_eq!(evaluation.peak_live_occurrences, limits.live_occurrences);
         assert_eq!(begun.load(Ordering::SeqCst), 1);
     }
@@ -335,6 +366,7 @@ mod tests {
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
+            &FixtureContext::new().exec(),
         )
         .expect("library");
         let lib_wire = wire(lib_acquired.handle().fixture_package(), "imported");
@@ -346,14 +378,24 @@ mod tests {
         let handle = acquired.handle();
         assert_eq!(
             handle
-                .lookup_callable(handle.package_name(), &lib_wire)
+                .lookup_callable(
+                    handle.package_name(),
+                    &lib_wire,
+                    fixture_bounds(),
+                    fixture_storage()
+                )
                 .err(),
             Some(CallableLookupRefusal::Foreign(
                 lib_acquired.handle().package_name().clone()
             ))
         );
         let dependency = handle
-            .lookup_callable(lib_acquired.handle().package_name(), &lib_wire)
+            .lookup_callable(
+                lib_acquired.handle().package_name(),
+                &lib_wire,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("dependency callable");
         assert_eq!(
             dependency.owner_package_name(),
@@ -361,7 +403,12 @@ mod tests {
         );
         assert_eq!(
             handle
-                .lookup_callable(handle.package_name(), &crate::fixture_node(9))
+                .lookup_callable(
+                    handle.package_name(),
+                    &crate::fixture_node(9),
+                    fixture_bounds(),
+                    fixture_storage()
+                )
                 .err(),
             Some(CallableLookupRefusal::Unknown)
         );
@@ -369,7 +416,9 @@ mod tests {
             handle
                 .lookup_callable(
                     lib_acquired.handle().package_name(),
-                    &wire(handle.fixture_package(), "f")
+                    &wire(handle.fixture_package(), "f"),
+                    fixture_bounds(),
+                    fixture_storage()
                 )
                 .err(),
             Some(CallableLookupRefusal::Foreign(
@@ -378,15 +427,21 @@ mod tests {
         );
         assert_eq!(
             handle
-                .lookup_callable(&LibraryName::new("absent").unwrap(), &lib_wire)
+                .lookup_callable(
+                    &LibraryName::new("absent").unwrap(),
+                    &lib_wire,
+                    fixture_bounds(),
+                    fixture_storage()
+                )
                 .err(),
             Some(CallableLookupRefusal::Unknown)
         );
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry
-            .begin_call_default(&dependency, vec![int(4)], &environment, &mut meter)
+            .begin_call_default(&dependency, vec![int(4)], &environment, ctx.exec_mut())
             .expect("begin imported")
             .run()
             .expect("run imported");
@@ -406,11 +461,21 @@ mod tests {
         let own = wire(first.handle().fixture_package(), "f");
         let selection = first
             .handle()
-            .lookup_callable(first.handle().package_name(), &own)
+            .lookup_callable(
+                first.handle().package_name(),
+                &own,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("selection");
         let foreign = second
             .handle()
-            .lookup_callable(second.handle().package_name(), &own)
+            .lookup_callable(
+                second.handle().package_name(),
+                &own,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("same key second acquisition");
         assert_eq!(selection.key(), foreign.key());
         let mut registry = first.handle().registry();
@@ -437,9 +502,10 @@ mod tests {
             Ok(Admission::DuplicateBinding)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         assert!(matches!(
-            registry.begin_call_default(&selection, vec![], &environment, &mut meter),
+            registry.begin_call_default(&selection, vec![], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::Call(CallFailure::Input(
                 InputRefusal::Arity { .. }
             )))
@@ -449,20 +515,19 @@ mod tests {
                 &selection,
                 vec![Value::Boolean(true)],
                 &environment,
-                &mut meter
+                ctx.exec_mut()
             ),
             Err(ApplicationBeginRefusal::Call(CallFailure::Input(
                 InputRefusal::WrongValueKind { parameter: 0 }
             )))
         ));
         assert!(!registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
         assert!(matches!(
-            registry.begin_call_default(&foreign, vec![int(3)], &environment, &mut meter),
+            registry.begin_call_default(&foreign, vec![int(3)], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::WrongAcquisition)
         ));
         let session = registry
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin");
         assert!(registry.is_sealed());
         assert_eq!(begun.load(Ordering::SeqCst), 0);
@@ -473,25 +538,23 @@ mod tests {
             Err(SelectionRefusal::WrongAcquisition)
         );
         assert!(matches!(
-            registry.begin_call_default(&foreign, vec![int(3)], &environment, &mut meter),
+            registry.begin_call_default(&foreign, vec![int(3)], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::WrongAcquisition)
         ));
         assert!(registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
         assert_eq!(
             registry.register(&selection, selection.signature(), host),
             Ok(Admission::RegistrySealed)
         );
         let result = registry
-            .begin_call_default(&selection, vec![int(4)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(4)], &environment, ctx.exec_mut())
             .expect("second begin")
             .run()
             .expect("host run");
         assert_eq!(completed(&result), Some(7));
         assert_eq!(begun.load(Ordering::SeqCst), 1);
-        assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
         let later = registry
-            .begin_call_default(&selection, vec![int(5)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(5)], &environment, ctx.exec_mut())
             .expect("later begin")
             .run()
             .expect("later host run");
@@ -505,18 +568,21 @@ mod tests {
     fn compile_refusals_and_cancelled_begin_preserve_leaf_results() {
         let malformed = "not an FSL unit";
         let input = DependencyInput::default();
-        let expected = crate::compile_admitted(crate::CompileRequest::new(
-            crate::CompileUnit {
-                source: identity("unit"),
-                package_name: "fixture".to_owned(),
-                path: "unit.native",
-                bytes: malformed.as_bytes(),
-            },
-            &Default::default(),
-            &input,
-            StageLimits::default(),
-            ReplayLimits::default(),
-        ))
+        let expected = crate::compile_admitted(
+            crate::CompileRequest::new(
+                crate::CompileUnit {
+                    source: identity("unit"),
+                    package_name: "fixture".to_owned(),
+                    path: "unit.native",
+                    bytes: malformed.as_bytes(),
+                },
+                &Default::default(),
+                &input,
+                StageLimits::default(),
+                ReplayLimits::default(),
+            ),
+            &FixtureContext::new().exec(),
+        )
         .unwrap_err();
         let actual = acquire_checked_closure(
             crate::CompileUnit {
@@ -529,6 +595,7 @@ mod tests {
             &input,
             StageLimits::default(),
             ReplayLimits::default(),
+            &FixtureContext::new().exec(),
         )
         .err()
         .expect("refusal");
@@ -542,21 +609,23 @@ mod tests {
             .lookup_callable(
                 acquired.handle().package_name(),
                 &wire(acquired.handle().fixture_package(), "f"),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("selection");
         let mut registry = acquired.handle().registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
         let cancel = Cancel::new();
         cancel.cancel(CancelCause::Requested);
-        let mut meter = meter(1000).with_cancel(cancel);
+        let bounds = bounds(&cancel);
+        let mut ctx = route(&bounds);
         assert!(matches!(
-            registry.begin_call_default(&selected, vec![int(3)], &environment, &mut meter),
+            registry.begin_call_default(&selected, vec![int(3)], &environment, ctx.exec_mut()),
             Err(ApplicationBeginRefusal::Call(CallFailure::Cancelled(
                 CancelCause::Requested
             )))
         ));
         assert!(!registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
     }
 
     /// A private malformed selection reaches the leaf's own callable admission.
@@ -567,7 +636,12 @@ mod tests {
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
         let own = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "f"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("own selection");
         let enum_key = acquired
             .context()
@@ -577,28 +651,40 @@ mod tests {
             .key();
         assert_eq!(
             handle
-                .lookup_callable(handle.package_name(), &enum_key.clone())
+                .lookup_callable(
+                    handle.package_name(),
+                    &enum_key.clone(),
+                    fixture_bounds(),
+                    fixture_storage()
+                )
                 .err(),
             Some(CallableLookupRefusal::WrongKind)
         );
-        let name =
-            crate::QualifiedName::new(vec![crate::Identifier::new("f").expect("identifier")])
-                .expect("function name");
+        let name = crate::QualifiedName::new(vec![crate::test_support::fixture_identifier("f")])
+            .expect("function name");
         let parser_context = fsl_cst::ParserContext::new();
         let site = crate::call_site(
             &parser_context,
             identity("unit"),
             crate::CallSiteUnit::new("fixture", "unit.native", source.as_bytes()),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &DependencyInput::default(),
-            &crate::RequestClocks::default(),
+            crate::CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &DependencyInput::default(),
+                clocks: &crate::RequestClocks::default(),
+            },
             &name,
+            &FixtureContext::new().exec(),
         )
         .expect("function site");
         let parameter = &site.site.parameters[0].1;
         assert_eq!(
             handle
-                .lookup_callable(handle.package_name(), parameter)
+                .lookup_callable(
+                    handle.package_name(),
+                    parameter,
+                    fixture_bounds(),
+                    fixture_storage()
+                )
                 .err(),
             Some(CallableLookupRefusal::WrongKind)
         );
@@ -615,11 +701,16 @@ mod tests {
         let missing = missing_key.clone();
         assert_eq!(
             handle
-                .lookup_callable(handle.package_name(), &missing)
+                .lookup_callable(
+                    handle.package_name(),
+                    &missing,
+                    fixture_bounds(),
+                    fixture_storage()
+                )
                 .err(),
             Some(CallableLookupRefusal::Unknown)
         );
-        let mut malformed = own.clone();
+        let mut malformed = own;
         malformed.replace_fixture_key(missing_key);
         let mut registry = handle.registry();
         let begun = Arc::new(AtomicUsize::new(0));
@@ -644,10 +735,20 @@ mod tests {
         let acquired = acquire(&format!("{HEADER}{FUNCTIONS}"), &DependencyInput::default());
         let handle = acquired.handle();
         let f = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "f"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("f");
         let g = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "g"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "g"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("g");
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
@@ -663,15 +764,15 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry
-            .begin_call_default(&g, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&g, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin")
             .run()
             .expect("child application");
         assert_eq!(completed(&result), Some(3));
         assert_eq!(begun.load(Ordering::SeqCst), 1);
-        assert!(meter.admission_count() >= 2, "root and child call charges");
     }
 
     /// Cancellation after Begin is a located incomplete outcome at the denied charge.
@@ -694,7 +795,12 @@ mod tests {
         );
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "f"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("f");
         let own_location = handle
             .fixture_package()
@@ -712,7 +818,12 @@ mod tests {
             .next()
             .expect("retained checked dependency");
         let imported = handle
-            .lookup_callable(imported_id, &wire(imported_package, "imported"))
+            .lookup_callable(
+                imported_id,
+                &wire(imported_package, "imported"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("imported function");
         let imported_location = imported_package
             .checked()
@@ -728,67 +839,59 @@ mod tests {
             [(&selection, &own_location), (&imported, &imported_location)]
         {
             let cancel = Cancel::new();
-            let mut cancelled_meter = meter(1000).with_cancel(cancel.clone());
+            let cancelled_bounds = bounds(&cancel);
+            let mut cancelled_ctx = route(&cancelled_bounds);
             let mut registry = handle.registry();
             let session = registry
-                .begin_call_default(callable, vec![int(3)], &environment, &mut cancelled_meter)
+                .begin_call_default(
+                    callable,
+                    vec![int(3)],
+                    &environment,
+                    cancelled_ctx.exec_mut(),
+                )
                 .expect("begin");
             cancel.cancel(CancelCause::Requested);
             let result = session.run().expect("located cancelled outcome");
             assert!(matches!(
                 result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Requested
+                }))
             ));
             assert_eq!(result.location.as_ref(), Some(expected_location));
-            assert_eq!(cancelled_meter.admission_count(), 0);
             assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
 
-            let mut denied_meter = meter(0);
+            // A stop at the root's first dispatch is located at the root body,
+            // exactly as the cancellation observed there.
+            let first_bounds = bounds(&Cancel::new());
+            let mut first_ctx = route(&first_bounds).stopping_at(filament_eval::StopAtStep {
+                step: std::num::NonZeroU64::MIN,
+                cause: CancelCause::Deadline,
+            });
             let result = handle
                 .registry()
-                .begin_call_default(callable, vec![int(3)], &environment, &mut denied_meter)
-                .expect("begin root work denial")
+                .begin_call_default(callable, vec![int(3)], &environment, first_ctx.exec_mut())
+                .expect("begin root stop")
                 .run()
-                .expect("located root work denial");
+                .expect("located root stop");
             assert!(matches!(
                 result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+                FamilyOutcome::Evaluated(Outcome::Stopped(Stop::Cancelled {
+                    cause: CancelCause::Deadline
+                }))
             ));
             assert_eq!(result.location.as_ref(), Some(expected_location));
-            assert_eq!(denied_meter.admission_count(), 0);
         }
 
-        let mut baseline = meter(1000);
+        let baseline_bounds = bounds(&Cancel::new());
+        let mut baseline = route(&baseline_bounds);
         let successful = handle
             .registry()
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut baseline)
+            .begin_call_default(&selection, vec![int(3)], &environment, baseline.exec_mut())
             .expect("begin baseline")
             .run()
             .expect("baseline run");
         assert_eq!(completed(&successful), Some(3));
-        let spend = baseline.consumed(LimitKind::WorkUnits);
-        assert!(spend > 0);
-        let mut limited = meter(spend - 1);
-        let result = handle
-            .registry()
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut limited)
-            .expect("begin limited")
-            .run()
-            .expect("incomplete run");
-        assert!(matches!(
-            result.outcome,
-            FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-        ));
-        assert!(result.location.is_some());
-        assert!(limited.consumed(LimitKind::WorkUnits) < spend);
-        let mut exact = meter(spend);
-        let result = handle
-            .registry()
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut exact)
-            .expect("begin exact")
-            .run()
-            .expect("exact run");
-        assert_eq!(completed(&result), Some(3));
     }
 
     /// Dropping a runnable session does not resume a generated body again.
@@ -818,7 +921,7 @@ mod tests {
                 &mut self,
                 input: Resume,
                 _context: &mut filament_eval::LiveContext,
-                _meter: &mut Meter,
+                _exec: &mut filament_eval::Exec<'_>,
             ) -> Result<Transition, BodyFailure> {
                 match input {
                     Resume::Start(_) => {
@@ -831,7 +934,7 @@ mod tests {
                             outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(9))),
                             location: None,
                             losses: vec![],
-                            frame_depth: 0,
+                            stop: None,
                             peak_live_occurrences: 0,
                         }))
                     }
@@ -843,7 +946,12 @@ mod tests {
         let acquired = acquire(&format!("{HEADER}{FUNCTIONS}"), &DependencyInput::default());
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "f"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("f");
         let begun = Arc::new(AtomicUsize::new(0));
         let started = Arc::new(AtomicUsize::new(0));
@@ -862,9 +970,10 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let session = registry
-            .begin_call_default(&selection, vec![int(3)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(3)], &environment, ctx.exec_mut())
             .expect("begin");
         let session = match session.step() {
             CheckedApplicationProgress::Runnable(session) => session,
@@ -880,10 +989,9 @@ mod tests {
         assert_eq!(continued.load(Ordering::SeqCst), 0);
         drop(session);
         assert_eq!(continued.load(Ordering::SeqCst), 0);
-        assert_eq!(meter.admission_count(), 1);
 
         let result = registry
-            .begin_call_default(&selection, vec![int(4)], &environment, &mut meter)
+            .begin_call_default(&selection, vec![int(4)], &environment, ctx.exec_mut())
             .expect("second begin")
             .run()
             .expect("second run");
@@ -915,18 +1023,21 @@ mod tests {
             (valid.as_str(), &empty, short),
             (valid.as_str(), &empty, above),
         ] {
-            let expected = crate::compile_admitted(crate::CompileRequest::new(
-                crate::CompileUnit {
-                    source: identity("unit"),
-                    package_name: "fixture".to_owned(),
-                    path: "unit.native",
-                    bytes: source.as_bytes(),
-                },
-                &Default::default(),
-                dependencies,
-                stages.clone(),
-                ReplayLimits::default(),
-            ))
+            let expected = crate::compile_admitted(
+                crate::CompileRequest::new(
+                    crate::CompileUnit {
+                        source: identity("unit"),
+                        package_name: "fixture".to_owned(),
+                        path: "unit.native",
+                        bytes: source.as_bytes(),
+                    },
+                    &Default::default(),
+                    dependencies,
+                    stages.clone(),
+                    ReplayLimits::default(),
+                ),
+                &FixtureContext::new().exec(),
+            )
             .expect_err("existing refusal");
             let actual = acquire_checked_closure(
                 crate::CompileUnit {
@@ -939,6 +1050,7 @@ mod tests {
                 dependencies,
                 stages,
                 ReplayLimits::default(),
+                &FixtureContext::new().exec(),
             )
             .err()
             .expect("facade refusal");
@@ -972,15 +1084,26 @@ mod tests {
                 path: "unit.native",
                 bytes: source.as_bytes(),
             },
-            &fsl_model_intake::package_input([document.as_slice()]).unwrap(),
+            &fsl_model_intake::package_input(
+                [document.as_slice()],
+                fixture_bounds(),
+                fixture_storage(),
+            )
+            .unwrap(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
+            &FixtureContext::new().exec(),
         )
         .expect("model function compiles");
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "h"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "h"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("h");
         let mut registry = handle.registry();
         let begun = Arc::new(AtomicUsize::new(0));
@@ -996,12 +1119,20 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut meter = meter(1000);
+        let bounds = bounds(&Cancel::new());
+        let mut ctx = route(&bounds);
         let result = registry.begin_call_default(
             &selection,
-            vec![Value::Population(PopulationId::new(crate::fixture_node(7)))],
+            vec![Value::Population(
+                PopulationId::construct(
+                    crate::fixture_node(7),
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("fixture population"),
+            )],
             &environment,
-            &mut meter,
+            ctx.exec_mut(),
         );
         assert!(matches!(
             result,
@@ -1010,7 +1141,6 @@ mod tests {
             )))
         ));
         assert!(!registry.is_sealed());
-        assert_eq!(meter.admission_count(), 0);
         assert_eq!(begun.load(Ordering::SeqCst), 0);
     }
 
@@ -1049,7 +1179,12 @@ mod tests {
             let wire = node.key().clone();
             for ordinal in 0..16 {
                 let occurrence = NestedCallOccurrence::new(wire.clone(), ordinal);
-                if let Ok(site) = handle.nested_call_site(caller, occurrence.clone()) {
+                if let Ok(site) = handle.nested_call_site(
+                    caller,
+                    occurrence.clone(),
+                    fixture_bounds(),
+                    fixture_storage(),
+                ) {
                     found.push((occurrence.clone(), site));
                 }
             }
@@ -1092,7 +1227,12 @@ mod tests {
         name: &str,
     ) -> CallableSelection {
         handle
-            .lookup_callable(owner, &wire(package, name))
+            .lookup_callable(
+                owner,
+                &wire(package, name),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("callable")
     }
 
@@ -1118,7 +1258,7 @@ mod tests {
             &mut self,
             input: Resume,
             _context: &mut filament_eval::LiveContext,
-            _meter: &mut Meter,
+            _exec: &mut filament_eval::Exec<'_>,
         ) -> Result<Transition, BodyFailure> {
             Ok(match (input, self.callee.clone()) {
                 (Resume::Start(arguments), Some(callee)) => Transition::Call(ChildRequest {
@@ -1130,7 +1270,7 @@ mod tests {
                     outcome: FamilyOutcome::Evaluated(Outcome::Completed(int(7))),
                     location: None,
                     losses: vec![],
-                    frame_depth: 0,
+                    stop: None,
                     peak_live_occurrences: 0,
                 }),
                 (Resume::Child(result), _) => Transition::Done(*result),
@@ -1140,7 +1280,7 @@ mod tests {
     }
 
     /// Run `caller` with a generated body requesting `callee` at `site`, with the
-    /// work limit that admits the root `function.call` and denies the nested one.
+    /// live-occurrence limit that admits the root frame and denies the nested one.
     fn denied_nested_call(
         handle: &CheckedClosureHandle,
         caller: &CallableSelection,
@@ -1148,7 +1288,8 @@ mod tests {
         site: &Location,
     ) -> Evaluation {
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut root_only = meter(1000);
+        let root_bounds = bounds(&Cancel::new());
+        let mut root_only = route(&root_bounds);
         let mut registry = handle.registry();
         assert_eq!(
             registry.register(
@@ -1161,15 +1302,21 @@ mod tests {
             ),
             Ok(Admission::Accepted)
         );
-        registry
-            .begin_call_default(caller, vec![int(3)], &environment, &mut root_only)
+        let root = registry
+            .begin_call_default(caller, vec![int(3)], &environment, root_only.exec_mut())
             .expect("begin root only")
             .run()
             .expect("root only");
-        let root_spend = root_only.consumed(LimitKind::WorkUnits);
-        assert!(root_spend > 0);
+        let root_peak = root.peak_live_occurrences;
+        assert!(root_peak > 0);
 
-        let mut limited = meter(root_spend);
+        let limited_bounds = bounds(&Cancel::new());
+        let mut limited = route(&limited_bounds);
+        let limits = SessionLimits {
+            live_occurrences: root_peak,
+            held: 0,
+            held_frames: 0,
+        };
         let mut registry = handle.registry();
         assert_eq!(
             registry.register(
@@ -1183,11 +1330,24 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let result = registry
-            .begin_call_default(caller, vec![int(3)], &environment, &mut limited)
+            .begin_call(
+                caller,
+                vec![int(3)],
+                limits,
+                &environment,
+                limited.exec_mut(),
+            )
             .expect("begin nested")
             .run()
             .expect("denied nested call");
-        assert_eq!(limited.consumed(LimitKind::WorkUnits), root_spend);
+        assert!(matches!(
+            result.outcome,
+            FamilyOutcome::Evaluated(Outcome::Stopped(Stop::ValueLimit {
+                limit: LimitKind::LiveOccurrences,
+                bound,
+                ..
+            })) if bound == root_peak
+        ));
         result
     }
 
@@ -1225,10 +1385,6 @@ mod tests {
                 filament_semantic_value::location::ExpressionOwner::Body { function, index: 2 } if function == "twice"
             ));
             let result = denied_nested_call(handle, &twice, &f, site.location());
-            assert!(matches!(
-                result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-            ));
             assert_eq!(result.location.as_ref(), Some(site.location()));
         }
 
@@ -1262,7 +1418,14 @@ mod tests {
         assert_eq!(sorted(&sites), oracle(dependency, &outer));
         let own_functions: Vec<_> = ["f", "g", "twice", "k"]
             .iter()
-            .map(|name| select(handle, handle.package_name(), handle.fixture_package(), name))
+            .map(|name| {
+                select(
+                    handle,
+                    handle.package_name(),
+                    handle.fixture_package(),
+                    name,
+                )
+            })
             .collect();
         for (_, site) in &sites {
             assert_eq!(site.owner_package_name(), &dependency_id);
@@ -1275,15 +1438,11 @@ mod tests {
                 assert!(!oracle(handle.fixture_package(), own).contains(site.location()));
             }
             let result = denied_nested_call(handle, &outer, &leaf, site.location());
-            assert!(matches!(
-                result.outcome,
-                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
-            ));
             assert_eq!(result.location.as_ref(), Some(site.location()));
         }
     }
 
-    /// Every refusal cause is distinct, typed, and made before any registry or meter change.
+    /// Every refusal cause is distinct, typed, and made before any registry change.
     #[trace("TC-1263", "FR-485-AC-11")]
     #[test]
     fn call_site_refusals_are_distinct_and_charge_nothing() {
@@ -1310,15 +1469,29 @@ mod tests {
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let meter_before = meter(1000);
         let refusals = [
-            handle.nested_call_site(&other, g_call.clone()),
-            handle.nested_call_site(&g, outer_call.clone()),
-            handle.nested_call_site(&outer, g_call.clone()),
-            handle.nested_call_site(&g, k_call.clone()),
-            handle.nested_call_site(&g, NestedCallOccurrence::new(wire(&package, "g"), 0)),
-            handle.nested_call_site(&g, NestedCallOccurrence::new(crate::fixture_node(7), 0)),
-            handle.nested_call_site(&g, NestedCallOccurrence::new(g_call.fixture_node().clone(), 99)),
+            handle.nested_call_site(&other, g_call.clone(), fixture_bounds(), fixture_storage()),
+            handle.nested_call_site(&g, outer_call.clone(), fixture_bounds(), fixture_storage()),
+            handle.nested_call_site(&outer, g_call.clone(), fixture_bounds(), fixture_storage()),
+            handle.nested_call_site(&g, k_call.clone(), fixture_bounds(), fixture_storage()),
+            handle.nested_call_site(
+                &g,
+                NestedCallOccurrence::new(wire(&package, "g"), 0),
+                fixture_bounds(),
+                fixture_storage(),
+            ),
+            handle.nested_call_site(
+                &g,
+                NestedCallOccurrence::new(crate::fixture_node(7), 0),
+                fixture_bounds(),
+                fixture_storage(),
+            ),
+            handle.nested_call_site(
+                &g,
+                NestedCallOccurrence::new(g_call.fixture_node().clone(), 99),
+                fixture_bounds(),
+                fixture_storage(),
+            ),
         ]
         .map(|result| result.expect_err("refused"));
         assert_eq!(
@@ -1338,7 +1511,6 @@ mod tests {
                 |right| right != left || matches!(left, NestedCallSiteRefusal::ForeignCall(_))
             ));
         }
-        assert_eq!(meter_before.admission_count(), 0);
         assert!(!registry.is_sealed());
         assert_eq!(
             registry.register(
@@ -1352,9 +1524,10 @@ mod tests {
             Ok(Admission::Accepted)
         );
         assert_eq!(begun.load(Ordering::SeqCst), 0);
-        let mut meter_after = meter(1000);
+        let after_bounds = bounds(&Cancel::new());
+        let mut after = route(&after_bounds);
         registry
-            .begin_call_default(&g, vec![int(3)], &environment, &mut meter_after)
+            .begin_call_default(&g, vec![int(3)], &environment, after.exec_mut())
             .expect("begin after refusals")
             .run()
             .expect("run");
@@ -1385,20 +1558,21 @@ mod tests {
             Ok(Admission::Accepted)
         );
         let registered = handle
-            .nested_call_site(&g, occurrence.clone())
+            .nested_call_site(&g, occurrence.clone(), fixture_bounds(), fixture_storage())
             .expect("after register");
         let environment = ApplicationEnvironment::new(ObjectClosure::default());
-        let mut work = meter(1000);
+        let work_bounds = bounds(&Cancel::new());
+        let mut work = route(&work_bounds);
         let session = registry
-            .begin_call_default(&g, vec![int(3)], &environment, &mut work)
+            .begin_call_default(&g, vec![int(3)], &environment, work.exec_mut())
             .expect("begin");
         assert!(registry.is_sealed());
         let begun = handle
-            .nested_call_site(&g, occurrence.clone())
+            .nested_call_site(&g, occurrence.clone(), fixture_bounds(), fixture_storage())
             .expect("after begin");
         let cloned = handle
             .clone()
-            .nested_call_site(&g, occurrence)
+            .nested_call_site(&g, occurrence, fixture_bounds(), fixture_storage())
             .expect("clone");
         drop(session);
         for later in [&registered, &begun, &cloned] {
@@ -1445,31 +1619,54 @@ mod tests {
                 _ => None,
             })
             .expect("the Pair composite declaration");
-        let map = ValueType::Map(std::sync::Arc::new(
-            filament_exact::MapType::new(
-                ValueType::String,
-                ValueType::Composite(pair.clone()),
-                None,
+        let map = ValueType::Map(
+            filament_exact::StorageBox::admitted(
+                filament_exact::MapType::new(
+                    ValueType::String,
+                    ValueType::Composite(pair.clone()),
+                    None,
+                )
+                .expect("a leaf key"),
+                fixture_bounds(),
+                fixture_storage(),
             )
-            .expect("a leaf key"),
-        ));
-        let bounded = ValueType::BoundedQuantity(std::sync::Arc::new(
-            filament_exact::BoundedQuantityType::new(
-                filament_exact::UnitId::compound(vec![(
-                    crate::fixture_node(5),
-                    filament_exact::Integer::from(1_i64),
-                )]),
-                None,
-                None,
+            .expect("fixture map"),
+        );
+        let bounded = ValueType::BoundedQuantity(
+            filament_exact::StorageBox::admitted(
+                filament_exact::BoundedQuantityType::construct(
+                    filament_exact::UnitId::from_compound_terms(
+                        vec![(crate::fixture_node(5), filament_exact::Integer::from(1_i64))],
+                        fixture_bounds(),
+                        fixture_storage(),
+                    )
+                    .expect("fixture unit"),
+                    None,
+                    None,
+                    fixture_bounds(),
+                    fixture_storage(),
+                )
+                .expect("an unbounded quantity in the unit"),
+                fixture_bounds(),
+                fixture_storage(),
             )
-            .expect("an unbounded quantity in the unit"),
-        ));
-        let through_map =
-            reachable_composites(graph, &Signature::new(vec![map], ValueType::Boolean))
-                .expect("a map of a checked composite is consistent");
+            .expect("fixture quantity"),
+        );
+        let through_map = reachable_composites(
+            graph,
+            &Signature::new(vec![map], ValueType::Boolean),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("a map of a checked composite is consistent");
         assert_eq!(through_map, BTreeSet::from([pair]));
-        let leaf = reachable_composites(graph, &Signature::new(vec![bounded], ValueType::Boolean))
-            .expect("a bounded quantity is a leaf");
+        let leaf = reachable_composites(
+            graph,
+            &Signature::new(vec![bounded], ValueType::Boolean),
+            fixture_bounds(),
+            fixture_storage(),
+        )
+        .expect("a bounded quantity is a leaf");
         assert!(leaf.is_empty());
     }
 
@@ -1489,7 +1686,12 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.fixture_package().checker_record();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "consume"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "consume"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the function selection is checked");
         let composite_id = |name: &str| {
             let node = graph
@@ -1506,7 +1708,7 @@ mod tests {
 
         let holder_id = composite_id("Holder");
         let holder = handle
-            .nominal_declaration(&selection, &holder_id)
+            .nominal_declaration(&selection, &holder_id, fixture_bounds(), fixture_storage())
             .expect("the signature's record declaration is available");
         assert_eq!(holder.package_name(), handle.package_name());
         assert_eq!(holder.node(), &holder_id);
@@ -1534,7 +1736,7 @@ mod tests {
 
         let pair_id = composite_id("Pair");
         let pair = handle
-            .nominal_declaration(&selection, &pair_id)
+            .nominal_declaration(&selection, &pair_id, fixture_bounds(), fixture_storage())
             .expect("the nested tuple is reachable through Holder");
         assert_eq!(pair.form(), NominalDeclarationForm::Tuple);
         assert_eq!(
@@ -1553,7 +1755,7 @@ mod tests {
 
         let shape_id = composite_id("Shape");
         let shape = handle
-            .nominal_declaration(&selection, &shape_id)
+            .nominal_declaration(&selection, &shape_id, fixture_bounds(), fixture_storage())
             .expect("the nested union is reachable through Holder");
         assert_eq!(shape.form(), NominalDeclarationForm::Union);
         let [NominalDeclarationMember::UnionMember {
@@ -1587,7 +1789,7 @@ mod tests {
 
         // The returned checked record and tuple data is directly usable by the
         // nominal environment constructor, without inventing member data.
-        let types = TypeEnvironment::new(
+        let types = TypeEnvironment::bounded(
             [
                 CompositeDeclaration::new(
                     pair.key().clone(),
@@ -1597,7 +1799,9 @@ mod tests {
                             .iter()
                             .map(|member| match member {
                                 NominalDeclarationMember::TuplePosition { value_type, .. } => {
-                                    value_type.clone()
+                                    value_type
+                                        .checked_copy(fixture_bounds(), fixture_storage())
+                                        .expect("fixture type")
                                 }
                                 _ => unreachable!("tuple view has tuple members"),
                             })
@@ -1618,7 +1822,9 @@ mod tests {
                                     presence,
                                 } => FieldDeclaration::new(
                                     identifier.as_str(),
-                                    value_type.clone(),
+                                    value_type
+                                        .checked_copy(fixture_bounds(), fixture_storage())
+                                        .expect("fixture type"),
                                     *presence,
                                 ),
                                 _ => unreachable!("record view has record members"),
@@ -1641,9 +1847,15 @@ mod tests {
                                     unreachable!("union view has union members")
                                 };
                                 UnionMemberDeclaration::resolved(
-                                    filament_exact::Identifier::new(member.identifier())
-                                        .expect("a valid identifier"),
-                                    payload.clone(),
+                                    crate::test_support::fixture_identifier(member.identifier()),
+                                    payload
+                                        .iter()
+                                        .map(|value_type| {
+                                            value_type
+                                                .checked_copy(fixture_bounds(), fixture_storage())
+                                                .expect("fixture payload type")
+                                        })
+                                        .collect(),
                                 )
                             })
                             .collect(),
@@ -1651,6 +1863,9 @@ mod tests {
                 ),
             ],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("checked facade data constructs a nominal environment");
         let mut types = types;
@@ -1668,14 +1883,24 @@ mod tests {
                         member.clone()
                     })
                     .collect(),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("the retained union bindings seal the declared union");
         assert_eq!(
-            types.composite(holder.key().clone()).unwrap().name(),
+            types
+                .composite(holder.key(), fixture_bounds(), fixture_storage())
+                .expect("bounded composite lookup")
+                .expect("retained composite declaration")
+                .name(),
             "Holder"
         );
         assert_eq!(
-            types.composite(shape.key().clone()).unwrap().name(),
+            types
+                .composite(shape.key(), fixture_bounds(), fixture_storage())
+                .expect("bounded composite lookup")
+                .expect("retained composite declaration")
+                .name(),
             "Shape"
         );
         assert_eq!(*pair_key, pair.key().clone());
@@ -1694,7 +1919,12 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.fixture_package().checker_record();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "consume"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "consume"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the function selection is checked");
         let composite_id = |name: &str| {
             graph
@@ -1711,7 +1941,12 @@ mod tests {
         };
 
         let record = handle
-            .nominal_declaration(&selection, &composite_id("P"))
+            .nominal_declaration(
+                &selection,
+                &composite_id("P"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the signature's record declaration is available");
         assert_eq!(record.form(), NominalDeclarationForm::Record);
         let [NominalDeclarationMember::RecordField {
@@ -1737,7 +1972,12 @@ mod tests {
         assert_eq!(*optional_presence, Presence::Optional);
 
         let pair = handle
-            .nominal_declaration(&selection, &composite_id("Pair"))
+            .nominal_declaration(
+                &selection,
+                &composite_id("Pair"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("the nested tuple is reachable through the record");
         assert_eq!(
             pair.members(),
@@ -1802,7 +2042,12 @@ mod tests {
             clone.owner_package_bytes(&owner).expect("clone")
         ));
         let selection = handle
-            .lookup_callable(&owner, &wire(dependency, "lib_fn"))
+            .lookup_callable(
+                &owner,
+                &wire(dependency, "lib_fn"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("imported callable");
         assert!(std::ptr::eq(
             bytes,
@@ -1833,7 +2078,12 @@ mod tests {
             Err(ClosureOwnerRefusal::OwnUnit)
         );
         let own = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "own_fn"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "own_fn"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("own callable");
         assert_eq!(
             handle.selection_owner_package_bytes(&own),
@@ -1844,6 +2094,8 @@ mod tests {
             .lookup_callable(
                 other.handle().package_name(),
                 &wire(other.handle().fixture_package(), "own_fn"),
+                fixture_bounds(),
+                fixture_storage(),
             )
             .expect("other acquisition callable");
         assert_eq!(
@@ -1871,7 +2123,12 @@ mod tests {
         let acquired = acquire(&source, &dependencies);
         let handle = acquired.handle();
         let own_selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "own_fn"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "own_fn"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("own callable");
         let own_id = handle
             .fixture_package()
@@ -1885,7 +2142,9 @@ mod tests {
             })
             .map(|node| node.key().clone())
             .expect("own composite");
-        assert!(handle.nominal_declaration(&own_selection, &own_id).is_ok());
+        assert!(handle
+            .nominal_declaration(&own_selection, &own_id, fixture_bounds(), fixture_storage())
+            .is_ok());
 
         let (dependency_id, dependency) = handle
             .fixture_package()
@@ -1906,34 +2165,62 @@ mod tests {
             .map(|node| node.key().clone())
             .expect("imported composite");
         assert_eq!(
-            handle.nominal_declaration(&own_selection, &imported_node),
+            handle.nominal_declaration(
+                &own_selection,
+                &imported_node,
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(NominalDeclarationRefusal::Foreign(
                 dependency_record.clone()
             ))
         );
         let imported_selection = handle
-            .lookup_callable(&dependency_record, &wire(dependency, "imported"))
+            .lookup_callable(
+                &dependency_record,
+                &wire(dependency, "imported"),
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("imported callable selection");
         let imported_view = handle
-            .nominal_declaration(&imported_selection, &imported_node)
+            .nominal_declaration(
+                &imported_selection,
+                &imported_node,
+                fixture_bounds(),
+                fixture_storage(),
+            )
             .expect("imported owner's declaration");
         assert_eq!(imported_view.package_name(), &dependency_record);
         assert_ne!(imported_view.package_name(), handle.package_name());
 
         let function_node = wire(handle.fixture_package(), "own_fn");
         assert_eq!(
-            handle.nominal_declaration(&own_selection, &function_node),
+            handle.nominal_declaration(
+                &own_selection,
+                &function_node,
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(NominalDeclarationRefusal::WrongKind)
         );
         assert_eq!(
-            handle.nominal_declaration(&own_selection, &crate::fixture_node(0xA5)),
+            handle.nominal_declaration(
+                &own_selection,
+                &crate::fixture_node(0xA5),
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(NominalDeclarationRefusal::Unknown)
         );
         let other_acquisition = acquire(&source, &dependencies);
         assert_eq!(
-            other_acquisition
-                .handle()
-                .nominal_declaration(&own_selection, &own_id),
+            other_acquisition.handle().nominal_declaration(
+                &own_selection,
+                &own_id,
+                fixture_bounds(),
+                fixture_storage()
+            ),
             Err(NominalDeclarationRefusal::WrongAcquisition)
         );
     }

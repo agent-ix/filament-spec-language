@@ -29,9 +29,10 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Cancel, Meter, Value};
+use filament_exact::{Cancel, Value};
 use fsl_analyze::model_check::{check_model, ModelCheckRefusal, ModelCheckRequest};
 use fsl_eval::automaton::translate;
+use fsl_eval::context::EvalContext;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters, ModelSubject};
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimState, ModelSimulationRequest, ModelSystem, PopulationUniverse,
@@ -49,7 +50,6 @@ use fsl_semantics::model::intake::meaning;
 use fsl_semantics::model::observation::ObservationLimits;
 use serde_json::{json, Value as Json};
 
-use crate::counter::UNLIMITED;
 use crate::reduction_world::{clause_identity, replay_unit, ReplayUnit};
 use crate::shared_world::ModelDocuments;
 use crate::units::{checked, clause, unit, Domain};
@@ -190,8 +190,11 @@ impl Subject {
             .fields
             .get(&self.key(&format!("{}/{field}", self.object())))
         {
-            Some(Value::Boolean(value)) => *value,
-            other => panic!("{object}.{field} is not a boolean: {other:?}"),
+            Some(value) => match value.as_ref() {
+                Value::Boolean(value) => *value,
+                other => panic!("{object}.{field} is not a boolean: {other:?}"),
+            },
+            None => panic!("{object}.{field} is absent"),
         }
     }
 
@@ -298,7 +301,6 @@ impl Subject {
 /// What this file holds next to the shared world.
 pub(crate) struct FlagExtra {
     subject: Subject,
-    clauses: Vec<CheckedTemporalClause>,
     text: String,
 }
 
@@ -322,8 +324,13 @@ impl World {
             "M",
             &format!("{}{}", subject.contracts(), clause(over, fairness, formula)),
         );
-        let (package, clauses) = checked(&domain, &text);
-        let packages = fsl_model_intake::package_input([domain.document.as_slice()]).unwrap();
+        let package = checked(&domain, &text);
+        let packages = fsl_model_intake::package_input(
+            [domain.document.as_slice()],
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
+        .unwrap();
         let mut documents = ModelDocuments {
             document: domain.document,
             packages,
@@ -355,11 +362,7 @@ impl World {
             package,
             documents,
             initial,
-            extra: FlagExtra {
-                subject,
-                clauses,
-                text,
-            },
+            extra: FlagExtra { subject, text },
         }
     }
 
@@ -390,7 +393,6 @@ impl World {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
@@ -401,7 +403,10 @@ impl World {
     /// The clause's letters: its one atom is true where every object's goal
     /// flag is.
     fn letters(&self) -> AllTrue {
-        AllTrue::new(self.extra.subject, &self.extra.clauses[0])
+        AllTrue::new(
+            self.extra.subject,
+            self.package.checked().temporal_clauses()[0].clause(),
+        )
     }
 
     /// The run of the clause under `reductions`.
@@ -409,19 +414,17 @@ impl World {
         &self,
         reductions: Reductions,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
-        self.run_with_limits(reductions, ModelCheckLimits::default(), UNLIMITED)
+        self.run_with_limits(reductions, ModelCheckLimits::default())
     }
 
-    /// The run under caller supplied search limits and evaluation meter.
+    /// The run under caller supplied search limits.
     pub(crate) fn run_with_limits(
         &self,
         reductions: Reductions,
         limits: ModelCheckLimits,
-        meter: filament_exact::ScalarLimits,
     ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
         let letters = self.letters();
-        let mut subject = self.model_subject();
-        subject.simulation.limits.meter = meter;
+        let subject = self.model_subject();
         check_model(
             ModelCheckRequest {
                 fingerprint: None,
@@ -430,7 +433,7 @@ impl World {
                 temporal_clock_selections: &[],
                 subject,
                 item: ModelCheckItem::Clause {
-                    clause: &self.extra.clauses[0],
+                    clause: self.package.checked().temporal_clauses()[0].clause(),
                     letters: &letters,
                 },
                 max_depth: None,
@@ -439,22 +442,26 @@ impl World {
                 smt_run: Default::default(),
                 reductions,
             },
-            &Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
     }
 
     /// The model state at each position of `counterexample`, read by
     /// re-executing its steps from its initial state.
     pub(crate) fn positions(&self, counterexample: &TemporalCounterexample) -> Vec<ModelSimState> {
-        let system = ModelSystem::new(self.model_subject().simulation).expect("the subject admits");
+        let system = ModelSystem::new(
+            self.model_subject().simulation,
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("the subject admits");
         let mut current = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")[counterexample.initial_state]
             .clone();
         let mut states = vec![current.clone()];
         for step in &counterexample.prefix {
             current = system
-                .successors(&current)
+                .successors(&current, &mut crate::route::TestRoot::new().exec())
                 .expect("the state expands")
                 .successors
                 .into_iter()
@@ -464,6 +471,7 @@ impl World {
                             .state_key(
                                 state,
                                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                                &crate::route::TestRoot::new().exec(),
                             )
                             .expect("encodes")
                             .0
@@ -514,14 +522,10 @@ struct AllTrue {
 impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
         let evaluator_clause = clause;
-        let atoms = translate(
-            evaluator_clause,
-            1 << 20,
-            filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
-        )
-        .expect("the clause translates")
-        .atoms()
-        .to_vec();
+        let atoms = translate(evaluator_clause, 1 << 20, Cancel::new())
+            .expect("the clause translates")
+            .atoms()
+            .to_vec();
         let [atom] = atoms.as_slice() else {
             panic!("one `holds` atom");
         };
@@ -535,7 +539,11 @@ impl AllTrue {
 impl ModelLetters for AllTrue {
     crate::units::unguarded!();
 
-    fn reads(&self, _atom: FormulaNodeId) -> crate::units::Reads {
+    fn reads(
+        &self,
+        _atom: FormulaNodeId,
+        _ctx: &EvalContext<'_>,
+    ) -> crate::units::Reads {
         crate::units::unread()
     }
 
@@ -544,7 +552,7 @@ impl ModelLetters for AllTrue {
         atom: FormulaNodeId,
         _instance: &ModelInstance,
         state: &ModelSimState,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, AtomStop> {
         assert_eq!(atom, self.atom, "the clause's own atom");
         let goal = self.subject.goal();

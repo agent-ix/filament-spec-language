@@ -39,7 +39,7 @@ request the default refuses (TC-904).
   `obligation_kind`; the operator (`add`, `subtract`, `multiply` or `negate`) with its ordered
   decoded `i64` operands, each with its operand identity (`GraphChild` or
   `InlineLiteral`) and its own range (a literal's range is the singleton `(value, value)`); the proving
-  package's result range; `ScalarLimits`; the native outcome of the same
+  package's result range; the caller-owned value and search limits; the native outcome of the same
   proved generated artifact (`Completed(value)`, `RefusedOutOfRange`, `Undefined`,
   `Incomplete` or `ExecutionFault`). The claim carries no identity of the
   generated artifact: the driver compares the artifact it ran with the one it
@@ -94,9 +94,9 @@ request the default refuses (TC-904).
   replay target as the request's `function` member sent it (absent when the
   request carries no `function` member), the
   occurrence key as the request sent it (absent when it carries none), the
-  `source` bindings as supplied, the request's effective accounting limits
-  (its accounting limits overlaid by its `stage_limits` counter entries,
-  FR-255 Behavior 10), never either member alone, the effective
+  `source` bindings as supplied, the request's effective value and search
+  limits plus its owner-specific stage limits (FR-255 Behavior 10), never
+  either member alone, the effective
   `limits.supplied` ceilings (FR-484) and the generated outcome. A
   `ScalarAgrees` claim identity is the report's `claim()`.
 - When the operator entry settles a claim, it SHALL check the claim's
@@ -125,13 +125,16 @@ request the default refuses (TC-904).
   on the proof projection only: `Completed(v)` agrees iff the exact result is
   in range and equals `v`; `RefusedOutOfRange` agrees iff the exact result is outside
   the result range; `Undefined` agrees iff the exact operator is undefined
-  there. It SHALL NOT compare refusal causes or charge totals.
-- A native `Incomplete` or `ExecutionFault` SHALL settle `Failed` as a
-  generated-artifact fault, without running the comparison.
+  there. It SHALL NOT compare implementation usage totals.
+- A native value-limit or search-limit stop SHALL be compared with the exact
+  outcome by the common stop's cause, setting, bound, needed amount and
+  location. Equal typed stops agree; unequal stops diverge. Deadline,
+  cancellation and storage stops keep their typed stopped outcome without
+  parity comparison; an `ExecutionFault` settles `Failed` without comparison.
 - The function entry SHALL recompile the package and admit the bindings
   against the function's declared signature by FR-098's rules (S6a, an input
   outside the signature is refused), evaluate `f(b)` with the exact evaluator
-  and compare its outcome with the generated one. A binding naming a node that
+  and compare completed semantics and typed value/search-limit stops with the generated one. A binding naming a node that
   is no parameter, a parameter bound twice and a parameter left unbound each
   refuse; no operand drawn per operation, literal or intermediate subterm, is a
   function-level witness.
@@ -165,16 +168,16 @@ request the default refuses (TC-904).
 
 | ID | Criteria | Verification |
 |----|----------|--------------|
-| FR-357-AC-1 | Function level, with each request built from `call_site`'s `FunctionSite` (its `declaration` occurrence and `value_parity` obligation identity, FR-484): a generated outcome that differs from FSL's exact `f(b)`, a different value or a generated out-of-range outcome where FSL has a value, settles `Diverged` with both outcomes and the evaluation's charges, for an integer function and a `Rational`-valued one. | Test (TC-904) |
+| FR-357-AC-1 | Function level, with each request built from `call_site`'s `FunctionSite` (its `declaration` occurrence and `value_parity` obligation identity, FR-484): a generated completed outcome that differs from FSL's exact `f(b)`, a different value or a generated out-of-range outcome where FSL has a value, settles `Diverged` with both outcomes, for an integer function and a `Rational`-valued one. | Test (TC-904) |
 | FR-357-AC-2 | Function level, with each request built from `call_site`'s `FunctionSite` (its `declaration` occurrence and `value_parity` obligation identity, FR-484): a generated outcome equal to FSL's, a value, settles `Agrees`, which is `Inconclusive(ScalarAgrees)`, for an integer function and a `Rational`-valued one. | Test (TC-904) |
 | FR-357-AC-3 | Function level, with each request built from `call_site`'s `FunctionSite` (its `declaration` occurrence and `value_parity` obligation identity, FR-484): bindings that fail S6a admission (a value outside a parameter's declared domain, or a Boolean for an integer parameter) settle `RefusedInput`, which is `Inconclusive(ReplayRefused)` with the admission code, and no outcome is compared, for an integer function and a `Rational`-valued one. | Test (TC-904) |
 | FR-357-AC-4 | Function level, with each request built from `call_site`'s `FunctionSite` (its `declaration` occurrence and `value_parity` obligation identity, FR-484): only the declared parameters are bound: a binding naming a non-parameter node refuses `UnknownParameter`, and a parameter left unbound refuses `UnboundParameter`. | Test (TC-904) |
 | FR-357-AC-5 | Function level: a function declared `Boolean` refuses `NotAValueFunction` before any call. | Test (TC-904) |
 | FR-357-AC-6 | Predicate replay of a non-`Boolean` function still refuses `NotAPredicate`, and a `Boolean` predicate replays as before. | Test (TC-904) |
 | FR-357-AC-7 | Operator level, through `replay_operator_parity`, for add, subtract, multiply and negate: `Completed(v)` and `RefusedOutOfRange` each agree exactly when the exact outcome matches on the proof projection and diverge otherwise, and a native `Undefined` diverges from these operators, none of which is undefined. | Test (TC-904) |
-| FR-357-AC-8 | Operator level: a native `Incomplete` or `ExecutionFault` settles `Failed` as a generated-artifact fault without a comparison, even under starved limits. | Test (TC-904) |
+| FR-357-AC-8 | Operator level: matching value-limit or search-limit stops agree by their common stop fields; a differing stop diverges. A deadline or cancellation stop keeps its typed stop outcome, and an `ExecutionFault` settles `Failed` without comparison. | Test (TC-904) |
 | FR-357-AC-9 | Operator level: an operand outside its own range settles `Inconclusive(ReplayRefused(invalid_runtime_input))` with nothing evaluated; a literal's range is the singleton `(value, value)`. | Test (TC-904) |
-| FR-357-AC-10 | Function and operator level: an agreement settles `Inconclusive(ScalarAgrees)` naming the claim and the outcome, a divergence settles `Failed`, an exact evaluation that reaches its limits (function arm and operator arm each) settles `Incomplete`, and no scalar result settles `Refuted`; a `ScalarAgrees` cause is counted by the envelope's encoded-size bound and round-trips through the envelope. | Test (TC-904, TC-177, TC-178, TC-179) |
+| FR-357-AC-10 | Function and operator level: a completed-semantic agreement or matching typed value/search-limit stop settles `Inconclusive(ScalarAgrees)` naming the claim and result; a divergence settles `Failed`; a value/search stop without a generated result settles `Incomplete` with the common `StopRecord`; and no scalar result settles `Refuted`. A `ScalarAgrees` cause is counted by the envelope's encoded-size bound and round-trips through the envelope. | Test (TC-904, TC-177, TC-178, TC-179) |
 | FR-357-AC-11 | Operator level: the call site of a non-`Boolean` function recompiles, its scalar node is found in the selected function's body as an application of the operator, and an agreement, a divergence and a refused operand each settle with the request's obligation identity carried unchanged. A node the package does not hold, a node outside the selected function's body, an operator the node is not an application of and an occurrence key the node does not have each refuse `ScalarIdentity` (`invalid-request`) with their own cause; an undeclared enclosing function refuses `UnknownFunction` (`missing-name`). Each settles `Inconclusive(ReplayRefused(code))` with the obligation identity carried. | Test (TC-904) |
 | FR-357-AC-12 | The outcome document writes a `ScalarAgrees` cause as `{"kind": "scalar-agrees"}`, the kind only (FR-286). | Test (TC-770) |
 | FR-357-AC-13 | Function and operator level: `report.claim()` equals the claim the caller sent on every outcome: diverged, agrees, refused input or operand, generated fault, incomplete, an identity refusal, an undecodable request and a function the entry refuses; claims that differ in any member are not equal, and an agreement's claim is the report's `claim()`. | Test (TC-904) |

@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-522 and FR-523 (TC-1317, TC-1318) over the evidence call itself: the
 //! authenticated binding a result carries, the refusal of a differing
-//! binding with an empty charge log, the `result_identity` of each clause
+//! binding, the `result_identity` of each clause
 //! kind and of each member of a request, and the retry of a stopped call.
 //!
 //! Every request goes through [`evaluate_temporal_evidence`]; the identities
 //! compared are the ones the call returns, not ones a test builds.
 
 use filament_eval::{CallAdmissionFailure, CallFailure};
-use filament_exact::{Meter, ScalarLimits};
 use fsl_eval::temporal::evidence::{
     evaluate_temporal_evidence, CaptureFact, EvaluatedEvidence, Evicted, EvidenceCounter,
     EvidenceRequest, Payload, Receipt, Relation, TemporalEvidenceLimits,
 };
 use fsl_eval::temporal::{ClockCover, OrderKey, ProgressLedger, Valuation};
 use fsl_foundation::progress::{ProgressClosure, ProgressCompleteness};
-use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use ix_trace_rs::trace;
 use serde_json::json;
 
@@ -123,11 +121,11 @@ fn mismatched_dimension(failure: CallFailure) -> String {
 }
 
 /// FR-522-AC-13: the refusal of AC-1 to AC-6 is `Err(CallFailure::Admission)`
-/// carrying the same `mismatched_dimension`, with an empty charge log and no
+/// carrying the same `mismatched_dimension` and no
 /// result.
 #[trace("FR-522-AC-13", "TC-1317")]
 #[test]
-fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
+fn a_differing_binding_is_an_admission_error_naming_the_dimension() {
     let fixed = fixed_env("on origin", BODY);
     let fixed_edits: Vec<(&str, RequestEdit)> = vec![
         (
@@ -181,7 +179,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
         )
         .expect_err("a differing binding is an admission error, never a result");
         assert_eq!(mismatched_dimension(failure), dimension);
-        assert!(meter.admitted_charges().is_empty(), "{dimension}");
     }
 
     // A timestamp unit that differs, and a fixed-sample epoch and unit that
@@ -200,7 +197,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("another timestamp unit");
     assert_eq!(mismatched_dimension(failure), "TimestampUnit");
-    assert!(meter.admitted_charges().is_empty());
 
     let mut asked = origin_request(&fixed);
     asked.binding.parameters =
@@ -214,7 +210,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("epoch and unit differ");
     assert_eq!(mismatched_dimension(failure), "Epoch");
-    assert!(meter.admitted_charges().is_empty());
 
     let event = event_env("on origin", BODY);
     let mut asked = origin_request(&event);
@@ -231,7 +226,6 @@ fn a_differing_binding_is_an_admission_error_that_charges_nothing() {
     )
     .expect_err("another sequence authority");
     assert_eq!(mismatched_dimension(failure), "SequenceAuthority");
-    assert!(meter.admitted_charges().is_empty());
 }
 
 /// FR-522-AC-15 and AC-16: evaluating one request of each of the three
@@ -269,8 +263,7 @@ fn a_request_has_one_result_identity_and_the_three_clause_kinds_have_three() {
 /// ones. Varied alone: the clock row's `epoch`, `period` and `unit`, the
 /// cover, one stamp, one valuation, one order key, the watermark, `through`,
 /// the scope closure, the surrounding-execution closure, the lower boundary
-/// and each of the thirteen ceilings; the meter's work-unit ceiling is varied
-/// through the meter.
+/// and each temporal-evidence counter ceiling.
 #[trace("FR-522-AC-17", "FR-522-AC-18", "TC-1317")]
 #[test]
 fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_result() {
@@ -362,22 +355,6 @@ fn each_member_of_a_request_changes_its_result_identity_and_leaves_the_first_res
             identity_of(&base_env, &one),
         ));
     }
-    // The meter's work-unit ceiling.
-    let metered = |work_units: u64| {
-        let mut meter = Meter::new(ScalarLimits {
-            work_units,
-            ..SCALAR_LIMITS_UNLIMITED
-        });
-        let result = evaluate_temporal_evidence(
-            &crate::temporal_activation::producer(),
-            &base_env.subject(&[]),
-            &base,
-            &mut meter,
-        )
-        .expect("a result");
-        result.result().result_identity.as_bytes().to_vec()
-    };
-    variants.push(("meter ceiling".to_owned(), metered(1_000_000)));
 
     for (name, identity) in &variants {
         assert_ne!(identity, &reference, "{name}");

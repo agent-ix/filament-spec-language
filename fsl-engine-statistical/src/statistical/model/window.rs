@@ -11,11 +11,14 @@ use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId as EvaluatorFormulaNodeId;
 use filament_checked::model::temporal::FormulaNodeId;
 use filament_checked::model::temporal::UnaryTemporal;
-use filament_exact::{Cancel, Integer, Meter, ObjectReference, Rational};
+use filament_checked::model::probabilistic::Bound as CheckedBound;
+use filament_checked::model::probabilistic::FractionMeasure;
+use filament_exact::{Cancel, ObjectReference, Rational, Stop};
 use filament_semantic_value::catalog::InternalFault;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
-    sample_timed_from, ClockValuation, ModelSystem, PredicateReading, TimedRaceStop, TimedReading,
-    TimedSample, TimedSampleStop, TimedState, TimedStop, TimedSystem, WindowStart,
+    sample_timed_from, PredicateReading, TimedRaceStop, TimedReading, TimedSample, TimedSampleStop,
+    TimedState, TimedSystem, WindowStart,
 };
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, ExpansionStop, SampleEnd, SampledDisagreement,
@@ -36,8 +39,13 @@ use fsl_replay_base::statistical::claim::MeasureValue;
 use ix_trace_rs::implements;
 
 use super::idle_clock::{activated_reading, monotone, settled_over, Monotone};
-use super::{broken, compares, judged, magnitude, undecided, Ended, Reading, Shared, Truths};
-use crate::statistical::{Drawn, Sample, SampleHalt, TestSubject, UnitFraction};
+use super::{
+    broken, compares, judged, magnitude, model_key_halt, record_halt, refusal_halt,
+    state_key_halt, storage_limits, timed_point, timed_stop_halt, undecided, Binding, Ended,
+    Measure, MeasureJudge, Reading, Shared, Truths, STORAGE_SETTINGS,
+};
+use crate::statistical::numbers::Numbers;
+use crate::statistical::{Drawn, NotAFraction, Sample, SampleHalt, TestSubject, UnitFraction};
 
 /// The halt of a refused timed sample, or `None` where a tick subject's step
 /// has an undecided successor, which ends a sample as a sample.
@@ -50,9 +58,7 @@ fn sample_halt(
         TimedSampleStop::Race(TimedRaceStop::NotStochastic { state, identity }) => {
             SampleHalt::NotStochastic { state, identity }
         }
-        TimedSampleStop::Race(TimedRaceStop::Timed(TimedStop::Expansion(stop))) => {
-            SampleHalt::Expansion(stop)
-        }
+        TimedSampleStop::Race(TimedRaceStop::Timed(stop)) => timed_stop_halt(stop),
         TimedSampleStop::MaxSampleSteps => SampleHalt::MaxSampleSteps {
             value: max_sample_steps,
         },
@@ -75,29 +81,28 @@ fn drawn(run: TimedSample, reading: Sample) -> Drawn {
     }
 }
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
-}
-
-/// The atoms of a claim formula, each read by `read`.
+/// The atoms of a claim formula, each read by `read` under the evaluation
+/// context the evaluator lends it.
 struct FormulaLetters<F>(F);
 
-impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for FormulaLetters<F> {
+impl<F: FnMut(EvaluatorFormulaNodeId, usize, &mut EvalContext<'_>) -> AtomReading> TemporalLetters
+    for FormulaLetters<F>
+{
     fn atom(
         &mut self,
         atom: EvaluatorFormulaNodeId,
         position: TemporalPosition,
-        _meter: &mut Meter,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         // An index past `usize` names no position of the run.
         let position = usize::try_from(position.index()).unwrap_or(usize::MAX);
-        Ok((self.0)(atom, position))
+        Ok((self.0)(atom, position, ctx))
     }
 
     fn activation(
         &mut self,
         _position: TemporalPosition,
-        _meter: &mut Meter,
+        _ctx: &mut EvalContext<'_>,
     ) -> Result<AtomReading, LetterStop> {
         // A claim's formula carries no activation of its own.
         Err(LetterStop::Fault(InternalFault::new(
@@ -110,18 +115,20 @@ impl<F: FnMut(EvaluatorFormulaNodeId, usize) -> AtomReading> TemporalLetters for
 /// The window a timed claim reads: its length, and the predicate whose first
 /// position starts it, or `None` where it starts at the first position.
 pub(super) struct TimedWindow<'c> {
-    pub(super) within: Rational,
+    pub(super) within: &'c Rational,
     pub(super) starts: Option<&'c CheckedPredicate>,
 }
 
 /// A timed claim's window start (FSpec FR-420 "Windows on an idle tail"):
 /// its start predicate under its `over` binding, read at each position's
-/// clocks, and the first stop a reading met, which ends the sample.
+/// clocks, and the first stop a reading met, which ends the sample. Its
+/// readings run under a context of their own, since the sampler that asks
+/// for the window start holds the sampler's.
 struct ClaimStart<'r, 's, 'a> {
-    system: &'r ModelSystem<'s>,
     timed: &'r TimedSystem<'s, 'a>,
     predicate: Option<&'r CheckedPredicate>,
     over: Option<&'r ObjectReference>,
+    ctx: EvalContext<'r>,
     stopped: Option<ExpansionStop>,
 }
 
@@ -132,12 +139,27 @@ impl ClaimStart<'_, '_, '_> {
         predicate: &CheckedPredicate,
         state: &TimedState,
     ) -> Option<TimedReading> {
-        match self.system.with_probability_admission(|| {
-            self.timed.claim_readings(state, &[(predicate, self.over)])
-        }) {
-            Ok(Ok(mut readings)) => readings.pop(),
-            Ok(Err(stop)) | Err(stop) => {
+        match self
+            .timed
+            .claim_readings(state, &[(predicate, self.over)], &mut self.ctx)
+        {
+            Ok(mut readings) => readings.pop(),
+            Err(stop) => {
                 self.stopped.get_or_insert(stop);
+                None
+            }
+        }
+    }
+}
+
+impl ClaimStart<'_, '_, '_> {
+    /// `value`, or `None` with the stop kept where the kernel stopped the
+    /// reading.
+    fn kept<T>(&mut self, value: Result<T, Stop>) -> Option<T> {
+        match value {
+            Ok(value) => Some(value),
+            Err(stop) => {
+                self.stopped.get_or_insert(ExpansionStop::from_stop(stop));
                 None
             }
         }
@@ -151,8 +173,12 @@ impl WindowStart for ClaimStart<'_, '_, '_> {
         let Some(predicate) = self.predicate else {
             return true;
         };
-        self.reading(predicate, state)
-            .is_none_or(|reading| !matches!(reading.at(state.clocks()), PredicateReading::False))
+        let Some(reading) = self.reading(predicate, state) else {
+            return true;
+        };
+        let at = reading.at(state.clocks(), &self.ctx);
+        self.kept(at)
+            .is_none_or(|reading| !matches!(reading, PredicateReading::False))
     }
 
     fn can_start_on_idle_tail(&mut self, state: &TimedState) -> bool {
@@ -162,8 +188,12 @@ impl WindowStart for ClaimStart<'_, '_, '_> {
         if !predicate.reads_clock() {
             return false;
         }
-        self.reading(predicate, state)
-            .and_then(|reading| reading.holds_after(state.clocks()))
+        let Some(reading) = self.reading(predicate, state) else {
+            return false;
+        };
+        let delays = reading.holds_after(state.clocks(), &self.ctx);
+        self.kept(delays)
+            .flatten()
             .is_some_and(|delays| !delays.is_empty())
     }
 }
@@ -197,130 +227,182 @@ impl<'c> Shared<'_, '_, 'c> {
                 timed_horizon: Some(horizon),
                 ..
             } => Some(TimedWindow {
-                within: horizon.clone(),
+                within: horizon,
                 starts: None,
             }),
-            Reading::Measure { measure, .. } => {
-                measure.timed_within.as_ref().map(|within| TimedWindow {
-                    within: within.clone(),
-                    starts: measure.elapsed.then_some(measure.from),
-                })
-            }
+            Reading::Measure { measure, .. } => measure.timed_within.map(|within| TimedWindow {
+                within,
+                starts: measure.elapsed.then_some(measure.from),
+            }),
             Reading::Fraction { fraction, .. } => {
                 fraction.timed_window().map(|within| TimedWindow {
-                    within: within.clone(),
+                    within,
                     starts: None,
                 })
             }
             Reading::Formula { .. } | Reading::LongRun { .. } => None,
         }
     }
+
+    /// The claim's bounded measure and its judge, which are cheap to hold
+    /// while the sampler's context is borrowed.
+    fn measure_parts(&self) -> Result<(Measure<'c>, MeasureJudge<'c>), SampleHalt> {
+        match &self.reading {
+            Reading::Measure { measure, judge } => Ok((measure.clone(), judge.clone())),
+            _ => Err(broken()),
+        }
+    }
+
+    /// The claim's fraction and the event it is judged by.
+    #[allow(clippy::type_complexity)]
+    fn fraction_parts(
+        &self,
+    ) -> Result<(&'c FractionMeasure, Option<&'c CheckedBound>), SampleHalt> {
+        match &self.reading {
+            Reading::Fraction { fraction, event } => Ok((*fraction, *event)),
+            _ => Err(broken()),
+        }
+    }
 }
 
-impl Shared<'_, '_, '_> {
+/// The `over` binding of `binding` among `bindings`, `None` for a claim with
+/// no `over`.
+fn over_of(bindings: &[Binding], binding: usize) -> Option<&ObjectReference> {
+    bindings.get(binding).and_then(|(_, over)| over.as_ref())
+}
+
+/// Each of `predicates` at `state`, at its own clocks, over `timed` with the
+/// binding's `over`.
+fn readings_of(
+    timed: &TimedSystem<'_, '_>,
+    over: Option<&ObjectReference>,
+    state: &TimedState,
+    predicates: &[&CheckedPredicate],
+    ctx: &mut EvalContext<'_>,
+) -> Result<Vec<TimedReading>, SampleHalt> {
+    let predicates: Vec<_> = predicates
+        .iter()
+        .map(|predicate| (*predicate, over))
+        .collect();
+    timed
+        .claim_readings(state, &predicates, ctx)
+        .map_err(SampleHalt::from)
+}
+
+/// The rule that starts a timed claim's window, reading its start predicate
+/// under `over` over a context of its own: the window's `starts` predicate
+/// or none.
+fn claim_start<'r, 's, 'a>(
+    timed: &'r TimedSystem<'s, 'a>,
+    window: &TimedWindow<'r>,
+    over: Option<&'r ObjectReference>,
+    ctx: EvalContext<'r>,
+) -> ClaimStart<'r, 's, 'a> {
+    ClaimStart {
+        timed,
+        predicate: window.starts,
+        over,
+        ctx,
+        stopped: None,
+    }
+}
+
+/// The halt of the window start's own stop, when it met one: it ends the
+/// sample as the stop it is, whatever the run returned.
+fn settled_start<R>(start: ClaimStart<'_, '_, '_>, ran: R) -> Result<R, SampleHalt> {
+    match start.stopped {
+        Some(stop) => Err(SampleHalt::from(stop)),
+        None => Ok(ran),
+    }
+}
+
+impl<'s> Shared<'s, '_, '_> {
     /// `test`'s initial timed state.
     fn timed_initial(&self, test: &TestSubject) -> Result<TimedState, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         timed
-            .initial()
-            .map_err(SampleHalt::Expansion)?
+            .initial(&self.ctx)
+            .map_err(SampleHalt::from)?
             .into_iter()
             .nth(usize::try_from(test.initial).unwrap_or(usize::MAX))
             .ok_or_else(broken)
     }
 
-    /// Run `run` with the rule that starts `window` at the first position
-    /// where its predicate holds under `binding`, at that position's clocks,
-    /// or has no truth value, or at the first position where there is no
-    /// predicate; on an idle tail reached before the window started, a
-    /// predicate that reads a clock can still start it where it holds after
-    /// some delay. The writer and the replayer of a timed run share this one
-    /// rule.
-    #[implements("FR-191-AC-8")]
-    fn with_window_start<R>(
-        &self,
-        binding: usize,
-        window: &TimedWindow<'_>,
-        run: impl FnOnce(&mut dyn WindowStart) -> R,
-    ) -> Result<R, SampleHalt> {
-        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
-        let mut start = ClaimStart {
-            system: self.system,
-            timed,
-            predicate: window.starts,
-            over: self.over(binding),
-            stopped: None,
-        };
-        let ran = run(&mut start);
-        match start.stopped {
-            Some(stop) => Err(SampleHalt::Expansion(stop)),
-            None => Ok(ran),
-        }
-    }
-
-    /// The `over` binding of `binding`, `None` for a claim with no `over`.
-    fn over(&self, binding: usize) -> Option<&ObjectReference> {
-        self.bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref())
+    /// A context for the readings of a window start, apart from the
+    /// sampler's own: under the sampler's bounds and storage limits.
+    fn start_context<'r>(&self) -> EvalContext<'r>
+    where
+        's: 'r,
+    {
+        EvalContext::route_root(
+            self.ctx.bounds(),
+            storage_limits(&self.ctx),
+            STORAGE_SETTINGS,
+        )
     }
 
     /// Each of `predicates` at `state`, at its own clocks.
     #[implements("FR-191-AC-8")]
     fn readings_at(
-        &self,
+        &mut self,
         state: &TimedState,
         binding: usize,
         predicates: &[&CheckedPredicate],
     ) -> Result<Vec<TimedReading>, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
-        let over = self.over(binding);
-        let predicates: Vec<_> = predicates
-            .iter()
-            .map(|predicate| (*predicate, over))
-            .collect();
-        self.system
-            .with_probability_admission(|| timed.claim_readings(state, &predicates))
-            .map_err(SampleHalt::Expansion)?
-            .map_err(SampleHalt::Expansion)
+        readings_of(
+            timed,
+            over_of(&self.bindings, binding),
+            state,
+            predicates,
+            &mut self.ctx,
+        )
     }
 
-    /// Sample `test`'s timed run at `trace` through `window`. `None` where a
+    /// Sample `test`'s timed run at `trace` through `window`, with the rule
+    /// that starts the window at the first position where its predicate
+    /// holds under `binding`, at that position's clocks, or has no truth
+    /// value, or at the first position where there is no predicate; on an
+    /// idle tail reached before the window started, a predicate that reads a
+    /// clock can still start it where it holds after some delay. The writer
+    /// and the replayer of a timed run share this one rule. `None` where a
     /// tick subject's step has an undecided successor.
     #[implements("FR-254-AC-3")]
     #[implements("FR-254-AC-9")]
+    #[implements("FR-191-AC-8")]
     fn timed_run(
-        &self,
+        &mut self,
         test: &TestSubject,
         binding: usize,
         seed: u64,
         trace: u64,
         window: &TimedWindow<'_>,
     ) -> Result<Option<TimedSample>, SampleHalt> {
-        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         let initial = self.timed_initial(test)?;
-        if let Some(cause) = self.cancel.cause() {
+        if let Some(cause) = self.ctx.bounds().cancel().cause() {
             return Err(SampleHalt::Cancelled(cause));
         }
         let budget = self.timed_sampling.max_sample_steps;
-        let run = self.with_window_start(binding, window, |starts_here| {
-            sample_timed_from(
-                timed,
-                &initial,
-                self.workload,
-                ChoicePoint {
-                    seed,
-                    trace,
-                    step: 0,
-                    choice: 0,
-                },
-                self.timed_sampling.q,
-                &window.within,
-                starts_here,
-                budget,
-            )
-        })?;
-        match run {
+        let start_ctx = self.start_context();
+        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
+        let mut start = claim_start(timed, window, over_of(&self.bindings, binding), start_ctx);
+        let run = sample_timed_from(
+            timed,
+            &initial,
+            self.workload,
+            ChoicePoint {
+                seed,
+                trace,
+                step: 0,
+                choice: 0,
+            },
+            self.timed_sampling.q,
+            window.within,
+            &mut start,
+            budget,
+            &mut self.ctx,
+        );
+        match settled_start(start, run)? {
             Ok(run) => Ok(Some(run)),
             Err(stop) => sample_halt(stop, budget),
         }
@@ -328,7 +410,7 @@ impl Shared<'_, '_, '_> {
 
     /// Draw `test`'s timed run at `trace` and read the claim on it.
     pub(super) fn timed_sample(
-        &self,
+        &mut self,
         test: &TestSubject,
         binding: usize,
         seed: u64,
@@ -336,7 +418,7 @@ impl Shared<'_, '_, '_> {
         window: &TimedWindow<'_>,
     ) -> Result<Drawn, SampleHalt> {
         match self.timed_run(test, binding, seed, trace, window)? {
-            Some(run) => self.read_timed(binding, run, &window.within),
+            Some(run) => self.read_timed(binding, run, window.within),
             None => Ok(undecided()),
         }
     }
@@ -346,7 +428,7 @@ impl Shared<'_, '_, '_> {
     /// sampler, and read the claim on the replayed run.
     #[allow(clippy::too_many_arguments)]
     pub(super) fn replay_timed(
-        &self,
+        &mut self,
         test: &TestSubject,
         binding: usize,
         seed: u64,
@@ -355,34 +437,34 @@ impl Shared<'_, '_, '_> {
         record: TimedRecord<'_>,
         window: &TimedWindow<'_>,
     ) -> Result<Replayed, ReplayHalt> {
-        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         let initial = self.timed_initial(test)?;
-        if let Some(cause) = self.cancel.cause() {
+        if let Some(cause) = self.ctx.bounds().cancel().cause() {
             return Err(SampleHalt::Cancelled(cause).into());
         }
-        let replayed = self.with_window_start(binding, window, |starts_here| {
-            replay_timed_record(
-                timed,
-                &initial,
-                self.workload,
-                ChoicePoint {
-                    seed,
-                    trace,
-                    step: 0,
-                    choice: 0,
-                },
-                q,
-                record,
-                &window.within,
-                starts_here,
-                self.cancel,
-            )
-        })?;
-        match replayed.map_err(ReplayHalt::Refused)? {
+        let start_ctx = self.start_context();
+        let timed = self.timed_system.as_ref().ok_or_else(broken)?;
+        let mut start = claim_start(timed, window, over_of(&self.bindings, binding), start_ctx);
+        let replayed = replay_timed_record(
+            timed,
+            &initial,
+            self.workload,
+            ChoicePoint {
+                seed,
+                trace,
+                step: 0,
+                choice: 0,
+            },
+            q,
+            record,
+            window.within,
+            &mut start,
+            &mut self.ctx,
+        );
+        match settled_start(start, replayed)?.map_err(ReplayHalt::Refused)? {
             TimedReplay::Reproduced(run) => Ok(Replayed::Read(Box::new(self.read_timed(
                 binding,
                 *run,
-                &window.within,
+                window.within,
             )?))),
             TimedReplay::Disagrees(disagreement) => Ok(Replayed::Disagrees(disagreement)),
         }
@@ -391,26 +473,20 @@ impl Shared<'_, '_, '_> {
     /// The claim read on `run`, a timed run through a window of length
     /// `horizon`.
     fn read_timed(
-        &self,
+        &mut self,
         binding: usize,
         run: TimedSample,
         horizon: &Rational,
     ) -> Result<Drawn, SampleHalt> {
         match &self.reading {
-            Reading::Formula { formula, .. } => self.timed_formula(run, binding, formula),
+            Reading::Formula { formula, .. } => {
+                let formula = *formula;
+                self.timed_formula(run, binding, formula)
+            }
             Reading::Measure { .. } => self.timed_measure(run, binding, horizon),
             Reading::Fraction { .. } => self.timed_fraction(run, binding, horizon),
             Reading::LongRun { .. } => Err(broken()),
         }
-    }
-
-    /// The meter of a reading: the run's length is bounded by its
-    /// `max_sample_steps`, so the work of one reading is not.
-    fn reading_meter(&self) -> Meter {
-        let mut limits = self.system.meter_limits();
-        limits.work_units = u64::MAX;
-        limits.result_units = u64::MAX;
-        Meter::new(limits)
     }
 
     /// The site of `run`'s position `position`, stamped `stamp`.
@@ -428,30 +504,28 @@ impl Shared<'_, '_, '_> {
             .get(position)
             .unwrap_or_else(|| run.run.last())
             .state();
+        let n = self.numbers();
+        let state_key = self
+            .system
+            .state_key(
+                state.discrete(),
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &self.ctx,
+            )
+            .map_err(state_key_halt)?
+            .1;
         Ok(UndefinedSite {
             position: u64::try_from(position).map_err(|_| broken())?,
-            state_key: self
-                .system
-                .state_key(
-                    state.discrete(),
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| broken())?
-                .1,
+            state_key,
             locus,
             transition: None,
-            time: Some(Box::new(
-                fsl_replay_base::model_check::counterexample::TimedPoint {
-                    stamp: stamp.clone(),
-                    clocks: state.clocks().values().to_vec(),
-                },
-            )),
+            time: Some(Box::new(timed_point(stamp, state, &n)?)),
         })
     }
 
     /// The predicates `reads` names at `run`'s position `position`.
     fn truths_at(
-        &self,
+        &mut self,
         run: &TimedSample,
         position: usize,
         binding: usize,
@@ -463,7 +537,7 @@ impl Shared<'_, '_, '_> {
         let readings = self.readings_at(state, binding, &predicates)?;
         let mut truths = Vec::with_capacity(readings.len());
         for ((locus, _), reading) in reads.iter().zip(readings) {
-            match reading.at(state.clocks()) {
+            match reading.at(state.clocks(), &self.ctx)? {
                 PredicateReading::True => truths.push(true),
                 PredicateReading::False => truths.push(false),
                 PredicateReading::Undefined { cause, .. } => {
@@ -492,14 +566,15 @@ impl Shared<'_, '_, '_> {
     #[implements("FR-254-AC-7")]
     #[implements("FR-254-AC-9")]
     fn timed_measure(
-        &self,
+        &mut self,
         run: TimedSample,
         binding: usize,
         horizon: &Rational,
     ) -> Result<Drawn, SampleHalt> {
-        let Reading::Measure { measure, judge } = &self.reading else {
-            return Err(broken());
-        };
+        let (measure, judge) = self.measure_parts()?;
+        let (measure, judge) = (&measure, &judge);
+        let builder = self.builder.clone();
+        let n = Numbers::under(self.ctx.bounds(), &builder);
         let reads = [
             (
                 UndefinedLocus::ClaimPredicate(ClaimPredicate::From),
@@ -530,42 +605,53 @@ impl Shared<'_, '_, '_> {
         // that may still decide the measure.
         let timed = match &undefined {
             Some(_) if from.is_empty() => None,
-            Some(_) => Some(TimedTrace::new(
-                run.run
+            Some(_) => {
+                let stamps = run
+                    .run
                     .positions()
                     .get(..from.len())
                     .ok_or_else(broken)?
                     .iter()
-                    .map(|position| position.stamp().clone())
-                    .collect(),
-            )),
-            None => Some(run.timed_trace()),
+                    .map(|position| n.copy(position.stamp()))
+                    .collect::<Result<Vec<_>, _>>()?;
+                Some(TimedTrace::new(stamps, &self.ctx))
+            }
+            None => Some(run.timed_trace(&self.ctx)),
         };
         let origin = TemporalPosition::new(0);
-        let mut meter = self.reading_meter();
         let reading = match timed {
             None => MeasureReading::Pending,
             Some(timed) => {
-                let timed = timed.map_err(|_| broken())?;
+                let timed = timed.map_err(refusal_halt)?;
                 let read = match (measure.elapsed, measure.reward) {
-                    (true, _) => timed_elapsed(&timed, origin, &from, &until, horizon, &mut meter),
+                    (true, _) => {
+                        timed_elapsed(&timed, origin, &from, &until, horizon, &mut self.ctx)
+                    }
                     (false, None) => {
-                        timed_steps(&timed, origin, &from, &until, horizon, &mut meter)
+                        timed_steps(&timed, origin, &from, &until, horizon, &mut self.ctx)
                     }
                     (false, Some(name)) => {
                         // The reward of the step into each position; none
                         // leads into the first or into a stutter position.
-                        let mut rewards = vec![zero()];
+                        let mut rewards = vec![n.int(0)?];
                         for step in &run.steps {
-                            rewards.push(magnitude(step, name)?);
+                            rewards.push(magnitude(step, name, &n)?);
                         }
-                        rewards.resize(run.run.positions().len(), zero());
+                        while rewards.len() < run.run.positions().len() {
+                            rewards.push(n.int(0)?);
+                        }
                         timed_accumulate(
-                            &timed, origin, &from, &until, &rewards, horizon, &mut meter,
+                            &timed,
+                            origin,
+                            &from,
+                            &until,
+                            &rewards,
+                            horizon,
+                            &mut self.ctx,
                         )
                     }
                 };
-                read.map_err(|_| broken())?
+                read.map_err(refusal_halt)?
             }
         };
         if undefined.is_none()
@@ -579,29 +665,29 @@ impl Shared<'_, '_, '_> {
                 return Ok(drawn(run, sample));
             }
         }
+        let measure_horizon = || self.measure_horizon(measure);
         let sample = match (reading, undefined) {
             (MeasureReading::Value(value), _) => judged(
                 judge,
                 Some(MeasureValue::Value(value)),
                 true,
-                self.measure_horizon(measure),
-            ),
+                &measure_horizon,
+                &n,
+            )?,
             (_, Some(evaluation)) => Sample::Undefined(evaluation),
             (MeasureReading::Censored, None) => {
-                judged(judge, None, true, self.measure_horizon(measure))
+                judged(judge, None, true, &measure_horizon, &n)?
             }
             (MeasureReading::NotActivated, None) => {
-                judged(judge, None, false, self.measure_horizon(measure))
+                judged(judge, None, false, &measure_horizon, &n)?
             }
             // A finished run in which `A` never holds starts no `elapsed`
             // clock and gains no further position.
             (MeasureReading::Pending, None) if !from.contains(&true) => {
-                judged(judge, None, false, self.measure_horizon(measure))
+                judged(judge, None, false, &measure_horizon, &n)?
             }
-            (
-                MeasureReading::Pending | MeasureReading::NoWeight | MeasureReading::Incomplete(_),
-                None,
-            ) => return Err(broken()),
+            (MeasureReading::Incomplete(record), None) => return Err(record_halt(&record)),
+            (MeasureReading::Pending | MeasureReading::NoWeight, None) => return Err(broken()),
         };
         Ok(drawn(run, sample))
     }
@@ -630,65 +716,56 @@ impl Shared<'_, '_, '_> {
     /// "Undecided completions").
     #[implements("FSpec-FR-410-AC-7")]
     fn clock_tail_measure(
-        &self,
+        &mut self,
         run: &TimedSample,
         binding: usize,
         horizon: &Rational,
         started: bool,
     ) -> Result<Option<Sample>, SampleHalt> {
-        let Reading::Measure { measure, judge } = &self.reading else {
-            return Err(broken());
-        };
+        let (measure, judge) = self.measure_parts()?;
+        let (measure, judge) = (&measure, &judge);
         let last = run.run.last();
         let (tail, clocks) = (last.state(), last.state().clocks());
         let readings = self.readings_at(tail, binding, &[measure.from, measure.until])?;
         let [from, until] = &readings[..] else {
             return Err(broken());
         };
-        let measure_horizon = self.measure_horizon(measure);
+        let horizon_of = || self.measure_horizon(measure);
+        let builder = self.builder.clone();
+        let n = Numbers::under(self.ctx.bounds(), &builder);
         // The delays from the tail's first position the window still holds.
         let window = match (&run.window_end, measure.elapsed) {
-            (Some(end), _) => Some(end.sub(last.stamp())),
-            (None, false) => Some(horizon.sub(last.stamp())),
+            (Some(end), _) => Some(n.sub(end, last.stamp())?),
+            (None, false) => Some(n.sub(horizon, last.stamp())?),
             (None, true) => None,
         };
-        let undecided = || {
-            Ok(SampleHalt::IdleTailUndecided(IdleTailUndecided {
-                state: self.tail_state(run)?,
-                reason: IdleTailReason::ClockPredicate,
-            }))
-        };
+        let undecided = || self.undecided_clock(run);
         if started {
             if !measure.until.reads_clock() {
                 return Ok(None);
             }
             let meets = until
-                .holds_after(clocks)
+                .holds_after(clocks, &self.ctx)?
                 .ok_or_else(broken)?
-                .up_to(window.as_ref());
+                .up_to(window.as_ref(), &self.ctx)?;
             if meets.is_empty() {
                 return Ok(None);
             }
             return Err(undecided()?);
         }
         let activates = from
-            .holds_after(clocks)
+            .holds_after(clocks, &self.ctx)?
             .ok_or_else(broken)?
-            .up_to(window.as_ref());
+            .up_to(window.as_ref(), &self.ctx)?;
         if activates.is_empty() {
-            return Ok(Some(judged(
-                judge,
-                None,
-                false,
-                self.measure_horizon(measure),
-            )));
+            return Ok(Some(judged(judge, None, false, &horizon_of, &n)?));
         }
         if measure.until.reads_clock() {
             return Err(undecided()?);
         }
-        let activated = match until.at(clocks) {
-            PredicateReading::True => activated_reading(judge, true, measure_horizon.clone()),
-            PredicateReading::False => activated_reading(judge, false, measure_horizon.clone()),
+        let activated = match until.at(clocks, &self.ctx)? {
+            PredicateReading::True => activated_reading(judge, true, &horizon_of, &n)?,
+            PredicateReading::False => activated_reading(judge, false, &horizon_of, &n)?,
             // An activated completion reads `B` undefined where the empty
             // one reads nothing: the two differ.
             PredicateReading::Undefined { .. } => {
@@ -700,7 +777,7 @@ impl Shared<'_, '_, '_> {
                 return Err(SampleHalt::PredicateShared(outcome));
             }
         };
-        match settled_over(judge, activated, measure_horizon) {
+        match settled_over(judge, activated, &horizon_of, &n)? {
             Some(sample) => Ok(Some(sample)),
             None => Err(SampleHalt::NotStochasticIdleTail {
                 state: self.tail_state(run)?,
@@ -717,14 +794,14 @@ impl Shared<'_, '_, '_> {
     #[implements("FR-254-AC-8")]
     #[implements("FSpec-FR-420-AC-19")]
     fn timed_fraction(
-        &self,
+        &mut self,
         run: TimedSample,
         binding: usize,
         horizon: &Rational,
     ) -> Result<Drawn, SampleHalt> {
-        let Reading::Fraction { fraction, event } = &self.reading else {
-            return Err(broken());
-        };
+        let (fraction, event) = self.fraction_parts()?;
+        let builder = self.builder.clone();
+        let n = Numbers::under(self.ctx.bounds(), &builder);
         let locked = matches!(run.end, SampleEnd::TimeLock { .. });
         let reads = [(
             UndefinedLocus::ClaimPredicate(ClaimPredicate::Target),
@@ -737,9 +814,8 @@ impl Shared<'_, '_, '_> {
                 Err(undefined) => return Ok(drawn(run, Sample::Undefined(*undefined))),
             }
         }
-        let timed = run.timed_trace().map_err(|_| broken())?;
+        let timed = run.timed_trace(&self.ctx).map_err(refusal_halt)?;
         let origin = TemporalPosition::new(0);
-        let mut meter = self.reading_meter();
         // The predicate's one truth on the stutter positions of a dense idle
         // tail inside the window: its truth at the tail's first position for
         // a predicate over the discrete state, its truth after every delay
@@ -749,31 +825,27 @@ impl Shared<'_, '_, '_> {
             (true, false) => self.tail_truth(&run, binding, horizon, &holds)?,
             _ => None,
         };
-        let undecided = || {
-            Ok(SampleHalt::IdleTailUndecided(IdleTailUndecided {
-                state: self.tail_state(&run)?,
-                reason: IdleTailReason::ClockPredicate,
-            }))
-        };
         let clocked = fraction.predicate().reads_clock() && run.end == SampleEnd::DenseIdleTail;
-        let reading = match &fraction.weight() {
+        let read = match &fraction.weight() {
             // A locked run counts 0 in numerator and denominator under every
             // weighting (FR-420-AC-19).
-            _ if locked => Ok(MeasureReading::Value(zero())),
+            _ if locked => Ok(MeasureReading::Value(n.int(0)?)),
             // A stutter weighs its delay: with a clock-reading predicate
             // the reading is decided only where the predicate is one truth
             // from the tail's first position on.
             Some(Weighting::Delay) if clocked && tail != holds.last().copied() => {
-                return Err(undecided()?);
+                return Err(self.undecided_clock(&run)?);
             }
             None if run.end == SampleEnd::DenseIdleTail => {
                 let held = holds.iter().filter(|held| **held).count();
                 let held = u64::try_from(held).map_err(|_| broken())?;
                 let positions = u64::try_from(holds.len()).map_err(|_| broken())?;
                 let Some(tail) = tail else {
-                    return Err(undecided()?);
+                    return Err(self.undecided_clock(&run)?);
                 };
-                match idle_tail_fraction(held, positions, tail, event.as_ref()) {
+                match idle_tail_fraction(held, positions, tail, event, &self.ctx)
+                    .map_err(refusal_halt)?
+                {
                     Some(value) => Ok(MeasureReading::Value(value)),
                     None => {
                         return Err(SampleHalt::NotStochasticIdleTail {
@@ -782,7 +854,7 @@ impl Shared<'_, '_, '_> {
                     }
                 }
             }
-            None => timed_fraction(&timed, origin, &holds, horizon, &mut meter),
+            None => timed_fraction(&timed, origin, &holds, horizon, &mut self.ctx),
             // The step that leaves a position weighs it, even when it lands
             // after the window; a stutter weighs 0, so every completion of a
             // dense idle tail gives one value.
@@ -796,19 +868,35 @@ impl Shared<'_, '_, '_> {
                 let leaving: Vec<&SampledStep> = run.steps.iter().chain(crossing).collect();
                 let mut weights = Vec::with_capacity(run.run.positions().len());
                 for step in leaving {
-                    weights.push(magnitude(step, name)?);
+                    weights.push(magnitude(step, name, &n)?);
                 }
-                weights.resize(run.run.positions().len(), zero());
-                timed_weighted_fraction(&timed, origin, &holds, &weights, horizon, &mut meter)
+                while weights.len() < run.run.positions().len() {
+                    weights.push(n.int(0)?);
+                }
+                timed_weighted_fraction(
+                    &timed,
+                    origin,
+                    &holds,
+                    &weights,
+                    horizon,
+                    &mut self.ctx,
+                )
             }
             Some(Weighting::Delay) => {
-                timed_delay_fraction(&timed, origin, &holds, horizon, &mut meter)
+                timed_delay_fraction(&timed, origin, &holds, horizon, &mut self.ctx)
             }
         };
-        let sample = match reading.map_err(|_| broken())? {
+        let sample = match read.map_err(refusal_halt)? {
             MeasureReading::Value(value) => match event {
-                Some(bound) => Sample::Event(compares(bound, &MeasureValue::Value(value))),
-                None => Sample::Fraction(UnitFraction::try_from(value).map_err(|_| broken())?),
+                Some(bound) => {
+                    Sample::Event(compares(bound, &MeasureValue::Value(value), &n)?)
+                }
+                None => Sample::Fraction(UnitFraction::new(value, &n).map_err(
+                    |failure| match failure {
+                        NotAFraction::Outside => broken(),
+                        NotAFraction::Stopped(stop) => SampleHalt::from(stop),
+                    },
+                )?),
             },
             MeasureReading::NoWeight => {
                 let position = run
@@ -827,10 +915,10 @@ impl Shared<'_, '_, '_> {
                     cause: UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero),
                 })
             }
+            MeasureReading::Incomplete(record) => return Err(record_halt(&record)),
             MeasureReading::NotActivated
             | MeasureReading::Censored
-            | MeasureReading::Pending
-            | MeasureReading::Incomplete(_) => return Err(broken()),
+            | MeasureReading::Pending => return Err(broken()),
         };
         Ok(drawn(run, sample))
     }
@@ -843,33 +931,41 @@ impl Shared<'_, '_, '_> {
     /// a clock bound cuts that interval. The tail's first position itself is
     /// a sampled position, read at its own clocks.
     fn tail_truth(
-        &self,
+        &mut self,
         run: &TimedSample,
         binding: usize,
         horizon: &Rational,
         holds: &[bool],
     ) -> Result<Option<bool>, SampleHalt> {
-        let Reading::Fraction { fraction, .. } = &self.reading else {
-            return Err(broken());
-        };
+        let (fraction, _) = self.fraction_parts()?;
         if !fraction.predicate().reads_clock() {
             return holds.last().copied().map(Some).ok_or_else(broken);
         }
         let last = run.run.last();
-        let window = horizon.sub(last.stamp());
+        let window = self.numbers().sub(horizon, last.stamp())?;
         let readings = self.readings_at(last.state(), binding, &[fraction.predicate()])?;
-        Ok(readings
-            .first()
-            .ok_or_else(broken)?
-            .constant_after(last.state().clocks(), Some(&window)))
+        Ok(readings.first().ok_or_else(broken)?.constant_after(
+            last.state().clocks(),
+            Some(&window),
+            &self.ctx,
+        )?)
     }
 
     /// The timed state at the first position of `run`'s idle tail.
     fn tail_state(&self, run: &TimedSample) -> Result<fsl_eval::simulation::StateKey, SampleHalt> {
         let timed = self.timed_system.as_ref().ok_or_else(broken)?;
         timed
-            .state_key(run.run.last().state())
-            .map_err(|_| broken())
+            .state_key(run.run.last().state(), &self.ctx)
+            .map_err(model_key_halt)
+    }
+
+    /// The halt of a run that ends on a dense idle tail whose clock-reading
+    /// predicate the sampled positions leave undecided.
+    fn undecided_clock(&self, run: &TimedSample) -> Result<SampleHalt, SampleHalt> {
+        Ok(SampleHalt::IdleTailUndecided(IdleTailUndecided {
+            state: self.tail_state(run)?,
+            reason: IdleTailReason::ClockPredicate,
+        }))
     }
 
     /// A timed formula over the positions of its window. A delay is not a
@@ -887,7 +983,7 @@ impl Shared<'_, '_, '_> {
     #[implements("FR-254-AC-7")]
     #[implements("FR-254-AC-8")]
     fn timed_formula(
-        &self,
+        &mut self,
         run: TimedSample,
         binding: usize,
         formula: &CheckedTemporalFormula,
@@ -921,15 +1017,16 @@ impl Shared<'_, '_, '_> {
         // With no temporal operator inside another, a completion reads as the
         // choice of which interval pieces hold a stutter position.
         let end = run.window_end.as_ref().ok_or_else(broken)?;
-        let Some(pieces) = idle_tail_stutters(formula.formula(), run.run.last().stamp(), end)
-        else {
+        let pieces = idle_tail_stutters(formula.formula(), run.run.last().stamp(), end, &self.ctx)
+            .map_err(refusal_halt)?;
+        let Some(pieces) = pieces else {
             if self
                 .invariant_dense_tail_value(&run, binding, formula)?
                 .is_some()
             {
                 let sample = self.completion(&run, binding, formula, &[])?;
                 if matches!(sample, Sample::Event(_)) {
-                    if let Some(cause) = self.cancel.cause() {
+                    if let Some(cause) = self.ctx.bounds().cancel().cause() {
                         return Err(SampleHalt::Cancelled(cause));
                     }
                     return Ok(drawn(run, sample));
@@ -942,7 +1039,7 @@ impl Shared<'_, '_, '_> {
         };
         let mut agreed = self.completion(&run, binding, formula, &[])?;
         for choice in 1u32..(1u32 << pieces.len()) {
-            if let Some(cause) = self.cancel.cause() {
+            if let Some(cause) = self.ctx.bounds().cancel().cause() {
                 return Err(SampleHalt::Cancelled(cause));
             }
             let stutters: Vec<&Rational> = pieces
@@ -971,34 +1068,29 @@ impl Shared<'_, '_, '_> {
     /// bounded formula unchanged. Always operands must be true in the idle
     /// state, and Eventually operands false; other operators are not proven.
     fn invariant_dense_tail_value(
-        &self,
+        &mut self,
         run: &TimedSample,
         binding: usize,
         formula: &CheckedTemporalFormula,
     ) -> Result<Option<bool>, SampleHalt> {
-        let over = self
-            .bindings
-            .get(binding)
-            .and_then(|(_, over)| over.as_ref());
+        let over = over_of(&self.bindings, binding);
+        let cancel = self.ctx.bounds().cancel();
+        let system = self.system;
+        let ctx = std::cell::RefCell::new(&mut self.ctx);
         // A `holds` atom's reading in the idle state; `None` where it is
         // undefined or refused.
         let holds = |id: FormulaNodeId| {
             let Some(predicate) = formula.condition(id.index()) else {
                 return Err(broken());
             };
-            let readings = match self.system.state_predicates_with_cancel(
-                run.run.last().state().discrete(),
-                &[(predicate, over)],
-                self.cancel,
-            ) {
-                Ok(readings) => readings,
-                Err(stop) => {
-                    return Err(self
-                        .cancel
-                        .cause()
-                        .map_or(SampleHalt::Expansion(stop), SampleHalt::Cancelled));
-                }
-            };
+            let mut ctx = ctx.borrow_mut();
+            let readings = system
+                .state_predicates(
+                    run.run.last().state().discrete(),
+                    &[(predicate, over)],
+                    &mut ctx,
+                )
+                .map_err(SampleHalt::from)?;
             Ok(match readings.first() {
                 Some(PredicateReading::True) => Some(true),
                 Some(PredicateReading::False) => Some(false),
@@ -1010,7 +1102,7 @@ impl Shared<'_, '_, '_> {
         let mut tail = TailInvariant {
             idle: IdleState {
                 nodes: formula.formula().nodes(),
-                cancel: self.cancel,
+                cancel,
                 holds: &holds,
             },
             saw_temporal: false,
@@ -1025,7 +1117,7 @@ impl Shared<'_, '_, '_> {
     /// read at its own clocks; a stutter position's are the idle tail's
     /// first clocks advanced to its stamp.
     fn completion(
-        &self,
+        &mut self,
         run: &TimedSample,
         binding: usize,
         formula: &CheckedTemporalFormula,
@@ -1034,7 +1126,9 @@ impl Shared<'_, '_, '_> {
         if run.window_end.is_none() {
             return Err(broken());
         }
-        let timed = run.completion(stutters).map_err(|_| broken())?;
+        let timed = run.completion(stutters, &self.ctx).map_err(refusal_halt)?;
+        let timed_system = self.timed_system.as_ref().ok_or_else(broken)?;
+        let over = over_of(&self.bindings, binding);
         let mut failure = None;
         let mut first_undefined = None;
         // A reading that fails stops the sample below, whatever it returns
@@ -1045,66 +1139,86 @@ impl Shared<'_, '_, '_> {
             ))
         };
         let last = run.run.last();
-        let mut letters = FormulaLetters(|atom: EvaluatorFormulaNodeId, position: usize| {
-            let (state, clocks) = match run.run.positions().get(position) {
-                Some(at) => (at.state(), None),
-                None => {
-                    let Some(stamp) = timed.stamps().get(position) else {
-                        failure = Some(broken());
-                        return unread();
-                    };
-                    (
-                        last.state(),
-                        Some(last.state().clocks().delayed(&stamp.sub(last.stamp()))),
-                    )
-                }
-            };
-            let Some(predicate) = formula.condition(atom.index()) else {
-                failure = Some(broken());
-                return unread();
-            };
-            let readings = match self.readings_at(state, binding, &[predicate]) {
-                Ok(readings) => readings,
-                Err(halt) => {
-                    failure = Some(halt);
-                    return unread();
-                }
-            };
-            let clocks: &ClockValuation = clocks.as_ref().unwrap_or_else(|| state.clocks());
-            let reading = readings
-                .into_iter()
-                .next()
-                .map(|reading| reading.at(clocks));
-            match reading {
-                Some(PredicateReading::True) => AtomReading::True,
-                Some(PredicateReading::False) => AtomReading::False,
-                Some(PredicateReading::Undefined { cause, .. }) => {
-                    first_undefined
-                        .get_or_insert((position, FormulaNodeId::from_arena_index(atom.index())));
-                    AtomReading::Undefined(cause)
-                }
-                Some(PredicateReading::Refused(outcome)) => {
-                    failure = Some(SampleHalt::PredicateShared(outcome));
-                    unread()
-                }
-                None => {
+        let mut letters = FormulaLetters(
+            |atom: EvaluatorFormulaNodeId, position: usize, ctx: &mut EvalContext<'_>| {
+                let delayed;
+                let (state, clocks) = match run.run.positions().get(position) {
+                    Some(at) => (at.state(), at.state().clocks()),
+                    None => {
+                        let Some(stamp) = timed.stamps().get(position) else {
+                            failure = Some(broken());
+                            return unread();
+                        };
+                        let n = Numbers::under(ctx.bounds(), ctx.builder());
+                        let moved = n.sub(stamp, last.stamp()).and_then(|delay| {
+                            last.state()
+                                .clocks()
+                                .delayed(&delay, ctx.bounds(), ctx.builder())
+                        });
+                        delayed = match moved {
+                            Ok(clocks) => clocks,
+                            Err(stop) => {
+                                failure = Some(SampleHalt::from(stop));
+                                return unread();
+                            }
+                        };
+                        (last.state(), &delayed)
+                    }
+                };
+                let Some(predicate) = formula.condition(atom.index()) else {
                     failure = Some(broken());
-                    unread()
+                    return unread();
+                };
+                let readings = match readings_of(timed_system, over, state, &[predicate], ctx) {
+                    Ok(readings) => readings,
+                    Err(halt) => {
+                        failure = Some(halt);
+                        return unread();
+                    }
+                };
+                let reading = match readings.into_iter().next() {
+                    Some(reading) => match reading.at(clocks, ctx) {
+                        Ok(reading) => Some(reading),
+                        Err(stop) => {
+                            failure = Some(SampleHalt::from(stop));
+                            return unread();
+                        }
+                    },
+                    None => None,
+                };
+                match reading {
+                    Some(PredicateReading::True) => AtomReading::True,
+                    Some(PredicateReading::False) => AtomReading::False,
+                    Some(PredicateReading::Undefined { cause, .. }) => {
+                        first_undefined.get_or_insert((
+                            position,
+                            FormulaNodeId::from_arena_index(atom.index()),
+                        ));
+                        AtomReading::Undefined(cause)
+                    }
+                    Some(PredicateReading::Refused(outcome)) => {
+                        failure = Some(SampleHalt::PredicateShared(outcome));
+                        unread()
+                    }
+                    None => {
+                        failure = Some(broken());
+                        unread()
+                    }
                 }
-            }
-        });
+            },
+        );
         let evaluator_formula = formula.formula();
         let outcome = evaluate_timed_formula_at(
             evaluator_formula,
             &timed,
             TemporalPosition::new(0),
             &mut letters,
-            &mut self.reading_meter(),
+            &mut self.ctx,
         );
         if let Some(failure) = failure {
             return Err(failure);
         }
-        Ok(match outcome.map_err(|_| broken())? {
+        Ok(match outcome.map_err(refusal_halt)? {
             TemporalOutcome::Holds => Sample::Event(true),
             TemporalOutcome::Violated { .. } => Sample::Event(false),
             TemporalOutcome::Undefined(undefined) => {
@@ -1115,10 +1229,10 @@ impl Shared<'_, '_, '_> {
                     cause: undefined.cause,
                 })
             }
+            TemporalOutcome::Incomplete(record) => return Err(record_halt(&record)),
             TemporalOutcome::Pending
             | TemporalOutcome::InsufficientData(_)
             | TemporalOutcome::MissingFairnessPremise { .. }
-            | TemporalOutcome::Incomplete(_)
             | TemporalOutcome::WindowLimitReached(_) => return Err(broken()),
             TemporalOutcome::FamilyIncomplete(cause) => {
                 return Err(SampleHalt::FamilyIncomplete(cause));
@@ -1418,13 +1532,16 @@ mod idle_tail_tests {
         FormulaNodeId::from_arena_index(index)
     }
 
+    fn from_zero() -> TimedInterval {
+        let run = crate::statistical::numbers::fixture::Run::new();
+        let zero = run.numbers().int(0).expect("zero");
+        TimedInterval::unbounded(zero, true, run.bounds()).expect("a zero lower bound is admitted")
+    }
+
     fn timed(operator: UnaryTemporal, operand: usize) -> FormulaNode {
         FormulaNode::Unary {
             operator,
-            interval: Some(CheckedInterval::Timed(
-                TimedInterval::unbounded(Rational::from_integer(Integer::zero()), true)
-                    .expect("a zero lower bound is admitted"),
-            )),
+            interval: Some(CheckedInterval::Timed(from_zero())),
             operand: id(operand),
         }
     }
@@ -1530,11 +1647,13 @@ mod idle_tail_tests {
                     cause: actual_cause,
                     limit: actual_limit,
                     allocation_requested: actual_allocation,
+                    kernel: _,
                 } = actual;
                 let fsl_eval::simulation::ExpansionStop {
                     cause: expected_cause,
                     limit: expected_limit,
                     allocation_requested: expected_allocation,
+                    kernel: _,
                 } = expected;
                 assert_eq!(actual_cause.code(), expected_cause.code());
                 assert_eq!(actual_cause.cause(), expected_cause.cause());

@@ -44,7 +44,7 @@ num-integer = "0.1.47"
 [dev-dependencies]
 allocation-counter = "0.8.1"
 fsl-replay-certificate-check = { workspace = true, features = ["test-support"] }
-filament-exact = { workspace = true, features = ["test-support"] }
+filament-exact = { workspace = true }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }

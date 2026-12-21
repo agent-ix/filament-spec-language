@@ -422,8 +422,13 @@ fn a_clause_under_a_value_profile_alias_names_the_alias_and_its_selection() {
 
 /// `package` with each operand slot replaced by the node index it names.
 fn resolved(mut package: Value) -> Value {
-    fsl_package::wire_id::resolve_operand_slots(&mut package)
-        .expect("every operand slot names a row entry");
+    let context = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut package,
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("every operand slot names a row entry");
     package
 }
 
@@ -646,7 +651,7 @@ fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        for (identity, document) in fsl_model_intake::package_input([model.as_slice()])
+        for (identity, document) in crate::fixture_package_input([model.as_slice()])
             .unwrap()
             .iter()
         {
@@ -712,7 +717,7 @@ fn compile_with_handoff(directory: &Path, unit: &str) -> crate::command_harness:
                 "source": source("model-0.json", "test:clocks-model-0")}],
             "program": {"source": source("unit.native", "test:clocks-unit")},
             "handoff": {"directory": "handoff", "package_name": "clocks",
-                "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}}}),
+                "native_join": {"storage": 1_000_000}}}}),
     )
 }
 

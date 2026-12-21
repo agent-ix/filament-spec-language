@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::spine::{default_accounting, run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal, SpineLimits, WireArgument};
+use crate::spine::{run,Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal, SpineLimits, WireArgument};
 use crate::Operation;
 use crate::spine::call_fixtures::{fixture_unit, lookup_driver_context, lookup_driver_fixture};
 use filament_exact::{Cancel, Value};
@@ -21,7 +21,11 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
          model Config = {PACKAGE:?};\n\
          function accepted using v(p: Population<Config::ConfigVersion>[2]): Boolean pure {{ true }}\n"
     );
-    let packages = fsl_model_intake::package_input([MODEL.as_bytes()])
+    let packages = fsl_model_intake::package_input(
+        [MODEL.as_bytes()],
+        crate::test_support::fixture_bounds(),
+        crate::test_support::fixture_storage(),
+    )
         .expect("the config-version model admits");
     let population = format!("ix://{PACKAGE}/config_history");
     let snapshot = |members: &[(&str, i64)]| {
@@ -74,7 +78,8 @@ fn snapshot_population_admission_keeps_typed_incomplete_distinct_from_empty_and_
                 }),
                 function: "accepted".to_owned(),
                 arguments: Vec::new(),
-                accounting: default_accounting(1_000_000),
+                accounting: crate::limits::default_value_limits(),
+                storage: filament_eval::StorageLimits::default(),
                 supplied: Default::default(),
                 backend: filament_eval::ExecutionBackendChoice::Interpreter,
                 live_occurrences: crate::spine::DEFAULT_LIVE_OCCURRENCES,
@@ -175,7 +180,7 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
             &Call::new(
                 function.to_owned(),
                 arguments,
-                default_accounting(1_000_000),
+                crate::limits::default_value_limits(),
                 Default::default(),
             ),
             &objects,
@@ -195,7 +200,10 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
         assert_eq!(document.category(), Category::Success);
         assert_eq!(
             serde_json::to_value(document.result_data()).expect("typed result serializes"),
-            serde_json::json!({"kind": "completed", "value": crate::spine::CallValue::Reference(expected.clone()).form()})
+            serde_json::json!({"kind": "completed", "value": crate::spine::CallValue::Reference(expected.clone()).form(
+                crate::test_support::fixture_bounds(),
+                crate::test_support::fixture_storage(),
+            ).expect("fixture reference form")})
         );
     };
 
@@ -238,7 +246,7 @@ fn an_unsupplied_backend_refusal_reaches_the_outcome_document() {
     let mut call = Call::new(
         "seven".to_owned(),
         vec![],
-        default_accounting(1_000_000),
+        crate::limits::default_value_limits(),
         Default::default(),
     );
     call.backend = ExecutionBackendChoice::Jit;

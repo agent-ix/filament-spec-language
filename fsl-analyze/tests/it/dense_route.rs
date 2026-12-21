@@ -10,6 +10,7 @@ use filament_checked::model::temporal::TimedPropertyForm;
 use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::zone_check::manifest as en6;
 use fsl_replay::node_occurrence;
+use fsl_replay_base::test_support::prelude::fixture_rational;
 use fsl_route::deadlock::ModelTemporalItem;
 use fsl_route::request::items_from_requirements;
 use fsl_route::request::ItemKind;
@@ -18,6 +19,33 @@ use ix_trace_rs::trace;
 use crate::derived_request_support::derived_items;
 use crate::timed_world::{document, world, World, PACKAGE};
 use crate::zone_search::{rpc_claim, INFINITE, TIMED};
+
+fn bounded_occurrence(
+    node: &filament_checked::model::temporal::CheckedTemporalClauseNode,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_semantic_value::provenance::OccurrenceKey {
+    filament_semantic_value::provenance::OccurrenceKey::new(
+        fsl_foundation::node_wire::node_key_from_view(
+            node.identity().view(),
+            bounds,
+            storage,
+        )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+        filament_exact::Origin::construct(
+            filament_exact::Role::construct(
+                node.claim().role().as_str().to_owned(),
+                bounds,
+                storage,
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+            node.claim().ordinal(),
+            bounds,
+            storage,
+        )
+        .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+    )
+}
 
 /// How `world`'s one temporal clause and the items derived from it route.
 struct Routes {
@@ -92,9 +120,7 @@ fn timed_items_over_a_dense_subject_route_to_en6_alone() {
         (
             "eventually[0 ms, 3 ms] holds(c.inflight)",
             TimedPropertyForm::BoundedWindow {
-                horizon: filament_exact::Rational::from_integer(filament_exact::Integer::from(
-                    3u64,
-                )),
+                horizon: fixture_rational(3, 1),
             },
         ),
         (
@@ -176,10 +202,18 @@ fn analyzed(
     use fsl_route::reductions::{ObligationReductions, Reductions};
 
     let system = world.system();
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let root = crate::route::TestRoot::with_limits(
+        crate::timed_world::VALUE_LIMITS,
+        &filament_exact::Cancel::new(),
+    );
+    let exec = root.exec();
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let timed = TimedSystem::new(&system, "M", &exec).expect("a timed subject");
     let node = &world.package.checked().temporal_clauses()[0];
-    let letters = system.clause_letters(node).expect("letters");
+    let letters = system.clause_letters(node, &exec).expect("letters");
     let reductions = Reductions::default();
+    let provision =
+        crate::timed_world::package_provision(&world.package, world.request().limits.emit);
     let item = TimedItem {
         exploration: fsl_eval::simulation::ExplorationLimits::default(),
         request: ZoneCheckRequest {
@@ -190,7 +224,11 @@ fn analyzed(
             },
             obligation: ItemObligation {
                 subject: serde_json::Value::String("c".to_owned()),
-                kind: ObligationKind::Authored(node_occurrence(node)),
+                kind: ObligationKind::Authored(bounded_occurrence(
+                    node,
+                    fixture.bounds(),
+                    fixture.storage(),
+                )),
                 reductions: ObligationReductions::default(),
             },
             limits: ZoneCheckLimits::default(),
@@ -200,30 +238,34 @@ fn analyzed(
             identity: system.identity_limits(),
             subject: fsl_replay::checked_subject(&(world.request()), Vec::new())
                 .expect("the zone subject names its package"),
-            package_provision: Ok(Some(crate::timed_world::package_provision(
-                &world.package,
-                world.request().limits.emit,
-            ))),
+            package_provision: Ok(Some(&provision)),
             model: "M",
             max_clocks: DEFAULT_MAX_CLOCKS,
             item: CertifiedItem::Clause {
-                claim: fsl_replay::node_occurrence(node),
+                claim: bounded_occurrence(node, fixture.bounds(), fixture.storage()),
             },
         },
         certificate_limits: CertificateCheckLimits::default(),
         replay: Ok(crate::model_settle_support::source_trace_data(
             &world.package,
             &world.extra.unit,
-            node.identity().clone(),
-            node_occurrence(node),
+            fsl_foundation::node_wire::node_key_from_view(
+                node.identity().view(),
+                fixture.bounds(),
+                fixture.storage(),
+            )
+            .unwrap_or_else(|stop| std::panic::panic_any(stop)),
+            bounded_occurrence(node, fixture.bounds(), fixture.storage()),
             &[],
         )),
+        value: crate::timed_world::VALUE_LIMITS,
     };
     let mut records = {
         analyze_items(
             &Engines::fsl().expect("the layer-A manifests register"),
             vec![zone_item(fsl_foundation::RequestIndex::new(0), item).expect("a clause run")],
-            &filament_exact::Cancel::new(),
+            root.bounds().cancel(),
+            &exec,
             fsl_replay::CertificationPolicy::AdmitAny,
             output_admission,
         )
@@ -414,9 +456,11 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     let mut record = analyzed(&world, &mut output_admission);
     let node = &world.package.checked().temporal_clauses()[0];
-    record.claim = Some(filament_semantic_value::provenance::OccurrenceKey::new(
-        node.identity().clone(),
-        node.claim().clone(),
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    record.claim = Some(bounded_occurrence(
+        node,
+        fixture.bounds(),
+        fixture.storage(),
     ));
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
@@ -432,7 +476,11 @@ fn an_undefined_timed_evaluation_settles_refuted_through_analyze() {
     };
     assert_eq!(undefined.site.position, 2);
     let item = record
-        .outcome_item(&world.package, &mut output_admission)
+        .outcome_item(
+            &world.package,
+            &crate::route::TestRoot::new().exec(),
+            &mut output_admission,
+        )
         .expect("an item")
         .expect("the counterexample is spelled");
     assert_eq!(item.category(), Category::Violation);

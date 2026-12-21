@@ -11,6 +11,8 @@ description = "ADR-041 rank-0 semantic value and identity rules for FSL"
 [features]
 default = []
 test-heavy = []
+# Exposes `test_context`, the bounds and storage owner tests build kernel values under.
+test-support = []
 
 [dependencies]
 filament-checked = { workspace = true }

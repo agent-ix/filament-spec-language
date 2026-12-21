@@ -13,6 +13,7 @@
 //! `claim`/`hyperproperty` node, or an occurrence the node does not carry
 //! is [`HyperRootUnresolved`]: a lookup result, not an FR-370 refusal.
 
+use super::unless_stopped;
 use crate::wire_id::WireGraph;
 use ix_trace_rs::implements;
 
@@ -24,7 +25,7 @@ use filament_contract_model::{
 };
 
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{NodeKey, Origin, Role};
+use filament_exact::{Bounds, NodeKey, Stop, StorageBudget};
 use filament_semantic_value::provenance::OccurrenceKey;
 
 use filament_semantic_value::catalog::InternalFault;
@@ -54,7 +55,7 @@ impl HyperRoot {
 /// occurrence of a `claim`/`hyperproperty` node of the package (FR-488
 /// "Outputs").
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("hyper root {root} names no hyper clause of the package")]
+#[error("hyper root {root:?} names no hyper clause of the package")]
 pub struct HyperRootUnresolved {
     /// The looked-up triple.
     pub root: OccurrenceKey,
@@ -98,13 +99,19 @@ pub(crate) fn emitted_wrapper(
     graph: &WireGraph,
     holder: usize,
     node: &CheckedSemanticNodeV2,
-) -> Result<Option<NodeKey>, InternalFault> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Option<NodeKey>, InternalFault>, Stop> {
     if !is_hyper(node) {
-        return Ok(None);
+        return Ok(Ok(None));
     }
-    body_id(node)
-        .map(|body| graph.key_in_row(holder, body).map_err(|_| NODE_ID_FAULT))
-        .transpose()
+    Ok(match body_id(node) {
+        Some(body) => unless_stopped(graph.key_in_row(holder, body, bounds, storage), || {
+            NODE_ID_FAULT
+        })?
+        .map(Some),
+        None => Ok(None),
+    })
 }
 
 #[implements("FR-621-AC-31")]
@@ -131,21 +138,52 @@ pub(crate) fn wrappers(package: &CheckedPackageV2) -> BTreeSet<CheckedNodeId> {
         .collect()
 }
 
-fn root(node: &NodeKey, ordinal: u64, body: Option<NodeKey>) -> HyperRoot {
-    HyperRoot {
+fn root(
+    node: &NodeKey,
+    ordinal: u64,
+    body: Option<NodeKey>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<HyperRoot, Stop> {
+    Ok(HyperRoot {
         occurrence: OccurrenceKey::new(
             node.clone(),
-            Origin::new(Role::new(CheckedOccurrenceRole::Claim.as_wire()), ordinal),
+            crate::exact::origin(CheckedOccurrenceRole::Claim.as_wire(), ordinal, bounds, storage)?,
         ),
         body,
+    })
+}
+
+/// The key of the node `node`'s `body` binding references, `None` when it
+/// names none or no structural node.
+fn body_key(
+    graph: &WireGraph,
+    node: &CheckedSemanticNodeV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    match body_id(node) {
+        Some(body) => Ok(unless_stopped(graph.key(body, bounds, storage), || ())?.ok()),
+        None => Ok(None),
     }
 }
 
 /// Every declaration of every hyper clause of `package`: one [`HyperRoot`]
 /// per `claim` occurrence, in graph order and then occurrence order.
-pub fn hyper_roots(package: &CheckedPackageV2) -> Result<Vec<HyperRoot>, InternalFault> {
+///
+/// # Errors
+/// A broken admission invariant (inner); a stop of `bounds` or `storage`
+/// (outer).
+pub fn hyper_roots(
+    package: &CheckedPackageV2,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<HyperRoot>, InternalFault>, Stop> {
     let mut roots = Vec::new();
-    let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
+    let graph = match unless_stopped(super::wire_graph(package, bounds, storage), || NODE_ID_FAULT)? {
+        Ok(graph) => graph,
+        Err(fault) => return Ok(Err(fault)),
+    };
     for (node, id) in package
         .resolved_graph()
         .nodes
@@ -153,28 +191,34 @@ pub fn hyper_roots(package: &CheckedPackageV2) -> Result<Vec<HyperRoot>, Interna
         .zip(graph.keys())
         .filter(|(node, _)| is_hyper(node))
     {
-        let body = body_id(node).and_then(|body| graph.key(body).ok());
-        roots.extend(
-            node.occurrences
-                .iter()
-                .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Claim)
-                .map(|occurrence| root(id, occurrence.ordinal, body.clone())),
-        );
+        let body = body_key(&graph, node, bounds, storage)?;
+        for occurrence in &node.occurrences {
+            if occurrence.role == CheckedOccurrenceRole::Claim {
+                roots.push(root(id, occurrence.ordinal, body.clone(), bounds, storage)?);
+            }
+        }
     }
-    Ok(roots)
+    Ok(Ok(roots))
 }
 
 /// Resolve the hyper root `triple` in `package`: the declaration it names,
 /// or [`HyperRootUnresolved`] at `triple`.
+///
+/// # Errors
+/// [`HyperRootUnresolved`] (inner); a stop of `bounds` or `storage` (outer).
 pub fn resolve_hyper_root(
     package: &CheckedPackageV2,
     triple: &OccurrenceKey,
-) -> Result<HyperRoot, HyperRootUnresolved> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<HyperRoot, HyperRootUnresolved>, Stop> {
     let unresolved = || HyperRootUnresolved {
         root: triple.clone(),
     };
-    let graph = super::wire_graph(package).map_err(|_| unresolved())?;
-    let node = graph
+    let Ok(graph) = unless_stopped(super::wire_graph(package, bounds, storage), unresolved)? else {
+        return Ok(Err(unresolved()));
+    };
+    let Some(node) = graph
         .index_of(triple.node())
         .and_then(|at| {
             package
@@ -183,23 +227,20 @@ pub fn resolve_hyper_root(
                 .get(usize::try_from(at).ok()?)
         })
         .filter(|node| is_hyper(node))
-        .ok_or_else(unresolved)?;
+    else {
+        return Ok(Err(unresolved()));
+    };
     if CheckedOccurrenceRole::from_wire(triple.origin().role().as_str())
         != Some(CheckedOccurrenceRole::Claim)
     {
-        return Err(unresolved());
+        return Ok(Err(unresolved()));
     }
-    let occurrence = node
-        .occurrences
-        .iter()
-        .find(|occurrence| {
-            occurrence.role == CheckedOccurrenceRole::Claim
-                && occurrence.ordinal == triple.origin().ordinal()
-        })
-        .ok_or_else(unresolved)?;
-    Ok(root(
-        triple.node(),
-        occurrence.ordinal,
-        body_id(node).and_then(|body| graph.key(body).ok()),
-    ))
+    let Some(occurrence) = node.occurrences.iter().find(|occurrence| {
+        occurrence.role == CheckedOccurrenceRole::Claim
+            && occurrence.ordinal == triple.origin().ordinal()
+    }) else {
+        return Ok(Err(unresolved()));
+    };
+    let body = body_key(&graph, node, bounds, storage)?;
+    Ok(Ok(root(triple.node(), occurrence.ordinal, body, bounds, storage)?))
 }

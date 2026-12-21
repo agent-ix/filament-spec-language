@@ -4,6 +4,7 @@
 use fsl_eval::simulation::model::{ClockAtom, Guard};
 
 use super::funding::{self, Checked, Funding};
+use crate::certificate::exact_ops;
 
 pub(super) fn truth(funding: &dyn Funding) -> Checked<Guard> {
     funding::spend(funding, 1)?;
@@ -112,7 +113,13 @@ pub(super) fn not(funding: &dyn Funding, value: &Guard) -> Checked<Guard> {
                 left: atom.right,
                 right: atom.left,
                 strict: !atom.strict,
-                bound: atom.bound.neg(),
+                bound: exact_ops::boxed(
+                    exact_ops::rational(
+                        filament_exact::RationalArithmetic::Negate(&atom.bound),
+                        funding.route(),
+                    )?,
+                    funding.route(),
+                )?,
             }]);
         }
         result = and(

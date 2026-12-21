@@ -4,7 +4,7 @@
 //! objective, into a `Synthesis` form, on real complete-V1 source through
 //! `fsl_cst::parse` and `build_unit`.
 
-use filament_exact::Integer;
+use fsl_forms::IntegerLiteral;
 use fsl_forms::{
     build_unit, BinaryOperator, DeclarationForm, ExprNode, ExpressionForm, SynthesisDirectionForm,
     SynthesisForm,
@@ -219,7 +219,7 @@ fn a_step_sum_objective_builds_a_sum_over_the_plan_steps() {
         ExprNode::Field { field, .. } if field == "index"
     ));
     assert!(
-        matches!(root.at(*right).node(), ExprNode::Integer(three) if *three == Integer::from(3_i64))
+        matches!(root.at(*right).node(), ExprNode::Integer(three) if *three == IntegerLiteral::from(3_i64))
     );
     let text = format!("{HEADER}{STEP_SUM}\n");
     let span = spans.span(spans.root()).expect("the root is spanned");

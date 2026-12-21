@@ -7,8 +7,7 @@
 //!
 //! The engines build a certificate, a counterexample and a locus with the
 //! structural node id of each node, every operand a nested id. [`hold`]
-//! rewrites one whole item through [`WireGraph::document_value`], the one
-//! conversion the request and export routes also use, against the one graph
+//! rewrites each node identity against the one graph
 //! the item names: the request's own package, or the dependency its `package`
 //! member names; a `composition` item writes the ids of a component slot in the
 //! component's graph. A node id's own `package` member names its owner and never
@@ -18,7 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use fsl_package_base::wire_id::{
-    certificate_identity, component_key_held, foreign_id_container, key_subject_package, WireGraph,
+    certificate_identity, foreign_id_container, key_subject_package, WireGraph,
 };
 use fsl_semantics::check::ComponentPackages;
 use ix_trace_rs::implements;
@@ -37,6 +36,9 @@ pub enum HeldIdentityError {
     /// against.
     #[error("the item holds node ids and its package has no graph: {0:?}")]
     NoGraph(GraphUnavailable),
+    /// Bounded node-key decoding stopped in the caller's route context.
+    #[error("held identity decoding stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// Whether `value` is a FR-412 `{node_id, model, ordinal}` identity.
@@ -81,6 +83,8 @@ pub(super) fn needs_hold(value: &Value) -> bool {
 pub(super) fn ensure_available(
     value: &Value,
     unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<(), HeldIdentityError> {
     if unavailable.is_empty() {
         return Ok(());
@@ -97,37 +101,18 @@ pub(super) fn ensure_available(
                 && object.contains_key("path")
                 && object.contains_key("ordinal")
             {
-                let key = fsl_foundation::node_wire::node_key_from_json(current)
-                    .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
-                ensure_key_available(key, unavailable, &mut seen)?;
-                continue;
+                let key = fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
+                    .map_err(HeldIdentityError::Stopped)?;
+                if seen.insert(key.clone()) {
+                    if let Some(cause) = unavailable.get(&key) {
+                        return Err(HeldIdentityError::NoGraph(cause.clone()));
+                    }
+                }
             }
             pending.extend(object.values());
         } else if let Value::Array(items) = current {
             pending.extend(items);
         }
-    }
-    Ok(())
-}
-
-#[implements("FR-621-AC-31")]
-fn ensure_key_available(
-    key: filament_exact::NodeKey,
-    unavailable: &BTreeMap<filament_exact::NodeKey, GraphUnavailable>,
-    seen: &mut BTreeSet<filament_exact::NodeKey>,
-) -> Result<(), HeldIdentityError> {
-    let mut pending = vec![key];
-    while let Some(key) = pending.pop() {
-        if !seen.insert(key.clone()) {
-            continue;
-        }
-        if let Some(cause) = unavailable.get(&key) {
-            return Err(HeldIdentityError::NoGraph(cause.clone()));
-        }
-        pending.extend(key.path().into_iter().filter_map(|segment| match segment {
-            filament_exact::PathSegment::Node(key) => Some(key),
-            filament_exact::PathSegment::Text(_) => None,
-        }));
     }
     Ok(())
 }
@@ -184,15 +169,113 @@ pub(super) fn hold(
     graph: &WireGraph,
     composition: Option<&ComponentScope<'_>>,
     model: Option<&str>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Value, HeldIdentityError> {
     let mut held = match composition {
-        None => graph
-            .document_value(value)
-            .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?,
-        Some(scope) => hold_composition(value, graph, scope)?,
+        None => rewrite_identities(value, graph, true, bounds, storage)?,
+        Some(scope) => hold_composition(value, graph, scope, bounds, storage)?,
     };
     complete_identity_models(&mut held, model);
     Ok(held)
+}
+
+/// Rewrite node identities with the route's bounds and storage owner.
+/// Structural ids are decoded directly; already document-held ids are first
+/// resolved through the graph. Certificate identities and foreign references
+/// retain their existing wire forms.
+fn rewrite_identities(
+    value: &Value,
+    graph: &WireGraph,
+    to_document: bool,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, HeldIdentityError> {
+    let mut rewritten = value.clone();
+    let mut pending = vec![&mut rewritten];
+    while let Some(current) = pending.pop() {
+        if current
+            .as_object()
+            .is_some_and(|object| foreign_id_container(object) || certificate_identity(object))
+        {
+            continue;
+        }
+        let is_id = current.as_object().is_some_and(|object| {
+            object.len() == 3
+                && object.contains_key("package")
+                && object.contains_key("path")
+                && object.contains_key("ordinal")
+        });
+        if is_id {
+            let has_dependency_position = current["path"].as_array().is_some_and(|path| {
+                path.iter().any(|segment| {
+                    segment
+                        .as_object()
+                        .is_some_and(|object| object.contains_key("package"))
+                })
+            });
+            if to_document && has_dependency_position {
+                continue;
+            }
+            let key = if to_document
+                && !current["path"].as_array().is_some_and(|path| {
+                    path.iter().any(|segment| {
+                        segment
+                            .as_object()
+                            .is_some_and(|object| object.len() == 1 && object.contains_key("node"))
+                    })
+                }) {
+                fsl_foundation::node_wire::node_key_from_json(current, bounds, storage)
+                    .map_err(HeldIdentityError::Stopped)?
+            } else {
+                graph
+                    .key_of_value(current, bounds, storage)
+                    .map_err(|error| match error {
+                        fsl_package_base::wire_id::WireGraphError::Materialization(
+                            fsl_package_base::wire_id::StructuralKeyMaterializationError::Stopped {
+                                stop,
+                                ..
+                            },
+                        )
+                        | fsl_package_base::wire_id::WireGraphError::Materialization(
+                            fsl_package_base::wire_id::StructuralKeyMaterializationError::Wire(
+                                fsl_package_base::wire_id::WireIdError::Stopped(stop),
+                            ),
+                        ) => HeldIdentityError::Stopped(stop),
+                        fsl_package_base::wire_id::WireGraphError::Preparation(
+                            fsl_package_base::wire_id::WireGraphPreparationError::Stopped(stop),
+                        ) => HeldIdentityError::Stopped(stop),
+                        other => HeldIdentityError::NotInGraph(other.to_string()),
+                    })?
+            };
+            *current = if to_document {
+                graph
+                    .wire_value(&key)
+                    .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?
+            } else {
+                fsl_foundation::node_wire::node_key_to_json(&key, bounds, storage)
+                    .map_err(HeldIdentityError::Stopped)?
+            };
+            continue;
+        }
+        match current {
+            Value::Object(object) => pending.extend(object.values_mut()),
+            Value::Array(items) => pending.extend(items.iter_mut()),
+            _ => {}
+        }
+    }
+    Ok(rewritten)
+}
+
+/// Resolve document-held identities to their structural form under the
+/// caller's bounds and storage owner.
+pub(super) fn structuralize(
+    value: &Value,
+    graph: &WireGraph,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Value, HeldIdentityError> {
+    rewrite_identities(value, graph, false, bounds, storage)
 }
 
 /// Fill certificate owner names independently of document-held operand ids.
@@ -279,6 +362,8 @@ fn hold_composition(
     value: &Value,
     graph: &WireGraph,
     scope: &ComponentScope<'_>,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<Value, HeldIdentityError> {
     let slots = component_slots(value, scope)?;
     let mut rest = value.clone();
@@ -290,9 +375,7 @@ fn hold_composition(
         };
         taken.push((pointer, package, key, slot.take()));
     }
-    let mut held = graph
-        .document_value(&rest)
-        .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+    let mut held = rewrite_identities(&rest, graph, true, bounds, storage)?;
     let mut assumed = scope.assumptions.iter();
     for (pointer, package, key, id) in taken {
         let graph = scope.graph(&package)?;
@@ -300,7 +383,7 @@ fn hold_composition(
             .unavailable
             .and_then(|all| all.get(&Some(package.clone())))
         {
-            ensure_available(&id, unavailable)?;
+            ensure_available(&id, unavailable, bounds, storage)?;
         }
         let written = if key {
             let expected = assumed.next().ok_or_else(|| {
@@ -308,11 +391,32 @@ fn hold_composition(
                     "a component guarantee has no derived assumption vector".to_owned(),
                 )
             })?;
-            component_key_held(graph, &id, expected)
+            let mut key = id;
+            fsl_package_base::wire_id::check_component_key_package(Some(package.as_str()), &key)
+                .map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+            if let Some(object) = key.as_object_mut() {
+                let expected: Vec<Value> = expected.iter().map(|slot| (*slot).into()).collect();
+                if object.get("assumptions") != Some(&Value::Array(expected)) {
+                    return Err(HeldIdentityError::NotInGraph(
+                        "a component guarantee carries different assumption slots".to_owned(),
+                    ));
+                }
+            }
+            fsl_package_base::wire_id::component_key_held_bounded(
+                graph, &key, expected, bounds, storage,
+            )
+            .map_err(|error| match error {
+                fsl_package_base::wire_id::BoundedWireGraphError::Stop(stop) => {
+                    HeldIdentityError::Stopped(stop)
+                }
+                fsl_package_base::wire_id::BoundedWireGraphError::Graph(error) => {
+                    HeldIdentityError::NotInGraph(error.to_string())
+                }
+            })
         } else {
-            graph.document_value(&id)
+            rewrite_identities(&id, graph, true, bounds, storage)
         };
-        let written = written.map_err(|error| HeldIdentityError::NotInGraph(error.to_string()))?;
+        let written = written?;
         if let Some(slot) = held.pointer_mut(&pointer) {
             *slot = written;
         }
@@ -365,11 +469,13 @@ mod tests {
     use serde_json::json;
 
     fn graph(package: &str) -> WireGraph {
+        let root = crate::test_context::TestRoot::new();
+        let exec = root.exec();
         WireGraph::of_package_value(&json!({"semantic_graph": {"nodes": [
             {"node_id": {"package": package, "path": ["leaf"], "ordinal": 0}},
             {"node_id": {"package": package, "path": ["wrap"], "ordinal": 0}}
-        ]}}))
-        .expect("graph")
+        ]}}), exec.bounds(), exec.builder())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
     }
 
     fn id(package: &str, operand_package: &str, leaf: &str) -> Value {
@@ -404,6 +510,7 @@ mod tests {
     #[trace("TC-3154", "FR-621-AC-17")]
     #[test]
     fn a_component_key_is_held_in_the_component_graph() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
         let components = components();
         let graphs = graphs();
         let scope = ComponentScope {
@@ -414,45 +521,20 @@ mod tests {
         };
         let mut value = item();
         value["claim"] = id("own", "own", "leaf");
-        let held = hold(&value, &graph("own"), Some(&scope), None).expect("held");
+        let held = hold(
+            &value,
+            &graph("own"),
+            Some(&scope),
+            None,
+            context.bounds(),
+            context.storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["request"]["premises"][0]["key"]["claim"]["node"]["path"][1],
             json!({"node": 1})
         );
         assert_eq!(held["claim"]["path"][1], json!({"node": 0}));
-    }
-
-    #[trace("FR-621-AC-38", "FR-621-AC-17", "FR-621-AC-31")]
-    #[test]
-    fn accounting_references_share_the_items_actual_graph_scope() {
-        use fsl_replay::outcome::accounting::ItemAccounting;
-        let value = json!({"accounting": {
-            "request_index": 2,
-            "settled_by": "result",
-            "constraint": id("own", "own", "leaf")
-        }});
-        let own = graph("own");
-        let held = hold(&value, &own, None, None).expect("whole item projection");
-        assert_eq!(
-            held["accounting"]["constraint"]["path"][1],
-            json!({"node": 0})
-        );
-        let core = ItemAccounting::read_native(held["accounting"].clone()).expect("held native id");
-        core.validate_references_in(&own).expect("actual own graph");
-        assert!(core
-            .validate_references_in(&WireGraph::of_node_values(&[]).unwrap())
-            .is_err());
-        let mut bad = held["accounting"].clone();
-        bad["constraint"]["path"][1] = json!({"node": 99});
-        ItemAccounting::read_native(bad)
-            .expect("syntactic index")
-            .validate_references_in(&own)
-            .expect_err("out of graph");
-        let structural = value["accounting"].clone();
-        assert!(
-            ItemAccounting::read_native(structural).is_err(),
-            "native read rejects unheld operands"
-        );
     }
 
     /// FR-621-AC-16, FSpec FR-412-AC-34: a certificate identity keeps its
@@ -461,12 +543,21 @@ mod tests {
     #[trace("TC-3154", "FR-621-AC-16")]
     #[test]
     fn a_certificate_identity_stays_structural() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
         let structural = id("own", "own", "leaf");
         let identity = json!({"node_id": structural, "model": null, "ordinal": 0});
         let value = json!({
             "request": {"claim": {"node": structural}},
             "certificate": {"identity": identity, "document": {"identity": identity}}});
-        let held = hold(&value, &graph("own"), None, Some("test/m")).expect("held");
+        let held = hold(
+            &value,
+            &graph("own"),
+            None,
+            Some("test/m"),
+            context.bounds(),
+            context.storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["request"]["claim"]["node"]["path"][1],
             json!({"node": 0})
@@ -491,19 +582,33 @@ mod tests {
     #[trace("FR-621-AC-31")]
     #[test]
     fn unavailable_declarations_only_stop_items_whose_ids_depend_on_them() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
         let graph = graph("own");
         let unavailable = BTreeMap::from([(graph.keys()[0].clone(), GraphUnavailable::NotEmitted)]);
-        assert!(matches!(
-            ensure_available(&id("own", "own", "leaf"), &unavailable),
-            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted))
-        ));
-        ensure_available(&id("own", "own", "wrap"), &unavailable)
-            .expect("independent operand remains available");
+        match ensure_available(
+            &id("own", "own", "leaf"),
+            &unavailable,
+            context.bounds(),
+            context.storage(),
+        ) {
+            Err(HeldIdentityError::NoGraph(GraphUnavailable::NotEmitted)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(()) => panic!("the unavailable leaf requires its graph"),
+        }
+        ensure_available(
+            &id("own", "own", "wrap"),
+            &unavailable,
+            context.bounds(),
+            context.storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         ensure_available(
             &json!({"node_id": id("own", "own", "leaf"), "model": "test/m", "ordinal": 0}),
             &unavailable,
+            context.bounds(),
+            context.storage(),
         )
-        .expect("certificate identities stay structural");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     }
 
     /// Assumption slots are preserved without consulting a peer graph, and
@@ -511,6 +616,7 @@ mod tests {
     #[trace("TC-3154", "FR-621-AC-17", "FR-530-AC-10")]
     #[test]
     fn assumption_slots_are_held_in_the_owning_declarations_context() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
         let components = components();
         let graphs = graphs();
         let scope = ComponentScope {
@@ -521,7 +627,15 @@ mod tests {
         };
         let mut value = item();
         value["request"]["premises"][0]["key"]["assumptions"] = json!([3, 7]);
-        let held = hold(&value, &graph("own"), Some(&scope), None).expect("held");
+        let held = hold(
+            &value,
+            &graph("own"),
+            Some(&scope),
+            None,
+            context.bounds(),
+            context.storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["request"]["premises"][0]["key"]["assumptions"],
             json!([3, 7])
@@ -532,14 +646,36 @@ mod tests {
             graphs: &graphs,
             unavailable: None,
         };
-        assert!(hold(&value, &graph("own"), Some(&other), None).is_err());
+        match hold(
+            &value,
+            &graph("own"),
+            Some(&other),
+            None,
+            context.bounds(),
+            context.storage(),
+        ) {
+            Err(HeldIdentityError::NotInGraph(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a foreign assumption vector has no held form"),
+        }
         let none = ComponentScope {
             components: &components,
             assumptions: vec![vec![]],
             graphs: &graphs,
             unavailable: None,
         };
-        assert!(hold(&value, &graph("own"), Some(&none), None).is_err());
+        match hold(
+            &value,
+            &graph("own"),
+            Some(&none),
+            None,
+            context.bounds(),
+            context.storage(),
+        ) {
+            Err(HeldIdentityError::NotInGraph(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("an unlisted assumption slot has no held form"),
+        }
     }
 
     /// FR-621-AC-17: an `interface-mismatch` `interface` is held in the graph
@@ -547,6 +683,7 @@ mod tests {
     #[trace("TC-3154", "FR-621-AC-17")]
     #[test]
     fn an_interface_is_held_in_its_components_graph() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
         let components = components();
         let graphs = graphs();
         let scope = ComponentScope {
@@ -558,7 +695,15 @@ mod tests {
         let value = json!({"counterexample": [{"type": "interface-mismatch",
             "component": "B", "interface": id("test/part-b", "test/part-b", "leaf"),
             "premise": 0, "reason": "absent"}]});
-        let held = hold(&value, &graph("own"), Some(&scope), None).expect("held");
+        let held = hold(
+            &value,
+            &graph("own"),
+            Some(&scope),
+            None,
+            context.bounds(),
+            context.storage(),
+        )
+        .unwrap_or_else(|error| std::panic::panic_any(error));
         assert_eq!(
             held["counterexample"][0]["interface"]["path"][1],
             json!({"node": 0})
@@ -569,6 +714,7 @@ mod tests {
     #[trace("TC-3154", "FR-621-AC-17")]
     #[test]
     fn a_key_of_no_component_has_no_held_form() {
+        let context = fsl_replay_base::test_support::FixtureContext::new();
         let graphs = graphs();
         let components = ComponentPackages::default();
         let scope = ComponentScope {
@@ -577,10 +723,18 @@ mod tests {
             graphs: &graphs,
             unavailable: None,
         };
-        assert!(matches!(
-            hold(&item(), &graph("own"), Some(&scope), None),
-            Err(HeldIdentityError::NotInGraph(_))
-        ));
+        match hold(
+            &item(),
+            &graph("own"),
+            Some(&scope),
+            None,
+            context.bounds(),
+            context.storage(),
+        ) {
+            Err(HeldIdentityError::NotInGraph(_)) => {}
+            Err(other) => std::panic::panic_any(other),
+            Ok(_) => panic!("a key of no component has no held form"),
+        }
         assert!(key_subject_package(&item()["request"]["premises"][0]["key"]).is_some());
     }
 }

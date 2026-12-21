@@ -6,6 +6,7 @@ use super::*;
 #[trace("FSpec-FR-464-AC-3")]
 #[test]
 fn attempt_contract_sets_are_structural_across_source_permutations() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let declarations = "\
         post Zed using v on Config::ConfigVersion::attemptUpdate { true }\n\
         post Alpha using v on Config::ConfigVersion::attemptUpdate { false }\n\
@@ -22,7 +23,7 @@ fn attempt_contract_sets_are_structural_across_source_permutations() {
             contracts,
         );
         let emitted = emit_attempt_unit(&source, false);
-        let graph = WireGraph::of_package_value(&emitted.wire).unwrap();
+        let graph = WireGraph::of_package_value(&emitted.wire, &bounds, &storage).unwrap();
         let attempt = nodes(&emitted.wire)
             .iter()
             .find(|node| node["body"]["operation"]["member"]["operator"] == "attempt")
@@ -38,7 +39,11 @@ fn attempt_contract_sets_are_structural_across_source_permutations() {
             .unwrap()
             .iter()
             .map(|reference| {
-                crate::wire_id::structural_id(&graph.key_of_value(&reference["target"]).unwrap())
+                crate::wire_id::structural_id(
+                    &graph
+                        .key_of_value(&reference["target"], &bounds, &storage)
+                        .unwrap(),
+                )
             })
             .collect();
         assert_eq!(structural.len(), 3, "all contracts survive emission");

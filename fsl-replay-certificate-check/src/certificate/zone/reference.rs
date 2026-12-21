@@ -10,6 +10,8 @@
 //! `p` is the valuation `p / s`, with `p[0]` the reference clock at 0.
 
 use super::{strict, Cell, Exact, LuBounds, Zone, ZoneError};
+#[cfg(test)]
+use fsl_replay_base::test_support::prelude::*;
 
 /// Reading a small exact integer back as a machine integer.
 pub(super) trait Small: Exact {
@@ -19,7 +21,7 @@ pub(super) trait Small: Exact {
 #[cfg(test)]
 impl Small for super::Integer {
     fn small(&self) -> i64 {
-        i64::try_from(self.as_big()).expect("a small bound")
+        self.fixture_to_string().parse().expect("a small bound")
     }
 }
 
@@ -72,11 +74,13 @@ impl RefBound {
         }
     }
 
-    fn encode<W: Exact>(self) -> Cell<W> {
+    fn encode<W: Exact>(self, route: &(impl super::Route + ?Sized)) -> Cell<W> {
         match self {
             Self::Inf => None,
-            Self::Lt(c) => Some(strict(&W::of(c))),
-            Self::Le(c) => Some(super::non_strict(&W::of(c))),
+            Self::Lt(c) => Some(strict(&W::of(c), route).expect("fixture bound fits route")),
+            Self::Le(c) => {
+                Some(super::non_strict(&W::of(c), route).expect("fixture bound fits route"))
+            }
         }
     }
 }
@@ -94,10 +98,10 @@ impl RawZone {
     }
 
     /// The checker zone holding these bounds as they stand, not closed.
-    pub(super) fn to_zone<W: Exact>(&self) -> Zone<W> {
+    pub(super) fn to_zone<W: Exact>(&self, route: &(impl super::Route + ?Sized)) -> Zone<W> {
         Zone {
             dim: self.dim,
-            cells: self.bounds.iter().map(|b| b.encode()).collect(),
+            cells: self.bounds.iter().map(|b| b.encode(route)).collect(),
         }
     }
 
@@ -182,37 +186,24 @@ pub(super) fn constraints_hold(
 
 /// Whether the point (scale `s`) is in the checker zone, read entry by
 /// entry from its encoded matrix.
-pub(super) fn zone_contains<W: Exact>(zone: &Zone<W>, p: &[i64], s: i64) -> bool {
-    (0..zone.dim).all(|i| {
-        (0..zone.dim).all(|j| match zone.cell(i, j) {
-            None => true,
-            // `(diff, <=)` is no looser than `(c * s, ≺)`, whose encoding
-            // is `(e - n) * s + n` for `e = 2c + n`.
-            Some(e) => {
-                let n = if e.even() { W::of(0) } else { W::of(1) };
-                let twice = e.minus(&n);
-                let mut scaled = n;
-                for _ in 0..s {
-                    scaled = scaled.plus(&twice);
-                }
-                W::of(2 * (p[i] - p[j]) + 1) <= scaled
-            }
-        })
-    })
+pub(super) fn zone_contains<W: Small>(zone: &Zone<W>, p: &[i64], s: i64) -> bool {
+    (0..zone.dim).all(|i| (0..zone.dim).all(|j| decode(zone, i, j).holds(p[i] - p[j], s)))
 }
 
 /// The checker zone's bound on `x_i - x_j` as a plain bound.
 pub(super) fn decode<W: Small>(zone: &Zone<W>, i: usize, j: usize) -> RefBound {
-    match zone.bound(i, j) {
-        Ok(Some((c, is_strict))) => {
-            let c = c.small();
-            if is_strict {
+    match zone.cell(i, j) {
+        Some(encoded) => {
+            let encoded = encoded.small();
+            let odd = encoded.rem_euclid(2);
+            let c = (encoded - odd) / 2;
+            if odd == 0 {
                 RefBound::Lt(c)
             } else {
                 RefBound::Le(c)
             }
         }
-        _ => RefBound::Inf,
+        None => RefBound::Inf,
     }
 }
 
@@ -361,7 +352,7 @@ pub(super) enum Update {
 /// exactly when every coordinate of `p` is non-negative and the point that
 /// carries each source from `p` and sets each reset clock to its constant is
 /// in `zone`. Points are at scale `s`.
-pub(super) fn preimage_agrees<W: Exact>(
+pub(super) fn preimage_agrees<W: Small>(
     zone: &Zone<W>,
     updates: &[Update],
     result: &Result<Zone<W>, ZoneError>,
@@ -387,12 +378,13 @@ pub(super) fn preimage_agrees<W: Exact>(
 /// Whether `result` is what `Zone::from_matrix` owes for `matrix`: the shape
 /// refusal unless there are `dim * dim` bounds, otherwise the canonical zone
 /// of exactly the points that satisfy every bound (read at scale `s`).
-pub(super) fn from_matrix_agrees<W: Exact>(
+pub(super) fn from_matrix_agrees<W: Small>(
     dim: usize,
     matrix: &[Option<(i64, bool)>],
     result: &Result<Zone<W>, ZoneError>,
     p: &[i64],
     s: i64,
+    route: &(impl super::Route + ?Sized),
 ) -> bool {
     if matrix.len() != dim * dim {
         return *result
@@ -415,9 +407,12 @@ pub(super) fn from_matrix_agrees<W: Exact>(
             })
             .collect(),
     };
-    let mut closed = zone.clone();
-    closed.close();
-    closed == *zone && zone_contains(zone, p, s) == raw.contains(p, s)
+    let Ok(mut closed) = zone.copy(route) else {
+        return false;
+    };
+    closed.close(route).is_ok()
+        && closed == *zone
+        && zone_contains(zone, p, s) == raw.contains(p, s)
 }
 
 /// Whether `result` is what `Zone::bound` owes for `(i, j)`: the first

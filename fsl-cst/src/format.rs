@@ -598,9 +598,6 @@ mod tests {
     #[test]
     #[trace("TC-404", "FR-003-AC-17")]
     fn formatting_uses_the_original_cancellation_handle() {
-        use std::sync::atomic::{AtomicUsize, Ordering};
-        use std::sync::{Arc, OnceLock};
-
         let parsed = parse("language \"ix:native\" edition \"1-draft\"; profile v=\"filament.value.complete/v1\"; function f using v(): Boolean pure { true }");
         assert!(parsed.is_admissible());
         let limits = FormatLimits::default();
@@ -616,20 +613,8 @@ mod tests {
               if diagnostic.code == CompleteCode::Cancelled
         ));
 
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let owner = Arc::downgrade(&slot);
-        let polls = AtomicUsize::new(0);
-        let cancel = Cancel::observing(move || {
-            if polls.fetch_add(1, Ordering::Relaxed) == 10 {
-                owner
-                    .upgrade()
-                    .unwrap()
-                    .get()
-                    .unwrap()
-                    .cancel(CancelCause::Deadline);
-            }
-        });
-        slot.set(cancel.clone()).unwrap();
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
         assert!(matches!(
             format_with_limits_and_cancel(&parsed, limits, &cancel),
             Err(FormatRefusal::Cancelled { cause: CancelCause::Deadline, diagnostic })

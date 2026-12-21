@@ -44,7 +44,12 @@ pub(super) fn deep_world(
     objects: Json,
     levels: usize,
 ) -> World {
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        crate::shared_bounds(),
+        &crate::builder(),
+    )
+    .unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
          profile v = \"filament.model.complete/v1\";\n\
@@ -55,7 +60,6 @@ pub(super) fn deep_world(
         source_bytes: unit.len() + 1,
         tokens: 16 * levels + unit.len(),
         nodes: 64 * levels + unit.len(),
-        work_units: usize::MAX >> 8,
         ..fsl_cst::SyntaxLimits::default()
     };
     let context = fsl_cst::ParserContext::new();
@@ -73,6 +77,8 @@ pub(super) fn deep_world(
         &built.selections().models,
         &packages,
         ModelNormalizationLimits::default(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the model selection admits")
     .with_parsed_operation_clauses(|text| {
@@ -86,14 +92,15 @@ pub(super) fn deep_world(
     .expect("the kept operation clauses parse");
     let checking = CheckingLimits::default()
         .with_nodes(u64::MAX >> 8)
-        .with_input_bytes(u64::MAX)
-        .with_work_budget(u64::MAX >> 8);
+        .with_input_bytes(u64::MAX);
     let graph = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         built,
         models,
         Vec::new(),
+        crate::shared_bounds(),
+        &crate::builder(),
     )
     .expect("the unit assembles")
     .with_unwritten_timed_members()
@@ -132,7 +139,6 @@ pub(super) fn limits_for(levels: usize, text: &str) -> fsl_cst::SyntaxLimits {
         source_bytes: text.len() + 1,
         tokens: 16 * levels + text.len(),
         nodes: 64 * levels + text.len(),
-        work_units: usize::MAX >> 8,
         ..fsl_cst::SyntaxLimits::default()
     }
 }
@@ -160,15 +166,15 @@ fn stack_safe_collection_write_deep() {
         .spawn(move || {
             let world = deep_world(timer_sequence_written_by_reply(), &body, objects, DEPTH);
             let held = system(&world);
-            let timed = TimedSystem::new(&held, "M").expect("a timed subject");
+            let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
             let [initial] = &timed
-                .initial()
+                .initial(&crate::ctx())
                 .expect("the original timed initial states complete")[..]
             else {
                 panic!("one initial state");
             };
             let delayed = timed
-                .delay(initial, &exact(3, 1))
+                .delay(initial, &exact(3, 1), &mut crate::ctx())
                 .expect("decided")
                 .expect("no invariant bounds the delay");
             let before = slot_clocks(&timed, &delayed);
@@ -237,14 +243,14 @@ fn stack_safe_collection_write_matches_recursive() {
             json!({"t": timer("0"), "ts": {"sequence": [timer("1"), timer("2")]}}),
         );
         let held = system(&world);
-        let timed = TimedSystem::new(&held, "M").expect("a timed subject");
+        let timed = TimedSystem::new(&held, "M", &crate::ctx()).expect("a timed subject");
         let [initial] = &timed
-            .initial()
+            .initial(&crate::ctx())
             .expect("the original timed initial states complete")[..]
         else {
             panic!("one initial state");
         };
-        let run = || oracle::logged(|| format!("{:?}", timed.steps(initial)));
+        let run = || oracle::logged(|| stepped_text(timed.steps(initial, &mut crate::ctx())));
         let (walk, walk_log) = run();
         let (recursive, recursive_log) = oracle::recursive(run);
         assert_eq!(walk, recursive, "{write}");

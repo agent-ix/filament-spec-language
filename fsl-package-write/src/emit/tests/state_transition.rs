@@ -115,7 +115,7 @@ fn unit(
     protocol: bool,
 ) -> (String, fsl_semantics::model::intake::ModelPackageInput) {
     let document = crate::emit::tests::wire_bytes(&document()).expect("the fixture serializes");
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let profile = if protocol {
         "profile p = \"filament.protocol.finite-global/v1\";\n"
     } else {
@@ -198,9 +198,10 @@ impl Compiled {
     /// The structural key of `id`, a wire id this package holds (FR-322:
     /// across packages only keys compare).
     fn key(&self, id: &Value) -> NodeKey {
-        crate::wire_id::WireGraph::of_package_value(&self.wire)
+        let (bounds, storage) = crate::emit::tests::execution();
+        crate::wire_id::WireGraph::of_package_value(&self.wire, &bounds, &storage)
             .unwrap()
-            .key_of_value(id)
+            .key_of_value(id, &bounds, &storage)
             .unwrap()
     }
 
@@ -735,6 +736,7 @@ fn two_subjects_share_the_derived_precondition_and_compile_deterministically() {
 #[trace("TC-1271", "FR-105-AC-17")]
 #[test]
 fn a_fault_on_the_transition_or_a_derived_node_refuses_the_compile() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let source = unit_13(&format!("{Q2}{P2}"));
     let compiled = compile(&source);
     let transition = compiled.transitions()[0]["node_id"].clone();
@@ -745,11 +747,13 @@ fn a_fault_on_the_transition_or_a_derived_node_refuses_the_compile() {
         .expect("the derived postcondition")["node_id"]
         .clone();
     let (package, _) = check(&source, true);
-    let graph = crate::wire_id::WireGraph::of_package_value(&compiled.wire).unwrap();
+    let graph =
+        crate::wire_id::WireGraph::of_package_value(&compiled.wire, &bounds, &storage).unwrap();
     for (label, id) in [("transition", transition), ("derived", derived)] {
         let reason = format!("fault injection (test): {label}");
         // The fault sees the emitter's structural id of the wire's node.
-        let id: CheckedNodeId = crate::emit::checked_node_id_of(&graph.key_of_value(&id).unwrap());
+        let id: CheckedNodeId =
+            crate::emit::checked_node_id_of(&graph.key_of_value(&id, &bounds, &storage).unwrap());
         let refusal = crate::emit(
             &package,
             &crate::EmitRequest::new(crate::EmitLimits::fixture())
@@ -883,6 +887,7 @@ fn the_emitted_nodes_have_the_published_vector_shape() {
 #[trace("TC-1271", "FR-105-AC-16")]
 #[test]
 fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
+    let (bounds, storage) = crate::emit::tests::execution();
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use filament_contract_model::{AnchorName, ExecutionPoint};
 
@@ -937,6 +942,8 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
             &built.selections().models,
             &packages,
             fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("intake admits the package");
         let graph = PackageDeclarations::assemble_with_execution_points_and_cancel(
@@ -947,7 +954,8 @@ fn an_execution_point_on_a_clause_of_the_operation_gives_no_transition() {
             Vec::new(),
             Default::default(),
             fsl_semantics::check::AssemblyRun {
-                cancel: &filament_exact::Cancel::new(),
+                bounds: &crate::emit::tests::execution().0,
+                storage: &crate::emit::tests::execution().1,
                 execution_points: BTreeMap::from([(
                     clause.to_owned(),
                     fsl_semantics::value::AcceptedPoint::new(point),

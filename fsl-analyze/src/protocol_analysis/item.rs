@@ -9,7 +9,9 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
-use fsl_engine_protocol::protocol_analysis::finite_replay::FiniteReplayEvaluationError;
+use fsl_engine_protocol::protocol_analysis::finite_replay::{
+    FiniteReplayEvaluationError, SuppliedTrace, TraceReadError,
+};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::{BackendId, Code, RequestIndex};
 use fsl_replay::IncompleteCause;
@@ -31,13 +33,15 @@ pub(crate) use native_analysis::{projection_item_owned, realizability_item_owned
 #[implements("FR-255-AC-63")]
 pub(crate) fn finite_replay_limits(
     limits: AnalyzeLimits,
-) -> super::finite_replay::FiniteReplayLimits {
-    super::finite_replay::FiniteReplayLimits {
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<super::finite_replay::FiniteReplayLimits, filament_exact::Stop> {
+    Ok(super::finite_replay::FiniteReplayLimits {
         model_check: limits.engines.temporal_item().limits,
         subject: limits.subject,
         replay: limits.replay,
-        derived_target: crate::analyze::derived_target(),
-    }
+        derived_target: crate::analyze::derived_target(bounds, storage)?,
+    })
 }
 
 fn finite_replay_fault() -> EngineReport {
@@ -65,23 +69,22 @@ fn finite_replay_report_fault(
         }))
     };
     match error {
-        ReplayFault::Accounting(stop) => reached(
-            ModelCheckLimit::EvaluationMeter {
-                counter: stop.limit_kind,
-            },
-            stop.limit,
-        ),
-        ReplayFault::ExpansionLimit { limit, bound } => reached(
-            match limit {
-                ExpansionLimit::EvaluationMeter(counter) => {
-                    ModelCheckLimit::EvaluationMeter { counter }
-                }
-                ExpansionLimit::MaxCandidates => ModelCheckLimit::MaxCandidates,
-            },
+        ReplayFault::ExpansionLimit {
+            limit: ExpansionLimit::MaxCandidates,
             bound,
-        ),
+        } => reached(ModelCheckLimit::MaxCandidates, bound),
+        ReplayFault::ExpansionLimit {
+            limit: ExpansionLimit::ValueLimit(_) | ExpansionLimit::Storage(_),
+            ..
+        } => EngineReport::Refused(Refusal::Incomplete(IncompleteCause::ResourceExhausted)),
         ReplayFault::Cancelled(source) => {
             EngineReport::Refused(Refusal::Incomplete(IncompleteCause::Cancelled { source }))
+        }
+        ReplayFault::Kernel(stop) => {
+            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
+        }
+        ReplayFault::Incomplete(record) => {
+            EngineReport::Refused(Refusal::Incomplete(crate::analyze::stop_cause(&record)))
         }
         ReplayFault::PackageUse(failure) => EngineReport::Refused(Refusal::ReferenceOutput(
             Box::new(fsl_replay::ReferenceOutputError::UseSource(failure)),
@@ -140,9 +143,7 @@ fn finite_replay_report_fault(
 fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal) -> Refusal {
     use super::recording::RecordingRefusal;
     use fsl_replay::NativeProtocolPrefixRefusal as Stop;
-    if let Some((setting, amount, consumed, bound, locus)) =
-        RecordingRefusal::native_prefix_limit(error)
-    {
+    if let Some((setting, amount, locus)) = RecordingRefusal::native_prefix_limit(error) {
         let mut detail = serde_json::Map::from_iter([
             (
                 "kind".to_owned(),
@@ -150,8 +151,6 @@ fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal)
             ),
             ("setting".to_owned(), serde_json::json!(setting.name())),
             ("actual".to_owned(), serde_json::json!(amount)),
-            ("consumed".to_owned(), serde_json::json!(consumed)),
-            ("bound".to_owned(), serde_json::json!(bound)),
         ]);
         if let Some(locus) = locus {
             detail.insert("native_form".to_owned(), serde_json::json!(locus.form));
@@ -164,9 +163,7 @@ fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal)
         );
     }
     match error {
-        Stop::Cancelled(source) => {
-            Refusal::Incomplete(IncompleteCause::Cancelled { source: *source })
-        }
+        Stop::Stopped { stop, .. } => kernel_stop_refusal_borrowed(stop),
         Stop::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
         )) => Refusal::Allocation {
@@ -174,6 +171,34 @@ fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal)
             location: None,
         },
         _ => Refusal::Failed(RecordingRefusal::native_prefix_code(error)),
+    }
+}
+
+/// Project a borrowed native stop without cloning its non-Clone kernel payload.
+fn kernel_stop_refusal_borrowed(stop: &filament_exact::Stop) -> Refusal {
+    use filament_exact::{PhysicalStop, Stop};
+    use fsl_replay::IncompleteCause;
+
+    match stop {
+        Stop::Cancelled {
+            cause: filament_exact::CancelCause::Deadline,
+        } => Refusal::Incomplete(IncompleteCause::TimedOut),
+        Stop::Cancelled { cause } => {
+            Refusal::Incomplete(IncompleteCause::Cancelled { source: *cause })
+        }
+        Stop::ValueLimit { .. } | Stop::Physical(PhysicalStop::WorkspaceLimit { .. }) => {
+            Refusal::Incomplete(IncompleteCause::ResourceExhausted)
+        }
+        Stop::Physical(PhysicalStop::Allocation { requested_bytes }) => Refusal::Allocation {
+            requested: *requested_bytes,
+            location: None,
+        },
+        Stop::Physical(PhysicalStop::Capacity { .. }) | Stop::Semantic(_) => {
+            Refusal::Failed(CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ))
+        }
     }
 }
 
@@ -198,9 +223,11 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
         PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
             fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),
         ))),
-        PendingClauseForm::BudgetUnavailable => EngineReport::Refused(Refusal::ReferenceOutput(
-            Box::new(fsl_replay::ReferenceOutputError::BudgetUnavailable),
-        )),
+        PendingClauseForm::ReferenceExecutionUnavailable => {
+            EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
+                fsl_replay::ReferenceOutputError::BudgetUnavailable,
+            )))
+        }
         PendingClauseForm::Read(fsl_package::BareClauseRefusal::Pending { fact, node }) => {
             let mut detail = serde_json::Map::new();
             detail.insert("fact".to_owned(), serde_json::json!(fact));
@@ -209,6 +236,13 @@ fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm)
                 CatalogCode::new("unsupported_construct", "not-yet-implemented"),
                 detail,
             ))
+        }
+        PendingClauseForm::Read(fsl_package::BareClauseRefusal::Stopped(stop))
+        | PendingClauseForm::Build(PackageClauseRefusal::Stopped(stop))
+        | PendingClauseForm::Build(PackageClauseRefusal::Domains(
+            fsl_semantics::family::ClassifyFailure::Stopped(stop),
+        )) => {
+            EngineReport::Refused(crate::analyze::items::kernel_stop_refusal(stop))
         }
         PendingClauseForm::Build(
             PackageClauseRefusal::Horizon(limit)
@@ -255,10 +289,7 @@ pub(super) fn package_clause_limit_refusal(
     "FR-941-AC-13",
     "FR-941-AC-15"
 )]
-fn unread_trace_item<'a>(
-    index: RequestIndex,
-    failure: fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
-) -> AnalyzeItem<'a> {
+fn unread_trace_item<'a>(index: RequestIndex, failure: TraceReadError) -> AnalyzeItem<'a> {
     use super::finite_replay::{FiniteReplayReport, ReplayFault};
     AnalyzeItem::new_with_output_admission(
         index,
@@ -268,7 +299,7 @@ fn unread_trace_item<'a>(
         super::manifest::BACKEND_ID,
         move |_, _, _, _, _| {
             Ok(match failure {
-                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Defect(defect) => {
+                TraceReadError::Defect(defect) => {
                     EngineReport::FiniteReplay(Box::new(FiniteReplayReport::Declined {
                         cause: defect.cause(),
                         position: defect.position(),
@@ -276,13 +307,13 @@ fn unread_trace_item<'a>(
                         path: Some(defect.path().to_owned()).filter(|path| !path.is_empty()),
                     }))
                 }
-                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Accounting(stop) => {
-                    finite_replay_report_fault(ReplayFault::Accounting(stop))
+                TraceReadError::Stopped(stop) => {
+                    finite_replay_report_fault(ReplayFault::Kernel(stop))
                 }
-                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Cancelled(source) => {
+                TraceReadError::Cancelled(source) => {
                     finite_replay_report_fault(ReplayFault::Cancelled(source))
                 }
-                fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError::Broken => finite_replay_fault(),
+                TraceReadError::Broken => finite_replay_fault(),
             })
         },
     )
@@ -299,10 +330,7 @@ pub(crate) fn finite_replay_item<'a>(
     limits: AnalyzeLimits,
     provision: &'a SourceProvision,
     protocol: &'a filament_checked::model::protocol::CheckedProtocol,
-    trace: Result<
-        super::finite_replay::FundedTrace,
-        fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
-    >,
+    trace: Result<SuppliedTrace, TraceReadError>,
 ) -> AnalyzeItem<'a> {
     let trace = match trace {
         Ok(trace) => trace,
@@ -312,7 +340,6 @@ pub(crate) fn finite_replay_item<'a>(
     let invocation = analysis.invocation.clone();
     let source_observation = analysis.source_observation.clone();
     let input = input.clone();
-    let engine_limits = finite_replay_limits(limits);
     let diagnostics = crate::analyze::diagnostics::requires_grant(&input, protocol.name(), &[]);
     AnalyzeItem::new_with_output_admission(
         index,
@@ -321,6 +348,16 @@ pub(crate) fn finite_replay_item<'a>(
         Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let root = limits.route_root(cancel);
+            let mut exec = root.exec();
+            let engine_limits = match finite_replay_limits(limits, exec.bounds(), exec.builder()) {
+                Ok(limits) => limits,
+                Err(stop) => {
+                    return Ok(finite_replay_report_fault(
+                        super::finite_replay::ReplayFault::Kernel(stop),
+                    ));
+                }
+            };
             let materializer = FiniteReplayMaterializer {
                 package,
                 binding,
@@ -347,7 +384,7 @@ pub(crate) fn finite_replay_item<'a>(
                 &run,
                 &trace,
                 output_owner,
-                cancel,
+                &mut exec,
                 &super::finite_replay::FiniteReplayAcquisition::Source(&materializer),
             ) {
                 Ok(report) => Ok(EngineReport::FiniteReplay(Box::new(report))),
@@ -369,10 +406,7 @@ pub(crate) fn package_finite_replay_item<'a: 'b, 'b>(
     run: impl FnOnce() -> super::finite_replay::PackageFiniteReplay<'a, 'b>,
     adapter_limits: AnalyzeLimits,
     protocol: String,
-    trace: Result<
-        super::finite_replay::FundedTrace,
-        fsl_engine_protocol::protocol_analysis::finite_replay::TraceReadError,
-    >,
+    trace: Result<SuppliedTrace, TraceReadError>,
 ) -> AnalyzeItem<'b> {
     let trace = match trace {
         Ok(trace) => trace,
@@ -386,6 +420,8 @@ pub(crate) fn package_finite_replay_item<'a: 'b, 'b>(
         Mode::Bounded,
         super::manifest::BACKEND_ID,
         move |cancel, _engine, _claim, _diagnostic, output_owner| {
+            let root = adapter_limits.route_root(cancel);
+            let mut exec = root.exec();
             let no_letters = crate::analyze::NoLetters;
             let materializer = PackageFiniteReplayMaterializer {
                 bytes: run.bytes,
@@ -400,7 +436,7 @@ pub(crate) fn package_finite_replay_item<'a: 'b, 'b>(
                 &protocol,
                 &trace,
                 output_owner,
-                cancel,
+                &mut exec,
                 &super::finite_replay::FiniteReplayAcquisition::Package(&materializer),
                 &no_letters,
             ) {
@@ -469,17 +505,18 @@ mod tests {
 
     #[trace("FR-255-AC-63")]
     #[test]
-    fn a_supplied_trace_replay_runs_under_the_callers_five_subject_limits() {
+    fn a_supplied_trace_replay_runs_under_the_callers_four_subject_limits() {
         let mut limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-        limits.subject.meter.work_units = 7;
         limits.subject.observation.document_bytes = 11;
         limits.subject.normalization.declaration_records = 13;
         limits.subject.expansion = ExpansionLimits { max_candidates: 17 };
         limits.subject.emit = fsl_package_base::EmitLimits::new(19).with_read(limits.read);
 
-        let selected = finite_replay_limits(limits).subject;
+        let fixture = fsl_replay_base::test_support::FixtureContext::new();
+        let selected = finite_replay_limits(limits, fixture.bounds(), fixture.storage())
+            .unwrap()
+            .subject;
 
-        assert_eq!(selected.meter.work_units, 7);
         assert_eq!(selected.observation.document_bytes, 11);
         assert_eq!(selected.normalization.declaration_records, 13);
         assert_eq!(selected.expansion.max_candidates, 17);

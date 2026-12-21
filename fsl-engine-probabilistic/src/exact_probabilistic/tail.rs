@@ -89,14 +89,24 @@ mod tests {
     #[test]
     fn the_bound_side_maps_to_the_table_objective() {
         use filament_exact::{Integer, Rational};
-        let half = Rational::new(Integer::from(1_i64), Integer::from(2_i64)).expect("nonzero");
+        let item = super::super::item::fixture::item();
+        // A kernel rational has no clone: each bound takes its own.
+        let half = || {
+            item.kernel(Rational::from_parts(
+                &Integer::from(1_i64),
+                &Integer::from(2_i64),
+                item.bounds(),
+                item.storage(),
+            ))
+            .expect("nonzero")
+        };
         for _kind in [
             DeadlineKind::Eventually,
             DeadlineKind::Always,
             DeadlineKind::Until,
         ] {
-            assert!(maximises(&Bound::AtMost(half.clone())));
-            assert!(!maximises(&Bound::AtLeast(half.clone())));
+            assert!(maximises(&Bound::AtMost(half())));
+            assert!(!maximises(&Bound::AtLeast(half())));
         }
     }
 

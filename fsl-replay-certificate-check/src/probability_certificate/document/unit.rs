@@ -11,6 +11,7 @@ pub(super) fn read(
     bytes: &[u8],
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<Option<UnitId>, ProbabilityDocumentError> {
     poll(cancel)?;
     let admission = RefCell::new(writer::Admission::new(limits.storage_bytes, cancel));
@@ -41,7 +42,9 @@ pub(super) fn read(
     let tag = parts.next().ok_or(ProbabilityDocumentError::Malformed)?;
     let form = parts.next().ok_or(ProbabilityDocumentError::Malformed)?;
     match tag.node() {
-        Node::String("declared") => Ok(Some(UnitId::declared(node(form, limits, &admission)?))),
+        Node::String("declared") => Ok(Some(UnitId::Declared(node(
+            form, limits, &admission, meter,
+        )?))),
         Node::String("compound") => {
             let Node::Array(items) = form.node() else {
                 return Err(ProbabilityDocumentError::Malformed);
@@ -60,6 +63,7 @@ pub(super) fn read(
                         .ok_or(ProbabilityDocumentError::Malformed)?,
                     limits,
                     &admission,
+                    meter,
                 )?;
                 let exponent = term
                     .get("exponent")
@@ -86,9 +90,10 @@ pub(super) fn read(
                     });
                 }
                 reserve(&admission, digits.len().saturating_mul(4).div_ceil(8))?;
-                let exponent: Integer = text
-                    .parse()
-                    .map_err(|_| ProbabilityDocumentError::Malformed)?;
+                let exponent = super::wire_read(
+                    Integer::parse_canonical(text, meter.bounds(), meter.storage()),
+                    meter,
+                )?;
                 if exponent.magnitude_bits() > limits.scalar_bits {
                     return Err(exceeded(
                         ProbabilityDocumentLimit::RationalBits,
@@ -107,7 +112,10 @@ pub(super) fn read(
                     .map_err(|_| ProbabilityDocumentError::Malformed)?;
                 terms.push((unit, exponent));
             }
-            Ok(Some(UnitId::compound(terms)))
+            Ok(Some(super::wire_read(
+                UnitId::from_compound_terms(terms, meter.bounds(), meter.storage()),
+                meter,
+            )?))
         }
         _ => Err(ProbabilityDocumentError::Malformed),
     }
@@ -131,10 +139,13 @@ fn node(
     value: NodeRef<'_>,
     limits: ProbabilityDocumentLimits,
     admission: &RefCell<writer::Admission<'_>>,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<NodeKey, ProbabilityDocumentError> {
     let bytes = writer::encode_reserved(&value, limits.bytes, admission)?;
     reserve(admission, bytes.len())?;
     let text = std::str::from_utf8(&bytes).map_err(|_| ProbabilityDocumentError::Malformed)?;
-    fsl_foundation::node_wire::node_key_from_text(text)
-        .map_err(|_| ProbabilityDocumentError::Malformed)
+    super::wire_read(
+        fsl_foundation::node_wire::node_key_from_text(text, meter.bounds(), meter.storage()),
+        meter,
+    )
 }

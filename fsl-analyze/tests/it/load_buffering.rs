@@ -20,10 +20,6 @@ use crate::weak_memory_support::{select, Case};
 mod contracted;
 mod enabled;
 
-// Finite calibration grant for the native warning frontier alone. Strict
-// package evaluation must cover the full queue of application alternatives.
-const NATIVE_DIAGNOSTIC_WORK: u64 = 10_000_000_000_000;
-
 /// The unit whose branch `t` is `t_body` and whose branch `s` stores `y`
 /// then `x`.
 fn unit(t_body: &str) -> String {
@@ -359,7 +355,10 @@ fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
         "NoSuchProtocol",
         &mut output_admission,
     );
-    assert!(matches!(failed.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        failed.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(failed.label(), ResultLabel::Failed);
     assert_eq!(failed.execution(), Execution::Failed);
     assert_eq!(failed.truth(), Truth::Unavailable);
@@ -399,6 +398,8 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
 
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
@@ -420,7 +421,8 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             settled,
             RequestIndex::new(0),
             BackendId::new("en-1"),
-            &mut output_admission,
+            root.bounds(),
+            exec.builder(),
             |diagnostics| {
                 assert!(
                     diagnostics.is_none(),
@@ -433,8 +435,12 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         assert!(
             matches!((terminal.value(), settled.value().native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
-        let wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
-            .expect("the terminal outcome writes");
+        let wire = OutcomeItem::wire_from_terminal_using(
+            &terminal,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
+        )
+        .expect("the terminal outcome writes");
         if model != Ra {
             assert!(
                 wire["accounting"].get("warnings").is_none(),
@@ -460,9 +466,12 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         assert!(
             matches!((with_cross_check.value(), settled.value().native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
-        let combined =
-            OutcomeItem::wire_from_terminal_using(&with_cross_check, &mut output_admission)
-                .expect("combined warnings write");
+        let combined = OutcomeItem::wire_from_terminal_using(
+            &with_cross_check,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
+        )
+        .expect("combined warnings write");
         assert_eq!(
             combined["accounting"]["warnings"],
             serde_json::json!([
@@ -514,6 +523,8 @@ fn completed_shapes(
         BackendProviderSource, DiagnosticItemContext, DiagnosticReadContext, OutcomeItem,
         ReplayLimits, RequestIndex,
     };
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let facts = [DiagnosticItemContext {
         request_index: RequestIndex::new(0),
         applicable,
@@ -570,16 +581,22 @@ fn completed_shapes(
     assert_eq!(actual, expected);
     drop(read);
     let mut terminal = provider.items.pop().expect("the same original terminal");
-    let item = OutcomeItem::from_terminal_using(&mut terminal, output_admission)
+    let item = OutcomeItem::from_terminal_using(
+        &mut terminal,
+        output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
+    )
         .expect("the original outcome projects under its request owner");
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("the actual produced terminal writes");
     if applicable {
-        assert!(
-            fsl_replay::read_outcome_document(&bytes).is_err(),
-            "the diagnostic grant requires the original request context"
-        );
+        assert!(matches!(
+            fsl_replay::read_outcome_document(&bytes),
+            Err(fsl_replay::OutcomeReadError::Diagnostics(
+                fsl_replay::DiagnosticReadError::ContextRequired
+            ))
+        ));
     }
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
@@ -619,24 +636,38 @@ fn with_strict_package_input<Output>(
         V2ReadLimits::fixture(),
     )
     .expect("strict package admission");
-    let mut budget = V2ReadLimits::fixture().native_join_budget();
-    let identities =
-        fsl_package::identity_rows(&emission, &admitted, &mut budget).expect("identity supply");
-    let equality =
-        fsl_package::equality_witness(&emission, &admitted, &mut budget).expect("equality supply");
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = V2ReadLimits::fixture().execution_resources(witness_bounds.cancel());
+    let identities = fsl_package::identity_rows(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("identity supply");
+    let equality = fsl_package::equality_witness(
+        &emission,
+        &admitted,
+        witness_bounds,
+        &witness_storage,
+    )
+    .expect("equality supply");
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("bare package supply");
-    let input = PackageModelInput::of(
+    let input = PackageModelInput::of_bounded(
         &bare,
         &case.documents.packages,
         ModelNormalizationLimits::default(),
+        witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     run(&input)
@@ -648,22 +679,6 @@ fn assert_source_and_package_shapes(
     expected: &[(&str, &str)],
     output_admission: &mut OutputAdmission,
 ) {
-    assert_shapes_with_source_work(
-        case,
-        model_name,
-        expected,
-        NATIVE_DIAGNOSTIC_WORK,
-        output_admission,
-    );
-}
-
-fn assert_shapes_with_source_work(
-    case: &Case,
-    model_name: MemoryModelName,
-    expected: &[(&str, &str)],
-    source_work: u64,
-    output_admission: &mut OutputAdmission,
-) {
     use fsl_eval::simulation::model::ModelSystem;
     use fsl_eval::simulation::protocol::{
         classify_package_accesses, Capacities, ClassificationMode, LoadBufferingShape,
@@ -673,7 +688,7 @@ fn assert_shapes_with_source_work(
     let selected = selection(model_name);
     let subject = case.subject(&selected);
     let (source, source_grant, source_applicable) =
-        case.diagnostic_terminal(|| case.subject(&selected), source_work, output_admission);
+        case.diagnostic_terminal(|| case.subject(&selected), output_admission);
     assert_eq!(source_applicable, model_name == Ra);
     let accesses = case.accesses(&selected);
     let transition = |node: &str| {
@@ -702,10 +717,15 @@ fn assert_shapes_with_source_work(
         package_subject.model.simulation.input = input.input();
         assert!(package_subject.model.simulation.source_package().is_none());
         let package_input = input.input();
-        let program = PackageProtocolProgram::new(&package_input, "SB", &selected)
+        let root = crate::route::TestRoot::new();
+        let mut ctx = root.exec();
+        let program = PackageProtocolProgram::new(&package_input, "SB", &selected, &ctx)
             .expect("package protocol program");
-        let model =
-            ModelSystem::new(package_subject.model.simulation.clone()).expect("package model");
+        let model = ModelSystem::new(
+            package_subject.model.simulation.clone(),
+            &mut crate::route::TestRoot::new().exec(),
+        )
+        .expect("package model");
         let capacities = Capacities::admit_input(&package_input, "SB", &subject.capacities)
             .expect("package capacities");
         let package_accesses = classify_package_accesses(
@@ -714,6 +734,7 @@ fn assert_shapes_with_source_work(
             &subject.over,
             ClassificationMode::Contracted,
             &capacities,
+            &mut ctx,
         )
         .expect("package contracted classification");
         assert_eq!(package_accesses.shared(), accesses.shared());
@@ -731,7 +752,6 @@ fn assert_shapes_with_source_work(
                     .expect("the actual package memory selection");
                 subject
             },
-            NATIVE_DIAGNOSTIC_WORK,
             output_admission,
         );
         assert_eq!(package_applicable, source_applicable);
@@ -781,6 +801,8 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{CrossCheck, CrossCheckRun, CrossCheckVerdict, OutcomeItem};
 
@@ -850,11 +872,15 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         assert_eq!(actual_warnings.len(), expected_warnings.len());
         for (actual, expected) in actual_warnings.iter().zip(&expected_warnings) {
             assert!(actual
-                .equal_using(expected, &mut output_admission)
+                .equal_using(expected, root.bounds())
                 .expect("the original request admits warning parity"));
         }
-        let wire =
-            OutcomeItem::wire_from_terminal_using(&disagreed, &mut output_admission).unwrap();
+        let wire = OutcomeItem::wire_from_terminal_using(
+            &disagreed,
+            &mut output_admission,
+            &fsl_foundation::identity_text::WireLimits::new(root.bounds(), exec.builder()),
+        )
+        .unwrap();
         assert_eq!(
             wire["accounting"]["warnings"],
             serde_json::to_value(expected_warnings).unwrap()
@@ -872,13 +898,15 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{
-        read_backend_provider_envelope, BoundExceeded, ProofResultRefusal,
-        RecordedWarning, ReplayLimits,
+        read_backend_provider_envelope, BoundExceeded, ProofResultRefusal, RecordedWarning,
+        ReplayLimits,
     };
 
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
     let settled = record(&case, Ra, &mut output_admission);
@@ -965,23 +993,30 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
         settled,
         RequestIndex::new(0),
         BackendId::new("en-1"),
-        &mut output_admission,
+        root.bounds(),
+        exec.builder(),
         |diagnostics| {
-            assert!(diagnostics.is_none(), "this warning route has no diagnostic stream");
+            assert!(
+                diagnostics.is_none(),
+                "this warning route has no diagnostic stream"
+            );
             None::<fsl_replay::RecordedDiagnosticStream>
         },
-    ).expect("the actual native proof retains its original value");
+    )
+    .expect("the actual native proof retains its original value");
     let mut original_value = terminal.into_value();
     for (index, (warnings, extra)) in candidates.into_iter().enumerate() {
         // Altered warning payloads exercise readback only. Their storage is
         // admitted by the same canonical native retention operation, without
         // replacing fields on the authentic model-check result.
         let (_, returned, value, source) = fsl_replay::RecordWarnings::from(warnings)
-            .try_split_with_value(original_value, &mut output_admission)
+            .try_split_with_value(original_value, root.bounds(), exec.builder())
             .expect("the same original owner admits this warning observation");
         original_value = returned;
         let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
-            RequestIndex::new(0), BackendId::new("en-1"), value,
+            RequestIndex::new(0),
+            BackendId::new("en-1"),
+            value,
         );
         if let Some(source) = source {
             terminal = terminal.with_retained_warnings(source);
@@ -1039,7 +1074,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
 )]
 #[test]
 fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
-    use filament_exact::{Cancel, Charge, ChargePoint, Integer, ScalarLimits};
+    use filament_exact::{Cancel, ValueLimits};
     use fsl_foundation::budget::{DiagnosticGrant, DiagnosticUsage};
 
     let schema =
@@ -1048,7 +1083,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
     for cap in [0, u64::MAX] {
         let grant = DiagnosticGrant {
             retained_bytes: cap,
-            scalar_limits: ScalarLimits {
+            scalar_limits: ValueLimits {
                 integer_bits: cap,
                 decimal_digits: cap,
                 scale_expansion: cap,
@@ -1057,40 +1092,41 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
                 normalized_scalars: cap,
                 unit_edges: cap,
                 value_occurrences: cap,
-                work_units: cap,
-                result_units: cap,
-                projection_bytes: cap,
             },
             max_candidates: cap,
         };
         let document = serde_json::to_value(grant).unwrap();
-        crate::provider_schema_support::assert_valid(&schema, &document, "native diagnostic grant");
+        let delivered =
+            crate::provider_schema_support::with_max_frontier_visits(document.clone(), cap);
+        crate::provider_schema_support::assert_valid(
+            &schema,
+            &delivered,
+            "native diagnostic grant",
+        );
         assert_eq!(document["retained_bytes"], cap.to_string());
         assert_eq!(
             document["expansion_limits"]["max_candidates"],
             cap.to_string()
         );
         let scalars = document["scalar_limits"].as_object().unwrap();
-        assert_eq!(scalars.len(), 11);
+        assert_eq!(scalars.len(), 8);
         assert!(scalars.values().all(|value| value == &cap.to_string()));
         assert_eq!(
             serde_json::from_value::<DiagnosticGrant>(document.clone()).unwrap(),
             grant
         );
         let mut malformed = document;
-        malformed["scalar_limits"]["work_units"] = serde_json::json!(cap);
-        assert!(!schema.is_valid(&malformed));
+        malformed["scalar_limits"]["integer_bits"] = serde_json::json!(cap);
+        let malformed_delivered =
+            crate::provider_schema_support::with_max_frontier_visits(malformed.clone(), cap);
+        assert!(!schema.is_valid(&malformed_delivered));
         assert!(serde_json::from_value::<DiagnosticGrant>(malformed).is_err());
 
         let owner = grant.budget(&Cancel::new());
         if cap > 0 {
             owner.retain(cap).expect("exact native retention charge");
-            owner
-                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(cap)))
-                .expect("exact native work charge");
         }
         let native_usage = owner.usage();
-        assert_eq!(native_usage.work_units, cap);
         assert_eq!(native_usage.retained_bytes, cap);
         let written = serde_json::to_value(native_usage).unwrap();
         crate::provider_schema_support::assert_valid(
@@ -1103,7 +1139,7 @@ fn native_diagnostic_grant_and_usage_conform_to_the_delivered_shared_schema() {
             native_usage
         );
         let mut malformed = written;
-        malformed["work_units"] = serde_json::json!(cap);
+        malformed["retained_bytes"] = serde_json::json!(cap);
         assert!(!usage_schema.is_valid(&malformed));
         assert!(serde_json::from_value::<DiagnosticUsage>(malformed).is_err());
     }
@@ -1262,16 +1298,19 @@ fn a_no_write_rmw_load_can_change_a_local_field_without_writing_shared_memory() 
     let system = case
         .system(&selection(Ra), RaMemory::default())
         .expect("RA system");
-    let initial = system.try_initial().expect("initial states").remove(0);
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states")
+        .remove(0);
     let forked = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("fork expansion")
         .successors
         .into_iter()
         .find_map(|(step, next)| (step.kind() == StepKind::Fork).then_some(next))
         .expect("the outer fork");
     let (step, after) = system
-        .successors(&forked)
+        .successors(&forked, &mut crate::route::TestRoot::new().exec())
         .expect("application expansion")
         .successors
         .into_iter()
@@ -1325,9 +1364,12 @@ fn load_buffering_does_not_promote_disabled_writer_backing_to_sharing() {
     let system = case
         .system(&selected, RaMemory::default())
         .expect("potential backing builds");
-    let initial = system.try_initial().expect("initial states").remove(0);
+    let initial = system
+        .try_initial(&mut crate::route::TestRoot::new().exec())
+        .expect("initial states")
+        .remove(0);
     let forked = system
-        .successors(&initial)
+        .successors(&initial, &mut crate::route::TestRoot::new().exec())
         .expect("fork expansion")
         .successors
         .into_iter()
@@ -1401,13 +1443,7 @@ fn load_buffering_rejects_acquire_applications_before_their_effects() {
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
     acquire_application_cases(|_, case, expected| {
-        assert_shapes_with_source_work(
-            case,
-            Ra,
-            expected,
-            1_000_000_000_000,
-            &mut output_admission,
-        );
+        assert_source_and_package_shapes(case, Ra, expected, &mut output_admission);
     });
 }
 
@@ -1448,6 +1484,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
     let mut execute = |retained_bytes: u64| {
         let certificate = fsl_analyze::model_check::protocol_certificate_request(
             case.subject(&selected),
+            &crate::route::TestRoot::new().exec(),
             case.temporal_clock_selections(),
             ModelCheckItem::DeadlockFreedom,
             None,
@@ -1455,6 +1492,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             None,
             None,
         )
+        .expect("the bounded certificate request does not stop")
         .expect("actual original protocol certificate identity");
         let cancel = Cancel::new();
         let grant = native_stream_test_grant(retained_bytes);
@@ -1483,7 +1521,6 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             assert_reservation_denied(stream.budget_stop());
             assert!(stream.warnings().is_empty());
             assert!(stream.point().is_none());
-            assert_eq!(stream.usage().work_units, 0);
             assert_eq!(stream.usage().retained_bytes, 0);
             assert!(!stream.has_later_preparation_stop());
             assert!(output.is_none(), "denied retention yields no token");
@@ -1506,7 +1543,7 @@ fn scoped_native_settlement_keeps_original_budget_stop_and_main_fields_after_lat
             assert_reservation_denied(stream.budget_stop());
         }
         assert_eq!(
-            cancel.tripped(),
+            cancel.cause(),
             None,
             "diagnostic cancellation has no main-verdict authority"
         );
@@ -1658,6 +1695,7 @@ fn assert_scoped_native_incomplete<'scope>(
 
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         subject(),
+        &crate::route::TestRoot::new().exec(),
         case.temporal_clock_selections(),
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -1665,9 +1703,9 @@ fn assert_scoped_native_incomplete<'scope>(
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("actual original request/certificate identity");
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
     let grant = native_stream_test_grant(0);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -1678,7 +1716,6 @@ fn assert_scoped_native_incomplete<'scope>(
         &diagnostics,
         output_admission,
     );
-    let settled_charges = cancel.charges();
     assert!(previous.is_none(), "no legacy collector ran");
     assert!(output.is_none(), "denied retention yields no token");
     let prepared = outcome
@@ -1695,7 +1732,6 @@ fn assert_scoped_native_incomplete<'scope>(
     assert!(raw.warnings().is_empty());
     assert!(raw.point().is_none());
     let usage = raw.usage();
-    assert_eq!(usage.work_units, 0);
     assert_eq!(usage.retained_bytes, 0);
     owner.cancel(CancelCause::Requested);
     drop(diagnostics);
@@ -1807,10 +1843,12 @@ fn assert_scoped_native_incomplete<'scope>(
     let bytes =
         fsl_analyze::analyze::document::test_support_prove_item(&terminal, &item, output_admission)
             .expect("actual produced outcome writes");
-    assert!(
-        fsl_replay::read_outcome_document(&bytes).is_err(),
-        "contextless read cannot admit diagnostic grant authority"
-    );
+    assert!(matches!(
+        fsl_replay::read_outcome_document(&bytes),
+        Err(fsl_replay::OutcomeReadError::Diagnostics(
+            fsl_replay::DiagnosticReadError::ContextRequired
+        ))
+    ));
     let read = fsl_replay::read_outcome_document_with_diagnostics(
         &bytes,
         ReplayLimits::default(),
@@ -1822,20 +1860,15 @@ fn assert_scoped_native_incomplete<'scope>(
     assert_eq!(item.get("load_buffering_diagnostics"), Some(&expected));
     assert!(item["record"].is_object());
     assert!(item["record"].get("load_buffering_diagnostics").is_none());
-    assert_eq!(
-        cancel.charges(),
-        settled_charges,
-        "consuming projection never polls the independently settled verdict"
-    );
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
 }
 
-/// Only the diagnostic owner receives the positive work grant.
+/// Only the diagnostic owner receives the positive value-limit grant.
 fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::DiagnosticGrant {
     use fsl_foundation::budget::DiagnosticGrant;
     DiagnosticGrant {
         retained_bytes,
-        scalar_limits: filament_exact::ScalarLimits {
+        scalar_limits: filament_exact::ValueLimits {
             integer_bits: 1_048_576,
             decimal_digits: 1_048_576,
             scale_expansion: 1_048_576,
@@ -1844,9 +1877,6 @@ fn native_stream_test_grant(retained_bytes: u64) -> fsl_foundation::budget::Diag
             normalized_scalars: 16_777_216,
             unit_edges: 1_048_576,
             value_occurrences: 16_777_216,
-            work_units: NATIVE_DIAGNOSTIC_WORK,
-            result_units: 16_777_216,
-            projection_bytes: 16_777_216,
         },
         max_candidates: 1_000_000,
     }
@@ -1904,6 +1934,7 @@ fn assert_scoped_native_storage_token<'scope>(
     let source = subject().model.simulation.source_package().is_some();
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         subject(),
+        &crate::route::TestRoot::new().exec(),
         case.temporal_clock_selections(),
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -1911,9 +1942,9 @@ fn assert_scoped_native_storage_token<'scope>(
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("actual source/package certificate request");
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
     let grant = native_stream_test_grant(268_435_456);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -1945,7 +1976,6 @@ fn assert_scoped_native_storage_token<'scope>(
     // Comparison copies occur AFTER real production and are never treated as
     // producer completion or funded copy evidence, just as in completed_shapes.
     let endpoints = original.warnings().to_vec();
-    let settled_charges = cancel.charges();
     // Deliberate adverse CALLER withholding of the real unused token. This is
     // not a claim that this successful actual producer omitted its reservation.
     let withheld = output.take();
@@ -1977,7 +2007,6 @@ fn assert_scoped_native_storage_token<'scope>(
     };
     assert_eq!(warnings, &endpoints);
     assert_eq!(*actual, usage);
-    assert_eq!(cancel.charges(), settled_charges);
     // Restore ONLY that same still-unused original token, by MOVE. No new
     // reservation/allowance/VM is invoked and no consumed token can be reused.
     refused.3 = withheld;
@@ -2008,8 +2037,7 @@ fn assert_scoped_native_storage_token<'scope>(
             .expect("the protocol retains its canonical stream"),
         recorded,
     ));
-    assert_eq!(cancel.charges(), settled_charges);
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
     // A terminal marker is a checked source link, not an absent stream.
     // Reuse this same retained record to make its link deliberately invalid.
     record.settlement =
@@ -2022,225 +2050,6 @@ fn assert_scoped_native_storage_token<'scope>(
         .protocol_load_buffering_diagnostics()
         .expect_err("a terminal source marker without its owner is invalid");
     assert_eq!(missing.request_index, record.request_index);
-}
-
-/// Withhold the paid output token from actual work denials. Recording must
-/// preserve the native diagnostic and allow one retry with that same token.
-#[trace("FR-226-AC-13", "FR-226-AC-16", "FSpec-FR-331-AC-80")]
-#[test]
-fn scoped_native_early_accounting_without_token_keeps_original_incomplete_and_main_record() {
-    let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let body = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
-    let case = Case::with_three_cells(&unit(&body));
-    let selected = selection(Ra);
-    assert_scoped_native_accounting_storage(
-        &case,
-        || case.subject(&selected),
-        &mut output_admission,
-    );
-    with_strict_package_input(&case, |input| {
-        assert_scoped_native_accounting_storage(
-            &case,
-            || {
-                let mut subject = case.subject(&selected);
-                subject.model.simulation.input = input.input();
-                assert!(subject.model.simulation.source_package().is_none());
-                let definition = subject
-                    .model
-                    .simulation
-                    .input
-                    .protocol_definition("SB")
-                    .expect("actual admitted package protocol");
-                subject.memory =
-                    fsl_eval::simulation::protocol::ResolvedMemory::resolve_definition(
-                        &definition,
-                        &selected,
-                    )
-                    .expect("same original strict Bare memory selection");
-                subject
-            },
-            &mut output_admission,
-        );
-    });
-}
-
-fn assert_scoped_native_accounting_storage<'scope>(
-    case: &'scope Case,
-    mut subject: impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
-    output_admission: &mut OutputAdmission,
-) {
-    // Same three-cell fixture as the funded storage control. Change only work.
-    for work_units in [0, 1_000_000_000] {
-        assert_work_denial(case, &mut subject, output_admission, work_units);
-    }
-}
-
-fn assert_work_denial<'scope>(
-    case: &'scope Case,
-    subject: &mut impl FnMut() -> fsl_eval::model_subject::ProtocolSubject<'scope>,
-    output_admission: &mut OutputAdmission,
-    work_units: u64,
-) {
-    use filament_exact::{Cancel, CancelCause, ChargePoint, Integer, LimitKind};
-    use fsl_eval::simulation::protocol::LoadBufferingDiagnostics;
-    use fsl_foundation::budget::{BudgetStop, DiagnosticStop, DiagnosticWarningStream};
-    let source = subject().model.simulation.source_package().is_some();
-    let certificate = fsl_analyze::model_check::protocol_certificate_request(
-        subject(),
-        case.temporal_clock_selections(),
-        ModelCheckItem::DeadlockFreedom,
-        None,
-        None,
-        None,
-        None,
-    )
-    .expect("actual original certificate request");
-    let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
-    let mut grant = native_stream_test_grant(268_435_456);
-    grant.scalar_limits.work_units = work_units;
-    let owner = grant.budget(&cancel);
-    let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-    let (record, outcome, previous, output) = case.scoped_diagnostic_record(
-        subject(),
-        certificate,
-        &cancel,
-        &diagnostics,
-        output_admission,
-    );
-    assert!(previous.is_none());
-    let Some(Ok(withheld)) = output else {
-        panic!("the producer reserves output before its first work charge");
-    };
-    assert!(!withheld.is_for_recording_observation());
-    let before_main = serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap())
-        .expect("actual independently prepared main outcome");
-    let original = record
-        .terminal_holder()
-        .expect("actual native terminal")
-        .load_buffering_diagnostics()
-        .expect("actual native RA field");
-    let Some(BudgetStop::Accounting(accounting)) = original.budget_stop() else {
-        panic!("actual first diagnostic work denial owns its Accounting record");
-    };
-    assert!(!original.is_complete());
-    assert!(original.warnings().is_empty());
-    assert!(original.point().is_none());
-    let usage = original.usage();
-    assert_eq!(usage, owner.usage());
-    let next = accounting.next_charge.clone();
-    let reservation = fsl_replay::DiagnosticStreamReservation::retained_bytes();
-    if work_units == 0 {
-        assert_eq!(usage.work_units, 0);
-        assert_eq!(usage.retained_bytes, reservation);
-        assert_eq!(next, Integer::from(1_u64));
-    } else {
-        let (consumed, retained, attempted) = if source {
-            (996_989_820, 717_073, 3_790_598_u64)
-        } else {
-            (996_371_474, 785_496, 81_528_192_u64)
-        };
-        assert_eq!(usage.work_units, consumed);
-        assert_eq!(usage.retained_bytes, retained);
-        assert_eq!(next, Integer::from(attempted));
-        assert!(next > Integer::from(work_units - usage.work_units));
-    }
-    let assert_original = |stop: &filament_exact::Incomplete| {
-        assert_eq!(stop.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(stop.limit, work_units);
-        assert_eq!(stop.consumed, usage.work_units);
-        assert_eq!(stop.charge_point, ChargePoint::GraphEdge);
-        assert_eq!(stop.next_charge, next);
-    };
-    assert_original(accounting);
-    let settled_charges = cancel.charges();
-    owner.cancel(CancelCause::Requested);
-    drop(diagnostics);
-    drop(owner);
-    let native =
-        fsl_analyze::analyze::try_project_native_protocol_record((record, outcome, previous, None))
-            .unwrap_or_else(|_| panic!("original nonnegative Accounting record projects by move"));
-    let mut native = match fsl_analyze::analyze::try_record_native_protocol_record(native) {
-        Err(original) => original,
-        Ok(_) => {
-            panic!("Accounting must not be treated as universally fixed, allocation-free data")
-        }
-    };
-    assert!(native.2.is_none());
-    assert!(
-        native.3.is_none(),
-        "no new grant, reservation or output token"
-    );
-    assert!(native
-        .0
-        .protocol_check
-        .as_ref()
-        .unwrap()
-        .load_buffering_diagnostics()
-        .is_none());
-    let original = native
-        .0
-        .terminal_holder()
-        .expect("same retained native terminal")
-        .load_buffering_diagnostics()
-        .expect("same canonical native stream on storage refusal");
-    let DiagnosticWarningStream::Incomplete {
-        cause,
-        warnings,
-        usage: actual,
-    } = original
-    else {
-        panic!("original early work denial remains native Incomplete");
-    };
-    assert!(warnings.is_empty());
-    assert_eq!(*actual, usage);
-    assert!(
-        !cause.is_fixed_storage(),
-        "actual original owner policy for Accounting"
-    );
-    let Some(DiagnosticStop::Budget(BudgetStop::Accounting(accounting))) = cause.native_stop()
-    else {
-        panic!("same original typed Accounting cause, not a later storage/cancellation cause");
-    };
-    assert_original(accounting);
-    assert_eq!(
-        serde_json::to_value(native.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
-        before_main
-    );
-    assert_eq!(cancel.charges(), settled_charges);
-    native.3 = Some(Ok(withheld));
-    let (record, outcome, previous, output) =
-        fsl_analyze::analyze::try_record_native_protocol_record(native)
-            .unwrap_or_else(|_| panic!("the original reservation admits this accounting stop"));
-    assert!(previous.is_none());
-    assert!(output.is_none(), "the reservation was consumed once");
-    let recorded = record
-        .protocol_load_buffering_diagnostics()
-        .expect("the terminal link resolves")
-        .expect("the same recorded diagnostic");
-    let DiagnosticWarningStream::Incomplete {
-        cause,
-        warnings,
-        usage: actual,
-    } = recorded.native()
-    else {
-        panic!("retry must preserve the diagnostic stop");
-    };
-    assert!(warnings.is_empty());
-    assert_eq!(*actual, usage);
-    let Some(DiagnosticStop::Budget(BudgetStop::Accounting(accounting))) = cause.native_stop()
-    else {
-        panic!("retry must retain the original accounting cause");
-    };
-    assert_original(accounting);
-    assert_eq!(
-        serde_json::to_value(outcome.as_ref().unwrap().as_ref().unwrap()).unwrap(),
-        before_main
-    );
-    assert_eq!(cancel.charges(), settled_charges);
-    assert_eq!(cancel.tripped(), None);
 }
 
 /// Source-only: the original strict Reader has no protocol-reference body arm.
@@ -2269,6 +2078,7 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
     let selected = selection(Ra);
     let certificate = fsl_analyze::model_check::protocol_certificate_request(
         case.subject(&selected),
+        &crate::route::TestRoot::new().exec(),
         case.temporal_clock_selections(),
         ModelCheckItem::DeadlockFreedom,
         None,
@@ -2276,9 +2086,9 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
         None,
         None,
     )
+    .expect("the bounded certificate request does not stop")
     .expect("actual original Source/certificate subject");
     let cancel = Cancel::new();
-    let _polls = cancel.count_charges();
     let grant = native_stream_test_grant(268_435_456);
     let owner = grant.budget(&cancel);
     let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
@@ -2334,7 +2144,6 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
         serde_json::to_value(original.point().unwrap()).expect("actual prepared point writer");
     let usage = original.usage();
     let had_output = output.is_some();
-    let settled_charges = cancel.charges();
     owner.cancel(CancelCause::Deadline);
     drop(diagnostics);
     drop(owner);
@@ -2382,14 +2191,13 @@ fn scoped_native_raw_family_keeps_original_refusal_prefix_point_and_projection_e
         serde_json::to_value(original.1.as_ref().unwrap().as_ref().unwrap()).unwrap(),
         main
     );
-    assert_eq!(cancel.charges(), settled_charges);
-    assert_eq!(cancel.tripped(), None);
+    assert_eq!(cancel.cause(), None);
 }
 
 fn assert_native_warnings(
     actual: &[RecordWarning],
     expected: &[RecordWarning],
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    _output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) {
     use fsl_replay::{shared_wire::TransitionIdentity, RecordedWarningView};
     fn view(warning: &RecordWarning) -> RecordedWarningView<TransitionIdentity<'_>> {
@@ -2403,9 +2211,10 @@ fn assert_native_warnings(
         }
     }
     assert_eq!(actual.len(), expected.len());
+    let root = crate::route::TestRoot::new();
     for (actual, expected) in actual.iter().zip(expected) {
         assert!(view(actual)
-            .equal_using(&view(expected), output_owner)
+            .equal_using(&view(expected), root.bounds())
             .expect("the same parent request admits native warning comparison"));
     }
 }

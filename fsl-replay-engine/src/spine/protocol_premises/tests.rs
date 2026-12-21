@@ -3,17 +3,19 @@
 //! package, read only through `fsl_package::protocol_view` (ADR-036 PA-3,
 //! PA-6).
 
-use crate::protocol_analysis::{
-    choice_premises, pair_channels, CapacityPremise, DeliveryPremise,
-    OrderingPremise, OverflowPremise, PremiseRefusal,
-};
 use super::protocol_premises_from_view;
-use crate::config_version_fixture::{config_version_domain_document, CONFIG_VERSION_PACKAGE_IDENTITY};
-use ix_trace_rs::trace;
+use crate::config_version_fixture::{
+    config_version_domain_document, CONFIG_VERSION_PACKAGE_IDENTITY,
+};
+use crate::protocol_analysis::{
+    choice_premises, pair_channels, CapacityPremise, DeliveryPremise, OrderingPremise,
+    OverflowPremise, PremiseRefusal,
+};
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
 };
 use fsl_package::protocol_view::protocol_view;
+use ix_trace_rs::trace;
 
 fn text() -> String {
     format!(
@@ -43,7 +45,12 @@ fn text() -> String {
 fn admitted() -> Box<CheckedPackageV2> {
     let text = text();
     let domain_document = config_version_domain_document();
-    let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
+    let packages = fsl_model_intake::package_input(
+        [domain_document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .unwrap();
     let compiled = crate::clause_compile_fixture::compose(
         crate::clause_request_fixture::source(),
         "clause-run-fixture",
@@ -51,7 +58,8 @@ fn admitted() -> Box<CheckedPackageV2> {
         &packages,
         &fsl_replay_spine::spine::DependencyInput::default(),
         fsl_replay_spine::spine::SpineLimits::default(),
-    ).expect("the ConfigVersion unit compiles");
+    )
+    .expect("the ConfigVersion unit compiles");
     let emission = fsl_package::emit(
         &compiled.package,
         &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())

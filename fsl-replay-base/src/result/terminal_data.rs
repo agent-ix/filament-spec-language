@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plain terminal-result data shared by engine owners.
 
-use filament_exact::{CancelCause, Integer, LimitKind, Rational};
 use crate::limits::statistical_limits::StatisticalLimit;
+use filament_exact::{CancelCause, Integer, Rational, Stop};
 use ix_trace_rs::implements;
 
 /// The limit a stopped EN-1, EN-2, EN-3 or EN-5 run reached, by the request
@@ -48,11 +48,6 @@ pub enum ModelCheckLimit {
     /// EN-5 region product constraint constant; setting
     /// `exact_prob.max_clock_cap`.
     ExactProbMaxClockCap,
-    /// The subject's evaluation meter budget.
-    EvaluationMeter {
-        /// The denied accounting counter.
-        counter: LimitKind,
-    },
     /// The subject's `ExpansionLimits::max_candidates`.
     MaxCandidates,
     /// FR-250: a hybrid solver's step budget.
@@ -117,6 +112,9 @@ pub enum ModelCheckLimit {
     /// The retained-byte allowance of one analysis item; setting
     /// `analysis.retained_bytes`.
     AnalysisRetainedBytes,
+    /// FR-255-AC-74: the certificate checker's retained and working bytes;
+    /// setting `storage.checker_bytes`.
+    StorageCheckerBytes,
     /// FSpec FR-415's `max_task_product_work`: product nodes a bounded
     /// task-product search expands; setting `temporal.limits.max_task_product_work`.
     TaskProductWork,
@@ -192,8 +190,18 @@ pub struct IdleTailUndecided {
 }
 
 /// A reduced exact rational with FR-331's decimal-string JSON form.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct ExactRational(pub(crate) Rational);
+#[derive(Debug, Eq, Hash, PartialEq)]
+pub struct ExactRational(pub(crate) Box<ExactRationalParts>);
+
+/// A rational value and its canonical decimal spellings, made under the
+/// constructing route's bounds so the record writes without a second
+/// bounded pass.
+#[derive(Debug, Eq, Hash, PartialEq)]
+pub(crate) struct ExactRationalParts {
+    pub(crate) value: Rational,
+    pub(crate) numerator: String,
+    pub(crate) denominator: String,
+}
 
 /// A semantic-incomplete cause retained in its original predicate outcome.
 #[derive(Debug)]
@@ -209,9 +217,7 @@ pub enum IncompleteCause {
     /// The same original cause retained by its shared predicate outcome.
     RetainedFamilySemanticIncomplete(RetainedClauseSemanticIncomplete),
     /// An already shared native cause moved from the producing request.
-    SharedFamilySemanticIncomplete(
-        std::sync::Arc<fsl_foundation::semantic_incomplete::SemanticIncomplete>,
-    ),
+    SharedFamilySemanticIncomplete(fsl_foundation::semantic_incomplete::SharedSemanticIncomplete),
     /// The run exceeded its configured time budget.
     TimedOut,
     /// The run was cancelled before it produced a result.
@@ -219,6 +225,15 @@ pub enum IncompleteCause {
         /// The caller-owned cancellation handle's FR-276 cause.
         source: CancelCause,
     },
+    /// A bound, deadline or cancellation stopped the run (FR-286): it has no
+    /// verdict, and the record names the setting that raises the bound.
+    Stopped {
+        /// The common stop record.
+        stop: Box<fsl_foundation::stop_record::StopRecord>,
+    },
+    /// The original kernel stop when it cannot be represented by the common
+    /// route stop record. It remains incomplete and is never a verdict.
+    KernelStopped(Stop),
     /// The run exhausted a configured resource bound before completing.
     ResourceExhausted,
     /// FR-127: an EN-1 run reached one of its named limits before it

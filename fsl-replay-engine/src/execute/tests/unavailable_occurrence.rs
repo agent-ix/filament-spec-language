@@ -181,12 +181,11 @@ fn whole_source_forms_are_incomplete_and_value_free_forms_complete() {
     assert_eq!(completed("size(s) = 9", &[Some(1), U]), Category::Violation);
 }
 
-/// FSpec FR-145-AC-15: the incomplete outcome is charged the visit of the
-/// unavailable occurrence and nothing after it.
+/// FSpec FR-145-AC-15: unavailable occurrences produce an incomplete result.
 #[trace("FSpec-TC-1483", "FSpec-FR-145-AC-15")]
 #[test]
-#[ignore = "STD-652: the unavailable-occurrence incomplete outcome and its charges are not implemented yet"]
-fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
+#[ignore = "STD-652: the incomplete outcome is not implemented; QSL-4939 section 7 removes charge assertions"]
+fn unavailable_occurrences_produce_incomplete_results() {
     let early = replay_witness(
         &predicate("forall(x in s: x = 2)"),
         &[sequence(&[U, Some(1)])],
@@ -199,8 +198,4 @@ fn the_incomplete_outcome_charges_the_visit_and_no_retain() {
     .expect("the replay runs");
     assert_eq!(early.category(), Category::Incomplete);
     assert_eq!(late.category(), Category::Incomplete);
-    // One visit is charged at `u` on `[u, 1]`; on `[2, u]` the visit and the
-    // predicate of `2` come first.
-    assert!(early.charges().work_units > 0);
-    assert!(late.charges().work_units > early.charges().work_units);
 }

@@ -69,7 +69,9 @@ pub(crate) fn history_domain_document() -> Vec<u8> {
 
 pub(crate) fn packages() -> fsl_semantics::model::intake::ModelPackageInput {
     let document = history_domain_document();
-    fsl_model_intake::package_input([document.as_slice()]).unwrap()
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input([document.as_slice()], fixture.bounds(), fixture.storage())
+        .unwrap()
 }
 
 pub(crate) fn unit_text() -> String {

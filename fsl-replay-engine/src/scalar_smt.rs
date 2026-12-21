@@ -10,13 +10,14 @@ use filament_checked::node::{
     Arithmetic, CheckedLiteral, Connective, IntegerDivisionOperator, NodeKind, OrderedKind,
 };
 use filament_checked::CheckedNode;
-use filament_exact::{Cancel, Integer, NodeKey, OrderingOperator, Value};
+use filament_exact::{NodeKey, OrderingOperator, Stop, Value};
 use filament_semantic_value::declaration::EqualityOperator;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use self::script::{Comparison, Script, Sort, Term};
+use self::script::{Comparison, IntLiteral, Script, Sort, Term};
 use crate::value_check::{ClaimForm, ParameterDomain, ValueTarget};
 use fsl_eval::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEncodingRefusal};
 
@@ -27,12 +28,17 @@ use fsl_eval::smt::{ExpressionLocus, Measure, Refusal, SmtEncodingLimits, SmtEnc
 #[derive(Clone)]
 pub struct ScalarSmtQuery {
     function: String,
-    bytes: Arc<[u8]>,
+    bytes: filament_exact::StorageBox<QueryBytes>,
     claim: OccurrenceKey,
     parameters: Arc<[NodeKey]>,
     operation: ScalarSmtOperation,
     binding: Arc<()>,
     target_binding: Arc<()>,
+}
+
+struct QueryBytes {
+    bytes: Vec<u8>,
+    _storage: filament_exact::StorageLease,
 }
 
 /// The authentic integer operation at a scalar query's selected occurrence.
@@ -49,7 +55,7 @@ pub enum ScalarSmtOperation {
 impl ScalarSmtQuery {
     /// The exact canonical UTF-8 SMT-LIB bytes for this query.
     pub fn bytes(&self) -> &[u8] {
-        &self.bytes
+        &self.bytes.bytes
     }
 
     /// The selected source occurrence whose definedness this query checks.
@@ -95,12 +101,13 @@ pub enum ScalarSmtEncodingRefusal {
     /// total-linear div/rem/mod fragment.
     #[error(transparent)]
     Unsupported(#[from] SmtEncodingRefusal),
-    /// The original request owner refused encoding work or retained bytes.
+    /// The request owner refused the projected query.
     #[error("output admission refused: {0:?}")]
     OutputAdmission(OutputAdmissionFailure),
-    /// Encoding stopped when the caller cancelled.
-    #[error("scalar SMT encoding was cancelled")]
-    Cancelled,
+    /// The kernel stopped encoding under the route's bounds: a cancellation,
+    /// a deadline, a value limit or a storage limit.
+    #[error("scalar SMT encoding stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 enum ScalarTerm {
@@ -124,11 +131,11 @@ pub fn encode_scalar_smt_query(
     target: &ValueTarget<'_>,
     limits: &SmtEncodingLimits,
     owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<ScalarSmtQuery, ScalarSmtEncodingRefusal> {
-    if cancel.cause().is_some() {
-        return Err(ScalarSmtEncodingRefusal::Cancelled);
-    }
+    ctx.bounds()
+        .poll()
+        .map_err(ScalarSmtEncodingRefusal::Stopped)?;
     if target.form() != ClaimForm::ScalarOperation {
         return Err(unsupported("non-scalar claim", target, 0));
     }
@@ -145,12 +152,9 @@ pub fn encode_scalar_smt_query(
     )];
     let mut selected = None;
     while let Some((node, path)) = pending.pop() {
-        if cancel.cause().is_some() {
-            return Err(ScalarSmtEncodingRefusal::Cancelled);
-        }
-        owner
-            .admit_work(1)
-            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+        ctx.bounds()
+            .poll()
+            .map_err(ScalarSmtEncodingRefusal::Stopped)?;
         let exact_node = graph.node_key(node) == Some(target.claim().node())
             && node.location() == occurrence_location;
         if exact_node {
@@ -193,7 +197,7 @@ pub fn encode_scalar_smt_query(
             division.id().index(),
         ));
     }
-    validate_fragment(root, division, target, owner, cancel)?;
+    validate_fragment(root, division, target, ctx)?;
     let parameters = target.parameters();
     let parameter_count = u64::try_from(parameters.len()).unwrap_or(u64::MAX);
     if parameter_count > limits.max_constants {
@@ -209,12 +213,9 @@ pub fn encode_scalar_smt_query(
     let mut script = Script::with_max_bytes(limits.max_script_bytes);
     let mut assumptions = Vec::new();
     for (index, parameter) in parameters.iter().enumerate() {
-        if cancel.cause().is_some() {
-            return Err(ScalarSmtEncodingRefusal::Cancelled);
-        }
-        owner
-            .admit_work(1)
-            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+        ctx.bounds()
+            .poll()
+            .map_err(ScalarSmtEncodingRefusal::Stopped)?;
         match parameter.domain() {
             ParameterDomain::Boolean => script.declare(&format!("p{index}"), Sort::Bool),
             ParameterDomain::Unbounded => script.declare(&format!("p{index}"), Sort::Int),
@@ -222,9 +223,12 @@ pub fn encode_scalar_smt_query(
                 script.declare(&format!("p{index}"), Sort::Int);
                 let value = Term::constant(format!("p{index}"));
                 assumptions.push(Term::all([
-                    Term::Int(interval.lower().clone())
+                    Term::Int(literal(interval.lower(), ctx)?)
                         .compare(Comparison::LessOrEqual, value.clone()),
-                    value.compare(Comparison::LessOrEqual, Term::Int(interval.upper().clone())),
+                    value.compare(
+                        Comparison::LessOrEqual,
+                        Term::Int(literal(interval.upper(), ctx)?),
+                    ),
                 ]));
             }
             ParameterDomain::Integers(None) => {
@@ -254,7 +258,7 @@ pub fn encode_scalar_smt_query(
                 )
             })?;
         for prefix in ancestor.children_iter().take(child_position) {
-            let prefix_term = encode_term(prefix, graph, parameters, target, &mut locals, 0)?;
+            let prefix_term = encode_term(prefix, graph, parameters, target, &mut locals, ctx, 0)?;
             if !matches!(prefix_term, ScalarTerm::Boolean(_) | ScalarTerm::Integer(_)) {
                 return Err(unsupported(
                     "non-scalar evaluation prefix",
@@ -275,6 +279,7 @@ pub fn encode_scalar_smt_query(
                     parameters,
                     target,
                     &mut locals,
+                    ctx,
                     0,
                 )?;
                 let ScalarTerm::Boolean(condition) = condition else {
@@ -309,6 +314,7 @@ pub fn encode_scalar_smt_query(
                     parameters,
                     target,
                     &mut locals,
+                    ctx,
                     0,
                 )?;
                 let ScalarTerm::Boolean(left) = left else {
@@ -327,6 +333,7 @@ pub fn encode_scalar_smt_query(
                     parameters,
                     target,
                     &mut locals,
+                    ctx,
                     0,
                 )?;
                 let ScalarTerm::Boolean(left) = left else {
@@ -345,6 +352,7 @@ pub fn encode_scalar_smt_query(
                     parameters,
                     target,
                     &mut locals,
+                    ctx,
                     0,
                 )?;
                 let ScalarTerm::Boolean(left) = left else {
@@ -369,13 +377,22 @@ pub fn encode_scalar_smt_query(
                     parameters,
                     target,
                     &mut locals,
+                    ctx,
                     0,
                 )?;
                 locals.push((*slot, value));
             }
         }
     }
-    let dividend = encode_term(dividend_node, graph, parameters, target, &mut locals, 0)?;
+    let dividend = encode_term(
+        dividend_node,
+        graph,
+        parameters,
+        target,
+        &mut locals,
+        ctx,
+        0,
+    )?;
     if !matches!(dividend, ScalarTerm::Integer(_)) {
         return Err(unsupported(
             "non-integer dividend",
@@ -383,7 +400,7 @@ pub fn encode_scalar_smt_query(
             division.id().index(),
         ));
     }
-    let divisor = encode_term(right, graph, parameters, target, &mut locals, 0)?;
+    let divisor = encode_term(right, graph, parameters, target, &mut locals, ctx, 0)?;
     let ScalarTerm::Integer(divisor) = divisor else {
         return Err(unsupported(
             "non-integer divisor",
@@ -393,7 +410,7 @@ pub fn encode_scalar_smt_query(
     };
     let mut assertion = assumptions;
     assertion.extend(path_terms);
-    assertion.push(divisor.equal(Term::Int(Integer::zero())));
+    assertion.push(divisor.equal(Term::Int(IntLiteral::zero())));
     script.assert(&Term::all(assertion));
     if script.closing_command_exceeded() {
         return Err(unsupported(
@@ -403,12 +420,21 @@ pub fn encode_scalar_smt_query(
         ));
     }
     owner
-        .admit_output_bytes(script.rendered_len())
+        .admit_projected_nodes(1)
         .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
-    if cancel.cause().is_some() {
-        return Err(ScalarSmtEncodingRefusal::Cancelled);
-    }
-    let bytes: Arc<[u8]> = Arc::from(script.render());
+    ctx.bounds()
+        .poll()
+        .map_err(ScalarSmtEncodingRefusal::Stopped)?;
+    let held = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(script.rendered_len()))
+        .map_err(ScalarSmtEncodingRefusal::Stopped)?;
+    let bytes = filament_exact::StorageBox::admitted(
+        QueryBytes { bytes: script.render(), _storage: held },
+        ctx.bounds(),
+        ctx.builder(),
+    )
+    .map_err(ScalarSmtEncodingRefusal::Stopped)?;
     let parameter_nodes: Arc<[NodeKey]> = parameters
         .iter()
         .map(|parameter| parameter.node())
@@ -428,21 +454,25 @@ pub fn encode_scalar_smt_query(
     })
 }
 
+/// `value` as a script literal, rendered under the route's bounds.
+fn literal(
+    value: &filament_exact::Integer,
+    ctx: &EvalContext<'_>,
+) -> Result<IntLiteral, ScalarSmtEncodingRefusal> {
+    IntLiteral::of(value, ctx.bounds(), ctx.builder()).map_err(ScalarSmtEncodingRefusal::Stopped)
+}
+
 fn validate_fragment(
     root: CheckedNode<'_>,
     selected: CheckedNode<'_>,
     target: &ValueTarget<'_>,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
+    ctx: &EvalContext<'_>,
 ) -> Result<(), ScalarSmtEncodingRefusal> {
     let mut pending = vec![root];
     while let Some(node) = pending.pop() {
-        if cancel.cause().is_some() {
-            return Err(ScalarSmtEncodingRefusal::Cancelled);
-        }
-        owner
-            .admit_work(1)
-            .map_err(ScalarSmtEncodingRefusal::OutputAdmission)?;
+        ctx.bounds()
+            .poll()
+            .map_err(ScalarSmtEncodingRefusal::Stopped)?;
         let allowed = match node.kind() {
             NodeKind::Literal(_)
             | NodeKind::Local(_)
@@ -484,6 +514,7 @@ fn encode_term(
     parameters: &[crate::value_check::TargetParameter],
     target: &ValueTarget<'_>,
     locals: &mut Vec<(usize, ScalarTerm)>,
+    ctx: &EvalContext<'_>,
     depth: usize,
 ) -> Result<ScalarTerm, ScalarSmtEncodingRefusal> {
     if depth > 4096 {
@@ -495,7 +526,15 @@ fn encode_term(
     }
     macro_rules! child {
         ($id:expr) => {
-            encode_term(node.at($id), graph, parameters, target, locals, depth + 1)
+            encode_term(
+                node.at($id),
+                graph,
+                parameters,
+                target,
+                locals,
+                ctx,
+                depth + 1,
+            )
         };
     }
     match node.kind() {
@@ -503,7 +542,7 @@ fn encode_term(
             Ok(ScalarTerm::Boolean(Term::literal(*value)))
         }
         NodeKind::Literal(CheckedLiteral(Value::Integer(value))) => {
-            Ok(ScalarTerm::Integer(Term::Int(value.clone())))
+            Ok(ScalarTerm::Integer(Term::Int(literal(value, ctx)?)))
         }
         NodeKind::Local(_) => {
             if let NodeKind::Local(slot) = node.kind() {

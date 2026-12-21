@@ -5,6 +5,8 @@
 pub mod claims;
 #[path = "../support/world.rs"]
 mod shared_world;
+#[path = "../support/route.rs"]
+mod route;
 
 mod analyze_cli_support;
 #[allow(
@@ -39,4 +41,3 @@ mod timed_world;
 #[path = "../support/units.rs"]
 mod units;
 
-use fsl_replay::spine::default_accounting as units_default_accounting;

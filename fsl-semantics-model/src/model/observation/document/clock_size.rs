@@ -3,12 +3,13 @@
 
 use super::{admission_record, bound_refusal, collection_envelope_refusal, AdmissionRecordExt};
 use crate::model::observation::{
-    AdmissionRecord, ClockSnapshotShape, PathStep, RawForm, RawRecord,
+    completed, ClockSnapshotShape, PathStep, RawForm, RawRecord, RecordFailure,
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::timed::{ClockCollectionShape, ClockPlaceStep};
 use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer, Value, ValueType,
+    Bounds, CardinalityBound, CollectionKind, CollectionType, FieldValue, Integer, Stop,
+    StorageBudget, Value, ValueType,
 };
 use fsl_foundation::diagnostic::Code;
 use ix_trace_rs::implements;
@@ -45,11 +46,20 @@ impl<'a> Capture<'a> {
         .then_some(self.member)
     }
 
-    pub(super) fn align(&mut self, original: &[usize]) {
-        self.elements = original
-            .iter()
-            .map(|index| self.elements[*index].clone())
-            .collect();
+    pub(super) fn align(
+        &mut self,
+        original: &[usize],
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), Stop> {
+        let mut aligned = Vec::with_capacity(original.len());
+        for index in original {
+            if let Some(element) = self.elements.get(*index) {
+                aligned.push(element.checked_copy(bounds, storage)?);
+            }
+        }
+        self.elements = aligned;
+        Ok(())
     }
 
     #[implements("FR-106-AC-15", "FR-230-AC-67")]
@@ -57,7 +67,9 @@ impl<'a> Capture<'a> {
         &mut self,
         path: &[PathStep],
         record: RawRecord<'_>,
-    ) -> Result<(), AdmissionRecord> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<(), RecordFailure> {
         let Some(member) = self.member_at(path) else {
             return Ok(());
         };
@@ -68,35 +80,60 @@ impl<'a> Capture<'a> {
                 admission_record(Code::InvalidRuntimeInput, "missing-member")
                     .with("member", member)
                     .with("field", member)
-                    .at(member_path),
+                    .at(member_path)
+                    .into(),
             );
         };
-        let shape = collection(raw.form(), self.slot, self.selected.presence, member_path)
-            .map_err(|record| record.with("field", member))?;
+        let shape = collection(
+            raw.form(),
+            self.slot,
+            self.selected.presence,
+            member_path,
+            bounds,
+            storage,
+        )
+        .map_err(|failure| failure.with("field", member))?;
         self.elements.push(shape);
         Ok(())
     }
 
-    pub(super) fn finish(self, data: &FieldValue) -> Option<(DeclarationKey, Value)> {
+    pub(super) fn finish(
+        self,
+        data: &FieldValue,
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<(DeclarationKey, Value)>, Stop> {
         let element = if self.selected.presence {
-            ValueType::collection(CollectionType::new(
-                CollectionKind::Sequence,
-                ValueType::Boolean,
-                None,
-            ))
+            presence_bits_type(bounds, storage)?
         } else {
             ValueType::Integer
         };
         let value = match data {
-            FieldValue::Present(Value::Collection(_)) => filament_exact::from_admitted(
-                CollectionType::new(CollectionKind::Sequence, element, None),
-                self.elements,
-            ),
-            FieldValue::Absent => filament_exact::OptionValue::none(element),
-            _ => return None,
+            FieldValue::Present(Value::Collection(_)) => {
+                let sequence = CollectionType::new(CollectionKind::Sequence, element, None);
+                completed(filament_exact::form_grouped(
+                    &sequence,
+                    self.elements,
+                    bounds,
+                    storage,
+                ))?
+            }
+            FieldValue::Absent => completed(filament_exact::OptionValue::construct_admitted(
+                element, None, bounds, storage,
+            ))?,
+            _ => return Ok(None),
         };
-        Some((self.selected.cell.clone(), value))
+        Ok(Some((self.selected.cell.clone(), value)))
     }
+}
+
+/// `Sequence<Boolean>`: one occupancy bit per held element, in element order.
+fn presence_bits_type(bounds: &Bounds, storage: &StorageBudget) -> Result<ValueType, Stop> {
+    ValueType::collection(
+        CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None),
+        bounds,
+        storage,
+    )
 }
 
 /// Each completed record owns one occurrence. Sorting the collection moves
@@ -117,7 +154,9 @@ fn collection(
     shape: ClockCollectionShape,
     optional: bool,
     path: Vec<PathStep>,
-) -> Result<Value, AdmissionRecord> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Value, RecordFailure> {
     let kind = match (shape.ordered(), shape.unique()) {
         (true, false) => CollectionKind::Sequence,
         (true, true) => CollectionKind::OrderedSet,
@@ -125,10 +164,14 @@ fn collection(
         (false, false) => CollectionKind::Bag,
     };
     if let Some(refusal) = collection_envelope_refusal(form, kind) {
-        return Err(refusal.at(path));
+        return Err(refusal.at(path).into());
     }
     let RawForm::Collection(_, items) = form else {
-        return Err(admission_record(Code::InvalidRuntimeInput, "wrong-value-kind").at(path));
+        return Err(
+            admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
+                .at(path)
+                .into(),
+        );
     };
     let bound = shape
         .max()
@@ -141,14 +184,16 @@ fn collection(
                 .with("collection", super::collection_tag(kind))
                 .with("count", count.to_string())
                 .with("minimum", shape.min().to_string())
-                .at(path),
+                .at(path)
+                .into(),
         );
     }
     if let Some(refusal) = bound_refusal(&ty, count) {
-        return Err(refusal.at(path));
+        return Err(refusal.at(path).into());
     }
     let mut bits = Vec::new();
     for (index, item) in items.iter().enumerate() {
+        bounds.poll()?;
         let form = item.form();
         let present = match (optional, form) {
             (true, RawForm::Absent) => false,
@@ -158,7 +203,9 @@ fn collection(
                 let mut bad = path;
                 bad.push(PathStep::Index(index));
                 return Err(
-                    admission_record(Code::InvalidRuntimeInput, "wrong-value-kind").at(bad),
+                    admission_record(Code::InvalidRuntimeInput, "wrong-value-kind")
+                        .at(bad)
+                        .into(),
                 );
             }
         };
@@ -167,7 +214,12 @@ fn collection(
         }
     }
     if optional {
-        Ok(filament_exact::from_admitted(ty, bits))
+        // The bits keep the element order of the clock collection, whatever
+        // its kind: they are positional evidence, not a set of booleans.
+        let sequence = CollectionType::new(CollectionKind::Sequence, ValueType::Boolean, None);
+        Ok(completed(filament_exact::form_grouped(
+            &sequence, bits, bounds, storage,
+        ))?)
     } else {
         Ok(Value::Integer(Integer::from(count)))
     }

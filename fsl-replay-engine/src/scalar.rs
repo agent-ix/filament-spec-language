@@ -13,12 +13,16 @@
 use ix_trace_rs::implements;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_foundation::diagnostic::Code;
-use filament_exact::{Incomplete, Outcome, Refusal, Value};
+use filament_exact::{Outcome, Refusal, SemanticStop, Stop, Value};
 pub use fsl_replay_base::proof_result::scalar_agreement::*;
 
 #[implements("FR-357-AC-10")]
-pub(crate) fn scalar_agreement(claim: ScalarClaim, outcome: ScalarOutcome) -> Result<ScalarAgreement, ScalarOutcome> {
-    ScalarAgreement::compare(claim, outcome)
+pub(crate) fn scalar_agreement(
+    claim: ScalarClaim,
+    outcome: ScalarOutcome,
+    w: &fsl_foundation::identity_text::WireLimits<'_>,
+) -> Result<Result<ScalarAgreement, ScalarOutcome>, Stop> {
+    ScalarAgreement::compare(claim, outcome, w)
 }
 
 
@@ -48,10 +52,11 @@ pub enum GeneratedFault {
 }
 
 
-/// An exact scalar evaluation: its outcome, or the limit it reached.
+/// An exact scalar evaluation: its outcome, or the stop that ended it (a
+/// value limit, a cancellation or a physical stop), carried to the caller.
 pub(crate) enum Evaluated {
     Outcome(ScalarOutcome),
-    Incomplete(Box<Incomplete>),
+    Stopped(Stop),
 }
 
 /// The scalar outcome of a kernel outcome. A broken checked invariant is a
@@ -60,8 +65,10 @@ pub(crate) enum Evaluated {
 pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFault> {
     Ok(match outcome {
         Outcome::Completed(value) => Evaluated::Outcome(ScalarOutcome::Value(Box::new(value))),
-        Outcome::Undefined(_) => Evaluated::Outcome(ScalarOutcome::Undefined),
-        Outcome::Refused(refusal) => match refusal {
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Undefined(_))) => {
+            Evaluated::Outcome(ScalarOutcome::Undefined)
+        }
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(refusal))) => match refusal {
             Refusal::DecimalOutOfDomain { .. }
             | Refusal::DivisionOutOfDomain { .. }
             | Refusal::ModuloOutOfDomain { .. }
@@ -86,7 +93,13 @@ pub(crate) fn evaluated(outcome: Outcome<Value>) -> Result<Evaluated, InternalFa
                 ))
             }
         },
-        Outcome::Incomplete(incomplete) => Evaluated::Incomplete(Box::new(incomplete)),
+        Outcome::Stopped(Stop::Semantic(_)) => {
+            return Err(InternalFault::new(
+                "replay",
+                "scalar-evaluation-keeps-its-checked-invariants",
+            ))
+        }
+        Outcome::Stopped(stop) => Evaluated::Stopped(stop),
     })
 }
 

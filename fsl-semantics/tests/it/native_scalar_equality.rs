@@ -50,7 +50,7 @@ fn assemble(
     declarations: &str,
 ) -> Result<PackageDeclarations, fsl_semantics::check::AssemblyRefusal> {
     let (_, unit, source) = parse(declarations);
-    PackageDeclarations::assemble(
+    crate::kernel::assemble(
         source,
         crate::TEST_PACKAGE_NAME.to_owned(),
         unit,

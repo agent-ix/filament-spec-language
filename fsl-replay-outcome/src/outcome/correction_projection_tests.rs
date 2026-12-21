@@ -71,12 +71,17 @@ fn original(clause: &str) -> ClauseRunReport {
         authenticated_temporal_selection: None,
         refused_at: None,
     };
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: 1_000_000,
-        output_bytes: 1_000_000,
-    });
-    settle_correction(&mut report, RunRelation::Original, None, false, &mut owner)
-        .expect("the native owner settles an original finite-window result");
+    let wire = WireLimits::new(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    );
+    settle_correction(&mut report, RunRelation::Original, None, false, &wire)
+        .unwrap_or_else(|error| match error {
+            fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+                std::panic::panic_any(stop)
+            }
+            other => std::panic::panic_any(other),
+        });
     report
 }
 
@@ -162,15 +167,21 @@ fn clause_schema_change_preserves_non_clause_item_routes() {
         fsl_foundation::BackendId::new("ordinary-fixture"),
         fsl_replay_base::proof_result::TerminalValue::Refuted,
     );
-    let mut output = fsl_foundation::budget::OutputAdmission::new(
-        fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: 100_000,
-            output_bytes: 100_000,
-        },
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        projected_nodes: 100_000,
+    });
+    let limits = WireLimits::new(
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     );
     let item = OutcomeItem::from_analyze_using(
-        &mut record, Some(serde_json::json!({})), None, &mut output,
-    ).unwrap();
+        &mut record,
+        Some(serde_json::json!({})),
+        None,
+        &mut output,
+        &limits,
+    )
+    .unwrap();
     let document =
         OutcomeDocument::settled(Operation::Analyze, None, vec![item]).with_empty_analyze_members();
     let mut wire = schema_frame(&document);
@@ -235,18 +246,17 @@ fn schema_accepts_both_empty_predecessor_relations_admitted_by_the_native_owner(
         };
         window.identity = "changed-input".to_owned();
         window.correction = None;
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-            work_units: 10_000_000,
-            output_bytes: 10_000_000,
-        });
-        settle_correction(
-            &mut report,
-            relation.clone(),
-            Some(ledger),
-            false,
-            &mut owner,
-        )
-        .unwrap();
+        let limits = WireLimits::new(
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        );
+        settle_correction(&mut report, relation.clone(), Some(ledger), false, &limits)
+            .unwrap_or_else(|error| match error {
+                fsl_replay_spine::spine::NativeRunResultError::Stopped(stop) => {
+                    std::panic::panic_any(stop)
+                }
+                other => std::panic::panic_any(other),
+            });
         let document =
             OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("first", &report)])
                 .unwrap();

@@ -5,7 +5,7 @@
 //! is built; the producer's own settlement (the exact adapter's `on_each`, test support)
 //! reads the same instancing.
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, StorageBudget};
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError;
 use fsl_replay_base::proof_result::certificate_refusals::ExactProbabilityGraphError;
@@ -56,12 +56,19 @@ pub fn claim_parameters<'a, 'm>(
 pub fn instancing(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
     use fsl_eval::simulation::model::NoClaimInstances;
     if !claim.activation().is_each() {
         return Err(ProbabilityDocumentError::Unsupported);
     }
-    match parameter_instances(&[system], &claim_parameters(system, claim.claim())) {
+    match parameter_instances(
+        &[system],
+        &claim_parameters(system, claim.claim()),
+        bounds,
+        storage,
+    ) {
         Ok(_) => Ok(OnEachInstances::Some),
         Err(NoClaimInstances::NoInitialState) => Ok(OnEachInstances::NoInitialState),
         Err(NoClaimInstances::NoInstance) => Ok(OnEachInstances::NoInstance),
@@ -71,6 +78,9 @@ pub fn instancing(
 
 /// A population that does not expand, as the document refusal it settles.
 pub fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDocumentError {
+    if let fsl_eval::simulation::NotSimulated::Stopped(stop) = error {
+        return ProbabilityDocumentError::Kernel(Box::new(stop));
+    }
     ProbabilityDocumentError::from(match error {
         fsl_eval::simulation::NotSimulated::RequiresBound(_) => {
             ExactProbabilityGraphError::RequiresBound
@@ -98,10 +108,13 @@ pub fn not_simulated(error: fsl_eval::simulation::NotSimulated) -> ProbabilityDo
 pub fn on_each_has_instance(
     system: &ModelSystem<'_>,
     claim: fsl_semantics::source::ClaimRef<'_>,
-    cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<OnEachInstances, ProbabilityDocumentError> {
-    poll(cancel)?;
-    instancing(system, claim)
+    bounds
+        .poll()
+        .map_err(|stop| ProbabilityDocumentError::Kernel(Box::new(stop)))?;
+    instancing(system, claim, bounds, storage)
 }
 
 /// Stop with the cancellation cause, if the run is cancelled.

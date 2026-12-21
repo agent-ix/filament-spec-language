@@ -15,17 +15,19 @@ fn limits() -> ProbabilityDocumentLimits {
         states: 100,
         edges: 100,
         scalar_bits: 128,
-        accounting: crate::AccountingLimits::default().0,
+        state_edge_visits: 10_000_000,
     }
 }
 
 fn key(tag: u8) -> ProbabilityProductKey {
     const MODEL: &[u8] = br#"{"bounds":[],"control":[],"memory":[],"observations":[],"queues":[],"roles":[],"semantic":[],"type":"simulation-state"}"#;
     let cancel = Cancel::new();
-    let mut meter = filament_exact::Meter::new(limits().accounting);
+    let own_bounds = ProbabilityBounds::new(&limits(), &Cancel::new());
+    let own_check = ProbabilityCheck::start(&own_bounds);
+    let meter = &own_check;
     let mut storage = 0;
     let mut admission =
-        ProbabilityKeyAdmission::new(&mut meter, &mut storage, limits().storage_bytes, &cancel);
+        ProbabilityKeyAdmission::new(meter, &mut storage, limits().storage_bytes, &cancel);
     measure_probability_product_key(
         None,
         MODEL,
@@ -35,7 +37,14 @@ fn key(tag: u8) -> ProbabilityProductKey {
         },
         &Accumulator::Steps {
             activated: true,
-            amount: fsl_eval::probabilistic::Amount::Exact(rational(0, 1)),
+            amount: fsl_eval::probabilistic::Amount::Exact(
+                filament_exact::StorageBox::admitted(
+                    rational(0, 1),
+                    own_check.bounds(),
+                    own_check.storage(),
+                )
+                .unwrap(),
+            ),
         },
         None,
         None,
@@ -46,18 +55,17 @@ fn key(tag: u8) -> ProbabilityProductKey {
 }
 
 fn rational(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).unwrap()
+    crate::exec_fixture::fixture_rational(numerator, denominator)
 }
 
 fn exact(optimization: ProbabilityObjective) -> MeasureProbabilityDocument {
     MeasureProbabilityDocument {
         identity: ObligationIdentity::new(
-            filament_exact::NodeKey::new(
+            fsl_replay_base::test_support::fixture_key(
                 "partial",
                 vec![filament_exact::PathSegment::Text("lower".into())],
                 0,
-            )
-            .unwrap(),
+            ),
             Some(crate::ModelIdentity::new("m".to_owned())),
             3,
         ),
@@ -167,7 +175,7 @@ fn value_bounds_measure_certificate_round_trips_with_expected_side_policy_and_do
     let original = exact(ProbabilityObjective::Minimum);
     let limits = limits();
     let cancel = Cancel::new();
-    let mut expected = original.clone();
+    let mut expected = exact(ProbabilityObjective::Minimum);
     expected.ranking.clear();
     let bytes = crate::write_value_bounds_measure_certificate(
         &original,

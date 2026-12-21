@@ -57,9 +57,7 @@ impl LocatedAssemblyRefusal {
 
     /// Iterates over the paired error and region values.
     #[doc(hidden)]
-    pub fn iter(
-        &self,
-    ) -> core::slice::Iter<'_, PairedItem<AssemblyError, Option<SourceRegion>>> {
+    pub fn iter(&self) -> core::slice::Iter<'_, PairedItem<AssemblyError, Option<SourceRegion>>> {
         self.pairs.iter()
     }
 

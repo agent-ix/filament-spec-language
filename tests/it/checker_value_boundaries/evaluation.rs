@@ -2,46 +2,28 @@
 
 use super::check;
 use filament_eval::FamilyOutcome;
-use filament_exact::{Integer, LimitKind, Meter, Outcome, ScalarLimits, Value, ValueType};
+use filament_exact::{Outcome, Value, ValueType};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_replay::spine::DependencyInput;
+use fsl_replay_base::test_support::prelude::{fixture_integer_value, FixtureContext};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::sync::Arc;
-
-fn limits(work_units: u64) -> ScalarLimits {
-    ScalarLimits {
-        integer_bits: 256,
-        decimal_digits: 256,
-        scale_expansion: 1_024,
-        text_input_bytes: 1_048_576,
-        text_scalars: 1_048_576,
-        normalized_scalars: 1_048_576,
-        unit_edges: 1_024,
-        value_occurrences: 2_000_000,
-        work_units,
-        result_units: 2_000_000,
-        projection_bytes: 2_000_000,
-    }
-}
 
 pub(super) fn call(
     checked: &fsl_replay::spine::CheckedUnit,
     function: &str,
     arguments: Vec<Value>,
 ) -> Value {
-    let mut meter = Meter::new(limits(100_000));
-    let evaluation = checked
-        .package()
-        .call(
-            &QualifiedName::unqualified(function).unwrap(),
-            arguments,
-            &ObjectEnvironment::default(),
-            &mut meter,
-        )
-        .expect("public call admits");
+    let evaluation = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        let function = QualifiedName::unqualified(function, ctx.bounds(), ctx.builder())
+            .expect("the function name fits fixture bounds");
+        checked
+            .package()
+            .call(&function, arguments, &ObjectEnvironment::default(), ctx)
+    })
+    .expect("public call admits");
     match evaluation.outcome {
         FamilyOutcome::Evaluated(Outcome::Completed(value)) => value,
         other => panic!("expected a completed value: {other:?}"),
@@ -99,52 +81,51 @@ const COUNTER: &str = "function unpack using v(n: Int[0,100001]): Integer pure d
 
 #[test]
 #[trace("FR-262-AC-1", "TC-734")]
-fn recursive_work_fuel_is_exact_at_the_last_required_charge() {
+fn recursive_evaluation_completes_with_the_expected_value() {
     std::thread::Builder::new().stack_size(512 * 1024).spawn(|| {
         let checked = check(COUNTER, &DependencyInput::default()).expect("decreasing recursion checks");
-        let function = QualifiedName::unqualified("unpack").unwrap();
-        let objects = ObjectEnvironment::default();
-        let invoke = |meter: &mut Meter| checked.package().call(&function, vec![Value::Integer(Integer::from(100_000_i64))], &objects, meter).expect("public invocation admits");
-        let mut meter = Meter::new(limits(20_000_000));
-        let evaluation = invoke(&mut meter);
-        assert!(matches!(evaluation.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == Integer::from(100_007_i64)), "{evaluation:?}");
-        let work = meter.consumed(LimitKind::WorkUnits);
-        assert!(work > 100_000, "recursive calls and body work must charge");
-        let mut short = Meter::new(limits(work - 1));
-        let stopped = invoke(&mut short);
-        let FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) = stopped.outcome else { panic!("fuel exhaustion must be typed: {stopped:?}") };
-        assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-        assert_eq!(incomplete.limit, work - 1);
-        assert!(incomplete.consumed < work);
-        assert!(incomplete.next_charge > Integer::zero());
-        let mut exact = Meter::new(limits(work));
-        let completed = invoke(&mut exact);
-        assert!(matches!(completed.outcome, FamilyOutcome::Evaluated(Outcome::Completed(Value::Integer(ref n))) if *n == Integer::from(100_007_i64)), "{completed:?}");
-        assert_eq!(exact.consumed(LimitKind::WorkUnits), work);
+        let value = call(
+            &checked,
+            "unpack",
+            vec![Value::Integer(fixture_integer_value(100_000))],
+        );
+        assert!(matches!(value, Value::Integer(ref n) if *n == fixture_integer_value(100_007)), "{value:?}");
     }).unwrap().join().unwrap();
 }
 
 #[test]
-fn nested_value_type_clone_compare_hash_debug_and_drop_use_bounded_stack() {
+fn nested_value_type_copy_compare_hash_debug_and_drop_use_bounded_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
+            let fixture = FixtureContext::new();
             let mut value_type = ValueType::Integer;
             for _ in 0..100_000 {
-                value_type = ValueType::Option(Arc::new(value_type));
+                value_type = ValueType::option(value_type, fixture.bounds(), fixture.storage())
+                    .expect("the nested type fits fixture bounds");
             }
-            let cloned = value_type.clone();
-            assert_eq!(value_type, cloned);
+            let mut depth = 0;
+            let mut cursor = &value_type;
+            while let ValueType::Option(inner) = cursor {
+                depth += 1;
+                cursor = inner;
+            }
+            assert!(matches!(cursor, ValueType::Integer));
+            assert_eq!(depth, 100_000);
+            let copied = value_type
+                .checked_copy(fixture.bounds(), fixture.storage())
+                .expect("the bounded copy preserves the option type");
+            assert_eq!(value_type, copied);
             let mut left = DefaultHasher::new();
             let mut right = DefaultHasher::new();
             value_type.hash(&mut left);
-            cloned.hash(&mut right);
+            copied.hash(&mut right);
             assert_eq!(left.finish(), right.finish());
             let debug = format!("{value_type:?}");
             assert!(debug.starts_with("Option("));
             assert!(debug.contains("Integer"));
             assert_eq!(debug.matches("Option(").count(), 100_000);
-            drop(cloned);
+            drop(copied);
             drop(value_type);
         })
         .unwrap()
@@ -158,29 +139,29 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
         let source = "record Link { head: Int[0,9]; tail: Option<Link>; } function chain using v(n: Int[0,100000]): Option<Link> pure decreases(n) { if n = 0 then none else Some(Link { head: 7, tail: chain(n - 1) }) }";
         let checked = check(source,&DependencyInput::default()).expect("guarded recursive record type checks");
         let depth = 100_000_u64;
-        let mut accounting = limits(20_000_000);
-        // Result retention charges each successively larger returned record
-        // and option. This cumulative bound is quadratic even though the
-        // final value has only linear live occurrences.
-        accounting.result_units = 4 * depth * (depth + 1);
-        let mut meter = Meter::new(accounting);
-        let evaluation = checked.package().call(&QualifiedName::unqualified("chain").unwrap(),vec![Value::Integer(Integer::from(depth))],&ObjectEnvironment::default(),&mut meter).expect("call admits");
-        let FamilyOutcome::Evaluated(Outcome::Completed(value)) = evaluation.outcome else {panic!("recursive construction must complete: {evaluation:?}")};
+        let value = call(
+            &checked,
+            "chain",
+            vec![Value::Integer(fixture_integer_value(i128::from(depth)))],
+        );
         let mut cursor = &value;
         let mut length = 0;
         loop {
             let Value::Option(option) = cursor else {panic!("chain is an option")};
             let Some(payload) = option.payload() else {break};
             let Value::Composite(link) = payload else {panic!("present chain is a record")};
-            assert!(matches!(&link.slots()[0],filament_exact::FieldValue::Present(Value::Integer(head)) if *head == Integer::from(7_i64)));
+            assert!(matches!(&link.slots()[0],filament_exact::FieldValue::Present(Value::Integer(head)) if *head == fixture_integer_value(7)));
             let filament_exact::FieldValue::Present(tail) = &link.slots()[1] else {panic!("required optional-valued tail has a value")};
             cursor = tail;
             length += 1;
         }
         assert_eq!(length,100_000);
-        let cloned = value.clone();
-        let mut comparison = Meter::new(limits(20_000_000));
-        assert!(matches!(filament_exact::planned_equality(&value,&cloned,&mut comparison),Outcome::Completed(true)));
+        let fixture = FixtureContext::new();
+        let cloned = value
+            .checked_copy(fixture.bounds(), fixture.storage())
+            .expect("the fixture bound copies the recursively built value");
+        let equal = fsl_eval::simulation::test_route::with_ctx(|ctx| filament_exact::planned_equality(&value,&cloned,ctx.bounds(),ctx.builder()));
+        assert!(matches!(equal,Outcome::Completed(true)));
         drop(cloned);
         drop(value);
     }).unwrap().join().unwrap();
@@ -189,17 +170,17 @@ fn recursively_built_record_values_compare_clone_and_drop_at_real_depth() {
 #[test]
 #[trace("FR-650-AC-10", "TC-1231")]
 fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() {
-    use filament_exact::Cancel;
     use filament_semantic_value::supplied_stop::SuppliedLimits;
     use fsl_replay::spine::{self, Call, CallOutcome, CallValue, SpineLimits, WireArgument};
     use fsl_semantics::model::intake::ModelPackageInput;
     use serde_json::json;
     let source = format!("{}dimension Time; unit s : Time = rational(1,1); unit ms : Time = rational(1,1000) * s; function offset using v(d: Quantity<s>): Quantity<s> pure {{ d + rational(1,4) s }}",super::HEADER);
+    let fixture = FixtureContext::new();
     let invoke = |numerator: i64, denominator: i64, unit: &str| {
         let mut call = Call::new(
             "offset".into(),
             vec![],
-            limits(100_000),
+            *fixture.bounds().limits(),
             SuppliedLimits::default(),
         );
         call.wire_arguments.push(WireArgument {parameter:"d".into(),selected_object:None,value:json!({
@@ -220,7 +201,7 @@ fn duration_wire_payloads_keep_exact_magnitudes_and_require_the_declared_unit() 
             SpineLimits::default(),
             &call,
             &ObjectEnvironment::default(),
-            &Cancel::new(),
+            fixture.bounds().cancel(),
         ))
         .map(|execution| execution.outcome)
     };

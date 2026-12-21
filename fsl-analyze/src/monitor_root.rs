@@ -17,7 +17,7 @@
 //! package is read back for the writer, and a dependency's admitted package
 //! is not part of this request.
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel, Stop, StorageBudget};
 use fsl_foundation::SourceIdentity;
 use fsl_package::{emit_monitor_plan_over, CheckedPackage, Emission, EmitRefusal, MonitorPlanWire};
 use fsl_replay::spine::{
@@ -35,7 +35,9 @@ use crate::monitor_plan::produce;
 
 mod order;
 mod progress;
-pub use order::{ModelStepOrder, ModelStepOrderRefusal, ModelStepOrderRefusalCode};
+pub use order::{
+    ModelStepOrder, ModelStepOrderError, ModelStepOrderRefusal, ModelStepOrderRefusalCode,
+};
 pub use progress::{
     admit_progress_view, AdmittedPlanAuthority, PlanAuthorityRefusal, PlanAuthorityRefusalCode,
     PlanAuthoritySelection, PlanAuthorityValidationCaps, ProgressSelectionRefusalCode,
@@ -64,6 +66,10 @@ pub struct PlanRootRequest<'a> {
     pub target: &'a MonitorTarget,
     /// The FR-252 timing-obligation settings.
     pub settings: &'a TimingObligationSettings,
+    /// The caller's route bounds, shared by both checked-unit passes.
+    pub bounds: &'a Bounds,
+    /// The caller's route storage owner, shared by both checked-unit passes.
+    pub storage: &'a StorageBudget,
 }
 
 /// The plan, its timing obligations and the package that carries it.
@@ -72,7 +78,7 @@ pub struct PlanRoot {
     /// The derived plan.
     plan: TimedMonitorPlan,
     /// The FR-252 timing obligations of the plan.
-    obligations: [TimingObligation; 2],
+    settings: TimingObligationSettings,
     /// The checked-package v2 bytes holding the one `temporal`/
     /// `monitor_plan` node and the four declaration-less entry functions.
     emission: Emission,
@@ -86,8 +92,8 @@ impl PlanRoot {
     }
 
     /// The timing obligations derived with this root's plan.
-    pub fn obligations(&self) -> &[TimingObligation; 2] {
-        &self.obligations
+    pub fn obligations(&self) -> [TimingObligation<'_>; 2] {
+        fsl_replay::plan_obligations(&self.plan, &self.settings)
     }
 
     /// The original final emission, including its retained witness rows.
@@ -134,6 +140,9 @@ pub enum PlanRootRefusal {
     /// The plan-root writer refused.
     #[error("the plan root cannot be written: {0}")]
     Write(#[from] EmitRefusal),
+    /// A bounded operation stopped while deriving or printing the plan.
+    #[error("the plan root stopped: {0:?}")]
+    Stopped(Stop),
 }
 
 fn front_end(failure: fsl_replay::spine::FrontEndFailure) -> PlanRootRefusal {
@@ -142,7 +151,13 @@ fn front_end(failure: fsl_replay::spine::FrontEndFailure) -> PlanRootRefusal {
             refusal,
             pointer: None,
         },
-        Err(fault) => ReplayRefusal::Fault(fault),
+        Err(fsl_replay::spine::FrontEndStop::Cancelled(cause)) => {
+            ReplayRefusal::ValueMaterialization(Stop::Cancelled { cause })
+        }
+        Err(fsl_replay::spine::FrontEndStop::Kernel(stop)) => {
+            ReplayRefusal::ValueMaterialization(stop)
+        }
+        Err(fsl_replay::spine::FrontEndStop::Fault(fault)) => ReplayRefusal::Fault(fault),
     }))
 }
 
@@ -152,6 +167,8 @@ fn compile(
     request: &PlanRootRequest<'_>,
     bytes: &[u8],
     cancel: &Cancel,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<CheckedUnit, PlanRootRefusal> {
     let parsed = fsl_replay::spine::parse_with_context(
         &ParseRequest {
@@ -165,9 +182,15 @@ fn compile(
     )
     .map_err(front_end)?
     .into_value();
-    let admitted = select(&parsed, request.packages, request.limits.model, cancel)
-        .map_err(front_end)?
-        .into_value();
+    let admitted = select(
+        &parsed,
+        request.packages,
+        request.limits.model,
+        bounds,
+        storage,
+    )
+    .map_err(front_end)?
+    .into_value();
     let checked = check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -175,7 +198,8 @@ fn compile(
             &admitted,
             &DependencyInput::default(),
             request.limits,
-            cancel,
+            bounds,
+            storage,
         ),
     )
     .map_err(front_end)?
@@ -211,30 +235,51 @@ pub fn emit_plan_root(
     cancel: &Cancel,
 ) -> Result<PlanRoot, PlanRootRefusal> {
     let parser = fsl_cst::ParserContext::new();
-    let authored = compile(&parser, request, request.bytes, cancel)?;
+    let authored = compile(
+        &parser,
+        request,
+        request.bytes,
+        cancel,
+        request.bounds,
+        request.storage,
+    )?;
     let node = clause_of(authored.package(), request.clause)?;
-    let (plan, obligations) = produce(
+    let plan = produce(
         authored.package(),
         request.package_name.clone(),
         node.clause(),
         request.target,
-        request.settings,
-    )?;
-    let entries = render(&spec_from_plan(&plan).map_err(MonitorPlanRefusal::from)?);
+        cancel,
+    )
+    .map_err(monitor_plan_failure)?;
+    let entries =
+        render(&spec_from_plan(&plan, request.bounds, request.storage).map_err(entry_failure)?);
 
     let mut with_entries = request.bytes.to_vec();
     with_entries.push(b'\n');
     with_entries.extend_from_slice(entries.as_bytes());
-    let combined = compile(&parser, request, &with_entries, cancel)?;
+    let combined = compile(
+        &parser,
+        request,
+        &with_entries,
+        cancel,
+        request.bounds,
+        request.storage,
+    )?;
     let node = clause_of(combined.package(), request.clause)?;
-    let (again, _) = produce(
+    let again = produce(
         combined.package(),
         request.package_name.clone(),
         node.clause(),
         request.target,
-        request.settings,
-    )?;
-    if again != plan {
+        cancel,
+    )
+    .map_err(monitor_plan_failure)?;
+    if !again
+        .id()
+        .same(&plan.id(), request.bounds, request.storage)
+        .map_err(PlanRootRefusal::Stopped)?
+    {
         return Err(PlanRootRefusal::EntriesChangedThePlan);
     }
 
@@ -285,11 +330,99 @@ pub fn emit_plan_root(
         &wire,
         request.limits.imports,
         request.limits.package.emit(),
-    )?;
+        request.bounds,
+        request.storage,
+    )
+    .map_err(|error| match error {
+        EmitRefusal::Stopped(stop) => PlanRootRefusal::Stopped(*stop),
+        other => PlanRootRefusal::Write(other),
+    })?;
     Ok(PlanRoot {
         plan,
-        obligations,
+        settings: request.settings.clone(),
         emission,
         checked_unit: combined,
     })
+}
+
+fn monitor_plan_failure(error: crate::monitor_plan::MonitorPlanError) -> PlanRootRefusal {
+    match error {
+        crate::monitor_plan::MonitorPlanError::Refused(refusal) => PlanRootRefusal::Plan(refusal),
+        crate::monitor_plan::MonitorPlanError::Stopped(stop) => PlanRootRefusal::Stopped(stop),
+    }
+}
+
+fn entry_failure(error: crate::monitor_entries::EntryError) -> PlanRootRefusal {
+    match error {
+        crate::monitor_entries::EntryError::Refused(refusal) => {
+            PlanRootRefusal::Plan(refusal.into())
+        }
+        crate::monitor_entries::EntryError::Stopped(stop) => PlanRootRefusal::Stopped(stop),
+    }
+}
+
+#[cfg(test)]
+mod front_end_stop_adapter_tests {
+    use super::{front_end, PlanRootRefusal};
+    use filament_exact::{CancelCause, PhysicalStop, Stop};
+    use filament_semantic_value::catalog::Category;
+    use fsl_foundation::diagnostic::StageFailure;
+    use fsl_replay::spine::FrontEndFailure;
+    use ix_trace_rs::trace;
+
+    fn refusal(failure: FrontEndFailure) -> Box<fsl_replay::ReplayRefusal> {
+        let PlanRootRefusal::FrontEnd(refusal) = front_end(failure) else {
+            panic!("a front-end failure remains a front-end refusal");
+        };
+        refusal
+    }
+
+    #[test]
+    #[trace("FR-276-AC-5", "FR-286-AC-5")]
+    fn cancelled_front_end_failure_is_an_incomplete_cancellation() {
+        let failure: FrontEndFailure = StageFailure::Cancelled(CancelCause::Deadline);
+        let refusal = refusal(failure);
+
+        assert!(matches!(
+            refusal.as_ref(),
+            fsl_replay::ReplayRefusal::ValueMaterialization(Stop::Cancelled {
+                cause: CancelCause::Deadline
+            })
+        ));
+        assert_eq!(refusal.code().category(), Category::Incomplete);
+    }
+
+    #[test]
+    #[trace("FR-277-AC-4")]
+    fn unrecordable_physical_stop_is_an_incomplete_raw_stop() {
+        let stop = Stop::Physical(PhysicalStop::Capacity {
+            requested: filament_exact::Needed::Exact(37),
+        });
+        let failure: FrontEndFailure = StageFailure::Stopped(stop.clone());
+        let refusal = refusal(failure);
+
+        assert!(matches!(
+            refusal.as_ref(),
+            fsl_replay::ReplayRefusal::ValueMaterialization(actual) if actual == &stop
+        ));
+        assert_eq!(refusal.code().category(), Category::Incomplete);
+    }
+
+    #[test]
+    fn front_end_fault_remains_a_fault() {
+        let failure: FrontEndFailure = StageFailure::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "monitor-test",
+                "front-end-fault",
+            ),
+        );
+        let refusal = refusal(failure);
+
+        assert!(matches!(
+            refusal.as_ref(),
+            fsl_replay::ReplayRefusal::Fault(fault)
+                if fault.invariant() == "front-end-fault"
+        ));
+        assert_eq!(refusal.code().category(), Category::InternalFailure);
+    }
 }

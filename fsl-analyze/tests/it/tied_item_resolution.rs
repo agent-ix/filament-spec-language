@@ -13,6 +13,32 @@ use serde_json::{json, Value};
 use crate::analyze_cli_support::{
     analyze, counter_request, label, package_selection, Fr290, Workspace,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
+
+fn node_for_package(
+    node: filament_exact::NodeKeyView<'_>,
+    package: Option<&str>,
+) -> filament_exact::NodeKey {
+    let path = node
+        .path()
+        .map(|segment| match segment {
+            filament_exact::PathSegmentView::Text(text) => {
+                filament_exact::PathSegment::Text(text.to_owned())
+            }
+            filament_exact::PathSegmentView::Node(child) => {
+                filament_exact::PathSegment::Node(node_for_package(child, None))
+            }
+        })
+        .collect();
+    filament_exact::NodeKey::construct(
+        package.unwrap_or_else(|| node.package()).to_owned(),
+        path,
+        node.ordinal(),
+        fixture_bounds(),
+        fixture_storage(),
+    )
+    .expect("the bounded fixture node identity is admissible")
+}
 
 const AT_MOST_THREE: &str =
     "invariant AtMostThree using v on M::Counter at current { self.value <= 3 }\n";
@@ -361,7 +387,7 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                 .iter()
                 .zip(request.items())
                 .map(|(target, item)| {
-                    let mut verdict = self.verdict.clone();
+                    let mut verdict = crate::provider_test_support::copy_verdict(&self.verdict);
                     // A provider that refutes a contract claim names that claim as
                     // the one the counterexample violates.
                     if let (
@@ -376,19 +402,12 @@ impl fsl_analyze::provider::ExternalProvider for Answering {
                         // The document was written over the same unit checked as
                         // another package: its operation anchor names the
                         // item's package.
-                        let mut document = serde_json::to_value(&**counterexample)
-                            .expect("the document serializes");
-                        let package = serde_json::to_value(&counterexample.violated.node)
-                            .expect("the node serializes")["package"]
-                            .clone();
-                        for execution in document["executions"].as_array_mut().expect("executions")
-                        {
-                            if execution["operation"].is_object() {
-                                execution["operation"]["package"] = package.clone();
+                        let package = claim.claim().node().package();
+                        for execution in &mut counterexample.executions {
+                            if let Some(operation) = &mut execution.operation {
+                                operation.0 = node_for_package(operation.0.view(), Some(package));
                             }
                         }
-                        **counterexample =
-                            serde_json::from_value(document).expect("the document reads back");
                     }
                     fsl_analyze::provider::ProviderAnswer::new(item.index(), item.kind(), verdict)
                         .expect("a test request index is an FR-331-safe count")
@@ -517,8 +536,7 @@ enum ContractRow {
 /// [`ContractRow::PremiseFails`] or the `bound` flag of [`ContractRow::Bound`]
 /// changed as the row states.
 fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict {
-    use fsl_analyze::analyze::{analyze_items, contract_item, Engines};
-    use fsl_analyze::contract_check::ContractRequest;
+    use fsl_analyze::contract_check::{check_contract, ContractOutcome, ContractRequest};
     use fsl_engine_kernel::contract_selection::select_contract;
 
     let document = crate::counter::document(false);
@@ -526,13 +544,7 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         crate::counter::package(&document, &format!("{}{WRONG}", crate::counter::CONTRACT));
     let mut documents = crate::shared_world::ModelDocuments::new(document);
     let start = documents.start("start", &[("a", 0)]);
-    let subject = crate::counter::subject(
-        &package,
-        &documents,
-        vec![start],
-        &["a"],
-        crate::counter::UNLIMITED,
-    );
+    let subject = crate::counter::subject(&package, &documents, vec![start], &["a"]);
     let clause = package
         .checked()
         .state_clauses()
@@ -540,53 +552,76 @@ fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict 
         .find(|clause| clause.name() == "Wrong")
         .expect("the clause Wrong is checked");
     let claim = fsl_replay::OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
-    let request = select_contract(&package, &claim).map(|selected| ContractRequest {
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let selected = select_contract(&package, &claim, exec.bounds(), exec.builder())
+        .expect("bounded claim selection")
+        .expect("the operation form is selected");
+    let system =
+        fsl_eval::simulation::model::ModelSystem::new(subject.simulation.clone(), &mut exec)
+        .expect("the contract subject is admitted");
+    let request = ContractRequest {
         package: Some(&package),
         input: None,
         claim: selected,
         subject: subject.simulation,
         abstract_subject: None,
         max_cases: None,
-    });
-    let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output_admission =
-        crate::analyze_cli_support::output_admission_for_limits(&output_limits);
-    let record = analyze_items(
-        &Engines::fsl().expect("the linked engines register"),
-        vec![contract_item(
-            fsl_foundation::RequestIndex::new(0),
-            &package,
-            &claim,
-            request,
-            &[],
-        )],
-        &filament_exact::Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output_admission,
-    )
-    .expect("the explicit analysis request admits its output")
-    .remove(0);
-    let (_, found) = fsl_analyze::analyze::split_records(vec![record], &package);
-    let mut wire = found
-        .first()
-        .and_then(|found| found.wire.clone().ok())
-        .expect("the contract arm refutes Wrong and spells it");
+    };
+    let outcome = check_contract(request, &mut exec, |request, candidate, wire, ctx| {
+        fsl_replay::contract_check::replay_contract_counterexample(request, candidate, ctx).map(
+            |result| {
+                result.map(|reproduced| {
+                    let selected = select_contract(
+                        &package,
+                        &claim,
+                        ctx.bounds(),
+                        ctx.builder(),
+                    )
+                    .expect("the item claim fits the route")
+                    .expect("the item claim selects its operation contract");
+                    let target = fsl_replay::contract_check::contract_target_new(
+                        selected,
+                        Some(&package),
+                        &system,
+                        None,
+                        ctx,
+                    )
+                    .expect("the typed provider target fits the route")
+                    .expect("the operation contract has a document target");
+                    let document = fsl_replay::contract_check::contract_target_document(
+                        &target,
+                        reproduced.counterexample(),
+                        ctx,
+                    )
+                    .expect("the reproduced contract has a typed document");
+                    (document, wire(reproduced.counterexample(), ctx))
+                })
+            },
+        )
+    })
+    .expect("the direct contract check runs");
+    let ContractOutcome::Refuted(document, _) = outcome else {
+        panic!("the Wrong contract is refuted: {outcome:?}");
+    };
+    let mut document = *document;
     match row {
         ContractRow::Reproduces => {}
         ContractRow::PremiseFails => {
             // The post-state record of `a`: its first part and its entry in
             // the population `counters`.
-            let post = &mut wire["executions"][0]["post_state"];
+            let post = document.executions[0]
+                .post_state
+                .as_mut()
+                .expect("the contract execution has a post-state");
             let one = json!({"type": "integer", "value": "1"});
             post["fields"][0]["value"] = one.clone();
             post["fields"][1]["value"]["entries"][0]["value"]["fields"][0]["value"] = one;
         }
-        ContractRow::Bound => wire["bound"] = json!(true),
+        ContractRow::Bound => document.bound = true,
     }
     fsl_analyze::provider::ProviderVerdict::RefutedContract {
-        counterexample: Box::new(serde_json::from_value(wire).expect("a contract document")),
+        counterexample: Box::new(document),
     }
 }
 

@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+    read_checked_package_bounded, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
 };
@@ -33,7 +33,6 @@ use fsl_semantics::model::intake::ModelPackageInput;
 pub(crate) use fsl_package_base::V2ReadLimits;
 pub(crate) use fsl_package_base::{SourceMapDefect, V2ReadRefusal};
 
-use filament_exact::{Origin, Role};
 use fsl_package_base::EmitRefusal;
 
 mod clause_root;
@@ -75,8 +74,10 @@ pub(crate) fn admitted_packages_from_map(
 ///
 /// The artifact identity must occur in the admitted root source map. Dependency
 /// emissions are read only after their own dependencies, with exact package
-/// identities selected by each package lock.
+/// identities selected by each package lock. Every read uses the caller's
+/// bounds and live storage owner.
 #[implements("FR-640-AC-17")]
+#[allow(clippy::too_many_arguments, reason = "The package binding, evidence and route resources are explicit.")]
 pub fn read_import_view(
     package: &EmittedPackage,
     artifact_identity: RawSourceRef,
@@ -85,7 +86,14 @@ pub fn read_import_view(
     admitted: &mut AdmittedPackages,
     limits: V2ReadLimits,
     closure: &ClosureProvision,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<ImportView, ImportViewRefusal> {
+    let stopped = |stop| ImportViewRefusal::Read {
+        package: identity.clone(),
+        refusal: Box::new(stopped_stage_failure(stop)),
+    };
+    bounds.poll().map_err(stopped)?;
     let mut pending: Vec<(LibraryName, bool)> = package
         .identity()
         .lock
@@ -105,6 +113,7 @@ pub fn read_import_view(
     // been verified yet, so do not infer acyclicity from the supplied map.
     let mut active = BTreeSet::from([identity.clone()]);
     while let Some((dependency, expanded)) = pending.pop() {
+        bounds.poll().map_err(stopped)?;
         if !expanded && active.contains(&dependency) {
             return Err(ImportViewRefusal::DependencyCycle {
                 identity: dependency,
@@ -166,17 +175,15 @@ pub fn read_import_view(
             emission.artifact_identity().clone(),
             limits,
             &evidence,
+            bounds,
+            storage,
         )
         .map_err(|refusal| ImportViewRefusal::Read {
             package: dependency.clone(),
             refusal: Box::new(refusal),
         })?
         .into_value();
-        if !source_map_has_identity(
-            &read.source_map,
-            &read.admitted,
-            emission.artifact_identity(),
-        )? {
+        if !source_map_has_identity(&read, emission.artifact_identity(), bounds, storage)? {
             return Err(ImportViewRefusal::ArtifactIdentity {
                 package: dependency,
                 identity: emission.artifact_identity().clone(),
@@ -206,13 +213,15 @@ pub fn read_import_view(
         artifact_identity.clone(),
         limits,
         &evidence,
+        bounds,
+        storage,
     )
     .map_err(|refusal| ImportViewRefusal::Read {
         package: identity.clone(),
         refusal: Box::new(refusal),
     })?
     .into_value();
-    if !source_map_has_identity(&read.source_map, &read.admitted, &artifact_identity)? {
+    if !source_map_has_identity(&read, &artifact_identity, bounds, storage)? {
         return Err(ImportViewRefusal::ArtifactIdentity {
             package: identity,
             identity: artifact_identity,
@@ -267,23 +276,35 @@ fn add_dependency_evidence(
 }
 
 fn source_map_has_identity(
-    source_map: &PackageSourceMap,
-    package: &CheckedPackageV2,
+    read: &V2Read,
     expected: &RawSourceRef,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<bool, ImportViewRefusal> {
-    let graph = wire_graph(package).map_err(|_| ImportViewRefusal::Read {
-        package: LibraryName::of_package(package),
-        refusal: Box::new(StageFailure::Fault(InternalFault::new(
-            "I2",
-            "admitted-node-ids-rebuild-structural-keys",
-        ))),
+    let package = &*read.admitted;
+    let graph = wire_graph(package, bounds, storage).map_err(|error| {
+        ImportViewRefusal::Read {
+            package: LibraryName::of_package(package),
+            refusal: Box::new(match error {
+                WireIdError::Stopped(stop) => stopped_stage_failure(stop),
+                _ => StageFailure::Fault(InternalFault::new(
+                    "I2",
+                    "admitted-node-ids-rebuild-structural-keys",
+                )),
+            }),
+        }
     })?;
-    Ok(graph.keys().iter().any(|node| {
-        source_map
+    let found = graph.keys().iter().any(|node| {
+        read.source_map
             .occurrences(node)
             .flat_map(|(_, regions)| regions.iter())
             .any(|region| region.source() == expected)
-    }))
+    });
+    bounds.poll().map_err(|stop| ImportViewRefusal::Read {
+        package: LibraryName::of_package(package),
+        refusal: Box::new(stopped_stage_failure(stop)),
+    })?;
+    Ok(found)
 }
 
 pub use clause_root::ClauseRootUnresolved;
@@ -310,8 +331,10 @@ pub use timed_model::{
 
 pub(crate) fn project_clock_place(
     node: &CheckedSemanticNodeV2,
-) -> Result<CheckedClockPlace, TimedModelError> {
-    CheckedClockPlace::project(node)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<CheckedClockPlace, TimedModelReadFailure> {
+    CheckedClockPlace::project(node, bounds, storage)
 }
 
 pub(crate) fn direct_union_presence_path(
@@ -344,6 +367,8 @@ pub enum Read {
     Limit(LimitExceeded),
     /// `StageFailure::Cancelled`.
     Cancelled(filament_exact::CancelCause),
+    /// `StageFailure::Stopped`.
+    Stopped(filament_exact::Stop),
     /// `StageFailure::Fault`.
     Fault(filament_semantic_value::catalog::InternalFault),
 }
@@ -378,8 +403,29 @@ pub fn read_v2(
         Err(StageFailure::Limit(limit)) => Read::Limit(limit),
         Err(StageFailure::LimitWithPayload(limit, _)) => Read::Limit(limit),
         Err(StageFailure::Cancelled(cause)) => Read::Cancelled(cause),
+        Err(StageFailure::Stopped(stop)) => Read::Stopped(stop),
         Err(StageFailure::Fault(fault)) => Read::Fault(fault),
     }
+}
+
+/// A structural-key result split into the caller's stop (outer) and any
+/// other key failure, which is `refused` (inner).
+pub(crate) fn unless_stopped<T, E>(
+    result: Result<T, WireIdError>,
+    refused: impl FnOnce() -> E,
+) -> Result<Result<T, E>, filament_exact::Stop> {
+    match result {
+        Ok(value) => Ok(Ok(value)),
+        Err(WireIdError::Stopped(stop)) => Err(stop),
+        Err(_) => Ok(Err(refused())),
+    }
+}
+
+/// The stage failure of a stopped strict read, retaining the kernel stop.
+pub(crate) fn stopped_stage_failure<P>(
+    stop: filament_exact::Stop,
+) -> StageFailure<fsl_package_base::V2ReadRefusal, P> {
+    StageFailure::Stopped(stop)
 }
 
 pub(crate) fn raw_source_ref(source: &CheckedSourceRef) -> Result<RawSourceRef, SourceMapDefect> {
@@ -397,24 +443,33 @@ pub(crate) fn source_region(region: &CheckedSourceRegion) -> Result<SourceRegion
 fn occurrence(
     graph: &WireGraph,
     entry: &CheckedSourceMapEntry,
-) -> Result<(OccurrenceKey, Vec<SourceRegion>), SourceMapDefect> {
-    let node = graph
-        .key(&entry.node_id)
-        .map_err(|_| fsl_package_base::SourceMapDefect::NodeId)?;
-    let origin = Origin::new(Role::new(entry.role.as_wire()), entry.ordinal);
-    let regions = entry
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<(OccurrenceKey, Vec<SourceRegion>), SourceMapDefect>, filament_exact::Stop> {
+    let node = match unless_stopped(graph.key(&entry.node_id, bounds, storage), || {
+        fsl_package_base::SourceMapDefect::NodeId
+    })? {
+        Ok(node) => node,
+        Err(defect) => return Ok(Err(defect)),
+    };
+    let origin = crate::exact::origin(entry.role.as_wire(), entry.ordinal, bounds, storage)?;
+    Ok(entry
         .regions
         .iter()
         .map(source_region)
-        .collect::<Result<_, _>>()?;
-    Ok((OccurrenceKey::new(node, origin), regions))
+        .collect::<Result<_, _>>()
+        .map(|regions| (OccurrenceKey::new(node, origin), regions)))
 }
 
 /// The rebuilt structural keys of an admitted package's graph (FR-322
 /// "Operand index segments"): every id the package holds resolves its index
 /// segments against this graph.
 #[implements("NFR-141-AC-25")]
-pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireIdError> {
+pub(crate) fn wire_graph(
+    package: &CheckedPackageV2,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<WireGraph, WireIdError> {
     #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
@@ -423,7 +478,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
         .iter()
         .map(|node| node.node_id.clone())
         .collect();
-    WireGraph::with_operand_rows(&ids, &graph.operand_rows)
+    WireGraph::with_operand_rows(&ids, &graph.operand_rows, bounds, storage)
 }
 
 /// Rebuild the same admitted graph through the caller-funded original codec.
@@ -432,7 +487,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
 #[implements("NFR-141-AC-25")]
 pub(crate) fn wire_graph_with(
     package: &CheckedPackageV2,
-    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
+    budget: &mut (impl filament_contract_model::CheckedTraversalBudget + ?Sized),
 ) -> Result<WireGraph, crate::wire_id::WireGraphPreparationError> {
     #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
@@ -476,12 +531,17 @@ pub fn wire_graph_build_count() -> usize {
 fn package_source_map(
     graph: &WireGraph,
     entries: &[CheckedSourceMapEntry],
-) -> Result<PackageSourceMap, SourceMapDefect> {
-    let entries = entries
-        .iter()
-        .map(|entry| occurrence(graph, entry))
-        .collect::<Result<Vec<_>, _>>()?;
-    PackageSourceMap::from_entries(entries).map_err(SourceMapDefect::Provenance)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Result<PackageSourceMap, SourceMapDefect>, filament_exact::Stop> {
+    let mut occurrences = Vec::new();
+    for entry in entries {
+        match occurrence(graph, entry, bounds, storage)? {
+            Ok(occurrence) => occurrences.push(occurrence),
+            Err(defect) => return Ok(Err(defect)),
+        }
+    }
+    Ok(PackageSourceMap::from_entries(occurrences).map_err(SourceMapDefect::Provenance))
 }
 
 /// Return the diagnostic code for one Contract IR checked-package refusal.
@@ -614,16 +674,19 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
 /// here rather than read from the bytes.
 /// `evidence` supplies selected domain package documents, admitted
 /// dependency packages and supported features. The caller supplies the
-/// package's expected library name from its manifest or import declaration.
+/// package's expected name and the resources shared by its strict read.
 pub fn read_checked_package_v2_at(
     bytes: &[u8],
     identity: LibraryName,
     artifact_identity: RawSourceRef,
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> V2ReadOutcome {
     #[cfg(any(test, feature = "test-support"))]
     STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
+    bounds.poll().map_err(stopped_stage_failure)?;
     if bytes.len() > fsl_package_base::internal::read_limit_values(&limits).0 {
         // No locus: the byte ceiling refuses before the artifact is decoded.
         return Err(StageFailure::Limit(LimitExceeded::new(
@@ -633,7 +696,7 @@ pub fn read_checked_package_v2_at(
             u128::try_from(bytes.len()).unwrap_or(u128::MAX),
         )));
     }
-    match read_checked_package(bytes, limits.for_ir(), evidence) {
+    match read_checked_package_bounded(bytes, limits.for_ir(), evidence, bounds, storage) {
         CheckedPackageDispatchResult::AdmittedV2(package) => {
             if package.name() != identity.as_str() {
                 return refused(fsl_package_base::V2ReadRefusal::IdentityMismatch {
@@ -645,7 +708,13 @@ pub fn read_checked_package_v2_at(
                     }),
                 });
             }
-            if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
+            let plan_refusal = match crate::internal::plan_candidate_refusal_bounded(
+                &package, bounds, storage,
+            ) {
+                Ok(refusal) => refusal,
+                Err(stop) => return Err(stopped_stage_failure(stop)),
+            };
+            if let Some(refusal) = plan_refusal {
                 let locus = Artifact::new(artifact_identity)
                     .at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref()));
                 return match locus {
@@ -656,26 +725,37 @@ pub fn read_checked_package_v2_at(
                     Err(fault) => refused(fsl_package_base::V2ReadRefusal::Fault(fault)),
                 };
             }
-            let timed_models = match TimedModelNodes::from_admitted(&package) {
+            let timed_models = match TimedModelNodes::from_admitted(&package, bounds, storage) {
                 Ok(models) => models,
-                Err(invariant) => {
+                Err(TimedModelReadFailure::Stopped(stop)) => return Err(stopped_stage_failure(stop)),
+                Err(TimedModelReadFailure::Preparation(_)) => {
+                    return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
+                        "I2",
+                        "admitted-timed-models-read-without-preparation",
+                    )));
+                }
+                Err(TimedModelReadFailure::Shape(invariant)) => {
                     return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
                         invariant.invariant(),
                     )));
                 }
             };
-            let model_correspondence = match model_correspondence::read(&package) {
+            let model_correspondence = match model_correspondence::read(&package, bounds, storage) {
                 Ok(rows) => rows,
-                Err(()) => {
+                Err(model_correspondence::Failure::Stopped(stop)) => {
+                    return Err(stopped_stage_failure(stop));
+                }
+                Err(model_correspondence::Failure::Malformed) => {
                     return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
                         "admitted-model-correspondence-has-closed-preimage-shape",
                     )));
                 }
             };
-            let graph = match wire_graph(&package) {
+            let graph = match wire_graph(&package, bounds, storage) {
                 Ok(graph) => graph,
+                Err(WireIdError::Stopped(stop)) => return Err(stopped_stage_failure(stop)),
                 Err(_) => {
                     return refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                         "I2",
@@ -696,11 +776,13 @@ pub fn read_checked_package_v2_at(
                     .join("::");
                 exports.push((name, key.clone()));
             }
-            let source_map = match package_source_map(&graph, package.source_map()) {
-                Ok(source_map) => source_map,
-                Err(defect) => {
+            let source_map = match package_source_map(&graph, package.source_map(), bounds, storage)
+            {
+                Ok(Ok(source_map)) => source_map,
+                Ok(Err(defect)) => {
                     return refused(fsl_package_base::V2ReadRefusal::SourceMap(defect));
                 }
+                Err(stop) => return Err(stopped_stage_failure(stop)),
             };
             let candidate = LibraryPackage {
                 library: identity,
@@ -708,7 +790,10 @@ pub fn read_checked_package_v2_at(
                 exports,
                 model_correspondence,
             };
-            match ImportView::of(&candidate) {
+            match ImportView::of(&candidate, bounds, storage) {
+                Err(fsl_semantics::library::LibraryFailure::Stopped(stop)) => {
+                    Err(stopped_stage_failure(stop))
+                }
                 Ok(view) => Ok(Staged::new(V2Read {
                     package: view,
                     source_map,
@@ -716,13 +801,19 @@ pub fn read_checked_package_v2_at(
                     admitted: Arc::from(package),
                     timed_models,
                 })),
-                Err(refusal) => refused(fsl_package_base::V2ReadRefusal::Structural(Box::new(
-                    refusal,
-                ))),
+                Err(fsl_semantics::library::LibraryFailure::Refused(refusal)) => {
+                    refused(fsl_package_base::V2ReadRefusal::Structural(Box::new(refusal)))
+                }
             }
         }
-        CheckedPackageDispatchResult::Refused(mut refusal) => {
-            crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
+        CheckedPackageDispatchResult::Refused(refusal) => {
+            let refusal =
+                match crate::internal::locate_plan_candidate_refusal_bounded(
+                    bytes, refusal, bounds, storage,
+                ) {
+                    Ok(refusal) => refusal,
+                    Err(stop) => return Err(stopped_stage_failure(stop)),
+                };
             let artifact = Artifact::new(artifact_identity);
             let locus =
                 match artifact.at_ir(refusal.loci.first().and_then(|locus| locus.path.as_ref())) {
@@ -748,11 +839,9 @@ pub fn read_checked_package_v2_at(
                 "operation-catalog-unavailable",
             )))
         }
-        // The host refused an allocation the read had admitted: a tool fault,
-        // not a judgement of the package.
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => refused(
-            fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure),
-        ),
+        // The caller's bounds, cancellation or storage owner stopped the read:
+        // no judgement of the package.
+        CheckedPackageDispatchResult::Stopped(stop) => Err(stopped_stage_failure(stop)),
         CheckedPackageDispatchResult::Incomplete(CheckedPackageIncomplete {
             limit_kind: kind,
             limit,
@@ -785,7 +874,16 @@ pub fn read_checked_package_v2(
             )));
         }
     };
-    read_checked_package_v2_at(bytes, identity, artifact_identity, limits, evidence)
+    let (bounds, storage) = limits.execution_resources(&filament_exact::Cancel::new());
+    read_checked_package_v2_at(
+        bytes,
+        identity,
+        artifact_identity,
+        limits,
+        evidence,
+        &bounds,
+        &storage,
+    )
 }
 
 #[cfg(any(test, feature = "test-support"))]
@@ -864,6 +962,7 @@ fn read_message(refusal: &StageFailure<V2ReadRefusal>) -> String {
         StageFailure::Limit(limit) => limit.to_string(),
         StageFailure::LimitWithPayload(limit, _) => limit.to_string(),
         StageFailure::Cancelled(cause) => format!("cancelled ({cause:?})"),
+        StageFailure::Stopped(stop) => format!("stopped ({stop:?})"),
         StageFailure::Fault(fault) => {
             format!("internal fault ({}, {})", fault.stage(), fault.invariant())
         }
@@ -889,6 +988,15 @@ impl ImportViewRefusal {
                 StageFailure::Limit(_) => Code::StageLimitExceeded,
                 StageFailure::LimitWithPayload(_, _) => Code::StageLimitExceeded,
                 StageFailure::Cancelled(_) => Code::Cancelled,
+                StageFailure::Stopped(stop) => match stop {
+                    filament_exact::Stop::Cancelled { .. } => Code::Cancelled,
+                    filament_exact::Stop::ValueLimit { .. } => Code::StageLimitExceeded,
+                    filament_exact::Stop::Physical(
+                        filament_exact::PhysicalStop::WorkspaceLimit { .. },
+                    ) => Code::StageLimitExceeded,
+                    filament_exact::Stop::Physical(_) => Code::ResourceExhausted,
+                    filament_exact::Stop::Semantic(_) => Code::RuntimeInvariant,
+                },
                 StageFailure::Fault(_) => Code::RuntimeInvariant,
             },
         }

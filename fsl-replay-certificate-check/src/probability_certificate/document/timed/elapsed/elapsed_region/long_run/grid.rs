@@ -5,11 +5,9 @@ use super::{reset_long_run, unavailable, Budget, Error};
 use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
-use filament_exact::Rational;
+use filament_exact::{Integer, IntegerArithmetic, Rational};
 use fsl_eval::simulation::model::TimedSystem;
 use ix_trace_rs::implements;
-use num_integer::Integer as _;
-use num_traits::ToPrimitive;
 
 pub(super) struct SourceGrid {
     pub(super) scale: u64,
@@ -23,7 +21,7 @@ pub(super) struct SourceGrid {
 pub(super) fn reconstruct(
     timed: &TimedSystem<'_, '_>,
     original: &CheckedProbabilisticClaim,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<SourceGrid, Error> {
     let ProbForm::LongRunFraction {
         predicate,
@@ -56,7 +54,7 @@ pub(super) fn reconstruct(
             compared.extend(part.clocks().iter());
         }
     }
-    let mut lcd = num_bigint::BigInt::from(1_u64);
+    let mut lcd = Integer::one();
     for value in static_constants
         .iter()
         .map(|(_, value)| *value)
@@ -110,14 +108,19 @@ pub(super) fn reconstruct(
 
 #[implements("FR-921-AC-31", "FR-921-AC-33", "FSpec-FR-725-AC-19")]
 fn include_denominator(
-    lcd: &mut num_bigint::BigInt,
+    lcd: &mut Integer,
     value: &Rational,
-    budget: &mut Budget<'_>,
+    budget: &mut Budget<'_, '_>,
 ) -> Result<(), Error> {
     budget.work(1)?;
     crate::probability_certificate::document::check_scalar(value, budget.limits)?;
-    *lcd = lcd.lcm(value.denominator().as_big());
-    let bits = lcd.bits();
+    // lcm(lcd, d) = lcd * den(lcd / d): the reduced quotient's denominator
+    // is d / gcd(lcd, d).
+    let quotient = budget.meter.ratio(lcd, value.denominator())?;
+    *lcd = budget
+        .meter
+        .integer_arithmetic(IntegerArithmetic::Multiply(lcd, quotient.denominator()))?;
+    let bits = lcd.magnitude_bits();
     if bits > budget.limits.scalar_bits {
         return Err(crate::probability_certificate::document::exceeded(
             crate::probability_certificate::document::ProbabilityDocumentLimit::RationalBits,

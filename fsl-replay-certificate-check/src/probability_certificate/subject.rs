@@ -4,9 +4,11 @@
 //! Its methods are the check entries of the in-process EN-5 route, so a
 //! caller supplies the package and never a `ModelSystem`.
 
+use crate::probability_certificate::ProbabilityCheck;
 #[cfg(feature = "test-support")]
 use filament_exact::CancelCause;
-use filament_exact::{Cancel, Rational, WorkScope};
+use filament_exact::{Cancel, Rational};
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput, PopulationUniverse,
     SubjectRunLimits,
@@ -132,7 +134,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     fn build(
         input: ModelCheckInput<'p>,
         rest: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<ModelSystem<'p>, AdmissionFailure> {
         let request = ModelSimulationRequest {
             input,
@@ -142,33 +144,33 @@ impl<'p> ProbabilityCheckSubject<'p> {
             universes: rest.universes,
             limits: rest.limits,
         };
-        ModelSystem::new_with_cancel(request, cancel)
+        ModelSystem::new(request, ctx)
     }
 
     /// The subject constructor of the source route: builds the system from
-    /// `package` itself.
+    /// `package` itself, under the caller's route context.
     ///
     /// # Errors
     /// The admission failure of the state or model.
     pub fn from_checked(
         package: &'p CheckedPackage,
         input: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(ModelCheckInput::source(package), input, cancel).map(|system| Self { system })
+        Self::build(ModelCheckInput::source(package), input, ctx).map(|system| Self { system })
     }
 
     /// The subject constructor of the package route: builds the system from
-    /// the admitted package's bare owner.
+    /// the admitted package's bare owner, under the caller's route context.
     ///
     /// # Errors
     /// The admission failure of the state or model.
     pub fn from_package(
         owner: &'p PackageModelInput<'p>,
         input: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(owner.input(), input, cancel).map(|system| Self { system })
+        Self::build(owner.input(), input, ctx).map(|system| Self { system })
     }
 
     /// Settle the exact `on each` profile over the subject built by this
@@ -183,7 +185,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         limits: ProbabilityDocumentLimits,
         max_paths: u64,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
         super::document::on_each_outcome_with_work_scope(
             &self.system,
@@ -269,7 +271,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         role: CertificateRole,
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        work: &WorkScope,
+        work: &ProbabilityCheck<'_>,
     ) -> Check {
         super::check_probability_certificate_document_as_with_work_scope(
             &self.system,
@@ -293,18 +295,18 @@ impl<'p> ProbabilityCheckSubject<'p> {
         claims: Claims<'_>,
         item: &ObligationIdentity,
         certificate: &ExactProbabilityCertificate,
-        max_states: usize,
-        max_edges: usize,
+        limits: super::ExactGraphLimits,
         cancel: &Cancel,
+        work: &ProbabilityCheck<'_>,
     ) -> Result<ExactProbabilityCertificateCheck, ExactProbabilityGraphError> {
         super::check_claim_exact_reachability(
             &self.system,
             claims,
             item,
             certificate,
-            max_states,
-            max_edges,
+            limits,
             cancel,
+            work,
         )
     }
 
@@ -321,7 +323,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<Rational, ProbabilityDocumentError> {
         super::check_timed_chain_refutation(&self.system, claims, item, bytes, limits, cancel, work)
     }
@@ -339,7 +341,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         bytes: &[u8],
         limits: ProbabilityDocumentLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<ReproducedTimedChain, ProbabilityDocumentError> {
         super::reproduce_timed_chain_refutation(
             &self.system,
@@ -555,7 +557,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         limits: ProbabilityDocumentLimits,
         max_paths: u64,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
         super::replay_on_each_witness_with_work_scope(
             &self.system,
@@ -595,7 +597,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         witness: &ProbabilisticCounterexample,
         limits: &ExactProbLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Replay {
         super::witness::replay_witness_owned(
             &self.system,
@@ -657,7 +659,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         witness: &ProbabilityUndefinedWitness,
         limits: &ExactProbLimits,
         cancel: &Cancel,
-        work: Option<&WorkScope>,
+        work: Option<&ProbabilityCheck<'_>>,
     ) -> Replay {
         super::witness::replay_undefined_owned(
             self.system
@@ -686,6 +688,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         claims: Claims<'_>,
         item: &ObligationIdentity,
         cancel: &Cancel,
+        work: &ProbabilityCheck<'_>,
     ) -> Result<Option<ExactProbabilityCertificateCheck>, ProbabilityDocumentError> {
         let source_claims = self
             .system
@@ -697,7 +700,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
             return Err(ProbabilityDocumentError::IdentityMismatch);
         }
         let claim = bind_claim(claims, item, cancel).map_err(ProbabilityDocumentError::from)?;
-        instancing_outcome(&self.system, claim).map_err(ProbabilityDocumentError::from)
+        instancing_outcome(&self.system, claim, &mut work.ctx_mut())
+            .map_err(ProbabilityDocumentError::from)
     }
 }
 

@@ -24,6 +24,7 @@ use fsl_eval::simulation::{
     any_affects, independent, Footprint, Limit, Location, TransitionSystem,
 };
 use fsl_package::CheckedPackage;
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 
@@ -84,9 +85,18 @@ fn cell(system: &ProtocolSystem<'_, Sc>, name: &str) -> ObjectReference {
     else {
         panic!("`k` is a cell");
     };
+    let owner = cell.checked_owner_effective_type(fixture_bounds(), fixture_storage())
+        .expect("the cell type owner fits");
+    let declared = filament_exact::EffectiveId::construct(
+        owner.as_ref(),
+        cell.original().clone(),
+        fixture_bounds(),
+        fixture_storage(),
+    ).expect("the cell identity fits");
     system
         .model()
-        .bound_reference(cell.clone(), &instance(name))
+        .bound_reference(declared, &instance(name), fixture_bounds(), fixture_storage())
+        .expect("the cell reference fits")
         .expect("a cell of the universe")
 }
 
@@ -151,7 +161,7 @@ fn steps<'r>(
         .filter(|(transition, _)| transition.kind() == kind && last(transition) == node)
         .map(|(transition, next)| {
             let footprint = system
-                .footprint(&reached[at].state, transition)
+                .footprint(&reached[at].state, transition, &mut crate::route::TestRoot::new().exec())
                 .expect("a footprint");
             (transition, footprint, *next)
         })
@@ -192,13 +202,19 @@ fn bounded(
     let atoms = translate(
         clause.clause(),
         1 << 20,
-        filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
+        filament_exact::Cancel::new(),
     )
     .expect("the clause translates")
     .atoms()
     .to_vec();
     system
-        .claim_reads(clause, &atoms, &instance(over), state)
+        .claim_reads(
+            clause,
+            &atoms,
+            &instance(over),
+            state,
+            &crate::route::TestRoot::new().exec(),
+        )
         .expect("the atoms have footprints")
 }
 
@@ -349,7 +365,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let domain = serde_json::to_vec(&domain).expect("domain serializes");
     let mut documents = ModelDocuments {
         document: domain.clone(),
-        packages: fsl_model_intake::package_input([domain.as_slice()])
+        packages: fsl_model_intake::package_input([domain.as_slice()], fixture_bounds(), fixture_storage())
             .expect("checked domain package"),
         snapshots: BTreeMap::new(),
     };
@@ -411,11 +427,11 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let (c, d) = (
         system
             .model()
-            .object_reference(&key("ACell"), "c")
+            .object_reference(&key("ACell"), "c", &crate::route::TestRoot::new().exec())
             .expect("ACell receiver c"),
         system
             .model()
-            .object_reference(&key("BCell"), "d")
+            .object_reference(&key("BCell"), "d", &crate::route::TestRoot::new().exec())
             .expect("BCell receiver d"),
     );
     let model_field = |object: &ObjectReference, ty: &str, name: &str| Location::Field {
@@ -425,7 +441,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
     let a_v = model_field(&c, "ACell", "v");
     let b_v = model_field(&d, "BCell", "v");
     let identities = system
-        .transition_identities(&reached[at].state)
+        .transition_identities(&reached[at].state, &mut crate::route::TestRoot::new().exec())
         .expect("enabled and disabled identities");
     let field_locations = |locations: &BTreeSet<Location>| {
         locations
@@ -439,7 +455,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             .iter()
             .filter(|identity| identity.node().is_some() && last(identity) == node)
             .filter_map(|identity| {
-                let footprint = system.por_footprint(identity).expect("static footprint");
+                let footprint = system.por_footprint(identity, &crate::route::TestRoot::new().exec()).expect("static footprint");
                 (field_locations(&footprint.writes) == *writes).then_some(footprint)
             })
             .collect();
@@ -451,7 +467,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
                 .iter()
                 .map(|identity| (
                     identity.node(),
-                    system.por_footprint(identity).expect("static footprint")
+                    system.por_footprint(identity, &crate::route::TestRoot::new().exec()).expect("static footprint")
                 ))
                 .collect::<Vec<_>>()
         );
@@ -465,7 +481,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
         .iter()
         .filter(|identity| identity.node().is_some_and(|_| last(identity) == "C"))
         .filter_map(|identity| {
-            let footprint = system.por_footprint(identity).expect("static footprint");
+            let footprint = system.por_footprint(identity, &crate::route::TestRoot::new().exec()).expect("static footprint");
             (footprint.enabling.contains(&a_v)).then_some((identity, footprint))
         })
         .collect();
@@ -516,6 +532,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             anchors: BTreeSet::new(),
         },
         &|_| true,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the production chooser forms an ample set");
     let identity_footprints = identities
@@ -523,7 +540,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
         .map(|identity| {
             (
                 identity,
-                system.por_footprint(identity).expect("static footprint"),
+                system.por_footprint(identity, &crate::route::TestRoot::new().exec()).expect("static footprint"),
             )
         })
         .collect::<Vec<_>>();
@@ -549,6 +566,7 @@ fn por_footprints_keep_the_disabled_attempts_exact_enabling_locations() {
             anchors: BTreeSet::from([AnchorName::Operation(a_operation)]),
         },
         &|_| true,
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the production chooser handles mixed model and anchor reads");
     assert_eq!(
@@ -583,14 +601,14 @@ fn por_footprint_is_global_when_conditional_settling_can_end() {
     let reached = reachable(&system);
     let at = forked(&system, &reached);
     let identities = system
-        .transition_identities(&reached[at].state)
+        .transition_identities(&reached[at].state, &mut crate::route::TestRoot::new().exec())
         .expect("attempt identity");
     let attempt = identities
         .iter()
         .find(|identity| identity.kind() == StepKind::Attempt && last(identity) == "A")
         .expect("enabled attempt A");
 
-    let footprint = system.por_footprint(attempt).expect("static POR footprint");
+    let footprint = system.por_footprint(attempt, &crate::route::TestRoot::new().exec()).expect("static POR footprint");
     let global = Location::Protocol(ProtocolLocation::Global);
     assert!(footprint.writes.contains(&global), "{footprint:?}");
     assert!(footprint.reads.contains(&global), "{footprint:?}");
@@ -753,7 +771,7 @@ fn a_cancelling_join_writes_its_branches_and_a_queue_orders_its_steps() {
         .filter(|(transition, _)| transition.kind() == StepKind::Duplicate)
         .map(|(transition, _)| {
             system
-                .footprint(&reached[sent].state, transition)
+                .footprint(&reached[sent].state, transition, &mut crate::route::TestRoot::new().exec())
                 .expect("a footprint")
         })
         .collect();
@@ -903,7 +921,7 @@ fn an_enabling_footprint_holds_exactly_what_enables_the_step() {
         .find(|transition| transition.kind() == StepKind::Duplicate)
         .expect("a duplicate step");
     let state: &ProtocolState<Sc> = &reached[sent].state;
-    let footprint = system.footprint(state, duplicate).expect("a footprint");
+    let footprint = system.footprint(state, duplicate, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
     let queue = Location::Protocol(ProtocolLocation::Queue {
         instance: 0,
         channel: "P::ch".to_owned(),
@@ -937,7 +955,7 @@ fn a_branch_end_writes_its_own_disposition() {
     assert!(a.writes.contains(&left), "{a:?}");
     assert!(left.meets(&both()) && !left.meets(&ctl(&branch("left"))));
     // From s2, `A`'s thread has completed: its step is no step of s2.
-    assert!(system.footprint(&reached[s2].state, attempt_a).is_err());
+    assert!(system.footprint(&reached[s2].state, attempt_a, &mut crate::route::TestRoot::new().exec()).is_err());
 
     // Under `outstanding continue`, the step that ends the last running
     // branch after the join has settled removes the instance, so it writes
@@ -1302,7 +1320,7 @@ fn records_guards_and_channel_anchors_are_read() {
         .find(|(transition, _)| transition.kind() == StepKind::Duplicate)
         .expect("a duplicate step");
     let footprint = system
-        .footprint(&reached[sent].state, duplicate)
+        .footprint(&reached[sent].state, duplicate, &mut crate::route::TestRoot::new().exec())
         .expect("a footprint");
     let mut claim = ClaimReads::default();
     assert!(!visible(duplicate, &footprint, &claim));
@@ -1326,23 +1344,26 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
         &["c"],
     );
     let subject = unit.subject("P");
-    let model = ModelSystem::new(subject.model.simulation.clone()).expect("the subject admits");
-    let concrete = ProtocolSystem::new(model, &subject, Sc).expect("the concrete system builds");
+    let model = ModelSystem::new(subject.model.simulation.clone(), &mut crate::route::TestRoot::new().exec()).expect("the subject admits");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
+    let concrete =
+        ProtocolSystem::new(model, &subject, Sc, &mut exec).expect("the concrete system builds");
     let initial = concrete
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .into_iter()
         .next()
         .expect("one initial state");
     let sent = concrete
-        .successors(&initial)
+        .successors(&initial, &mut exec)
         .expect("send expands")
         .successors
         .into_iter()
         .find(|(transition, _)| transition.kind() == StepKind::Send)
         .expect("the send is enabled")
         .1;
-    let successors = concrete.successors(&sent).expect("the sent state expands");
+    let successors = concrete.successors(&sent, &mut exec).expect("the sent state expands");
     for kind in [StepKind::Duplicate, StepKind::Lose] {
         assert!(
             successors
@@ -1357,7 +1378,8 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
             concrete
                 .reachable(
                     std::num::NonZeroUsize::new(worker_limit).expect("positive"),
-                    16
+                    16,
+                    &|| root.exec(),
                 )
                 .err(),
             Some(ReachRefusal::Limit(Limit::States(16))),
@@ -1369,14 +1391,14 @@ fn concrete_unknown_delivery_reachability_stops_at_its_state_budget() {
         let workers = std::num::NonZeroUsize::new(worker_limit).expect("positive");
         assert_eq!(
             canonical
-                .reachable(workers, 5)
+                .reachable(workers, 5, &|| root.exec())
                 .expect("the finite graph fits exactly")
                 .states
                 .len(),
             5
         );
         assert_eq!(
-            canonical.reachable(workers, 4).err(),
+            canonical.reachable(workers, 4, &|| root.exec()).err(),
             Some(ReachRefusal::Limit(Limit::States(4))),
             "{worker_limit} workers"
         );
@@ -1404,7 +1426,7 @@ fn role_step(
         .map(|(step, next)| {
             (
                 system
-                    .footprint(&reached[at].state, step)
+                    .footprint(&reached[at].state, step, &mut crate::route::TestRoot::new().exec())
                     .expect("a footprint"),
                 *next,
             )
@@ -1560,7 +1582,7 @@ fn predicate_reads_are_the_fields_of_the_universe_and_a_role_read_orders_spawns(
     let (activate, _) = &reached[0].steps[0];
     assert_eq!(activate.kind(), StepKind::Activate);
     let activating = system
-        .footprint(&reached[0].state, activate)
+        .footprint(&reached[0].state, activate, &mut crate::route::TestRoot::new().exec())
         .expect("a footprint");
     assert!(
         activating

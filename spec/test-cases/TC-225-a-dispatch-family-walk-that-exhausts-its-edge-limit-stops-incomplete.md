@@ -10,8 +10,8 @@ relationships:
 
 ## Description
 
-Verify that a redefinition-family walk whose `family_steps` charge is denied
-stops `Incomplete` naming the limit, its value and the count reached, with
+Verify that a redefinition-family walk whose `family_steps` bound would be
+exceeded stops `Incomplete` naming the limit, its value and attempted count, with
 neither a linked table nor an ambiguity result, that the same family links
 once the limit fits, and that a deep family links with no depth refusal.
 Scope: FR-083-AC-4.

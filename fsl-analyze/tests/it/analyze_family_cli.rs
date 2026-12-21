@@ -139,34 +139,6 @@ fn a_refinement_proves_and_a_wrong_mapping_refutes() {
                 "abstract_subject": abstract_start("spec-start-one")}}]),
     ));
     assert_eq!(results(&run, 2), ["proved", "refuted"]);
-    for index in 0..2 {
-        let item = run.item(index);
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], index);
-        assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["method"], "exploration");
-        let defaults = fsl_replay::ModelCheckLimits::default();
-        assert_eq!(
-            accounting["limits"]["max_states"],
-            defaults.limits.max_states
-        );
-        assert_eq!(
-            accounting["limits"]["max_transitions"],
-            defaults.limits.max_transitions
-        );
-        for absent in [
-            "seed",
-            "witness_samples",
-            "fingerprint",
-            "spill_memory_ceiling_bytes",
-            "load_buffering_diagnostics",
-        ] {
-            assert!(
-                accounting.get(absent).is_none(),
-                "refinement did not use {absent}: {item}"
-            );
-        }
-    }
     assert_eq!(run.item(0)["record"]["certification"], "certified");
     let refuted = run.item(1);
     assert_eq!(
@@ -259,9 +231,14 @@ fn a_refinement_budget_of_one_state_is_incomplete() {
     ));
     let item = run.item(0);
     assert_eq!(label(&item), "incomplete", "{item}");
-    assert!(item["record"].to_string().contains("max_states"), "{item}");
-    assert_eq!(item["accounting"]["limits"]["max_states"], 1);
-    assert_eq!(item["accounting"]["reached"], json!(["max_states"]));
+    assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
+    assert_eq!(item["record"]["cause"]["limit"], "max_states", "{item}");
+    assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+    assert_eq!(
+        item["record"]["cause"]["setting"],
+        "model_check.max_states",
+        "{item}"
+    );
 }
 
 /// FR-143: a strong abstract fairness constraint gives the
@@ -307,7 +284,6 @@ fn an_abstract_subject_of_another_package_is_an_invalid_request() {
     let run = analyze(&path);
     let item = run.item(0);
     assert_eq!(item["category"], "refusal", "{item}");
-    assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
     assert_eq!(
         item["record"]["diagnostic"]["detail"]["member"], "temporal.abstract_subject.identity",
         "{item}"
@@ -551,28 +527,6 @@ fn non_interference_proves_and_refutes() {
         ));
         let item = run.item(0);
         assert_eq!(item["record"]["result"], expected, "{}", run.document());
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], 0);
-        assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(accounting["method"], "reduced-exploration");
-        let defaults = fsl_replay::ModelCheckLimits::default();
-        for (name, bound) in defaults.used() {
-            assert_eq!(accounting["limits"][name.as_str()], bound);
-        }
-        for unused in ["max_witness_set", "max_relation_tuples"] {
-            assert!(accounting["limits"].get(unused).is_none(), "{item}");
-        }
-        for absent in [
-            "seed",
-            "witness_samples",
-            "spill_memory_ceiling_bytes",
-            "load_buffering_diagnostics",
-        ] {
-            assert!(
-                accounting.get(absent).is_none(),
-                "universal hyper did not use {absent}: {item}"
-            );
-        }
         if expected == "refuted" {
             assert_eq!(
                 item["counterexample"]["traces"].as_array().map(Vec::len),
@@ -621,48 +575,6 @@ fn zone_items_prove_with_certificates_and_refute_with_exact_delays() {
         ));
         let item = run.item(0);
         assert_eq!(label(&item), expected, "T = {t}");
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], 0);
-        assert_eq!(accounting["settled_by"], "result");
-        let zone = fsl_analyze::zone_check::ZoneCheckLimits::default();
-        assert_eq!(
-            accounting["limits"]["max_symbolic_states"],
-            zone.max_symbolic_states
-        );
-        assert_eq!(
-            accounting["limits"]["max_symbolic_transitions"],
-            zone.max_symbolic_transitions
-        );
-        assert_eq!(accounting["limits"]["max_zone_bytes"], zone.max_zone_bytes);
-        for absent in [
-            "method",
-            "max_depth",
-            "seed",
-            "witness_samples",
-            "load_buffering_diagnostics",
-        ] {
-            assert!(
-                accounting.get(absent).is_none(),
-                "zone did not use {absent}: {item}"
-            );
-        }
-        assert!(accounting["limits"].get("max_states").is_none());
-        if expected == "proved" {
-            let checker = fsl_replay::CertificateCheckLimits::default();
-            assert_eq!(
-                accounting["limits"]["max_certificate_edges"],
-                checker.max_certificate_edges
-            );
-            assert_eq!(
-                accounting["limits"]["max_check_work"],
-                checker.max_check_work
-            );
-        } else {
-            assert!(
-                accounting["limits"].get("max_check_work").is_none(),
-                "no proof checker ran: {item}"
-            );
-        }
         if expected == "proved" {
             assert_eq!(item["record"]["basis"]["type"], "zone-certified");
             assert_eq!(item["record"]["certification"], "certified");
@@ -836,28 +748,6 @@ fn schedulability_proves_on_en7_and_a_tight_response_refutes() {
             {"claim": "Eleven"}]}),
     ));
     assert_eq!(results(&run, 3), ["proved", "proved", "refuted"]);
-    for index in 0..3 {
-        let item = run.item(index);
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], index);
-        assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(
-            accounting["limits"],
-            json!({"max_demand_points": 1_048_576})
-        );
-        for absent in [
-            "method",
-            "seed",
-            "witness_samples",
-            "reached",
-            "load_buffering_diagnostics",
-        ] {
-            assert!(
-                accounting.get(absent).is_none(),
-                "closed-form schedule did not use {absent}: {item}"
-            );
-        }
-    }
     let proved = run.item(0);
     assert_eq!(proved["record"]["basis"]["type"], "closed-form");
     assert_eq!(proved["record"]["basis"]["analysis"], "fixed-priority");
@@ -994,12 +884,6 @@ fn edf_qpa_default_demand_point_cap_settles_incomplete_through_analyze() {
     assert_eq!(cause["limit"], "max_demand_points", "{item}");
     assert_eq!(cause["value"], 1_048_576, "{item}");
     assert_eq!(cause["setting"], "schedule.max_demand_points", "{item}");
-    assert_eq!(
-        item["accounting"]["limits"],
-        json!({"max_demand_points": 1_048_576})
-    );
-    assert_eq!(item["accounting"]["reached"], json!(["max_demand_points"]));
-    assert_eq!(item["accounting"]["settled_by"], "result");
 }
 
 /// FR-635-AC-1, AC-2: an item naming a process provider handed to
@@ -1074,7 +958,7 @@ impl fsl_analyze::provider::ExternalProvider for AnsweringProvider {
             }
             crate::provider_test_support::answers(
                 request,
-                vec![self.0.clone(); request.items().len()],
+                request.items().iter().map(|_| crate::provider_test_support::copy_verdict(&self.0)),
             )
         })
     }
@@ -1213,7 +1097,7 @@ impl fsl_analyze::provider::ExternalProvider for RecordingProvider {
                 .push((wire, request.descriptor().id().to_string()));
             crate::provider_test_support::answers(
                 request,
-                vec![fsl_analyze::provider::ProviderVerdict::Proved; request.items().len()],
+                request.items().iter().map(|_| fsl_analyze::provider::ProviderVerdict::Proved),
             )
         })
     }
@@ -1437,6 +1321,8 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     };
 
     let cancel = Cancel::new();
+    let root = crate::route::TestRoot::with_cancel(&cancel);
+    let mut exec = root.exec();
     let mut replay = world.replay_request(&cancel);
     replay.instance = vec![
         ("v".to_owned(), "saving".to_owned()),
@@ -1446,7 +1332,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
     replay.max_states = u64::try_from(limits.limits.max_states).unwrap_or(u64::MAX);
     replay.identity = limits.identity;
     assert!(matches!(
-        replay_hyper_trace_tuple(&replay, counterexample)
+        replay_hyper_trace_tuple(&replay, counterexample, &mut exec)
             .map(fsl_replay::ModelTraceSettlement::into_observation),
         Ok(fsl_replay::ModelTraceObservation::Reproduced { .. })
     ));
@@ -1459,6 +1345,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         outcome,
         &fsl_replay::HyperSettlementRequest { replay, limits, requested: &[] },
         &mut output_admission,
+        &mut exec,
     )
     .expect("the replayed counterexample settles");
     assert!(matches!(record.value(), TerminalValue::Refuted));
@@ -1713,17 +1600,8 @@ fn native_spill_parity(
     let run = |fp| {
         let memory = execute(fp, None);
         let disk = execute(fp, Some(1024));
-        let mut items = disk["items"].clone();
-        for item in items.as_array_mut().expect("native result items") {
-            if let Some(accounting) = item["accounting"].as_object_mut() {
-                assert_eq!(
-                    accounting.remove("spill_memory_ceiling_bytes"),
-                    Some(json!(1024))
-                );
-            }
-        }
         assert_eq!(
-            serde_json::to_vec(&items).unwrap(),
+            serde_json::to_vec(&disk["items"]).unwrap(),
             serde_json::to_vec(&memory["items"]).unwrap()
         );
         disk
@@ -1732,38 +1610,31 @@ fn native_spill_parity(
     run(Some(selected))
 }
 
-fn measured_search_controls(document: &Value, seed: &str, selected_items: usize) {
+fn measured_search_results(document: &Value, seed: &str, selected_items: usize) {
     let items = document["items"].as_array().expect("native items");
     assert!(
         items.len() >= selected_items,
         "caller-selected items are retained: {document}"
     );
-    for (index, item) in items.iter().take(selected_items).enumerate() {
-        let accounting = &item["accounting"];
-        assert_eq!(accounting["request_index"], index);
-        assert_eq!(accounting["settled_by"], "result");
-        assert_eq!(
-            accounting["spill_memory_ceiling_bytes"], 1024,
-            "actual retained native item: {item}"
-        );
-        assert_eq!(accounting["fingerprint"]["bits"], 64);
-        assert_eq!(accounting["fingerprint"]["seed"], seed);
-        let count = accounting["fingerprint"]["key_inputs"]
-            .as_str()
-            .expect("U64String key inputs")
-            .parse::<u64>()
-            .expect("decimal count");
-        assert!(count > 0, "real graph input events: {item}");
+    for item in items.iter().take(selected_items) {
         if item["record"]["result"] == "inconclusive" {
+            let cause = &item["record"]["cause"];
             assert_eq!(
-                item["record"]["cause"]["kind"],
-                "fingerprint-collision-bound"
+                cause["kind"], "fingerprint-collision-bound"
             );
-            assert_eq!(item["record"]["cause"]["fingerprint_key_inputs"], count);
+            assert!(
+                cause["fingerprint_bits"] == 64,
+                "the selected fingerprint width is retained: {item}"
+            );
+            assert_eq!(cause["fingerprint_seed"], seed, "{item}");
+            assert!(
+                cause["fingerprint_key_inputs"].as_u64().is_some_and(|count| count > 0),
+                "the collision bound retains its input count: {item}"
+            );
         }
     }
     fsl_replay::read_outcome_document(&serde_json::to_vec(document).expect("native document JSON"))
-        .expect("strict native accounting read");
+        .expect("strict native outcome read");
 }
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-126-AC-33", "FR-126-AC-34")]
@@ -1796,7 +1667,7 @@ fn native_hyper_search_controls_survive_complete_and_refuted_graphs() {
             document["items"][0]["record"]["result"], expected,
             "{document}"
         );
-        measured_search_controls(&document, &"54".repeat(32), 1);
+        measured_search_results(&document, &"54".repeat(32), 1);
         if expected == "refuted" {
             assert_eq!(document["items"][0]["replay"]["reproduced"], true);
         }
@@ -1832,7 +1703,7 @@ fn native_refinement_search_controls_survive_complete_and_refuted_graphs() {
         document["items"][1]["record"]["result"], "refuted",
         "{document}"
     );
-    measured_search_controls(&document, &"55".repeat(32), 2);
+    measured_search_results(&document, &"55".repeat(32), 2);
     assert_eq!(
         document["items"][1]["replay"]["status"], "reproduced-with-evaluated-witness",
         "{document}"
@@ -1873,7 +1744,7 @@ fn native_relation_search_controls_survive_complete_and_refuted_graphs() {
         document["items"][1]["record"]["result"], "refuted",
         "{document}"
     );
-    measured_search_controls(&document, &"56".repeat(32), 2);
+    measured_search_results(&document, &"56".repeat(32), 2);
     assert_eq!(document["items"][1]["replay"]["reproduced"], true);
 }
 
@@ -2107,7 +1978,6 @@ fn malformed_probability_item_preserves_three_independent_sibling_settlements() 
         let item = mixed.item(3);
         assert_eq!(item["request_index"], 3, "{item}");
         assert_eq!(item["claim_name"], "P95", "{item}");
-        assert_eq!(item["record"]["settled_by"], "disposition", "{item}");
         assert_eq!(
             item["record"]["diagnostic"]["code"], "invalid_runtime_input",
             "{item}"
@@ -2126,8 +1996,6 @@ fn malformed_probability_item_preserves_three_independent_sibling_settlements() 
                 "invalid item carries {member}: {item}"
             );
         }
-        assert_eq!(item["accounting"]["request_index"], 3, "{item}");
-        assert_eq!(item["accounting"]["settled_by"], "disposition", "{item}");
     }
 }
 

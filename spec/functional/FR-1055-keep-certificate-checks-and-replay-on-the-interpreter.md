@@ -90,7 +90,7 @@ statistical interpreter recheck difference.
 | --- | --- | --- |
 | FR-1055-AC-1 | A non-interpreter producing backend whose calls are instrumented receives no calls from core certificate checking or counterexample replay; an accepted closure certificate retains Certified, a proof kind with no checker retains Uncertified, and a rejected certificate retains the existing rejection result. | Test |
 | FR-1055-AC-2 | For a non-interpreter EN-4 test with N = 5 eligible evaluations, audit_samples Some(1) selects exactly one seeded index and Some(5) selects all five; equal seed, test index, N and K reproduce the same subset with one or four workers. None and Some(0) refuse before any draw; Some(6) refuses before draws when N is fixed in advance and otherwise after N becomes known, with no measured result. The refusal names statistical.audit_samples, requested count and available N where known. An interpreter-only run accepts omission and performs no duplicate evaluation. Audit selection and rechecks leave primary samples, counts, stopping index and choice coordinates unchanged. | Test |
-| FR-1055-AC-3 | A backend differing only on a selected sample's value, typed cause, loss records or charge point causes Fault naming the seed and both indices, with no measured result. An agreeing backend preserves the ordinary statistical result. A cancelled recheck publishes no measured result. | Test |
+| FR-1055-AC-3 | A backend differing only on a selected sample's value, typed cause or loss records causes Fault naming the seed and both indices, with no measured result. An agreeing backend preserves the ordinary statistical result. A cancelled recheck publishes no measured result. | Test |
 
 ## Dependencies
 

@@ -27,6 +27,10 @@ pub fn run_with_host(
     limits: fsl_replay::spine::EvidenceLimits,
     mapper_version: &str,
 ) -> Result<outcome::EvidenceOutcome, SettlementError> {
+    let cancel = &assembled.replay().cancel;
+    if let Some(cause) = cancel.cause() {
+        return Err(SettlementError::Cancelled(cause));
+    }
     let tool_name = body.get("tool").and_then(Value::as_str).unwrap_or_default();
     if matches!(tool_name, "apalache" | "tlaps") {
         return Ok(outcome::unsupported_projection(
@@ -48,7 +52,8 @@ pub fn run_with_host(
         }
     };
     let mut budget =
-        EvidenceBudget::new(limits.max_wall_time, limits.max_memory, limits.max_output);
+        EvidenceBudget::new(limits.max_wall_time, limits.max_memory, limits.max_output)
+            .with_cancel(cancel);
     let sandbox = match Sandbox::new() {
         Ok(sandbox) => sandbox,
         Err(error) => {
@@ -65,6 +70,9 @@ pub fn run_with_host(
     let probed = match tools::probe_with_budget(selected, host, &sandbox, &mut budget) {
         Ok(probed) => probed,
         Err(unavailable) => {
+            if let Some(cause) = unavailable.cancelled {
+                return Err(SettlementError::Cancelled(cause));
+            }
             return Ok(outcome::probe_failure(
                 member,
                 assembled,
@@ -72,7 +80,7 @@ pub fn run_with_host(
                 limits,
                 &serde_json::json!({}),
                 mapper_version,
-            ))
+            ));
         }
     };
     let mut versions = Map::new();
@@ -101,6 +109,9 @@ pub fn run_with_host(
                     ))
                 }
                 Err(unavailable) => {
+                    if let Some(cause) = unavailable.cancelled {
+                        return Err(SettlementError::Cancelled(cause));
+                    }
                     return Ok(outcome::probe_failure(
                         member,
                         assembled,
@@ -108,7 +119,7 @@ pub fn run_with_host(
                         limits,
                         &Value::Object(versions),
                         mapper_version,
-                    ))
+                    ));
                 }
             };
         checker_probed = Some(checker.clone());
@@ -120,6 +131,9 @@ pub fn run_with_host(
             match tools::probe_with_budget(Tool::Bubblewrap, host, &sandbox, &mut budget) {
                 Ok(tool) => tool,
                 Err(unavailable) => {
+                    if let Some(cause) = unavailable.cancelled {
+                        return Err(SettlementError::Cancelled(cause));
+                    }
                     return Ok(outcome::probe_failure(
                         member,
                         assembled,
@@ -127,7 +141,7 @@ pub fn run_with_host(
                         limits,
                         &Value::Object(versions),
                         mapper_version,
-                    ))
+                    ));
                 }
             };
         sandbox_probed = Some(sandbox_tool.clone());
@@ -172,6 +186,9 @@ pub fn run_with_host(
                     == expected => {}
                 SandboxRun::Run(end) => {
                     let reason = match end {
+                        tools::RunEnd::Cancelled(cause) => {
+                            return Err(SettlementError::Cancelled(cause))
+                        }
                         tools::RunEnd::WallExceeded => {
                             "sandboxed version probe exceeded the shared deadline".to_owned()
                         }
@@ -214,6 +231,9 @@ pub fn run_with_host(
         }
     } else if selected == Tool::Tlc {
         if let Err(unavailable) = tools::probe_tlc_json_trace(&probed, &sandbox, &mut budget) {
+            if let Some(cause) = unavailable.cancelled {
+                return Err(SettlementError::Cancelled(cause));
+            }
             return Ok(outcome::probe_failure(
                 member,
                 assembled,
@@ -225,7 +245,10 @@ pub fn run_with_host(
         }
     }
     let versions = Value::Object(versions);
-    let inputs = read_artifact_inputs(directory, body, limits.max_artifact)?;
+    let inputs = read_artifact_inputs(directory, body, limits.max_artifact, cancel)?;
+    if let Some(cause) = cancel.cause() {
+        return Err(SettlementError::Cancelled(cause));
+    }
     let context = settle::SettleContext::new(
         member,
         assembled,
@@ -254,17 +277,22 @@ fn read_artifact_inputs(
     directory: &Path,
     body: &Map<String, Value>,
     maximum: u64,
+    cancel: &filament_exact::Cancel,
 ) -> Result<BTreeMap<String, Vec<u8>>, SettlementError> {
     let mut inputs = BTreeMap::new();
     for name in ["artifact", "trace"] {
         if let Some(path) = body.get(name).and_then(Value::as_str) {
-            let bytes = super::artifact::read(directory, path, maximum).map_err(|error| {
-                SettlementError::ExportRequest {
-                    member: format!("/{name}"),
-                    cause: "invalid-value",
-                    reason: error.to_string(),
-                }
-            })?;
+            let bytes = super::artifact::read_with_cancel(directory, path, maximum, cancel)
+                .map_err(|error| {
+                    if let Some(cause) = error.cancelled() {
+                        return SettlementError::Cancelled(cause);
+                    }
+                    SettlementError::ExportRequest {
+                        member: format!("/{name}"),
+                        cause: "invalid-value",
+                        reason: error.to_string(),
+                    }
+                })?;
             inputs.insert(name.to_owned(), bytes);
         }
     }

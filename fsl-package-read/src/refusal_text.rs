@@ -94,17 +94,6 @@ pub fn package_read_stage_text(stage: PackageReadStage) -> &'static str {
     }
 }
 
-/// The word for the budget resource a budgeted read ran out of.
-fn package_read_resource_text(
-    resource: filament_contract_model::PackageReadResource,
-) -> &'static str {
-    use filament_contract_model::PackageReadResource as Resource;
-    match resource {
-        Resource::Work => "work",
-        Resource::ReadStorage => "read storage",
-    }
-}
-
 /// The document member a read stopped at, when it names one.
 fn at_member(path: Option<&filament_contract_model::JsonPointer>) -> String {
     path.map_or_else(String::new, |pointer| {
@@ -124,87 +113,4 @@ pub fn checked_package_incomplete_text(
         incomplete.limit,
         incomplete.consumed
     )
-}
-
-/// A budgeted read that stopped at its first unpaid charge, in words: the
-/// resource, where it stopped, the unpaid charge, the bound and the count
-/// the charge would have reached.
-pub fn checked_package_budget_incomplete_text(
-    incomplete: &filament_contract_model::CheckedPackageBudgetIncomplete,
-) -> String {
-    format!(
-        "the package read exhausted its {} budget{} at a charge of {} (bound {}, consumed {})",
-        package_read_resource_text(incomplete.denied.resource),
-        at_member(incomplete.path.as_ref()),
-        incomplete.denied.amount,
-        incomplete.limit,
-        incomplete.consumed
-    )
-}
-
-/// The input position a native charge was made at, in words.
-fn native_join_source_text(source: filament_contract_model::NativeJoinLocusSource) -> String {
-    use filament_contract_model::NativeJoinLocusSource as Source;
-    match source {
-        Source::Package => "the package-wide projection".to_owned(),
-        Source::MonitorSeed(index) => format!("monitor seed {index}"),
-        Source::ReachedRow(index) => format!("reached input row {index}"),
-        Source::GraphNode(index) => format!("semantic graph node {index}"),
-        Source::SelectedDeclaration(index) => format!("model declaration {index}"),
-        Source::IdentityDeclaration(index) => format!("identity declaration row {index}"),
-        Source::TupleRow(index) => format!("tuple row {index}"),
-        Source::ModelTupleRow(index) => format!("model tuple row {index}"),
-        Source::ModelUnionRow(index) => format!("model union row {index}"),
-        Source::SourceUnitRow(index) => format!("source unit row {index}"),
-        Source::AdapterRow(index) => format!("adapter row {index}"),
-        Source::AuthorityRow => "the authority row".to_owned(),
-        Source::PreparationSelection(index) => format!("selection comparison {index}"),
-        Source::PreparationOutput(index) => format!("preparation output {index}"),
-        Source::MonitorAuthority => "the monitor authority inspection".to_owned(),
-        Source::PackageRead(stage, index) => format!(
-            "the package read's {} stage, index {index}",
-            package_read_stage_text(stage)
-        ),
-    }
-}
-
-/// The outcome a read was building when its budget ran out, in words.
-fn pending_outcome_text(pending: filament_contract_model::CheckedPackagePendingOutcome) -> String {
-    use filament_contract_model::CheckedPackagePendingOutcome as Pending;
-    match pending {
-        Pending::Refused(code) => match serde_json::to_value(code) {
-            Ok(serde_json::Value::String(spelling)) => format!("a `{spelling}` refusal"),
-            _ => "a refusal".to_owned(),
-        },
-        Pending::Incomplete(limit) => {
-            format!(
-                "an incomplete outcome at its {} limit",
-                checked_package_limit_text(limit)
-            )
-        }
-    }
-}
-
-/// A budgeted read whose budget could not pay for its own diagnostic, in
-/// words: the resource, its bound, the unpaid charge, the native form and
-/// input position of the charge, and the outcome being built, if any.
-pub fn checked_package_read_exhausted_text(
-    exhausted: &filament_contract_model::CheckedPackageReadExhausted,
-) -> String {
-    let mut text = format!(
-        "the package read exhausted its {} budget (bound {}) at a charge of {} it could not pay, \
-         in `{}` at {}",
-        package_read_resource_text(exhausted.denied.resource),
-        exhausted.configured_bound,
-        exhausted.denied.amount,
-        exhausted.locus.form,
-        native_join_source_text(exhausted.locus.source)
-    );
-    if let Some(pending) = exhausted.pending {
-        text.push_str(&format!(
-            ", while building {}",
-            pending_outcome_text(pending)
-        ));
-    }
-    text
 }

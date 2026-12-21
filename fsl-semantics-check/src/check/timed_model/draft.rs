@@ -20,7 +20,7 @@ use filament_checked::model::timed::{
     CheckedClockResets, CheckedTimeInvariant, CheckedTimedModel, CheckedUrgency,
     ClockCollectionShape, ClockElementBinding, ClockId, ClockPlaceStep, ClockSlotRef,
 };
-use filament_exact::{EffectiveId, NodeKey, Rational};
+use filament_exact::{Bounds, EffectiveId, NodeKey, Rational, Stop, StorageBudget};
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -28,6 +28,7 @@ use super::{
     guard_covered, guard_part_site, ConstraintNodes, ConstraintTargetNodes, TimedClauseNodes,
     UrgencyPredicate,
 };
+use crate::check::exact_ops::Exact;
 use crate::check::lowering::{AdmittedModel, ClaimConstraint, PlaceRow};
 use crate::check::refusal::{ExcludedClauseForm, TimedOmission, UnwrittenTimedMember};
 use crate::check::source_facts::{
@@ -134,7 +135,7 @@ impl ClockFieldDraft {
 /// object `self` reaches through the reference fields `via`, its bound exact
 /// in the model's unit (FR-230 `ClockConstraint`), beside the site it was
 /// read at.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct ClockConstraintDraft {
     pub(super) clock: ClockId,
     pub(super) via: Vec<ClockPlaceStep>,
@@ -203,29 +204,49 @@ impl ClockConstraintDraft {
         self.site.source_span()
     }
 
-    /// The provider's constraint beside its site.
-    pub(crate) fn into_pair(self) -> (CheckedClockConstraint, TimedSite) {
-        (self.record(), self.site)
+    /// An exact copy, its bound copied under `exact`.
+    pub(crate) fn copy(&self, exact: Exact<'_>) -> Result<Self, Stop> {
+        Ok(Self {
+            clock: self.clock,
+            via: self.via.clone(),
+            slots: self.slots.clone(),
+            binding: self.binding.clone(),
+            op: self.op,
+            bound: exact.copy_rational(&self.bound)?,
+            site: self.site.clone(),
+            parameter: self.parameter,
+        })
     }
 
-    pub(super) fn record(&self) -> CheckedClockConstraint {
-        construct::checked_clock_constraint(
-            self.clock,
-            self.via.clone(),
-            self.slots.clone(),
-            self.binding.clone(),
-            self.op,
-            self.bound.clone(),
-            self.parameter,
+    /// This constraint with its comparison replaced by `op`, its bound
+    /// copied under `exact`.
+    pub(crate) fn with_op(&self, op: ClockOp, exact: Exact<'_>) -> Result<Self, Stop> {
+        let mut copy = self.copy(exact)?;
+        copy.op = op;
+        Ok(copy)
+    }
+
+    /// The provider's constraint beside its site.
+    pub(crate) fn into_pair(self) -> (CheckedClockConstraint, TimedSite) {
+        let Self {
+            clock,
+            via,
+            slots,
+            binding,
+            op,
+            bound,
+            site,
+            parameter,
+        } = self;
+        (
+            construct::checked_clock_constraint(clock, via, slots, binding, op, bound, parameter),
+            site,
         )
     }
 
     /// The provider's record of each constraint, and the site of each.
     pub(super) fn split(drafts: Vec<Self>) -> (Vec<CheckedClockConstraint>, Vec<TimedSite>) {
-        drafts
-            .into_iter()
-            .map(|draft| (draft.record(), draft.site))
-            .unzip()
+        drafts.into_iter().map(Self::into_pair).unzip()
     }
 }
 
@@ -303,7 +324,9 @@ impl TimedModelDraft {
     pub fn with_package_clock_parameters(
         mut self,
         operations: &[(ClauseOperation, BTreeSet<usize>)],
-    ) -> Option<Self> {
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Option<Self>, Stop> {
         for (operation, resets) in operations {
             if resets.iter().any(|position| {
                 !operation
@@ -312,15 +335,20 @@ impl TimedModelDraft {
                     .iter()
                     .any(|(actual, _)| actual == position)
             }) {
-                return None;
+                return Ok(None);
             }
             let parameters =
                 super::operation_clock_parameters(operation, &self.clocks, |position, _| {
                     resets.contains(&position)
                 });
-            super::note_parameter_ranges(&mut self.clock_parameters, operation, &parameters);
+            super::note_parameter_ranges(
+                &mut self.clock_parameters,
+                operation,
+                &parameters,
+                Exact::new(bounds, storage),
+            )?;
         }
-        Some(self)
+        Ok(Some(self))
     }
 
     /// Attach normalized timed clauses reconstructed from an admitted
@@ -523,13 +551,17 @@ impl TimedModelDraft {
     /// List a `clock_constraint` node a claim names on a clock of this
     /// model: `false` when `claim`'s place is no clock of this model.
     #[implements("FR-254-AC-14")]
-    pub(crate) fn add_claim_constraint(&mut self, claim: &ClaimConstraint) -> bool {
+    pub(crate) fn add_claim_constraint(
+        &mut self,
+        claim: &ClaimConstraint,
+        exact: Exact<'_>,
+    ) -> Result<bool, Stop> {
         let Some(index) = self
             .place_nodes
             .iter()
             .position(|held| *held == claim.place)
         else {
-            return false;
+            return Ok(false);
         };
         self.facts.claim_constraints.push((
             ConstraintNodes {
@@ -539,12 +571,12 @@ impl TimedModelDraft {
                     slots: Vec::new(),
                 },
                 comparison: claim.comparison,
-                bound: claim.bound.clone(),
+                bound: exact.copy_rational(&claim.bound)?,
                 span: claim.span,
             },
             claim.node.clone(),
         ));
-        true
+        Ok(true)
     }
 
     /// Publish the provider's model and the facts beside it.

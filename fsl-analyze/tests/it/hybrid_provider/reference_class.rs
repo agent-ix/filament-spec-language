@@ -5,10 +5,9 @@
 //! classifier supplies an expected result or participates in the call under test.
 
 use std::collections::BTreeMap;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
 
 use filament_exact::{Cancel, CancelCause};
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use fsl_hybrid_reference::{ReferenceProvider, MAX_SOLVER_STEPS, MAX_SOLVER_TIME, OPTION_DEFAULTS};
 use fsl_replay::{
     ExpressionSite, HybridAnswer, HybridProvider, HybridSolveRequest, HybridVerdict, SolverBudget,
@@ -27,7 +26,12 @@ fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the original checked fixture emits");
-    let wire = fsl_package::wire_id::WireGraph::read_package_bytes(emission.package().bytes())
+    let fixture = FixtureContext::new();
+    let wire = fsl_package::wire_id::WireGraph::read_package_bytes_bounded(
+        emission.package().bytes(),
+        fixture.bounds(),
+        fixture.storage(),
+    )
         .expect("the emitted original package has wire identities");
     let graph = world.package.checker_record();
     let claim = &graph.hybrid_claims()[0];
@@ -192,17 +196,12 @@ fn reference_provider_substitutes_unused_arguments_and_lets_before_classifying()
     for text in [&ignored_argument, &unused_let] {
         let world = world_of(text);
         let cancel = Cancel::new();
-        let _counting = cancel.count_charges();
         let answer = solve(&world, &cancel);
         assert!(
             !matches!(answer.verdict, HybridVerdict::Unsupported(_)),
             "{answer:?}"
         );
-        assert!(
-            cancel.charges() > 0,
-            "the actual call preparation and reads poll the original handle"
-        );
-        assert_eq!(cancel.tripped(), None);
+        assert_eq!(cancel.cause(), None);
     }
     let retained = format!(
         "{}\nfunction retain using p(x: Rational[0, 20; 1, 2], d: Rational[2, 2; 1, 1]): Boolean pure {{ let held = x / d in held <= rational(0, 1) }}\n",
@@ -270,48 +269,30 @@ fn reference_provider_names_the_recursive_call_in_the_original_drag_body() {
     assert_eq!((gap.mode, gap.variable), (ModeIndex::new(0), None));
 }
 
-/// HybridSolveRequest has no Meter parameter. This public control asserts
-/// only the prefix and exact cause of the original cancellation handle.
+/// This public control asserts that the original cancellation handle's actual
+/// cause survives the provider.
 #[trace("FR-276-AC-7")]
 #[test]
-fn reference_provider_preserves_the_callers_cancel_prefix_and_actual_cause() {
+fn reference_provider_preserves_the_callers_cancel_cause() {
     let world = world_of(&class_unit(
         "v = 20 and a = 1",
         "-a",
         "half(v, rational(2, 1)) <= 0",
     ));
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == 4 {
-                weak.upgrade()
-                    .expect("the caller owns the original slot")
-                    .get()
-                    .expect("the original token is installed")
-                    .cancel(cause);
+        let fixture = match cause {
+            CancelCause::Requested => {
+                let cancel = Cancel::new();
+                cancel.cancel(CancelCause::Requested);
+                FixtureContext::new().with_cancel(cancel)
             }
-        });
-        slot.set(cancel.clone())
-            .expect("one original cancellation handle");
-        let _counting = cancel.count_charges();
-        for _ in 0..3 {
-            assert!(!cancel.poll());
-        }
-        assert_eq!(cancel.charges(), 3);
-        let answer = solve(&world, &cancel);
-        assert_eq!(
-            cancel.charges(),
-            4,
-            "the provider retains the original counted prefix"
-        );
-        assert_eq!(polls.load(Ordering::Relaxed), 4);
-        assert_eq!(cancel.tripped(), Some(cause));
-        assert!(answer.certificate.is_none());
+            CancelCause::Deadline => FixtureContext::new().with_deadline(),
+        };
+        let cancel = fixture.bounds().cancel();
+        let answer = solve(&world, cancel);
+        assert_eq!(cancel.cause(), Some(cause));
         assert!(
-            matches!(answer.verdict, HybridVerdict::Solved(_)),
+            answer.certificate.is_none(),
             "no class or proof artifact may survive cancellation: {answer:?}"
         );
     }

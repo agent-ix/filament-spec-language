@@ -166,7 +166,10 @@ impl ReaderBuilder<'_, '_> {
                     return Err(fault("reader-decimal-rounding-matches-target").into());
                 }
                 self.admit_type_copy(&target)?;
-                NodeKind::ConvertDecimal(unary()?, decimal.clone())
+                NodeKind::ConvertDecimal(
+                    unary()?,
+                    decimal.checked_copy(self.index.bounds, self.index.storage)?,
+                )
             }
             Scalar::RationalNarrow => {
                 let child = unary()?;
@@ -178,7 +181,14 @@ impl ReaderBuilder<'_, '_> {
                 ) {
                     return Err(fault("reader-narrowing-has-rational-types").into());
                 }
-                NodeKind::ConvertScalar(EqualityOperand::converted(source, target), child)
+                NodeKind::ConvertScalar(
+                    filament_exact::StorageBox::admitted(
+                        EqualityOperand::converted(source, target),
+                        self.index.bounds,
+                        self.index.storage,
+                    )?,
+                    child,
+                )
             }
             Scalar::ToRational => {
                 self.scalar_laws(operation, &[LawRole::IeeeProfile])?;
@@ -187,7 +197,10 @@ impl ReaderBuilder<'_, '_> {
                     return Err(fault("reader-ieee-conversion-has-rational-target").into());
                 };
                 self.admit_type_copy(&target)?;
-                NodeKind::IeeeToRational(unary()?, domain.clone())
+                NodeKind::IeeeToRational(
+                    unary()?,
+                    domain.checked_copy(self.index.bounds, self.index.storage)?,
+                )
             }
             Scalar::Fma(width) => {
                 let [a, b, c] = children.as_slice() else {

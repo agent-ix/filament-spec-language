@@ -51,7 +51,7 @@ impl CheckedSynthesisClaim {
 }
 
 /// One synthesis declaration after its names and expressions pass S3.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct CheckedSynthesis {
     /// The declaration's position in the source synthesis list.
     pub(crate) source_index: usize,
@@ -240,7 +240,7 @@ pub(crate) struct SynthesisCheckContext<'a> {
     pub(crate) time_sources: &'a [super::temporal_clause::ModelTimeSource],
     pub(crate) hybrids: &'a [super::HybridDeclaration],
     pub(crate) dispatch_tables: &'a [filament_checked::model::dispatch::DispatchTable],
-    pub(crate) sealing_meter: &'a mut filament_exact::Meter,
+    pub(crate) sealing_exec: &'a mut super::stage_exec::StageExec,
     /// The check's own `s3.*` limits, which each synthesis body is typed
     /// under (FR-255 "Behavior" 13).
     pub(crate) limits: super::CheckingLimits,
@@ -277,7 +277,7 @@ pub(crate) fn check_forms(
         time_sources,
         hybrids,
         dispatch_tables,
-        sealing_meter,
+        sealing_exec,
         limits,
     } = context;
     let mut checked = Vec::with_capacity(forms.len());
@@ -296,7 +296,13 @@ pub(crate) fn check_forms(
         let named = NamedScope::of(models, scope, source_owners.get(&form.name.name));
         let random_parameters =
             random_parameter_positions(scope, source_owners.get(&form.name.name), probabilistic);
-        let Some(domain) = named_type(scope, source_owners.get(&form.name.name), &form.domain.name)
+        let Some(domain) = named_type(
+            scope,
+            source_owners.get(&form.name.name),
+            &form.domain.name,
+            super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
+        )
+        .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
         else {
             return Err(vec![SemanticCheckRefusal {
                 location,
@@ -320,7 +326,10 @@ pub(crate) fn check_forms(
                 scope,
                 source_owners.get(&form.name.name),
                 &form.grammar.name,
-            ) else {
+                super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
+            )
+            .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
+            else {
                 return Err(vec![SemanticCheckRefusal {
                     location,
                     cause: Box::new(CheckCause::MissingQualifiedName(form.grammar.clone())),
@@ -348,13 +357,20 @@ pub(crate) fn check_forms(
                     source_owners.get(&form.name.name).unwrap_or(source),
                     package_name,
                     &location,
+                    super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
                 )
                 .map_err(|refusal| vec![refusal])?,
             )
         } else {
             match &grammar {
                 ValueType::Reference(object) => {
-                    if let Some(component) = first_unbounded_component(scope.types(), &domain) {
+                    if let Some(component) = first_unbounded_component(
+                        scope.types(),
+                        &domain,
+                        super::exact_ops::Exact::new(sealing_exec.bounds(), sealing_exec.storage()),
+                    )
+                    .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?
+                    {
                         return Err(vec![SemanticCheckRefusal {
                             location: location.clone(),
                             cause: Box::new(CheckCause::SynthesisUnboundedDomain {
@@ -382,6 +398,10 @@ pub(crate) fn check_forms(
                                 source: source_owners.get(&form.name.name).unwrap_or(source),
                                 package_name,
                                 location: &location,
+                                exact: super::exact_ops::Exact::new(
+                                    sealing_exec.bounds(),
+                                    sealing_exec.storage(),
+                                ),
                             },
                         )
                         .map_err(|refusal| vec![refusal])?,
@@ -395,7 +415,7 @@ pub(crate) fn check_forms(
                 // Use the same source ownership, model correspondence and
                 // lowering path as final emission. FR441 binds the member to
                 // this settled structural id, never the private plan handle.
-                // Reuse the owning checker session meter and cancellation.
+                // Reuse the owning checker session context and cancellation.
                 let owner = super::node_key::SourceOwner::from(source);
                 let owners = source_owners
                     .iter()
@@ -403,6 +423,12 @@ pub(crate) fn check_forms(
                         (name.clone(), super::node_key::SourceOwner::from(source))
                     })
                     .collect();
+                let units = facts
+                    .scope
+                    .types()
+                    .units()
+                    .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
+                    .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?;
                 let mut occurrences = super::family::DeclarationOccurrences::default();
                 let mut sealing = super::lowering::Lowering::new_with_source_owners(
                     &facts.scope,
@@ -410,11 +436,11 @@ pub(crate) fn check_forms(
                     &owners,
                     models,
                     dispatch_tables,
-                    facts.scope.types().units().clone(),
+                    units,
                     None,
                     0,
                     &mut occurrences,
-                    sealing_meter,
+                    sealing_exec,
                     package_name,
                 );
                 let settled = sealing
@@ -423,7 +449,10 @@ pub(crate) fn check_forms(
                 drop(sealing);
                 facts
                     .scope
-                    .seal_plan_union(handle, settled)
+                    .seal_plan_union(handle, settled, sealing_exec.bounds(), sealing_exec.storage())
+                    .map_err(|stop| {
+                        vec![super::stage_exec::stop_refusal(&location, &stop)]
+                    })?
                     .ok_or_else(|| {
                         vec![SemanticCheckRefusal {
                             location: location.clone(),
@@ -439,7 +468,16 @@ pub(crate) fn check_forms(
                     })?;
             }
         }
-        if plan.is_none() && !synthesis_domain_converts(scope.types(), &domain, &grammar) {
+        let converts = plan.is_some()
+            || synthesis_domain_converts(
+                scope.types(),
+                &domain,
+                &grammar,
+                sealing_exec.bounds(),
+                sealing_exec.storage(),
+            )
+            .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?;
+        if !converts {
             return Err(vec![SemanticCheckRefusal::ill_typed(
                 &location,
                 IllTypedCause::TypeMismatch,
@@ -447,7 +485,9 @@ pub(crate) fn check_forms(
         }
         let candidate_type = match &plan {
             Some((plan, _)) => ValueType::Composite(plan.shape().plan().clone()),
-            None => domain.clone(),
+            None => domain
+                .checked_copy(sealing_exec.bounds(), sealing_exec.storage())
+                .map_err(|stop| vec![super::stage_exec::stop_refusal(&location, &stop)])?,
         };
         let scope = plan.as_ref().map_or(scope, |(_, facts)| &facts.scope);
         let parameters = vec![(form.name.name.clone(), candidate_type)];
@@ -484,6 +524,7 @@ pub(crate) fn check_forms(
         } else {
             (None, Vec::new())
         };
+        let (plan, plan_facts) = plan.unzip();
         checked.push(CheckedSynthesis {
             source_index: index,
             form: form.clone(),
@@ -497,21 +538,33 @@ pub(crate) fn check_forms(
             objective,
             slot_names,
             objective_slot_names,
-            plan: plan.as_ref().map(|(plan, _)| plan.clone()),
-            plan_facts: plan.map(|(_, facts)| facts),
+            plan,
+            plan_facts,
         });
     }
     Ok((checked, nodes_used))
 }
 
-/// Whether every candidate of the declared domain also fits the grammar type.
+/// Whether every candidate of the declared domain also fits the grammar type,
+/// compared under `bounds` and `storage`.
+///
+/// # Errors
+///
+/// The kernel stop of a comparison.
 #[implements("FSpec-FR-194-AC-9")]
 pub fn synthesis_domain_converts(
     types: &TypeEnvironment,
     domain: &ValueType,
     grammar: &ValueType,
-) -> bool {
-    super::refinement::conforms(types, domain, grammar)
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<bool, filament_exact::Stop> {
+    super::refinement::conforms(
+        types,
+        domain,
+        grammar,
+        super::exact_ops::Exact::new(bounds, storage),
+    )
 }
 
 /// Resolve source random declarations to operation parameter positions before
@@ -571,11 +624,14 @@ fn named_type(
     scope: &Scope,
     unit: Option<&fsl_foundation::source::provenance::RawSourceRef>,
     name: &str,
-) -> Option<ValueType> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<ValueType>, filament_exact::Stop> {
     let [value_type] = scope.named_types(unit, name) else {
-        return None;
+        return Ok(None);
     };
-    Some(value_type.clone())
+    value_type
+        .checked_copy(exact.bounds(), exact.storage())
+        .map(Some)
 }
 
 /// Whether `value_type` is a numeric type an objective may rank candidates by.
@@ -615,7 +671,7 @@ fn check_expression(
         context.nodes,
         fsl_forms::ClauseKind::Body,
     );
-    let mut meter = filament_exact::Meter::new(super::family::SCALAR_LIMITS_UNLIMITED);
+    let mut exec = super::stage_exec::StageExec::roomy();
     let mut diagnostics = DiagnosticSink::default();
     let mut scopes = ScopeStack::default();
     let mut typer = typer.with_context(CheckContext::new(
@@ -624,7 +680,7 @@ fn check_expression(
             input_bytes: context.limits.input_bytes(),
             node_count: context.limits.nodes(),
         },
-        &mut meter,
+        &mut exec,
         &mut diagnostics,
         &mut scopes,
     ));
@@ -641,22 +697,29 @@ fn check_expression(
 
 /// Return the first component of `value_type` whose value set is unbounded.
 /// Composite traversal follows declared field/member order, and recursive
-/// composites are refused at the first back edge.
+/// composites are refused at the first back edge. Lookups run under `exact`.
+///
+/// # Errors
+///
+/// The [`filament_exact::Stop`] of a lookup.
 pub(crate) fn first_unbounded_component(
     types: &TypeEnvironment,
     value_type: &ValueType,
-) -> Option<String> {
+    exact: super::exact_ops::Exact<'_>,
+) -> Result<Option<String>, filament_exact::Stop> {
     super::finite_domain::first_unbounded_component(
         types,
         value_type,
         super::finite_domain::DomainContext::ValueSynthesis,
+        exact,
     )
 }
 
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod tests {
     use super::first_unbounded_component;
-    use filament_exact::{Identifier, NodeKey, PathSegment, Presence, ValueType};
+    use crate::check::test_exact::{exact, identifier, node_key_of, option_of, type_environment};
+    use filament_exact::{NodeKey, PathSegment, Presence, ValueType};
     use filament_semantic_value::declaration::TypeEnvironment;
     use filament_semantic_value::declaration::{
         CompositeDeclaration, CompositeShape, FieldDeclaration, UnionMemberDeclaration,
@@ -667,9 +730,12 @@ mod tests {
     #[trace("TC-2104", "FR-754-AC-2")]
     fn bounded_scalar_domains_are_finite_and_integer_is_not() {
         let types = TypeEnvironment::default();
-        assert_eq!(first_unbounded_component(&types, &ValueType::Boolean), None);
+        assert_eq!(first_unbounded_component(&types, &ValueType::Boolean, exact())
+                .expect("within the fixture limits"),
+            None);
         assert_eq!(
-            first_unbounded_component(&types, &ValueType::Integer),
+            first_unbounded_component(&types, &ValueType::Integer, exact())
+                .expect("within the fixture limits"),
             Some("domain.Integer".to_owned())
         );
     }
@@ -679,7 +745,7 @@ mod tests {
     fn reports_unbounded_record_component_and_recursive_union() {
         let record_key = key("Record");
         let recursive_key = key("Recursive");
-        let types = TypeEnvironment::new(
+        let types = type_environment(
             [
                 CompositeDeclaration::new(
                     record_key.clone(),
@@ -694,29 +760,30 @@ mod tests {
                     recursive_key.clone(),
                     "Recursive",
                     CompositeShape::Union(vec![UnionMemberDeclaration::resolved(
-                        Identifier::new("Next").expect("a member identifier"),
-                        vec![ValueType::option(ValueType::Composite(
+                        identifier("Next"),
+                        vec![option_of(ValueType::Composite(
                             recursive_key.clone(),
                         ))],
                     )]),
                 ),
             ],
             [],
-        )
-        .expect("the fixture composites are valid");
+        );
 
         assert_eq!(
-            first_unbounded_component(&types, &ValueType::Composite(record_key)),
+            first_unbounded_component(&types, &ValueType::Composite(record_key), exact())
+                .expect("within the fixture limits"),
             Some("domain.payload.String".to_owned())
         );
         assert_eq!(
-            first_unbounded_component(&types, &ValueType::Composite(recursive_key)),
+            first_unbounded_component(&types, &ValueType::Composite(recursive_key), exact())
+                .expect("within the fixture limits"),
             Some("domain.Next[0].some.recursive composite".to_owned())
         );
     }
 
     fn key(name: &str) -> NodeKey {
-        NodeKey::new(
+        node_key_of(
             "synthesis-tests",
             vec![PathSegment::Text(name.to_owned())],
             0,

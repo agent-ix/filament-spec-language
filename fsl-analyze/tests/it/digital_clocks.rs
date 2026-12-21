@@ -7,7 +7,7 @@ use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::Weighting;
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Cancel, Rational};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::analyze::claim_identity;
 use fsl_analyze::analyze::{
@@ -22,16 +22,34 @@ use fsl_analyze::exact_probabilistic::{
     product_construction_counts, reset_product_construction_counts, ProductStop,
 };
 use fsl_analyze::exact_probabilistic::{DeadlinePhase, MonitorState};
+use fsl_engine_probabilistic::exact_probabilistic::ItemExec;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{NotStochasticState, OutcomeItem, TerminalValue, UnavailabilityCause};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, prelude::*};
 use fsl_semantics::check::{CheckCause, ProbabilisticCause, TimeTypeMismatchReason};
 use ix_trace_rs::trace;
 use serde_json::json;
 
+use crate::route::TestRoot;
 use crate::timed_world::{self, World};
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator)).expect("nonzero")
+    fixture_rational(numerator, denominator)
+}
+
+fn item_exec<'a>(limits: &ExactProbLimits) -> ItemExec<'a> {
+    let ctx = fsl_replay_spine::route::route_ctx(fixture_bounds(), crate::route::storage());
+    ItemExec::new(ctx, limits.max_state_edge_visits)
+}
+
+fn rational_order(left: &Rational, right: &Rational) -> std::cmp::Ordering {
+    if fixture_less(left, right) {
+        std::cmp::Ordering::Less
+    } else if fixture_less(right, left) {
+        std::cmp::Ordering::Greater
+    } else {
+        std::cmp::Ordering::Equal
+    }
 }
 
 /// `Retx`: `late` is `delivered`, `send(lost)` needs `x >= guard` and resets
@@ -120,6 +138,7 @@ fn build_with_limits(
     limits: ExactProbLimits,
 ) -> Result<ProbBuild, ProductRefusal> {
     let claim = crate::claims::claim_ref(world.package.checker_record(), claim);
+    let item = item_exec(&limits);
     build_product(
         ProductRequest {
             subject: ModelSubject {
@@ -129,14 +148,38 @@ fn build_with_limits(
             claim,
             limits,
         },
-        &Cancel::new(),
+        &item,
+        item.cancel(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     )
 }
 
+fn product_or_stop(result: Result<ProbBuild, ProductRefusal>, context: &str) -> ProbProduct {
+    match result {
+        Ok(ProbBuild::Built(product)) => product,
+        Err(ProductRefusal::Expansion(expansion)) => match expansion.kernel {
+            Some(stop) => std::panic::panic_any(*stop),
+            None => panic!("{context}: expansion stopped without a kernel stop"),
+        },
+        Err(ProductRefusal::NotMarkov(cause)) => panic!(
+            "{context}: NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
+            cause.transition, cause.drawn_transition, cause.random, cause.post_states,
+        ),
+        Err(error) => std::panic::panic_any(error),
+        Ok(other) => panic!("{context}: expected a product, got {other:?}"),
+    }
+}
+
 fn assert_construction_limit(result: Result<ProbBuild, ProductRefusal>, setting: &str, bound: u64) {
-    let Err(ProductRefusal::Stopped(ProductStop::Limit { limit, value })) = result else {
-        panic!("expected {setting}={bound}, got {result:?}");
+    let (limit, value) = match result {
+        Err(ProductRefusal::Stopped(ProductStop::Limit { limit, value })) => (limit, value),
+        Err(ProductRefusal::Stopped(stop)) => std::panic::panic_any(stop),
+        Err(ProductRefusal::Expansion(expansion)) => match expansion.kernel {
+            Some(stop) => std::panic::panic_any(*stop),
+            None => panic!("expected {setting}={bound}, got a non-kernel expansion stop"),
+        },
+        Err(error) => std::panic::panic_any(error),
+        Ok(other) => panic!("expected {setting}={bound}, got {other:?}"),
     };
     assert_eq!(limit.setting(), setting);
     assert_eq!(value, bound);
@@ -224,8 +267,10 @@ fn digital_full_state_capacity_reuses_existing_keys_before_denying_new_keys() {
     limits.model.limits.max_states = 1;
     limits.model.limits.max_transitions = 2;
     reset_product_construction_counts();
-    let built = build_with_limits(&existing, "Reach", limits);
-    assert!(matches!(built, Ok(ProbBuild::Built(_))), "{built:?}");
+    let _built = product_or_stop(
+        build_with_limits(&existing, "Reach", limits),
+        "existing keys reuse the root key",
+    );
     let observed = product_construction_counts();
     assert_eq!(observed.edges, 2, "both identities reuse the root key");
     reset_product_construction_counts();
@@ -255,10 +300,10 @@ fn digital_pending_duplicate_keys_share_one_state_slot() {
     limits.model.limits.max_states = 2;
     limits.model.limits.max_transitions = 2;
     reset_product_construction_counts();
-    let built = build_with_limits(&world, "Reach", limits);
-    let Ok(ProbBuild::Built(built)) = built else {
-        panic!("two pending edges share their new target slot: {built:?}");
-    };
+    let built = product_or_stop(
+        build_with_limits(&world, "Reach", limits),
+        "two pending edges share their new target slot",
+    );
     assert_eq!(built.states.len(), 2);
     assert_eq!(built.edges.len(), 2);
     assert_eq!(built.edges[0].to, built.edges[1].to);
@@ -309,13 +354,13 @@ fn digital_race_merges_repeated_outcomes_at_full_edge_and_state_capacity() {
     limits.model.limits.max_states = 2;
     limits.model.limits.max_transitions = 1;
     reset_product_construction_counts();
-    let built = build_with_limits(&world, "Under", limits);
-    let Ok(ProbBuild::Built(built)) = built else {
-        panic!("both random draws reuse one admitted race edge: {built:?}");
-    };
+    let built = product_or_stop(
+        build_with_limits(&world, "Under", limits),
+        "both random draws reuse one admitted race edge",
+    );
     assert_eq!(built.states.len(), 2);
     assert_eq!(built.edges.len(), 1);
-    assert_eq!(built.edges[0].probability, ratio(1, 1));
+    assert_eq!(built.edges[0].probability.as_ref(), &ratio(1, 1));
     assert!(
         built.edges[0].draw.is_none(),
         "the merged edge has no single draw"
@@ -331,10 +376,10 @@ fn digital_boundary_equal_capacity_completes() {
     let mut limits = ExactProbLimits::default();
     limits.model.limits.max_states = baseline.states.len();
     limits.model.limits.max_transitions = baseline.edges.len();
-    let result = build_with_limits(&world, "Deadline", limits);
-    let Ok(ProbBuild::Built(built)) = result else {
-        panic!("the exact product fits its boundary: {result:?}");
-    };
+    let built = product_or_stop(
+        build_with_limits(&world, "Deadline", limits),
+        "the exact product fits its boundary",
+    );
     assert_eq!(built.states.len(), baseline.states.len());
     assert_eq!(built.edges.len(), baseline.edges.len());
     assert_eq!(
@@ -344,10 +389,7 @@ fn digital_boundary_equal_capacity_completes() {
 }
 
 fn product(world: &World, claim: &str) -> ProbProduct {
-    match build(world, claim) {
-        Ok(ProbBuild::Built(product)) => product,
-        other => panic!("{claim}: expected a product, got {other:?}"),
-    }
+    product_or_stop(build(world, claim), claim)
 }
 
 fn refusal(world: &World, claim: &str) -> ProductRefusal {
@@ -355,12 +397,13 @@ fn refusal(world: &World, claim: &str) -> ProductRefusal {
 }
 
 fn initial_value(product: &ProbProduct, bound: Bound) -> Rational {
-    let result = decide_bounded_event(product, &bound, &ExactProbLimits::default(), &Cancel::new())
-        .expect("the digital product is acyclic");
+    let limits = ExactProbLimits::default();
+    let result = decide_bounded_event(product, &bound, &limits, &item_exec(&limits))
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let FhResult::Exact { values, .. } = result else {
         panic!("exact values: {result:?}");
     };
-    values[product.initial[0].2.index()].clone()
+    values[product.initial[0].2.index()].as_ref().fixture_copy()
 }
 
 fn every_claims() -> String {
@@ -457,7 +500,8 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         let claims = crate::claims::claim_refs(world.package.checker_record());
         assert_eq!(claims.len(), 1);
         let claim = claims[0];
-        let built = build_product(
+        let exec = item_exec(&ExactProbLimits::default());
+        let built = product_or_stop(build_product(
             ProductRequest {
                 subject: ModelSubject {
                     simulation: world.request(),
@@ -466,13 +510,10 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
                 claim,
                 limits: ExactProbLimits::default(),
             },
-            &Cancel::new(),
+            &exec,
+            exec.cancel(),
             crate::prob_world::native_operations::NativeProbabilityOperations,
-        );
-        assert!(
-            matches!(built, Ok(ProbBuild::Built(_))),
-            "the timed form builds a product: {built:?}"
-        );
+        ), "the timed form builds a product");
         let identity = claim
             .claim()
             .occurrence()
@@ -491,6 +532,7 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
                 claim,
                 limits: ExactProbLimits::default(),
             },
+            timed_world::VALUE_LIMITS,
         )
         .at_claim(
             &world.package,
@@ -500,10 +542,12 @@ fn assert_each_timed_form_settles_for_its_claim(first: &str, second: &str) {
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -669,11 +713,14 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
     let system = world.system();
     let [initial] = <[_; 1]>::try_from(
         system
-            .try_initial()
-            .expect("the fixture native initial domain constructs"),
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
     )
     .expect("one initial model state");
-    let actions = system.actions(&initial).expect("expands").expect("decided");
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+        .expect("decided");
     let draw = actions
         .iter()
         .flat_map(|action| &action.draws)
@@ -695,20 +742,21 @@ fn not_markov_evidence_uses_the_actual_filtered_digital_posts() {
                 .flat_map(|population| population.values())
                 .flat_map(|object| &object.fields)
                 .find(|(key, _)| key.node.ends_with("/phase"))
-                .map(|(_, value)| value)
+                .map(|(_, value)| value.as_ref())
                 .expect("a phase field");
             let filament_exact::Value::Integer(phase) = phase else {
                 panic!("an integer phase: {phase:?}");
             };
-            phase < &Integer::from(2_u64)
+            fixture_integer_less(phase, &fixture_integer_value(2))
         })
         .map(|(_, post)| {
             system
                 .state_key(
                     post,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &TestRoot::new().exec(),
                 )
-                .expect("an actual model post-state")
+                .unwrap_or_else(|error| std::panic::panic_any(error))
                 .1
         })
         .collect::<Vec<_>>();
@@ -790,7 +838,6 @@ fn free_delays_under_a_workload_are_decided_by_minimum_and_maximum() {
 #[trace("TC-698", "FR-243-AC-2")]
 #[test]
 fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
-    use filament_exact::{Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_route::request::{items_with_evidence, EvidenceSelection};
     use fsl_semantics::check::{RequirementMap, RequirementRecord};
@@ -807,29 +854,36 @@ fn exact_timed_claims_route_to_en5_and_statistical_ones_to_en4() {
         ),
     );
     let claims = world.package.checker_record();
+    let context = FixtureContext::new();
     let node = |fill: u8| crate::fixture_ids::node_key([fill]);
     let record = |name: &str, fill: u8| {
         let claim = crate::claims::claim_ref(claims, name);
         RequirementRecord::model_claim(
             fsl_semantics::check::probabilistic_claim_requirements(claim.claim(), node(fill)),
             node(99),
+            context.bounds(),
+            context.storage(),
         )
+        .expect("fixture requirement record fits")
     };
     let exact = record("Deadline", 1);
     let sampled = record("Sampled", 2);
     assert!(!exact.requirements().timed() && !sampled.requirements().timed());
-    let records: RequirementMap = [
+    let records = RequirementMap::from_records(
+        [
         (
-            OccurrenceKey::new(node(1), Origin::new(Role::new("claim"), 0)),
+            OccurrenceKey::new(node(1), fixture_origin("claim", 0)),
             exact,
         ),
         (
-            OccurrenceKey::new(node(2), Origin::new(Role::new("claim"), 0)),
+            OccurrenceKey::new(node(2), fixture_origin("claim", 0)),
             sampled,
         ),
-    ]
-    .into_iter()
-    .collect();
+        ],
+        context.bounds(),
+        context.storage(),
+    )
+    .expect("fixture requirement map fits");
     let registry = crate::probabilistic_request_support::registry();
     let items = items_with_evidence(&records, &registry, None, EvidenceSelection::Record);
     let routed: Vec<_> = items
@@ -928,7 +982,7 @@ fn mixed_given_and_free_races_keep_each_choice_a_distribution() {
                 let total = mass
                     .entry((edge.from.index(), format!("{:?}", edge.choice)))
                     .or_insert_with(|| ratio(0, 1));
-                *total = total.add(&edge.probability);
+                *total = fixture_add(total, edge.probability.as_ref());
                 assert_eq!(*delay, 0, "{name}: the all-free resolution is now");
                 assert!(
                     identity.operation.contains("Call/send"),
@@ -998,10 +1052,10 @@ fn tied_identities_sum_their_rewards_on_one_edge() {
             .rewards
             .iter()
             .filter(|(name, _)| name.as_str() == "cost")
-            .map(|(_, value)| value.clone())
+            .map(|(_, value)| value)
             .collect();
         assert!(
-            matches!(cost.as_slice(), [filament_exact::Value::Integer(sum)] if *sum == Integer::from(3_i64)),
+            matches!(cost.as_slice(), [filament_exact::Value::Integer(sum)] if *sum == fixture_integer_value(3)),
             "{edge:?}"
         );
     }
@@ -1037,21 +1091,27 @@ fn reach_and_expected_reward_label_the_digital_product() {
         for objective in [UnboundedObjective::Min, UnboundedObjective::Max] {
             let limits = ExactProbLimits::default();
             let result = if name == "Reach" {
-                decide_reachability(&built, &target, objective, &limits, &Cancel::new())
+                decide_reachability(&built, &target, objective, &limits, &item_exec(&limits))
             } else {
-                decide_expected_reward(&built, &target, "sends", objective, &limits, &Cancel::new())
+                decide_expected_reward(
+                    &built,
+                    &target,
+                    "sends",
+                    objective,
+                    &limits,
+                    &item_exec(&limits),
+                )
             }
-            .expect("the labelled product is solved");
+            .unwrap_or_else(|error| std::panic::panic_any(error));
             let expected = if name == "Reach" {
                 ratio(1, 1)
             } else {
                 ratio(10, 9)
             };
-            assert_eq!(
-                result.values[start],
-                ExtRational::Finite(expected),
-                "{name}"
-            );
+            let ExtRational::Finite(actual) = &result.values[start] else {
+                panic!("{name}: expected a finite value");
+            };
+            assert_eq!(actual.as_ref(), &expected, "{name}");
         }
     }
 }
@@ -1101,7 +1161,7 @@ fn an_until_deadline_has_the_same_extrema() {
 #[test]
 fn a_bounded_state_where_nothing_races_is_a_time_lock() {
     let world = one_workload("delay M::Call::send ~ discrete { 5 ms: 1 };\n");
-    assert!(matches!(build(&world, "Under"), Ok(ProbBuild::Built(_))));
+    let _ = product(&world, "Under");
 }
 
 /// FR-204-AC-1 (TC-639 step 1): the clocks span the AC's ranges, `x` from 0
@@ -1186,9 +1246,16 @@ fn a_randomized_mdp_entry_is_bounded_by_the_transition_limit() {
         .expect("a state offers WorkloadResolve beside UnitDelay");
     let mut policy: Vec<Option<SchedulerChoice>> =
         vec![Some(SchedulerChoice::Deterministic(ActionChoice(0))); built.states.len()];
+    let fixture = item_exec(&ExactProbLimits::default());
     policy[choosing.index()] = Some(SchedulerChoice::Randomized(vec![
-        (ActionChoice(0), ratio(1, 2)),
-        (ActionChoice(1), ratio(1, 2)),
+        (
+            ActionChoice(0),
+            fixture.copy(&ratio(1, 2)).expect("fixture probability"),
+        ),
+        (
+            ActionChoice(1),
+            fixture.copy(&ratio(1, 2)).expect("fixture probability"),
+        ),
     ]));
     let mut accepting = vec![false; built.states.len()];
     for (state, verdict) in &built.decided {
@@ -1200,13 +1267,15 @@ fn a_randomized_mdp_entry_is_bounded_by_the_transition_limit() {
         limits
     };
     let entries = |max: usize| {
+        let limits = capped(max);
         witness_scheduler(
             &built,
             &policy,
             WitnessScope::Workload,
             built.initial[0].2,
             &accepting,
-            &capped(max),
+            &limits,
+            &item_exec(&limits),
         )
     };
     let admitted = entries(2).expect("two alternatives fit a limit of two");
@@ -1405,7 +1474,7 @@ fn a_weight_zero_operation_takes_its_turn_last_in_a_tie() {
         let total = totals
             .entry(edge.from.index())
             .or_insert_with(|| ratio(0, 1));
-        *total = total.add(&edge.probability);
+        *total = fixture_add(total, edge.probability.as_ref());
     }
     assert!(!totals.is_empty());
     for (state, total) in totals {
@@ -1416,9 +1485,13 @@ fn a_weight_zero_operation_takes_its_turn_last_in_a_tie() {
 /// The exact value the finite-horizon solver gives `product`'s initial state
 /// for `bound`, or `None` when the solver gives no exact value.
 fn exact_initial(product: &ProbProduct, bound: Bound) -> Option<Rational> {
-    match decide_bounded_event(product, &bound, &ExactProbLimits::default(), &Cancel::new()) {
-        Ok(FhResult::Exact { values, .. }) => Some(values[product.initial[0].2.index()].clone()),
-        _ => None,
+    let limits = ExactProbLimits::default();
+    match decide_bounded_event(product, &bound, &limits, &item_exec(&limits)) {
+        Ok(FhResult::Exact { values, .. }) => {
+            Some(values[product.initial[0].2.index()].as_ref().fixture_copy())
+        }
+        Err(error) => std::panic::panic_any(error),
+        Ok(_) => None,
     }
 }
 
@@ -1560,15 +1633,18 @@ fn free_delay_refusal_names_product_key_and_transition() {
             claim,
             limits: ExactProbLimits::default(),
         },
+        timed_world::VALUE_LIMITS,
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
     let record = {
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1586,9 +1662,16 @@ fn free_delay_refusal_names_product_key_and_transition() {
     };
     use fsl_eval::simulation::TransitionSystem;
     let system = world.system();
-    let [initial] = <[_; 1]>::try_from(system.try_initial().expect("the initial states construct"))
-        .expect("one initial state");
-    let actions = system.actions(&initial).expect("expands").expect("decided");
+    let [initial] = <[_; 1]>::try_from(
+        system
+            .try_initial(&mut crate::route::TestRoot::new().exec())
+            .unwrap_or_else(|error| std::panic::panic_any(error)),
+    )
+    .expect("one initial state");
+    let actions = system
+        .actions(&initial, &mut crate::route::TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
+        .expect("decided");
     assert!(actions
         .iter()
         .flat_map(|action| &action.draws)
@@ -1601,7 +1684,14 @@ fn free_delay_refusal_names_product_key_and_transition() {
     assert_eq!(product_key[0], "filament.probability-product-key/v1");
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+    let outcome = OutcomeItem::wire_from_terminal_using(
+        terminal,
+        &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(
+            root.bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ),
+    )
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert_eq!(outcome["cause"]["kind"], "not-stochastic");
@@ -1634,15 +1724,18 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
             claim,
             limits: ExactProbLimits::default(),
         },
+        timed_world::VALUE_LIMITS,
     );
     let engines = Engines::fsl().expect("the linked EN-5 engine is admitted");
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+    let root = TestRoot::new();
     let record = {
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1657,7 +1750,14 @@ fn exponential_delay_exact_item_is_unsupported_without_a_measured_value() {
     ));
     assert!(record.exact_probabilistic.is_none());
     assert!(record.probabilistic_counterexample.is_none());
-    let outcome = OutcomeItem::wire_from_terminal_using(terminal, &mut output_admission)
+    let outcome = OutcomeItem::wire_from_terminal_using(
+        terminal,
+        &mut output_admission,
+        &fsl_foundation::identity_text::WireLimits::new(
+            root.bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        ),
+    )
         .expect("the unsupported outcome serializes");
     assert_eq!(outcome["result"], "unsupported");
     assert!(outcome.get("measured").is_none(), "{outcome}");
@@ -1781,14 +1881,17 @@ fn delay_weighted_long_run_over_retx_is_refuted_by_en5() {
             claim,
             limits: ExactProbLimits::default(),
         },
+        timed_world::VALUE_LIMITS,
     );
     let record = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &Engines::fsl().expect("the linked EN-5 engine is admitted"),
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -1851,14 +1954,17 @@ fn assert_en5_not_yet(world: &World, rows: &[(&str, &str)]) {
                 claim,
                 limits: ExactProbLimits::default(),
             },
+            timed_world::VALUE_LIMITS,
         );
         let record = {
             let mut output_admission =
                 crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+            let root = TestRoot::new();
             analyze_items(
                 &engines,
                 vec![item],
-                &Cancel::new(),
+                root.bounds().cancel(),
+                &root.exec(),
                 fsl_replay::CertificationPolicy::AdmitAny,
                 &mut output_admission,
             )
@@ -2120,6 +2226,7 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
             claim: selected,
             limits: ExactProbLimits::default(),
         },
+        timed_world::VALUE_LIMITS,
     )
     .at_claim(
         &world.package,
@@ -2130,10 +2237,12 @@ fn a_bounded_nested_punctual_claim_settles_an_exact_verdict() {
     let refuted = {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2299,18 +2408,27 @@ fn settle_trio(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
     let item = match tamper {
-        Some(tamper) => {
-            fsl_analyze::analyze::exact_probabilistic_item_tampered(index, request, tamper)
-        }
-        None => fsl_analyze::analyze::exact_probabilistic_item(index, request),
+        Some(tamper) => fsl_analyze::analyze::exact_probabilistic_item_tampered(
+            index,
+            request,
+            tamper,
+            timed_world::VALUE_LIMITS,
+        ),
+        None => fsl_analyze::analyze::exact_probabilistic_item(
+            index,
+            request,
+            timed_world::VALUE_LIMITS,
+        ),
     };
     {
         let mut output_admission =
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
+        let root = TestRoot::new();
         fsl_analyze::analyze::analyze_items(
             &engines,
             vec![item],
-            &Cancel::new(),
+            root.bounds().cancel(),
+            &root.exec(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
         )
@@ -2324,7 +2442,7 @@ fn exact_value(record: &fsl_analyze::analyze::AnalyzeRecord) -> Rational {
         fsl_replay::TerminalValue::Proved {
             basis: fsl_replay::ProofBasis::ExactValue { value, .. },
             ..
-        } => value.value().clone(),
+        } => value.value().fixture_copy(),
         other => panic!("expected an exact proof, got {other:?}"),
     }
 }
@@ -2356,9 +2474,13 @@ fn given_delays_race_under_unequal_weights() {
             .expect("a model operation");
         assert_eq!(name, "A");
         let (clocks, _) = digital_clocks_of(&built.states[edge.to.index()]);
-        edges.push((clocks[0], edge.probability.clone()));
+        edges.push((clocks[0], edge.probability.as_ref().fixture_copy()));
     }
-    edges.sort();
+    edges.sort_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| rational_order(&left.1, &right.1))
+    });
     assert_eq!(
         edges,
         vec![
@@ -2404,8 +2526,8 @@ fn assert_forged_initial_values_rejected(
     )
     .expect("a JSON document");
     let text = |value: &Rational| {
-        json!({"numerator": value.numerator().to_string(),
-               "denominator": value.denominator().to_string()})
+        json!({"numerator": value.numerator().fixture_to_string(),
+               "denominator": value.denominator().fixture_to_string()})
     };
     let initial_rows: Vec<usize> = document["values"]
         .as_array()
@@ -2675,16 +2797,7 @@ fn no_over_population_predicate_is_admitted() {
 fn over_claim_builds_one_root_per_population_instance() {
     let claim = pair_bound_claim("OneNode", ">= 0.45");
     let world = pair_population(&claim);
-    let built = build(&world, "OneNode");
-    let Ok(ProbBuild::Built(product)) = built else {
-        if let Err(ProductRefusal::NotMarkov(cause)) = &built {
-            panic!(
-                "NotMarkov at {:?} draw {:?} random {:?} yielded {} post states",
-                cause.transition, cause.drawn_transition, cause.random, cause.post_states,
-            );
-        }
-        panic!("expected a product, got a refusal");
-    };
+    let product = product_or_stop(build(&world, "OneNode"), "one root per population instance");
     assert_eq!(product.initial.len(), 2);
     assert_ne!(product.initial[0].2, product.initial[1].2);
 }
@@ -2702,10 +2815,11 @@ fn operation_weight_is_shared_among_tied_identities() {
     let enabled = system
         .actions(
             &system
-                .initial_states()
-                .expect("the fixture native initial domain constructs")[0],
+                .initial_states(&crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|error| std::panic::panic_any(error))[0],
+            &mut TestRoot::new().exec(),
         )
-        .expect("the single-object Pair initial state expands")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("the single-object Pair initial state is decided");
     assert_eq!(enabled.len(), 3);
     let built = product(&world, "AtLeast");
@@ -2724,9 +2838,13 @@ fn operation_weight_is_shared_among_tied_identities() {
             .expect("a model operation");
         assert_eq!(name, "G");
         let (clocks, _) = digital_clocks_of(&built.states[edge.to.index()]);
-        edges.push((clocks[0], edge.probability.clone()));
+        edges.push((clocks[0], edge.probability.as_ref().fixture_copy()));
     }
-    edges.sort();
+    edges.sort_by(|left, right| {
+        left.0
+            .cmp(&right.0)
+            .then_with(|| rational_order(&left.1, &right.1))
+    });
     assert_eq!(
         edges,
         vec![(2, ratio(1, 10)), (2, ratio(9, 20)), (2, ratio(9, 20))]
@@ -2759,10 +2877,11 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
     let enabled = system
         .actions(
             &system
-                .initial_states()
-                .expect("the fixture native initial domain constructs")[0],
+                .initial_states(&crate::route::TestRoot::new().exec())
+                .unwrap_or_else(|error| std::panic::panic_any(error))[0],
+            &mut TestRoot::new().exec(),
         )
-        .expect("the Pair initial state expands")
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .expect("the Pair initial state is decided");
     let mut enabled_identities: Vec<(String, String)> = enabled
         .iter()
@@ -2805,10 +2924,14 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
                 operation.to_owned(),
                 identity.receiver.object().as_str().to_owned(),
                 clocks[0],
-                edge.probability.clone(),
+                edge.probability.as_ref().fixture_copy(),
             ));
         }
-        edges.sort();
+        edges.sort_by(|left, right| {
+            (&left.0, &left.1, left.2)
+                .cmp(&(&right.0, &right.1, right.2))
+                .then_with(|| rational_order(&left.3, &right.3))
+        });
         assert_eq!(
             edges,
             vec![
@@ -2854,6 +2977,7 @@ fn pair_population_weight_is_shared_across_all_binding_roots() {
 #[trace("TC-520", "FR-125-AC-9")]
 #[test]
 fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
+    let item = item_exec(&ExactProbLimits::default());
     let identity = |population: &str, key: &str| {
         fsl_analyze::exact_probabilistic::ProbKey {
             binding: Some(fsl_eval::model_subject::ModelInstance {
@@ -2870,7 +2994,8 @@ fn a_cycle_state_identity_names_the_bound_instance_by_key_alone() {
             pending: None,
             certificate_state: None,
         }
-        .digital_cycle_identity()
+        .digital_cycle_identity(&item)
+        .expect("fixture cycle identity fits")
     };
     assert_eq!(identity("first", "m"), identity("second", "m"));
     assert_ne!(identity("first", "m"), identity("first", "n"));
@@ -2929,8 +3054,8 @@ fn a_quiescent_region_state_enters_the_idle_tail_in_one_move() {
     let entries = tail_entries(&built);
     assert!(!entries.is_empty(), "a quiescent state offers the tail");
     for edge in entries {
-        assert_eq!(edge.probability, ratio(1, 1));
-        assert_eq!(edge.elapsed, ratio(0, 1));
+        assert_eq!(edge.probability.as_ref(), &ratio(1, 1));
+        assert_eq!(edge.elapsed.as_ref(), &ratio(0, 1));
         assert!(built.outgoing(edge.to).is_empty(), "entry has no successor");
         assert!(built.decided.iter().any(|(state, _)| *state == edge.to));
         let key: serde_json::Value =
@@ -3075,8 +3200,8 @@ fn verdict(record: &fsl_analyze::analyze::AnalyzeRecord) -> String {
             ..
         }) => format!(
             "proved {}/{}",
-            value.value().numerator().as_big(),
-            value.value().denominator().as_big()
+            value.value().numerator().fixture_to_string(),
+            value.value().denominator().fixture_to_string()
         ),
         Some(TerminalValue::Refuted) => "refuted".to_owned(),
         Some(other) => format!("{other:?}"),
@@ -3319,6 +3444,7 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
             std::thread::Builder::new()
                 .stack_size(512 * 1024)
                 .spawn_scoped(scope, || {
+                    let item = item_exec(&ExactProbLimits::default());
                     probe_deep_window_keys(
                         ProductRequest {
                             subject: ModelSubject {
@@ -3330,10 +3456,11 @@ fn a_deep_window_residual_is_keyed_by_the_builder_on_a_small_stack() {
                         },
                         DEPTH,
                         sorted,
-                        &Cancel::new(),
+                        &item,
+                        item.cancel(),
                         crate::prob_world::native_operations::NativeProbabilityOperations,
                     )
-                    .expect("the probe builds")
+                    .unwrap_or_else(|error| std::panic::panic_any(error))
                 })
                 .expect("the thread starts")
                 .join()

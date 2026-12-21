@@ -52,14 +52,13 @@ pub fn pending_product_key_with_budget(
     key: &ProbabilityProductKey,
     pending: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
     use fsl_eval::simulation::model::ModelKeyError;
     // The original Schedule reader validates the complete drawn alternative,
     // including an empty public draw and opaque nonrandom arguments.
-    crate::Schedule::read_pending_with_budget(pending, identity, budget, cancel)?;
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    crate::Schedule::read_pending_with_budget(pending, identity, ctx.bounds(), ctx.builder())?;
+    let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
     let parsed = scope.read(key.as_bytes())?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported("complete pending source key"));
@@ -125,14 +124,13 @@ pub fn reset_product_key_with_budget(
     root: u32,
     root_count: usize,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
     use fsl_eval::simulation::model::ModelKeyError;
     if root_count == 0 || usize::try_from(root).map_or(true, |root| root >= root_count) {
         return Err(ModelKeyError::Unsupported("reset initial root"));
     }
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
     let parsed = scope.read(key.as_bytes())?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(ModelKeyError::Unsupported("complete reset source key"));
@@ -442,111 +440,45 @@ pub fn model_product_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
-    formula_product_key_with_budget(binding, model_bytes, None, identity, budget, cancel)
+    formula_product_key_with_budget(binding, model_bytes, None, identity, ctx)
 }
 
-/// Construct the complete key using the raw identity policy and the caller's
-/// cumulative work and storage admission; a `monitor` makes it the formula
-/// key.
+/// Construct the complete key using the raw identity policy under the caller's
+/// route bounds and builder storage; a `monitor` makes it the formula key.
 ///
 /// # Errors
-/// Returns the owner's identity/encoding refusal or caller denial. A denied
-/// budget retains the precise caller work/storage/cancellation cause.
+/// Returns the owner's identity/encoding refusal, or the kernel stop of the
+/// caller's bounds or storage.
 pub fn formula_product_key_with_budget(
     binding: Option<&ObjectReference>,
     model_bytes: &[u8],
     monitor: Option<&fsl_eval::automaton::AutomatonStateKey>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
-    use filament_canonical::{Reservation, ReservationDenied};
     use fsl_eval::simulation::model::ModelKeyError;
-    use fsl_foundation::diagnostic::EncodingRefusal;
-    struct Reserve<'a>(&'a mut dyn fsl_eval::simulation::model::ModelKeyBudget);
-    impl Reservation for Reserve<'_> {
-        fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-            self.0.reserve(bytes).map_err(|_| ReservationDenied)
-        }
-    }
-    let poll = || {
-        cancel.poll();
-        match cancel.tripped() {
-            Some(cause) => Err(ModelKeyError::Cancelled(cause)),
-            None => Ok(()),
-        }
-    };
-    poll()?;
-    budget
-        .work(
-            u64::try_from(model_bytes.len())
-                .map_err(|_| ModelKeyError::SizeOverflow)?
-                .saturating_add(1),
-        )
-        .map_err(|_| ModelKeyError::Denied)?;
-    let model = filament_canonical::read_with_reservation(
-        model_bytes,
-        identity.input_bytes,
-        &mut Reserve(budget),
-    )
-    .map_err(|error| match error {
-        filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-        filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
-        }
-        filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
-            EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                fsl_foundation::Setting::IdentityInputBytes,
-                identity.input_bytes,
-                u128::from(limit.required),
-            )),
-        ),
-        other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),
+    let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
+    scope.poll()?;
+    let model = scope.read(model_bytes).map_err(|error| match error {
+        ModelKeyError::Unsupported(_) => ModelKeyError::Unsupported("canonical raw model identity"),
+        other => other,
     })?;
-    let encoded = writer::encode_admitted(&model, identity.input_bytes, &mut Reserve(budget))
-        .map_err(|error| match error {
-            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
-        })?;
-    if encoded != model_bytes || !model_form(model.root()) {
+    if !model_form(model.root()) {
         return Err(ModelKeyError::Unsupported("canonical raw model identity"));
     }
     let monitor = monitor
         .map(|monitor| {
-            budget
-                .work(u64::try_from(monitor.as_bytes().len()).unwrap_or(u64::MAX))
-                .map_err(|_| ModelKeyError::Denied)?;
-            let parsed = filament_canonical::read_with_reservation(
-                monitor.as_bytes(),
-                identity.input_bytes,
-                &mut Reserve(budget),
-            )
-            .map_err(|error| match error {
-                filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied,
-                filament_canonical::ReadError::Allocation { requested } => {
-                    ModelKeyError::Encoding(EncodingRefusal::Allocation { requested })
-                }
-                filament_canonical::ReadError::Limit(limit) => ModelKeyError::Encoding(
-                    EncodingRefusal::Limit(fsl_foundation::diagnostic::LimitExceeded::new(
-                        fsl_foundation::Setting::IdentityInputBytes,
-                        identity.input_bytes,
-                        u128::from(limit.required),
-                    )),
-                ),
-                other => ModelKeyError::Encoding(EncodingRefusal::NoEncoding(other.to_string())),
-            })?;
-            let canonical =
-                writer::encode_admitted(&parsed, identity.input_bytes, &mut Reserve(budget))
-                    .map_err(|error| match error {
-                        filament_canonical::Error::ReservationDenied { .. } => {
-                            ModelKeyError::Denied
-                        }
-                        other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
-                    })?;
-            if canonical != monitor.as_bytes() || !automaton_key(parsed.root()) {
+            let parsed = scope
+                .read(monitor.as_bytes())
+                .map_err(|error| match error {
+                    ModelKeyError::Unsupported(_) => {
+                        ModelKeyError::Unsupported("canonical formula monitor identity")
+                    }
+                    other => other,
+                })?;
+            if !automaton_key(parsed.root()) {
                 return Err(ModelKeyError::Unsupported(
                     "canonical formula monitor identity",
                 ));
@@ -559,12 +491,8 @@ pub fn formula_product_key_with_budget(
         model: model.root(),
         monitor: monitor.as_ref().map(|monitor| monitor.root()),
     };
-    let bytes = writer::encode_admitted(&product, identity.input_bytes, &mut Reserve(budget))
-        .map_err(|error| match error {
-            filament_canonical::Error::ReservationDenied { .. } => ModelKeyError::Denied,
-            other => ModelKeyError::Encoding(EncodingRefusal::of(&other, identity)),
-        })?;
-    poll()?;
+    let bytes = scope.encode(&product)?;
+    scope.poll()?;
     Ok(ProbabilityProductKey::from_canonical_bytes(bytes))
 }
 
@@ -804,10 +732,9 @@ pub fn activated_product_key_with_budget(
     instance: &ObjectReference,
     phase: ActivationPhase,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
-    budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
-    cancel: &Cancel,
+    ctx: &fsl_eval::context::EvalContext<'_>,
 ) -> Result<ProbabilityProductKey, fsl_eval::simulation::model::ModelKeyError> {
-    let scope = ModelKeyScope::new(identity, budget, cancel);
+    let scope = ModelKeyScope::new(identity, ctx.bounds(), ctx.builder());
     let parsed = scope.read(key.as_bytes())?;
     let Node::Array(parts) = parsed.root().node() else {
         return Err(fsl_eval::simulation::model::ModelKeyError::Unsupported(
@@ -1323,7 +1250,12 @@ mod tests {
                 discrete: discrete.clone(),
                 unit: json!([
                     "declared",
-                    fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+                    fsl_foundation::node_wire::node_key_to_json(
+                        &crate::fixture_node(0),
+                        fsl_replay_base::test_support::fixture_bounds(),
+                        fsl_replay_base::test_support::fixture_storage(),
+                    )
+                    .unwrap()
                 ]),
                 scale: 1,
                 clocks: Vec::new(),
@@ -1394,7 +1326,12 @@ mod tests {
     fn delay_window_native_shape_rejects_wrong_literal_unit_and_arity() {
         let unit = json!([
             "declared",
-            fsl_foundation::node_wire::node_key_to_json(&crate::fixture_node(0)).unwrap()
+            fsl_foundation::node_wire::node_key_to_json(
+                &crate::fixture_node(0),
+                fsl_replay_base::test_support::fixture_bounds(),
+                fsl_replay_base::test_support::fixture_storage(),
+            )
+            .unwrap()
         ]);
         let discrete: Value = serde_json::from_slice(super::super::tests::model_bytes(0)).unwrap();
         let admit = |accumulator: Value| {
@@ -1454,18 +1391,15 @@ mod tests {
         bound: u64,
         cancel: &Cancel,
         operation: impl FnOnce(
-            &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+            &fsl_eval::context::EvalContext<'_>,
         ) -> Result<T, fsl_eval::simulation::model::ModelKeyError>,
-    ) -> (Result<T, ProbabilityDocumentError>, u64) {
-        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0)
-            .with_cancel(cancel.clone());
-        let mut used = 0;
-        let result = {
-            let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, bound, cancel);
-            operation(&mut admission).map_err(|error| admission.refusal(error))
-        };
-        (result, used)
+    ) -> Result<T, ProbabilityDocumentError> {
+        let mut limits = super::super::tests::limits();
+        limits.storage_bytes = bound;
+        let bounds = ProbabilityBounds::new(&limits, cancel);
+        let meter = ProbabilityCheck::start(&bounds);
+        let result = operation(&meter.ctx());
+        result.map_err(|error| meter.key_refusal(error))
     }
 
     #[trace("FR-196-AC-25", "FR-196-AC-28")]
@@ -1475,8 +1409,8 @@ mod tests {
         let cancel = Cancel::new();
         let identity = filament_semantic_value::identity_limits::IdentityLimits::default();
         let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
-        let (rooted, _) = pending_funded(u64::MAX, &cancel, |budget| {
-            reset_product_key_with_budget(&key, 1, 2, identity, budget, &cancel)
+        let rooted = pending_funded(u64::MAX, &cancel, |ctx| {
+            reset_product_key_with_budget(&key, 1, 2, identity, ctx)
         });
         let rooted = rooted.unwrap();
         let before: Value = serde_json::from_slice(rooted.as_bytes()).unwrap();
@@ -1486,8 +1420,8 @@ mod tests {
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"y","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[]]"#.as_slice(),
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[{"field":{"node":"x","package":"fixture"},"object":{"receiver":"original"},"path":[],"type":"clock_place"}]],[true]]"#.as_slice(),
         ] {
-            let (attached, _) = pending_funded(u64::MAX, &cancel, |budget| {
-                pending_product_key_with_budget(&rooted, pending, identity, budget, &cancel)
+            let attached = pending_funded(u64::MAX, &cancel, |ctx| {
+                pending_product_key_with_budget(&rooted, pending, identity, ctx)
             });
             let attached = attached.unwrap();
             let after: Value = serde_json::from_slice(attached.as_bytes()).unwrap();
@@ -1510,10 +1444,9 @@ mod tests {
             br#"["tied",[]]"#.as_slice(),
             br#"["drawn",[],[]]"#.as_slice(),
         ] {
-            assert!(pending_funded(u64::MAX, &cancel, |budget| {
-                pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
+            assert!(pending_funded(u64::MAX, &cancel, |ctx| {
+                pending_product_key_with_budget(&key, pending, identity, ctx)
             })
-            .0
             .is_err());
         }
     }
@@ -1526,37 +1459,43 @@ mod tests {
         let key = model_state_product_key(None, super::super::tests::model_bytes(0)).unwrap();
         let pending =
             br#"["drawn",[{"node":"A","package":"fixture"},{"receiver":"original"},[]],[]]"#;
-        let (first, required) = pending_funded(u64::MAX, &cancel, |budget| {
-            pending_product_key_with_budget(&key, pending, identity, budget, &cancel)
-        });
-        assert!(first.is_ok() && required > 0);
-        let mut meter = filament_exact::Meter::new(crate::AccountingLimits::default().0);
-        let mut used = 0;
-        {
-            let mut admission =
-                crate::ProbabilityKeyAdmission::new(&mut meter, &mut used, required, &cancel);
-            pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel)
-                .unwrap();
-            assert!(matches!(
-                pending_product_key_with_budget(&key, pending, identity, &mut admission, &cancel),
-                Err(fsl_eval::simulation::model::ModelKeyError::Denied)
-            ));
+        let run = |bound: u64, cancel: &Cancel| {
+            pending_funded(bound, cancel, |ctx| {
+                pending_product_key_with_budget(&key, pending, identity, ctx)
+            })
+        };
+        assert!(run(u64::MAX, &cancel).is_ok());
+        // The smallest live-storage bound that admits the key: one byte less stops.
+        let (mut low, mut high) = (0_u64, 1_u64 << 20);
+        assert!(run(high, &cancel).is_ok());
+        while low < high {
+            let mid = low + (high - low) / 2;
+            if run(mid, &cancel).is_ok() {
+                high = mid;
+            } else {
+                low = mid + 1;
+            }
         }
-        assert_eq!(
-            used, required,
-            "the failed second call cannot reset or refund the first call"
-        );
+        assert!(low > 0);
+        match run(low - 1, &cancel) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::StorageLimit
+                );
+            }
+            other => panic!("expected a storage stop, got {other:?}"),
+        }
         let cancelled = Cancel::new();
         cancelled.cancel(filament_exact::CancelCause::Deadline);
-        let (result, spent) = pending_funded(u64::MAX, &cancelled, |budget| {
-            pending_product_key_with_budget(&key, pending, identity, budget, &cancelled)
-        });
-        assert!(matches!(
-            result,
-            Err(ProbabilityDocumentError::Cancelled(
-                filament_exact::CancelCause::Deadline
-            ))
-        ));
-        assert_eq!(spent, 0);
+        match run(u64::MAX, &cancelled) {
+            Err(ProbabilityDocumentError::Stopped(record)) => {
+                assert_eq!(
+                    record.cause,
+                    fsl_foundation::stop_record::StopCause::Deadline
+                );
+            }
+            other => panic!("expected a deadline stop, got {other:?}"),
+        }
     }
 }

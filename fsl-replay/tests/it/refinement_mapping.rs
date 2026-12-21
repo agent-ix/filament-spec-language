@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-140 (TC-545, TC-555): `map_state` over ADR-020 §8's `CasRefinesCounter`.
 
-use filament_exact::ScalarLimits;
+use filament_eval::StorageLimits;
+use filament_exact::{CancelCause, Stop};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::refinement::map_state;
 use fsl_replay::{
     EvalFailure, HiddenSlot, HistoryValues, MappingFailure, MappingRowRef, ObjectKey,
 };
+use fsl_replay_spine::route::{route_bounds, route_ctx, test_bounds, test_limits};
 use fsl_semantics::model::observation::AdmissionFailure;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::trace;
@@ -15,36 +17,45 @@ use std::sync::Arc;
 
 use crate::refinement_fixture::{
     cas_refines_counter, cas_state, key, mutated, spec_state, Variant, World, CAS, SPEC, THIRD,
-    UNLIMITED, ZERO,
 };
 
-/// The state key of the abstract state `concrete` maps to, under a clause
-/// budget of `meter`.
+/// The state key of the abstract state `concrete` maps to.
 fn mapped_key(world: &World, concrete: &ModelState) -> Vec<u8> {
-    let abstract_system = world.abstract_system(UNLIMITED);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let abstract_system = world.abstract_system(&mut ctx);
+    let concrete_system = world.concrete_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
+        &concrete_system,
         &abstract_system,
         concrete,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     assert!(mapped.hidden.is_empty(), "{:?}", mapped.hidden);
     abstract_system
-        .state_key_of(&mapped.visible)
+        .state_key_of(&mapped.visible, &ctx)
         .expect("the mapped state has a key")
         .0
 }
 
-fn failure(world: &World, meter: ScalarLimits, concrete: &ModelState) -> MappingFailure {
+fn failure(world: &World, concrete: &ModelState) -> MappingFailure {
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     map_state(
         &world.refinement(),
-        &world.concrete_system(meter),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         concrete,
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect_err("the state does not map")
 }
 
@@ -55,9 +66,11 @@ fn failure(world: &World, meter: ScalarLimits, concrete: &ModelState) -> Mapping
 #[test]
 fn a_concrete_state_maps_to_the_abstract_state_with_its_value() {
     let world = World::new(&cas_refines_counter());
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
     let direct = world
-        .abstract_system(UNLIMITED)
-        .state_key_of(&spec_state(1))
+        .abstract_system(&mut ctx)
+        .state_key_of(&spec_state(1), &ctx)
         .expect("a key")
         .0;
     assert_eq!(mapped_key(&world, &cas_state(1, 0, false, 0, true)), direct);
@@ -75,13 +88,19 @@ fn a_concrete_state_maps_to_the_abstract_state_with_its_value() {
 #[test]
 fn the_image_object_keeps_its_key_and_takes_the_mapped_type() {
     let world = World::new(&cas_refines_counter());
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         &cas_state(2, 1, true, 0, false),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     let objects = &mapped.visible.populations[&key(SPEC, "counters")];
     assert_eq!(
@@ -92,30 +111,40 @@ fn the_image_object_keeps_its_key_and_takes_the_mapped_type() {
     assert_eq!(mapped.visible.populations.len(), 1);
 }
 
-/// FR-140 "Behavior": a row evaluated with a meter that admits no charge is
-/// incomplete, so the mapping is undetermined at the row and object and no
-/// partial state is returned (FR-140-AC-5's mechanism, over the counter).
+/// FR-140 "Behavior": a row read under a cancelled run is a stop of the
+/// route, never a mapping failure: `map_state` returns the stop beside the
+/// mapping outcome and no partial state (FR-140-AC-5's mechanism, over the
+/// counter). The work-unit meter that used to starve the row is gone, so the
+/// run's cancellation is the stop that reaches the row.
 #[trace("TC-555")]
 #[test]
-fn an_incomplete_row_leaves_the_mapping_undetermined() {
+fn a_stopped_row_is_a_stop_of_the_route_not_a_mapping_failure() {
     let world = World::new(&cas_refines_counter());
-    let MappingFailure::Undetermined(undetermined) =
-        failure(&world, ZERO, &cas_state(1, 0, false, 0, true))
-    else {
-        panic!("the mapping is undetermined");
-    };
-    assert_eq!(
-        undetermined.row,
-        MappingRowRef::Field {
-            object_type: key(SPEC, "Counter"),
-            field: key(SPEC, "Counter/value"),
-        }
-    );
-    assert_eq!(undetermined.object.expect("an object").key, "c");
+    let live = test_bounds();
+    let mut live_ctx = route_ctx(&live, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut live_ctx);
+    let abstract_system = world.abstract_system(&mut live_ctx);
+    let cancel = filament_exact::Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let cancelled = route_bounds(test_limits(), &cancel);
+    let mut ctx = route_ctx(&cancelled, StorageLimits::default());
+    let stop = map_state(
+        &world.refinement(),
+        &concrete_system,
+        &abstract_system,
+        &cas_state(1, 0, false, 0, true),
+        &HistoryValues::default(),
+        &mut ctx,
+    )
+    .expect_err("the cancelled run stops at the row");
     assert!(
-        matches!(undetermined.cause, EvalFailure::Evaluation(_)),
-        "{:?}",
-        undetermined.cause
+        matches!(
+            stop.kernel_stop(),
+            Some(Stop::Cancelled {
+                cause: CancelCause::Requested
+            })
+        ),
+        "{stop:?}"
     );
 }
 
@@ -127,13 +156,19 @@ fn an_incomplete_row_leaves_the_mapping_undetermined() {
 fn a_field_with_no_row_is_listed_as_hidden() {
     let refinement = mutated(&cas_refines_counter(), "{ value = self.value; }", "{ }");
     let world = World::new(&refinement);
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete_system = world.concrete_system(&mut ctx);
+    let abstract_system = world.abstract_system(&mut ctx);
     let mapped = map_state(
         &world.refinement(),
-        &world.concrete_system(UNLIMITED),
-        &world.abstract_system(UNLIMITED),
+        &concrete_system,
+        &abstract_system,
         &cas_state(1, 0, false, 0, true),
         &HistoryValues::default(),
+        &mut ctx,
     )
+    .expect("the route is not stopped")
     .expect("the state maps");
     assert_eq!(
         mapped.hidden,
@@ -165,7 +200,7 @@ fn an_object_of_an_unmapped_type_is_reported_not_dropped() {
         let object = Arc::make_mut(object);
         object.type_identity = stray.clone();
     }
-    let MappingFailure::Undetermined(undetermined) = failure(&world, UNLIMITED, &state) else {
+    let MappingFailure::Undetermined(undetermined) = failure(&world, &state) else {
         panic!("the mapping is undetermined");
     };
     let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
@@ -190,16 +225,19 @@ fn an_object_of_an_unmapped_type_is_reported_not_dropped() {
 #[test]
 fn a_system_over_an_unselected_model_is_refused() {
     let world = World::new(&cas_refines_counter());
-    let Err(AdmissionFailure::Refused(record)) = world.unselected_system("example/not-selected")
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let Err(AdmissionFailure::Refused(record)) =
+        world.unselected_system("example/not-selected", &mut ctx)
     else {
         panic!("the system is refused");
     };
     assert_eq!(record.catalog.code(), Code::InvalidRuntimeInput.as_str());
     assert_eq!(record.catalog.cause(), "wrong-role-mapping");
     assert_eq!(record.fields["model"], "example/not-selected");
-    assert_eq!(world.concrete_system(UNLIMITED).model(), Some(CAS));
-    assert_eq!(world.abstract_system(UNLIMITED).model(), Some(SPEC));
-    assert_eq!(world.third_system().model(), Some(THIRD));
+    assert_eq!(world.concrete_system(&mut ctx).model(), Some(CAS));
+    assert_eq!(world.abstract_system(&mut ctx).model(), Some(SPEC));
+    assert_eq!(world.third_system(&mut ctx).model(), Some(THIRD));
 }
 
 /// FR-140-AC-7 (TC-1086 step 2): an object of a subtype that `counters`
@@ -224,7 +262,7 @@ fn an_object_of_an_admitted_subtype_with_no_object_row_is_undetermined() {
         let object = Arc::make_mut(object);
         object.type_identity = sub.clone();
     }
-    let MappingFailure::Undetermined(undetermined) = failure(&world, UNLIMITED, &state) else {
+    let MappingFailure::Undetermined(undetermined) = failure(&world, &state) else {
         panic!("the mapping is undetermined");
     };
     let EvalFailure::UnmappedType(actual) = &undetermined.cause else {
@@ -249,20 +287,23 @@ fn a_system_over_another_model_than_the_refinements_is_a_wrong_system() {
     let world = World::new(&cas_refines_counter());
     let state = cas_state(1, 0, false, 0, true);
     let refinement = world.refinement();
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstracted = world.abstract_system(UNLIMITED);
-    let third = world.third_system();
+    let bounds = test_bounds();
+    let mut ctx = route_ctx(&bounds, StorageLimits::default());
+    let concrete = world.concrete_system(&mut ctx);
+    let abstracted = world.abstract_system(&mut ctx);
+    let third = world.third_system(&mut ctx);
     for (concrete, abstracted) in [
         (&abstracted, &concrete),
         (&concrete, &third),
         (&third, &abstracted),
     ] {
-        let Err(MappingFailure::WrongSystem(code)) = map_state(
+        let Ok(Err(MappingFailure::WrongSystem(code))) = map_state(
             &refinement,
             concrete,
             abstracted,
             &state,
             &HistoryValues::default(),
+            &mut ctx,
         ) else {
             panic!("the systems are not the refinement's");
         };
@@ -288,7 +329,7 @@ fn a_state_the_evaluator_cannot_observe_is_a_fault() {
         let object = Arc::make_mut(object);
         object.fields.remove(&key(CAS, "Counter/value"));
     }
-    let MappingFailure::Fault(code) = failure(&world, UNLIMITED, &state) else {
+    let MappingFailure::Fault(code) = failure(&world, &state) else {
         panic!("the mapping faults");
     };
     assert_eq!(

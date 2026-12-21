@@ -22,10 +22,9 @@ Fixtures: ADR-021 §7.1's subject; the `link` subject of FR-152-AC-3.
 2. Explore §7.1's subject under `[[a, b, c]]` and under the stabiliser of `a`; for each stored state, check it is `π(s)` for some reached `s` and its returned `π`.
 3. Canonicalise the two `link` states of FR-152-AC-3 and run the subject.
 4. Canonicalise one state twice; canonicalise with the empty group.
-5. Read the run's meter around canonicalising `(0,1,0)` under `[b, c]`, any
-   state under the empty group, and `(2,0,1)` under `[a, b, c]`; run §7.1
-   under `[[b, c]]` with an evaluation meter budget of 1, then with the
-   default budget.
+5. Count state comparisons and canonical re-encodings for the same three
+   canonicalizations; repeat the run under the same caller state and
+   transition bounds and compare its canonical states and permutations.
 
 
 Tag the tests `#[trace("TC-569", "FR-152-AC-n")]`.
@@ -36,5 +35,7 @@ Tag the tests `#[trace("TC-569", "FR-152-AC-n")]`.
 - Step 2: 10 and 18 stored model states; every check holds.
 - Step 3: each result is in the orbit with its permutation; one or two stored states for the orbit.
 - Step 4: byte-equal keys and equal permutations; the state and the identity.
-- Step 5: 2 or 3 `work_units`; none; 3 to 7; `Stopped{ResourceExhausted,
-  Some({EvaluationMeter, 1})}` with no state expanded; a completed run.
+- Step 5: `[b, c]` makes one or two comparisons and one re-encoding; the
+  empty group makes neither; `[a, b, c]` makes two to six comparisons and one
+  re-encoding. The repeated run returns equal canonical states and
+  permutations under the same caller bounds.

@@ -363,10 +363,7 @@ fn target_validation_and_activation_setting_precede_the_stream() {
         },
     );
     unavailable
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let mut target_without_handoff = request();
     target_without_handoff["request"]["target"] = json!({
@@ -446,10 +443,7 @@ fn malformed_target_objects_refuse_before_driver_handoff() {
         },
     );
     caller
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let options = fsl_analyze::provider::ProviderOptions::default();
     for malformed in [positional, duplicate_rate] {
@@ -505,10 +499,7 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
         },
     );
     caller
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let prepared = std::cell::RefCell::new(None);
     let mut preparer = |_: &fsl_package::CheckedPackage,
@@ -518,7 +509,6 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
         *prepared.borrow_mut() = Some((
             target.counter.clone(),
             target.max_activations,
-            bounds.work,
             bounds.storage,
         ));
         Ok(())
@@ -543,8 +533,8 @@ fn accepted_target_and_activation_bound_reach_driver_preparer() {
     assert!(!events.is_empty());
     assert_eq!(
         *prepared.borrow(),
-        Some(("tick".to_owned(), 8, 17, 29)),
-        "the driver receives target and caller preparation bounds"
+        Some(("tick".to_owned(), 8, 29)),
+        "the driver receives the target, activation capacity and preparation storage"
     );
 }
 
@@ -569,10 +559,7 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
         },
     );
     caller
-        .set(
-            fsl_foundation::SettingName::Stage(fsl_foundation::Setting::MonitorMaxActivations),
-            8,
-        )
+        .set(fsl_foundation::Setting::MonitorMaxActivations, 8)
         .expect("caller can set activation capacity");
     let prepared = std::cell::Cell::new(false);
     let mut preparer = |_: &fsl_package::CheckedPackage,
@@ -580,7 +567,7 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
                         caller: &fsl_command::command::CommandLimits| {
         assert_eq!(target.counter, "tick");
         assert_eq!(target.max_activations, 8);
-        assert_eq!(caller.preparation().work, 17);
+        assert_eq!(caller.preparation().storage, 29);
         prepared.set(true);
         Ok(())
     };
@@ -619,17 +606,19 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
     assert_eq!(pulled.get(), 0, "the refusal precedes record reads");
 }
 
-/// (SIGINT/SIGTERM end the stream as a cancelled run): a handle
-/// cancelled before the call gives exit 22.
+/// A caller cancelled before monitoring stops the request during input admission.
 #[test]
-fn a_cancelled_stream_exits_22() {
+fn a_pre_cancelled_monitor_exits_22_during_input_admission() {
     let (_case, path) = load();
     let cancel = Cancel::new();
     cancel.cancel(CancelCause::Requested);
     let stream = monitor_under(&path, &records(&[2, 4], false), &cancel);
-    let (events, summary) = stream.completed(22);
-    assert!(events.is_empty(), "{events:?}");
-    assert_eq!(summary["cancelled"], "requested", "{summary}");
+    let outcome = stream.refused();
+    let document = outcome.expect("monitor", "incomplete", 22);
+    assert!(document["last_stage"].is_null(), "{document}");
+    let diagnostic = outcome.diagnostic("cancelled");
+    assert_eq!(diagnostic["cause"], "requested", "{diagnostic}");
+    assert_eq!(diagnostic["locus"]["kind"], "input", "{diagnostic}");
 }
 
 /// invalid UTF-8 in the program, and a missing, a directory and an

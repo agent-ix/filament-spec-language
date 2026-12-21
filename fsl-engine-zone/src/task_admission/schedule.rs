@@ -3,24 +3,49 @@
 
 use ix_trace_rs::implements;
 
+use crate::numbers::{not_positive, Numbers};
 use filament_checked::model::task::{Arrival, Criticality, SchedulingPolicy, Wcet};
-use filament_exact::{Integer, Rational};
+use filament_exact::Rational;
+use fsl_foundation::exec::Exec;
 use fsl_foundation::QualifiedName;
 use fsl_replay_base::certificate::closed_form::task_set::vocabulary::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSet, TaskSetRefusal, TimeMember,
 };
 use fsl_replay_base::proof_result::claim_forms::ClosedFormAnalysis;
 
+/// Why admission did not store a task set or subject.
+#[derive(Debug)]
+pub enum Admission {
+    /// The declarations break an FR-246 rule.
+    Refused(TaskSetRefusal),
+    /// A kernel bound, storage or cancellation stop of an exact comparison:
+    /// no admission verdict exists.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<TaskSetRefusal> for Admission {
+    fn from(refusal: TaskSetRefusal) -> Self {
+        Self::Refused(refusal)
+    }
+}
+
+impl From<filament_exact::Stop> for Admission {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
+}
+
 /// Validate declarations before storing the native task-set members.
 #[implements("FR-246-AC-2")]
 pub fn task_set(
     name: QualifiedName,
     tasks: Vec<ClosedFormTask>,
-) -> Result<TaskSet, TaskSetRefusal> {
+    exec: &Exec<'_>,
+) -> Result<TaskSet, Admission> {
+    let num = Numbers::of(exec);
     if tasks.is_empty() {
-        return Err(TaskSetRefusal::Empty { task_set: name });
+        return Err(TaskSetRefusal::Empty { task_set: name }.into());
     }
-    let zero = Rational::from_integer(Integer::zero());
     for (index, task) in tasks.iter().enumerate() {
         if tasks[..index]
             .iter()
@@ -28,7 +53,8 @@ pub fn task_set(
         {
             return Err(TaskSetRefusal::DuplicateTask {
                 task: task.name.clone(),
-            });
+            }
+            .into());
         }
         for (member, value) in [
             (TimeMember::Period, interval(&task.arrival)),
@@ -36,34 +62,38 @@ pub fn task_set(
             (TimeMember::Wcet, low_budget(&task.wcet)),
             (TimeMember::Wcet, high_budget(&task.wcet)),
         ] {
-            if value <= &zero {
+            if not_positive(value) {
                 return Err(TaskSetRefusal::NotPositive {
                     task: task.name.clone(),
                     member,
-                });
+                }
+                .into());
             }
         }
         for (member, value) in [
             (TimeMember::Jitter, &task.jitter),
             (TimeMember::Blocking, &task.blocking),
         ] {
-            if value < &zero {
+            if value.numerator().is_negative() {
                 return Err(TaskSetRefusal::Negative {
                     task: task.name.clone(),
                     member,
-                });
+                }
+                .into());
             }
         }
         match (&task.wcet, task.criticality) {
             (Wcet::Dual { .. }, Criticality::Lo) => {
                 return Err(TaskSetRefusal::LoDualBudgets {
                     task: task.name.clone(),
-                });
+                }
+                .into());
             }
-            (Wcet::Dual { lo, hi }, Criticality::Hi) if lo > hi => {
+            (Wcet::Dual { lo, hi }, Criticality::Hi) if num.greater(lo, hi)? => {
                 return Err(TaskSetRefusal::BudgetOrder {
                     task: task.name.clone(),
-                });
+                }
+                .into());
             }
             (Wcet::Single(_), _) | (Wcet::Dual { .. }, Criticality::Hi) => {}
         }
@@ -76,21 +106,23 @@ pub fn task_set(
 pub fn subject(
     task_set: TaskSet,
     claim: ClosedFormScheduleClaim,
-) -> Result<ScheduleSubject, TaskSetRefusal> {
+    exec: &Exec<'_>,
+) -> Result<ScheduleSubject, Admission> {
+    let num = Numbers::of(exec);
     let tasks = task_set.tasks();
     match &claim {
         ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Edf) => {
-            let zero = Rational::from_integer(Integer::zero());
             for task in tasks {
                 for (member, value) in [
                     (TimeMember::Jitter, &task.jitter),
                     (TimeMember::Blocking, &task.blocking),
                 ] {
-                    if value != &zero {
+                    if !value.is_zero() {
                         return Err(TaskSetRefusal::EdfIgnoresTerm {
                             task: task.name.clone(),
                             member,
-                        });
+                        }
+                        .into());
                     }
                 }
             }
@@ -103,7 +135,8 @@ pub fn subject(
                 let Some(priority) = task.priority else {
                     return Err(TaskSetRefusal::MissingPriority {
                         task: task.name.clone(),
-                    });
+                    }
+                    .into());
                 };
                 if let Some(first) = tasks[..index]
                     .iter()
@@ -113,25 +146,27 @@ pub fn subject(
                         first: first.name.clone(),
                         second: task.name.clone(),
                         priority,
-                    });
+                    }
+                    .into());
                 }
             }
             match &claim {
                 ClosedFormScheduleClaim::Schedulable(SchedulingPolicy::Amc) => {
-                    if let Some(task) = tasks
-                        .iter()
-                        .find(|task| &task.deadline > interval(&task.arrival))
-                    {
-                        return Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
-                            task: task.name.clone(),
-                        });
+                    for task in tasks {
+                        if num.greater(&task.deadline, interval(&task.arrival))? {
+                            return Err(TaskSetRefusal::AmcDeadlineBeyondPeriod {
+                                task: task.name.clone(),
+                            }
+                            .into());
+                        }
                     }
                 }
                 ClosedFormScheduleClaim::Response { task: named, .. } => {
                     if !tasks.iter().any(|task| task.name == *named) {
                         return Err(TaskSetRefusal::UnknownTask {
                             task: named.clone(),
-                        });
+                        }
+                        .into());
                     }
                 }
                 ClosedFormScheduleClaim::Schedulable(

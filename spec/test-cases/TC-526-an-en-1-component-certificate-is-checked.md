@@ -28,9 +28,9 @@ Scope: FR-339-AC-1 to FR-339-AC-3, FR-339-AC-6 to FR-339-AC-9.
    `max_states` one below, then with a Cancel handle cancelled at its first
    check after the closure check completes.
 5. Check the certificate of FR-339-AC-6's `Ring` proof with `max_states` 5,
-   `max_transitions` 9 and `max_automaton_states` 2; under the default
-   meter budget; under a meter budget whose `work_units` is 0, then check
-   its closure alone (FR-338) under that budget.
+   `max_transitions` 9 and `max_automaton_states` 2; repeat with the caller's
+   value or storage bound below the closure check's need, then with a Cancel
+   handle cancelled during component checking.
 6. Check, with `check_protocol_components`, the certificate of FR-228-AC-2's `tso` proof under its
    `ProtocolCertificateRequest`; then with the polling-after-store
    component's witness naming the scheduler constraint of branch `w`, then
@@ -57,9 +57,10 @@ Tag the tests `#[trace("TC-526", "FR-339-AC-n")]`.
 - Step 4: accepted; `Stopped(LimitReached{MaxStates, value, setting})`;
   `Stopped(Cancelled{source: Requested})`; neither stop settles
   `CertificateRejected` or `proved`.
-- Step 5: accepted; accepted; `Stopped(LimitReached{EvaluationMeter, value,
-  setting})` equal in limit, value and setting to the closure-only check's
-  stop, returned before any component rule runs.
+- Step 5: accepted under exact closure counts; the smaller caller bound
+  returns the closure's common stop record unchanged; cancellation during
+  component checking returns `Stopped(Cancelled{source: Requested})`. The
+  component check evaluates no clause or atom and increments no closure count.
 - Step 6: accepted, the polling-after-store component naming `w`'s `flush`
   class and the polling-before-store component the scheduler constraint of
   branch `w`; then `WitnessFails` three times.

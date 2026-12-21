@@ -5,96 +5,127 @@
 //! Both operands are members of the carrier `C`, so they lie on its grid and
 //! the grid is closed under addition: the sum is one exact rational addition
 //! of the magnitudes, never rounded under any mode, whose result is then
-//! decided against `C` without a charge. A total outside `C` is the located
-//! undefined outcome of FR-145, never the carrier's membership refusal.
+//! decided against `C`. A total outside `C` is the located undefined outcome
+//! of FR-145, never the carrier's membership refusal.
 
+use super::stop::{fault as invariant, membership_stop, Halt};
+use filament_eval::Exec;
 use filament_exact::{
-    rational_arithmetic_bits, sbits, sdigits, CarriedQuantityType, Charge, ChargePoint, LimitKind,
-    Meter, Quantity, QuantityCarrier, Rational, RationalArithmetic, Refusal, Undefined,
+    evaluate_decimal, evaluate_quantity_arithmetic, CarriedQuantityType, Decimal, DecimalOperation,
+    DecimalResult, DecimalType, Integer, Quantity, QuantityArithmetic, QuantityCarrier, Rational,
+    Refusal, SemanticStop, Stop, Undefined,
 };
-use filament_semantic_value::stop::Stop;
+use filament_exact::{Bounds, StorageBudget};
+use fsl_eval::value::stop::{into_stop, undefined};
+
+/// `magnitude` placed on the grid of `target`: the exact quotient of its
+/// parts, rounded under the target's mode.
+fn place(
+    magnitude: &Rational,
+    target: &DecimalType,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<DecimalResult, Stop> {
+    let part = |integer: &Integer| -> Result<Decimal, Stop> {
+        Decimal::from_coefficient(integer.checked_copy(bounds, storage)?, 0, bounds, storage)
+    };
+    let numerator = part(magnitude.numerator())?;
+    let denominator = part(magnitude.denominator())?;
+    into_stop(evaluate_decimal(
+        DecimalOperation::Divide(&numerator, &denominator),
+        target,
+        bounds,
+        storage,
+    ))
+}
 
 /// Whether `magnitude` is a member of the carrier of `carried` (FR-142
 /// "Carried quantity").
-pub(super) fn carrier_admits(carried: &CarriedQuantityType, magnitude: &Rational) -> bool {
+///
+/// # Errors
+///
+/// The cancellation or size stop that prevented the decision.
+pub(super) fn carrier_admits(
+    carried: &CarriedQuantityType,
+    magnitude: &Rational,
+    exec: &Exec<'_>,
+) -> Result<bool, Stop> {
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let ceiling = bounds.limits().integer_bits;
     match carried.carrier() {
         QuantityCarrier::Integer { domain, .. } => {
-            magnitude.is_integer() && domain.contains(magnitude.numerator())
+            if !magnitude.is_integer() {
+                return Ok(false);
+            }
+            domain
+                .try_contains_bounded(magnitude.numerator(), ceiling, bounds.cancel())
+                .map_err(membership_stop)
         }
-        QuantityCarrier::Decimal(decimal) => decimal
-            .placement(magnitude)
-            .and_then(|placement| placement.materialize())
-            .and_then(|placed| placed.admit())
-            .is_ok_and(|admitted| admitted.retain().loss().is_none()),
-        QuantityCarrier::Rational(domain) => domain.contains(magnitude),
+        QuantityCarrier::Decimal(decimal) => match place(magnitude, decimal, bounds, storage) {
+            Ok(placed) => Ok(placed.loss().is_none()),
+            Err(Stop::Semantic(SemanticStop::Refused(_))) => Ok(false),
+            Err(stop) => Err(stop),
+        },
+        QuantityCarrier::Rational(domain) => domain
+            .try_contains_bounded(magnitude, ceiling, bounds.cancel())
+            .map_err(membership_stop),
     }
 }
 
-/// One addition of the fold: charges the unit addition schedule with the
-/// carrier as its target, and decides the carrier's bounds on the new total.
+/// The undefined outcome of a total outside its carrier.
+fn out_of_domain() -> Halt {
+    Halt::from(undefined(Undefined::SumOutOfDomain))
+}
+
+/// One addition of the fold: the exact sum of the magnitudes, decided against
+/// the carrier's bounds.
 pub(super) fn add(
     carried: &CarriedQuantityType,
     total: &Quantity,
     summand: &Quantity,
-    meter: &mut Meter,
-) -> Result<Quantity, Stop> {
-    let (left, right) = (total.magnitude(), summand.magnitude());
-    let mut bits = 0;
-    for (read, operand) in (1_u64..).zip([left, right]) {
-        bits = operand.max_part_bits().max(bits);
-        meter.charge(
-            Charge::new(ChargePoint::UnitIdentityRead)
-                .size(LimitKind::ValueOccurrences, read)
-                .size(LimitKind::IntegerBits, bits),
-        )?;
-    }
-    meter.charge(Charge::new(ChargePoint::UnitRationalArithmetic).exact_size(
-        LimitKind::IntegerBits,
-        rational_arithmetic_bits(RationalArithmetic::Add(left, right)),
-    ))?;
-    let exact = left.add(right);
-    let target_domain = Charge::new(ChargePoint::UnitTargetDomain);
-    let out_of_domain = || Stop::Undefined(Undefined::SumOutOfDomain);
-    let magnitude = match carried.carrier() {
+    exec: &Exec<'_>,
+) -> Result<Quantity, Halt> {
+    let (bounds, storage) = (exec.bounds(), exec.builder());
+    let ceiling = bounds.limits().integer_bits;
+    let exact =
+        evaluate_quantity_arithmetic(QuantityArithmetic::Add(total, summand), bounds, storage)
+            .map_err(|_| invariant("carried-sum-summand-unit-differs"))?;
+    let exact = into_stop(exact)?;
+    match carried.carrier() {
         QuantityCarrier::Integer { domain, .. } => {
-            meter.charge(
-                target_domain.size(LimitKind::IntegerBits, exact.numerator().magnitude_bits()),
-            )?;
-            if !exact.is_integer() || !domain.contains(exact.numerator()) {
+            let magnitude = exact.magnitude();
+            if !magnitude.is_integer()
+                || !domain
+                    .try_contains_bounded(magnitude.numerator(), ceiling, bounds.cancel())
+                    .map_err(membership_stop)?
+            {
                 return Err(out_of_domain());
             }
-            exact
+            Ok(exact)
         }
         QuantityCarrier::Decimal(decimal) => {
-            let placement = decimal.placement(&exact).map_err(|_| out_of_domain())?;
-            let scale = u64::from(decimal.max_scale());
-            let numerator = exact.numerator();
-            meter.charge(
-                target_domain
-                    .exact_size(LimitKind::IntegerBits, sbits(numerator, scale))
-                    .exact_size(LimitKind::DecimalDigits, sdigits(numerator, scale)),
-            )?;
-            match placement.materialize().and_then(|placed| placed.admit()) {
-                Ok(admitted) => admitted.retain().value().normalized().to_rational(),
-                Err(Refusal::DecimalOutOfDomain { .. }) => return Err(out_of_domain()),
-                Err(refusal) => return Err(Stop::Refused(refusal)),
+            match place(exact.magnitude(), decimal, bounds, storage) {
+                Ok(placed) => {
+                    let magnitude = placed
+                        .value()
+                        .representation()
+                        .to_rational(bounds, storage)?;
+                    Ok(Quantity::new(magnitude, carried.unit().clone()))
+                }
+                Err(Stop::Semantic(SemanticStop::Refused(Refusal::DecimalOutOfDomain {
+                    ..
+                }))) => Err(out_of_domain()),
+                Err(stop) => Err(stop.into()),
             }
         }
         QuantityCarrier::Rational(domain) => {
-            meter.charge(
-                target_domain.exact_size(LimitKind::IntegerBits, exact.max_part_bits().into()),
-            )?;
-            if !domain.contains(&exact) {
+            if !domain
+                .try_contains_bounded(exact.magnitude(), ceiling, bounds.cancel())
+                .map_err(membership_stop)?
+            {
                 return Err(out_of_domain());
             }
-            exact
+            Ok(exact)
         }
-    };
-    meter.charge(
-        Charge::new(ChargePoint::UnitResultRetain)
-            .size(LimitKind::ValueOccurrences, 1)
-            .work(filament_exact::Integer::from(1_u64))
-            .results(1),
-    )?;
-    Ok(Quantity::new(magnitude, carried.unit().clone()))
+    }
 }

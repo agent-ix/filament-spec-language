@@ -4,12 +4,15 @@
 use base64::Engine as _;
 use filament_exact::Cancel;
 use fsl_analyze::analyze::claim_identity;
+use crate::route::TestRoot;
 use fsl_analyze::exact_probabilistic::{build_product, ProbBuild, ProductRefusal, ProductStop};
 use fsl_eval::simulation::model::ModelSystem;
+use fsl_eval::simulation::TransitionSystem as _;
 use fsl_replay::{
     activated_product_key, model_state_product_key, ActivationPhase, ModelCheckLimit,
     ModelCheckLimits, ProbabilityDocumentIoLimits, ProbabilityDocumentLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -276,7 +279,7 @@ fn model_system<'a>(
 ) -> (ModelSystem<'a>, fsl_replay::ClaimRef<'a>) {
     let request = world.request(claim_name, ModelCheckLimits::default());
     let claim = world.claim(claim_name);
-    let system = ModelSystem::new(request.subject.simulation).expect("the checked model admits");
+    let system = ModelSystem::new(request.subject.simulation, &mut crate::route::TestRoot::new().exec()).expect("the checked model admits");
     (system, claim)
 }
 
@@ -290,7 +293,11 @@ fn conditional_workload_has_literal_three_fifths_value() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
+    );
+    let root = TestRoot::new();
+    let exec = fsl_engine_probabilistic::exact_probabilistic::ItemExec::new(
+        root.exec(),
+        limits.state_edge_visits,
     );
     let outcome = fsl_analyze::analyze::on_each_outcome(
         &system,
@@ -298,8 +305,8 @@ fn conditional_workload_has_literal_three_fifths_value() {
         &item,
         limits,
         64,
-        &Cancel::new(),
-        &filament_exact::WorkScope::new(limits.accounting),
+        exec.cancel(),
+        &exec,
     )
     .expect("the finite workload model settles");
     let fsl_analyze::analyze::OnEach::Holds { document } = outcome else {
@@ -349,14 +356,16 @@ fn conditional_workload_has_literal_three_fifths_value() {
     );
 
     let initial = system
-        .initial_states()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the fixture native initial domain constructs")
-        .first()
+        .into_iter()
+        .next()
         .expect("the model has its literal initial state");
     let (initial_model, _) = system
         .state_key(
-            initial,
+            &initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
         )
         .expect("initial model key");
     let instance = system
@@ -367,6 +376,8 @@ fn conditional_workload_has_literal_three_fifths_value() {
                 node: "ix://test/fr196-conditional/T".to_owned(),
             },
             "x",
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("the declared initial instance reference");
     let io = ProbabilityDocumentIoLimits {
@@ -405,7 +416,6 @@ fn reset_conditioned_extrema_are_proper_and_checker_verified() {
     let claims = world.package.checked().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let run = |name: &str| {
         let claim = world.claim(name);
@@ -512,7 +522,6 @@ fn active_cycle_post_minimum_and_maximum_are_produced_and_checked() {
     let claims = world.package.checked().probabilistic_model().claims();
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     for (name, expected_root) in [("CycleMin", ("0", "1")), ("CycleMax", ("1", "1"))] {
         let claim = world.claim(name);
@@ -631,14 +640,13 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         world
             .request("Min", ModelCheckLimits::default())
             .subject
-            .simulation,
+            .simulation, &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the SCC reset model admits");
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
@@ -667,14 +675,16 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
         );
     }
     let initial = system
-        .initial_states()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the initial states construct")
-        .first()
+        .into_iter()
+        .next()
         .expect("initial state");
     let (model_bytes, _) = system
         .state_key(
-            initial,
+            &initial,
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &TestRoot::new().exec(),
         )
         .expect("initial model key");
     let instance = system
@@ -685,6 +695,8 @@ fn reset_action_covers_every_state_in_a_waiting_scc() {
                 node: "ix://test/fr196-reset-scc/T".to_owned(),
             },
             "x",
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("initial on-each binding");
     let root_key = activated_product_key(
@@ -771,14 +783,13 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
         world
             .request("Min", ModelCheckLimits::default())
             .subject
-            .simulation,
+            .simulation, &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the multi-root reset model admits");
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let mut state_limited = limits;
     state_limited.states = 1;
@@ -796,10 +807,12 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
         world
             .checker()
             .on_each_outcome(claims, &item, storage_limited, 64, &Cancel::new()),
-        Err(fsl_replay::ProbabilityDocumentError::Limit {
-            limit: fsl_replay::ProbabilityDocumentLimit::StorageBytes,
-            ..
-        })
+        Err(fsl_replay::ProbabilityDocumentError::Stopped(record))
+            if record.cause == fsl_foundation::stop_record::StopCause::StorageLimit
+                && record.setting == Some("exact_prob.storage_bytes")
+                && record.bound == Some(0)
+                && record.needed.is_some_and(|needed|
+                    needed.unit == fsl_foundation::stop_record::StopUnit::Bytes)
     ));
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
@@ -812,7 +825,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
     let conditional = &document["conditional"];
     let reset = &conditional["reset"];
     let declared_initial_keys = system
-        .initial_states()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the initial states construct")
         .iter()
         .map(|state| {
@@ -820,6 +833,7 @@ fn reset_extrema_keep_converged_rows_root_indexed_and_check_each_root() {
                 .state_key(
                     state,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &TestRoot::new().exec(),
                 )
                 .expect("initial model key")
                 .0
@@ -1013,14 +1027,13 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
         world
             .request("Min", ModelCheckLimits::default())
             .subject
-            .simulation,
+            .simulation, &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the active multi-root model admits");
     let claims = world.package.checked().probabilistic_model().claims();
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
@@ -1052,6 +1065,8 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
                 node: "ix://test/fr196-reset-scc/T".to_owned(),
             },
             "x",
+            fixture_bounds(),
+            fixture_storage(),
         )
         .expect("initial on-each binding");
     let io = ProbabilityDocumentIoLimits {
@@ -1059,7 +1074,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
         storage_bytes: limits.storage_bytes,
     };
     let expected = system
-        .initial_states()
+        .try_initial(&mut TestRoot::new().exec())
         .expect("the initial states construct")
         .iter()
         .map(|initial| {
@@ -1067,6 +1082,7 @@ fn active_multi_root_optimum_keeps_legacy_key_shape_without_reset() {
                 .state_key(
                     initial,
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    &TestRoot::new().exec(),
                 )
                 .expect("initial model key");
             let key = activated_product_key(
@@ -1111,7 +1127,6 @@ fn duplicate_initial_roots_keep_legacy_reset_key_bytes() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
@@ -1162,7 +1177,6 @@ fn mixed_initial_roots_keep_distinct_post_and_reset_results() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
@@ -1252,7 +1266,6 @@ fn vacuous_multi_root_claim_emits_no_reset_keys() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()
@@ -1282,9 +1295,12 @@ fn vacuous_multi_root_claim_emits_no_reset_keys() {
 #[test]
 fn exact_only_event_keys_keep_none_controls() {
     let world = World::new(&prob_world::process(TERMINATES));
+    let request = world.request("Terminates", ModelCheckLimits::default());
+    let exec = crate::prob_world::item_exec(&request.limits);
     let result = build_product(
-        world.request("Terminates", ModelCheckLimits::default()),
-        &Cancel::new(),
+        request,
+        &exec,
+        exec.cancel(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     let ProbBuild::Built(product) = result.expect("the exact-only event product builds") else {
@@ -1304,9 +1320,12 @@ fn a_product_budget_stop_returns_no_partial_key() {
     let world = World::new(&prob_world::process(TERMINATES));
     let mut limits = ModelCheckLimits::default();
     limits.limits.max_transitions = 0;
+    let request = world.request("Terminates", limits);
+    let exec = crate::prob_world::item_exec(&request.limits);
     let result = build_product(
-        world.request("Terminates", limits),
-        &Cancel::new(),
+        request,
+        &exec,
+        exec.cancel(),
         crate::prob_world::native_operations::NativeProbabilityOperations,
     );
     assert!(
@@ -1333,7 +1352,6 @@ fn reset_policy_identity_rows_round_trip_and_forged_identity_is_malformed() {
     let item = claim_identity(claim).expect("claim identity");
     let limits = ProbabilityDocumentLimits::for_exact(
         &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
-        fsl_replay::AccountingLimits::default().0,
     );
     let fsl_replay::OnEachOutcome::Holds { document } = world
         .checker()

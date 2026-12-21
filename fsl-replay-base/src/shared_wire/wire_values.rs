@@ -48,15 +48,30 @@ pub(super) enum TaskActionWire {
     DeadlineMiss,
 }
 
-pub(super) fn task_rational(value: &filament_exact::Rational) -> serde_json::Value {
-    serde_json::json!({
-        "numerator": value.numerator().to_string(),
-        "denominator": value.denominator().to_string(),
-    })
+pub(super) fn task_rational(
+    value: &filament_exact::Rational,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<serde_json::Value, filament_exact::Stop> {
+    let numerator = value.numerator().to_decimal_text(bounds, storage)?;
+    let denominator = value.denominator().to_decimal_text(bounds, storage)?;
+    Ok(serde_json::json!({
+        "numerator": numerator.as_str(),
+        "denominator": denominator.as_str(),
+    }))
 }
 
-impl From<&fsl_foundation::task_transition::TaskTransitionIdentity> for TaskTransitionWire {
-    fn from(identity: &fsl_foundation::task_transition::TaskTransitionIdentity) -> Self {
+impl TaskTransitionWire {
+    /// The wire spelling of `identity`, its numbers spelled under the
+    /// caller's bounds.
+    ///
+    /// # Errors
+    /// The kernel stop when a number or its spelling exceeds a bound.
+    pub fn of(
+        identity: &fsl_foundation::task_transition::TaskTransitionIdentity,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
         use fsl_foundation::task_transition::TaskTransitionAction as Action;
         let action = match identity.action {
             Action::Activate => TaskActionWire::Activate,
@@ -68,7 +83,7 @@ impl From<&fsl_foundation::task_transition::TaskTransitionIdentity> for TaskTran
             Action::BudgetChange => TaskActionWire::BudgetChange,
             Action::DeadlineMiss => TaskActionWire::DeadlineMiss,
         };
-        Self {
+        Ok(Self {
             kind: TaskTransitionTag::TaskTransition,
             action,
             taskset: identity.task_set.clone(),
@@ -82,12 +97,16 @@ impl From<&fsl_foundation::task_transition::TaskTransitionIdentity> for TaskTran
                 .as_ref()
                 .cloned()
                 .map(TransitionIdentity::owned),
-            demand: task_rational(&identity.demand),
-            jitter: task_rational(&identity.jitter),
-            deadline: task_rational(&identity.deadline),
+            demand: task_rational(&identity.demand, bounds, storage)?,
+            jitter: task_rational(&identity.jitter, bounds, storage)?,
+            deadline: task_rational(&identity.deadline, bounds, storage)?,
             priority: identity.priority,
-            budget_delta: identity.budget_delta.as_ref().map(task_rational),
-        }
+            budget_delta: identity
+                .budget_delta
+                .as_ref()
+                .map(|delta| task_rational(delta, bounds, storage))
+                .transpose()?,
+        })
     }
 }
 

@@ -10,7 +10,6 @@ use crate::related_by_support::{add_owns_relationship, id};
 use crate::shared_world::ModelDocuments;
 use std::collections::BTreeMap;
 
-use filament_exact::Cancel;
 use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
 use fsl_eval::model_subject::{ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::ExpansionLimits;
@@ -22,6 +21,7 @@ use fsl_replay::{
     ModelCheckItem, ModelCheckLimits, ModelTraceSubject, ProtocolTraceSubject, ReplayLimits,
     ReplayRefusal,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
@@ -70,7 +70,8 @@ fn related_attempt_document() -> Vec<u8> {
 fn related_documents(model: &[u8]) -> (ModelDocuments, DocumentRef) {
     let mut documents = ModelDocuments {
         document: model.to_vec(),
-        packages: fsl_model_intake::package_input([model]).expect("the related model admits"),
+        packages: fsl_model_intake::package_input([model], fixture_bounds(), fixture_storage())
+            .expect("the related model admits"),
         snapshots: BTreeMap::new(),
     };
     let cell = |key: &str| {
@@ -213,7 +214,7 @@ fn a_related_by_clause_enables_only_related_steps_and_refuses_an_unrelated_repla
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the related protocol checks");
     let counterexample = violated(&outcome);
@@ -226,7 +227,7 @@ fn a_related_by_clause_enables_only_related_steps_and_refuses_an_unrelated_repla
         .iter()
         .find(|(_, key)| !key["record"].to_string().contains("\"d\""))
         .expect("the free protocol picks c");
-    let mut forged = counterexample.clone();
+    let mut forged = counterexample;
     forged.prefix[at].transition = unrelated.clone();
 
     let unit = unit_text_with("", &related_body).into_bytes();
@@ -296,7 +297,7 @@ fn replay_does_not_call_a_false_node_constraint_a_related_by_failure() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the related protocol checks");
     let counterexample = violated(&outcome);
@@ -383,7 +384,7 @@ fn replay_names_a_failed_relation_on_an_attempt_result_binder() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the free attempt protocol checks");
     let counterexample = violated(&outcome);

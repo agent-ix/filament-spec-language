@@ -1,12 +1,12 @@
 ---
 id: TC-832
-title: "S6a charges union construction at FSpec's accounting point and nothing for case selection"
+title: "S6a evaluates union construction and the selected case arm"
 type: TC
 relationships:
   - target: ix://agent-ix/filament-spec-language/FR-322
     type: verifies
 ---
-# TC-832: S6a charges union construction at FSpec's accounting point and nothing for case selection
+# TC-832: S6a evaluates union construction and the selected case arm
 
 ## Description
 
@@ -14,17 +14,15 @@ Scope: FR-322-AC-3.
 
 ## Test Procedure
 
-1. Evaluate `Shape::Rect(2, 3)` and `area(Shape::Rect(2, 3))` with a
-   recording meter.
-2. Repeat with `work_units` one below the recorded total.
+1. Evaluate `Shape::Rect(2, 3)` and `area(Shape::Rect(2, 3))` on the
+   interpreter and S6a evaluator.
+2. Repeat with a value or live-storage bound that stops construction or the
+   selected arm.
 
 Tag each test `#[trace("TC-832", "<AC id>")]`.
 
 ## Expected Results
 
-- Step 1: one `composite.result-retain` for the construction with
-  `value_occurrences = 3`; for the `case`, the scrutinee's charges and then
-  the `Rect` body's charges, with no charge for arm selection or payload
-  binding and none for the unselected arms.
-- Step 2: stops at the last listed point with
-  `incomplete { limit_kind: work_units }`.
+- Step 1: both evaluators return equal values and typed outcomes; neither
+  evaluates an unselected arm.
+- Step 2: both return the same typed stopped outcome with no partial value.

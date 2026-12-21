@@ -17,12 +17,12 @@
 use std::sync::Arc;
 
 use filament_semantic_value::checking::CheckMode;
+use fsl_replay_base::test_support::prelude::*;
 use std::collections::BTreeMap;
 
-use filament_exact::{
-    FieldValue, Integer, ScalarLimits, UnionMember, UnionValue, Value, ValueType,
-};
+use filament_exact::{FieldValue, UnionMember, UnionValue, Value, ValueType};
 use filament_semantic_value::checking::CheckingLimits;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelSimulationRequest, ModelSystem, PopulationUniverse,
 };
@@ -43,35 +43,22 @@ pub(crate) use ring_queue::{key, node, QUEUE, RING};
 
 const BOOLEAN: &str = "ix://filament/native/Boolean";
 
-/// A budget no fixture evaluation exhausts.
-pub const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: 1 << 20,
-    decimal_digits: 1 << 20,
-    scale_expansion: 1 << 20,
-    text_input_bytes: 1 << 20,
-    text_scalars: 1 << 20,
-    normalized_scalars: 1 << 20,
-    unit_edges: 1 << 20,
-    value_occurrences: 1 << 20,
-    work_units: 1 << 30,
-    result_units: 1 << 30,
-    projection_bytes: 1 << 30,
-};
-
-/// A budget that admits no charge.
-pub const ZERO: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
+/// The reference to the object `key_text` of `type_key` in `system`, taken
+/// under fresh test bounds.
+fn object_reference(
+    system: &ModelSystem<'_>,
+    type_key: &filament_checked::key::DeclarationKey,
+    key_text: &str,
+) -> filament_exact::ObjectReference {
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    system
+        .object_reference(type_key, key_text, &ctx)
+        .expect("the object is referenced")
+}
 
 /// Which ring model a [`RingWorld`] is.
 #[derive(Clone, Copy, Debug, Default)]
@@ -687,10 +674,15 @@ fn unit_text(
 
 /// The two domain packages' documents, by identity.
 fn packages(variant: Variant) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input([
-        queue_document(variant).as_slice(),
-        ring_document(variant).as_slice(),
-    ])
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_model_intake::package_input(
+        [
+            queue_document(variant).as_slice(),
+            ring_document(variant).as_slice(),
+        ],
+        fixture.bounds(),
+        fixture.storage(),
+    )
     .unwrap()
 }
 
@@ -718,10 +710,13 @@ pub fn check_in(
     .expect("S1 parses the unit");
     assert!(parsed.is_admissible(), "S1: {:?}", parsed.diagnostics());
     let built = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let fixture = FixtureContext::new();
     let models = admit_unit(
         &built.selections().models,
         &documents,
         ModelNormalizationLimits::default(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the model selections admit")
     .with_parsed_operation_clauses(|text| {
@@ -729,7 +724,7 @@ pub fn check_in(
             &fsl_cst::ParserContext::new(),
             text,
             fsl_cst::SyntaxLimits::default(),
-            &filament_exact::Cancel::new(),
+            fixture.bounds().cancel(),
         )
     })
     .expect("the operation clauses parse");
@@ -739,6 +734,8 @@ pub fn check_in(
         built,
         models,
         Vec::new(),
+        fixture.bounds(),
+        fixture.storage(),
     )
     .expect("the unit assembles");
     declarations
@@ -1014,12 +1011,7 @@ impl RingWorld {
 
     /// The request over `model` with `initial` states and the universes
     /// `rings = {r}`, `slots = {s0, s1}` (the abstract model's derived).
-    pub fn request(
-        &self,
-        model: &str,
-        initial: Vec<DocumentRef>,
-        meter: ScalarLimits,
-    ) -> ModelSimulationRequest<'_> {
+    pub fn request(&self, model: &str, initial: Vec<DocumentRef>) -> ModelSimulationRequest<'_> {
         let universes = if model == QUEUE {
             vec![PopulationUniverse {
                 population: key(QUEUE, "queues"),
@@ -1057,97 +1049,139 @@ impl RingWorld {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }
     }
 
     /// The concrete subject's request.
-    pub fn concrete_request(&self, meter: ScalarLimits) -> ModelSimulationRequest<'_> {
-        self.request(RING, vec![self.ring_initial.clone()], meter)
+    pub fn concrete_request(&self) -> ModelSimulationRequest<'_> {
+        self.request(RING, vec![self.ring_initial.clone()])
     }
 
-    /// The abstract subject's system, evaluating each clause under `meter`.
-    pub fn abstract_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
+    /// The abstract subject's system, admitted under `ctx`.
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         ModelSystem::over_model(
-            self.request(QUEUE, vec![self.queue_initial.clone()], meter),
+            self.request(QUEUE, vec![self.queue_initial.clone()]),
             QUEUE,
+            ctx,
         )
         .expect("the abstract system admits")
     }
 
-    /// The concrete subject's system, evaluating each clause under `meter`.
-    pub fn concrete_system(&self, meter: ScalarLimits) -> ModelSystem<'_> {
-        ModelSystem::over_model(self.concrete_request(meter), RING)
+    /// The concrete subject's system, admitted under `ctx`.
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
+        ModelSystem::over_model(self.concrete_request(), RING, ctx)
             .expect("the concrete system admits")
     }
 }
 
 fn integer(value: i64) -> Value {
-    Value::Integer(Integer::from(value))
+    Value::Integer(fixture_integer_value(i128::from(value)))
+}
+
+pub(crate) fn box_value(value: Value) -> filament_exact::StorageBox<Value> {
+    let fixture = FixtureContext::new();
+    filament_exact::StorageBox::admitted(value, fixture.bounds(), fixture.storage())
+        .expect("the fixture field value admits")
+}
+
+pub(crate) fn collection_value(
+    declared: &filament_exact::CollectionType,
+    values: Vec<Value>,
+) -> Value {
+    let fixture = FixtureContext::new();
+    // The fixture members already have their declared model types, including
+    // nominal subtypes of the collection's reference type.
+    fsl_eval::value::stop::into_stop(filament_exact::form(
+        declared,
+        values,
+        fixture.bounds(),
+        fixture.storage(),
+    ))
+    .expect("the fixture collection admits")
 }
 
 /// The concrete state with the ring `r` at `head` holding `size` items and
 /// the slots `s0` and `s1` (indices 0 and 1) holding `values`.
 pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 2]) -> ModelState {
+    let fixture = FixtureContext::new();
+    let ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
     let ring = |field: &str| key(RING, &format!("Ring/{field}"));
     let slot = |field: &str| key(RING, &format!("Slot/{field}"));
-    let reference = system
-        .object_reference(&key(RING, "Ring"), "r")
-        .expect("the ring is referenced");
+    let reference = object_reference(system, &key(RING, "Ring"), "r");
     let mut ring_fields =
         BTreeMap::from([(ring("head"), integer(head)), (ring("size"), integer(size))]);
     if let Some(ValueType::Composite(box_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "box"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
         ring_fields.insert(
             ring("box"),
-            filament_exact::from_admitted_slots(
+            fsl_eval::value::stop::into_stop(filament_exact::from_admitted_slots(
                 box_type.clone(),
                 vec![FieldValue::Present(Value::Reference(reference.clone()))].into_boxed_slice(),
-            ),
+                fixture.bounds(),
+                fixture.storage(),
+            ))
+            .expect("the Box record admits"),
         );
     }
     if let Some(ValueType::Composite(pair_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "pair"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
         ring_fields.insert(
             ring("pair"),
-            filament_exact::from_admitted_slots(
+            fsl_eval::value::stop::into_stop(filament_exact::from_admitted_slots(
                 pair_type.clone(),
                 vec![
                     FieldValue::Present(Value::Reference(reference.clone())),
                     FieldValue::Present(Value::Boolean(true)),
                 ]
                 .into_boxed_slice(),
-            ),
+                fixture.bounds(),
+                fixture.storage(),
+            ))
+            .expect("the Pair tuple admits"),
         );
     }
     if let Some(ValueType::Composite(holder_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "holder"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
-        let member = UnionMember::from_admitted(holder_type.clone(), "Has")
-            .expect("the Holder Has tag is admitted");
+        let member = UnionMember::construct(
+            holder_type.clone(),
+            "Has".to_owned(),
+            fixture.bounds(),
+            fixture.storage(),
+        )
+        .expect("the Holder Has tag is admitted");
         ring_fields.insert(
             ring("holder"),
-            UnionValue::from_admitted(member, vec![Value::Reference(reference.clone())]),
+            fsl_eval::value::stop::into_stop(UnionValue::construct_admitted(
+                member,
+                vec![Value::Reference(reference.clone())],
+                fixture.bounds(),
+                fixture.storage(),
+            ))
+            .expect("the Holder union admits"),
         );
     }
     if let Some(ValueType::Composite(parcel_type)) = system
         .fields_of(&key(RING, "Ring"))
         .and_then(|fields| fields.iter().find(|field| field.name == "parcel"))
-        .map(|field| &field.value_type)
+        .map(|field| field.value_type.as_ref())
     {
-        let filament_semantic_value::declaration::CompositeShape::Record(fields) = system
-            .composite_shape(parcel_type)
-            .expect("the Parcel declaration is admitted")
+        let Some(filament_semantic_value::declaration::CompositeShape::Record(fields)) = system
+            .composite_shape(parcel_type, &ctx)
+            .expect("the Parcel shape lookup fits")
         else {
             panic!("Parcel is a record");
         };
@@ -1162,18 +1196,38 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
         let ValueType::Option(owner) = owners.element() else {
             panic!("Parcel.owners contains options");
         };
-        let some = filament_exact::OptionValue::from_admitted(
-            (**owner).clone(),
-            Some(Value::Reference(reference.clone())),
-        );
-        let none = filament_exact::OptionValue::from_admitted((**owner).clone(), None);
-        let values = filament_exact::from_admitted((**owners).clone(), vec![some, none]);
+        let some =
+            fsl_eval::value::stop::into_stop(filament_exact::OptionValue::construct_admitted(
+                owner
+                    .payload()
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the option type copies"),
+                Some(Value::Reference(reference.clone())),
+                fixture.bounds(),
+                fixture.storage(),
+            ))
+            .expect("the present owner admits");
+        let none =
+            fsl_eval::value::stop::into_stop(filament_exact::OptionValue::construct_admitted(
+                owner
+                    .payload()
+                    .checked_copy(fixture.bounds(), fixture.storage())
+                    .expect("the option type copies"),
+                None,
+                fixture.bounds(),
+                fixture.storage(),
+            ))
+            .expect("the absent owner admits");
+        let values = collection_value(owners, vec![some, none]);
         ring_fields.insert(
             ring("parcel"),
-            filament_exact::from_admitted_slots(
+            fsl_eval::value::stop::into_stop(filament_exact::from_admitted_slots(
                 parcel_type.clone(),
                 vec![FieldValue::Present(values)].into_boxed_slice(),
-            ),
+                fixture.bounds(),
+                fixture.storage(),
+            ))
+            .expect("the Parcel record admits"),
         );
     }
     let slots = values
@@ -1185,12 +1239,12 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                 Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
-                        (slot("ring"), Value::Reference(reference.clone())),
+                        (slot("ring"), box_value(Value::Reference(reference.clone()))),
                         (
                             slot("index"),
-                            integer(i64::try_from(index).expect("an index")),
+                            box_value(integer(i64::try_from(index).expect("an index"))),
                         ),
-                        (slot("value"), integer(*value)),
+                        (slot("value"), box_value(integer(*value))),
                     ]),
                 }),
             )
@@ -1204,7 +1258,10 @@ pub fn ring_state(system: &ModelSystem<'_>, head: i64, size: i64, values: [i64; 
                     Arc::<str>::from("r"),
                     Arc::new(StateObject {
                         type_identity: key(RING, "Ring"),
-                        fields: ring_fields,
+                        fields: ring_fields
+                            .into_iter()
+                            .map(|(key, value)| (key, box_value(value)))
+                            .collect(),
                     }),
                 )])),
             ),
@@ -1239,11 +1296,7 @@ pub fn custom_state(
     slots: &[(&str, &str, i64, i64)],
 ) -> ModelState {
     let reference = |type_name: &str, key_text: &str| {
-        Value::Reference(
-            system
-                .object_reference(&key(RING, type_name), key_text)
-                .expect("the object is referenced"),
-        )
+        Value::Reference(object_reference(system, &key(RING, type_name), key_text))
     };
     let ring_objects = rings
         .iter()
@@ -1259,10 +1312,8 @@ pub fn custom_state(
             let declared = system
                 .fields_of(&key(RING, "Ring"))
                 .and_then(|declared| declared.iter().find(|field| field.key == chain_key))
-                .and_then(|field| match &field.value_type {
-                    filament_exact::ValueType::Collection(collection) => {
-                        Some((**collection).clone())
-                    }
+                .and_then(|field| match field.value_type.as_ref() {
+                    filament_exact::ValueType::Collection(collection) => Some(collection.as_ref()),
                     _ => None,
                 });
             if let Some(declared) = declared {
@@ -1271,13 +1322,16 @@ pub fn custom_state(
                     .iter()
                     .map(|(target, type_name)| reference(type_name, target))
                     .collect();
-                fields.insert(chain_key, filament_exact::from_admitted(declared, elements));
+                fields.insert(chain_key, collection_value(declared, elements));
             }
             (
                 Arc::<str>::from(ring.key),
                 Arc::new(StateObject {
                     type_identity: key(RING, ring.type_name),
-                    fields,
+                    fields: fields
+                        .into_iter()
+                        .map(|(key, value)| (key, box_value(value)))
+                        .collect(),
                 }),
             )
         })
@@ -1294,9 +1348,12 @@ pub fn custom_state(
                 Arc::new(StateObject {
                     type_identity: key(RING, "Slot"),
                     fields: BTreeMap::from([
-                        (key(RING, "Slot/ring"), reference(type_name, ring)),
-                        (key(RING, "Slot/index"), integer(*index)),
-                        (key(RING, "Slot/value"), integer(*value)),
+                        (
+                            key(RING, "Slot/ring"),
+                            box_value(reference(type_name, ring)),
+                        ),
+                        (key(RING, "Slot/index"), box_value(integer(*index))),
+                        (key(RING, "Slot/value"), box_value(integer(*value))),
                     ]),
                 }),
             )
@@ -1348,7 +1405,12 @@ impl MapWorld {
         )
     }
 
-    fn system(&self, model: &str, universes: Vec<PopulationUniverse>) -> ModelSystem<'_> {
+    fn system(
+        &self,
+        model: &str,
+        universes: Vec<PopulationUniverse>,
+        ctx: &mut EvalContext<'_>,
+    ) -> ModelSystem<'_> {
         ModelSystem::over_model(
             ModelSimulationRequest {
                 input: fsl_eval::simulation::model::ModelCheckInput::source(&self.package),
@@ -1362,17 +1424,17 @@ impl MapWorld {
                     expansion: ExpansionLimits {
                         max_candidates: 1_000_000,
                     },
-                    meter: UNLIMITED,
                     emit: fsl_package::EmitLimits::fixture(),
                 },
             },
             model,
+            ctx,
         )
         .expect("the system admits")
     }
 
     /// The abstract subject's system.
-    pub fn abstract_system(&self) -> ModelSystem<'_> {
+    pub fn abstract_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         let keys = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         self.system(
             QUEUE,
@@ -1386,11 +1448,12 @@ impl MapWorld {
                     keys: keys(&["s0", "s1"]),
                 },
             ],
+            ctx,
         )
     }
 
     /// The concrete subject's system.
-    pub fn concrete_system(&self) -> ModelSystem<'_> {
+    pub fn concrete_system(&self, ctx: &mut EvalContext<'_>) -> ModelSystem<'_> {
         let keys = |names: &[&str]| names.iter().map(|name| (*name).to_owned()).collect();
         self.system(
             RING,
@@ -1404,6 +1467,7 @@ impl MapWorld {
                     keys: keys(&["s0", "s1"]),
                 },
             ],
+            ctx,
         )
     }
 }

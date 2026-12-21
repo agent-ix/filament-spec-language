@@ -19,7 +19,9 @@ Verify that a `native-analyze/1` document is read under FR-026's envelope, that 
 3. Analyze documents whose item carries `request_index`, `extent`, `candidates`, `temporal.fairness` or an unknown member, and one whose request carries an unknown member.
 4. Analyze the items `Bounded` and `Missing` together.
 5. Analyze the Counter document with no `items`.
-6. Analyze with `deadline_ms` 0, then without it.
+6. Analyze with `deadline_ms` 0, then without it while observing the
+   monotonic deadline inherited at intake. Verify the omitted member does not
+   disable the finite default deadline.
 7. Analyze two `Bounded` items, the second with `temporal.limits.max_states` 1.
 8. List `Engines::fsl()` registrations.
 9. Hand the analyze document to the run reader and a `native-run/1` document to the analyze reader.
@@ -32,7 +34,9 @@ Verify that a `native-analyze/1` document is read under FR-026's envelope, that 
 - Step 3 refuses each at the request stage with `invalid-request` naming the member, exit 20, no item run.
 - Step 4 settles `Missing` `invalid-request` `unknown-claim` and `Bounded` `proved`, exit 20.
 - Step 5 lists each claim in declaration order, then the derived deadlock-freedom item.
-- Step 6 settles `incomplete` with the deadline cause, exit 22, then `proved`.
+- Step 6 settles `stopped` with the deadline cause, exit 22, then the omitted
+  member uses the finite default deadline and the short fixture completes as
+  `proved`. The request has a live inherited deadline while its item runs.
 - Step 7 settles `proved` then `incomplete` `LimitReached{max_states}`.
 - Step 8 includes `en-7` advertising `schedulability`.
 - Step 9 refuses both with `invalid-request`, exit 20.

@@ -19,7 +19,8 @@ use crate::model::population::PopulationBinding;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::observation::Observation;
 use filament_exact::{
-    EffectiveId, FieldValue, NodeKey, ObjectReference, PopulationId, UniverseId, Value,
+    length_amount, Bounds, EffectiveId, FieldValue, Needed, NodeKey, ObjectReference,
+    PhysicalStop, PopulationId, StorageBudget, StorageLease, Stop, UniverseId, Value,
 };
 use filament_semantic_value::admission::PathStep;
 use filament_semantic_value::declaration::{FieldRef, TypeEnvironment};
@@ -34,6 +35,7 @@ pub use indices::{
     visit_reference_origin_writes, ReferenceOriginIndexStorageSink, ReferenceOriginIndices,
 };
 pub(crate) use overlay::copy_field_identity_parts_with_budget;
+pub(crate) use projection::OriginAdmission;
 pub use projection::ReferenceOriginProjectionError;
 pub use retained::{ReferenceOriginComparison, ReferenceOriginStorageSink};
 
@@ -260,25 +262,6 @@ pub type FieldOriginIndex =
 pub type ContextOriginIndex = BTreeMap<ObjectReference, BTreeMap<FieldRef, ReferenceOrigins>>;
 
 impl ReferenceOrigins {
-    /// Share only this selected view's original backing and locus handles.
-    /// The caller retains their payload separately in the same storage ledger.
-    ///
-    /// # Errors
-    /// The original admission refusal, before either outgoing handle is copied.
-    #[implements("FR-226-AC-13")]
-    pub fn try_clone_with_budget(
-        &self,
-        budget: &mut (impl filament_exact::IntegerDecimalBudget + ?Sized),
-    ) -> Result<Self, filament_exact::ReservationDenied> {
-        for present in [self.backing.is_some(), self.locus.is_some()] {
-            if present {
-                budget.work(1)?;
-                budget.reserve(8)?;
-            }
-        }
-        Ok(self.clone())
-    }
-
     /// Move existing validated supplied paths into the shared prefix arena.
     pub fn from_parts(
         references: Vec<ReferenceOccurrence>,
@@ -582,7 +565,9 @@ pub struct ObjectEnvironment {
     /// Immutable admitted object data, shared by cloned observations.
     objects: Arc<ObjectClosure>,
     /// Candidate field slots layered over `objects`, shared by post views.
-    field_overrides: Arc<BTreeMap<ObjectReference, BTreeMap<String, FieldValue>>>,
+    /// Each slot value is shared, so layering another candidate copies no
+    /// admitted value.
+    field_overrides: Arc<BTreeMap<ObjectReference, BTreeMap<String, Arc<FieldValue>>>>,
     populations: BTreeMap<PopulationId, Arc<PopulationBinding>>,
     /// The post-state integers FR-106 check 6.5's witnessing admitted
     /// outside their declared range; empty for every other environment.
@@ -626,6 +611,9 @@ pub struct ObjectEnvironment {
     /// The protocol step the position being read is at (FSpec FR-828); `None`
     /// for an environment read at no protocol position.
     step_position: Option<Arc<StepPosition>>,
+    /// The storage reservations of the immutable roots a budgeted
+    /// constructor admitted; released with the last clone.
+    root_leases: Vec<Arc<StorageLease>>,
 }
 
 /// The presence of guarded clock places a timed predicate reads (FR-230
@@ -659,7 +647,7 @@ pub enum ClockSlotObservation {
 }
 
 /// Shapes held at one checked place in one original timed observation.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct ClockSizeObservation {
     /// Exact checked identity of the place template.
     pub place: NodeKey,
@@ -670,7 +658,7 @@ pub struct ClockSizeObservation {
 }
 
 /// The final collection shape, or the original outer selector domain.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub enum ClockSizeShape {
     /// A collection of bare clocks with known live extent.
     Count(u64),
@@ -705,141 +693,170 @@ impl ClockSizeShape {
     }
 }
 
-/// Original immutable root policy: one entry/header and one outgoing reference.
-/// Payload entries already belong to the moved constructor input.
+/// Admit one immutable shared root: its reference-counted allocation and the
+/// returned handle are reserved under the caller's storage owner, after a
+/// cancellation poll. The lease lives as long as the environment holding it.
 #[implements("FR-226-AC-13")]
 fn admit_arc(
     payload: std::alloc::Layout,
-    budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-) -> Result<(), filament_exact::ReservationDenied> {
-    budget.work(1)?;
-    budget.reserve(256 + 8)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Arc<StorageLease>, Stop> {
+    bounds.poll()?;
     let header = std::alloc::Layout::new::<[std::sync::atomic::AtomicUsize; 2]>();
-    let (allocation, _) = header
-        .extend(payload)
-        .map_err(|_| filament_exact::ReservationDenied)?;
-    budget.permit_allocation(allocation.pad_to_align().size())
+    let (allocation, _) = header.extend(payload).map_err(|_| {
+        Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        })
+    })?;
+    let bytes = allocation
+        .pad_to_align()
+        .size()
+        .checked_add(std::mem::size_of::<Arc<()>>())
+        .ok_or(Stop::Physical(PhysicalStop::Capacity {
+            requested: Needed::Unrepresentable,
+        }))?;
+    Ok(Arc::new(storage.reserve(length_amount(bytes))?))
 }
 
 impl ObjectEnvironment {
     /// The environment over `objects`, with no population recorded yet.
     #[implements("FR-226-AC-13")]
     pub fn new(objects: ObjectClosure) -> Self {
-        match Self::new_using(objects, &mut |_| Ok::<_, std::convert::Infallible>(())) {
+        match Self::new_using(objects, &mut |_| Ok::<_, std::convert::Infallible>(None)) {
             Ok(environment) => environment,
             Err(never) => match never {},
         }
     }
 
-    /// Move the admitted closure into the same environment constructor policy.
+    /// Move the admitted closure into the same environment constructor
+    /// policy, admitting each immutable root under `storage` first.
     ///
     /// # Errors
-    /// The original work/storage/allocation admission denial before a new root.
+    /// The caller's cancellation or storage stop before a new root.
     #[implements("FR-226-AC-13")]
     pub fn new_with_budget(
         objects: ObjectClosure,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<Self, filament_exact::ReservationDenied> {
-        Self::new_using(objects, &mut |layout| admit_arc(layout, budget))
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        Self::new_using(objects, &mut |layout| {
+            admit_arc(layout, bounds, storage).map(Some)
+        })
     }
 
     #[implements("FR-226-AC-13")]
     fn new_using<E>(
         objects: ObjectClosure,
-        before_arc: &mut impl FnMut(std::alloc::Layout) -> Result<(), E>,
+        before_arc: &mut impl FnMut(std::alloc::Layout) -> Result<Option<Arc<StorageLease>>, E>,
     ) -> Result<Self, E> {
         fn shared<T, E>(
             value: T,
-            before: &mut impl FnMut(std::alloc::Layout) -> Result<(), E>,
+            leases: &mut Vec<Arc<StorageLease>>,
+            before: &mut impl FnMut(std::alloc::Layout) -> Result<Option<Arc<StorageLease>>, E>,
         ) -> Result<Arc<T>, E> {
-            before(std::alloc::Layout::new::<T>())?;
+            leases.extend(before(std::alloc::Layout::new::<T>())?);
             Ok(Arc::new(value))
         }
+        let mut leases = Vec::new();
+        let leases = &mut leases;
         Ok(Self {
-            objects: shared(objects, before_arc)?,
-            field_overrides: shared(BTreeMap::new(), before_arc)?,
+            objects: shared(objects, leases, before_arc)?,
+            field_overrides: shared(BTreeMap::new(), leases, before_arc)?,
             populations: BTreeMap::new(),
-            out_of_range: shared(Vec::new(), before_arc)?,
+            out_of_range: shared(Vec::new(), leases, before_arc)?,
             unresolved_references: false,
             extents: None,
-            population_sizes: shared(BTreeMap::new(), before_arc)?,
-            references: shared(Vec::new(), before_arc)?,
-            population_members: shared(BTreeMap::new(), before_arc)?,
-            population_completeness: shared(BTreeMap::new(), before_arc)?,
-            population_provenance: shared(BTreeMap::new(), before_arc)?,
+            population_sizes: shared(BTreeMap::new(), leases, before_arc)?,
+            references: shared(Vec::new(), leases, before_arc)?,
+            population_members: shared(BTreeMap::new(), leases, before_arc)?,
+            population_completeness: shared(BTreeMap::new(), leases, before_arc)?,
+            population_provenance: shared(BTreeMap::new(), leases, before_arc)?,
             field_origins: None,
             field_origin_delta: None,
             context_origins: None,
-            population_reference_closures: shared(BTreeMap::new(), before_arc)?,
-            history: shared(BTreeMap::new(), before_arc)?,
+            population_reference_closures: shared(BTreeMap::new(), leases, before_arc)?,
+            history: shared(BTreeMap::new(), leases, before_arc)?,
             read_log: None,
             place_presence: PlacePresences::default(),
             step_position: None,
+            root_leases: std::mem::take(leases),
         })
     }
 
-    /// Move the admitted extents under the caller's original root admission.
+    /// Move the admitted extents under the caller's root admission.
     ///
     /// # Errors
-    /// The original caller denial, before allocating the immutable root.
+    /// The caller's cancellation or storage stop, before allocating the root.
     #[implements("FR-226-AC-13")]
     pub fn with_extents_with_budget(
-        self,
+        mut self,
         value: RelationshipExtents,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(std::alloc::Layout::new::<RelationshipExtents>(), budget)?;
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        self.root_leases.push(admit_arc(
+            std::alloc::Layout::new::<RelationshipExtents>(),
+            bounds,
+            storage,
+        )?);
         Ok(self.with_extents(value))
     }
 
-    /// Move the admitted population sizes under the caller's original root admission.
+    /// Move the admitted population sizes under the caller's root admission.
     ///
     /// # Errors
-    /// The original caller denial, before allocating the immutable root.
+    /// The caller's cancellation or storage stop, before allocating the root.
     #[implements("FR-226-AC-13")]
     pub fn with_population_sizes_with_budget(
-        self,
+        mut self,
         value: BTreeMap<PopulationKey, u64>,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        self.root_leases.push(admit_arc(
             std::alloc::Layout::new::<BTreeMap<PopulationKey, u64>>(),
-            budget,
-        )?;
+            bounds,
+            storage,
+        )?);
         Ok(self.with_population_sizes(value))
     }
 
-    /// Move the admitted population members under the caller's original root admission.
+    /// Move the admitted population members under the caller's root admission.
     ///
     /// # Errors
-    /// The original caller denial, before allocating the immutable root.
+    /// The caller's cancellation or storage stop, before allocating the root.
     #[implements("FR-226-AC-13")]
     pub fn with_population_members_with_budget(
-        self,
+        mut self,
         value: BTreeMap<PopulationKey, Vec<ObjectReference>>,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        self.root_leases.push(admit_arc(
             std::alloc::Layout::new::<BTreeMap<PopulationKey, Vec<ObjectReference>>>(),
-            budget,
-        )?;
+            bounds,
+            storage,
+        )?);
         Ok(self.with_population_members(value))
     }
 
-    /// Move the admitted population completeness under the caller's original root admission.
+    /// Move the admitted population completeness under the caller's root admission.
     ///
     /// # Errors
-    /// The original caller denial, before allocating the immutable root.
+    /// The caller's cancellation or storage stop, before allocating the root.
     #[implements("FR-226-AC-13")]
     pub fn with_population_completeness_with_budget(
-        self,
+        mut self,
         value: BTreeMap<PopulationKey, bool>,
-        budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
-    ) -> Result<Self, filament_exact::ReservationDenied> {
-        admit_arc(
+        bounds: &Bounds,
+        storage: &StorageBudget,
+    ) -> Result<Self, Stop> {
+        self.root_leases.push(admit_arc(
             std::alloc::Layout::new::<BTreeMap<PopulationKey, bool>>(),
-            budget,
-        )?;
+            bounds,
+            storage,
+        )?);
         Ok(self.with_population_completeness(value))
     }
 
@@ -894,7 +911,10 @@ impl ObjectEnvironment {
     ) -> Self {
         let mut fields = (*self.field_overrides).clone();
         for (reference, field, value) in overrides {
-            fields.entry(reference).or_default().insert(field, value);
+            fields
+                .entry(reference)
+                .or_default()
+                .insert(field, Arc::new(value));
         }
         self.field_overrides = Arc::new(fields);
         self
@@ -922,7 +942,10 @@ impl ObjectEnvironment {
 
     #[implements("FR-120-AC-29")]
     fn field_override(&self, reference: &ObjectReference, field: &str) -> Option<&FieldValue> {
-        self.field_overrides.get(reference)?.get(field)
+        self.field_overrides
+            .get(reference)?
+            .get(field)
+            .map(AsRef::as_ref)
     }
 
     /// Whether the guarded clock place `field` (its union case `case`) of
@@ -1415,31 +1438,46 @@ impl ReadLog {
 mod candidate_override_tests {
     use super::*;
     use filament_exact::{
-        EffectiveId, FieldValue, Integer, NodeKey, ObjectId, OriginalDeclarationKey, PathSegment,
-        UniverseId, Value,
+        EffectiveId, FieldValue, Integer, ObjectId, OriginalDeclarationKey, UniverseId, Value,
     };
+    use filament_semantic_value::declaration::TypeEnvironmentLimits;
+    use fsl_semantics_value::test_context::{context, simple_key};
     use ix_trace_rs::trace;
+
+    /// The reference to object `cell` of the fixture type `Cell`.
+    fn cell(bounds: &Bounds, storage: &StorageBudget) -> ObjectReference {
+        let original = OriginalDeclarationKey::construct(
+            "fixture".to_owned(),
+            "Cell".to_owned(),
+            bounds,
+            storage,
+        )
+        .expect("a fixture declaration key");
+        ObjectReference::construct(
+            UniverseId::construct(simple_key("fixture", "Cell"), bounds, storage)
+                .expect("a fixture universe"),
+            EffectiveId::construct(None, original, bounds, storage).expect("a fixture identity"),
+            ObjectId::construct("cell".to_owned(), bounds, storage).expect("a fixture object"),
+            bounds,
+            storage,
+        )
+        .expect("a fixture reference")
+    }
 
     /// FR-120-AC-29: a candidate field override reads its post value while
     /// cloned observations continue to share the immutable pre-state closure.
     #[trace("FR-120-AC-29")]
     #[test]
     fn candidate_field_overrides_share_the_pre_environment() {
-        let node = NodeKey::new("fixture", vec![PathSegment::Text("Cell".into())], 0)
-            .expect("valid fixture node");
-        let reference = ObjectReference::new(
-            UniverseId::new(node),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
-            ObjectId::new("cell").expect("valid object id"),
-        );
+        let (bounds, storage) = context();
+        let reference = cell(&bounds, &storage);
         let before = ObjectEnvironment::new(ObjectClosure::default());
         let value = FieldValue::Present(Value::Integer(Integer::from(4_i64)));
 
-        let candidate = before.clone().with_field_overrides([(
-            reference.clone(),
-            "level".to_owned(),
-            value.clone(),
-        )]);
+        let candidate =
+            before
+                .clone()
+                .with_field_overrides([(reference.clone(), "level".to_owned(), value)]);
         let shared = candidate.clone();
 
         assert!(matches!(
@@ -1457,20 +1495,15 @@ mod candidate_override_tests {
     #[trace("FR-120-AC-29")]
     #[test]
     fn candidate_override_for_nonmember_is_not_an_admitted_attribute() {
-        let node = NodeKey::new("fixture", vec![PathSegment::Text("Cell".into())], 0)
-            .expect("valid fixture node");
-        let reference = ObjectReference::new(
-            UniverseId::new(node),
-            EffectiveId::new(None, OriginalDeclarationKey::new("fixture", "Cell")),
-            ObjectId::new("cell").expect("valid object id"),
-        );
+        let (bounds, storage) = context();
+        let reference = cell(&bounds, &storage);
         let environment =
             ObjectEnvironment::new(ObjectClosure::default()).with_field_overrides([(
                 reference.clone(),
                 "level".to_owned(),
                 FieldValue::Present(Value::Integer(Integer::from(4_i64))),
             )]);
-        let types = TypeEnvironment::new(
+        let types = TypeEnvironment::bounded(
             [],
             [
                 filament_semantic_value::declaration::ObjectTypeDeclaration::new(
@@ -1483,6 +1516,9 @@ mod candidate_override_tests {
                     )],
                 ),
             ],
+            TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .expect("valid admitted type");
         let field = FieldRef::new(reference.object_type().clone(), "level");

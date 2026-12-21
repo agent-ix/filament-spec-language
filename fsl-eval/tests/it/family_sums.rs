@@ -4,19 +4,19 @@
 //! "sum", FSpec value-accounting "Collection sum schedule", TC-1312 row 20).
 
 use filament_eval::FamilyOutcome;
-use filament_exact::{IllTypedCause, Meter, Outcome, Value};
+use filament_exact::{IllTypedCause, Outcome, Value};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::loss::{LocatedLoss, ValueLoss};
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
-use fsl_semantics::check::{CheckCause, PackageDeclarations};
+use fsl_semantics::check::CheckCause;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::{admit_ieee_profile, DefinitionRole};
 use ix_trace_rs::trace;
 
-use super::quantity_literals::{package_with, UNLIMITED};
+use super::quantity_literals::package_with;
 
 const UNIT: &str = "dimension Length; unit m : Length = rational(1, 1);\n\
                     type Len = Quantity<m>;\n\
@@ -47,7 +47,7 @@ fn evaluation(functions: &str) -> (Outcome<Value>, Vec<LocatedLoss>) {
     .expect("S1 reads the unit");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
-    let mut declarations = PackageDeclarations::assemble(
+    let mut declarations = crate::support::kernel::assemble(
         parsed.source().reference().clone(),
         "fixture".to_owned(),
         unit,
@@ -68,10 +68,15 @@ fn evaluation(functions: &str) -> (Outcome<Value>, Vec<LocatedLoss>) {
     );
     let evaluation = package
         .call(
-            &QualifiedName::unqualified("f").expect("f is an identifier"),
+            &QualifiedName::unqualified(
+                "f",
+                &crate::support::kernel::bounds(),
+                &crate::support::kernel::storage(),
+            )
+            .expect("f is an identifier"),
             Vec::new(),
             &ObjectEnvironment::default(),
-            &mut Meter::new(UNLIMITED),
+            &mut crate::support::route::root(&crate::support::route::bounds()),
         )
         .expect("the call runs");
     let FamilyOutcome::Evaluated(outcome) = evaluation.outcome else {

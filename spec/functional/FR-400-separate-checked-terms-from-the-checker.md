@@ -372,8 +372,8 @@ sit below `check` and do not call it: `model::object_environment`
 `model::operation`, `model::refusal`, `value::model_query`
 (`evaluate_lookup`, `evaluate_all_instances`), `value::supplied` and
 `value::{divide, modulo}`. This slice does not move them. A later slice
-moves a runtime admission function that needs only the meter and the object
-environment to the evaluation core; one that needs a checker type stays in
+moves a runtime admission function that needs only caller bounds, live storage
+and direct cancellation to the evaluation core; one that needs a checker type stays in
 `fsl-semantics`.
 
 After this separation, the shipped modules of `fsl-eval`'s `value`,
@@ -467,7 +467,7 @@ input into the descriptor; this SHALL NOT mint evidence or change identity.
 An in-process read SHALL project its stored `NodeKind` into this same generic
 enum, and a reader-backed read SHALL project retained typed admitted data
 into it. The evaluator SHALL match this single enum for both reads, with
-unchanged operation execution and charge points.
+unchanged semantic operations and outcomes under caller bounds.
 Every cost-relevant metadata field SHALL survive this projection unchanged,
 including `NodeKind::Attribute.derefed`: a borrowed operation SHALL distinguish
 an explicit dereference from a bare field read with the same result. If the
@@ -581,7 +581,7 @@ fields with no key.
 | FR-400-AC-10 | After the move, `fsl_semantics::model::key::EffectiveDeclarationPreimage::identity` resolves from another crate. | Test |
 | FR-400-AC-11 | A stored `NodeKind` and its `NodeRead` projection match the same exhaustive generic enum: every variant, nested operand position, literal value, metadata/evidence identity, checked type and location are preserved. A probe variant makes both evaluator paths non-exhaustive. No parallel operation enum exists; the layer-C read descriptors compile without `std`, FSL or IR dependencies. | Test |
 | FR-400-AC-12 | Constructing a `NodeRead` or a parameterized operation descriptor cannot create a checked term or an admitted FR-390 view: passing a descriptor to the public evaluator as a checked input fails to compile. Existing checked-term constructor and mutation rejection checks remain failing, with their positive pairs compiling. | Test |
-| FR-400-AC-13 | For FR-931-AC-13's leaves, the in-process read and the reader-backed read of each `case`, `let` and nested `case` binding site give equal declared names in equal positions (outer arms `Circle` `[r]`, `Rect` `[w, h]` and `[_, h]`, `Empty` `[]`; inner arms `Circle` `[x]`, `Rect` `[a, b]`, `Empty` `[]`; `let` `k`); evaluating each leaf gives the same outcome and charges with every binder renamed. | Test (TC-3039) |
+| FR-400-AC-13 | For FR-931-AC-13's leaves, the in-process read and the reader-backed read of each `case`, `let` and nested `case` binding site give equal declared names in equal positions (outer arms `Circle` `[r]`, `Rect` `[w, h]` and `[_, h]`, `Empty` `[]`; inner arms `Circle` `[x]`, `Rect` `[a, b]`, `Empty` `[]`; `let` `k`); evaluating each leaf gives the same semantic outcome under equal caller bounds with every binder renamed. | Test (TC-3039) |
 | FR-400-AC-14 | For each effective declaration produced by an admitted row of FSpec TC-195, `EffectiveDeclarationPreimage::identity` returns the FR-150 structural pair `{owner_effective_type, original}` unchanged in the checked-package/v2 `model_correspondence` reader result; it emits no digest. Literal checks include N01: type `A` has `{owner_effective_type: null, original: {package: "test/orders", node: "ix://test/orders/A"}}`, type `B` has `{owner_effective_type: null, original: {package: "test/orders", node: "ix://test/orders/B"}}`, and member `(B, A/x)` has `{owner_effective_type: {owner_effective_type: null, original: {package: "test/orders", node: "ix://test/orders/B"}}, original: {package: "test/orders", node: "ix://test/orders/A/x"}}`; N02: type `D` has `{owner_effective_type: null, original: {package: "test/orders", node: "ix://test/orders/D"}}` and member `(D, A/x)` has `{owner_effective_type: {owner_effective_type: null, original: {package: "test/orders", node: "ix://test/orders/D"}}, original: {package: "test/orders", node: "ix://test/orders/A/x"}}` exactly once, with inherit facts linked to `(B, A/x)` then `(C, A/x)`. | Test |
 | FR-400-AC-15 | For FSpec TC-195 N01's type `B`, the unmutated facts `qualify` ordinal `0` then `inherit` ordinal `1` pass `EffectiveDeclarationPreimage::validate_derivation`; swapping those fact rows while retaining their ordinals refuses as `UnsortedDerivation` with position `0` and ordinal `1`. | Test |
 | FR-400-AC-16 | A preimage with `owner_effective_type: null`, original key `{package: "test/orders", node: "ix://test/orders/A/x"}`, and two facts at ordinals `0` and `1`, both `rule: {identity: "filament.model.normalize.qualify/v1"}`, both `inputs: [{package: "test/orders", node: "ix://test/orders/A/x"}]`, and both `parent: null` refuses as `DuplicatePath{earlier: 0, later: 1}`. | Test |

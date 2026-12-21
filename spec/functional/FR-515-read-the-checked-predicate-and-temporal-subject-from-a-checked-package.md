@@ -117,21 +117,21 @@ variants of the `checked_views` enum, which stays `Copy`; the caller already
 holds the offending key or handle, so the refusal does not carry it, and it
 returns no partial row. FR-519's `ViewRefusal` gains neither variant.
 
-`temporal_subject` and `mapping_support` (FR-527) take no caller work budget and
-return no work receipt. Their owner work, namely building the view and
+`temporal_subject` and `mapping_support` (FR-527) take no caller evaluation
+limit and expose no temporal stage usage. Their owner work, namely building the view and
 enumerating or classifying its rows, is bounded by the checked views' own
 formula-visit bound: 1000000 visits, owned by Contract IR's checked-package
 reader and named by `FORMULA_VISITS = CheckedPackageReadLimits::bounded().work`
-at the pinned revision. This bound is not raised by `i2.work_units` or any
-other setting. It counts one visit per formula application expanded in
+at the pinned revision. This bound is independent of caller-owned evaluation
+stage limits. It counts one visit per formula application expanded in
 pre-order, where a node shared by several parents counts once per parent.
 An expansion past this bound refuses `ViewRefusal::FormulaTooLarge`, an
 existing variant of the `checked_views` enum, and leaves no partial view. A consumer
-that meters its own work, such as the Contract IR bridge requirement FR-350
+that limits its own work, such as the Contract IR bridge requirement FR-350
 (a Contract IR requirement, unrelated to this repository's FR-350), therefore
-meters only its own visits and does not charge this owner work to its caller.
-This is the QSL-1734 ruling: owner work is accounted under its own formula-visit bound,
-not under a caller budget.
+applies only its own visit limit and does not include this owner work in its
+stage usage. This is the QSL-1734 ruling: owner work is bounded by its own
+formula-visit limit, separately from caller-owned evaluation limits.
 
 ## Behavior
 
@@ -231,7 +231,7 @@ starts from an emission.
 
 - **Construction refusals.** Construction refuses a package whose parts
   disagree with a typed `PackageMismatch`, returned at construction, which is
-  not a `CallFailure` and charges nothing. Each variant has one route:
+  not a `CallFailure`; no evaluation call or partial view is produced. Each variant has one route:
   `ClauseRow`, returned by `from_emission` only, when the clause at an `Emission`
   clause reference's position carries another name than the name row (`from_read`
   builds its clause references from the name rows, so the case cannot arise
@@ -276,7 +276,7 @@ starts from an emission.
   rows and references, not a clause), and
   `EvidencePackage::from_read(&AdmittedPackageRead)` reaches it through the name
   row pairing. On any difference the first call that reaches the clause refuses
-  `clause-unreadable` (FR-516), with an empty charge log and the caller's
+  `clause-unreadable` (FR-516), with no result and the caller's
   ledgers unchanged. These two routes hold a source and so have a clause to
   compare. The evaluator over `formula_graph()` alone with no source graph is in
   scope: `EvidencePackage::from_package` over a bare package (FR-531, FR-532)
@@ -342,14 +342,14 @@ need no `BarePackage`.
 | FR-515-AC-21 | For each `TemporalClauseRef` of an `Emission`, the `CheckedNodeId` equals the `declaration` of the `temporal_clause_names` row read back at the same occurrence, and the `CheckedNodeId` of a clause in the evaluation package constructed from the `Emission` equals the one in the read-back package; a derivation of ids outside the emitter does not exist in the API. | Test (TC-1310) |
 | FR-515-AC-22 | In a unit the test authors over the `config-version` model (`examples/config-version`), whose temporal clauses (capture, `on each` activation, guard) the test writes, since the example holds none, for a clause with a guard that reads the trigger binder and four distinct `holds` atoms in formula order at atom indices 0 to 3 (FR-532 "Atom index"), one reading a capture binder (index 0), one reading only `over()` (index 1), one reading no binder (index 2) and one reading a capture binder and `over()` (index 3), the derived instance-bound set is exactly `{0, 3}`, the guard has no index, and the set equals the one the read-back package gives; swapping the formula order of the first and the second atom gives `{1, 3}`; a caller-supplied set is not accepted. | Test (TC-1310) |
 | FR-515-AC-23 | For each clause of **R** and the authored clause of AC-22, the evaluator's formula built from the evaluation package constructed from the `Emission` equals, node for node with operations, intervals and operand edges, the formula built from the read-back package; `formula_graph()` of AC-3's clause lists the `always` entry with one operand position that names the `holds` entry, while `formula()` of that clause lists the `always` and `holds` applications exactly as AC-3 states; and a view whose `operands` hold a cycle or an out-of-range position makes the clause unreadable (FR-516). | Test (TC-1310) |
-| FR-515-AC-24 | In a unit the test authors over the `config-version` model (`examples/config-version`), whose temporal clauses (capture, `on each` activation, guard) the test writes since the example holds none, the test writes the package through an emitter fixture that mutates one written operation, one interval or one operand edge (each in its own run), so the written package differs from the source clause, and passes the result to the read. The `EvidencePackage` built by `from_emission` and the one built by `from_read` each refuse `clause-unreadable` at the first call that reaches the clause, with an empty charge log; the unmutated package is evaluated on each route. | Test (TC-1310) |
-| FR-515-AC-25 | Over an `Emission` whose clause reference at a position points at a clause carrying another name than the name row, `from_emission` returns `PackageMismatch::ClauseRow` at construction and no call is made or charged. | Test (TC-1310) |
+| FR-515-AC-24 | In a unit the test authors over the `config-version` model (`examples/config-version`), whose temporal clauses (capture, `on each` activation, guard) the test writes since the example holds none, the test writes the package through an emitter fixture that mutates one written operation, one interval or one operand edge (each in its own run), so the written package differs from the source clause, and passes the result to the read. The `EvidencePackage` built by `from_emission` and the one built by `from_read` each refuse `clause-unreadable` at the first call that reaches the clause, returning no result and leaving caller ledgers unchanged; the unmutated package is evaluated on each route. | Test (TC-1310) |
+| FR-515-AC-25 | Over an `Emission` whose clause reference at a position points at a clause carrying another name than the name row, `from_emission` returns `PackageMismatch::ClauseRow` at construction and no evaluation call is made. | Test (TC-1310) |
 | FR-515-AC-26 | Over a read package with two clauses of one name, and over one with two name rows pairing to one clause, `from_read` returns `PackageMismatch::AmbiguousName` in each; `from_emission` over the two-clauses-of-one-name package pairs by `clause` position and constructs. | Test (TC-1310) |
 | FR-515-AC-27 | Over an `Emission` whose `profile_selections` do not match the package, `from_emission` returns `PackageMismatch::ProfileSelections`. | Test (TC-1310) |
 | FR-515-AC-28 | Over an `Emission` whose `temporal_bindings` rows do not match the package, `from_emission` returns `PackageMismatch::Bindings`. | Test (TC-1310) |
 | FR-515-AC-29 | For each temporal declaration in an admitted `CheckedPackageV2`, `arena_of` returns for every authored occurrence keyed by `{ role, ordinal }` a distinct handle, and `occurrence_of` of that handle returns the same key; two structurally equal declarations sharing a checked node retain both keys and both handles; the keys and handles equal those of the package built a second time from the same source, and none is derived from formula bytes, a digest or a hash. | Test |
 | FR-515-AC-30 | `arena_of` over an occurrence key the declaration does not hold (ordinal one past the last, and a key of another declaration) refuses `ViewRefusal::OccurrenceNotDeclared`, and `occurrence_of` over a handle no row declares (a handle of another package's view, and one past the last handle) refuses `ViewRefusal::ArenaHandleNotDeclared`; neither returns a row. | Test |
-| FR-515-AC-31 | The signatures of `temporal_subject`, `arena_of`, `occurrence_of` and `mapping_support` take no budget, limit or receipt parameter and return none. A clause whose pre-order expansion equals the checked views' formula-visit bound of 1000000 (`FORMULA_VISITS = CheckedPackageReadLimits::bounded().work` at the pinned Contract IR revision) builds its view and the one with a single further expansion refuses `ViewRefusal::FormulaTooLarge` with no partial view, so this separate owner bound, not an unbounded walk, bounds the work; `i2.work_units` and other settings do not raise it. | Test; Inspection |
+| FR-515-AC-31 | The signatures of `temporal_subject`, `arena_of`, `occurrence_of` and `mapping_support` take no caller evaluation limit parameter and expose no temporal stage usage. A clause whose pre-order expansion equals the checked views' formula-visit bound of 1000000 (`FORMULA_VISITS = CheckedPackageReadLimits::bounded().work` at the pinned Contract IR revision) builds its view and the one with a single further expansion refuses `ViewRefusal::FormulaTooLarge` with no partial view, so this separate owner bound, not an unbounded walk, bounds view construction independently of caller-owned stage limits. | Test; Inspection |
 
 ## Dependencies
 

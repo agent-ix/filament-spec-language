@@ -13,7 +13,6 @@ use filament_contract_codegen::smt::temporal::{
 };
 use filament_contract_codegen::smt::ProcessLimits;
 use filament_exact::Cancel;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_analyze::analyze::document::{
     settle_run_with_temporal_smt_outcomes, AnalyzeRun, ResolvedClaim, ResolvedItem, SettledRun,
     SubjectSelection, TemporalSmtOutcomeRefusal,
@@ -91,10 +90,15 @@ fn counter_refutation(query: &[u8]) -> String {
 }
 
 fn assert_item_round_trip(settled: &SettledRun, item_index: usize) {
-    let serialized = settled.to_bytes().expect("the FR-621 document serializes");
-    let read_back = fsl_replay::read_outcome_document(&serialized)
+    let serialized = settled_bytes(settled);
+    let read_back = settled.read_outcome(&serialized)
         .expect("the serialized FR-621 document reads back strictly");
     assert_eq!(read_back.items()[item_index], settled.items[item_index]);
+}
+
+fn settled_bytes(settled: &SettledRun) -> Vec<u8> {
+    filament_canonical::to_vec(&settled.document, filament_canonical::Limits::new(u64::MAX))
+        .expect("the FR-621 document serializes")
 }
 
 #[trace("FR-314-AC-23", "TC-774", "TC-1642", "FR-290-AC-16", "FR-621-AC-29")]
@@ -108,8 +112,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             ("BoundedOther", "", "always[0,3] holds(c.value >= 1)"),
         ],
     );
-    let clause_node = &package.graph().temporal_clauses()[0];
-    let claim = OccurrenceKey::new(clause_node.identity(), clause_node.claim().clone());
+    let clause_node = &package.checked().temporal_clauses()[0];
+    let claim = fsl_replay::node_occurrence(clause_node);
     let clause = clause_node.clause();
     let letters = crate::counter::Letters {
         atom: |value| Some(value <= 3),
@@ -123,7 +127,6 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             letters: &letters,
         },
         Some(&claim),
-        UNLIMITED,
     );
     request.temporal_clock_selections = &temporal_clock_selections;
     let expected_query = fsl_replay::encode_smt_query(
@@ -131,12 +134,14 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         request.item,
         SmtQueryKind::Unrolling { depth: 3 },
         &request.smt_encoding,
+        &mut TestRoot::new().exec(),
     )
     .expect("the Counter TP-2 query encodes");
     let proof = counter_refutation(&expected_query);
     let solver = format!("cat >/dev/null; printf '%s\\n' 'unsat' '({proof})'");
 
     let cancel = Cancel::new();
+    let root = TestRoot::with_cancel(&cancel);
     let result = run_and_settle_temporal_smt_proof(
         &request,
         SmtProofBasis::BoundedComplete { depth: 3 },
@@ -181,7 +186,6 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let fsl_route::CandidateOutcome::Candidates(set) = &candidates else {
         panic!("the temporal satisfaction item has an engine candidate");
     };
-    let subject = SubjectSelection::default_over(&world.documents.snapshots);
     let source = crate::counter::unit_text("")
         + &crate::counter::clause_text("Bounded", "", "always[0,3] holds(c.value <= 3)")
         + &crate::counter::clause_text("BoundedOther", "", "always[0,3] holds(c.value >= 1)");
@@ -189,7 +193,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         "filament.temporal.infinite-trace/v1",
         "filament.temporal.event-position.false-extension/v1",
     );
-    let claim_item = ClaimItem {
+    let claim_item = || ClaimItem {
         request_index: RequestIndex::new(0),
         claim: claim.clone(),
         kind: Capability::TemporalSatisfaction,
@@ -203,15 +207,17 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         form: Some(ItemForm::Temporal(TemporalItem::default())),
     };
     let bound_request = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
-        &claim_item,
+        &claim_item(),
         backend.clone(),
         request,
+        &root.exec(),
     )
+    .expect("bounded request identity")
     .expect("the proof request is bound to the exact temporal claim");
     let request_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let mut output_admission =
         crate::analyze_cli_support::output_admission_for_limits(&request_limits);
-    let evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
+    let evidence = |output_admission: &mut fsl_foundation::budget::OutputAdmission| fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &bound_request,
         Ok(&cg_settlement.outcome),
         vec![fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
@@ -219,15 +225,14 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             verdict: fsl_replay::CrossCheckVerdict::Refuted,
         })],
         &CertificateCheckLimits::default(),
-        &mut output_admission,
-        &cancel,
+        output_admission,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
-    let evidence = vec![evidence];
-    let second_node = &package.graph().temporal_clauses()[1];
-    let second_item = ClaimItem {
+    let second_node = &package.checked().temporal_clauses()[1];
+    let second_item = || ClaimItem {
         request_index: RequestIndex::new(1),
-        claim: OccurrenceKey::new(second_node.identity(), second_node.claim().clone()),
+        claim: fsl_replay::node_occurrence(second_node),
         kind: Capability::TemporalSatisfaction,
         extent: ExtentClassification::Bounded,
         backend: Some(backend.clone()),
@@ -238,7 +243,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         },
         form: Some(ItemForm::Temporal(TemporalItem::default())),
     };
-    let second_clause_node = &package.graph().temporal_clauses()[1];
+    let second_clause_node = &package.checked().temporal_clauses()[1];
     let second_letters = crate::counter::Letters {
         atom: |value| Some(value >= 1),
     };
@@ -252,14 +257,15 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             letters: &second_letters,
         },
         Some(&second_claim),
-        UNLIMITED,
     );
     second_request.temporal_clock_selections = &second_temporal_clock_selections;
     let second_bound_request = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
-        &second_item,
+        &second_item(),
         backend.clone(),
         second_request,
+        &root.exec(),
     )
+    .expect("bounded second request identity")
     .expect("the second proof request is bound to its temporal claim");
     let binding = SubjectBinding {
         universe_selectors: Vec::new(),
@@ -278,20 +284,20 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         selections: &[],
         package: &package,
         binding: binding.clone(),
-        provision: SourceProvision::single(package.graph().source(), source.as_bytes()),
+        provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
         items: vec![
             ResolvedItem::Claim(Box::new(ResolvedClaim {
-                item: claim_item.clone(),
+                item: claim_item(),
                 claim_name: "Bounded".to_owned(),
                 candidates: candidates.clone(),
-                subject: subject.clone(),
+                subject: SubjectSelection::default_over(&world.documents.snapshots),
                 unrouted: false,
             })),
             ResolvedItem::Claim(Box::new(ResolvedClaim {
-                item: second_item.clone(),
+                item: second_item(),
                 claim_name: "BoundedOther".to_owned(),
                 candidates: candidates.clone(),
-                subject: subject.clone(),
+                subject: SubjectSelection::default_over(&world.documents.snapshots),
                 unrouted: false,
             })),
         ],
@@ -299,16 +305,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         limits: request_limits,
         certification: Default::default(),
         invocation: None,
-        source_observation: None,
     };
-    let base_run = settle_run_with_temporal_smt_outcomes(
-        make_run(),
-        &crate::analyze_cli_support::Fr290,
-        &cancel,
-        Vec::new(),
-    )
-    .expect("the base FSL records settle before SMT outcomes are applied");
-    let duplicated = vec![evidence[0].clone(), evidence[0].clone()];
+    let duplicated = vec![evidence(&mut output_admission), evidence(&mut output_admission)];
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             make_run(),
@@ -338,7 +336,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         ],
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -364,7 +362,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -384,7 +382,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         ) if request_index == RequestIndex::new(0) && tool == "other-solver"
     ));
 
-    let mut unknown_item = claim_item.clone();
+    let mut unknown_item = claim_item();
     unknown_item.request_index = RequestIndex::new(99);
     let unknown_letters = crate::counter::Letters {
         atom: |value| Some(value <= 3),
@@ -396,14 +394,15 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             letters: &unknown_letters,
         },
         Some(&claim),
-        UNLIMITED,
     );
     unknown_request.temporal_clock_selections = &temporal_clock_selections;
     let unknown_bound = fsl_analyze::model_check::smt::BoundSmtProofRequest::new(
         &unknown_item,
         backend.clone(),
         unknown_request,
+        &root.exec(),
     )
+    .expect("bounded unknown request identity")
     .expect("the unknown item still binds to its checked temporal claim");
     let unknown_evidence = fsl_analyze::model_check::smt::temporal_smt_outcome_evidence(
         &unknown_bound,
@@ -411,7 +410,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Vec::new(),
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -428,37 +427,36 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         ) if request_index == RequestIndex::new(99)
     ));
 
-    let non_temporal_item = ClaimItem {
+    let non_temporal_item = || ClaimItem {
         kind: Capability::ValueValidity,
         form: None,
         candidates: Vec::new(),
-        ..claim_item.clone()
+        ..claim_item()
     };
     let non_temporal_run = || AnalyzeRun {
         source_observation: None,
         selections: &[],
         package: &package,
         binding: binding.clone(),
-        provision: SourceProvision::single(package.graph().source(), source.as_bytes()),
+        provision: SourceProvision::single(package.checker_record().source(), source.as_bytes()),
         items: vec![ResolvedItem::Claim(Box::new(ResolvedClaim {
-            item: non_temporal_item.clone(),
+            item: non_temporal_item(),
             claim_name: "Bounded".to_owned(),
             candidates: candidates.clone(),
-            subject: subject.clone(),
+            subject: SubjectSelection::default_over(&world.documents.snapshots),
             unrouted: false,
         }))],
         engines: &engines,
         limits: request_limits,
         certification: Default::default(),
         invocation: None,
-        source_observation: None,
     };
     assert!(matches!(
         settle_run_with_temporal_smt_outcomes(
             non_temporal_run(),
             &crate::analyze_cli_support::Fr290,
             &cancel,
-            &evidence,
+            vec![evidence(&mut output_admission)],
         ),
         Err(
             fsl_analyze::analyze::document::AnalyzeDocumentError::TemporalSmtOutcome(
@@ -470,11 +468,11 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         make_run(),
         &crate::analyze_cli_support::Fr290,
         &cancel,
-        &evidence,
+        vec![evidence(&mut output_admission)],
     )
     .expect("the full FR-621 writer settles the SMT evidence");
     assert_item_round_trip(&settled, 0);
-    let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+    let serialized = settled_bytes(&settled);
     let document: serde_json::Value =
         serde_json::from_slice(&serialized).expect("the serialized document parses");
     assert_eq!(document["format"], "filament-outcome/1");
@@ -501,7 +499,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &mut output_admission,
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
@@ -512,7 +510,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         )
         .expect("certified proof settles beside each Z3 verdict");
         assert_item_round_trip(&settled, 0);
-        let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+        let serialized = settled_bytes(&settled);
         let document: serde_json::Value =
             serde_json::from_slice(&serialized).expect("the serialized document parses");
         let expected_verdict = match verdict {
@@ -545,7 +543,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &mut output_admission,
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
@@ -576,7 +574,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
                 )
             ));
         }
-        let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+        let serialized = settled_bytes(&settled);
         let document: serde_json::Value =
             serde_json::from_slice(&serialized).expect("the serialized document parses");
         assert_eq!(document["items"][0]["record"]["result"], expected_result);
@@ -606,7 +604,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &mut output_admission,
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
@@ -617,15 +615,20 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         )
         .expect("the FSL refutation settles through the AC-16 table");
         assert_item_round_trip(&settled, 1);
-        let expected_record = base_run.records[1]
-            .clone()
+        let mut base_run = settle_run_with_temporal_smt_outcomes(
+            make_run(), &crate::analyze_cli_support::Fr290, &cancel, Vec::new(),
+        )
+        .expect("the base FSL records settle without SMT outcomes");
+        let expected_record = base_run.records.remove(1)
             .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
             }))
             .expect("the base FSL record has an AC-16 row");
-        assert_eq!(settled.records[1], expected_record);
-        let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+        assert_eq!(settled.records[1].value(), expected_record.value());
+        assert_eq!(settled.records[1].label(), expected_record.label());
+        assert_eq!(settled.records[1].cross_check(), expected_record.cross_check());
+        let serialized = settled_bytes(&settled);
         let document: serde_json::Value =
             serde_json::from_slice(&serialized).expect("the serialized document parses");
         assert_eq!(
@@ -652,7 +655,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -681,7 +684,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
@@ -718,7 +721,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &mut output_admission,
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
@@ -774,7 +777,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             })],
             &CertificateCheckLimits::default(),
             &mut output_admission,
-            &cancel,
+            &mut root.exec(),
         )
         .expect("the fixture native construction succeeds");
         let settled = settle_run_with_temporal_smt_outcomes(
@@ -835,7 +838,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Vec::new(),
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     let settled = settle_run_with_temporal_smt_outcomes(
@@ -860,7 +863,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
             backend.clone(),
             Certification::Uncertified,
         );
-        let record = record
+        let mut record = record
             .with_cross_check(fsl_replay::CrossCheckRun::Ran(fsl_replay::CrossCheck {
                 tool: "z3".to_owned(),
                 verdict,
@@ -869,7 +872,8 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         let document = OutcomeDocument::settled(
             Operation::Analyze,
             Some(OutcomeStage::S4),
-            vec![OutcomeItem::from_terminal(&record)],
+            vec![OutcomeItem::from_terminal_using(&mut record, &mut output_admission)
+                .expect("bounded terminal projection")],
         )
         .with_empty_analyze_members();
         let serialized = document
@@ -899,7 +903,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         Vec::new(),
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     let absent_evidence = vec![absent_evidence];
@@ -911,7 +915,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     )
     .expect("the full FR-621 writer settles the absent Z3 handoff");
     assert_item_round_trip(&settled, 0);
-    let serialized = settled.to_bytes().expect("the FR-621 document serializes");
+    let serialized = settled_bytes(&settled);
     let document: serde_json::Value =
         serde_json::from_slice(&serialized).expect("the serialized document parses");
     assert_eq!(document["items"][0]["record"]["result"], "proved");
@@ -949,7 +953,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     let rejected = settle_run_with_temporal_smt_outcomes(
@@ -976,9 +980,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })
     );
     assert_item_round_trip(&rejected, 0);
-    let serialized = rejected
-        .to_bytes()
-        .expect("the rejected settlement's FR-621 document serializes");
+    let serialized = settled_bytes(&rejected);
     let document: serde_json::Value =
         serde_json::from_slice(&serialized).expect("the serialized document parses");
     let item = &document["items"][0];
@@ -1008,7 +1010,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
         })],
         &CertificateCheckLimits::default(),
         &mut output_admission,
-        &cancel,
+        &mut root.exec(),
     )
     .expect("the fixture native construction succeeds");
     let agreement = settle_run_with_temporal_smt_outcomes(

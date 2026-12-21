@@ -21,6 +21,8 @@ fn assert_traces_equal_with_owner(
     >],
     owner: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     assert_eq!(actual.len(), expected.len());
     for (actual, expected) in actual.iter().zip(expected) {
         assert_eq!(actual.initial, expected.initial);
@@ -31,7 +33,12 @@ fn assert_traces_equal_with_owner(
             assert_eq!(actual.state, expected.state);
             assert_eq!(actual.depth, expected.depth);
             assert!(owner
-                .findings_equal(&actual.findings, &expected.findings)
+                .findings_equal(
+                    &actual.findings,
+                    &expected.findings,
+                    root.bounds(),
+                    exec.builder()
+                )
                 .expect("the request-owned output allowance admits full finding comparison"));
         }
     }
@@ -48,6 +55,8 @@ fn assert_enumerations_equal_with_owner(
     >,
     owner: &fsl_eval::simulation::model::ModelSystem<'_>,
 ) {
+    let root = crate::route::TestRoot::new();
+    let exec = root.exec();
     assert_eq!(actual.end, expected.end);
     assert_eq!(actual.frontier, expected.frontier);
     assert_eq!(actual.coverage, expected.coverage);
@@ -59,7 +68,12 @@ fn assert_enumerations_equal_with_owner(
         assert_eq!(actual.depth, expected.depth);
         assert_eq!(actual.has_child, expected.has_child);
         assert!(owner
-            .findings_equal(&actual.findings, &expected.findings)
+            .findings_equal(
+                &actual.findings,
+                &expected.findings,
+                root.bounds(),
+                exec.builder()
+            )
             .expect("the request-owned output allowance admits full finding comparison"));
     }
 }
@@ -93,26 +107,10 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
             json!({}),
             "incomplete",
         ),
-        (
-            "enumerate-budget",
-            json!({"mode": "enumerate"}),
-            json!({"accounting": {"result_units": 1000}}),
-            "incomplete",
-        ),
-        (
-            "sample-budget",
-            json!({"mode": "sample", "seed": 5, "samples": 1000}),
-            json!({"accounting": {"result_units": 1000}}),
-            "incomplete",
-        ),
     ] {
         let ws = Workspace::new(&format!("package-simulation-parity-{case}"));
         let simulation = json!({"kind": "simulation", "simulation": settings});
-        let (items, index) = if case.ends_with("budget") {
-            (json!([simulation]), 0)
-        } else {
-            (json!([{"claim": "Bounded"}, simulation]), 1)
-        };
+        let (items, index) = (json!([{"claim": "Bounded"}, simulation]), 1);
         let mut members = request_members(Some(items));
         members["limits"] = limits;
         let path = counter_request_with(&ws, &bounded(), members);
@@ -156,7 +154,7 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
                 .identity()
                 .label(SourceLabel::Identity),
         );
-        assert_exploration_charge_parity(&ws, &input, &bytes);
+        assert_exploration_parity(&ws, &input, &bytes);
         drop(input);
         std::fs::remove_file(ws.path("program.fsl")).expect("delete source program");
         std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
@@ -179,15 +177,14 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
     }
 }
 
-/// Compare every admitted charge at the actual exploration/sampling seam.
-/// Model admission and document emission own separate meters; their finite
-/// result-budget behavior is exercised by the whole command cases above.
-fn assert_exploration_charge_parity(
+/// Compare the results of the actual exploration/sampling seam on both routes.
+/// Document emission is exercised by the whole command cases above.
+fn assert_exploration_parity(
     ws: &Workspace,
     input: &fsl_command::command::AnalyzeInput,
     bytes: &[u8],
 ) {
-    use filament_exact::Meter;
+    use crate::route::TestRoot;
     use fsl_eval::simulation::model::{
         enumerate_model, sample_model_runs, ExpansionLimits, ModelCheckInput,
         ModelSimulationRequest, ModelSystem, PackageModelInput, SampledRuns,
@@ -200,16 +197,20 @@ fn assert_exploration_charge_parity(
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(bytes, compiled.packages(), limits)
         .expect("actual producer bytes admit through the strict reader");
-    let mut budget = limits.native_join_limits().budget();
+    let (witness_bounds, witness_storage) =
+        limits.execution_resources(fsl_replay_base::test_support::fixture_bounds().cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("identities"),
         &admitted,
-        &mut budget,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = ReadEqualityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).expect("equality"),
         &admitted,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("equality rows admit");
     let bare = BarePackage::new(&admitted)
@@ -218,13 +219,16 @@ fn assert_exploration_charge_parity(
                 identities: &identities,
                 equality: Some(&equality),
             },
-            &mut budget,
+            &witness_bounds,
+            &witness_storage,
         )
         .expect("actual supply joins");
-    let package_input = PackageModelInput::of(
+    let package_input = PackageModelInput::of_bounded(
         &bare,
         compiled.packages(),
         input.limits.subject.normalization,
+        &witness_bounds,
+        &witness_storage,
     )
     .expect("package model input");
     let binding = input.subject.binding(compiled.packages(), &input.documents);
@@ -240,16 +244,22 @@ fn assert_exploration_charge_parity(
             expansion: ExpansionLimits {
                 max_candidates: u64::MAX,
             },
-            meter: input.limits.subject.meter,
             emit: input.limits.subject.emit,
         },
     };
-    let source = ModelSystem::new(request(ModelCheckInput::source(compiled.checked())))
-        .expect("source system");
-    let package = ModelSystem::new(request(package_input.input().clone())).expect("package system");
+    let source = ModelSystem::new(
+        request(ModelCheckInput::source(compiled.checked())),
+        &mut TestRoot::new().exec(),
+    )
+    .expect("source system");
+    let package = ModelSystem::new(
+        request(package_input.input().clone()),
+        &mut TestRoot::new().exec(),
+    )
+    .expect("package system");
     for sample in [false, true] {
-        let mut source_meter = Meter::new(input.limits.subject.meter);
-        let mut package_meter = Meter::new(input.limits.subject.meter);
+        let source_root = TestRoot::new();
+        let package_root = TestRoot::new();
         if sample {
             let sampler = filament_semantic_value::selection::DefinitionRef::new(
                 "filament",
@@ -266,8 +276,8 @@ fn assert_exploration_charge_parity(
                 BOUND_POSITIONS,
                 &sampler,
                 runs,
-                &mut source_meter,
                 || false,
+                &mut source_root.exec(),
             )
             .expect("source sampling");
             let actual = sample_model_runs(
@@ -275,8 +285,8 @@ fn assert_exploration_charge_parity(
                 BOUND_POSITIONS,
                 &sampler,
                 runs,
-                &mut package_meter,
                 || false,
+                &mut package_root.exec(),
             )
             .expect("package sampling");
             assert_traces_equal_with_owner(&actual.traces, &expected.traces, &source);
@@ -288,28 +298,24 @@ fn assert_exploration_charge_parity(
                 max_steps: 8,
                 max_state_key_bytes: 1 << 20,
             };
-            let expected =
-                enumerate_model(&source, BOUND_POSITIONS, bounds, &mut source_meter, || {
-                    false
-                })
-                .expect("source enumeration");
+            let expected = enumerate_model(
+                &source,
+                BOUND_POSITIONS,
+                bounds,
+                || false,
+                &mut source_root.exec(),
+            )
+            .expect("source enumeration");
             let actual = enumerate_model(
                 &package,
                 BOUND_POSITIONS,
                 bounds,
-                &mut package_meter,
                 || false,
+                &mut package_root.exec(),
             )
             .expect("package enumeration");
             assert_enumerations_equal_with_owner(&actual, &expected, &source);
         }
-        assert!(!source_meter.charge_log_truncated());
-        assert!(!package_meter.charge_log_truncated());
-        assert!(!source_meter.admitted_charges().is_empty());
-        assert_eq!(
-            package_meter.admitted_charges(),
-            source_meter.admitted_charges()
-        );
     }
 }
 
@@ -321,7 +327,7 @@ fn assert_exploration_charge_parity(
 #[trace("TC-721", "FR-255-AC-24", "FR-255-AC-25")]
 #[test]
 fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
-    use fsl_foundation::{Setting, SettingName};
+    use fsl_foundation::Setting;
 
     let ws = Workspace::new("caller-simulation-max-steps");
     let items = json!([{"kind": "simulation", "simulation": {"mode": "enumerate"}}]);
@@ -381,9 +387,7 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
 
     // Unavailable elsewhere, malformed at the operand.
     let mut replay = fsl_command::command::CommandLimits::replay();
-    assert!(replay
-        .set(SettingName::Stage(Setting::SimulationMaxSteps), 2)
-        .is_err());
+    assert!(replay.set(Setting::SimulationMaxSteps, 2).is_err());
     let mut monitor = fsl_command::command::CommandLimits::monitor(
         fsl_command::command::MonitorPreparationLimits {
             work: 1,
@@ -391,7 +395,7 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
         },
     );
     monitor
-        .set(SettingName::Stage(Setting::SimulationMaxSteps), 2)
+        .set(Setting::SimulationMaxSteps, 2)
         .expect("monitor accepts it beside routed items");
     assert!(monitor.require_no_routed_only().is_err());
     for operand in [

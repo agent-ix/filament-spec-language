@@ -2,11 +2,18 @@
 //! Replay calls that supply the model packages a request names, shared by
 //! every integration binary that replays a request.
 
+use fsl_replay_base::test_support::prelude::*;
+
 pub(crate) fn replay_model_packages(
     wire: &fsl_replay::ReplayRequestWire,
 ) -> fsl_semantics::model::intake::ModelPackageInput {
-    fsl_model_intake::package_input_from_documents(wire.documents.iter().map(Vec::as_slice))
-        .expect("fixture domain-package documents admit")
+    let fixture = FixtureContext::new();
+    fsl_model_intake::package_input_from_documents(
+        wire.documents.iter().map(Vec::as_slice),
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .expect("fixture domain-package documents admit")
 }
 
 pub(crate) fn replay_with_model_input(
@@ -16,15 +23,21 @@ pub(crate) fn replay_with_model_input(
     let packages = replay_model_packages(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
+    );
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
     );
     fsl_replay::replay(fsl_replay::ReplayJob::new(
         fsl_replay::decode_replay_request(wire, limits),
         &packages,
         limits,
+        &mut ctx,
         &mut output_owner,
+        fixture.storage(),
     ))
 }
 
@@ -33,13 +46,17 @@ pub(crate) fn settle_plugin_request(
     index: fsl_replay::RequestIndex,
     backend: fsl_replay::BackendId,
     limits: fsl_replay::ReplayLimits,
-) -> fsl_replay::TerminalRecord {
+) -> Result<fsl_replay::TerminalRecord, fsl_replay::ReplayRefusal> {
     let packages = replay_model_packages(&wire);
     let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
         fsl_foundation::budget::OutputAdmissionLimits {
-            work_units: wire.accounting_limits.work_units,
-            output_bytes: u64::MAX,
+            projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
         },
+    );
+    let fixture = FixtureContext::new();
+    let mut ctx = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
     );
     fsl_replay::settle::plugin_counterexample_record(
         index,
@@ -48,7 +65,9 @@ pub(crate) fn settle_plugin_request(
             fsl_replay::decode_replay_request(wire, limits),
             &packages,
             limits,
+            &mut ctx,
             &mut output_owner,
+            fixture.storage(),
         ),
     )
 }

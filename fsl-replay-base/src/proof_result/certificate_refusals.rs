@@ -2,19 +2,17 @@
 //! The certificate checkers' resource and key refusals that envelopes
 //! wrap; the checkers that raise them are `certificate`.
 
-use filament_exact::{CancelCause, Incomplete};
+use fsl_foundation::stop_record::StopRecord;
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::ModelKeyError;
 
 /// Resource failure preserves its native cause without a checking judgement.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum CheckerResourceRefusal {
-    /// The original cumulative meter denied its next charge.
-    #[error("checker accounting stopped: {0:?}")]
-    Accounting(Box<Incomplete>),
-    /// The original invocation cancellation cause.
-    #[error("checker cancelled: {0:?}")]
-    Cancelled(CancelCause),
+    /// The checker stopped on a value, storage or search bound, a deadline
+    /// or a cancellation; the portable record says which.
+    #[error("checker stopped: {0:?}")]
+    Stopped(Box<StopRecord>),
     /// The model identity primitive refused its bounded operation.
     #[error("checker identity stopped: {0}")]
     Identity(ModelKeyError),
@@ -24,9 +22,6 @@ pub enum CheckerResourceRefusal {
     /// A representation size cannot fit the platform's index type.
     #[error("checker size overflow")]
     SizeOverflow,
-    /// The meter must poll the supplied original cancellation handle.
-    #[error("checker requires its original meter cancellation handle")]
-    CancellationHandle,
     /// An internal resource contract failed.
     #[error("checker resource fault: {0:?}")]
     Fault(InternalFault),
@@ -73,12 +68,12 @@ pub enum TaskProductKeyRefusal {
 }
 
 /// Why the exact Bellman-check core could not check a graph.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub enum ExactProbabilityGraphError {
     /// The original native construction failed physically.
     NativeConstruction(fsl_eval::simulation::ExpansionStop),
     /// The caller cancelled the check, retaining its original cause.
-    Cancelled(CancelCause),
+    Cancelled(filament_exact::CancelCause),
     /// A listed successor has no state in the checker graph.
     MissingSuccessor,
     /// The graph's edge count exceeds the representable in-memory state count.

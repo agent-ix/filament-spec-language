@@ -382,25 +382,30 @@ impl CheckedPackage {
     /// through `check` and linked, does compile and succeed.
     /// ```no_run
     /// use fsl_package_base::CheckedPackage;
-    /// use filament_exact::{NodeKey, PathSegment, Presence, ValueType};
+    /// use filament_exact::{Bounds, NodeKey, PathSegment, Presence, StorageBudget, ValueType};
     /// use fsl_semantics::check::PackageDeclarations;
     /// use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     /// use filament_semantic_value::declaration::{
     ///     CompositeDeclaration, CompositeShape, FieldDeclaration, TypeEnvironment,
+    ///     TypeEnvironmentLimits,
     /// };
     /// fn build(
     ///     source: fsl_foundation::source::provenance::RawSourceRef,
+    ///     bounds: &Bounds,
+    ///     storage: &StorageBudget,
     /// ) -> CheckedPackage {
-    ///     let key = NodeKey::new(
-    ///         "test/package",
+    ///     let key = NodeKey::construct(
+    ///         "test/package".to_owned(),
     ///         vec![PathSegment::Text("Marker".to_owned())],
     ///         0,
+    ///         bounds,
+    ///         storage,
     ///     )
     ///     .expect("the fixture type has a structural key");
     ///     let mut declarations =
     ///         PackageDeclarations::new(source, "test/package", filament_semantic_value::identity_limits::IdentityLimits::default());
-    ///     declarations.types = TypeEnvironment::new(
-    ///         [CompositeDeclaration::new(
+    ///     declarations.types = TypeEnvironment::bounded(
+    ///         vec![CompositeDeclaration::new(
     ///             key,
     ///             "Marker",
     ///             CompositeShape::Record(vec![FieldDeclaration::new(
@@ -410,6 +415,9 @@ impl CheckedPackage {
     ///             )]),
     ///         )],
     ///         [],
+    ///         TypeEnvironmentLimits::default(),
+    ///         bounds,
+    ///         storage,
     ///     )
     ///     .expect("the minimal type fixture is admitted");
     ///     let graph = declarations
@@ -447,8 +455,10 @@ impl CheckedPackage {
     pub fn bind_abstraction(
         &mut self,
         bindings: &[AuthoredBinding],
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        self.bind_abstraction_at(bindings, Vec::new())
+        self.bind_abstraction_at(bindings, Vec::new(), bounds, storage)
     }
 
     /// As [`Self::bind_abstraction`], for a relation read from the
@@ -470,8 +480,10 @@ impl CheckedPackage {
         &mut self,
         bindings: &[AuthoredBinding],
         sites: Vec<filament_semantic_value::location::ExpressionLocation>,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
     ) -> Result<(), Vec<AbstractionRefusal>> {
-        SourceCheckedGraph::bind_abstraction(&mut self.graph, bindings, sites)?;
+        SourceCheckedGraph::bind_abstraction(&mut self.graph, bindings, sites, bounds, storage)?;
         #[cfg(feature = "std")]
         {
             self.writer_state = RwLock::default();
@@ -650,10 +662,13 @@ pub(crate) fn dependency_chain(
         .map_err(|_| Refusal::Source)?
         .reference()
         .clone();
-        let marker = NodeKey::new(
-            "test/package",
+        let (bounds, storage) = crate::wire_id::test_limits::limits();
+        let marker = NodeKey::construct(
+            "test/package".to_owned(),
             vec![PathSegment::Text("Marker".to_owned())],
             0,
+            &bounds,
+            &storage,
         )
         .map_err(|_| Refusal::StructuralKey)?;
         let mut declarations = PackageDeclarations::new(
@@ -661,8 +676,8 @@ pub(crate) fn dependency_chain(
             "test/package",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types = TypeEnvironment::new(
-            [CompositeDeclaration::new(
+        declarations.types = TypeEnvironment::bounded(
+            vec![CompositeDeclaration::new(
                 marker,
                 "Marker",
                 CompositeShape::Record(vec![FieldDeclaration::new(
@@ -672,6 +687,9 @@ pub(crate) fn dependency_chain(
                 )]),
             )],
             [],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
         )
         .map_err(|_| Refusal::Declaration)?;
         let graph = declarations
@@ -769,10 +787,10 @@ impl fsl_semantics::model::footprint::FootprintGraph for CheckedPackage {
     fn footprint_dispatch_functions_with_budget(
         &self,
         application: filament_checked::CheckedNode<'_>,
-        budget: &mut dyn fsl_semantics::model::footprint::FootprintBudget,
+        admission: &fsl_semantics::model::footprint::FootprintAdmission<'_>,
     ) -> Result<Option<Vec<usize>>, fsl_semantics::model::footprint::FootprintDerivationError> {
         self.graph
-            .footprint_dispatch_functions_with_budget(application, budget)
+            .footprint_dispatch_functions_with_budget(application, admission)
     }
 }
 
@@ -845,9 +863,13 @@ mod tests {
                 supertypes: Vec::new(),
             })],
         );
-        let NormalizeOutcome::Completed(view) =
-            normalize(&domain_package, ModelNormalizationLimits::UNLIMITED)
-        else {
+        let (bounds, storage) = crate::wire_id::test_limits::limits();
+        let NormalizeOutcome::Completed(view) = normalize(
+            &domain_package,
+            ModelNormalizationLimits::UNLIMITED,
+            &bounds,
+            &storage,
+        ) else {
             panic!("the one-type domain package normalizes");
         };
         let a = view.type_identities()[&declaration].clone();
@@ -857,11 +879,18 @@ mod tests {
             "test/package",
             filament_semantic_value::identity_limits::IdentityLimits::default(),
         );
-        declarations.types =
-            TypeEnvironment::new([], [ObjectTypeDeclaration::new(a, "M::A", vec![])])
-                .expect("one object type admits");
-        declarations.models =
-            vec![AdmittedModel::new(&domain_package, &view).expect("the view is its own")];
+        declarations.types = TypeEnvironment::bounded(
+            vec![],
+            [ObjectTypeDeclaration::new(a, "M::A", vec![])],
+            filament_semantic_value::declaration::TypeEnvironmentLimits::default(),
+            &bounds,
+            &storage,
+        )
+        .expect("one object type admits");
+        declarations.models = vec![
+            AdmittedModel::new(&domain_package, &view, &bounds, &storage)
+                .expect("the view is its own"),
+        ];
         declarations.functions = vec![fsl_forms::FunctionDeclaration::new(
             "f",
             vec![("r".to_owned(), fsl_forms::TypeForm::name("M::A", span))],
@@ -892,10 +921,12 @@ mod tests {
         );
 
         // Adverse (R-05): a node `check` never keyed resolves to nothing.
-        let other = filament_exact::NodeKey::new(
-            "test/package",
+        let other = filament_exact::NodeKey::construct(
+            "test/package".to_owned(),
             vec![filament_exact::PathSegment::Text("missing".into())],
             0,
+            &bounds,
+            &storage,
         )
         .expect("a structural node key");
         assert_eq!(package.checked().resolve_declaration(&other), None);

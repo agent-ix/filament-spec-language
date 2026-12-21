@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Temporal occurrence emission, row identity and clock-selection refusals.
 
-
 use std::sync::Arc;
 
 use filament_contract_model::ClockConfiguration;
@@ -75,12 +74,18 @@ fn declarations_named(
     .expect("S1 reads the source");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the source");
-    let model_packages = fsl_model_intake::package_input([model_document])
-        .expect("the selected model package is admitted");
+    let model_packages = fsl_model_intake::package_input(
+        [model_document],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the selected model package is admitted");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         &model_packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit's model selection resolves");
     PackageDeclarations::assemble(
@@ -89,6 +94,8 @@ fn declarations_named(
         unit,
         models,
         Vec::new(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .expect("the unit assembles")
 }
@@ -153,7 +160,7 @@ fn selections(
 fn emit(
     source_text: &str,
     clocks: impl Fn(&str) -> Option<ClockConfiguration>,
-) -> fsl_package::Emission {
+) -> std::sync::Arc<fsl_package::Emission> {
     let checked = graph(source_text);
     let selections = selections(&checked, clocks);
     let package = CheckedPackage::link(checked);
@@ -241,7 +248,11 @@ fn temporal_step_intervals_emit_their_exact_operator_and_bounds() {
         )
         .expect("the clause emits");
         let mut wire = document(&emission);
-        fsl_package::wire_id::resolve_operand_slots(&mut wire)
+        fsl_package::wire_id::resolve_operand_slots_bounded(
+            &mut wire,
+            fsl_replay_base::test_support::fixture_bounds(),
+            fsl_replay_base::test_support::fixture_storage(),
+        )
             .expect("every operand slot names its emitted node");
         let node = wire["semantic_graph"]["nodes"]
             .as_array()
@@ -363,8 +374,12 @@ dimension Time;
 unit s : Time = rational(1, 1);
 event Tick { timestamp: Timestamp; occurs timestamp; }
 "#;
-    let model_input = fsl_model_intake::package_input([model_source.as_slice()])
-        .expect("the model's root time unit compiles");
+    let model_input = fsl_model_intake::package_input(
+        [model_source.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the model's root time unit compiles");
     let mut model_document = model_input
         .get("acme/rpc")
         .expect("compiled model package is present")
@@ -671,7 +686,8 @@ fn an_importer_keeps_the_library_emission_it_linked() {
          temporal Late using w over (r: Reading) clock \"lib-ms\" \
          on origin {{ eventually[0,1] holds(r.level > 0) }}\n"
     );
-    let model = include_bytes!("../../fixtures/package-facade/verification-plan-model.semantic-ir.json");
+    let model =
+        include_bytes!("../../fixtures/package-facade/verification-plan-model.semantic-ir.json");
     let checked = |source: &str, name: &str| {
         declarations_named(source, model, name)
             .check(
@@ -734,8 +750,8 @@ fn an_importer_keeps_the_library_emission_it_linked() {
         let bytes = fsl_package::emit(package, &fsl_package::EmitRequest::new(limits))
             .expect("the importer emits");
         assert_eq!(recorded(&bytes), "authority-first");
-        let held = fsl_package::dependency_emission(&package, &identity)
-            .expect("the linked library");
+        let held =
+            fsl_package::dependency_emission(&package, &identity).expect("the linked library");
         assert_eq!(authority(held), "authority-first");
         assert_eq!(held.package().bytes(), first.package().bytes());
         let handed = fsl_package::emit(

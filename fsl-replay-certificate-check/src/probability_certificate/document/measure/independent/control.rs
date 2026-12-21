@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Read-position semantics owned by the finite-horizon certificate checker.
 
-use super::{arithmetic, completed, tick, zero};
+use super::{arithmetic, boxed, completed, whole, zero};
+use crate::certificate::exact_ops;
+use crate::probability_certificate::ProbabilityCheck;
 use filament_exact::{
-    Identifier, Integer, Meter, OrderedOperands, OrderingOperator, Rational, RationalArithmetic,
-    Value,
+    Identifier, OrderedOperands, OrderingOperator, Rational, RationalArithmetic, Value,
 };
 use fsl_eval::probabilistic::{
     Accumulator, Amount, DeadlinePhase, FormulaState, MeasureError, MeasurePhase, MeasurePlan,
@@ -28,9 +29,8 @@ pub(in crate::probability_certificate) fn is_decided(control: MonitorState) -> b
 #[implements("FR-196-AC-7", "FR-196-AC-11")]
 pub(in crate::probability_certificate) fn initial_control(
     plan: &MeasurePlan<'_>,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-    tick(meter)?;
     match plan {
         MeasurePlan::Measure { reward, within, .. } => Ok((
             Some(MonitorState::Measure {
@@ -40,10 +40,12 @@ pub(in crate::probability_certificate) fn initial_control(
             Some(amount_accumulator(
                 reward.is_none(),
                 false,
-                Amount::Exact(zero()),
+                Amount::Exact(zero(meter)?),
             )),
         )),
-        MeasurePlan::Fraction { window, weight } => fraction_initial(*window, weight.is_some()),
+        MeasurePlan::Fraction { window, weight } => {
+            fraction_initial(*window, weight.is_some(), meter)
+        }
     }
 }
 
@@ -51,9 +53,8 @@ pub(in crate::probability_certificate) fn initial_control(
 pub(in crate::probability_certificate) fn start(
     plan: &MeasurePlan<'_>,
     truths: &[bool],
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-    tick(meter)?;
     match plan {
         MeasurePlan::Measure {
             reward,
@@ -67,26 +68,29 @@ pub(in crate::probability_certificate) fn start(
                 reward.is_none(),
                 *within,
                 activation(*from, *until),
-                Amount::Exact(zero()),
+                Amount::Exact(zero(meter)?),
                 threshold,
                 meter,
             )
         }
-        MeasurePlan::Fraction { window, weight } => fraction_initial(*window, weight.is_some()),
+        MeasurePlan::Fraction { window, weight } => {
+            fraction_initial(*window, weight.is_some(), meter)
+        }
     }
 }
 
 fn fraction_initial(
     window: u64,
     weighted: bool,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     let remaining = window
         .checked_add(1)
         .ok_or(MeasureError::Broken("fraction-window-overflow"))?;
     let sums = if weighted {
         Accumulator::WeightedFraction {
-            true_sum: zero(),
-            total_sum: zero(),
+            true_sum: zero(meter)?,
+            total_sum: zero(meter)?,
         }
     } else {
         Accumulator::CountFraction {
@@ -120,9 +124,8 @@ pub(in crate::probability_certificate) fn step(
     source: &[bool],
     post: &[bool],
     rewards: &[(Identifier, Value)],
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
-    tick(meter)?;
     match (plan, monitor, accumulator) {
         (
             MeasurePlan::Measure {
@@ -145,12 +148,12 @@ pub(in crate::probability_certificate) fn step(
                 MeasurePhase::Inactive => (activation(*from, *until), amount.clone()),
                 MeasurePhase::Active => {
                     let contribution = match reward {
-                        Some(name) => magnitude(rewards, name)?,
-                        None => Rational::from_integer(Integer::one()),
+                        Some(name) => magnitude(rewards, name, meter)?,
+                        None => whole(1, meter)?,
                     };
                     let sum = match amount {
-                        Amount::Exact(sum) => Amount::Exact(arithmetic(
-                            RationalArithmetic::Add(sum, &contribution),
+                        Amount::Exact(sum) => Amount::Exact(boxed(
+                            arithmetic(RationalArithmetic::Add(sum, &contribution), meter)?,
                             meter,
                         )?),
                         Amount::AboveBound => Amount::AboveBound,
@@ -211,15 +214,21 @@ pub(in crate::probability_certificate) fn step(
                     },
                     Some(name),
                 ) => {
-                    let contribution = magnitude(rewards, name)?;
+                    let contribution = magnitude(rewards, name, meter)?;
                     Accumulator::WeightedFraction {
                         true_sum: if *holds {
-                            arithmetic(RationalArithmetic::Add(true_sum, &contribution), meter)?
+                            boxed(
+                                arithmetic(
+                                    RationalArithmetic::Add(true_sum, &contribution),
+                                    meter,
+                                )?,
+                                meter,
+                            )?
                         } else {
                             true_sum.clone()
                         },
-                        total_sum: arithmetic(
-                            RationalArithmetic::Add(total_sum, &contribution),
+                        total_sum: boxed(
+                            arithmetic(RationalArithmetic::Add(total_sum, &contribution), meter)?,
                             meter,
                         )?,
                     }
@@ -265,15 +274,14 @@ fn position(
     phase: MeasurePhase,
     amount: Amount,
     threshold: &Rational,
-    meter: &mut Meter,
+    meter: &ProbabilityCheck<'_>,
 ) -> Result<(Option<MonitorState>, Option<Accumulator>), MeasureError> {
     let activated = phase != MeasurePhase::Inactive;
     let amount = match amount {
         Amount::Exact(value) if activated => {
-            let above = completed(filament_exact::order_numbers(
+            let above = completed(meter.order(
                 OrderingOperator::Greater,
                 OrderedOperands::Rationals(&value, threshold),
-                meter,
             ))?;
             if above {
                 Amount::AboveBound
@@ -295,14 +303,18 @@ fn position(
 }
 
 // Reading a contribution does not spend the reward graph's edge counter.
-fn magnitude(rewards: &[(Identifier, Value)], name: &Identifier) -> Result<Rational, MeasureError> {
+fn magnitude(
+    rewards: &[(Identifier, Value)],
+    name: &Identifier,
+    meter: &ProbabilityCheck<'_>,
+) -> Result<Rational, MeasureError> {
     let (_, value) = rewards
         .iter()
         .find(|(candidate, _)| candidate == name)
         .ok_or(MeasureError::Broken("a-step-carries-every-reward"))?;
     match value {
-        Value::Integer(value) => Ok(Rational::from_integer(value.clone())),
-        Value::Quantity(value) => Ok(value.magnitude().clone()),
+        Value::Integer(value) => Ok(exact_ops::whole(value, meter)?),
+        Value::Quantity(value) => Ok(exact_ops::copy_rational(value.magnitude(), meter)?),
         _ => Err(MeasureError::Broken("a-reward-is-an-integer-or-a-quantity")),
     }
 }

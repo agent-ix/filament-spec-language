@@ -49,9 +49,10 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
+    CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageRefusal, CheckedPackageV2,
 };
+use fsl_semantics::library::bundle::DefinitionCatalog;
 use ix_trace_rs::implements;
 
 use crate::package_inputs::{self, EmittedPackageInputs};
@@ -95,7 +96,7 @@ fn json_file(value: &impl serde::Serialize, what: &'static str) -> Result<Vec<u8
 }
 
 struct DependencyArtifact {
-    emission: fsl_package_base::Emission,
+    emission: Arc<fsl_package_base::Emission>,
     package: Arc<CheckedPackageV2>,
 }
 
@@ -118,23 +119,37 @@ pub struct CheckedHandoffRequest {
     pub emit: package_inputs::Request,
     /// The corpus to add.
     pub corpus: Corpus,
-    /// The finite work and logical-storage ceilings of the identity file's
-    /// native joins (FR-531, FR-358). The writer owns no default: the caller
-    /// states them, and one budget of them serves the write.
-    pub native_join: fsl_package_base::NativeJoinLimits,
+    /// The writer's value limits and the caller's cancellation handle.
+    pub bounds: filament_exact::Bounds,
+    /// The caller-owned storage budget for the handoff request (FR-531, FR-358).
+    pub storage: filament_exact::StorageBudget,
+}
+
+impl CheckedHandoffRequest {
+    fn execution(&self) -> fsl_foundation::exec::Exec<'_> {
+        fsl_foundation::exec::Exec::route_root(
+            &self.bounds,
+            fsl_foundation::exec::StorageOwner::new(
+                self.storage.clone(),
+                fsl_replay_spine::route::BUILDER_BYTES_SETTING,
+            ),
+        )
+    }
 }
 
 /// A stable code for an [`Error`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ErrorCode {
+    /// The caller stopped handoff preparation.
+    Cancelled,
     /// The requested path exists.
     Exists,
     /// The compiler refused the request or an input could not be read.
     Compile,
     /// Contract IR's reader refused or could not finish reading the package.
     Reader,
-    /// The host refused an allocation the reader had already admitted.
-    HostAllocationFailed,
+    /// A bound or the caller's cancellation stopped a read or write.
+    Stopped,
     /// The admitted package differs from the in-process checked unit.
     ReadBackDiffers,
     /// A corpus case does not get the refusal its table row declares.
@@ -149,8 +164,6 @@ pub enum ErrorCode {
     Encode,
     /// The checked unit holds a value the sidecar cannot name.
     Unnameable,
-    /// The caller's native join work or storage ceiling was consumed.
-    NativeJoinExhausted,
     /// A file of a handoff directory could not be read.
     Read,
     /// A handoff directory's `selection.json` is not a sidecar of this format.
@@ -165,6 +178,9 @@ pub enum ErrorCode {
 /// Why no directory was written.
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    /// The original caller cancellation cause.
+    #[error("handoff preparation was cancelled: {0:?}")]
+    Cancelled(filament_exact::CancelCause),
     /// The requested path exists; its contents are untouched.
     #[error("{path} exists")]
     Exists {
@@ -173,7 +189,7 @@ pub enum Error {
     },
     /// The compiler refused the request or an input could not be read.
     #[error("{0}")]
-    Compile(#[from] package_inputs::Error),
+    Compile(package_inputs::Error),
     /// Contract IR's reader refused the emitted package.
     #[error(
         "the reader refused the emitted package: {}",
@@ -189,14 +205,10 @@ pub enum Error {
     /// Contract IR's reader had no operation catalog to read the package against.
     #[error("the reader had no operation catalog: {0}")]
     ReaderCatalogUnavailable(String),
-    /// The host refused an allocation Contract IR's reader had admitted; nothing was judged.
-    #[error(
-        "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-        fsl_package::refusal_text::package_read_stage_text(.0.stage),
-        .0.requested,
-        .0.consumed
-    )]
-    ReaderHostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
+    /// A value limit, storage bound or the caller's cancellation stopped a
+    /// read or write before a conclusion; nothing was judged.
+    #[error("handoff preparation stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
     /// The admitted package differs from the in-process checked unit.
     #[error("the admitted package differs from the checked unit: {detail}")]
     ReadBackDiffers {
@@ -248,11 +260,6 @@ pub enum Error {
         /// The missing value.
         what: String,
     },
-    /// The request's native join work or storage ceiling was consumed while
-    /// joining the selected identities (FR-358). The stage diagnostic keeps
-    /// IR's native refusal; it is not an unnameable value.
-    #[error("the native join budget was consumed: {0}")]
-    NativeJoinExhausted(Box<fsl_package_base::NativeJoinLimitError>),
     /// A file of the handoff directory could not be read, or is over its
     /// byte ceiling.
     #[error("cannot read {path}: {source}")]
@@ -278,14 +285,25 @@ pub enum Error {
     SourceIdentityDiffers,
 }
 
-impl Error {
-    /// The emitted package's wire graph does not read, so nothing in it has
-    /// a name.
-    fn unreadable_graph(error: fsl_package_base::wire_id::WireGraphError) -> Self {
-        Self::Unnameable {
+/// The wire graph of the checked-package `bytes`, under the route's bounds and
+/// storage.
+fn package_graph(
+    bytes: &[u8],
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<fsl_package_base::wire_id::WireGraph, Error> {
+    use fsl_package_base::wire_id::{BoundedWireGraphError, WireGraph};
+
+    WireGraph::read_package_bytes_bounded(
+        bytes,
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|error| match error {
+        BoundedWireGraphError::Stop(stop) => Error::Stopped(stop),
+        BoundedWireGraphError::Graph(error) => Error::Unnameable {
             what: error.to_string(),
-        }
-    }
+        },
+    })
 }
 
 impl Error {
@@ -293,12 +311,13 @@ impl Error {
     #[implements("FR-665-AC-7")]
     pub fn code(&self) -> ErrorCode {
         match self {
+            Self::Cancelled(_) => ErrorCode::Cancelled,
             Self::Exists { .. } => ErrorCode::Exists,
             Self::Compile(_) => ErrorCode::Compile,
             Self::ReaderRefused(_)
             | Self::ReaderIncomplete(_)
             | Self::ReaderCatalogUnavailable(_) => ErrorCode::Reader,
-            Self::ReaderHostAllocationFailed(_) => ErrorCode::HostAllocationFailed,
+            Self::Stopped(_) => ErrorCode::Stopped,
             Self::ReadBackDiffers { .. } | Self::SelectionMismatch(_) => ErrorCode::ReadBackDiffers,
             Self::CaseMismatch { .. } => ErrorCode::CaseMismatch,
             Self::Dependency { .. } => ErrorCode::Dependency,
@@ -306,7 +325,6 @@ impl Error {
             Self::Io { .. } => ErrorCode::Io,
             Self::Encode { .. } => ErrorCode::Encode,
             Self::Unnameable { .. } => ErrorCode::Unnameable,
-            Self::NativeJoinExhausted(_) => ErrorCode::NativeJoinExhausted,
             Self::Read { .. } => ErrorCode::Read,
             Self::Sidecar(_) => ErrorCode::Sidecar,
             Self::SourceDigestDiffers { .. } => ErrorCode::SourceDigestDiffers,
@@ -318,10 +336,11 @@ impl Error {
     #[implements("FR-665-AC-7")]
     pub fn code_name(&self) -> &'static str {
         match self.code() {
+            ErrorCode::Cancelled => "cancelled",
             ErrorCode::Exists => "handoff-exists",
             ErrorCode::Compile => "handoff-compile",
             ErrorCode::Reader => "handoff-reader",
-            ErrorCode::HostAllocationFailed => "runtime_invariant",
+            ErrorCode::Stopped => "stopped",
             ErrorCode::ReadBackDiffers => "handoff-read-back-differs",
             ErrorCode::CaseMismatch => "handoff-case-mismatch",
             ErrorCode::Dependency => "handoff-dependency",
@@ -329,7 +348,6 @@ impl Error {
             ErrorCode::Io => "handoff-io",
             ErrorCode::Encode => "handoff-encode",
             ErrorCode::Unnameable => "handoff-unnameable",
-            ErrorCode::NativeJoinExhausted => "handoff-native-join-exhausted",
             ErrorCode::Read => "handoff-read",
             ErrorCode::Sidecar => "handoff-sidecar",
             ErrorCode::SourceDigestDiffers => "handoff-source-digest-differs",
@@ -347,9 +365,11 @@ pub trait Environment {
     fn read(
         &self,
         bytes: &[u8],
-        limits: CheckedPackageReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult;
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop>;
 
     /// Compare an admitted package with the sidecar.
     fn check(
@@ -361,6 +381,20 @@ pub trait Environment {
     /// Write `contents` to a new file at `path`; the `index`th write of one
     /// tree.
     fn write_file(&self, index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()>;
+
+    /// Copy a staged file using the operation's cancellation handle.
+    fn write_file_with_cancel(
+        &self,
+        index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        if cancel.cause().is_some() {
+            return Err(std::io::ErrorKind::Interrupted.into());
+        }
+        self.write_file(index, path, contents)
+    }
 }
 
 /// The real stages and the real disk.
@@ -371,10 +405,15 @@ impl Environment for RealEnvironment {
     fn read(
         &self,
         bytes: &[u8],
-        limits: CheckedPackageReadLimits,
+        limits: fsl_package_base::V2ReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
-        read_checked_package(bytes, limits, evidence)
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+        CommandEnvironment {
+            catalog: &DefinitionCatalog::default(),
+        }
+        .read(bytes, limits, evidence, bounds, storage)
     }
 
     fn check(
@@ -387,6 +426,72 @@ impl Environment for RealEnvironment {
 
     fn write_file(&self, _index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()> {
         std::fs::write(path, contents)
+    }
+
+    fn write_file_with_cancel(
+        &self,
+        _index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        use std::io::Write as _;
+        let mut file = std::fs::File::create(path)?;
+        for block in contents.chunks(64 * 1024) {
+            if cancel.cause().is_some() {
+                return Err(std::io::ErrorKind::Interrupted.into());
+            }
+            file.write_all(block)?;
+        }
+        file.sync_all()
+    }
+}
+
+/// Read with the command's definition selections and the emission's evidence.
+struct CommandEnvironment<'a> {
+    catalog: &'a DefinitionCatalog,
+}
+
+impl Environment for CommandEnvironment<'_> {
+    #[implements("FR-660-AC-9")]
+    fn read(
+        &self,
+        bytes: &[u8],
+        limits: fsl_package_base::V2ReadLimits,
+        evidence: &CheckedPackageEvidence,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<CheckedPackageDispatchResult, filament_exact::Stop> {
+        fsl_package::read_checked_package_with_extensions_bounded(
+            bytes,
+            evidence,
+            self.catalog,
+            limits,
+            bounds,
+            storage,
+        )
+    }
+
+    fn check(
+        &self,
+        selection: &CheckedHandoffSelection,
+        package: &CheckedPackageV2,
+    ) -> Result<(), SelectionRefusal> {
+        RealEnvironment.check(selection, package)
+    }
+
+    fn write_file(&self, index: usize, path: &Path, contents: &[u8]) -> std::io::Result<()> {
+        RealEnvironment.write_file(index, path, contents)
+    }
+
+    fn write_file_with_cancel(
+        &self,
+        index: usize,
+        path: &Path,
+        contents: &[u8],
+        cancel: &filament_exact::Cancel,
+    ) -> std::io::Result<()> {
+        RealEnvironment.write_file_with_cancel(index, path, contents, cancel)
     }
 }
 
@@ -415,20 +520,41 @@ pub fn write_with(
             path: directory.display().to_string(),
         });
     }
-    let compiled = package_inputs::compile(parser, &request.emit)?;
-    write_compiled(request, directory, environment, compiled, None)
+    let exec = request.execution();
+    let compiled = package_inputs::compile(parser, &request.emit, &exec)?;
+    stage_compiled(request, directory, environment, compiled, None, &exec)?.publish(directory)
+}
+
+impl From<package_inputs::Error> for Error {
+    fn from(error: package_inputs::Error) -> Self {
+        match error {
+            package_inputs::Error::Stopped(stop) => Self::Stopped(stop),
+            other => Self::Compile(other),
+        }
+    }
+}
+
+pub(crate) use tree::StagedTree;
+
+fn poll_cancel(cancel: &filament_exact::Cancel) -> Result<(), Error> {
+    cancel
+        .cause()
+        .map_or(Ok(()), |cause| Err(Error::Cancelled(cause)))
 }
 
 /// Write a handoff from the checked inputs and package already produced by
 /// `native-compile/1`. The byte equality guard runs before read-back or any
 /// filesystem write.
-pub(crate) fn write_compiled_from_command(
+pub(crate) fn stage_compiled_from_command(
     request: &CheckedHandoffRequest,
     directory: &Path,
     compiled: EmittedPackageInputs,
     expected_package: &[u8],
     source_file: &str,
-) -> Result<(), Error> {
+    definition_catalog: Option<&DefinitionCatalog>,
+) -> Result<StagedTree, Error> {
+    let exec = request.execution();
+    poll_cancel(exec.bounds().cancel())?;
     if tree::exists(directory) {
         return Err(Error::Exists {
             path: directory.display().to_string(),
@@ -440,42 +566,67 @@ pub(crate) fn write_compiled_from_command(
             detail: "the command package differs from the retained checked package".to_owned(),
         });
     }
-    write_compiled(
+    let default_catalog = DefinitionCatalog::default();
+    let environment = CommandEnvironment {
+        catalog: definition_catalog.unwrap_or(&default_catalog),
+    };
+    stage_compiled(
         request,
         directory,
-        &RealEnvironment,
+        &environment,
         compiled,
         Some(source_file),
+        &exec,
     )
 }
 
 #[implements("FR-517-AC-36")]
-fn write_compiled(
+fn stage_compiled(
     request: &CheckedHandoffRequest,
     directory: &Path,
     environment: &dyn Environment,
     compiled: EmittedPackageInputs,
     command_source_file: Option<&str>,
-) -> Result<(), Error> {
-    let bytes = compiled.emitted.package().bytes().to_vec();
-    let (evidence, dependencies) = acquire_evidence(&compiled)?;
-    let package = admit(environment.read(&bytes, READ_LIMITS, &evidence))?;
-    let selection =
-        CheckedHandoffSelection::derive(&compiled, &request.emit, &bytes, command_source_file)?;
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<StagedTree, Error> {
+    let cancel = exec.bounds().cancel();
+    poll_cancel(cancel)?;
+    let bytes = compiled.emitted.package().bytes();
+    let (evidence, dependencies) = acquire_evidence(&compiled, exec)?;
+    poll_cancel(cancel)?;
+    let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
+        .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
+    let package = admit(
+        environment
+            .read(bytes, limits, &evidence, exec.bounds(), exec.storage().budget())
+            .map_err(Error::Stopped)?,
+    )?;
+    let selection = CheckedHandoffSelection::derive(
+        &compiled,
+        &request.emit,
+        bytes,
+        command_source_file,
+        exec,
+    )?;
     environment
         .check(&selection, &package)
         .map_err(|refusal| Error::ReadBackDiffers {
             detail: refusal.to_string(),
         })?;
-    let mut files = tree::Files::new();
-    files.insert("checked-package.json", bytes.clone())?;
-    let plans =
-        fsl_package::emit_verification_plans(compiled.checked.package()).map_err(|refusal| {
-            Error::ReadBackDiffers {
-                detail: refusal.to_string(),
-            }
-        })?;
+    poll_cancel(cancel)?;
+    let mut files = tree::Files::new(exec.bounds(), exec.storage().budget());
+    files.copy("checked-package.json", bytes)?;
+    let plans = fsl_package::emit_verification_plans(
+        compiled.checked.package(),
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(|refusal| match refusal {
+        fsl_package::EmitRefusal::Stopped(stop) => Error::Stopped(*stop),
+        other => Error::ReadBackDiffers { detail: other.to_string() },
+    })?;
     for (index, plan) in plans.iter().enumerate() {
+        poll_cancel(cancel)?;
         files.insert(
             &format!("verification-plans/{index}.json"),
             fsl_package::write_verification_plan(plan).map_err(|error| Error::ReadBackDiffers {
@@ -490,8 +641,7 @@ fn write_compiled(
         command_source_file,
     )?;
     files.insert("selection.json", selection.to_bytes()?)?;
-    files.insert("inventory.json", inventory_file(&compiled, &bytes)?)?;
-    let mut budget = request.native_join.budget();
+    files.insert("inventory.json", inventory_file(&compiled, bytes, exec)?)?;
     let manifest = DependencyManifest {
         format: DEPENDENCIES_FORMAT,
         dependencies: dependencies
@@ -508,18 +658,18 @@ fn write_compiled(
         json_file(&manifest, "dependencies.json")?,
     )?;
     for (index, (_, dependency)) in dependencies.iter().enumerate() {
+        poll_cancel(cancel)?;
         let directory = format!("dependencies/{index}");
-        files.insert(
+        files.copy(
             &format!("{directory}/checked-package.json"),
-            dependency.emission.package().bytes().to_vec(),
+            dependency.emission.package().bytes(),
         )?;
         files.insert(
             &format!("{directory}/identities.json"),
             emission_identity_file(
                 &dependency.emission,
                 &dependency.package,
-                &mut budget,
-                request.native_join,
+                exec,
             )?,
         )?;
         files.insert(
@@ -527,32 +677,34 @@ fn write_compiled(
             emission_equality_file(
                 &dependency.emission,
                 &dependency.package,
-                &mut budget,
-                request.native_join,
+                exec,
             )?,
         )?;
     }
     files.insert(
         "identities.json",
-        identity_file(&compiled, &package, &mut budget, request.native_join)?,
+        emission_identity_file(compiled.emitted.emission(), &package, exec)?,
     )?;
+    poll_cancel(cancel)?;
     files.insert(
         "equality.json",
-        equality_file(
-            &compiled,
-            request,
-            &package,
-            &mut budget,
-            request.native_join,
-        )?,
+        emission_equality_file(compiled.emitted.emission(), &package, exec)?,
     )?;
     if request.corpus == Corpus::Standard {
-        let cases = corpus::build(&bytes, &selection, &evidence, environment)?;
+        poll_cancel(cancel)?;
+        let cases = corpus::build(
+            bytes,
+            &selection,
+            &evidence,
+            environment,
+            exec,
+        )?;
         for (path, contents) in cases.files()? {
             files.insert(&path, contents)?;
         }
     }
-    tree::publish(directory, &files, environment)
+    poll_cancel(cancel)?;
+    tree::stage(directory, &files, environment, cancel)
 }
 
 /// The admitted package of a read, or the reader's refusal.
@@ -568,9 +720,7 @@ pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<CheckedPac
         CheckedPackageDispatchResult::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
-            Err(Error::ReaderHostAllocationFailed(failure))
-        }
+        CheckedPackageDispatchResult::Stopped(stop) => Err(Error::Stopped(stop)),
     }
 }
 
@@ -647,7 +797,9 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
         });
     }
     let evidence = read_evidence(&compiled)?;
-    let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
+    let bounds = route_bounds(&filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let admitted = read_catalog_bound(&bytes, &evidence, &exec)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
@@ -704,11 +856,13 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
     let bytes = tree::read(directory, "checked-package.json", package_ceiling)?;
     let compiled = package_inputs::compile_inputs(&parser, inputs)?;
     let evidence = read_evidence(&compiled)?;
-    let admitted = read_catalog_bound(&bytes, &evidence)?;
+    let bounds = route_bounds(&filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    let admitted = read_catalog_bound(&bytes, &evidence, &exec)?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
-    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence)?;
+    let expected = read_catalog_bound(compiled.emitted.package().bytes(), &evidence, &exec)?;
     source_check::check_sources(&admitted, &expected)?;
     Ok(admitted)
 }
@@ -718,136 +872,112 @@ pub fn verify(directory: &Path) -> Result<Box<CheckedPackageV2>, Error> {
 fn read_catalog_bound(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Box<CheckedPackageV2>, Error> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    use filament_contract_model::CheckedPackageDispatchResult as Read;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
-    let mut budget = limits
-        .native_join_budget()
-        .with_read_storage_limit(u64::MAX);
-    match fsl_package::read_checked_package_with_extensions(
+    let read = fsl_package::read_checked_package_with_extensions_bounded(
         bytes,
         evidence,
         &fsl_semantics::library::bundle::DefinitionCatalog::default(),
         limits,
-        &mut budget,
-    ) {
+        exec.bounds(),
+        exec.storage().budget(),
+    )
+    .map_err(Error::Stopped)?;
+    match read {
         Read::AdmittedV2(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
-        Read::BudgetIncomplete(incomplete) => Err(Error::ReaderIncomplete(
-            fsl_package::refusal_text::checked_package_budget_incomplete_text(&incomplete),
-        )),
-        Read::Exhausted(exhausted) => Err(Error::ReaderIncomplete(
-            fsl_package::refusal_text::checked_package_read_exhausted_text(&exhausted),
-        )),
         Read::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
             fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
         )),
         Read::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        Read::HostAllocationFailed(failure) => Err(Error::ReaderHostAllocationFailed(failure)),
+        Read::Stopped(stop) => Err(Error::Stopped(stop)),
     }
 }
 
 /// `inventory.json` (FR-517 "The inventory file"): `fsl_inventory` over the
 /// in-process unit, joined to the wire node ids of the emitted `bytes`.
-fn inventory_file(compiled: &EmittedPackageInputs, bytes: &[u8]) -> Result<Vec<u8>, Error> {
+fn inventory_file(
+    compiled: &EmittedPackageInputs,
+    bytes: &[u8],
+    exec: &fsl_foundation::exec::Exec<'_>,
+) -> Result<Vec<u8>, Error> {
     let outcome = compiled
         .inventory
         .as_ref()
         .map_err(|what| Error::Unnameable {
             what: format!("inventory: {what}"),
         })?;
-    Inventory::derive(outcome, bytes)?.to_bytes()
+    Inventory::derive(outcome, bytes, exec)?.to_bytes()
 }
 
 /// `identities.json` (FR-531 "The identity file"): the selected model identity
 /// rows of the in-process unit that join the admitted `package`, in the order
 /// the emitter holds them.
-fn identity_file(
-    compiled: &EmittedPackageInputs,
-    package: &filament_contract_model::CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
-) -> Result<Vec<u8>, Error> {
-    emission_identity_file(compiled.emitted.emission(), package, budget, limits)
-}
-
 fn emission_identity_file(
     emission: &fsl_package_base::Emission,
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    fsl_package::identity_rows(emission, package, budget)
-        .map_err(|refused| match refused {
-            fsl_package::IdentityFileRefusal::Rows(rows) => match limits.refusal(rows, budget) {
-                Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
-                None => unnameable("adapter budget denial has no unpaid charge".to_owned()),
+    let refuse = |refused| match refused {
+            fsl_package::IdentityFileRefusal::Rows(rows) => match rows.into_stop() {
+                Ok(stop) => Error::Stopped(stop),
+                Err(rows) => unnameable(format!("identity file: {rows}")),
             },
-            fsl_package::IdentityFileRefusal::Native(native)
-                if fsl_semantics::model::intake::is_native_budget_denial(&native) =>
-            {
-                match limits.refusal(native, budget) {
-                    Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
-                    None => unnameable("native budget denial has no unpaid charge".to_owned()),
-                }
-            }
             other => unnameable(format!("identity file: {other}")),
-        })?
-        .to_bytes(package)
-        .map_err(|refused| unnameable(format!("identity file: {refused}")))
+    };
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    fsl_package::identity_rows(emission, package, bounds, storage)
+        .map_err(refuse)?
+        .to_bytes(package, bounds, storage)
+        .map_err(refuse)
 }
 
 /// `equality.json` (FR-531 "The equality file"): the producer's equality
 /// witness rows of the in-process unit, written empty when the unit holds no
 /// equality application, in the order the emitter holds them.
-fn equality_file(
-    compiled: &EmittedPackageInputs,
-    _request: &CheckedHandoffRequest,
-    package: &filament_contract_model::CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
-) -> Result<Vec<u8>, Error> {
-    emission_equality_file(compiled.emitted.emission(), package, budget, limits)
-}
-
 fn emission_equality_file(
     emission: &fsl_package_base::Emission,
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    limits: fsl_package_base::NativeJoinLimits,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<Vec<u8>, Error> {
     let unnameable = |what: String| Error::Unnameable { what };
-    fsl_package::equality_witness(emission, package, budget)
-        .map_err(|error| match limits.refusal(error, budget) {
-            Some(denial) => Error::NativeJoinExhausted(Box::new(denial)),
-            None => unnameable("equality adapter refused without a resource denial".to_owned()),
+    let (bounds, storage) = (exec.bounds(), exec.storage().budget());
+    fsl_package::equality_witness(emission, package, bounds, storage)
+        .map_err(|error| match error.into_stop() {
+            Ok(stop) => Error::Stopped(stop),
+            Err(error) => unnameable(format!("equality file: {error}")),
         })?
-        .to_bytes(package)
-        .map_err(|refused| unnameable(format!("equality file: {refused}")))
+        .to_bytes(package, bounds, storage)
+        .map_err(|refused| match refused {
+            fsl_package::EqualityFileRefusal::Stopped(stop) => Error::Stopped(stop),
+            other => unnameable(format!("equality file: {other}")),
+        })
 }
 
 /// The exact input bytes under `sources/` and `models/`.
 #[implements("FR-517-AC-34", "FR-517-AC-35")]
 fn insert_inputs(
-    files: &mut tree::Files,
+    files: &mut tree::Files<'_>,
     compiled: &EmittedPackageInputs,
     source: &Path,
     command_source_file: Option<&str>,
 ) -> Result<(), Error> {
     let unit_file = source_file::unit_file(source, command_source_file)?;
-    files.insert(&unit_file, compiled.source.clone())?;
+    files.copy(&unit_file, &compiled.source)?;
     for library in &compiled.libraries {
-        files.insert(
+        files.copy(
             &source_file::library_file(&library.path)?,
-            library.bytes.clone(),
+            &library.bytes,
         )?;
     }
     for (index, model) in compiled.models.iter().enumerate() {
-        files.insert(&format!("models/{index}.json"), model.clone())?;
+        files.copy(&format!("models/{index}.json"), model)?;
     }
     Ok(())
 }
@@ -857,27 +987,44 @@ fn insert_inputs(
 #[ix_trace_rs::implements("NFR-141-AC-10")]
 pub fn evidence(request: &CheckedHandoffRequest) -> Result<CheckedPackageEvidence, Error> {
     let parser = fsl_cst::ParserContext::new();
-    read_evidence(&package_inputs::compile(&parser, &request.emit)?)
+    let exec = request.execution();
+    let compiled = package_inputs::compile(&parser, &request.emit, &exec)?;
+    acquire_evidence(&compiled, &exec).map(|(evidence, _)| evidence)
 }
 
 /// The compiler's evidence, the domain package documents the writer holds,
 /// and the admitted package of every library the unit imports.
 fn read_evidence(compiled: &EmittedPackageInputs) -> Result<CheckedPackageEvidence, Error> {
-    acquire_evidence(compiled).map(|(evidence, _)| evidence)
+    // A read of a handoff directory takes no cancellation handle.
+    let bounds = route_bounds(&filament_exact::Cancel::new());
+    let exec = fsl_replay_spine::route::route_exec(&bounds);
+    acquire_evidence(compiled, &exec).map(|(evidence, _)| evidence)
+}
+
+/// The bounds of a handoff route: the default value limits over `cancel`.
+fn route_bounds(cancel: &filament_exact::Cancel) -> filament_exact::Bounds {
+    fsl_replay_spine::route::route_bounds(fsl_replay_base::limits::default_value_limits(), cancel)
 }
 
 #[implements("FR-640-AC-17")]
 fn acquire_evidence(
     compiled: &EmittedPackageInputs,
+    exec: &fsl_foundation::exec::Exec<'_>,
 ) -> Result<(CheckedPackageEvidence, BTreeMap<String, DependencyArtifact>), Error> {
+    use fsl_semantics::model::intake::ReadFailure;
     let (documents, original_bytes) = fsl_model_intake::package_input_with_original_bytes(
         compiled.models.iter().map(Vec::as_slice),
+        exec.bounds(),
+        exec.storage().budget(),
     )
-    .map_err(|refused| Error::Unnameable {
-        what: format!(
-            "domain package documents: {} ({}): {}",
-            refused.code, refused.cause, refused.detail
-        ),
+    .map_err(|failure| match failure {
+        ReadFailure::Refused(refused) => Error::Unnameable {
+            what: format!(
+                "domain package documents: {} ({}): {}",
+                refused.code, refused.cause, refused.detail
+            ),
+        },
+        ReadFailure::Stopped(stop) => Error::Stopped(stop),
     })?;
     let mut evidence = compiled.emitted.evidence().clone();
     supply_documents(&mut evidence, &documents, &original_bytes, "the unit")?;
@@ -1000,14 +1147,21 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
                 out: None,
             },
             corpus: checked_handoff::Corpus::None,
-            native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 28),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1 << 28,
+            ),
         };
         let handoff = directory.path().join("handoff");
         checked_handoff::write(&request, &handoff)
             .expect("the protocol writes its dependency artifacts");
         let compiled = checked_handoff::compile(&handoff)
             .expect("the explicit source entry recompiles the same protocol");
-        let emission = compiled.compiled.emitted.emission();
+        let emission = compiled.compiled.emitted.shared_emission();
         let read = fsl_package::read_evaluation_emission(
             compiled.checked(),
             emission,
@@ -1018,7 +1172,10 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
             fsl_package::SourceWitnessSupplier::new(emission),
         )
         .expect("the same admitted closure supplies the source evaluation view");
-        let view = read.evaluation_view().expect(
+        let (bounds, storage) = read
+            .effective_limits()
+            .execution_resources(&filament_exact::Cancel::new());
+        let view = read.evaluation_view(&bounds, &storage).expect(
             "imported predicates in event and finish slots project through their own package",
         );
         assert!(view.is_reader_backed());
@@ -1030,17 +1187,26 @@ predicate Ready using v (ready: Boolean): Boolean { ready }
 mod message_tests {
     use super::Error;
     use filament_contract_model::{
-        CheckedPackageHostAllocationFailed, CheckedPackageRefusal, CheckedPackageRefusalCause,
-        CheckedPackageRefusalCode, NativeJoinLocus, NativeJoinLocusSource, PackageReadStage,
+        CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
+        CheckedPackageRefusalData, CheckedPackageRefusalLocation,
     };
 
-    /// The reader's refusal and a host allocation failure name the refusal
-    /// and the read stage in words, with no `Debug` structure of either.
+    /// The reader's refusal and a bounded stop keep their typed messages
+    /// without exposing a debug structure of the refusal.
     #[test]
-    fn reader_refusal_and_allocation_messages_carry_no_debug_text() {
-        let refusal = Error::ReaderRefused(Box::new(CheckedPackageRefusal {
+    fn reader_refusal_and_bounded_stop_keep_their_messages() {
+        let bounds = fsl_replay_spine::route::route_bounds(
+            fsl_replay_base::limits::default_value_limits(),
+            &filament_exact::Cancel::new(),
+        );
+        let storage = filament_exact::StorageBudget::new(filament_exact::StorageClass::Builder, 1 << 24);
+        let refusal = Error::ReaderRefused(Box::new(
+            CheckedPackageRefusal::from_data(CheckedPackageRefusalData {
             code: CheckedPackageRefusalCode::InvalidPackage,
-            loci: vec![],
+            loci: vec![CheckedPackageRefusalLocation {
+                path: None,
+                source_region: None,
+            }],
             cause: Some(CheckedPackageRefusalCause::StaleNodeKey),
             locus: None,
             contract_version: None,
@@ -1050,27 +1216,22 @@ mod message_tests {
             type_argument_detail: None,
             selected_function_name: None,
             clause_occurrence: None,
-        }))
+        }, &bounds, &storage)
+            .expect("the refusal fits test storage"),
+        ))
         .to_string();
         assert_eq!(
             refusal,
             "the reader refused the emitted package: a package member fails validation \
              (cause stale-node-key)"
         );
-        let allocation = Error::ReaderHostAllocationFailed(CheckedPackageHostAllocationFailed {
-            stage: PackageReadStage::SourceMap,
-            locus: NativeJoinLocus {
-                source: NativeJoinLocusSource::Package,
-                form: "source-map",
-            },
-            requested: 64,
-            consumed: 128,
+        let stop = Error::Stopped(filament_exact::Stop::Cancelled {
+            cause: filament_exact::CancelCause::Requested,
         })
         .to_string();
         assert_eq!(
-            allocation,
-            "host allocation failed while reading the package source map: requested 64 bytes \
-             after 128 bytes were admitted"
+            stop,
+            "handoff preparation stopped: Cancelled { cause: Requested }"
         );
     }
 }

@@ -51,7 +51,7 @@ Original native declarations, exact domain-package model declarations
 predicate arguments and immutable capture/anchor environments; checked values
 and their original source correspondence; validated finite sequences or declared
 population views with independently supplied membership/completeness authority;
-and caller-configured finite checking and execution budgets.
+and caller-configured finite stage, value and storage limits.
 
 A typed expression, emitted graph or successful independent wire read is not a
 validated runtime input. Population declarations come from the admitted domain
@@ -62,9 +62,10 @@ interface, not an additional observation store.
 
 Located checked predicates/calls and compiled query records preserving the
 original identities, followed by exact query values or Boolean predicate values
-when execution completes. Refused, unsupported and resource-incomplete stages
-retain their distinct dispositions without exposing an unfinished value as a
-completed result or treating inability to evaluate as a logical violation.
+when execution completes. Refusal, unsupported capability, unavailable input,
+typed limit stop, deadline and cancellation retain distinct dispositions without
+exposing an unfinished value as a completed result or treating inability to
+evaluate as a logical violation.
 
 ## Behavior
 
@@ -86,20 +87,20 @@ was never entered; it cannot hide invalid input.
 
 For `contains`, `forall` and `exists`, the evaluator SHALL return a decisive
 completed result only when it encounters that decisive occurrence before any
-incomplete, refused or exhausted occurrence in source order.
+typed stop or refusal in source order.
 
 For `contains`, `forall` and `exists`, the evaluator SHALL skip every occurrence
 after a decisive completed result without allowing unavailable skipped data to
 replace that result.
 
 For `filter`, `map`, `count` and `sum`, the evaluator SHALL stop at the first
-incomplete or exhausted occurrence in source order and discard every partially
+typed value or storage stop in source order and discard every partially
 materialized output and aggregate.
 
-For every query, the evaluator SHALL retain the first runtime incomplete or
-exhausted outcome actually encountered after input validation without evaluating
-later occurrences to select a different cause. A defensive evaluator refusal
-terminates immediately and identifies the violated admitted invariant.
+For every query, the evaluator SHALL retain the first typed stop actually
+encountered after input validation without evaluating later occurrences to
+select a different cause. A defensive evaluator refusal terminates immediately
+and identifies the violated admitted invariant.
 
 The evaluator SHALL use the following results and stopping rules for the eight query forms.
 
@@ -127,15 +128,17 @@ requirement, not removal of that case from the selected language.
 
 If a required sequence, population member or completeness premise is unavailable, then the evaluator SHALL return an unavailable/incomplete input disposition without substituting an empty domain or a successful aggregate.
 
-The language pipeline SHALL charge checking, predicate-call expansion, actual traversal and retained output against each stage's finite caller-configured budgets before performing the corresponding work.
+The language pipeline SHALL apply each stage's caller-configured finite limits to checking, predicate expansion, traversal and retained output. Stage-local counts remain owned by their stages; value and storage limits report the owning setting, bound and needed amount.
 
-If the next charged operation exceeds the run's admitted budget, then the language pipeline SHALL retain resource incompleteness without returning an unfinished query value as complete.
+If a value or storage limit is reached, the language pipeline SHALL return its typed stop without returning an unfinished query value as complete. A deadline or cancellation SHALL retain its own typed cause.
 
-Checking accounting follows [FR-040](FR-040-check-composed-values.md); runtime
-accounting must expose its own caller-configured limits and consumed work. A sequence's
+Checking limits follow [FR-040](FR-040-check-composed-values.md); runtime
+value and storage limits are named by their owning stages. A sequence's
 declared maximum is model meaning: the positive length bound its wrapper
-declares. Runtime sequences and filter results may be empty. Nested finite bounds do not waive total-work bounds.
-The stage does not select a new numerical hard limit by observing current code.
+declares. Runtime sequences and filter results may be empty. Each stage's finite
+count applies independently; a finite sequence bound does not replace a
+stage-local count or value/storage bound. The stage does not select a new
+numerical hard limit by observing current code.
 
 Predicate reuse supplies neither temporal/protocol family admission nor
 monitor-status truthiness. Graph navigation requires the separately selected
@@ -169,7 +172,7 @@ predicate or query body is checked and evaluated by
 | FR-046-AC-4 | Invalid requests or supplied values refuse before any query result. Empty inputs produce all eight declared identities; contains/exists/forall stop at their decisive occurrence and ignore later unavailable data, but propagate unavailable data encountered before a decision. Filter/map/count/sum visit each required occurrence and discard partial results on a runtime non-complete outcome. Maximum-admitted and bounded nested inputs retain occurrence order and duplicates. | Test (TC-127) |
 | FR-046-AC-5 | Wrong result unit/representation, a count domain omitting an admitted length, N=6 against the example Total, or an out-of-range sum prefix refuses despite an in-range observed final sum. Exact rational prefixes normalize before bounds without approximation; unsupported proof representations remain explicitly outstanding. | Test (TC-127, TC-1280) |
 | FR-046-AC-6 | Missing input, unknown required membership and missing completeness produce no successful total; an independently supplied complete counterpart evaluates without reconstructing missing members or consulting an ambient store. | Test (TC-128) |
-| FR-046-AC-7 | Zero, exact and one-step-insufficient caller budgets distinguish completed work from resource incompleteness for predicate expansion, nested traversal and retained output; retrying starts fresh accounting without changing the selected semantics or earlier immutable inputs. | Test (TC-128) |
+| FR-046-AC-7 | Zero, exact-bound and one-unit-over-limit cases distinguish completion from a typed value or storage stop for predicate expansion, nested traversal and retained output; each stop names the setting, bound and needed amount. A retry applies its newly supplied limits without changing selected semantics or earlier immutable inputs. | Test (TC-128) |
 | FR-046-AC-8 | Emitted calls/query records preserve original handles, binder scopes, type/unit selections and captures. Static compiler and admitted-artifact evaluation evidence remain separately identifiable; a passed earlier stage cannot stand in for an unexecuted later stage. | Test (TC-126, TC-127) |
 | FR-046-AC-9 | A predicate `isRect(s: Shape)` whose body is a `case` over `s` returns `true` for `Shape::Rect(2, 3)` and `false` for `Shape::Empty`; over a `Sequence<Shape>` holding `Shape::Empty, Shape::Rect(2, 3), Shape::Rect(2, 3)`, `contains` of `Shape::Rect(2, 3)` is `true`, `filter` by `isRect` keeps both `Rect` occurrences in order, and `count` by `isRect` is 2. | Test (TC-833) |
 
@@ -182,7 +185,7 @@ emission and [FR-383](FR-383-emit-a-checked-protocol-as-v2-protocol-nodes.md)
 owns protocol-node emission;
 [FR-049](FR-049-admit-composed-evaluation-inputs.md) owns runtime input
 validation and the result interface; [NFR-009](../non-functional/NFR-009-bound-composed-evaluation.md)
-owns runtime accounting.
+owns runtime value and storage limits.
 The admitted domain package declares populations; the observation contract
 supplies concrete members, membership and completeness. A missing declaration or
 observation fact is an explicit prerequisite, not permission to fabricate it

@@ -4,7 +4,7 @@
 /// What a letters seam reports for an atom's footprint.
 pub(crate) type Reads = Result<
     std::collections::BTreeSet<fsl_semantics::model::footprint::SymbolicLocation>,
-    fsl_semantics::model::footprint::FootprintRefusal,
+    fsl_semantics::model::footprint::FootprintDerivationError,
 >;
 
 /// The footprint a letters seam reports when its run selects no
@@ -22,12 +22,15 @@ macro_rules! unguarded {
             &self,
             _instance: &fsl_eval::model_subject::ModelInstance,
             _state: &fsl_eval::simulation::model::ModelSimState,
-            _meter: &mut filament_exact::Meter,
+            _ctx: &mut fsl_eval::context::EvalContext<'_>,
         ) -> Result<fsl_eval::temporal::AtomReading, fsl_eval::model_subject::AtomStop> {
             unreachable!("an unguarded clause has no activation condition")
         }
 
-        fn activation_reads(&self) -> $crate::letters::Reads {
+        fn activation_reads(
+            &self,
+            _ctx: &fsl_eval::context::EvalContext<'_>,
+        ) -> $crate::letters::Reads {
             unreachable!("an unguarded clause has no activation condition")
         }
     };

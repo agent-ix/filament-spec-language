@@ -75,7 +75,7 @@ identity.
 
 No other member is in the preimage. The bindings, the generated outcome,
 the package identity, the function's
-qualified name, the accounting and stage limits and every source region are
+qualified name, the owner-specific limits and stage limits and every source region are
 outside it; they belong to the claim, not to its obligation (Retained claim
 inputs). The function's result type, body and owner are bound through
 `node`, whose structural key changes whenever its owner, declaration path, role or ordinal changes.
@@ -102,7 +102,7 @@ derives none of them.
 | The occurrence key | `FunctionSite.declaration` | The request's `replay.occurrence_key` |
 | The obligation identity | `FunctionSite.value_parity.obligation_identity` | The request's `obligation_identity` |
 | The bindings `b` | The argument vector the generated code was run at, each value keyed by the parameter node id `FunctionSite.parameters` pairs with its parameter | The request's `source`, a `ReplaySource::Input` of one `CanonicalAssignment` per declared parameter |
-| The accounting and stage limits | The producer's replay configuration | The request's accounting and `stage_limits` members (FR-255) |
+| The owner-specific value-size, search, live-occurrence, storage and deadline limits | The producer's replay configuration | The request's owner-specific limits and independent `stage_limits` members (FR-255) |
 | The supplied-value ceilings: admission work A, conversion work H and the numeric magnitude bound B | The producer's replay configuration, each omitted ceiling resolved to its published default (A and H 16777216 units, B 4096 bits, FSpec FR-323, FSL FR-277) | The request's complete effective `limits.supplied` object |
 | The state environment | Fixed by the form: the empty state environment (no anchors, values, populations, frames or captures) | The request's `state_environment` |
 | The object environment | Fixed by the form: none | The request's object environment, absent |
@@ -138,13 +138,13 @@ value-parity claims the same empty list as a package that selects
 none.
 
 The supplied-value ceilings are retained because they decide whether the
-replay reaches the call: A and H bound admission and conversion work, and B
+replay reaches the call: A and H bound discrete admission and conversion
+event counts, and B
 bounds the bit length of each operand of a supplied value-in-domain
 comparison (FSpec FR-323 rule 5: the value and the declared lower and upper
 endpoints of a bounded `Int` or `Rational` parameter). A binding whose
-operand exceeds B stops before the call with the FR-277 limit cause for
-`supplied.numeric_magnitude_bits`, which `replay_value_parity` settles
-`Incomplete` (`PreCallIncomplete`), not as an input refusal. A parameter of
+operand exceeds B stops before the call with the common `StopRecord` naming
+`supplied.numeric_magnitude_bits`, its bound and needed amount. A parameter of
 the unbounded type `Integer` has no value-in-domain comparison, so B does
 not limit its bindings; B changes the outcome only of a claim with a
 bounded numeric parameter. All three ceilings are bound into the claim
@@ -175,7 +175,7 @@ and nothing else:
 | `package_id` | `CallSite.package_id` |
 | `sources` | The `RawSourceRef` of every source the package was compiled from, as the request's package reference names them |
 | `profile_selections` | The empty list, as in the table above, whatever entries the package's `profile_selections` holds |
-| `run_limits` | The request's accounting limits (`ScalarLimitsV1`): there is no proving run, and these are the limits FSL's exact evaluation runs under. The supplied-value ceilings are not a packet member; they travel in the request's `limits.supplied` only |
+| `evaluation_limits` | The request's owner-specific value-size, search, live-occurrence, storage and deadline bounds under which FSL evaluates the function; no evaluator work total or accounting version is carried. The supplied-value bounds are named value-size fields in the request |
 | `declared_domains` | The empty list |
 | `backend` | The generator identity |
 | `trace_position` | Present with the value none (`Some(None)`): a function claim has no trace position |
@@ -190,7 +190,7 @@ from the admitted envelope carries the same members.
 `replay_value_parity` takes the request, the `ValueClaim` and the
 `ReplayLimits`. Its `claim()` holds the obligation identity, the complete
 raw `package`, the `function` target, the occurrence key, the `source`, the
-effective accounting limits, the effective supplied-value ceilings (A, H
+effective owner-specific value-size, search, live-occurrence and storage limits, the effective supplied-value ceilings (A, H
 and B), and the generated outcome. The package is retained even on a refusal;
 reading its descriptor is not native admission. It retains the original locked
 source labels, dependency selections and clause-profile entries as values,
@@ -198,8 +198,8 @@ without a package hash or a source-content identity gate. The byte provision
 supplies the genuine fresh recompile under FR-098; FR-098-AC-3's retired
 staleness check has no replacement. The request's semantic profile selections
 are fixed empty by the form, and replay refuses a request carrying any
-(Behavior); the stage limits enter the claim through the effective accounting
-limits. The proof bounds and declared domains and the empty state and object
+(Behavior); stage limits remain independent request settings. The proof
+bounds and declared domains and the empty state and object
 environments are fixed by the form, and no environment is read by the
 call, so neither can change an outcome. The generator
 identity is provenance, as on every replay request, and is not a member
@@ -261,8 +261,8 @@ are equal, whatever their results read.
   the empty list with `ReplayRefusal::UnusedProfileSelections`
   (`invalid_runtime_input`/`unknown-member`), holding the request's
   selections in request order. It SHALL refuse so whatever the package and
-  the bindings are, read no byte-provision entry and make no call and no
-  charge. The refusal's display text SHALL be exactly
+  the bindings are, read no byte-provision entry and make no function call.
+  The refusal's display text SHALL be exactly
   ``invalid_runtime_input/unknown-member: `profile_selections` is supplied
   for a function-value parity claim, which has no proving run`` on one
   line. It settles `Inconclusive(ReplayRefused(invalid_runtime_input))` with
@@ -274,7 +274,7 @@ are equal, whatever their results read.
   occurrence (its node, role `declaration`, ordinal 0) by node, role and
   ordinal. A different key SHALL refuse `ReplayRefusal::ClaimOccurrence`
   (`missing_declaration`/`missing-name`) naming the request's occurrence
-  key and the selected function, before any call and with no charge.
+  key and the selected function, before recompilation or function call.
 - Each refusal of these checks SHALL settle
   `Inconclusive(ReplayRefused(code))` with the claim identity carried
   unchanged, as every FR-357 refusal does.
@@ -282,7 +282,7 @@ are equal, whatever their results read.
   `claim()`: the request's obligation identity, its `package_id` as
   supplied, its `function` target as sent (absent for another target), its
   occurrence key as sent (absent when the request carries none), its
-  `source` as supplied, its effective accounting limits, its effective
+  `source` as supplied, its effective owner-specific limits, its effective
   `limits.supplied` ceilings (each omitted ceiling resolved to its
   published default, so an omitted B and a stated 4096 are one claim), and
   the `ValueClaim`'s generated outcome.
@@ -305,16 +305,16 @@ are equal, whatever their results read.
 |----|----------|--------------|
 | FR-484-AC-1 | `value_parity_obligation` returns a preimage with exactly four members: `arguments`, `node`, `occurrence_key` and `subject_kind`; structural equality matches `{arguments: [(P1, 0, T1), (P2, 1, T2)], node: F, occurrence_key: {ordinal: 0, role: declaration}, subject_kind: function-value-parity}` for distinct node keys `F`, `P1`, `T1`, `P2` and `T2`. | Test (TC-1252) |
 | FR-484-AC-2 | For that preimage, `arguments` has one entry per parameter in declaration order, each entry has exactly `parameter`, `position` and `type`; a zero-parameter function has an empty list, and reversing two declared parameters changes the identity. | Test (TC-1252) |
-| FR-484-AC-3 | Changing `node` or any argument entry's `parameter`, `position` or `type`, or adding/removing an argument, changes the identity; a position that differs from the argument's list index is refused. No other member, including bindings, generated outcome, package identity, qualified name, accounting, limits or source regions, appears in the preimage, and it has no `obligation_kind`. | Test (TC-1252) |
+| FR-484-AC-3 | Changing `node` or any argument entry's `parameter`, `position` or `type`, or adding/removing an argument, changes the identity; a position that differs from the argument's list index is refused. No other member, including bindings, generated outcome, package identity, qualified name, limits or source regions, appears in the preimage, and it has no `obligation_kind`. | Test (TC-1252) |
 | FR-484-AC-4 | Over a unit declaring `function inc using v(x: Int[0, 9]): Integer pure { x + 1 }`, `function add using v(x: Int[0, 9], y: Int[0, 9]): Integer pure { x + y }` and `function small using v(x: Int[0, 9]): Boolean pure { x < 3 }`, `call_site` returns for `inc` and `add` a `value_parity` whose `preimage.node` is `FunctionSite.function`, whose arguments are `FunctionSite.parameters`' node ids in declared order, each entry's `type` equal to the `semantic_type` key on its compiled-package parameter node, and whose `obligation_identity` equals, by tuple equality, that four-member preimage written out independently from the package's node keys; for `small` it returns `value_parity` as `None`. | Test (TC-1252) |
 | FR-484-AC-5 | A value-parity request for `inc` built only from AC-4's retained inputs (the `CallSite` package reference, `inc`'s `QualifiedName`, `FunctionSite.declaration`, `value_parity.obligation_identity`, one `Input` assignment of `x` = 3 keyed by its `FunctionSite` node id, the limits) replays with `ValueClaim { generated: 4 }` to `Agrees` and with `generated: 5` to `Diverged`, each report's `claim()` holding every retained input unchanged. | Test (TC-1252) |
 | FR-484-AC-6 | **RETIRED (staleness check withdrawn).** The replay no longer recomputes the preimage identity and compares it with the request's `obligation_identity`; no FSL check could fail on it. The criterion has no subject. | Test (TC-1252), retired |
-| FR-484-AC-7 | AC-5's request with the occurrence key replaced by `add`'s `declaration` occurrence, by the `expression` occurrence of `inc`'s `x + 1` application, or by (`inc`'s node, `declaration`, 1) refuses `ClaimOccurrence` (`missing_declaration`/`missing-name`) naming that key and `inc`, before any call and with no charge; for `small` it refuses `NotAValueFunction` instead. | Test (TC-1252) |
+| FR-484-AC-7 | AC-5's request with the occurrence key replaced by `add`'s `declaration` occurrence, by the `expression` occurrence of `inc`'s `x + 1` application, or by (`inc`'s node, `declaration`, 1) refuses `ClaimOccurrence` (`missing_declaration`/`missing-name`) naming that key and `inc`, before recompilation or function call; for `small` it refuses `NotAValueFunction` instead. | Test (TC-1252) |
 | FR-484-AC-8 | Two `inc` claims that differ only in the occurrence key carry their own key unchanged on `Agrees`, `Diverged` and `RefusedInput`, and their `claim()` values are unequal. (The generated-content identity half of this criterion is removed: a `ValueClaim` holds the generated outcome only.) | Test (TC-1252) |
-| FR-484-AC-9 | Over AC-4's unit with `function grow using v(n: Integer): Integer pure { n + 1 }` added, the `WitnessPacket<NoPayload>` for `inc` at `x` = 3 and for `grow` at `n` = 41, each filled by "The input-arm packet" from `call_site` (`clause_node` = `FunctionSite.function`, `occurrence_key` = `FunctionSite.declaration`, `obligation_identity` = `value_parity.obligation_identity`, `profile_selections` = `[]`, `run_limits` = the request's accounting limits, `declared_domains` = `[]`, `backend` = the driver's generator identity, `generator-under-test` in the test, `trace_position` = none, `source` = `Input`), reconstructs through `WitnessEnvelope::reconstruct`; every member round-trips exactly; the request built from the admitted envelope replays `grow` against generated 42 to `Agrees` and `inc` against 5 to `Diverged`. | Test (TC-1252) |
-| FR-484-AC-10 | Over AC-9's unit with `function wide using v(m: Int[0, 2199023255552]): Integer pure { m + 1 }` added (the upper bound is 2^41), the request for `wide` at `m` = 2^40 (1099511627776, a 41-bit value), retained with B 4096, replays against generated 1099511627777 to `Agrees`; the same request with B 40 settles `PreCallIncomplete`, which is `Incomplete(ResourceExhausted)`, with the limit cause naming `supplied.numeric_magnitude_bits` and limit 40, and no outcome compared, and its `claim()` differs from the first only in B; the same request with B omitted has a `claim()` equal to the first; AC-9's `grow` request at `n` = 2^40 with B 40 is admitted (an unbounded `Integer` has no value-in-domain comparison) and replays against 1099511627777 to `Agrees`; and two `wide` claims differing only in A or only in H are unequal. | Test (TC-1252) |
+| FR-484-AC-9 | Over AC-4's unit with `function grow using v(n: Integer): Integer pure { n + 1 }` added, the `WitnessPacket<NoPayload>` for `inc` at `x` = 3 and for `grow` at `n` = 41, each filled by "The input-arm packet" from `call_site` (`clause_node` = `FunctionSite.function`, `occurrence_key` = `FunctionSite.declaration`, `obligation_identity` = `value_parity.obligation_identity`, `profile_selections` = `[]`, `evaluation_limits` = the request's owner-specific evaluation bounds, `declared_domains` = `[]`, `backend` = the driver's generator identity, `generator-under-test` in the test, `trace_position` = none, `source` = `Input`), reconstructs through `WitnessEnvelope::reconstruct`; every member round-trips exactly; the request built from the admitted envelope replays `grow` against generated 42 to `Agrees` and `inc` against 5 to `Diverged`. | Test (TC-1252) |
+| FR-484-AC-10 | Over AC-9's unit with `function wide using v(m: Int[0, 2199023255552]): Integer pure { m + 1 }` added (the upper bound is 2^41), the request for `wide` at `m` = 2^40 (1099511627776, a 41-bit value), retained with B 4096, replays against generated 1099511627777 to `Agrees`; the same request with B 40 stops before comparison with the common `StopRecord` naming `supplied.numeric_magnitude_bits`, bound 40 and needed amount, and its `claim()` differs from the first only in B; the same request with B omitted has a `claim()` equal to the first; AC-9's `grow` request at `n` = 2^40 with B 40 is admitted (an unbounded `Integer` has no value-in-domain comparison) and replays against 1099511627777 to `Agrees`; and two `wide` claims differing only in A or only in H are unequal. | Test (TC-1252) |
 | FR-484-AC-11 | Over the unit `UC` (TC-1252: the ConfigVersion model, the temporal profile `filament.temporal.infinite-trace/v1` and the protocol profile `filament.protocol.finite-global/v1` selected, the temporal clause `ReachesTwo`, the protocol `Flow` and `inc`), the emitted package's `profile_selections` holds exactly the two entries whose RFC 8785 texts are `{"definition":{"authority":"agent-ix","identity":"filament.temporal.infinite-trace/v1"},"role":"temporal_profile"}` and `{"definition":{"authority":"agent-ix","identity":"filament.protocol.finite-global/v1"},"role":"protocol_profile"}`; the `WitnessPacket<NoPayload>` for `inc` at `x` = 3, filled by "The input-arm packet", has `profile_selections` `[]`, reconstructs through `WitnessEnvelope::reconstruct`, and the request built from the admitted envelope decodes (no `unknown_profile`/`unsupported-selection` refusal) and replays against generated 4 to `Agrees` and against 5 to `Diverged`, each `claim()` holding the `package_id` of `UC`; the same request for `inc` over AC-4's unit, whose package `profile_selections` is `[]`, carries the same `profile_selections` `[]`. | Test (TC-1252) |
-| FR-484-AC-12 | AC-5's request for `inc` with `profile_selections` `[ProfileSelection { profile: "filament.profile.v1", value: "x" }]` decodes, and `replay_value_parity` refuses it `UnusedProfileSelections` (`invalid_runtime_input`/`unknown-member`) holding that one selection, with the display text ``invalid_runtime_input/unknown-member: `profile_selections` is supplied for a function-value parity claim, which has no proving run``, before the recompile, with no call and no charge, and settles `Inconclusive(ReplayRefused(invalid_runtime_input))` with the claim identity carried unchanged; it refuses so with the generated outcome 4 and 5 alike, with `filament.profile.v1` the one member of FR-071's closed known set, a request whose selection names `filament.profile.unknown/v1` refuses at decode `unknown_profile`/`unsupported-selection` (FR-071-AC-10) and never reaches the entry; and the request carrying either profile entry of AC-11 mapped to a `ProfileSelection` (`profile` the entry's definition identity, `value` its role) refuses at decode `unknown_profile`/`unsupported-selection`. | Test (TC-1252) |
+| FR-484-AC-12 | AC-5's request for `inc` with `profile_selections` `[ProfileSelection { profile: "filament.profile.v1", value: "x" }]` decodes, and `replay_value_parity` refuses it `UnusedProfileSelections` (`invalid_runtime_input`/`unknown-member`) holding that one selection, with the display text ``invalid_runtime_input/unknown-member: `profile_selections` is supplied for a function-value parity claim, which has no proving run``, before recompilation or function call, and settles `Inconclusive(ReplayRefused(invalid_runtime_input))` with the claim identity carried unchanged; it refuses so with the generated outcome 4 and 5 alike, with `filament.profile.v1` the one member of FR-071's closed known set, a request whose selection names `filament.profile.unknown/v1` refuses at decode `unknown_profile`/`unsupported-selection` (FR-071-AC-10) and never reaches the entry; and the request carrying either profile entry of AC-11 mapped to a `ProfileSelection` (`profile` the entry's definition identity, `value` its role) refuses at decode `unknown_profile`/`unsupported-selection`. | Test (TC-1252) |
 | FR-484-AC-13 | AC-12's request with the `[("filament.profile.v1", "x")]` selection and its replay target replaced by `frame_operation` (`Config::ConfigVersion`, `attemptUpdate`) or by `state_clause` (`VersionAdvances`) refuses the FR-357-AC-20 replay-target refusal (`invalid_runtime_input`/`unknown-member` at `/replay/frame_operation` or `/replay/state_clause`, naming the target, the entry and the member `function`), not `UnusedProfileSelections`, before the recompile. | Test (TC-1252) |
 
 ## Dependencies

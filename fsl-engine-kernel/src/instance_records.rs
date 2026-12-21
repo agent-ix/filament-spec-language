@@ -135,9 +135,17 @@ impl<O> InstanceFold<O> {
 /// stop.
 #[implements("FR-621-AC-9", "FR-621-AC-23", "FR-621-AC-24", "FR-621-AC-25")]
 #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
+///
+/// # Errors
+/// The kernel stop comparing two proofs' time horizons under the caller's
+/// bounds.
+pub fn combine_instance_records<T: InstanceRecord>(
+    records: &[T],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<usize, filament_exact::Stop> {
     let Some(count) = NonZeroUsize::new(records.len()) else {
-        return 0;
+        return Ok(0);
     };
     let mut fold = InstanceFold::new(count);
     for (index, record) in records.iter().enumerate() {
@@ -151,8 +159,8 @@ pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
         }
     }
     match fold.finish() {
-        Ok(Combined::Refuted { outcome, .. } | Combined::NotProved { outcome, .. }) => outcome,
-        Ok(Combined::Stopped { index, .. }) => index,
+        Ok(Combined::Refuted { outcome, .. } | Combined::NotProved { outcome, .. }) => Ok(outcome),
+        Ok(Combined::Stopped { index, .. }) => Ok(index),
         Ok(Combined::Proved { proofs }) => {
             let proofs: Vec<_> = proofs
                 .into_iter()
@@ -166,9 +174,9 @@ pub fn combine_instance_records<T: InstanceRecord>(records: &[T]) -> usize {
                         })
                 })
                 .collect();
-            weakest(&proofs)
+            weakest(&proofs, bounds, storage)
         }
-        Err(UnfinishedFold) => 0,
+        Err(UnfinishedFold) => Ok(0),
     }
 }
 
@@ -209,9 +217,13 @@ fn narrow(kept: &mut Vec<usize>, wanted: impl Fn(usize) -> bool) {
 }
 
 #[implements("FR-621-AC-25")]
-fn weakest(proofs: &[(&ProofBasis, Certification, bool)]) -> usize {
+fn weakest(
+    proofs: &[(&ProofBasis, Certification, bool)],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<usize, filament_exact::Stop> {
     let Some(worst_certification) = proofs.iter().map(|(_, c, _)| weakness(*c)).max() else {
-        return 0;
+        return Ok(0);
     };
     let basis = |i: usize| proofs.get(i).map(|(basis, _, _)| *basis);
     let certification = |i: usize| proofs.get(i).map(|(_, certification, _)| *certification);
@@ -219,18 +231,18 @@ fn weakest(proofs: &[(&ProofBasis, Certification, bool)]) -> usize {
         .filter(|&i| certification(i).is_some_and(|c| weakness(c) == worst_certification))
         .collect();
     narrow(&mut kept, |i| basis(i).and_then(bound).is_some());
-    let bounds: Vec<_> = kept
+    let candidates: Vec<_> = kept
         .iter()
         .filter_map(|&i| basis(i).and_then(bound))
         .collect();
-    let steps: Vec<_> = bounds
+    let steps: Vec<_> = candidates
         .iter()
         .filter_map(|b| match b {
             Bound::Steps(n) => Some(*n),
             _ => None,
         })
         .collect();
-    let seconds: Vec<_> = bounds
+    let seconds: Vec<_> = candidates
         .iter()
         .filter_map(|b| match b {
             Bound::Seconds(n) => Some(*n),
@@ -244,16 +256,43 @@ fn weakest(proofs: &[(&ProofBasis, Certification, bool)]) -> usize {
             );
         }
     } else if steps.is_empty() {
-        if let Some(minimum) = seconds.iter().min() {
+        if let Some(minimum) = least_rational(&seconds, bounds, storage)? {
             kept.retain(
-                |&i| matches!(basis(i).and_then(bound), Some(Bound::Seconds(n)) if n == *minimum),
+                |&i| matches!(basis(i).and_then(bound), Some(Bound::Seconds(n)) if n == minimum),
             );
         }
     }
     narrow(&mut kept, |i| {
         proofs[i].2 || basis(i).is_some_and(|basis| matches!(basis, ProofBasis::Reduced { .. }))
     });
-    kept.first().copied().unwrap_or(0)
+    Ok(kept.first().copied().unwrap_or(0))
+}
+
+/// The least of `values` under the caller's bounds, `None` for none.
+fn least_rational<'r>(
+    values: &[&'r Rational],
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<Option<&'r Rational>, filament_exact::Stop> {
+    let mut least: Option<&Rational> = None;
+    for value in values {
+        let smaller = match least {
+            None => true,
+            Some(current) => match filament_exact::order_numbers(
+                filament_exact::OrderingOperator::Less,
+                filament_exact::OrderedOperands::Rationals(value, current),
+                bounds,
+                storage,
+            ) {
+                filament_exact::Outcome::Completed(smaller) => smaller,
+                filament_exact::Outcome::Stopped(stop) => return Err(stop),
+            },
+        };
+        if smaller {
+            least = Some(value);
+        }
+    }
+    Ok(least)
 }
 
 #[cfg(test)]
@@ -264,6 +303,33 @@ mod tests {
     use fsl_replay_base::proof_result::InconclusiveCause;
     use ix_trace_rs::trace;
     use std::collections::BTreeSet;
+
+    /// Generous bounds and a builder owner that stop nothing.
+    fn fixture() -> (filament_exact::Bounds, filament_exact::StorageBudget) {
+        use filament_exact::{Bounds, Cancel, StorageBudget, StorageClass, ValueLimits};
+        let bounds = Bounds::new(
+            ValueLimits {
+                integer_bits: 65_536,
+                decimal_digits: 65_536,
+                scale_expansion: 65_536,
+                text_input_bytes: 1_048_576,
+                text_scalars: 1_048_576,
+                normalized_scalars: 18_874_368,
+                unit_edges: 65_536,
+                value_occurrences: 1_000_000,
+            },
+            Cancel::new(),
+        );
+        let storage = StorageBudget::new(StorageClass::Builder, 1 << 20);
+        (bounds, storage)
+    }
+
+    /// The combined instance under the fixture bounds.
+    fn combine<T: InstanceRecord>(records: &[T]) -> usize {
+        let (bounds, storage) = fixture();
+        combine_instance_records(records, &bounds, &storage)
+            .expect("the fixture bounds stop nothing")
+    }
 
     struct Record { value: TerminalValue, state_constraint: bool }
 
@@ -281,7 +347,7 @@ mod tests {
             record(TerminalValue::Inconclusive(InconclusiveCause::NoInstance)),
             record(TerminalValue::Refuted),
         ];
-        assert_eq!(combine_instance_records(&records), 1);
+        assert_eq!(combine(&records), 1);
     }
 
     fn bounded(depth: u64) -> ProofBasis {
@@ -305,7 +371,7 @@ mod tests {
             record.state_constraint = state_constraint;
             record
         });
-        combine_instance_records(&records)
+        combine(&records)
     }
 
     #[trace("TC-3219", "FR-621-AC-25")]
@@ -317,10 +383,14 @@ mod tests {
         let witness = || ProofBasis::Witness {
             sources: vec![WitnessSource::Explored],
         };
+        let (bounds, storage) = fixture();
         let solver = ProofBasis::BoundedSolver {
             method: SolverMethod::FlowpipeOutwardRounded,
             horizon: SolverHorizon::new(
-                Rational::new(3_i64.into(), 1_i64.into()).expect("nonzero"),
+                Rational::from_parts(&3_i64.into(), &1_i64.into(), &bounds, &storage)
+                    .expect("nonzero"),
+                &bounds,
+                &storage,
             )
             .expect("a horizon"),
             jumps: 1,
@@ -447,7 +517,7 @@ mod tests {
                 certification: Certification::Certified,
             }),
         ];
-        assert_eq!(combine_instance_records(&records), 1);
+        assert_eq!(combine(&records), 1);
     }
 
     #[trace("FR-621-AC-25")]
@@ -463,7 +533,7 @@ mod tests {
                 certification: Certification::Uncertified,
             }),
         ];
-        assert_eq!(combine_instance_records(&records), 1);
+        assert_eq!(combine(&records), 1);
     }
 
     fn push_all(

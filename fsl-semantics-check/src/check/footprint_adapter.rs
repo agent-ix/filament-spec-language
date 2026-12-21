@@ -3,9 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::model::footprint::{
-    FootprintAdmission, FootprintBudget, FootprintDerivationError, FootprintGraph,
-};
+use crate::model::footprint::{FootprintAdmission, FootprintDerivationError, FootprintGraph};
 use filament_checked::CheckedNode;
 use ix_trace_rs::implements;
 
@@ -48,9 +46,8 @@ impl FootprintGraph for SourceCheckedGraph {
     fn footprint_dispatch_functions_with_budget(
         &self,
         application: CheckedNode<'_>,
-        budget: &mut dyn FootprintBudget,
+        admission: &FootprintAdmission<'_>,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
-        let admission = FootprintAdmission::new(budget);
         admission.work(1)?;
         let Some(application_key) = self.checked().node_key(application) else {
             return Ok(None);
@@ -72,10 +69,10 @@ impl FootprintGraph for SourceCheckedGraph {
             let mut functions = Vec::new();
             for (_, candidate) in decision.table.entries() {
                 admission.work(1)?;
-                insert_function(&mut functions, candidate.body(), &admission)?;
+                insert_function(&mut functions, candidate.body(), admission)?;
                 for function in candidate.precondition_clauses() {
                     admission.work(1)?;
-                    insert_function(&mut functions, *function, &admission)?;
+                    insert_function(&mut functions, *function, admission)?;
                 }
             }
             return Ok(Some(functions));

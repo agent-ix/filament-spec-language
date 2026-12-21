@@ -13,7 +13,7 @@ use crate::fill::CellStarts as _;
 use std::collections::{BTreeSet, VecDeque};
 
 use filament_contract_model::ClockConfiguration;
-use filament_exact::{Cancel, FieldValue, Value};
+use filament_exact::{FieldValue, Value};
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use fsl_analyze::model_check::{check_protocol, ModelCheckRefusal, ProtocolCheckRequest};
@@ -30,6 +30,7 @@ use fsl_replay::{
     ModelCheckOutcome, ModelStep, ModelTraceObservation, ReachedLimit, ResultLabel,
     TemporalCounterexample,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::FixtureNumberExt};
 use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
@@ -212,7 +213,8 @@ pub(crate) fn explore(body: &str, check: impl FnOnce(&ProtocolSystem<'_, Sc>, &E
 
 /// The JSON of `state`'s key.
 pub(crate) fn key_json(system: &ProtocolSystem<'_, Sc>, state: &Reached) -> Json {
-    let (bytes, _) = SubjectSystem::state_key(system, &state.state).expect("a key");
+    let (bytes, _) = SubjectSystem::state_key(system, &state.state, &crate::route::TestRoot::new().exec())
+        .expect("a key");
     json_of(&bytes)
 }
 
@@ -708,7 +710,7 @@ fn assert_changes_are_written(system: &ProtocolSystem<'_, Sc>, reached: &[Reache
     for state in reached {
         let pre = key_json(system, state);
         for (step, next) in &state.steps {
-            let footprint = system.footprint(&state.state, step).expect("a footprint");
+            let footprint = system.footprint(&state.state, step, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
             let (locations, model) = changes(&pre, &key_json(system, &reached[*next]));
             for location in &locations {
                 assert!(
@@ -756,7 +758,7 @@ fn footprint_at(
     step: &ProtocolTransition,
 ) -> Footprint {
     system
-        .footprint(&reached[at].state, step)
+        .footprint(&reached[at].state, step, &mut crate::route::TestRoot::new().exec())
         .expect("a footprint")
 }
 
@@ -952,8 +954,9 @@ fn a_closed_compensation_attempt_can_expire() {
             })
             .expect("the root joins after the commit while compensation is at its first attempt");
         assert_eq!(kinds(reached, at), [StepKind::CExpire]);
-        let blocked =
-            SubjectSystem::blocked(system, &reached[at].state, &[]).expect("blocked threads");
+        let blocked = SubjectSystem::blocked(
+            system, &reached[at].state, &[], &mut crate::route::TestRoot::new().exec(),
+        ).expect("blocked threads");
         let [root] = blocked.as_slice() else {
             panic!("the root alone waits, got {blocked:?}");
         };
@@ -1015,7 +1018,7 @@ fn a_prefix_through_a_compensation_replays() {
         .collect();
     assert!(kinds(&reached, ended).is_empty());
     let transitions: Vec<_> = prefix.iter().map(|step| &step.transition).collect();
-    let blocked = SubjectSystem::blocked(&system, &reached[ended].state, &transitions)
+    let blocked = SubjectSystem::blocked(&system, &reached[ended].state, &transitions, &mut crate::route::TestRoot::new().exec())
         .expect("blocked threads");
     let [root] = blocked.as_slice() else {
         panic!("the root alone waits, got {blocked:?}");
@@ -1165,29 +1168,40 @@ type StateSteps = (Vec<Json>, Vec<(Vec<Location>, bool)>);
 /// states met again under a known key.
 fn assert_keys_determine_successors(system: &ProtocolSystem<'_, Sc>) -> usize {
     use fsl_eval::simulation::TransitionSystem;
-    let key = |state: &fsl_eval::simulation::protocol::ProtocolState<Sc>| {
-        SubjectSystem::state_key(system, state).expect("a key").0
-    };
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut known: std::collections::BTreeMap<Vec<u8>, Successors> =
         std::collections::BTreeMap::new();
-    let mut pending = system.try_initial().expect("initial states settle");
+    let mut pending = system
+        .try_initial(&mut exec)
+        .expect("initial states settle");
     let mut again = 0;
     while let Some(state) = pending.pop() {
         let successors = system
-            .successors(&state)
+            .successors(&state, &mut exec)
             .expect("the state expands")
             .successors;
         let set: Successors = successors
             .iter()
-            .map(|(step, next)| (system.transition_key(step).expect("an identity"), key(next)))
+            .map(|(step, next)| {
+                (
+                    system.transition_key(step).expect("an identity"),
+                    SubjectSystem::state_key(system, next, &exec)
+                        .expect("a key")
+                        .0,
+                )
+            })
             .collect();
-        match known.get(&key(&state)) {
+        let state_key = SubjectSystem::state_key(system, &state, &exec)
+            .expect("a key")
+            .0;
+        match known.get(&state_key) {
             Some(earlier) => {
                 assert!(*earlier == set, "two states of one key step differently");
                 again += 1;
             }
             None => {
-                known.insert(key(&state), set);
+                known.insert(state_key, set);
                 pending.extend(successors.into_iter().map(|(_, next)| next));
             }
         }
@@ -1326,7 +1340,7 @@ fn a_location_outside_the_reads_changes_no_step() {
                     let mut identities = Vec::new();
                     let mut changed = Vec::new();
                     for (step, next) in &state.steps {
-                        let footprint = system.footprint(&state.state, step).expect("a footprint");
+                        let footprint = system.footprint(&state.state, step, &mut crate::route::TestRoot::new().exec()).expect("a footprint");
                         assert!(
                             !footprint.reads.iter().any(|read| matches!(
                                 read,
@@ -1427,25 +1441,36 @@ fn committed(reached: &[Reached], at: usize) -> usize {
 /// The first cend successors reached by a bounded breadth-first walk.
 fn bounded_cends(
     system: &ProtocolSystem<'_, Sc>,
-) -> Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>> {
-    use fsl_eval::simulation::TransitionSystem;
+) -> Result<
+    Option<Vec<(ProtocolTransition, ProtocolState<Sc>)>>,
+    fsl_eval::simulation::ExpansionStop,
+> {
+    use fsl_eval::simulation::{StateKeyError, TransitionSystem};
 
     const MAX_STATES: usize = 256;
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let mut queue: VecDeque<_> = system
-        .try_initial()
+        .try_initial(&mut exec)
         .expect("initial states settle")
         .into_iter()
         .collect();
     let mut seen = BTreeSet::new();
     while let Some(state) = queue.pop_front() {
-        let (key, _) = SubjectSystem::state_key(system, &state).ok()?;
+        let (key, _) = match SubjectSystem::state_key(system, &state, &exec) {
+            Ok(key) => key,
+            Err(StateKeyError::Stopped(stop)) => return Err(stop.into()),
+            Err(StateKeyError::Encoding(refusal)) => {
+                panic!("the reached state has no admitted key: {refusal:?}");
+            }
+        };
         if !seen.insert(key) {
             continue;
         }
         if seen.len() > MAX_STATES {
-            return None;
+            return Ok(None);
         }
-        let expansion = system.successors(&state).ok()?;
+        let expansion = system.successors(&state, &mut exec)?;
         let cends: Vec<_> = expansion
             .successors
             .iter()
@@ -1453,11 +1478,11 @@ fn bounded_cends(
             .cloned()
             .collect();
         if !cends.is_empty() {
-            return Some(cends);
+            return Ok(Some(cends));
         }
         queue.extend(expansion.successors.into_iter().map(|(_, next)| next));
     }
-    None
+    Ok(None)
 }
 
 /// FR-207-AC-5 (TC-652), FSpec FR-730-AC-1: a recovery predicate that
@@ -1488,7 +1513,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
             limits: stop_limits,
             ignore_memory_constraints: false,
         },
-        &filament_exact::Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the bounded protocol check is admitted");
     assert!(
@@ -1526,7 +1551,7 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
                 limits,
                 ignore_memory_constraints: false,
             },
-            &filament_exact::Cancel::new(),
+            &mut crate::route::TestRoot::new().exec(),
         )
         .expect("the limited protocol check is admitted")
     };
@@ -1550,7 +1575,9 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
     );
 
     let system = sc_system(&case.subject("Pay"));
-    let cends = bounded_cends(&system).expect("the bounded walk reaches a recovery step");
+    let cends = bounded_cends(&system)
+        .unwrap_or_else(|stop| panic!("the bounded walk stops: {stop:?}"))
+        .expect("the bounded walk reaches a recovery step");
     assert_eq!(cends.len(), 2, "one cend per recovery record");
     let outcomes: Vec<(String, String)> = cends
         .iter()
@@ -1561,10 +1588,11 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
             let [FieldValue::Present(Value::Integer(balance))] = record.slots() else {
                 panic!("recovery record contains its balance: {record:?}");
             };
-            let (bytes, _) = SubjectSystem::state_key(&system, next).expect("a state key");
+            let (bytes, _) = SubjectSystem::state_key(&system, next, &crate::route::TestRoot::new().exec())
+                .expect("a state key");
             let status = statuses(&json_of(&bytes));
             assert_eq!(status.len(), 1, "one registration status: {status:?}");
-            (balance.to_string(), status[0].clone())
+            (balance.fixture_to_string(), status[0].clone())
         })
         .collect();
     assert_eq!(
@@ -1579,10 +1607,10 @@ fn a_recovery_predicate_over_the_recovery_view_is_evaluated() {
         .find(|(transition, _)| {
             transition
                 .binder_record()
-                .is_some_and(|value| matches!(value, Value::Composite(record) if matches!(record.slots(), [FieldValue::Present(Value::Integer(balance))] if balance.to_string() == "1")))
+                .is_some_and(|value| matches!(value, Value::Composite(record) if matches!(record.slots(), [FieldValue::Present(Value::Integer(balance))] if balance.fixture_to_string() == "1")))
         })
         .expect("bal 1 produces the unrecovered successor");
-    let (bytes, _) = SubjectSystem::state_key(&system, &unrecovered.1)
+    let (bytes, _) = SubjectSystem::state_key(&system, &unrecovered.1, &crate::route::TestRoot::new().exec())
         .expect("the unrecovered successor has a state key");
     let status = statuses(&json_of(&bytes));
     assert_eq!(
@@ -1892,7 +1920,7 @@ fn requires_bound(attempts: &str) -> Vec<(Vec<u32>, DomainKind)> {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     match refused {
         Err(ModelCheckRefusal::RequiresBound(bound)) => bound
@@ -1905,7 +1933,14 @@ fn requires_bound(attempts: &str) -> Vec<(Vec<u32>, DomainKind)> {
                 other => panic!("a node domain, got {other:?}"),
             })
             .collect(),
-        _ => Vec::new(),
+        Ok(ModelCheckOutcome::Holds { .. }
+            | ModelCheckOutcome::HoldsReduced { .. }
+            | ModelCheckOutcome::Violated { .. }) => Vec::new(),
+        Ok(stopped @ ModelCheckOutcome::Stopped { .. }) => {
+            panic!("the bound check stopped instead of completing: {stopped:?}")
+        }
+        Ok(other) => panic!("expected a completed bound check, got {other:?}"),
+        Err(other) => panic!("expected a requires-bound refusal or completed check: {other:?}"),
     }
 }
 
@@ -1964,7 +1999,8 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
         protocol.obligations().compensations()[0].attempt_type(),
         protocol.obligations().compensations()[1].attempt_type()
     );
-    let domains = protocol_domains(protocol, &checked);
+    let domains = protocol_domains(protocol, &checked, fixture_bounds(), fixture_storage())
+        .expect("the fixture protocol domains fit");
     for (node, template) in [(&zeta, 0), (&alpha, 1)] {
         let attempt_type = protocol.obligations().compensations()[template].attempt_type();
         assert!(
@@ -1992,7 +2028,7 @@ fn an_attempt_type_is_bound_at_its_own_templates_node() {
             limits: ModelCheckLimits::default(),
             ignore_memory_constraints: false,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     );
     let Err(ModelCheckRefusal::RequiresBound(bound)) = refused else {
         panic!("an unenumerable attempt type requires a bound: {refused:?}");
@@ -2272,7 +2308,7 @@ fn compensation_environment_outcomes_need_no_operation_post_state() {
                 );
                 assert!(step.application().is_none());
                 let footprint = system
-                    .footprint(&reached[active].state, step)
+                    .footprint(&reached[active].state, step, &mut crate::route::TestRoot::new().exec())
                     .expect("the dispatch has a footprint without a post-state");
                 assert!(footprint
                     .enabling

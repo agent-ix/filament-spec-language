@@ -55,7 +55,7 @@ impl Lowering<'_> {
             input.form.node_kind.clone(),
             clauses,
         );
-        let declaration = identifiers([input.form.name.as_str()], &at)?;
+        let declaration = identifiers([input.form.name.as_str()], &at, self.exact())?;
         let node = self.insert_ref(
             &at,
             NodeTag::Extension,
@@ -65,7 +65,7 @@ impl Lowering<'_> {
             BodyTerm::Extension(term),
         )?;
         let key = require_admitted(node, &at)?;
-        self.record(key.clone(), OccurrenceRole::Declaration, at);
+        self.record(key.clone(), OccurrenceRole::Declaration, at)?;
         Ok(key)
     }
 
@@ -97,7 +97,7 @@ impl Lowering<'_> {
             Some(form) => NodeRef::from(self.scalar(form, location)?),
             None => self.type_ref(expected, location)?,
         };
-        self.record(expected_node, OccurrenceRole::Type, location.clone());
+        self.record(expected_node, OccurrenceRole::Type, location.clone())?;
         let root = body.root();
         let term = match literal_of(root) {
             Some((node, value)) => self.literal_as(node, value, expected, scalar)?,

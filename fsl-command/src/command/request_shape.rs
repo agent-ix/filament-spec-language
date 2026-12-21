@@ -390,7 +390,6 @@ fn evidence_member() -> serde_json::Value {
             "limits": {
                 "export.nodes": 100_000,
                 "export.output_bytes": 16_777_216,
-                "export.work_units": 16_777_216,
             },
             "source_package": {"identity": "contracts:counter", "version": "1"},
             "target_profile": "filament.output.tla2/v1",
@@ -534,12 +533,11 @@ const REPLAY: &[Entry] = &[
     required(crate::replay_request::MEMBERS[6], Shape::Leaf("\"fsl\"")),
     required(crate::replay_request::MEMBERS[7], Shape::Leaf("[]")),
     required(crate::replay_request::MEMBERS[8], Shape::Leaf("{}")),
-    required(crate::replay_request::MEMBERS[9], Shape::Leaf("{}")),
+    required(crate::replay_request::MEMBERS[9], Shape::Leaf("null")),
     required(crate::replay_request::MEMBERS[10], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[11], Shape::Leaf("null")),
-    required(crate::replay_request::MEMBERS[12], Shape::Leaf("[]")),
+    required(crate::replay_request::MEMBERS[11], Shape::Leaf("[]")),
     required(
-        crate::replay_request::MEMBERS[13],
+        crate::replay_request::MEMBERS[12],
         Shape::Leaf(
             "[{\"authority\":\"example\",\"bytes_path\":\"entry.fsl\",\"identity\":\"entry\"},{\"authority\":\"example\",\"bytes_path\":\"source-invocation.json\",\"identity\":\"replay-example-invocation\"},{\"authority\":\"example\",\"bytes_path\":\"source-pre.json\",\"identity\":\"replay-example-pre\"}]",
         ),

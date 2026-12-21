@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 
-use filament_exact::Rational;
+use crate::check::exact_ops::Exact;
 use fsl_forms::{BinaryOperator, ExprId, ExprNode, ExpressionForm, ExpressionSpans, SpanId};
 use fsl_foundation::Span;
 
@@ -32,7 +32,7 @@ pub(super) enum Kind {
 
 /// A lowered expression: its term, its kind, and the number of term nodes it
 /// holds (what a `let` substitution charges again).
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Lowered {
     pub(super) term: HybridTerm,
     pub(super) kind: Kind,
@@ -53,6 +53,14 @@ pub(super) enum Stop {
         /// The count the refused step would have reached.
         actual: u128,
     },
+    /// The kernel stopped an operation under the stage's bounds.
+    Stopped(filament_exact::Stop),
+}
+
+impl From<filament_exact::Stop> for Stop {
+    fn from(stop: filament_exact::Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 impl From<HybridCause> for Stop {
@@ -65,6 +73,9 @@ impl From<HybridCause> for Stop {
 pub(super) struct Meter<'a> {
     pub(super) used: &'a mut u64,
     pub(super) limit: u64,
+    /// The stage's bounded exact arithmetic, which copies and builds
+    /// constants.
+    pub(super) exact: Exact<'a>,
 }
 
 impl Meter<'_> {
@@ -163,12 +174,20 @@ pub(super) fn lower_at(
                         values.push(leaf(meter, HybridTerm::Boolean(*value), Kind::Boolean)?);
                     }
                     ExprNode::Integer(value) => {
-                        let constant = Rational::from_integer(value.clone());
+                        let exact = meter.exact;
+                        let value = value.to_integer(exact.bounds(), exact.storage())?;
+                        let constant = exact.of_integer(&value)?;
                         values.push(leaf(meter, HybridTerm::Constant(constant), Kind::Real)?);
                     }
                     ExprNode::Rational(numerator, denominator) => {
-                        let constant = Rational::new(numerator.clone(), denominator.clone())
-                            .map_err(|_| HybridCause::ZeroDenominator { span })?;
+                        let exact = meter.exact;
+                        let numerator = numerator.to_integer(exact.bounds(), exact.storage())?;
+                        let denominator =
+                            denominator.to_integer(exact.bounds(), exact.storage())?;
+                        if denominator.is_zero() {
+                            return Err(HybridCause::ZeroDenominator { span }.into());
+                        }
+                        let constant = exact.ratio(&numerator, &denominator)?;
                         values.push(leaf(meter, HybridTerm::Constant(constant), Kind::Real)?);
                     }
                     ExprNode::Name(name) => {
@@ -271,7 +290,12 @@ fn resolve(
         .find(|(binder, _)| binder == name)
     {
         meter.charge(value.size)?;
-        return Ok(value.clone());
+        let exact = meter.exact;
+        return Ok(Lowered {
+            term: value.term.checked_copy(exact.bounds(), exact.storage())?,
+            kind: value.kind,
+            size: value.size,
+        });
     }
     let missing = || {
         Stop::from(HybridCause::MissingName {

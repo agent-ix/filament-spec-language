@@ -145,7 +145,10 @@ fn identity_and_relationship_extent_forms_preserve_the_authored_fields() {
     let [AbstractionBindingForm::Object(object), AbstractionBindingForm::Relationship(relationship)] =
         &form.bindings[..]
     else {
-        panic!("one object and one relationship binding: {:?}", form.bindings);
+        panic!(
+            "one object and one relationship binding: {:?}",
+            form.bindings
+        );
     };
     assert_eq!(
         object.identity.as_ref().map(|field| field.text.as_str()),
@@ -162,8 +165,14 @@ fn identity_and_relationship_extent_forms_preserve_the_authored_fields() {
         [
             (fsl_forms::RelationshipSelectorKind::Source, "owner"),
             (fsl_forms::RelationshipSelectorKind::Target, "version"),
-            (fsl_forms::RelationshipSelectorKind::SourcePosition, "owner_index"),
-            (fsl_forms::RelationshipSelectorKind::TargetPosition, "version_index"),
+            (
+                fsl_forms::RelationshipSelectorKind::SourcePosition,
+                "owner_index"
+            ),
+            (
+                fsl_forms::RelationshipSelectorKind::TargetPosition,
+                "version_index"
+            ),
         ]
     );
 }
@@ -204,8 +213,14 @@ fn value_view_meaning_table_rows_are_table_driven() {
         ("integer", "Integer"),
         ("bounded integer", "Int[0, 9]"),
         ("Boolean", "Boolean"),
-        ("renamed record member", "Config::Metadata { member to \"details\"; }"),
-        ("renamed enum member", "Config::Status { member to \"ready\"; }"),
+        (
+            "renamed record member",
+            "Config::Metadata { member to \"details\"; }",
+        ),
+        (
+            "renamed enum member",
+            "Config::Status { member to \"ready\"; }",
+        ),
         ("scale", "Decimal[0, 9; 2, 4; nearest-even]"),
         ("unit", "Quantity<Config::metre>"),
         ("text profile", "Text[0, 64; unicode-scalars]"),

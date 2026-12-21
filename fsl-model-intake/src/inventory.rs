@@ -55,6 +55,9 @@ pub enum InventoryPackageFailure {
     /// FSL intake refused the validated Semantic IR document.
     #[error("package intake refused: {0:?}")]
     Intake(ModelRefusal),
+    /// The caller's bounds, cancellation or storage stopped intake.
+    #[error("package intake was stopped: {0:?}")]
+    Stopped(filament_exact::Stop),
 }
 
 /// The FR-056 package produced from one exact FCD inventory, with its
@@ -99,6 +102,8 @@ pub fn package_input_from_inventory(
     module_roots: &[PathBuf],
     intake_bytes: u64,
     cancel: &Cancel,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
 ) -> Result<InventoryPackage, InventoryPackageFailure> {
     let limits = agent_ix_extraction_frontend::Limits::declared()
         .map_err(InventoryPackageFailure::Limits)?;
@@ -175,7 +180,12 @@ pub fn package_input_from_inventory(
     let document = validate(document).map_err(InventoryPackageFailure::Validation)?;
     check_inventory_cancel(cancel)?;
     let input =
-        super::package_input([document.bytes()]).map_err(InventoryPackageFailure::Intake)?;
+        super::package_input([document.bytes()], bounds, storage).map_err(
+            |failure| match failure {
+                super::ReadFailure::Refused(refusal) => InventoryPackageFailure::Intake(refusal),
+                super::ReadFailure::Stopped(stop) => InventoryPackageFailure::Stopped(stop),
+            },
+        )?;
     check_inventory_cancel(cancel)?;
     Ok(InventoryPackage {
         input,

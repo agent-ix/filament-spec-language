@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::protocol::CheckedProtocolFairness;
-use filament_exact::Cancel;
 use filament_semantic_value::fairness::FairnessConstraint;
+use fsl_eval::context::EvalContext;
 
 use fsl_eval::fairness::{EdgeLabel, FairnessError, Identity, Vertex};
 use fsl_eval::simulation::ConstraintError;
@@ -28,7 +28,7 @@ pub(super) enum ZeroProgressStop {
     /// canonical encoding, or a constraint names an operation the subject does
     /// not admit.
     Constraint(ConstraintError),
-    /// The caller's `Cancel` handle was cancelled.
+    /// The route's cancellation or deadline stopped the search.
     Cancelled,
     /// The graph the search built is malformed.
     Graph,
@@ -108,7 +108,7 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
         context: &S::Context,
         authored: &[FairnessConstraint],
         authored_targets: &[CheckedProtocolFairness],
-        cancel: &Cancel,
+        exec: &EvalContext<'_>,
     ) -> Result<BTreeSet<usize>, ZeroProgressStop> {
         if self.edges.is_empty() {
             return Ok(BTreeSet::new());
@@ -146,7 +146,7 @@ impl<S: ClauseConstraints> ZeroGraph<S> {
             )
             .map_err(ZeroProgressStop::Constraint)?;
         let all: BTreeSet<Vertex> = vertices.iter().copied().collect();
-        match fair_component_vertices(&graph, &all, &constraints, cancel) {
+        match fair_component_vertices(&graph, &all, &constraints, exec) {
             Ok(fair) => Ok(fair.iter().map(|vertex| vertex.index()).collect()),
             Err(FairnessError::Cancelled) => Err(ZeroProgressStop::Cancelled),
             Err(FairnessError::UnknownVertex { .. } | FairnessError::EmptyLoop) => {

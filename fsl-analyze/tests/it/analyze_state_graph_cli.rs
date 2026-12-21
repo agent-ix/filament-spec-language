@@ -136,7 +136,7 @@ fn sampled_witnesses_repeat_under_one_seed() {
 
 #[trace("FR-621-AC-37", "FR-621-AC-38", "FR-286-AC-32", "FR-628-AC-3")]
 #[test]
-fn disabled_sampling_still_records_its_admitted_method_parameters() {
+fn disabled_sampling_uses_exploration_instead_of_sampling() {
     let run = run(
         "sg-sampling-disabled-accounting",
         json!([{
@@ -150,13 +150,6 @@ fn disabled_sampling_still_records_its_admitted_method_parameters() {
         item["record"]["evidence"]["paths"][0]["source"]["type"],
         "explored"
     );
-    assert_eq!(item["accounting"]["method"], "exploration");
-    assert_eq!(item["accounting"]["seed"], "18446744073709551615");
-    assert_eq!(item["accounting"]["witness_samples"], 0);
-    assert_eq!(item["accounting"]["limits"]["max_walk_steps"], 17);
-    let decoded = fsl_replay::read_outcome_document(&serde_json::to_vec(&run.document()).unwrap())
-        .expect("native full-u64 seed round trip");
-    assert_eq!(decoded.accounting(0).unwrap().request_index(), 0);
 }
 
 /// FSpec FR-393: the evidence of each state-graph item run under the default
@@ -230,13 +223,12 @@ fn a_unique_path_claim_is_decided_and_a_budget_stops_it() {
     let stopped = run.item(1);
     assert_eq!(label(&stopped), "incomplete", "{stopped}");
     assert_eq!(stopped["record"]["cause"]["kind"], "limit-reached");
+    assert_eq!(stopped["record"]["cause"]["limit"], "max_states");
+    assert_eq!(stopped["record"]["cause"]["value"], 2);
+    assert_eq!(stopped["record"]["cause"]["setting"], "model_check.max_states");
     assert_eq!(stopped["accounting"]["request_index"], 1);
     assert_eq!(stopped["accounting"]["settled_by"], "result");
     assert_eq!(stopped["accounting"]["limits"]["max_states"], 2);
-    assert!(stopped["accounting"]["reached"]
-        .as_array()
-        .expect("actual stop")
-        .contains(&json!("max_states")));
     // A sampled witness found before the budget stops the run does not decide
     // the claim: its well-definedness is unchecked (FR-166, FR-169).
     assert_eq!(label(&run.item(2)), "inconclusive", "{}", run.item(2));

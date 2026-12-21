@@ -45,7 +45,6 @@ impl NativeAnalysis for Host {
             limits,
             overrides: *overrides,
             cancel: Some(cancel),
-            execution_cancel: Some(cancel),
             ..command::RunRequest::new(path, &no_analysis)
         })
     }

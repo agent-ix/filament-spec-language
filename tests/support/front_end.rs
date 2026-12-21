@@ -5,12 +5,12 @@
 
 use std::fmt;
 
-use filament_exact::Cancel;
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     check, package_with_temporal_selections, parse, select, CheckedUnit, CompileRefusal,
     DependencyInput, EmittedUnit, ParseRequest, SpineLimits, SuppliedLibrary,
 };
+use fsl_replay_base::test_support::prelude::FixtureContext;
 use serde::de::{DeserializeSeed, Error, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::Deserializer;
 
@@ -339,16 +339,28 @@ fn emitted_once(
     limits: SpineLimits,
     clocks: Clocks,
 ) -> Result<EmittedUnit, Box<CompileRefusal>> {
-    let checked = checked_once(&source, path, bytes, packages, dependencies, limits)?;
+    let fixture = FixtureContext::new();
+    let checked = checked_once(
+        &source,
+        path,
+        bytes,
+        packages,
+        dependencies,
+        limits,
+        &fixture,
+    )?;
     let selections = match clocks {
         Clocks::Unselected => Vec::new(),
         Clocks::ProfileDefault => default_clock_selections(&checked),
     };
-    Ok(
-        package_with_temporal_selections(&checked, &selections, limits.package, &Cancel::new())
-            .map_err(refusal)?
-            .into_value(),
+    Ok(package_with_temporal_selections(
+        &checked,
+        &selections,
+        limits.package,
+        fixture.bounds().cancel(),
     )
+    .map_err(refusal)?
+    .into_value())
 }
 
 /// One default selection per configured temporal clause of `checked`, keyed by
@@ -411,8 +423,8 @@ fn checked_once(
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     dependencies: &DependencyInput,
     limits: SpineLimits,
+    fixture: &FixtureContext,
 ) -> Result<CheckedUnit, Box<CompileRefusal>> {
-    let cancel = Cancel::new();
     let parsed = parse(
         &ParseRequest {
             source,
@@ -420,13 +432,19 @@ fn checked_once(
             bytes,
         },
         limits.source,
-        &cancel,
+        fixture.bounds().cancel(),
     )
     .map_err(refusal)?
     .into_value();
-    let models = select(&parsed, packages, limits.model, &cancel)
-        .map_err(refusal)?
-        .into_value();
+    let models = select(
+        &parsed,
+        packages,
+        limits.model,
+        fixture.bounds(),
+        fixture.storage(),
+    )
+    .map_err(refusal)?
+    .into_value();
     Ok(check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -436,7 +454,8 @@ fn checked_once(
             &models,
             dependencies,
             limits,
-            &cancel,
+            fixture.bounds(),
+            fixture.storage(),
         ),
     )
     .map_err(refusal)?
@@ -459,6 +478,7 @@ pub fn checked(
         packages,
         dependencies,
         SpineLimits::default(),
+        &FixtureContext::new(),
     )
 }
 
@@ -523,6 +543,7 @@ pub fn dependency_fixture_identity(
                 &packages,
                 &original_input,
                 limits,
+                &FixtureContext::new(),
             )
             .expect("original fixture and its actual dependency closure check")
         });
@@ -533,6 +554,7 @@ pub fn dependency_fixture_identity(
             &packages,
             &formatted_input,
             limits,
+            &FixtureContext::new(),
         )
         .expect("formatted fixture and its actual dependency closure check");
         (

@@ -22,18 +22,19 @@ pub(crate) fn refinement_input(world: &dyn RefinementWorld) -> ModelCheckInput<'
     }
 }
 
-/// Evaluate the original source or admitted expression under the existing meter.
+/// Evaluate the original source or admitted expression under the route's bounds.
 #[implements("FR-630-AC-13")]
 pub(crate) fn read_expression(
     expression: &dyn MappingExpression,
     system: &ModelSystem<'_>,
     observed: &StateObservation,
     bindings: Vec<Value>,
+    ctx: &mut fsl_eval::context::EvalContext<'_>,
 ) -> Result<RowReading, ExpansionStop> {
     match expression.member_view() {
-        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings),
+        MappingExpressionView::Source(row) => system.read_row(row, observed, bindings, ctx),
         MappingExpressionView::Package(row) => {
-            system.read_package_refinement_row(row.world, &row.projection, observed, bindings)
+            system.read_package_refinement_row(row.world, &row.projection, observed, bindings, ctx)
         }
     }
 }
@@ -136,6 +137,8 @@ mod tests {
              unit ms : Time = rational(1, 1);\n\
              time Impl dense unit ms;\n"
         );
+        let root = crate::exec_fixture::Root::new();
+        let ctx = root.ctx();
         let compiled = compile_fixture(crate::spine::compile::CompileRequest::new(
             CompileUnit {
                 source: SourceIdentity::new("agent-ix", "timed-other-package"),
@@ -143,7 +146,8 @@ mod tests {
                 path: "timed-other.native",
                 bytes: source.as_bytes(),
             },
-            &fsl_model_intake::package_input([other.as_slice()]).unwrap(),
+            &fsl_model_intake::package_input([other.as_slice()], ctx.bounds(), ctx.builder())
+                .unwrap(),
             &DependencyInput::default(),
             StageLimits::default(),
             ReplayLimits::default(),
@@ -155,7 +159,8 @@ mod tests {
 
         assert!(input.timed_model_in("Impl", OTHER).is_some());
         assert!(input.timed_model_in("Impl", CAS).is_none());
-        let mut concrete_request = world.concrete_request(refinement_fixture::UNLIMITED);
+        let mut exec = root.ctx();
+        let mut concrete_request = world.concrete_request();
         concrete_request.input = input;
         let payload = TemporalCounterexample {
             initial_state: 0,
@@ -171,7 +176,6 @@ mod tests {
         };
         let replay = replay_timed_refinement_trace(
             &crate::RefinementReplayRequest {
-                cancel: &filament_exact::Cancel::new(),
                 subject: crate::SimulationCertificateRequest {
                     concrete: crate::certificate::subject::checked_subject(
                         &concrete_request,
@@ -193,6 +197,7 @@ mod tests {
             },
             &payload,
             fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+            &mut exec,
         );
         assert!(matches!(
             replay,

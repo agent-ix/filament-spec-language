@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use filament_exact::{Cancel, Integer, Rational};
+use filament_exact::{Rational, StorageBox};
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_analyze::statistical::{
     check_sampled, reduce_quantile, BehaviourSampler, ClaimBound, Comparison, Drawn,
@@ -15,24 +15,41 @@ use fsl_analyze::statistical::{
 use fsl_eval::simulation::model::NotMarkov;
 use fsl_eval::simulation::{weighted_choice, ChoicePoint};
 use fsl_eval::temporal::UndefinedCause;
+use fsl_engine_statistical::statistical::Numbers;
 use fsl_replay::statistical::{
     BoundComparison, ClaimForm, Coverage, Decision, MeasureValue, StatisticalConfidence,
     StatisticalLimit, StatisticalLimits, StatisticalMethod, StatisticalOutcome, StatisticalStop,
     StatisticalVerdict, TimedSampling, UndecidedCause, VerdictBound,
 };
 use fsl_replay::{UndefinedEvaluation, UndefinedLocus, UndefinedSite};
+use fsl_replay_base::test_support::prelude::{
+    fixture_add as add, fixture_integer_value, fixture_rational, FixtureCheckedCopy, FixtureContext,
+};
 use ix_trace_rs::trace;
 
 #[path = "../../src/test_ids.rs"]
 mod test_ids;
 
 fn int(value: i64) -> Rational {
-    Rational::from_integer(Integer::from(value))
+    fixture_rational(value, 1)
 }
 
 fn ratio(numerator: i64, denominator: i64) -> Rational {
-    Rational::new(Integer::from(numerator), Integer::from(denominator))
-        .expect("nonzero denominator")
+    fixture_rational(numerator, denominator)
+}
+
+fn run_context() -> &'static FixtureContext {
+    static RUN: std::sync::OnceLock<FixtureContext> = std::sync::OnceLock::new();
+    RUN.get_or_init(FixtureContext::new)
+}
+
+fn num() -> Numbers<'static> {
+    let fixture = run_context();
+    Numbers::under(fixture.bounds(), fixture.storage())
+}
+
+fn boxed(value: Rational) -> StorageBox<Rational> {
+    num().boxed(value).expect("the fixture rational fits storage")
 }
 
 include!("../../../fsl-engine-statistical/src/statistical/tests/sampler_fixtures.rs");
@@ -110,7 +127,7 @@ impl BehaviourSampler for WorkerSampler {
 }
 
 fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRecord {
-    let meter = filament_exact::ScalarLimits {
+    let limits = filament_exact::ValueLimits {
         integer_bits: 64,
         decimal_digits: 64,
         scale_expansion: 64,
@@ -119,18 +136,17 @@ fn settle(outcome: StatisticalOutcome) -> fsl_replay::statistical::StatisticalRe
         normalized_scalars: 64,
         unit_edges: 64,
         value_occurrences: 64,
-        work_units: 4_096,
-        result_units: 64,
-        projection_bytes: 64,
     };
+    let fixture = FixtureContext::new().with_limits(limits);
     fsl_replay::settle::settle_statistical(
         outcome,
         fsl_replay::statistical::SubjectLimits {
             expansion: fsl_eval::simulation::model::ExpansionLimits {
                 max_candidates: 512,
             },
-            meter: &meter,
+            meter: fixture.bounds().limits(),
         },
+        &fixture.exec(),
     )
     .expect("the statistical fixture settles without a native construction failure")
 }
@@ -146,7 +162,12 @@ fn item(
     record: &mut fsl_replay::TerminalRecord,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> fsl_replay::OutcomeItem {
-    fsl_replay::OutcomeItem::from_terminal_using(record, output_owner)
+    let fixture = run_context();
+    fsl_replay::OutcomeItem::from_terminal_using(
+        record,
+        output_owner,
+        &fsl_foundation::identity_text::WireLimits::new(fixture.bounds(), fixture.storage()),
+    )
         .expect("the fixture's actual parent request admits its original terminal projection")
 }
 
@@ -162,10 +183,11 @@ fn okamoto_sprt_and_regenerative_results_settle_measured() {
     let sampler = sampler_ref();
     let at = |milliseconds: i64| {
         StatisticalClaim::quantile(
-            ratio(95, 100),
+            boxed(ratio(95, 100)),
             QuantileComparison::AtMost,
-            int(milliseconds),
+            boxed(int(milliseconds)),
             confidence(ratio(1, 100)),
+            &num(),
         )
         .expect("P95")
     };
@@ -223,8 +245,7 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
     use filament_semantic_value::catalog::Category;
     use fsl_replay::{Operation, OutcomeDocument, OutcomeItem, RequestIndex};
     let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
-        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
 
@@ -232,10 +253,11 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
     let sampler = sampler_ref();
     let at = |milliseconds: i64| {
         StatisticalClaim::quantile(
-            ratio(95, 100),
+            boxed(ratio(95, 100)),
             QuantileComparison::AtMost,
-            int(milliseconds),
+            boxed(int(milliseconds)),
             confidence(ratio(1, 100)),
+            &num(),
         )
         .expect("P95")
     };
@@ -305,8 +327,7 @@ fn a_rejected_measurement_fails_the_gate_as_a_violation() {
 #[test]
 fn an_undefined_sample_settles_measured_rejected() {
     let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
-        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
     let claim = claim(
@@ -332,12 +353,13 @@ fn an_undefined_sample_settles_measured_rejected() {
     );
     let undefined = measured(&record).tests[0]
         .undefined
-        .clone()
+        .as_ref()
         .expect("the record keeps the undefined evaluation");
     assert_eq!(
         undefined.evaluation.cause,
         UndefinedCause::Kernel(filament_exact::Undefined::DivisionByZero)
     );
+    let (trace, position) = (undefined.trace, undefined.evaluation.site.position);
 
     let mut terminal = fsl_replay::settle::statistical_terminal_record(
         record,
@@ -352,7 +374,7 @@ fn an_undefined_sample_settles_measured_rejected() {
         json["cause"]["where"],
         format!(
             "test 0, trace {}, position {}",
-            undefined.trace, undefined.evaluation.site.position
+            trace, position
         )
     );
     assert_eq!(json["cause"]["cause"], "division-by-zero");
@@ -371,8 +393,7 @@ fn an_undefined_sample_settles_measured_rejected() {
 #[test]
 fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     let output_limits = fsl_foundation::budget::OutputAdmissionLimits {
-        work_units: fsl_replay::spine::DEFAULT_WORK_UNITS,
-        output_bytes: fsl_replay::spine::EMIT_OUTPUT_BYTES_DEFAULT,
+        projected_nodes: fsl_foundation::setting::DEFAULT_OUTPUT_PROJECTED_NODES,
     };
     let mut output_admission = fsl_foundation::budget::OutputAdmission::new(output_limits);
     let tests = one_test();
@@ -438,7 +459,7 @@ fn fixed_n_workers_preserve_results_and_merge_in_trace_order() {
     else {
         panic!("expected the serial Okamoto preflight limit, got {serial_limited:?}");
     };
-    assert_eq!(*required, Integer::from(9_210_341_u64));
+    assert_eq!(*required, fixture_integer_value(9_210_341));
     assert_eq!((partial.samples, partial.draws), (0, 0));
     let mut serial_limited = fsl_replay::settle::statistical_terminal_record(
         settle(serial_limited),
@@ -542,10 +563,11 @@ fn a_verdict_carries_the_claims_own_bound() {
     let sampler = sampler_ref();
     let quantile = |comparison: QuantileComparison, c: i64| {
         StatisticalClaim::quantile(
-            ratio(95, 100),
+            boxed(ratio(95, 100)),
             comparison,
-            int(c),
+            boxed(int(c)),
             confidence(ratio(1, 100)),
+            &num(),
         )
         .expect("quantile claim")
     };
@@ -607,7 +629,12 @@ fn a_verdict_carries_the_claims_own_bound() {
     );
 
     for verdict in [accepted, rejected, undecided] {
-        let expected = verdict.bound.clone();
+        let expected = VerdictBound {
+            form: verdict.bound.form,
+            comparison: verdict.bound.comparison,
+            threshold: verdict.bound.threshold.fixture_copy(),
+            level: verdict.bound.level.as_ref().map(FixtureCheckedCopy::fixture_copy),
+        };
         let record = settle(StatisticalOutcome::Completed(Box::new(verdict)));
         assert_eq!(measured(&record).bound, expected);
     }

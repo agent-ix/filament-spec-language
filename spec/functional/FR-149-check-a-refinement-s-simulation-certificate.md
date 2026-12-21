@@ -122,13 +122,11 @@ one left without an abstract match. It holds every other failure `check_step`
 returns as `Fails`. A `Fails` holding `NoAbstractMatch` does not serialize, so
 a written `NoAbstractMatch` verdict always names its transition. `FailedStep`
 excludes `Passes`, `Stopped` and `Fault`, which are never a rejection. A step's
-`Undetermined` carries the evaluation outcome that caused it, which is either a
-refusal or an incomplete evaluation naming the limit reached (the work units of
-the evaluation meter, for a meter that ran out), together with the
-`MappingUndetermined`, `UndecidedSuccessor` or
-`ProtocolAssumptionNotEstablished` cause. The checker classifies a
-read as meter-only exactly when that outcome is an incomplete evaluation whose
-limit is the evaluation meter.
+`Undetermined` carries the evaluation outcome `{"outcome": "refused"}` and
+the `MappingUndetermined`, `UndecidedSuccessor` or
+`ProtocolAssumptionNotEstablished` cause. A reached value, storage or search
+limit returns a stop with the common named-limit record; it is not encoded as
+`Undetermined`.
 
 **Wire form.** The terminal record writes the locus as `{"position": "<n>",
 "edge": "<n>" or null, "verdict": <verdict> or null}`, with unsigned integers
@@ -146,7 +144,7 @@ below, with the listed members and no others:
 | `AbstractTimeInvariant` | `position`, `model` (the mapped abstract timed model whose invariant the concrete delay crosses) |
 | `Undefined`, `UndefinedContract` | `position`; these engine step verdicts are distinct from FSpec FR-379's `Undefined{position, row}` counterexample form |
 | `UndefinedEvaluation` | `where` and `cause` (FR-127's `UndefinedEvaluation` encoding), the step verdict `Undefined`; `where.locus` includes `capture` and `invariant` in addition to the loci named by FR-127 |
-| `Undetermined` | `cause` (`MappingUndetermined`, `UndecidedSuccessor` or `ProtocolAssumptionNotEstablished`) and `evaluation` (`{"outcome": "refused"}` or `{"outcome": "incomplete", "limit": <limit spelling>}`, where the limit spelling is `evaluation-meter` for the evaluation meter (the `ModelCheckLimit` wire spelling) and filament-exact's `LimitKind` name for another counter of the evaluation, in snake case such as `integer_bits`) |
+| `Undetermined` | `cause` (`MappingUndetermined`, `UndecidedSuccessor` or `ProtocolAssumptionNotEstablished`) and `evaluation` (`{"outcome": "refused"}`) |
 
 `position` inside a verdict is the refinement position FR-141 names and need
 not equal the locus `position`. A `cause` is `{"kind": "Precondition",
@@ -168,7 +166,7 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
 - **Initial states.** For each concrete initial state `i`, the checker SHALL
   run `check_initial`, and SHALL reject with rule `InitialMismatch` at
   `SimulationStep{position: initial[i], edge: None}` unless it passes with that
-  position or Meter stops applies.
+  position or a named-limit stop occurs first.
 - **Undecided state.** For each position, when a contract of the concrete
   model is undefined or refused there, so its successors are not known, the checker SHALL reject with rule `BadState` at
   that position.
@@ -180,18 +178,18 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
   SM-4. Post-states are judged by the step rule, not by this one.
 - **Steps.** For each edge, the checker SHALL run `check_step` (FR-141) from
   the position and SHALL reject with rule `StepFails`, carrying the verdict,
-  when it returns `Fails`, `Undefined`, or an `Undetermined` that Meter stops
-  does not cover. For `Fails(NoAbstractMatch)` the carried verdict is the
+  when it returns `Fails`, `Undefined` or `Undetermined`. A named-limit stop
+  ends the check before rejection. For `Fails(NoAbstractMatch)` the carried verdict is the
   `NoAbstractMatch` alternative (Outputs); if that edge's `transition` is
   `None`, the checker SHALL report an internal failure.
 - **Post.** For each edge whose step passes, the checker SHALL reject with rule
   `PostDiffers`, at that position and edge, unless the step's post position and
   `Taken` equal the edge's.
-- **Meter stops.** When the verdict of `check_initial` or `check_step` is an
-  `Undetermined` that is meter-only, the checker SHALL stop with
-  `Stopped(LimitReached{EvaluationMeter, value})`, with `value` the evaluation
-  meter's work units, and not reject: a certificate is rejected only when the
-  checker found it wrong (ADR-018 PC-2).
+- **Named-limit stops.** When the verdict of `check_initial` or `check_step`
+  carries a reached value, storage or search limit, the checker SHALL stop
+  with the same `LimitReached{limit, value, setting}` record and not reject:
+  a certificate is rejected only when the checker found it wrong (ADR-018
+  PC-2).
 - **History.** The checker and the producer SHALL identify a position by its
   concrete state key, the
   typed canonical key of its history values (FR-138's `HistoryValues`, in the
@@ -216,17 +214,17 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
 - **Count of edges.** The checker SHALL count edges against `max_transitions`,
   with checked arithmetic.
 - **Limit stop.** The checker SHALL stop at a reached limit with
-  `Stopped(LimitReached{limit, value})`.
+  `Stopped(LimitReached{limit, value, setting})`.
 - **Step stop.** When a `check_step` it calls returns `StepVerdict::Stopped`, the
-  checker SHALL end the check with `Stopped(LimitReached{limit, value})` naming
+  checker SHALL end the check with `Stopped(LimitReached{limit, value, setting})` naming
   that limit.
 - **Named expansion stop.** When an FR-120 expansion of a position stops at a
   named limit, the checker SHALL end the check with
-  `Stopped(LimitReached{limit, value})`. A concrete contract that is
+  `Stopped(LimitReached{limit, value, setting})`. A concrete contract that is
   incomplete stops the expansion this way, because FR-120 turns every
   incomplete contract into an expansion stop and never into a finding; FR-120
-  labels each such stop, the counter limits of the exact kernel included, with
-  limit `EvaluationMeter`.
+  labels each such stop with its originating named value, storage or search
+  limit and setting.
 - **Unnamed expansion stop.** When an FR-120 expansion stops naming no limit
   and is not an internal failure, the checker SHALL end the check with
   `Stopped(ResourceExhausted)`.
@@ -258,10 +256,10 @@ not equal the locus `position`. A `cause` is `{"kind": "Precondition",
 | FR-149-AC-1 | ADR-020 §8's `CasRefinesCounter` without its `ensure` row: the engine's certificate holds one position per stored product state, and the checker returns `Accepted`. | Test (TC-556) |
 | FR-149-AC-2 | The same certificate with the `Taken` of the `commitA` edge from `(0, 0, t, 0, f)` changed to `Stutter` returns `Rejected` with rule `PostDiffers` at that position and edge; with that edge's post index pointing at the initial position, rule `PostDiffers`; with one listed edge removed, rule `SuccessorsDiffer` at that position. Each settles `inconclusive`, `CertificateRejected{rule, at}`. | Test (TC-556) |
 | FR-149-AC-3 | A certificate built for the lost-update model by listing its states with the `commitB` edge from `(1, 0, f, 0, t)` returns `Rejected` with rule `StepFails` and verdict `AbstractStepRejected{transition: inc(c), cause: Postcondition}` in its locus, so a false relation is never accepted. | Test (TC-556) |
-| FR-149-AC-4 | The AC-1 certificate checked with `max_transitions` 1 returns `Stopped(LimitReached{MaxTransitions, 1})`. Checking the AC-1 certificate twice gives equal results. | Test (TC-556) |
-| FR-149-AC-5 | A valid certificate is never rejected for a meter it ran out of, in each of four places, each returning `Stopped(LimitReached{EvaluationMeter, B})`, not `Rejected`: (a) the unmetered certificate of the light ring fixture (`RingIsQueue`) checked under a meter B that runs out in the initial states' mapping rows; (b) the same certificate under a larger B that runs out in a step's mapping row; (c) a certificate of a model whose concrete contract costs more than B, which stops the position's successor expansion; (d) a `HeavyEnq` certificate (FR-141-AC-9), built under a larger meter, checked under B, where the abstract side runs out. | Test (TC-556) |
+| FR-149-AC-4 | The AC-1 certificate checked with `max_transitions` 1 returns `Stopped(LimitReached{max_transitions, 1, model_check.max_transitions})`. Checking the AC-1 certificate twice gives equal results. | Test (TC-556) |
+| FR-149-AC-5 | A valid certificate is never rejected when its check reaches a value, storage or search limit. (a) A certificate whose mapping forms an integer exceeding `value.integer_bits=8` stops with the common `StopRecord` naming the setting and bound; (b) checking a certificate with nonempty retained state under `storage.checker_bytes=0` stops at the first positive reservation with the common `StopRecord` naming the setting and bound; (c) a candidate completion search reaching `max_candidates=1` stops with `LimitReached{max_candidates, 1, expansion.max_candidates}`. Each returns `Stopped` with the originating stop, never `Rejected`. | Test (TC-556) |
 | FR-149-AC-6 | In a certificate for a model whose chain of enabled operations ends in a terminal state (`CasRefinesCounter` without its `ensure` row, with `peek` and the second thread's `begin` given preconditions that are never enabled, so the states form a chain that ends in a terminal state), the terminal state's position lists one edge whose `transition` is `None` and which returns to the position; the checker accepts it, and the same certificate with that edge removed returns `Rejected` with rule `SuccessorsDiffer` at the position. | Test (TC-556) |
-| FR-149-AC-7 | A certificate whose `successors` list is one shorter than `positions` is rejected `Malformed` at the shorter length; one whose `initial` omits a concrete initial state, at `len(initial)`; one with a position that only an edge listed at a higher-indexed position reaches, at that position; each before any recomputation. A position at which a concrete contract is undefined or refused (not out of meter) returns `Rejected` with rule `BadState`; the fixture is a concrete model with the precondition `peek_defined(self.value)`, where `function peek_defined using v(n: Int[0, 2]): Boolean pure { 6 mod (2 - n) >= 0 }` has its body checked under `CheckMode::Kernel` and the Linked precondition calls it (FR-495-AC-3, FR-952), which is undefined at value 2. | Test (TC-556) |
+| FR-149-AC-7 | A certificate whose `successors` list is one shorter than `positions` is rejected `Malformed` at the shorter length; one whose `initial` omits a concrete initial state, at `len(initial)`; one with a position that only an edge listed at a higher-indexed position reaches, at that position; each before any recomputation. A position at which a concrete contract is undefined or refused, and has not reached a named value, storage or search limit, returns `Rejected` with rule `BadState`; the fixture is a concrete model with the precondition `peek_defined(self.value)`, where `function peek_defined using v(n: Int[0, 2]): Boolean pure { 6 mod (2 - n) >= 0 }` has its body checked under `CheckMode::Kernel` and the Linked precondition calls it (FR-495-AC-3, FR-952), which is undefined at value 2. | Test (TC-556) |
 | FR-149-AC-8 | The terminal record of AC-3's rejection writes the locus `{"position": "<n>", "edge": "<n>", "verdict": {"kind": "AbstractStepRejected", "position": "<n>", "transition": <ModelTransition encoding of inc(c)>, "cause": {"kind": "Postcondition"}}}`, writes `"verdict": null` for AC-2's `PostDiffers`, and writes each other kind's members as the wire-form table lists them. | Test (TC-556) |
 | FR-149-AC-9 | **RETIRED (staleness check withdrawn).** The certificate `concrete_package`, `abstract_package` and `obligation` check is deleted. | Test (TC-556), retired |
 | FR-149-AC-10 | A check cancelled between positions returns `Stopped(Cancelled{source})`, and an FR-120 expansion stop that names no limit, produced by a concrete model whose state constraint has a family that evaluation refuses, returns `Stopped(ResourceExhausted)`; FR-144 settles each V-7. | Test (TC-556) |

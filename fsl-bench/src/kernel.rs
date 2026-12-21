@@ -3,8 +3,8 @@
 
 use filament_eval::Evaluation;
 use filament_exact::{
-    from_admitted, CardinalityBound, CollectionKind, CollectionType, Integer, Meter, Outcome,
-    Value, ValueType,
+    form_collection, CardinalityBound, CollectionKind, CollectionType, Integer, Outcome, Value,
+    ValueType,
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_forms::{
@@ -205,7 +205,11 @@ impl KernelCase {
                         ))
                     })
                     .collect();
-                let collection = from_admitted(collection_type, values);
+                let bounds = crate::route::bounds(crate::world::AMPLE);
+                let storage = crate::route::builder();
+                let collection = form_collection(&collection_type, values, &bounds, &storage)
+                    .completed()
+                    .expect("the fixed kernel collection is admitted");
                 (
                     vec![("items".to_owned(), source_type)],
                     None,
@@ -245,13 +249,18 @@ impl KernelCase {
 
     /// Call the kernel through the interpreter's checked-package entry.
     pub fn call(&self, objects: &ObjectEnvironment) -> Evaluation {
-        let mut meter = Meter::new(SCALAR_UNLIMITED);
+        let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+        let storage = crate::route::builder();
+        let mut ctx = crate::route::root(&bounds);
+        let arguments = crate::route::copy_values(&self.arguments, &bounds, &storage)
+            .expect("the kernel arguments copy under unlimited bounds");
         self.package
             .call(
-                &QualifiedName::unqualified("kernel").expect("kernel is identifier-shaped"),
-                self.arguments.clone(),
+                &QualifiedName::unqualified("kernel", &bounds, &storage)
+                    .expect("kernel is identifier-shaped"),
+                arguments,
                 objects,
-                &mut meter,
+                &mut ctx,
             )
             .expect("kernel resolves and its arguments validate")
     }

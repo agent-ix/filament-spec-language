@@ -19,7 +19,7 @@ pub struct FiniteHyperReplayRequest<'p, 'r> {
     /// Original population document selection.
     pub traces: DocumentRef,
     /// Original scalar limits for the cumulative replay-stage meter.
-    pub accounting: filament_exact::ScalarLimits,
+    pub accounting: filament_exact::ValueLimits,
     /// Original invocation cancellation handle.
     pub cancel: &'r Cancel,
 }

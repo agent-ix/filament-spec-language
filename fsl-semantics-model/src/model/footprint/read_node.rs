@@ -5,7 +5,7 @@
 
 use std::collections::BTreeSet;
 
-use filament_exact::{EffectiveId, NodeKey, ValueType};
+use filament_exact::{Bounds, EffectiveId, NodeKey, StorageBudget, ValueType};
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 
@@ -13,8 +13,8 @@ use ix_trace_rs::implements;
 
 use super::{
     constraint_reads_of, BodyScope, Derivation, DerivationClause, FootprintAdmission,
-    FootprintBudget, FootprintDerivationError, FootprintGraph, FootprintObject, FootprintRefusal,
-    Observed, Reader, ReferenceLiterals, SymbolicFootprint, SymbolicLocation,
+    FootprintDerivationError, FootprintGraph, FootprintObject, Observed, Reader, ReferenceLiterals,
+    SymbolicFootprint, SymbolicLocation,
 };
 use crate::model::state::StateModel;
 use filament_checked::model::observation::Observation;
@@ -71,15 +71,15 @@ pub trait ReadNode<'a>: Copy + 'a {
         None
     }
 
-    /// The same owner dispatch table with caller-funded lookup and output.
-    /// A node source with no linked table keeps its original `None` policy.
+    /// The same dispatch table under the derivation's admission. A node
+    /// source with no linked table has none.
     ///
     /// # Errors
-    /// Original caller denial or actual allocation/size failure.
+    /// The admission's kernel stop, unchanged.
     fn dispatch_functions_with_budget(
         self,
         _graph: Option<&'a dyn FootprintGraph>,
-        _budget: &mut dyn FootprintBudget,
+        _admission: &FootprintAdmission<'_>,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
         Ok(None)
     }
@@ -121,14 +121,13 @@ impl<'a> ReadNode<'a> for CheckedNode<'a> {
     fn dispatch_functions_with_budget(
         self,
         graph: Option<&'a dyn FootprintGraph>,
-        budget: &mut dyn FootprintBudget,
+        admission: &FootprintAdmission<'_>,
     ) -> Result<Option<Vec<usize>>, FootprintDerivationError> {
-        let admission = FootprintAdmission::new(budget);
         admission.work(1)?;
         let Some(graph) = graph else {
             return Ok(None);
         };
-        graph.footprint_dispatch_functions_with_budget(self, admission.into_budget())
+        graph.footprint_dispatch_functions_with_budget(self, admission)
     }
 }
 
@@ -158,7 +157,7 @@ pub trait PreReadLocations {
     /// Same native membership with work before each actual equality scan.
     ///
     /// # Errors
-    /// The caller's original work denial.
+    /// The work closure's first error.
     fn contains_with_work(
         &self,
         location: &Location,
@@ -260,9 +259,11 @@ pub struct PackageOperation<'a> {
 ///
 /// # Errors
 ///
-/// [`FootprintRefusal::UnsupportedForm`] when a clause reads through a form
-/// FSpec FR-383 gives no rule for, and [`FootprintRefusal::Unresolved`] when
-/// the model does not declare a type the derivation needs.
+/// [`super::FootprintRefusal::UnsupportedForm`] when a clause reads through a form
+/// FSpec FR-383 gives no rule for, and [`super::FootprintRefusal::Unresolved`] when
+/// the model does not declare a type the derivation needs, each as
+/// [`FootprintDerivationError::Refused`]; and the kernel stop of a
+/// conformance check as [`FootprintDerivationError::Stopped`].
 pub fn derive_selected_footprint_over<'a, N: ReadNode<'a>>(
     types: &'a TypeEnvironment,
     model: &'a StateModel,
@@ -270,8 +271,17 @@ pub fn derive_selected_footprint_over<'a, N: ReadNode<'a>>(
     reference_literals: &'a ReferenceLiterals,
     operation: PackageOperation<'a>,
     select: &'a dyn Fn(NodeKey) -> bool,
-) -> Result<SymbolicFootprint, FootprintRefusal> {
-    let reader = Reader::over(types, model, None, Some(reference_literals))?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<SymbolicFootprint, FootprintDerivationError> {
+    let reader = Reader::over(
+        types,
+        model,
+        None,
+        Some(reference_literals),
+        bounds,
+        storage,
+    )?;
     let clauses = clauses
         .iter()
         .map(|clause| DerivationClause {
@@ -311,8 +321,10 @@ pub fn derive_constraint_reads_over<'a, N: ReadNode<'a>>(
     types: &'a TypeEnvironment,
     model: &'a StateModel,
     clause: &ClauseBody<'a, N>,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     constraint_reads_of(&reader, &clause.scope(), clause.root, &clause.context)
 }
 
@@ -338,8 +350,10 @@ pub fn derive_slot_reads_over<'a, N: ReadNode<'a>>(
     name: &str,
     parameters: &[(String, ValueType)],
     body: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     Ok(reader
         .body_reads(&unobserved(name, parameters), body)?
         .into_iter()
@@ -364,8 +378,10 @@ pub fn derive_node_reads_over<'a, N: ReadNode<'a>>(
     parameters: &[(String, ValueType)],
     receivers: &[usize],
     body: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     let scope = BodyScope {
         receivers,
         ..unobserved(name, parameters)
@@ -384,8 +400,10 @@ pub fn derive_guard_reads_over<'a, N: ReadNode<'a>>(
     parameters: &[(String, ValueType)],
     receivers: &[usize],
     condition: N,
-) -> Result<BTreeSet<SymbolicLocation>, FootprintRefusal> {
-    let reader = Reader::new(types, model)?;
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
+    let reader = Reader::new(types, model, bounds, storage)?;
     let alias = |object: FootprintObject| match object {
         FootprintObject::Param(_) => FootprintObject::Receiver,
         receiver @ FootprintObject::Receiver => receiver,
@@ -433,20 +451,19 @@ pub fn pre_observed_locations<'a, N: ReadNode<'a>>(
 pub fn reference_literals_of<'a, N: ReadNode<'a>>(root: N) -> Vec<(EffectiveId, Vec<u8>)> {
     match super::reference_literals_using(root, &super::LegacyFootprint) {
         Ok(found) => found,
-        Err(never) => match never {
-            FootprintRefusal::UnsupportedForm { .. } | FootprintRefusal::Unresolved { .. } => {
-                unreachable!("literal collection has no semantic refusal")
-            }
-        },
+        Err(FootprintDerivationError::Refused(_) | FootprintDerivationError::Stopped(_)) => {
+            unreachable!("the unbounded literal collection neither refuses nor stops")
+        }
     }
 }
 
-/// The original node-read derivation using borrowed native parameter types
-/// and the caller's actual work/storage owner. Source callers pass their real
+/// The node-read derivation using borrowed native parameter types under the
+/// caller's bounds and storage owner. Source callers pass their real
 /// checked graph; package projections retain their original no-source graph.
 ///
 /// # Errors
-/// Original semantic refusal, caller denial, or native storage/size failure.
+/// The static footprint refusal, or the kernel stop of the caller's bounds
+/// and storage owner.
 #[allow(
     clippy::too_many_arguments,
     reason = "the original node read inputs plus borrowed native graph and explicit admission"
@@ -459,10 +476,11 @@ pub fn derive_node_reads_over_with_budget<'node, N: ReadNode<'node>>(
     parameters: &[(&str, &ValueType)],
     receivers: &[usize],
     body: N,
-    budget: &mut dyn FootprintBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<BTreeSet<SymbolicLocation>, FootprintDerivationError> {
-    let admission = FootprintAdmission::new(budget);
-    let reader = Reader::over_using(types, model, graph, None, &admission)?;
+    let admission = FootprintAdmission::new(bounds, storage);
+    let reader = Reader::over_using(types, model, graph, None, &admission, bounds, storage)?;
     let scope = BodyScope {
         name,
         receivers,
@@ -474,23 +492,25 @@ pub fn derive_node_reads_over_with_budget<'node, N: ReadNode<'node>>(
     super::node_reads_using(&reader, &scope, body, &admission)
 }
 
-/// The existing created-reference literal report, with fallible admitted
-/// copies of the original native EffectiveId and authored identity bytes.
+/// The created-reference literal report, with its authored identity bytes
+/// reserved in the caller's storage owner.
 ///
 /// # Errors
-/// Caller denial or actual storage/size failure, distinct from semantic refusal.
+/// The kernel stop of the caller's bounds and storage owner.
 pub fn reference_literals_of_with_budget<'node, N: ReadNode<'node>>(
     root: N,
-    budget: &mut dyn FootprintBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<(EffectiveId, Vec<u8>)>, FootprintDerivationError> {
-    super::reference_literals_using(root, &FootprintAdmission::new(budget))
+    super::reference_literals_using(root, &FootprintAdmission::new(bounds, storage))
 }
 
 /// Original static operation rules over actual prepared package clause bodies
 /// and the exact field table retained by the native ModelSystem owner.
 ///
 /// # Errors
-/// Original refusal, caller denial, or actual native allocation/size failure.
+/// The static footprint refusal, or the kernel stop of the caller's bounds
+/// and storage owner.
 #[allow(
     clippy::too_many_arguments,
     reason = "original native derivation and its prepared owner inputs"
@@ -512,7 +532,8 @@ pub fn derive_selected_footprint_over_with_budget<
     reference_literals: &'node ReferenceLiterals,
     operation: PackageOperation<'node>,
     selected: &BTreeSet<NodeKey>,
-    budget: &mut dyn FootprintBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SymbolicFootprint, FootprintDerivationError> {
     derive_footprint_over_selecting_with_budget(
         types,
@@ -522,7 +543,8 @@ pub fn derive_selected_footprint_over_with_budget<
         reference_literals,
         operation,
         Some(selected),
-        budget,
+        bounds,
+        storage,
     )
 }
 
@@ -530,7 +552,7 @@ pub fn derive_selected_footprint_over_with_budget<
 /// for `None` and only the exact supplied identities for `Some` (including empty).
 ///
 /// # Errors
-/// Original refusal, caller denial and native allocation/size failure.
+/// As [`derive_selected_footprint_over_with_budget`].
 #[allow(
     clippy::too_many_arguments,
     reason = "original native derivation inputs and optional borrowed selection"
@@ -552,10 +574,19 @@ pub fn derive_footprint_over_selecting_with_budget<
     reference_literals: &'node ReferenceLiterals,
     operation: PackageOperation<'node>,
     selected: Option<&BTreeSet<NodeKey>>,
-    budget: &mut dyn FootprintBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<SymbolicFootprint, FootprintDerivationError> {
-    let admission = FootprintAdmission::new(budget);
-    let reader = Reader::over_using(types, model, None, Some(reference_literals), &admission)?;
+    let admission = FootprintAdmission::new(bounds, storage);
+    let reader = Reader::over_using(
+        types,
+        model,
+        None,
+        Some(reference_literals),
+        &admission,
+        bounds,
+        storage,
+    )?;
     let mut found = Vec::new();
     for clause in clauses {
         admission.work(1)?;
@@ -593,19 +624,20 @@ pub fn derive_footprint_over_selecting_with_budget<
     )
 }
 
-/// The original FR104 walk, returning only genuine borrowed native locations
-/// observed under pre. Its caller funds task/result/list growth before use.
+/// The FR-104 walk, returning the borrowed locations observed under `pre`.
+/// Its lists are reserved in the caller's storage owner.
 ///
 /// # Errors
-/// Caller denial or original native allocation/size failure.
+/// The kernel stop of the caller's bounds and storage owner.
 pub fn pre_observed_locations_with_budget<'node, N: ReadNode<'node>>(
     root: N,
     clause: Observation,
     roots: usize,
-    budget: &mut dyn FootprintBudget,
+    bounds: &Bounds,
+    storage: &StorageBudget,
 ) -> Result<Vec<&'node Location>, FootprintDerivationError> {
-    let observed = super::observed_reads_with_budget(root, clause, roots, budget)?;
-    let admission = FootprintAdmission::new(budget);
+    let admission = FootprintAdmission::new(bounds, storage);
+    let observed = super::observed_reads_with_budget(root, clause, roots, &admission)?;
     let mut found = Vec::new();
     for (node, observation) in observed {
         admission.work(1)?;

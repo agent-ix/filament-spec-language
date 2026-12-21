@@ -23,7 +23,6 @@ fn setup_slot_preserves_actual_additional_element_argument_and_native_error_befo
         assert!(allocations > 0, "the probe includes a physical Vec request");
 
         let request = Cancel::new();
-        let _polls = request.count_charges();
         let owner = DiagnosticBudget::new(100_000, super::super::source_tests::LIMITS, &request);
         let mut slots = Vec::<u64>::new();
         // All actual input owners are ready. The original helper's Work and
@@ -66,7 +65,6 @@ fn setup_slot_preserves_actual_additional_element_argument_and_native_error_befo
             moved,
             ProjectionStop::VecReservation { additional: 1, .. }
         ));
-        assert_eq!(request.charges(), 0);
         assert_eq!(request.tripped(), None);
     }
 }
@@ -75,7 +73,6 @@ fn setup_slot_preserves_actual_additional_element_argument_and_native_error_befo
 #[test]
 fn setup_slot_owner_denial_precedes_growth_and_spare_capacity_still_owes_only_new_length() {
     let request = Cancel::new();
-    let _polls = request.count_charges();
     let owner = DiagnosticBudget::new(0, super::super::source_tests::LIMITS, &request);
     let mut empty = Vec::<u64>::new();
     assert!(matches!(
@@ -94,6 +91,5 @@ fn setup_slot_owner_denial_precedes_growth_and_spare_capacity_still_owes_only_ne
         owner.usage().retained_bytes,
         u64::try_from(std::mem::size_of::<u64>()).unwrap()
     );
-    assert_eq!(request.charges(), 0);
     assert_eq!(request.tripped(), None);
 }

@@ -10,46 +10,11 @@ use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 #[trace("FR-531-AC-69", "FR-286-AC-21", "FR-286-AC-43")]
 #[test]
 fn value_materialization_preserves_funding_failure_kind() {
-    use filament_exact::ValueFundingError;
-    use fsl_foundation::budget::OutputAdmissionFailure;
+    use filament_exact::{Needed, PhysicalStop, Stop};
 
-    let policy = ReplayRefusal::ValueMaterialization(ValueFundingError::Policy(
-        OutputAdmissionFailure::Work {
-            limit: 17,
-            consumed: 16,
-            requested: 2,
-        },
+    let allocation = ReplayRefusal::ValueMaterialization(Stop::Physical(
+        PhysicalStop::Allocation { requested_bytes: 47 },
     ));
-    assert_eq!(policy.code(), Code::StageLimitExceeded);
-    assert_eq!(policy.cause(), Some("work-budget-exceeded"));
-    assert!(matches!(
-        policy.output_admission_failure(),
-        Some(OutputAdmissionFailure::Work {
-            limit: 17,
-            consumed: 16,
-            requested: 2,
-        })
-    ));
-    assert_eq!(policy.native_allocation_requested(), None);
-    let policy_document = crate::OutcomeDocument::from_replay_refusal(&policy);
-    assert_eq!(policy_document.last_stage(), Some(crate::OutcomeStage::S8));
-    assert_eq!(policy_document.category(), Category::Incomplete);
-    let [policy_diagnostic] = policy_document.diagnostics() else {
-        panic!("one policy diagnostic");
-    };
-    assert_eq!(policy_diagnostic.code(), "stage_limit_exceeded");
-    assert_eq!(policy_diagnostic.cause(), Some("work-budget-exceeded"));
-    assert_eq!(
-        policy_diagnostic.details(),
-        serde_json::json!({
-            "setting": "accounting.work_units", "actual": "18",
-            "kind": "work-budget-exceeded", "bound": "17",
-        })
-        .as_object()
-    );
-
-    let allocation =
-        ReplayRefusal::ValueMaterialization(ValueFundingError::Allocation { requested: 47 });
     assert_eq!(allocation.code(), Code::ResourceExhausted);
     assert_eq!(allocation.cause(), Some("allocation-failed"));
     assert_eq!(allocation.output_admission_failure(), None);
@@ -72,8 +37,9 @@ fn value_materialization_preserves_funding_failure_kind() {
         .as_object()
     );
 
-    let capacity =
-        ReplayRefusal::ValueMaterialization(ValueFundingError::Capacity { requested: 53 });
+    let capacity = ReplayRefusal::ValueMaterialization(Stop::Physical(PhysicalStop::Capacity {
+        requested: Needed::Exact(53),
+    }));
     assert_eq!(capacity.code(), Code::ResourceExhausted);
     assert_eq!(capacity.cause(), Some("reservation-size-overflow"));
     assert_eq!(capacity.output_admission_failure(), None);

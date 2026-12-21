@@ -19,7 +19,7 @@ use super::step_safety::{
 };
 use super::step_settle::StepSimulationSettlement;
 use crate::TerminalRecord;
-use filament_exact::Cancel;
+use fsl_eval::context::EvalContext;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::limits::CertificateCheckLimits;
@@ -63,7 +63,9 @@ pub struct StepSimulationRecords {
     /// One terminal record per per-step simulation record, in `records`
     /// order.
     records: Vec<StepSimulationRecord>,
-    /// The original safety half, either an indexed row or its distinct settlement.
+    /// The live reservation for the retained row array.
+    _record_storage: filament_exact::StorageLease,
+    /// The original safety half, from an indexed row or hypothesis, or a distinct settlement.
     safety: StepSafety,
     /// The actual native basis of the selected safety settlement.
     safety_basis: SettlementBasis,
@@ -106,6 +108,7 @@ impl StepSimulationRecords {
     pub fn safety(&self) -> StepSimulationSafety<'_> {
         let value = match &self.safety {
             StepSafety::Record(index) => self.records[*index].value(),
+            StepSafety::Hypothesis(index) => self.hypotheses[*index].value(),
             StepSafety::Settlement(settlement) => &settlement.value,
         };
         StepSimulationSafety {
@@ -118,20 +121,26 @@ impl StepSimulationRecords {
     /// Consume only this parent's original selected safety source. A caller
     /// cannot supply another same-looking row or an index to materialize.
     pub fn into_safety(self) -> StepSimulationSettlement {
-        let safety = match self.safety {
-            StepSafety::Settlement(settlement) => *settlement,
-            StepSafety::Record(index) => StepSimulationSettlement {
-                value: self
-                    .records
-                    .into_iter()
-                    .nth(index)
-                    .expect("the provider selected an original retained row")
-                    .into_value(),
-                basis: self.safety_basis,
-                truth: self.safety_truth,
-            },
+        let value = match self.safety {
+            StepSafety::Settlement(settlement) => return *settlement,
+            StepSafety::Record(index) => self
+                .records
+                .into_iter()
+                .nth(index)
+                .expect("the provider selected an original retained row")
+                .into_value(),
+            StepSafety::Hypothesis(index) => self
+                .hypotheses
+                .into_iter()
+                .nth(index)
+                .expect("the provider selected an original stopped hypothesis")
+                .into_value(),
         };
-        safety
+        StepSimulationSettlement {
+            value,
+            basis: self.safety_basis,
+            truth: self.safety_truth,
+        }
     }
 }
 
@@ -174,7 +183,8 @@ pub enum StepSimulationRefusal {
 }
 
 /// FR-146: settle `item`'s records and the refinement's safety half under
-/// `cancel`, which stops only the certificate check.
+/// `ctx`, whose bounds the certificate check and the Initial replay run
+/// under.
 ///
 /// # Errors
 ///
@@ -185,7 +195,7 @@ pub enum StepSimulationRefusal {
 #[implements("FR-146-AC-3", "FR-146-AC-8", "FR-289-AC-3", "FR-1051-AC-43")]
 pub fn settle_step_simulations(
     item: StepSimulationItem<'_>,
-    cancel: &Cancel,
+    ctx: &mut EvalContext<'_>,
 ) -> Result<StepSimulationRecords, StepSimulationRefusal> {
     let StepSimulationItem {
         request,
@@ -196,7 +206,7 @@ pub fn settle_step_simulations(
         certificate_limits,
         replay_initial,
         source_read,
-        mut output_owner,
+        output_owner,
     } = item;
     let entries = request
         .package
@@ -218,17 +228,10 @@ pub fn settle_step_simulations(
             hypotheses
                 .len()
                 .saturating_mul(std::mem::size_of::<super::step_input::HypothesisVerdict<'_>>()),
-        )
-        .saturating_add(
-            records
-                .len()
-                .saturating_mul(std::mem::size_of::<StepSimulationRecord>()),
         );
-    output_owner
-        .admit_output_materialization(projection_bytes)
-        .map_err(|failure| {
-            StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(failure))
-        })?;
+    let _projection_storage = ctx.bounds().poll().and_then(|()| {
+        ctx.builder().reserve(filament_exact::length_amount(projection_bytes))
+    }).map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
     let mut verdicts = Vec::new();
     verdicts.try_reserve_exact(records.len()).map_err(|_| {
         StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
@@ -245,6 +248,7 @@ pub fn settle_step_simulations(
             )
         })?;
     for record in &hypotheses {
+        ctx.bounds().poll().map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
         hypothesis_views
             .push(super::step_input::hypothesis(record).ok_or(StepSimulationRefusal::Hypotheses)?);
     }
@@ -252,7 +256,7 @@ pub fn settle_step_simulations(
         request,
         certificate.as_ref(),
         &certificate_limits,
-        cancel,
+        ctx,
         output_owner,
     )
     .map_err(StepSimulationRefusal::Certification)?;
@@ -262,18 +266,28 @@ pub fn settle_step_simulations(
         &hypothesis_views,
         source_read,
         replay_initial,
+        ctx,
     )?;
+    drop(verdicts);
+    drop(hypothesis_views);
+    drop(_projection_storage);
     let super::step_safety::StepRecordsSettlement {
         records: settlements,
         safety,
         output_owner,
         safety_basis,
         safety_truth,
+        storage: _settlement_storage,
     } = settled;
+    let record_bytes = records.len().saturating_mul(std::mem::size_of::<StepSimulationRecord>());
+    let record_storage = ctx
+        .builder()
+        .reserve(filament_exact::length_amount(record_bytes))
+        .map_err(|stop| StepSimulationRefusal::NativeConstruction(stop.into()))?;
     let mut output = Vec::new();
     output.try_reserve_exact(records.len()).map_err(|_| {
         StepSimulationRefusal::NativeConstruction(fsl_eval::simulation::ExpansionStop::allocation(
-            projection_bytes,
+            record_bytes,
         ))
     })?;
     for (original, decision) in records.into_iter().zip(settlements) {
@@ -281,6 +295,7 @@ pub fn settle_step_simulations(
     }
     Ok(StepSimulationRecords {
         records: output,
+        _record_storage: record_storage,
         safety,
         safety_basis,
         safety_truth,

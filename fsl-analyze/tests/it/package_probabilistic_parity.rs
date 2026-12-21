@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Probabilistic satisfaction retains its source outcome and evaluator charges from bytes.
+//! Probabilistic satisfaction retains its source outcome and predicate evaluation from bytes.
 
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::probabilistic::ReachTarget;
-use filament_exact::{Meter, Value};
+use filament_exact::Value;
 use fsl_eval::simulation::model::{ModelEvaluator, ProbabilityPredicateInput};
 use fsl_package::{BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
+use fsl_replay_base::test_support::{fixture_bounds, fixture_origin, fixture_storage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{
     admit_trace_snapshot, document_reference, DocumentProvision, ObservationLimits,
@@ -13,10 +14,34 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
+fn bounded_object_reference(
+    reference: &filament_exact::ObjectReference,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> filament_exact::ObjectReference {
+    let universe = filament_exact::UniverseId::construct(
+        reference.universe().root_type().clone(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture universe fits route bounds");
+    let object_type = reference
+        .object_type()
+        .checked_copy(bounds, storage)
+        .expect("the fixture object type fits route bounds");
+    let object = filament_exact::ObjectId::construct(
+        reference.object().as_str().to_owned(),
+        bounds,
+        storage,
+    )
+    .expect("the fixture object identity fits route bounds");
+    filament_exact::ObjectReference::construct(universe, object_type, object, bounds, storage)
+        .expect("the fixture object reference fits route bounds")
+}
+
 use crate::analyze_cli_support::{
     analyze, label, package_selection, request_over, Workspace, HANDOFF,
 };
-use crate::counter::UNLIMITED;
 
 const LINK_UNIT: &str =
     include_str!("../../../tools/fsl-probability-check/tests/fixtures/link.native");
@@ -36,12 +61,10 @@ pub(super) fn read_package_claim(
     let selected = fsl_package::AnalysisView::claim_name(bare, name)
         .expect("the package names its probabilistic claim");
     let occurrence = filament_semantic_value::provenance::OccurrenceKey::new(
-        bare.node_key(&selected.declaration)
+        bare.node_key(&selected.declaration, fixture_bounds(), fixture_storage())
+            .expect("bounded structural key")
             .expect("the claim has a structural key"),
-        filament_exact::Origin::new(
-            filament_exact::Role::new("claim"),
-            selected.occurrence.ordinal,
-        ),
+        fixture_origin("claim", selected.occurrence.ordinal),
     );
     let timed_keys = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
         bare.package(),
@@ -62,8 +85,6 @@ pub(super) fn read_package_claim(
 pub(super) fn assert_predicate_parity(
     expected: &filament_eval::Evaluation,
     actual: &filament_eval::Evaluation,
-    source_meter: &Meter,
-    package_meter: &Meter,
 ) {
     assert!(matches!(
         &expected.outcome,
@@ -76,11 +97,6 @@ pub(super) fn assert_predicate_parity(
         format!("{:?}", expected.outcome)
     );
     assert_eq!(actual.location, expected.location);
-    let source_charges = source_meter.admitted_charges();
-    assert!(!source_charges.is_empty());
-    assert!(!source_meter.charge_log_truncated());
-    assert!(!package_meter.charge_log_truncated());
-    assert_eq!(package_meter.admitted_charges(), source_charges);
 }
 
 /// A finite-window probability formula retains its exact source outcome
@@ -160,8 +176,6 @@ fn assert_missing_profile_without_sources(ws: &Workspace, members: &serde_json::
     assert_eq!(item["claim_name"], "Eventually");
     assert_eq!(item["category"], "unsupported");
     assert_eq!(item.get("request"), Some(&serde_json::Value::Null));
-    assert_eq!(item["accounting"]["request_index"], 0);
-    assert_eq!(item["accounting"]["settled_by"], "disposition");
     assert_eq!(item["record"]["result"], "unsupported");
     assert_eq!(item["record"]["settled_by"], "disposition");
     for field in ["certificate", "counterexample", "measurement", "replay"] {
@@ -535,7 +549,7 @@ fn weighted_and_zero_weight_long_run_packages_retain_hand_stationary_values() {
 /// package request has only the compiled handoff, domain model and snapshot.
 #[trace("FR-940-AC-6", "FR-741-AC-2")]
 #[test]
-fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
+fn probabilistic_package_preserves_whole_result_exit_and_predicate_evaluation() {
     let ws = Workspace::new("probabilistic-package-whole-parity");
     let source_path = request_over(
         &ws,
@@ -557,34 +571,40 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let (members, bytes) = package_selection(&ws, &request["request"]);
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF))
         .expect("source handoff compiles for evaluator comparison");
-    let packages = fsl_model_intake::package_input([LINK_MODEL]).expect("the Link model admits");
+    let packages = fsl_model_intake::package_input([LINK_MODEL], fixture_bounds(), fixture_storage())
+        .expect("the Link model admits");
     let limits = fsl_package::V2ReadLimits::bounded(1 << 24);
     let admitted = fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the actual producer package admits");
-    let mut budget = limits.native_join_limits().budget();
+    let witness_bounds = fsl_replay_base::test_support::fixture_bounds();
+    let (_, witness_storage) = limits.execution_resources(witness_bounds.cancel());
     let identities = ReadIdentityRows::read(
         &std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).expect("handoff identities"),
         &admitted,
-        &mut budget,
+        witness_bounds,
+        &witness_storage,
     )
     .expect("identity rows admit");
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json")))
         .ok()
-        .map(|bytes| ReadEqualityRows::read(&bytes, &admitted).expect("equality admits"));
+        .map(|bytes| {
+            ReadEqualityRows::read(&bytes, &admitted, witness_bounds, &witness_storage)
+                .expect("equality admits")
+        });
     let bare = BarePackage::new(&admitted)
         .with_supply(
             BareSupply {
                 identities: &identities,
                 equality: equality.as_ref(),
             },
-            &mut budget,
+            witness_bounds,
+            &witness_storage,
         )
         .expect("the handoff supply joins");
     let package_form = {
-        let caller_cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-            Some(&mut budget),
-            &caller_cancel,
+            witness_bounds,
+            &witness_storage,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form: "timed-model-input",
@@ -641,37 +661,39 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
         &selected,
         ObservationLimits::default(),
         &[],
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("the Link snapshot admits");
     let over = objects
         .references()
         .iter()
         .find(|reference| reference.object().as_str() == "m")
-        .expect("the message is present")
-        .clone();
-    let (mut source_meter, mut package_meter) = (Meter::new(UNLIMITED), Meter::new(UNLIMITED));
+        .expect("the message is present");
+    let root = crate::route::TestRoot::new();
+    let mut exec = root.exec();
     let expected = checked
         .evaluate_state_predicate(
             predicate,
             checked.checked().scope().types(),
             &objects,
-            Some(over.clone()),
+            Some(bounded_object_reference(over, fixture_bounds(), fixture_storage())),
             Vec::new(),
-            &mut source_meter,
+            &mut exec,
         )
         .expect("the source probability predicate evaluates");
     let actual = bare
         .evaluate_probability_predicate(ProbabilityPredicateInput {
             claim: package_form.occurrence().unwrap(),
             predicate: package_predicate,
-            types: bare.world().expect("the package world").types(),
+            types: bare.world(fixture_bounds(), fixture_storage()).expect("the package world").types(),
             objects: &objects,
-            over: Some(over),
+            over: Some(bounded_object_reference(over, fixture_bounds(), fixture_storage())),
             further: Vec::new(),
-            meter: &mut package_meter,
+            ctx: &mut exec,
         })
         .expect("the package probability predicate evaluates");
-    assert_predicate_parity(&expected, &actual, &source_meter, &package_meter);
+    assert_predicate_parity(&expected, &actual);
 }
 
 /// The caller's `exact_prob.max_states` bounds an exact probabilistic item

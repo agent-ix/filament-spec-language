@@ -24,11 +24,11 @@
 //! ```
 use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
 use filament_checked::key::DeclarationKey;
-use filament_exact::{InvalidNodeKey, NodeKey, OriginalDeclarationKey};
+use filament_exact::{
+    Bounds, InvalidNodeKey, NodeKey, OriginalDeclarationKey, SemanticStop, Stop, StorageBudget,
+};
 use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
-
-mod preparation;
 
 use crate::model::domain_package::DomainPackageRecord;
 use crate::model::normalize::ModelRefusal;
@@ -88,17 +88,22 @@ impl std::fmt::Display for PopulationKey {
 ///
 /// # Errors
 ///
-/// A refusal when the identity is empty or the key cannot be formed.
+/// The kernel [`Stop`] when the identity is empty, a limit is reached,
+/// storage cannot be reserved or the work is cancelled.
 pub fn model_declaration_key(
     identity: &str,
     tag: &str,
     form: &str,
     node: &str,
-) -> Result<NodeKey, filament_exact::InvalidNodeKey> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
     node_path::node_key(
         identity,
-        node_path::model_declaration_path(tag, form, node)?,
+        node_path::model_declaration_path(tag, form, node, bounds)?,
         0,
+        bounds,
+        storage,
     )
 }
 
@@ -110,15 +115,17 @@ pub fn model_declaration_key(
 ///
 /// # Errors
 ///
-/// A refusal when the package identity is empty or the key cannot be formed.
+/// As [`model_declaration_key`].
 pub fn record_node_key(
     record: &DomainPackageRecord,
-) -> Result<Option<NodeKey>, filament_exact::InvalidNodeKey> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
     let Some((node_tag, form)) = record_form(record) else {
         return Ok(None);
     };
     let key = record.key();
-    model_declaration_key(&key.package, node_tag, form, &key.node).map(Some)
+    model_declaration_key(&key.package, node_tag, form, &key.node, bounds, storage).map(Some)
 }
 
 /// A domain package record's model node tag and form, or `None` for a
@@ -164,14 +171,19 @@ pub fn record_form(record: &DomainPackageRecord) -> Option<(&'static str, &'stat
 ///
 /// # Errors
 ///
-/// [`InvalidNodeKey`] when the package is empty or storage cannot be reserved.
+/// The kernel [`Stop`] when the package is empty, a limit is reached,
+/// storage cannot be reserved or the work is cancelled.
 pub fn model_node_key(
     package: &str,
     form_tag: &str,
     form: &str,
     node: &str,
-) -> Result<NodeKey, InvalidNodeKey> {
-    ModelNodeIdentity::new(package, form_tag, form, node)?.to_node_key()
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    ModelNodeIdentity::new(package, form_tag, form, node)
+        .map_err(node_key_stop)?
+        .to_node_key(bounds, storage)
 }
 
 /// A borrowed model declaration's structural node identity, using the same
@@ -209,67 +221,21 @@ impl<'a> ModelNodeIdentity<'a> {
         self.node.project(sink)
     }
 
-    /// Construct the existing model-node identity with actual input-copy work
-    /// and pre-reservation byte requests presented to the caller.
+    /// The owned node key of this identity, its package and path text
+    /// reserved against `storage`.
     ///
     /// # Errors
-    /// The original caller refusal or the kernel's typed construction failure.
-    pub fn try_to_node_key_with<E>(
-        self,
-        work: &mut impl FnMut(u64) -> Result<(), E>,
-        reserve: &mut impl FnMut(usize) -> Result<(), E>,
-    ) -> Result<NodeKey, filament_exact::NodeKeyConstructionError<E>> {
-        self.construct_using(&mut preparation::Original { work, reserve })
-    }
-
-    /// Construct the original model node under its caller's preparation owner.
-    ///
-    /// # Errors
-    /// The caller retains its original denial, native construction failure or overflow.
+    /// The kernel [`Stop`] when a limit is reached, storage cannot be
+    /// reserved or the work is cancelled.
     #[implements("FR-226-AC-13")]
-    pub fn try_to_node_key_prepared_with<B, E>(
-        self,
-        budget: &mut B,
-        native: &mut impl FnMut(
-            filament_exact::NodeKeyConstructionError<filament_exact::ReservationDenied>,
-        ) -> E,
-        overflow: &mut impl FnMut() -> E,
-    ) -> Result<NodeKey, E>
-    where
-        B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
-    {
-        self.construct_using(&mut preparation::Caller {
-            budget,
-            native,
-            overflow,
-        })
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn construct_using<P: preparation::Provision>(
-        self,
-        provision: &mut P,
-    ) -> Result<NodeKey, P::Error> {
-        provision.work(1)?;
-        let package = provision.text(self.node.package())?;
-        let mut path = provision.path(self.node.path().len())?;
-        for segment in self.node.path() {
-            provision.work(1)?;
-            let text = provision.text(segment)?;
-            provision.push_path(&mut path, filament_exact::PathSegment::Text(text))?;
-        }
-        provision.finish(package, path, 0)
-    }
-
-    pub(crate) fn to_node_key(self) -> Result<NodeKey, InvalidNodeKey> {
-        match self
-            .try_to_node_key_with(&mut |_| Ok::<(), std::convert::Infallible>(()), &mut |_| {
-                Ok::<(), std::convert::Infallible>(())
-            }) {
-            Ok(key) => Ok(key),
-            Err(filament_exact::NodeKeyConstructionError::Construction(error)) => Err(error),
-            Err(filament_exact::NodeKeyConstructionError::Policy(never)) => match never {},
-        }
+    pub fn to_node_key(self, bounds: &Bounds, storage: &StorageBudget) -> Result<NodeKey, Stop> {
+        node_path::node_key(
+            self.node.package(),
+            node_path::declared_path(self.node.path().iter().copied(), bounds)?,
+            0,
+            bounds,
+            storage,
+        )
     }
 }
 
@@ -284,8 +250,19 @@ impl Encode for ModelNodeIdentity<'_> {
 /// # Errors
 ///
 /// As [`model_node_key`].
-pub fn object_type_node_key(key: &DeclarationKey) -> Result<NodeKey, InvalidNodeKey> {
-    model_node_key(&key.package, "model", "object_type", &key.node)
+pub fn object_type_node_key(
+    key: &DeclarationKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    model_node_key(
+        &key.package,
+        "model",
+        "object_type",
+        &key.node,
+        bounds,
+        storage,
+    )
 }
 
 /// The node of the object type `key` declares as a probabilistic declaration
@@ -294,23 +271,58 @@ pub fn object_type_node_key(key: &DeclarationKey) -> Result<NodeKey, InvalidNode
 /// (FSpec FR-640 Reader rule 1), which its source owner identity names, under
 /// the checked package's name `package_name`. `None` when no node key can be
 /// formed.
-#[must_use]
+///
+/// # Errors
+///
+/// The kernel [`Stop`] when a limit is reached, storage cannot be reserved or
+/// the work is cancelled.
 #[ix_trace_rs::string_edge]
-pub fn declaring_node_key(key: &DeclarationKey, package_name: &str) -> Option<NodeKey> {
+pub fn declaring_node_key(
+    key: &DeclarationKey,
+    package_name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
     if key.package.starts_with("source/") {
-        source_object_node_key(key, package_name)
+        source_object_node_key(key, package_name, bounds, storage)
     } else {
-        object_type_node_key(key).ok()
+        absent_when_malformed(object_type_node_key(key, bounds, storage))
     }
 }
 
 /// The own declaration node of the object type `key` declares in the unit's
 /// source: the checked package's name and its type name, at ordinal 0 (every
-/// unit of a package names its types under the package name).
-#[must_use]
-pub(crate) fn source_object_node_key(key: &DeclarationKey, package_name: &str) -> Option<NodeKey> {
-    let name = super::intake::type_identity_segment(&key.package, &key.node)?;
-    crate::value::node_path::source_object_node_key(package_name, name)
+/// unit of a package names its types under the package name). `None` when no
+/// node key can be formed.
+///
+/// # Errors
+///
+/// As [`declaring_node_key`].
+pub(crate) fn source_object_node_key(
+    key: &DeclarationKey,
+    package_name: &str,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Option<NodeKey>, Stop> {
+    let Some(name) = super::intake::type_identity_segment(&key.package, &key.node) else {
+        return Ok(None);
+    };
+    absent_when_malformed(crate::value::node_path::source_object_node_key(
+        package_name,
+        name,
+        bounds,
+        storage,
+    ))
+}
+
+/// `Ok(None)` for a key whose shape is malformed; every other stop is
+/// returned unchanged.
+fn absent_when_malformed(key: Result<NodeKey, Stop>) -> Result<Option<NodeKey>, Stop> {
+    match key {
+        Ok(key) => Ok(Some(key)),
+        Err(Stop::Semantic(SemanticStop::NodeKey(_))) => Ok(None),
+        Err(stop) => Err(stop),
+    }
 }
 
 /// The structural node identity of the population `key` declares.
@@ -319,8 +331,14 @@ pub(crate) fn source_object_node_key(key: &DeclarationKey, package_name: &str) -
 ///
 /// As [`model_node_key`].
 #[implements("FR-226-AC-13")]
-pub fn population_node_key(key: &DeclarationKey) -> Result<NodeKey, InvalidNodeKey> {
-    population_node_identity(key)?.to_node_key()
+pub fn population_node_key(
+    key: &DeclarationKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<NodeKey, Stop> {
+    population_node_identity(key)
+        .map_err(node_key_stop)?
+        .to_node_key(bounds, storage)
 }
 
 /// Borrow the same original population declaration identity without retaining a key.
@@ -334,13 +352,58 @@ pub fn population_node_identity(
     ModelNodeIdentity::new(&key.package, "relation", "population", &key.node)
 }
 
+/// `error` as the kernel stop that carries a malformed node identity.
+fn node_key_stop(error: InvalidNodeKey) -> Stop {
+    Stop::Semantic(SemanticStop::NodeKey(error))
+}
+
 /// The structural effective identity of `original` under `owner`.
-#[must_use]
-pub fn effective_id_of(owner: Option<EffectiveId>, original: &DeclarationKey) -> EffectiveId {
-    EffectiveId::new(
-        owner,
-        OriginalDeclarationKey::new(original.package.clone(), original.node.clone()),
-    )
+///
+/// # Errors
+///
+/// The kernel [`Stop`] when a text limit is reached, storage cannot be
+/// reserved or the work is cancelled.
+pub fn effective_id_of(
+    owner: Option<&EffectiveId>,
+    original: &DeclarationKey,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<EffectiveId, Stop> {
+    let original = OriginalDeclarationKey::construct(
+        owned_text(&original.package, bounds)?,
+        owned_text(&original.node, bounds)?,
+        bounds,
+        storage,
+    )?;
+    EffectiveId::construct(owner, original, bounds, storage)
+}
+
+/// A copy of `text` whose length is checked against the caller's text input
+/// limit before any byte is allocated.
+///
+/// # Errors
+///
+/// [`Stop::ValueLimit`] past the text input limit, a failed allocation or
+/// cancellation.
+pub(crate) fn owned_text(text: &str, bounds: &Bounds) -> Result<String, Stop> {
+    bounds.poll()?;
+    let bound = bounds.limits().text_input_bytes;
+    let needed = filament_exact::length_amount(text.len());
+    if needed > bound {
+        return Err(Stop::ValueLimit {
+            limit: filament_exact::LimitKind::TextInputBytes,
+            bound,
+            needed: filament_exact::Needed::Exact(needed),
+        });
+    }
+    let mut owned = String::new();
+    owned.try_reserve_exact(text.len()).map_err(|_| {
+        Stop::Physical(filament_exact::PhysicalStop::Allocation {
+            requested_bytes: text.len(),
+        })
+    })?;
+    owned.push_str(text);
+    Ok(owned)
 }
 
 /// The `filament.model.complete.rules/v1` manifest identity this crate reads.
@@ -434,8 +497,17 @@ pub struct EffectiveDeclarationPreimage {
 impl EffectiveDeclarationPreimage {
     /// This declaration's structural effective identity: its original key
     /// under its owner.
-    pub fn identity(&self) -> EffectiveId {
-        effective_id_of(self.owner_effective_type.clone(), &self.original)
+    ///
+    /// # Errors
+    ///
+    /// As [`effective_id_of`].
+    pub fn identity(&self, bounds: &Bounds, storage: &StorageBudget) -> Result<EffectiveId, Stop> {
+        effective_id_of(
+            self.owner_effective_type.as_ref(),
+            &self.original,
+            bounds,
+            storage,
+        )
     }
 
     /// Whether `derivation` is well-formed: every fact's `ordinal` matches
@@ -550,18 +622,38 @@ pub fn node_key_refusal(error: &InvalidNodeKey) -> ModelRefusal {
     }
 }
 
+/// The refusal for a node identity whose construction stopped on a malformed
+/// shape; every other stop (cancellation, a limit, storage) is returned
+/// unchanged and is never a verdict.
+///
+/// # Errors
+///
+/// `stop` itself when it is not a malformed node identity.
+pub fn node_key_stop_refusal(stop: Stop) -> Result<ModelRefusal, Stop> {
+    match stop {
+        Stop::Semantic(SemanticStop::NodeKey(error)) => Ok(node_key_refusal(&error)),
+        other => Err(other),
+    }
+}
+
 /// The refusal for an object universe that has no structural identity.
-#[must_use]
+///
+/// # Errors
+///
+/// The kernel stop that ended the identity's construction, unless it is a
+/// malformed node identity (see [`node_key_stop_refusal`]).
 pub fn universe_identity_refusal(
     error: &crate::model::normalize::UniverseIdentityError,
-) -> ModelRefusal {
+) -> Result<ModelRefusal, Stop> {
+    use crate::model::normalize::UniverseIdentityError;
     match error {
-        crate::model::normalize::UniverseIdentityError::Key(key) => node_key_refusal(key),
-        crate::model::normalize::UniverseIdentityError::NoRootType => ModelRefusal {
+        UniverseIdentityError::Key(key) => Ok(node_key_refusal(key)),
+        UniverseIdentityError::NoRootType => Ok(ModelRefusal {
             code: Code::InvalidModelBinding,
             cause: ModelRefusalCause::MalformedDeclaration,
             detail: "the object universe declares no root object type".to_owned(),
-        },
+        }),
+        UniverseIdentityError::Stopped(stop) => node_key_stop_refusal(stop.clone()),
     }
 }
 
@@ -652,5 +744,82 @@ mod population_key_tests {
         map.insert(b, 2_u8);
         map.insert(a, 1_u8);
         assert!(serde_json::to_vec(&map).is_ok_and(|bytes| bytes.as_slice() == br#"{"a":1,"b":2}"#));
+    }
+}
+
+#[cfg(test)]
+mod node_key_tests {
+    use super::{
+        declaring_node_key, effective_id_of, model_node_key, node_key_stop_refusal,
+        population_node_key, DeclarationKey, ModelNodeIdentity,
+    };
+    use crate::model::refusal::ModelRefusalCause;
+    use filament_exact::{Cancel, LimitKind, Stop};
+    use fsl_semantics_value::test_context::context;
+
+    fn declaration(package: &str, node: &str) -> DeclarationKey {
+        DeclarationKey {
+            package: package.to_owned(),
+            node: node.to_owned(),
+        }
+    }
+
+    #[test]
+    fn model_node_key_is_the_borrowed_identity_owned() {
+        let (bounds, storage) = context();
+        let key = model_node_key("pkg", "model", "object_type", "T", &bounds, &storage)
+            .expect("a model node key");
+        let identity = ModelNodeIdentity::new("pkg", "model", "object_type", "T")
+            .expect("a borrowed identity")
+            .to_node_key(&bounds, &storage)
+            .expect("an owned identity");
+        assert_eq!(key, identity);
+        assert_eq!(key.view().package(), "pkg");
+        assert_eq!(key.view().path().count(), 3);
+    }
+
+    #[test]
+    fn a_malformed_key_is_absent_and_refused_but_cancellation_propagates() {
+        let (bounds, storage) = context();
+        assert_eq!(
+            declaring_node_key(&declaration("", "T"), "p", &bounds, &storage),
+            Ok(None)
+        );
+        let stop = population_node_key(&declaration("", "P"), &bounds, &storage)
+            .expect_err("an empty package has no key");
+        let refusal = node_key_stop_refusal(stop).expect("a malformed key is refused");
+        assert_eq!(refusal.cause, ModelRefusalCause::MalformedDeclaration);
+
+        let cancel = Cancel::new();
+        let cancelled = filament_exact::Bounds::new(*bounds.limits(), cancel.clone());
+        cancel.cancel(filament_exact::CancelCause::Requested);
+        let stop = declaring_node_key(&declaration("pkg", "T"), "p", &cancelled, &storage)
+            .expect_err("cancellation stops the key");
+        assert!(matches!(stop, Stop::Cancelled { .. }));
+        assert_eq!(node_key_stop_refusal(stop.clone()), Err(stop));
+    }
+
+    #[test]
+    fn effective_identity_text_is_bounded_by_the_text_input_limit() {
+        let (bounds, storage) = context();
+        let owner = effective_id_of(None, &declaration("pkg", "T"), &bounds, &storage)
+            .expect("an owner identity");
+        let member = effective_id_of(Some(&owner), &declaration("pkg", "T.f"), &bounds, &storage)
+            .expect("a member identity");
+        assert_eq!(member.owner_chain().len(), 2);
+
+        let mut limits = *bounds.limits();
+        limits.text_input_bytes = 2;
+        let tight = filament_exact::Bounds::new(limits, Cancel::new());
+        let stop = effective_id_of(None, &declaration("pkg", "T"), &tight, &storage)
+            .expect_err("a three-byte package exceeds a two-byte limit");
+        assert!(matches!(
+            stop,
+            Stop::ValueLimit {
+                limit: LimitKind::TextInputBytes,
+                bound: 2,
+                ..
+            }
+        ));
     }
 }

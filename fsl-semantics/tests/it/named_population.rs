@@ -8,9 +8,7 @@
 use filament_checked::model::observation::Observation;
 use filament_checked::node::{NodeKind, Visit};
 use filament_checked::CheckedNode;
-use filament_exact::{
-    CardinalityBound, CollectionKind, CollectionType, Identifier, IntegerInterval, ValueType,
-};
+use filament_exact::{CardinalityBound, CollectionKind, ValueType};
 use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -77,11 +75,11 @@ fn counter(graph: &SourceCheckedGraph, name: &str) -> ValueType {
 }
 
 fn set_of(element: ValueType, maximum: Option<u64>) -> ValueType {
-    ValueType::collection(CollectionType::new(
+    crate::kernel::collection_type(
         CollectionKind::Set,
         element,
         maximum.map(|maximum| CardinalityBound::new(0, maximum).expect("a bound")),
-    ))
+    )
 }
 
 /// Every observation the clause `name`'s reads take.
@@ -131,8 +129,8 @@ fn clause_domains(graph: &SourceCheckedGraph, name: &str) -> Vec<DomainKey> {
 fn population(graph: &SourceCheckedGraph, name: &str) -> DomainKey {
     graph
         .population_domain(
-            &Identifier::new("M").expect("an identifier"),
-            &Identifier::new(name).expect("an identifier"),
+            &crate::kernel::identifier("M").expect("an identifier"),
+            &crate::kernel::identifier(name).expect("an identifier"),
         )
         .expect("keyed")
         .expect("the population resolves")
@@ -341,7 +339,7 @@ fn two_populations_of_one_type_check_to_two_terms() {
 /// The type of the first `count` query of the clause `name`.
 fn count_type(graph: &SourceCheckedGraph, name: &str) -> ValueType {
     let clause = graph.checked().state_clause(name).expect("the clause");
-    nodes(clause.body().root())
+    let value_type = nodes(clause.body().root())
         .into_iter()
         .find(|node| {
             matches!(
@@ -353,8 +351,8 @@ fn count_type(graph: &SourceCheckedGraph, name: &str) -> ValueType {
             )
         })
         .expect("a count")
-        .value_type()
-        .clone()
+        .value_type();
+    crate::type_copy(value_type)
 }
 
 /// TC-1076 row 9, S3 half (FR-391-AC-7): a population as the domain of a
@@ -400,7 +398,7 @@ fn a_population_is_the_domain_of_a_quantifier_a_count_and_a_holds_atom() {
     }
     assert_eq!(
         count_type(&graph, "Cap"),
-        ValueType::Int(IntegerInterval::new(0_i64.into(), 3_i64.into()).expect("an interval"))
+        ValueType::Int(crate::kernel::interval(0_i64.into(), 3_i64.into()).expect("an interval"))
     );
     let unbounded = checked(false, COUNT).graph;
     assert_eq!(count_type(&unbounded, "Cap"), ValueType::Integer);

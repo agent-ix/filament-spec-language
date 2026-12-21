@@ -5,49 +5,37 @@
 //! T01–T15 follow the TC-186 procedure. Every enum node key is the structural
 //! key its preimage names.
 
-use std::cmp::Ordering;
-use std::num::NonZeroU64;
-
 use filament_exact::{
-    admit_text, compare_text, ComparisonOperator, EmptyTextBounds, IllTyped, IllTypedCause,
-    InvalidUtf8, Text, TextPayload, TextProfile, TextProvenance, TextType,
+    admit_text, compare_text, Bounds, Cancel, ComparisonOperator, EmptyTextBounds, IllTyped,
+    IllTypedCause, Needed, SemanticStop, Stop, StorageBudget, StorageClass, Text,
+    TextPayload, TextProfile, TextProvenance, TextType, ValueLimits,
 };
-use filament_exact::{
-    ChargePoint, Incomplete, InjectedDenial, Integer, LimitKind, Meter, Outcome, Refusal,
-    ScalarLimits,
-};
+use filament_exact::{LimitKind, Outcome, Refusal};
 use filament_semantic_value::enumeration::{compare_enum, EnumValue};
 use filament_semantic_value::semantic_node::{InvalidSemanticGraph, SemanticGraphCause};
-use fsl_cst::{SyntaxLimits, ParsedSource};
+use fsl_cst::{ParsedSource, SyntaxLimits};
 use fsl_foundation::{Code, SourceIdentity};
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
 };
 use fsl_semantics::value::{NodeOwner, NominalRefusal, OwnerSelection, OwnerSubject};
 use ix_trace_rs::trace;
+use std::cmp::Ordering;
 use unicode_normalization::UnicodeNormalization;
-
-const UNLIMITED: ScalarLimits = ScalarLimits {
-    integer_bits: u64::MAX,
-    decimal_digits: u64::MAX,
-    scale_expansion: u64::MAX,
-    text_input_bytes: u64::MAX,
-    text_scalars: u64::MAX,
-    normalized_scalars: u64::MAX,
-    unit_edges: u64::MAX,
-    value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
-};
 
 use ComparisonOperator::{Equal, GreaterOrEqual, Less, NotEqual};
 use TextProfile::{BinaryUtf8, Nfc, Nfd, Nfkc, Nfkd, UnicodeScalars};
 
 // ---- text helpers ----------------------------------------------------------
 
-fn runtime(text: &str) -> TextPayload {
-    TextPayload::from_utf8(text.as_bytes()).unwrap()
+fn runtime(text: &str) -> filament_exact::StorageBox<TextPayload> {
+    TextPayload::construct(
+        &text,
+        None,
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a bounded fixture text payload")
 }
 
 /// Decode a complete quoted source literal, such as `"é"`, the JSON string
@@ -56,14 +44,19 @@ fn runtime(text: &str) -> TextPayload {
 /// refuses too. `filament_exact::text`'s own module doc states this
 /// decode step is a source-stage concern the kernel deliberately excludes
 /// (only this test still exercises it); the decoded text is tagged with the
-/// kernel's `TextPayload::from_source_literal(text, spelling)` constructor,
-/// which is infallible over an already-decoded sequence.
-fn decode_source_literal(spelling: &str) -> Result<TextPayload, ()> {
+/// bounded kernel constructor while retaining the authored spelling.
+fn decode_source_literal(spelling: &str) -> Result<filament_exact::StorageBox<TextPayload>, ()> {
     if !(spelling.len() >= 2 && spelling.starts_with('"') && spelling.ends_with('"')) {
         return Err(());
     }
     let text: String = serde_json::from_str(spelling).map_err(|_| ())?;
-    Ok(TextPayload::from_source_literal(text, spelling))
+    Ok(TextPayload::construct(
+        &text,
+        Some(spelling),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("a bounded source-literal fixture payload"))
 }
 
 fn text_type(min: u64, max: u64, profile: TextProfile) -> TextType {
@@ -71,18 +64,40 @@ fn text_type(min: u64, max: u64, profile: TextProfile) -> TextType {
 }
 
 fn admit(text: &str, text_type: &TextType) -> Outcome<Text> {
-    admit_text(&runtime(text), text_type, &mut Meter::new(UNLIMITED))
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        admit_text(&runtime(text), text_type, ctx.bounds(), ctx.builder())
+    })
 }
 
 fn value(text: &str, profile: TextProfile) -> Text {
     admit(text, &text_type(0, 64, profile)).completed().unwrap()
 }
 
+fn text_length(text: &Text, profile: TextProfile) -> usize {
+    match profile {
+        BinaryUtf8 => text.payload().as_str().len(),
+        UnicodeScalars | Nfc | Nfd | Nfkc | Nfkd => text.payload().as_str().chars().count(),
+    }
+}
+
 fn compared(operator: ComparisonOperator, left: &Text, right: &Text) -> bool {
-    compare_text(operator, left, right, &mut Meter::new(UNLIMITED))
-        .unwrap()
-        .completed()
-        .unwrap()
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        compare_text(operator, left, right, ctx.bounds(), ctx.builder())
+    })
+    .unwrap()
+    .completed()
+    .unwrap()
+}
+
+fn compare_with(
+    limits: ValueLimits,
+    operator: ComparisonOperator,
+    left: &Text,
+    right: &Text,
+) -> Result<Outcome<bool>, IllTyped> {
+    let bounds = Bounds::new(limits, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    compare_text(operator, left, right, &bounds, &storage)
 }
 
 const E_ACUTE: &str = "\u{e9}";
@@ -98,7 +113,13 @@ fn t01_scalar_profile_distinguishes_canonically_equivalent_text() {
     assert!(!compared(Equal, &left, &right));
     assert!(compared(NotEqual, &left, &right));
     assert_eq!((left.retained(), right.retained()), (E_ACUTE, E_COMBINING));
-    assert_eq!((left.length(), right.length()), (1, 2));
+    assert_eq!(
+        (
+            text_length(&left, UnicodeScalars),
+            text_length(&right, UnicodeScalars),
+        ),
+        (1, 2)
+    );
     assert_eq!(UnicodeScalars.table_definition(), None);
 }
 
@@ -124,16 +145,18 @@ fn t02_t03_normalizing_profiles_equate_equivalents_and_retain_normal_forms() {
 #[test]
 fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
     let one_scalar = admit(E_ACUTE, &text_type(1, 1, Nfc)).completed().unwrap();
-    assert_eq!(one_scalar.length(), 1);
+    assert_eq!(text_length(&one_scalar, Nfc), 1);
     assert!(matches!(
         admit(E_ACUTE, &text_type(1, 1, BinaryUtf8)),
-        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
     ));
     assert_eq!(
         admit(E_ACUTE, &text_type(2, 2, BinaryUtf8))
             .completed()
             .unwrap()
-            .length(),
+            .payload().as_str().len(),
         2
     );
 
@@ -141,18 +164,20 @@ fn t04_t05_profile_length_domains_admit_exact_bounds_and_refuse_one_over() {
         admit("", &text_type(0, 0, Nfc))
             .completed()
             .unwrap()
-            .length(),
+            .payload().as_str().chars().count(),
         0
     );
     assert!(matches!(
         admit("a", &text_type(0, 0, Nfc)),
-        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
     ));
     assert_eq!(
         admit("a", &text_type(1, 1, Nfc))
             .completed()
             .unwrap()
-            .length(),
+            .payload().as_str().chars().count(),
         1
     );
     assert_eq!(
@@ -202,8 +227,8 @@ fn t05b_text_without_bounds_is_invalid_syntax_at_source_recognition() {
 #[test]
 fn t06_t06b_utf8_reader_refuses_invalid_bytes_and_payloads_keep_provenance() {
     assert_eq!(
-        TextPayload::from_utf8(&[0xc3, 0x28]),
-        Err(InvalidUtf8 { valid_up_to: 0 })
+        std::str::from_utf8(&[0xc3, 0x28]).unwrap_err().valid_up_to(),
+        0
     );
     // Lone surrogates are not scalars and refuse at the source literal too.
     assert!(decode_source_literal("\"\\ud800\"").is_err());
@@ -211,14 +236,16 @@ fn t06_t06b_utf8_reader_refuses_invalid_bytes_and_payloads_keep_provenance() {
 
     let raw = decode_source_literal("\"\u{e9}\"").unwrap();
     let escaped = decode_source_literal("\"\\u00e9\"").unwrap();
-    let bytes = TextPayload::from_utf8(&[0xc3, 0xa9]).unwrap();
+    let bytes = runtime(E_ACUTE);
     let binary = text_type(2, 2, BinaryUtf8);
     let values: Vec<Text> = [&raw, &escaped, &bytes]
         .into_iter()
         .map(|payload| {
-            admit_text(payload, &binary, &mut Meter::new(UNLIMITED))
-                .completed()
-                .unwrap()
+            fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                admit_text(payload, &binary, ctx.bounds(), ctx.builder())
+            })
+            .completed()
+            .unwrap()
         })
         .collect();
     for left in &values {
@@ -244,19 +271,19 @@ fn t10_equal_payloads_under_distinct_profiles_are_ill_typed() {
     let nfc = value(E_ACUTE, Nfc);
     let binary = value(E_ACUTE, BinaryUtf8);
     for operator in ComparisonOperator::ALL {
-        let mut meter = Meter::new(UNLIMITED);
         assert!(matches!(
-            compare_text(operator, &nfc, &binary, &mut meter),
+            fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                compare_text(operator, &nfc, &binary, ctx.bounds(), ctx.builder())
+            }),
             Err(IllTyped {
                 cause: IllTypedCause::DistinctTextProfiles
             })
         ));
-        assert!(meter.admitted_charges().is_empty());
     }
     assert_eq!(IllTyped::CODE, "ill_typed");
 }
 
-const T11: ScalarLimits = ScalarLimits {
+const T11: ValueLimits = ValueLimits {
     integer_bits: 0,
     decimal_digits: 0,
     scale_expansion: 0,
@@ -265,96 +292,32 @@ const T11: ScalarLimits = ScalarLimits {
     normalized_scalars: 2,
     unit_edges: 0,
     value_occurrences: 2,
-    work_units: 6,
-    result_units: 1,
-    projection_bytes: 1,
 };
-
-fn consumed(meter: &Meter) -> Vec<u64> {
-    LimitKind::ALL
-        .into_iter()
-        .map(|kind| meter.consumed(kind))
-        .collect()
-}
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-6")]
 #[test]
-fn t11_text_accounting_exact_bounds_and_named_denials() {
+fn t11_text_value_bounds_are_exact_and_refuse_normalized_overflow() {
     let (left, right) = (value(E_ACUTE, Nfc), value(E_COMBINING, Nfc));
-    let run = |meter: &mut Meter| compare_text(Equal, &left, &right, meter).unwrap();
-
-    let mut exact = Meter::new(T11);
-    assert_eq!(run(&mut exact), Outcome::Completed(true));
-    assert_eq!(consumed(&exact), [0, 0, 0, 5, 3, 2, 0, 2, 6, 1, 0]);
     assert_eq!(
-        crate::support::admitted_charge_points(&exact),
-        [
-            ChargePoint::TextInputBytes,
-            ChargePoint::TextDecodeScalars,
-            ChargePoint::TextNormalizeInput,
-            ChargePoint::TextNormalizeOutput,
-            ChargePoint::TextNormalizeOutput,
-            ChargePoint::TextResultRetain,
-        ]
-    );
-
-    let one_less = ScalarLimits {
-        work_units: 5,
-        ..T11
-    };
-    assert_eq!(
-        run(&mut Meter::new(one_less)),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 5,
-            consumed: 5,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::TextResultRetain,
-        })
+        compare_with(T11, Equal, &left, &right),
+        Ok(Outcome::Completed(true))
     );
     assert_eq!(
-        run(&mut Meter::new(ScalarLimits {
-            normalized_scalars: 1,
-            ..T11
-        })),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::NormalizedScalars,
-            limit: 1,
-            consumed: 1,
-            next_charge: Integer::from(2_i64),
-            charge_point: ChargePoint::TextNormalizeOutput,
-        })
+        compare_with(
+            ValueLimits {
+                normalized_scalars: 1,
+                ..T11
+            },
+            Equal,
+            &left,
+            &right,
+        ),
+        Ok(Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::NormalizedScalars,
+            bound: 1,
+            needed: Needed::Exact(2),
+        }))
     );
-
-    for (point, occurrence) in [
-        (ChargePoint::TextNormalizeOutput, 2),
-        (ChargePoint::TextResultRetain, 1),
-        (ChargePoint::TextInputBytes, 1),
-        (ChargePoint::TextDecodeScalars, 1),
-        (ChargePoint::TextNormalizeInput, 1),
-        (ChargePoint::TextNormalizeOutput, 1),
-    ] {
-        let mut denied = Meter::new(T11).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-        });
-        assert!(matches!(
-            run(&mut denied),
-            Outcome::Incomplete(Incomplete { charge_point, .. }) if charge_point == point
-        ));
-        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-    }
-    // Admission of a value is metered the same way and exposes no truncation.
-    let mut denied = Meter::new(UNLIMITED).with_injected_denial(InjectedDenial {
-        point: ChargePoint::TextNormalizeOutput,
-        occurrence: NonZeroU64::new(2).expect("nonzero occurrence"),
-    });
-    assert!(matches!(
-        admit_text(&runtime(E_COMBINING), &text_type(0, 4, Nfd), &mut denied),
-        Outcome::Incomplete(_)
-    ));
-    // An independently metered sibling is unaffected.
-    assert_eq!(run(&mut Meter::new(T11)), Outcome::Completed(true));
 }
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-4")]
@@ -364,16 +327,18 @@ fn t12_lexicographic_order_is_selected_by_the_profile() {
         assert!(compared(Less, &value("a", profile), &value("b", profile)));
     }
     let low = admit_text(
-        &TextPayload::from_utf8(&[0x7f]).unwrap(),
+        &runtime("\u{7f}"),
         &text_type(1, 2, BinaryUtf8),
-        &mut Meter::new(UNLIMITED),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .completed()
     .unwrap();
     let high = admit_text(
-        &TextPayload::from_utf8(&[0xc2, 0x80]).unwrap(),
+        &runtime("\u{80}"),
         &text_type(1, 2, BinaryUtf8),
-        &mut Meter::new(UNLIMITED),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
     )
     .completed()
     .unwrap();
@@ -413,16 +378,18 @@ fn owners() -> OwnerSelection {
 fn graph(refusal: NominalRefusal) -> InvalidSemanticGraph {
     match refusal {
         NominalRefusal::Graph(invalid) => invalid,
-        other @ (NominalRefusal::Limit(_) | NominalRefusal::Allocation { .. }) => {
+        other @ NominalRefusal::Stopped(_) => {
             panic!("a fixture preimage encodes: {other:?}")
         }
     }
 }
 
 fn member(declaration: &AdmittedEnumDeclaration, case: &str) -> EnumValue {
-    let preimage = EnumMemberPreimage::new(declaration.key(), case).unwrap();
-    let key = preimage.key().unwrap();
-    declaration.admit_member(&preimage, key).unwrap()
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let preimage = EnumMemberPreimage::new(declaration.key(), case, bounds, storage).unwrap();
+    let key = preimage.key(bounds, storage).unwrap();
+    declaration.admit_member(&preimage, key, bounds, storage).unwrap()
 }
 
 fn declaration_preimage(
@@ -430,11 +397,15 @@ fn declaration_preimage(
     ordered: bool,
     members: &[&str],
 ) -> EnumDeclarationPreimage {
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
     EnumDeclarationPreimage::new(
         example_owner(),
         qualified.map(str::to_owned).to_vec(),
         ordered,
         members.iter().map(|m| (*m).to_owned()).collect(),
+        bounds,
+        storage,
     )
     .unwrap()
 }
@@ -443,8 +414,10 @@ fn admit_declaration(
     preimage: EnumDeclarationPreimage,
     owners: &OwnerSelection,
 ) -> Result<AdmittedEnumDeclaration, InvalidSemanticGraph> {
-    let key = preimage.key().unwrap();
-    AdmittedEnumDeclaration::admit(preimage, key, owners).map_err(graph)
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let key = preimage.key(bounds, storage).unwrap();
+    AdmittedEnumDeclaration::admit(preimage, key, owners, bounds, storage).map_err(graph)
 }
 
 fn fixture_declaration(
@@ -460,8 +433,20 @@ fn enum_compared(
     left: &EnumValue,
     right: &EnumValue,
 ) -> Result<bool, IllTyped> {
-    compare_enum(operator, left, right, &mut Meter::new(UNLIMITED))
-        .map(|outcome| outcome.completed().unwrap())
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        compare_enum(operator, left, right, ctx.bounds(), ctx.builder())
+    })
+    .map(|outcome| outcome.completed().unwrap())
+}
+
+fn enum_outcome(
+    operator: ComparisonOperator,
+    left: &EnumValue,
+    right: &EnumValue,
+) -> Result<Outcome<bool>, IllTyped> {
+    fsl_eval::simulation::test_route::with_ctx(|ctx| {
+        compare_enum(operator, left, right, ctx.bounds(), ctx.builder())
+    })
 }
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-2")]
@@ -473,14 +458,12 @@ fn t07_equal_spellings_under_distinct_declarations_are_ill_typed() {
     let (ready_a, ready_b) = (member(&enum_a, "READY"), member(&enum_b, "READY"));
     assert_ne!(ready_a.member(), ready_b.member());
     for operator in ComparisonOperator::ALL {
-        let mut meter = Meter::new(UNLIMITED);
         assert!(matches!(
-            compare_enum(operator, &ready_a, &ready_b, &mut meter),
+            enum_outcome(operator, &ready_a, &ready_b),
             Err(IllTyped {
                 cause: IllTypedCause::DistinctEnumDeclarations
             })
         ));
-        assert!(meter.admitted_charges().is_empty());
     }
     assert_eq!(
         enum_compared(Equal, &ready_a, &member(&enum_a, "READY")),
@@ -515,15 +498,13 @@ fn t07b_same_key_declarations_with_different_members_or_order_are_distinct() {
         assert_eq!(base.key(), other.key(), "{label}: the key is the name");
         let (left, right) = (member(&base, "READY"), member(other, "READY"));
         for operator in ComparisonOperator::ALL {
-            let mut meter = Meter::new(UNLIMITED);
             assert_eq!(
-                compare_enum(operator, &left, &right, &mut meter),
+                enum_outcome(operator, &left, &right),
                 Err(IllTyped {
                     cause: IllTypedCause::DistinctEnumDeclarations
                 }),
                 "{label}: {operator:?}"
             );
-            assert!(meter.admitted_charges().is_empty(), "{label}");
         }
     }
     // Only the ordering flag differs: the member list and its order are
@@ -536,13 +517,11 @@ fn t07b_same_key_declarations_with_different_members_or_order_are_distinct() {
         sorted_unordered.declaration().members()
     );
     for operator in ComparisonOperator::ALL {
-        let mut meter = Meter::new(UNLIMITED);
         assert_eq!(
-            compare_enum(
+            enum_outcome(
                 operator,
                 &member(&sorted_ordered, "READY"),
                 &member(&sorted_unordered, "READY"),
-                &mut meter
             ),
             Err(IllTyped {
                 cause: IllTypedCause::DistinctEnumDeclarations
@@ -593,7 +572,7 @@ fn t08_ordering_follows_ordered_declarations_only() {
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-6")]
 #[test]
 fn enum_accounting_exact_bounds_and_named_denials() {
-    const LIMITS: ScalarLimits = ScalarLimits {
+    const LIMITS: ValueLimits = ValueLimits {
         integer_bits: 0,
         decimal_digits: 0,
         scale_expansion: 0,
@@ -602,66 +581,28 @@ fn enum_accounting_exact_bounds_and_named_denials() {
         normalized_scalars: 0,
         unit_edges: 0,
         value_occurrences: 2,
-        work_units: 3,
-        result_units: 1,
-        projection_bytes: 1,
     };
     let status = fixture_declaration(["Example", "Status"], true, &["READY", "DONE"]);
     let (ready, done) = (member(&status, "READY"), member(&status, "DONE"));
-    let run = |meter: &mut Meter| compare_enum(Less, &ready, &done, meter).unwrap();
+    let bounds = Bounds::new(LIMITS, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    let run = |bounds: &Bounds| compare_enum(Less, &ready, &done, bounds, &storage).unwrap();
 
-    let mut exact = Meter::new(LIMITS);
-    assert_eq!(run(&mut exact), Outcome::Completed(true));
-    assert_eq!(consumed(&exact), [0, 0, 0, 0, 0, 0, 0, 2, 3, 1, 0]);
+    assert_eq!(run(&bounds), Outcome::Completed(true));
     assert_eq!(
-        crate::support::admitted_charge_points(&exact),
-        [
-            ChargePoint::EnumIdentityRead,
-            ChargePoint::EnumIdentityRead,
-            ChargePoint::EnumResultRetain,
-        ]
-    );
-    assert_eq!(
-        run(&mut Meter::new(ScalarLimits {
-            work_units: 2,
-            ..LIMITS
-        })),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::WorkUnits,
-            limit: 2,
-            consumed: 2,
-            next_charge: Integer::from(1_i64),
-            charge_point: ChargePoint::EnumResultRetain,
+        run(&Bounds::new(
+            ValueLimits {
+                value_occurrences: 1,
+                ..LIMITS
+            },
+            Cancel::new()
+        )),
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::ValueOccurrences,
+            bound: 1,
+            needed: Needed::Exact(2),
         })
     );
-    assert_eq!(
-        run(&mut Meter::new(ScalarLimits {
-            value_occurrences: 1,
-            ..LIMITS
-        })),
-        Outcome::Incomplete(Incomplete {
-            limit_kind: LimitKind::ValueOccurrences,
-            limit: 1,
-            consumed: 1,
-            next_charge: Integer::from(2_i64),
-            charge_point: ChargePoint::EnumIdentityRead,
-        })
-    );
-    for (point, occurrence) in [
-        (ChargePoint::EnumIdentityRead, 1),
-        (ChargePoint::EnumIdentityRead, 2),
-        (ChargePoint::EnumResultRetain, 1),
-    ] {
-        let mut denied = Meter::new(LIMITS).with_injected_denial(InjectedDenial {
-            point,
-            occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-        });
-        assert!(matches!(
-            run(&mut denied),
-            Outcome::Incomplete(Incomplete { charge_point, .. }) if charge_point == point
-        ));
-        assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-    }
 }
 
 // ---- generated vectors -----------------------------------------------------
@@ -729,15 +670,19 @@ fn generated_text_profiles_match_the_unicode_17_oracle() {
                     .completed()
                     .unwrap();
                 assert_eq!(exact.retained(), expected, "{profile:?} {text:?}");
-                assert_eq!(exact.length(), length);
+                assert_eq!(u64::try_from(text_length(&exact, profile)).unwrap(), length);
                 assert!(matches!(
                     admit(text, &text_type(length + 1, length + 1, profile)),
-                    Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+                    Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                        Refusal::TextLengthOutOfDomain { .. }
+                    )))
                 ));
                 if length > 0 {
                     assert!(matches!(
                         admit(text, &text_type(0, length - 1, profile)),
-                        Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+                        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                            Refusal::TextLengthOutOfDomain { .. }
+                        )))
                     ));
                 }
                 exact
@@ -767,24 +712,11 @@ fn generated_text_profiles_match_the_unicode_17_oracle() {
     for (left, right) in [("e\u{301}\u{323}", "\u{e9}\u{323}"), ("\u{fb00}a", "ffa")] {
         for profile in [Nfc, Nfkd] {
             let (left, right) = (value(left, profile), value(right, profile));
-            let mut meter = Meter::new(UNLIMITED);
-            let expected = compare_text(Equal, &left, &right, &mut meter).unwrap();
+            let expected = fsl_eval::simulation::test_route::with_ctx(|ctx| {
+                compare_text(Equal, &left, &right, ctx.bounds(), ctx.builder())
+            })
+            .unwrap();
             assert!(matches!(expected, Outcome::Completed(_)));
-            let mut seen: Vec<ChargePoint> = Vec::new();
-            for charge in meter.admitted_charges() {
-                seen.push(charge.point);
-                let occurrence =
-                    u64::try_from(seen.iter().filter(|p| **p == charge.point).count()).unwrap();
-                let mut denied = Meter::new(UNLIMITED).with_injected_denial(InjectedDenial {
-                    point: charge.point,
-                    occurrence: NonZeroU64::new(occurrence).expect("nonzero occurrence"),
-                });
-                assert!(matches!(
-                    compare_text(Equal, &left, &right, &mut denied).unwrap(),
-                    Outcome::Incomplete(Incomplete { charge_point, .. }) if charge_point == charge.point
-                ));
-                assert_eq!(denied.consumed(LimitKind::ResultUnits), 0);
-            }
         }
     }
 }
@@ -887,22 +819,24 @@ fn t13_scalar_length_is_measured_after_normalization() {
     let one_scalar = admit(E_COMBINING, &text_type(1, 1, Nfc))
         .completed()
         .unwrap();
-    assert_eq!(one_scalar.length(), 1);
+    assert_eq!(text_length(&one_scalar, Nfc), 1);
     for profile in [Nfd, UnicodeScalars] {
         assert!(
             matches!(
                 admit(E_COMBINING, &text_type(1, 1, profile)),
-                Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
+                Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+                    Refusal::TextLengthOutOfDomain { .. }
+                )))
             ),
             "{profile:?}"
         );
     }
     let decomposed = admit(E_ACUTE, &text_type(2, 2, Nfd)).completed().unwrap();
-    assert_eq!(decomposed.length(), 2);
+    assert_eq!(text_length(&decomposed, Nfd), 2);
     assert_eq!(decomposed.retained(), E_COMBINING);
 }
 
-const T16: ScalarLimits = ScalarLimits {
+const T16: ValueLimits = ValueLimits {
     integer_bits: 0,
     decimal_digits: 0,
     scale_expansion: 0,
@@ -911,123 +845,86 @@ const T16: ScalarLimits = ScalarLimits {
     normalized_scalars: 2,
     unit_edges: 0,
     value_occurrences: 1,
-    work_units: 5,
-    result_units: 1,
-    projection_bytes: 1,
 };
-
-/// A T16 admission: text, profile, the refusing limits and their charges, then
-/// the denying limits and their record.
-type T16Case = (
-    &'static str,
-    TextProfile,
-    ScalarLimits,
-    &'static [ChargePoint],
-    ScalarLimits,
-    Incomplete,
-);
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-3", "FSpec-FR-141-AC-6")]
 #[test]
-fn t16_length_refusal_follows_the_last_charge_that_measures_the_length() {
-    use ChargePoint::{TextDecodeScalars, TextInputBytes, TextNormalizeInput, TextNormalizeOutput};
-    let scalars_only = ScalarLimits {
-        normalized_scalars: 0,
-        work_units: 2,
-        ..T16
-    };
-    let bytes_only = ScalarLimits {
-        text_input_bytes: 2,
-        text_scalars: 0,
-        normalized_scalars: 0,
-        work_units: 1,
-        ..T16
-    };
-    let cases: [T16Case; 3] = [
-        (
-            E_COMBINING,
-            Nfd,
-            T16,
-            &[
-                TextInputBytes,
-                TextDecodeScalars,
-                TextNormalizeInput,
-                TextNormalizeOutput,
-                TextNormalizeOutput,
-            ],
-            ScalarLimits {
-                normalized_scalars: 1,
-                ..T16
-            },
-            Incomplete {
-                limit_kind: LimitKind::NormalizedScalars,
-                limit: 1,
-                consumed: 1,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextNormalizeOutput,
-            },
+fn t16_length_refusal_uses_profile_specific_value_limits() {
+    let target = text_type(1, 1, Nfd);
+    let bounds = Bounds::new(T16, Cancel::new());
+    let storage = StorageBudget::new(StorageClass::Workspace, 1 << 24);
+    assert!(matches!(
+        admit_text(&runtime(E_COMBINING), &target, &bounds, &storage),
+        Outcome::Stopped(Stop::Semantic(SemanticStop::Refused(
+            Refusal::TextLengthOutOfDomain { .. }
+        )))
+    ));
+
+    let normalized_too_small = Bounds::new(
+        ValueLimits {
+            normalized_scalars: 1,
+            ..T16
+        },
+        Cancel::new(),
+    );
+    assert!(matches!(
+        admit_text(
+            &runtime(E_COMBINING),
+            &target,
+            &normalized_too_small,
+            &storage
         ),
-        (
-            E_COMBINING,
-            UnicodeScalars,
-            scalars_only,
-            &[TextInputBytes, TextDecodeScalars],
-            ScalarLimits {
-                text_scalars: 1,
-                ..scalars_only
-            },
-            Incomplete {
-                limit_kind: LimitKind::TextScalars,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextDecodeScalars,
-            },
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::NormalizedScalars,
+            bound: 1,
+            needed: Needed::Exact(2),
+        })
+    ));
+
+    let scalar_too_small = Bounds::new(
+        ValueLimits {
+            text_scalars: 1,
+            ..T16
+        },
+        Cancel::new(),
+    );
+    assert!(matches!(
+        admit_text(
+            &runtime(E_COMBINING),
+            &text_type(1, 1, UnicodeScalars),
+            &scalar_too_small,
+            &storage,
         ),
-        (
-            E_ACUTE,
-            BinaryUtf8,
-            bytes_only,
-            &[TextInputBytes],
-            ScalarLimits {
-                text_input_bytes: 1,
-                ..bytes_only
-            },
-            Incomplete {
-                limit_kind: LimitKind::TextInputBytes,
-                limit: 1,
-                consumed: 0,
-                next_charge: Integer::from(2_u64),
-                charge_point: TextInputBytes,
-            },
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextScalars,
+            bound: 1,
+            needed: Needed::Exact(2),
+        })
+    ));
+
+    let bytes_too_small = Bounds::new(
+        ValueLimits {
+            text_input_bytes: 1,
+            ..T16
+        },
+        Cancel::new(),
+    );
+    assert!(matches!(
+        admit_text(
+            &runtime(E_ACUTE),
+            &text_type(1, 1, BinaryUtf8),
+            &bytes_too_small,
+            &storage,
         ),
-    ];
-    for (text, profile, refused, charges, denied, incomplete) in cases {
-        let bound = text_type(1, 1, profile);
-        let mut meter = Meter::new(refused);
-        assert!(
-            matches!(
-                admit_text(&runtime(text), &bound, &mut meter),
-                Outcome::Refused(Refusal::TextLengthOutOfDomain { .. })
-            ),
-            "{profile:?}"
-        );
-        assert_eq!(
-            crate::support::admitted_charge_points(&meter),
-            charges,
-            "{profile:?}"
-        );
-        assert!(
-            matches!(
-                admit_text(&runtime(text), &bound, &mut Meter::new(denied)),
-                Outcome::Incomplete(record) if record == incomplete
-            ),
-            "{profile:?}"
-        );
-    }
+        Outcome::Stopped(Stop::ValueLimit {
+            limit: LimitKind::TextInputBytes,
+            bound: 1,
+            needed: Needed::Exact(2),
+        })
+    ));
 }
 
-const T14: ScalarLimits = ScalarLimits {
+const T14: ValueLimits = ValueLimits {
     integer_bits: 0,
     decimal_digits: 0,
     scale_expansion: 0,
@@ -1036,9 +933,6 @@ const T14: ScalarLimits = ScalarLimits {
     normalized_scalars: 0,
     unit_edges: 0,
     value_occurrences: 2,
-    work_units: 3,
-    result_units: 1,
-    projection_bytes: 1,
 };
 
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-4", "FSpec-FR-141-AC-6")]
@@ -1046,62 +940,17 @@ const T14: ScalarLimits = ScalarLimits {
 fn t14_non_normalizing_profiles_charge_no_normalization() {
     for profile in [UnicodeScalars, BinaryUtf8] {
         let (left, right) = (value(E_ACUTE, profile), value(E_COMBINING, profile));
-        let mut meter = Meter::new(T14);
         assert_eq!(
-            compare_text(Equal, &left, &right, &mut meter).unwrap(),
+            compare_with(T14, Equal, &left, &right).unwrap(),
             Outcome::Completed(false),
-            "{profile:?}"
-        );
-        assert_eq!(
-            crate::support::admitted_charge_points(&meter),
-            [
-                ChargePoint::TextInputBytes,
-                ChargePoint::TextDecodeScalars,
-                ChargePoint::TextResultRetain,
-            ],
-            "{profile:?}"
-        );
-        assert_eq!(meter.consumed(LimitKind::NormalizedScalars), 0);
-        assert_eq!(
-            compare_text(
-                Equal,
-                &left,
-                &right,
-                &mut Meter::new(ScalarLimits {
-                    work_units: 2,
-                    ..T14
-                })
-            )
-            .unwrap(),
-            Outcome::Incomplete(Incomplete {
-                limit_kind: LimitKind::WorkUnits,
-                limit: 2,
-                consumed: 2,
-                next_charge: Integer::from(1_i64),
-                charge_point: ChargePoint::TextResultRetain,
-            }),
             "{profile:?}"
         );
     }
 }
 
-const ZERO: ScalarLimits = ScalarLimits {
-    integer_bits: 0,
-    decimal_digits: 0,
-    scale_expansion: 0,
-    text_input_bytes: 0,
-    text_scalars: 0,
-    normalized_scalars: 0,
-    unit_edges: 0,
-    value_occurrences: 0,
-    work_units: 0,
-    result_units: 0,
-    projection_bytes: 0,
-};
-
 #[trace("FSpec-TC-186", "FSpec-FR-141-AC-3", "FSpec-FR-141-AC-5")]
 #[test]
-fn t15_enum_type_refusals_precede_every_charge() {
+fn t15_enum_type_refusals_remain_ill_typed() {
     let unordered = fixture_declaration(["Example", "Status"], false, &["DONE", "READY"]);
     let (ready, done) = (member(&unordered, "READY"), member(&unordered, "DONE"));
     let enum_a = fixture_declaration(["Example", "Status"], true, &["READY", "DONE"]);
@@ -1116,11 +965,6 @@ fn t15_enum_type_refusals_precede_every_charge() {
             IllTypedCause::DistinctEnumDeclarations,
         ),
     ] {
-        let mut meter = Meter::new(ZERO);
-        assert_eq!(
-            compare_enum(operator, left, right, &mut meter),
-            Err(IllTyped { cause })
-        );
-        assert!(meter.admitted_charges().is_empty());
+        assert_eq!(enum_outcome(operator, left, right), Err(IllTyped { cause }));
     }
 }

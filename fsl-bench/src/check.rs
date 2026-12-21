@@ -7,7 +7,7 @@
 use filament_eval::Evaluation;
 use filament_eval::FamilyOutcome;
 use filament_exact::{EffectiveId, OriginalDeclarationKey, Presence, ValueType};
-use filament_exact::{Integer, Meter, Outcome, ScalarLimits, Value};
+use filament_exact::{Integer, Outcome, Value, ValueLimits};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::{
@@ -22,7 +22,7 @@ use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{AssemblyLimits, AssemblyRefusal};
 use fsl_semantics::check::{EnumBinding, PackageDeclarations, SemanticCheckRefusal};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::intake::{admit_units_with_cancel, SelectedModels};
+use fsl_semantics::model::intake::{admit_units, SelectedModels};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::value::enumeration::{
     AdmittedEnumDeclaration, EnumDeclarationPreimage, EnumMemberPreimage,
@@ -47,8 +47,10 @@ pub struct WideningAssemblyFixture {
 /// cannot be parsed and selected.
 pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     let bytes = crate::model::widening_redefinitions_document(types);
-    let packages =
-        fsl_model_intake::package_input([bytes.as_slice()]).expect("the benchmark package reads");
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()], &bounds, &storage)
+        .expect("the benchmark package reads");
     let text = b"language \"ix:native\" edition \"1-draft\";\nmodel Bench = \"bench/model\";\n";
     let parser_context = fsl_cst::ParserContext::new();
     let parsed = parser_context
@@ -62,14 +64,15 @@ pub fn widening_assembly_fixture(types: usize) -> WideningAssemblyFixture {
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("the benchmark unit builds");
     let selections = [unit.selections().models.as_slice()];
-    let model_limits = ModelNormalizationLimits::default()
-        .with_work_units(u64::MAX)
-        .with_ancestor_steps(u64::MAX);
-    let models = admit_units_with_cancel(
+    let model_limits = ModelNormalizationLimits::default().with_ancestor_steps(u64::MAX);
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    let models = admit_units(
         &selections,
         &packages,
         model_limits,
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
     .expect("the benchmark model admits");
     WideningAssemblyFixture {
@@ -86,14 +89,16 @@ pub fn assemble_widening_model(
 ) -> Result<PackageDeclarations, AssemblyRefusal> {
     let mut limits = AssemblyLimits::default();
     limits.environment.ancestor_steps = u64::MAX;
-    limits.environment.work_units = u64::MAX;
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     PackageDeclarations::assemble_units(
         "fsl-bench".to_owned(),
         vec![(fixture.source, fixture.unit)],
         fixture.models,
         Vec::new(),
         limits,
-        &filament_exact::Cancel::new(),
+        &bounds,
+        &storage,
     )
 }
 
@@ -141,7 +146,7 @@ pub fn assert_widening_assembly_shape(package: &PackageDeclarations, types: usiz
 }
 
 /// A kernel limit set no evaluation in this crate runs out of.
-pub const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
+pub const SCALAR_UNLIMITED: ValueLimits = ValueLimits {
     integer_bits: u64::MAX,
     decimal_digits: u64::MAX,
     scale_expansion: u64::MAX,
@@ -150,9 +155,6 @@ pub const SCALAR_UNLIMITED: ScalarLimits = ScalarLimits {
     normalized_scalars: u64::MAX,
     unit_edges: u64::MAX,
     value_occurrences: u64::MAX,
-    work_units: u64::MAX,
-    result_units: u64::MAX,
-    projection_bytes: u64::MAX,
 };
 
 /// The source reference every benchmark package is declared under: the
@@ -260,6 +262,8 @@ pub fn case_name(index: usize) -> String {
 /// Panics when the generated declaration or a member does not admit: a
 /// harness defect, since both are built from their own structural keys.
 pub fn enum_binding(members: usize) -> EnumBinding {
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     let owner = NodeOwner::Definition(OwnerSubject::new("agent-ix", "fsl-bench", "fsl-bench"));
     let owners = OwnerSelection::new([owner.clone()]);
     let cases: Vec<String> = (0..members).map(case_name).collect();
@@ -268,27 +272,30 @@ pub fn enum_binding(members: usize) -> EnumBinding {
         vec!["Bench".to_owned(), "E".to_owned()],
         true,
         cases.clone(),
+        &bounds,
+        &storage,
     )
     .expect("a well-formed enum declaration preimage");
-    let key = preimage.key().expect("the declaration key builds");
-    let declaration =
-        AdmittedEnumDeclaration::admit(preimage, key, &owners).expect("the declaration admits");
+    let key = preimage
+        .key(&bounds, &storage)
+        .expect("the declaration key builds");
+    let declaration = AdmittedEnumDeclaration::admit(preimage, key, &owners, &bounds, &storage)
+        .expect("the declaration admits");
     let members = cases
         .iter()
         .map(|case| {
-            let member = EnumMemberPreimage::new(declaration.key(), case)
+            let member = EnumMemberPreimage::new(declaration.key(), case, &bounds, &storage)
                 .expect("a well-formed enum member preimage");
-            let key = member.key().expect("the member key builds");
+            let key = member.key(&bounds, &storage).expect("the member key builds");
             declaration
-                .admit_member(&member, key)
+                .admit_member(&member, key, &bounds, &storage)
                 .expect("the member admits")
         })
         .collect();
-    EnumBinding {
-        name: "E".to_owned(),
-        declaration,
-        members,
-    }
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    EnumBinding::new("E".to_owned(), declaration, members, &bounds, &storage)
+        .expect("the generated enum shape fits the benchmark route")
 }
 
 /// N independent functions in a package declaring `binding`, each comparing
@@ -351,20 +358,23 @@ pub fn linked_chain(functions: usize) -> CheckedPackage {
     )
 }
 
-/// Call `f0(5)` on a linked [`call_chain`] with an unlimited kernel meter.
+/// Call `f0(5)` on a linked [`call_chain`] under unlimited value limits.
 ///
 /// # Panics
 ///
 /// Panics when `f0` is not a callable name -- `QualifiedName` refusing
 /// `"f0"` or the package not resolving it is a harness defect.
 pub fn call_head(package: &CheckedPackage, objects: &ObjectEnvironment) -> Evaluation {
-    let mut meter = Meter::new(SCALAR_UNLIMITED);
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
+    let mut ctx = crate::route::root(&bounds);
     package
         .call(
-            &QualifiedName::unqualified(chain_name(0)).expect("f0 is identifier-shaped"),
+            &QualifiedName::unqualified(chain_name(0), &bounds, &storage)
+                .expect("f0 is identifier-shaped"),
             vec![Value::Integer(Integer::from(5_i64))],
             objects,
-            &mut meter,
+            &mut ctx,
         )
         .expect("f0 resolves and its Integer argument validates")
 }
@@ -382,11 +392,18 @@ pub fn completed_with_five(evaluation: &Evaluation) -> bool {
 /// types, each declaring one integer field of its own (the admission
 /// cost shape: type `k` flattens to `k + 1` slots).
 pub fn object_chain(depth: usize) -> Vec<ObjectTypeDeclaration> {
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     let key = |level: usize| {
-        EffectiveId::new(
-            None,
-            OriginalDeclarationKey::new("bench", format!("M::T{level}")),
+        let original = OriginalDeclarationKey::construct(
+            "bench".to_owned(),
+            format!("M::T{level}"),
+            &bounds,
+            &storage,
         )
+        .expect("a bench declaration key is well formed");
+        EffectiveId::construct(None, original, &bounds, &storage)
+            .expect("a bench effective identity is well formed")
     };
     (0..depth)
         .map(|level| {
@@ -406,18 +423,19 @@ pub fn object_chain(depth: usize) -> Vec<ObjectTypeDeclaration> {
 }
 
 /// Admit `object_types` as one check-time `TypeEnvironment` under the
-/// default `ancestor_steps` and `work_units` budget.
+/// `ancestor_steps` bound.
 pub fn admit_object_types(
     object_types: Vec<ObjectTypeDeclaration>,
-    work_units: u64,
+    ancestor_steps: u64,
 ) -> Admission<TypeEnvironment> {
+    let bounds = crate::route::bounds(SCALAR_UNLIMITED);
+    let storage = crate::route::builder();
     TypeEnvironment::bounded(
         [],
         object_types,
-        TypeEnvironmentLimits {
-            work_units,
-            ..TypeEnvironmentLimits::default()
-        },
+        TypeEnvironmentLimits { ancestor_steps },
+        &bounds,
+        &storage,
     )
 }
 

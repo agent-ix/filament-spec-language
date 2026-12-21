@@ -2,10 +2,7 @@
 //! FR-143 (TC-548): the liveness half of a refinement, checked under the
 //! abstract fairness `F_A` on the product the safety half retains.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, OnceLock};
-
-use filament_exact::{Cancel, CancelCause};
+use filament_exact::Cancel;
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
@@ -13,20 +10,20 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_replay::{
-    CounterexampleKind, IncompleteCause, LivenessHalf, ModelCheckLimit, ModelCheckLimits,
-    ModelCheckOutcome, ReachedLimit, RefinementFailure, RefinementOutcome,
+    CounterexampleKind, DisagreementCause, IncompleteCause, LivenessHalf, ModelCheckLimit,
+    ModelCheckLimits, ModelCheckOutcome, ReachedLimit, RefinementFailure, RefinementOutcome,
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
 use fsl_replay_base::refinement::vocabulary::AbstractClass;
+use fsl_replay_base::test_support::prelude::FixtureCheckedCopy;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{
     halting_refinement, hidden_register_history, pair_refinement, probe_contracts,
     probe_refinement, Shape as AuxShape, Unit, World as AuxWorld, NEVER,
-    UNLIMITED as AUX_UNLIMITED,
 };
 use crate::refinement_fixture::{
-    cas_refines_counter, divergence_refinement, key, mutated, World, CAS, UNLIMITED,
+    cas_refines_counter, divergence_refinement, key, mutated, World, CAS,
 };
 use crate::refinement_liveness_support::{
     assert_reproduced, check_aux, hidden_tick_refinement, holds, lasso, replayed, run,
@@ -36,7 +33,7 @@ use crate::refinement_liveness_support::{
 fn check(world: &World) -> RefinementOutcome {
     run(
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
     )
@@ -49,30 +46,34 @@ fn without_ensure(refinement: &str) -> String {
 /// The operations of `counterexample`'s prefix, by name.
 fn operations(
     counterexample: &TemporalCounterexample<fsl_replay::ConcreteTransition>,
-) -> Vec<&'static str> {
+) -> Result<Vec<&'static str>, fsl_eval::simulation::ExpansionStop> {
     let names = [
         "beginA", "beginB", "commitA", "commitB", "retryA", "retryB", "peek",
     ];
-    counterexample
+    let identities = names
+        .iter()
+        .map(|name| {
+            operation_identity_text(&key(CAS, &format!("Counter/{name}")))
+                .map(|identity| (*name, identity))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(counterexample
         .prefix
         .iter()
         .map(|step| {
-            *names
+            identities
                 .iter()
-                .find(|name| {
-                    operation_identity_text(&key(CAS, &format!("Counter/{name}"))).is_ok_and(
-                        |text| {
-                            text == step
-                                .transition
-                                .application()
-                                .expect("model step")
-                                .operation()
-                        },
-                    )
+                .find(|(_, identity)| {
+                    identity.as_str() == step
+                        .transition
+                        .application()
+                        .expect("model step")
+                        .operation()
                 })
+                .map(|(name, _)| *name)
                 .expect("a step of the concrete model")
         })
-        .collect()
+        .collect())
 }
 
 /// FR-143-AC-1 (TC-548 step 1): `CasRefinesCounter` holds both halves; its
@@ -94,7 +95,11 @@ fn the_compare_and_set_counter_holds_and_its_divergence_is_a_peek_loop() {
             .map(|lasso| (lasso.entry, lasso.terminal_stutter)),
         Some((0, false))
     );
-    assert_eq!(operations(&counterexample), ["peek"]);
+    assert_eq!(
+        operations(&counterexample)
+            .unwrap_or_else(|stop| panic!("operation identity text stopped: {stop:?}")),
+        ["peek"]
+    );
     let Some(RefinementFailure::Divergence { constraint, .. }) = &counterexample.refinement else {
         panic!(
             "the failure is a divergence: {:?}",
@@ -133,13 +138,13 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
     let world = World::new(&cas_refines_counter());
     let exact = run(
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
     );
     let spilled = run_with_spill(
         &world.refinement(),
-        world.concrete_request(UNLIMITED),
+        world.concrete_request(),
         world.package(),
         vec![world.abstract_initial()],
         Some(1024),
@@ -195,7 +200,7 @@ fn refinement_safety_and_liveness_spill_preserves_outcome() {
     let fingerprinted = |ceiling| {
         let result = run_with_spill(
             &world.refinement(),
-            world.concrete_request(UNLIMITED),
+            world.concrete_request(),
             world.package(),
             vec![world.abstract_initial()],
             ceiling,
@@ -451,12 +456,12 @@ fn cx2_requires_one_candidate_run_to_satisfy_all_fairness_constraints() {
         .find(|constraint| constraint.operation().name() == "fire1")
         .cloned()
         .expect("the fire1 constraint");
-    let mut renamed = counterexample.clone();
+    let mut renamed = counterexample.fixture_copy();
     renamed.refinement = Some(RefinementFailure::HiddenUnfair { constraint: fire1 });
     assert!(
-        !matches!(
+        matches!(
             replayed(&world, &renamed),
-            RefinementTraceSettlement::Reproduced { .. }
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "the first constraint is satisfiable alone, so it is not the one named"
     );
@@ -499,9 +504,9 @@ fn cx3_holds_when_one_candidate_never_enables_fire() {
     let world = unit.world(&refinement);
     holds(&check_aux(&world));
     assert!(
-        !matches!(
+        matches!(
             replayed(&world, &refuted),
-            RefinementTraceSettlement::Reproduced { .. }
+            RefinementTraceSettlement::Inconclusive(DisagreementCause::Verdicts { .. })
         ),
         "a loop with a fair candidate run is not hidden-unfair"
     );
@@ -663,7 +668,7 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(AUX_UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -672,7 +677,7 @@ fn the_lasso_names_the_initial_state_it_starts_from() {
             limits: ModelCheckLimits::default(),
             retained: None,
         },
-        &Cancel::new(),
+        &mut crate::route::TestRoot::new().exec(),
     )
     .expect("the refinement is checked");
     let counterexample = lasso(outcome);
@@ -694,7 +699,7 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
             spill_memory_ceiling_bytes: None,
             refinement: &world.refinement(),
             concrete: ModelSubject {
-                simulation: world.concrete_request(AUX_UNLIMITED),
+                simulation: world.concrete_request(),
                 proof_bounds: Vec::new(),
             },
             abstract_package: world.package(),
@@ -703,7 +708,7 @@ fn peeker_run(limits: ModelCheckLimits, cancel: &Cancel) -> RefinementOutcome {
             limits,
             retained: None,
         },
-        cancel,
+        &mut crate::route::TestRoot::with_cancel(cancel).exec(),
     )
     .expect("the refinement is checked")
 }
@@ -746,50 +751,6 @@ fn the_second_phase_stops_at_the_transition_budget() {
             })
         )) if value == u64::try_from(used).expect("a count")
     ));
-}
-
-/// FR-143 Behavior (TC-548): a handle cancelled during the second phase
-/// stops it with `Stopped{Cancelled}`, the safety half already holding.
-#[trace("TC-548")]
-#[test]
-fn a_cancellation_during_the_second_phase_stops_it() {
-    let charges = Arc::new(AtomicU32::new(0));
-    let counter = Arc::clone(&charges);
-    let counting = Cancel::observing(move || {
-        counter.fetch_add(1, Ordering::Relaxed);
-    });
-    peeker_run(ModelCheckLimits::default(), &counting);
-    let total = charges.load(Ordering::Relaxed);
-    let cancelled_at = |at: u32| {
-        let seen = Arc::new(AtomicU32::new(0));
-        let handle: Arc<OnceLock<Cancel>> = Arc::default();
-        let (count, inner) = (Arc::clone(&seen), Arc::clone(&handle));
-        let cancel = Cancel::observing(move || {
-            if count.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                if let Some(cancel) = inner.get() {
-                    cancel.cancel(CancelCause::Requested);
-                }
-            }
-        });
-        assert!(handle.set(cancel.clone()).is_ok(), "set once");
-        peeker_run(ModelCheckLimits::default(), &cancel)
-    };
-    let mut live = 0;
-    for at in 1..=total {
-        let outcome = cancelled_at(at);
-        if let Some((cause, limit)) = stopped(&outcome) {
-            assert!(matches!(
-                cause,
-                IncompleteCause::Cancelled {
-                    source: CancelCause::Requested
-                }
-            ));
-            assert_eq!(limit, None);
-            assert!(matches!(outcome.safety, SafetyOutcome::Holds { .. }));
-            live += 1;
-        }
-    }
-    assert!(live > 0, "a charge of the second phase is cancelled");
 }
 
 /// FR-143 Behavior (TC-548): an abstract contract conjunction that does not
@@ -836,60 +797,6 @@ fn a_hidden_field_with_a_strong_constraint_is_decided() {
         "{:?}",
         outcome.liveness
     );
-}
-
-/// The charges a run of `Pair`'s refinement with `refinement` makes against
-/// its cancellation handle.
-fn charges_of(refinement: &str) -> u32 {
-    let unit = Unit::pair();
-    let world = unit.world(refinement);
-    let charges = Arc::new(AtomicU32::new(0));
-    let counter = Arc::clone(&charges);
-    let counting = Cancel::observing(move || {
-        counter.fetch_add(1, Ordering::Relaxed);
-    });
-    let outcome = run_cancel(&world, &counting);
-    holds(&outcome);
-    charges.load(Ordering::Relaxed)
-}
-
-fn run_cancel(world: &AuxWorld<'_>, cancel: &Cancel) -> RefinementOutcome {
-    check_refinement(
-        RefinementCheckRequest {
-            concrete_protocol_binding: None,
-            abstract_protocol_binding: None,
-            fingerprint: None,
-            spill_memory_ceiling_bytes: None,
-            refinement: &world.refinement(),
-            concrete: ModelSubject {
-                simulation: world.concrete_request(AUX_UNLIMITED),
-                proof_bounds: Vec::new(),
-            },
-            abstract_package: world.package(),
-            abstract_initial: vec![world.abstract_initial()].into(),
-            max_depth: None,
-            limits: ModelCheckLimits::default(),
-            retained: None,
-        },
-        cancel,
-    )
-    .expect("the refinement is checked")
-}
-
-/// FR-143 Behavior (TC-548): the fairness decomposition of each class is
-/// made under the run's own cancellation handle. A second class adds the
-/// charges of its decomposition to the one the class loop polls, so a handle
-/// that the decomposition did not see would add one charge, not more.
-#[trace("TC-548")]
-#[test]
-fn the_decomposition_of_each_class_charges_the_runs_cancellation_handle() {
-    let one = pair_refinement(&["flipA", "flipB"]);
-    let two = one.replace(
-        "ensure fair weak each Spec::Pair::flipB;",
-        "ensure fair weak each Spec::Pair::flipB;\nensure fair weak each Spec::Pair::flipA;",
-    );
-    assert_ne!(one, two);
-    assert!(charges_of(&two) >= charges_of(&one) + 2);
 }
 
 #[trace("FR-143-AC-3")]

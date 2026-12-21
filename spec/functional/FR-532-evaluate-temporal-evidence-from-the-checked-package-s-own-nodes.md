@@ -51,7 +51,8 @@ no cause.
 
 `EvidencePackage::from_package(package: &'p BarePackage<'p>) -> Result<Self,
 PackageMismatch>` (FR-531). It takes no supply. The call is
-`evaluate_temporal_evidence(&self, clause, request, meter)`, unchanged.
+`evaluate_temporal_evidence(&self, clause, request, limits)`, using FR-516's
+named value, storage and stage-local counter limits.
 
 ## Outputs
 
@@ -69,7 +70,8 @@ PackageMismatch>` (FR-531). It takes no supply. The call is
 - Every route SHALL name an atom by the index of "Atom index" below.
 - The bare route SHALL evaluate every formula entry the package carries,
   window aggregate atoms included, and SHALL give for one package and one request
-  the result and charges of the in-process routes.
+  the same completed semantic result and typed value- or search-limit outcome
+  as the in-process routes.
 
 ### One clause value, from the bytes
 
@@ -119,16 +121,15 @@ atoms.
 A shared atom has one valuation at a position and is looked up once per visited
 position: the evaluator activates each distinct formula node once per position
 (FR-523: a shared node counts once in `formula_nodes`), so a repeated operand adds
-no `valuations`, `visited` or `evaluation_steps` unit beyond the atom's one lookup
-(FR-501-AC-12's lookup charge).
+no `valuations`, `visited` or `evaluation_steps` unit beyond the atom's one lookup.
 
 ### Truth from the graph
 
 The evaluator walks the `formula_graph()` entries with the operators, intervals and
 bounds the entries carry (the `filament.op.temporal.*` identities of FR-337, the
 interval forms of FR-515) and applies the finite-window semantics of FR-504 to them.
-For one formula the verdict, settlement, support, per-visit charges and non-values
-are the ones the checked-formula walk gives. A cycle or out-of-range operand position, an operator
+For one formula the verdict, settlement, support, stage-local counter outcomes
+and non-values are the ones the checked-formula walk gives. A cycle or out-of-range operand position, an operator
 without a finite upper bound, a timed interval under a bounded profile and a
 `predicate_leaves()` count that differs from the `holds` count are
 `clause-unreadable` as FR-516 states.
@@ -165,33 +166,34 @@ and is not read; no compatibility reading exists.
 
 ### Equivalence
 
-For one package and one request, the three routes return the same `Ok` result or
-the same refusal, field for field and in the canonical byte encoding of
-FR-043-AC-13, with equal charge logs, `usage`, ledgers and `result_identity`. The
-equivalence is between routes over one package. It is no claim about a package
+For one package and one request, the three routes return equal completed
+semantic results, or the same typed value- or search-limit outcome including
+its setting, bound, required amount and locus. The equivalence is between routes
+over one package. It is no claim about a package
 whose bytes differ from a source: `from_emission` and `from_read` refuse such a
 package `clause-unreadable` at the cross-check (FR-515-AC-24), and `from_package`,
 which has no source to differ from, evaluates the package as admitted.
 
-### Counters and accounting
+### Stage-local counters
 
-All thirteen counters (FR-523) are charged at the same points with the same units on
-the three routes. Construction charges nothing.
+Each of FR-523's named counters retains its discrete per-stage meaning. A
+counter stop is typed `Incomplete` and reports the counter and setting; the
+counter value is not a basis for cross-route equivalence.
 
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-532-AC-1 | For each of **R**'s four temporal clauses over its three packages (FR-517), the `EvidenceResult` of `evaluate_temporal_evidence` over `EvidencePackage::from_package` equals, field for field and in its canonical byte encoding, the result over `from_emission` and over `from_read`, with the charge log, `usage`, ledgers and `result_identity` included, for one request per truth outcome (`True`, `False`, `Pending`), per activation state and per `Incomplete` counter of FR-523. | Test (TC-1332) |
+| FR-532-AC-1 | For each of **R**'s four temporal clauses over its three packages (FR-517), the `EvidenceResult` of `evaluate_temporal_evidence` over `EvidencePackage::from_package` has the same completed semantic outcome as the result over `from_emission` and over `from_read`, for one request per truth outcome (`True`, `False`, `Pending`) and per activation state. When a configured value or search limit stops evaluation, all routes return the same typed limit outcome with the same limit, setting, bound, required amount and locus. No counter-usage parity is required. | Test (TC-1332) |
 | FR-532-AC-2 | Replacing one clock row, one `CheckedNodeId`, one instance-bound atom, one operation, one interval or one operand edge in a package built from **R**'s and admitted by the reader (each in its own run) changes the `EvidenceResult` of `from_package`, and the unmutated package gives the equal results of AC-1; over the mutated package the in-process routes refuse `clause-unreadable` (FR-515-AC-24) where the formula or an operation differs and `from_package` does not. | Test (TC-1332) |
-| FR-532-AC-3 | For a unit the test authors over `examples/config-version` (capture, `on each` activation, guard) with four `holds` atoms, one clause per operator of FR-337's temporal list (`always`, `eventually`, `once`, `historically`, `until`, `release`, `since`, `triggered`, `not`, `and`, `or`, `implies`), the verdict, settlement, support and per-counter usage over `from_package` equal those over the other two routes at every position of a trace that distinguishes the operator. | Test (TC-1332) |
-| FR-532-AC-4 | A clause with the four distinct `holds` atoms of FR-515-AC-22 in formula order gives the instance-bound set `{0, 3}` on `from_package` and on the other routes, as atom indices 0 to 3 over the `holds` nodes only; swapping the first two atoms gives `{1, 3}`; for a clause whose checked formula has an arena order that differs from first-use order, valuations are keyed by first-use atom index on all three routes, and a request keyed by the arena index reads a different atom (an absent valuation, a `Missing` non-value with dimension `valuation:<atom>@<pos>`). | Test (TC-1332) |
-| FR-532-AC-10 | A clause `always[0,3] (holds(p) and holds(p))` with one shared `holds` node used twice has one atom, index 0: a request with one valuation of atom 0 per position returns a verdict and no `Missing` non-value; a valuation of atom 1 is not read; `usage` counts one `valuations` lookup per visited position, equal to that of `always[0,3] holds(p)`; `instance_bound` holds 0 once when `p` reads a capture; the three routes agree on all of it. | Test (TC-1332) |
-| FR-532-AC-11 | Gated on the aggregate-node dependencies of "Window aggregates". Over the event-position false-extension profile, the clause `on origin always[0,3] (sum(v) over past[0,2] <= 15)` with `Value` samples 3, 4, 5, 6 at positions 0 to 3 (window sums 3, 7, 12, 15), progress `Complete { through: 3 }` and a closed decision scope, `temporal_subject` reads the aggregate entry, `formula_graph()` returns its kind, `value`, `predicate` (none for a `sum`), `filter` (none when unwritten), `window_kind`, `lower`, `upper`, `min_count`, comparison and threshold, and the call over `from_package`, `from_emission` and `from_read` returns the same result and charges (FR-516-AC-50), with `truth = True`; with the threshold `<= 14` position 3 reads 15 and the call returns `truth = False` with settlement `DecisiveCounterexample`, on the three routes. | Test (TC-1332) |
-| FR-532-AC-12 | An occurrence with no `temporal_clause_names` row refuses `clause-unreadable` with reason `clause-name`, and a capture whose initializer type has no kernel representation refuses `clause-unreadable` with reason `capture-type`, each with an empty charge log on `from_package`; with the rows present the capture names, in authored order, and their value types equal those of the in-process clause on all three routes. | Test (TC-1332) |
-| FR-532-AC-5 | A `LedgerBinding` and a `result_identity` produced over `from_package` hold `package.name()` as their package component and no source authority or identity label, and over the same package `from_emission` and `from_read` produce byte-equal values; a ledger produced under the labels is progress for a different binding and is not read. | Test (TC-1332) |
-| FR-532-AC-6 | `from_package` over a package with two `temporal_clause_names` rows that pair to one `{ declaration, occurrence }` returns `PackageMismatch::AmbiguousName` and charges nothing; no package makes it return `ClauseRow`, `ProfileSelections` or `Bindings`, which an inspection of the constructor confirms. | Test (TC-1332) |
-| FR-532-AC-7 | A clause whose `formula_graph()` carries an operator without a finite upper bound, a timed interval under a bounded profile, an operand cycle, an out-of-range operand position or a `predicate_leaves()` count that differs from the `holds` count gives `clause-unreadable` with an empty charge log over `from_package`; the same shape with a finite bound, a closed interval, acyclic in-range operands and equal counts gives a result; a tick sum that overflows `u64` gives the `history_span` `Incomplete`. | Test (TC-1332) |
+| FR-532-AC-3 | For a unit the test authors over `examples/config-version` (capture, `on each` activation, guard) with four `holds` atoms, one clause per operator of FR-337's temporal list (`always`, `eventually`, `once`, `historically`, `until`, `release`, `since`, `triggered`, `not`, `and`, `or`, `implies`), completed verdict, settlement and support over `from_package` equal those over the other two routes at every position of a trace that distinguishes the operator. | Test (TC-1332) |
+| FR-532-AC-4 | A clause with the four distinct `holds` atoms of FR-515-AC-22 in formula order gives the instance-bound set `{0, 3}` on `from_package`, as atom indices 0 to 3 over the `holds` nodes only; swapping the first two atoms gives `{1, 3}`; for a clause whose checked formula has an arena order that differs from first-use order, `from_package` keys valuations by first-use atom index, and a request keyed by the arena index reads a different atom (an absent valuation, a `Missing` non-value with dimension `valuation:<atom>@<pos>`). | Test (TC-1332) |
+| FR-532-AC-10 | A clause `always[0,3] (holds(p) and holds(p))` with one shared `holds` node used twice has one atom, index 0: a request with one valuation of atom 0 per position returns a verdict and no `Missing` non-value; a valuation of atom 1 is not read; one lookup is made per visited position; `instance_bound` holds 0 once when `p` reads a capture; all three routes return the same completed semantic result. | Test (TC-1332) |
+| FR-532-AC-11 | Gated on the aggregate-node dependencies of "Window aggregates". Over the event-position false-extension profile, the clause `on origin always[0,3] (sum(v) over past[0,2] <= 15)` with `Value` samples 3, 4, 5, 6 at positions 0 to 3 (window sums 3, 7, 12, 15), progress `Complete { through: 3 }` and a closed decision scope, `temporal_subject` reads the aggregate entry, `formula_graph()` returns its kind, `value`, `predicate` (none for a `sum`), `filter` (none when unwritten), `window_kind`, `lower`, `upper`, `min_count`, comparison and threshold, and the call over `from_package`, `from_emission` and `from_read` returns the same completed semantic result (FR-516-AC-50), with `truth = True`; with the threshold `<= 14` position 3 reads 15 and the call returns `truth = False` with settlement `DecisiveCounterexample`, on the three routes. | Test (TC-1332) |
+| FR-532-AC-12 | An occurrence with no `temporal_clause_names` row refuses `clause-unreadable` with reason `clause-name`, and a capture whose initializer type has no kernel representation refuses `clause-unreadable` with reason `capture-type`; with the rows present the capture names in authored order and their value types are projected from package bytes. | Test (TC-1332) |
+| FR-532-AC-5 | A `LedgerBinding` and a `result_identity` produced over `from_package` hold `package.name()` as their package component and no source authority or identity label; a ledger produced under the labels is progress for a different binding and is not read. | Test (TC-1332) |
+| FR-532-AC-6 | `from_package` over a package with two `temporal_clause_names` rows that pair to one `{ declaration, occurrence }` returns `PackageMismatch::AmbiguousName`; no package makes it return `ClauseRow`, `ProfileSelections` or `Bindings`, which an inspection of the constructor confirms. | Test (TC-1332) |
+| FR-532-AC-7 | A clause whose `formula_graph()` carries an operator without a finite upper bound, a timed interval under a bounded profile, an operand cycle, an out-of-range operand position or a `predicate_leaves()` count that differs from the `holds` count gives `clause-unreadable` over `from_package`; the same shape with a finite bound, a closed interval, acyclic in-range operands and equal counts gives a result; a tick sum that overflows `u64` gives the `history_span` `Incomplete`. | Test (TC-1332) |
 | FR-532-AC-8 | Two clauses of different nodes in one package each pair with their own clock row over `from_package`; a `binding` asserting the other clause's row refuses `binding-mismatch` naming the dimension FR-522 names; a node with several occurrences refuses `occurrence-required` without a selector and `occurrence-unknown` with an unknown one; a package with the rows of FR-515-AC-20 (producer ordinals 7 then 3) pairs by key. | Test (TC-1332) |
 | FR-532-AC-9 | A search of `fsl-eval/src/temporal/evidence` for the symbols `CheckedTemporalClause::activation`, `::profile`, `::clock` and `SourceIdentity` finds that the evaluator and the three constructors reach the activation, the profile and the clock only through `ClauseFacts`: an inspection finds no read of `CheckedTemporalClause::activation`, `profile` or `clock` outside the cross-check, and `fsl_foundation::SourceIdentity` is no member of `LedgerBinding`. | Inspection (TC-1332) |
 

@@ -5,19 +5,21 @@
 
 mod false_claim;
 
-use filament_exact::{Cancel, Integer, Rational};
+use crate::route::TestRoot;
+use filament_exact::{Cancel, Rational};
 use fsl_analyze::zone_check::{
     check_free_delay_refinement, check_timed_model, check_timed_refinement, TimedLivenessHalf,
     TimedLivenessOutcome, TimedRefinementStop, TimedRefinementUndecided, TimedSafetyOutcome,
     ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRequest, ZoneStop,
     ZoneUndecided,
 };
-use fsl_eval::simulation::model::{ModelSystem, TimedSystem};
+use fsl_eval::simulation::model::{ModelSystem, ReferenceExecution, TimedSystem};
 use fsl_replay::refinement::open_systems;
 use fsl_replay::{
     replay_free_delay_refinement_trace, replay_timed_refinement_trace, RefinementFailure,
     RefinementTraceSettlement, TemporalCounterexample,
 };
+use fsl_replay_base::test_support::prelude::*;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
 use ix_trace_rs::trace;
@@ -66,7 +68,10 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
                 .unwrap_or_else(|| panic!("an operation of the fixture: {operation}"));
             (
                 name.to_owned(),
-                step.delay.clone().expect("a timed step has a delay"),
+                step.delay
+                    .as_ref()
+                    .expect("a timed step has a delay")
+                    .fixture_copy(),
             )
         })
         .collect()
@@ -74,8 +79,8 @@ fn steps(counterexample: &TemporalCounterexample) -> Vec<(String, Rational)> {
 
 /// EN-6's safety half of `world`'s one refinement.
 pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> {
-    check_timed_refinement(safety_request(world), &Cancel::new())
-        .expect("EN-6 takes the refinement")
+    check_timed_refinement(safety_request(world), &mut TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety
 }
 
@@ -83,10 +88,8 @@ pub(crate) fn safety(world: &Refining) -> TimedSafetyOutcome<serde_json::Value> 
 pub(crate) fn replay_request<'w, 'r>(
     world: &'w Refining,
     abstract_initial: Vec<fsl_semantics::model::observation::DocumentRef>,
-    cancel: &'r Cancel,
 ) -> fsl_replay::RefinementReplayRequest<'w, 'r> {
     fsl_replay::RefinementReplayRequest {
-        cancel,
         subject: fsl_replay::SimulationCertificateRequest {
             concrete_protocol_binding: None,
             abstract_protocol_binding: None,
@@ -186,7 +189,7 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
 
     let subject = "treq";
     let initial = [world.abstract_initial.clone()];
-    let derived: Vec<_> = crate::derived_request_support::derived_items(
+    let derived: Vec<_> = crate::derived_request_support::derived_items_borrowed(
         &[],
         &[ModelRefinementItem {
             refinement,
@@ -200,7 +203,7 @@ fn the_timed_refinement_record_routes_to_en6_alone() {
     )
     .into_iter()
     .map(|(item, obligation)| {
-        assert_eq!(obligation.subject, subject);
+        assert_eq!(*obligation.subject, subject);
         (
             item.item_kind(),
             crate::dense_route_support::ids(item.candidates().expect("its candidates")),
@@ -281,23 +284,28 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
     )
     .unwrap_or_else(|refusals| panic!("{refusals:?}"));
     let refinement = the_refinement(&world);
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &refinement,
         &world.concrete_request(),
         &world.package,
         vec![world.abstract_initial.clone()],
+        &mut exec,
     )
     .expect("the subjects open");
-    let timed_abstract = TimedSystem::new(&systems.abstract_system, refinement.abstract_model())
-        .expect("the abstract model is timed");
+    let timed_abstract =
+        TimedSystem::new(&systems.abstract_system, refinement.abstract_model(), &exec)
+            .unwrap_or_else(|error| std::panic::panic_any(error));
     let abstract_steps = timed_abstract
         .guarded_steps(
             timed_abstract
-                .initial()
-                .expect("the fixture native initial domain constructs")[0]
+                .initial(&exec)
+                .unwrap_or_else(|error| std::panic::panic_any(error))[0]
                 .discrete(),
+            &mut exec,
         )
-        .expect("the abstract initial state expands");
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         abstract_steps.iter().any(|step| {
             step.operation().contains("/Call/send\"")
@@ -317,8 +325,8 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
         .delay
         .as_ref()
         .expect("the failing send has an exact delay");
-    let one = Rational::from_integer(Integer::one());
-    assert!(delay < &one);
+    let one = fixture_rational(1, 1);
+    assert!(fixture_less(delay, &one));
     let replayed = replay(&world, &counterexample);
     assert!(
         matches!(
@@ -331,7 +339,7 @@ fn an_abstract_clock_guard_refutes_and_replays_the_exact_delay() {
         "delay={delay:?}, prefix={:?}, replay={replayed:?}",
         counterexample.prefix
     );
-    let mut altered = (*counterexample).clone();
+    let mut altered = counterexample.fixture_copy();
     altered.prefix[0].delay = Some(one);
     assert!(!matches!(
         replay_attempt(&world, &altered),
@@ -414,8 +422,8 @@ fn timed_hidden_fair(guard: &str) -> Refining {
 #[test]
 fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
     let world = timed_hidden_fair("self.x >= 1 ms");
-    let outcome = check_timed_refinement(safety_request(&world), &Cancel::new())
-        .expect("the safety half is decided");
+    let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(outcome.safety, TimedSafetyOutcome::Holds { .. }),
         "{:?}",
@@ -441,8 +449,8 @@ fn the_liveness_half_of_a_timed_abstract_hidden_field_is_decided() {
 #[test]
 fn a_violated_safety_half_is_reported_with_no_liveness_half() {
     let world = timed_hidden_fair("self.x >= 0 ms");
-    let outcome = check_timed_refinement(safety_request(&world), &Cancel::new())
-        .expect("the safety half is decided");
+    let outcome = check_timed_refinement(safety_request(&world), &mut TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome.safety else {
         panic!("the abstract clock guard refutes: {:?}", outcome.safety);
     };
@@ -520,16 +528,20 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     snapshot["populations"][0]["objects"][0]["fields"]["r"] = json!({"absent": {}});
     *initial = serde_json::to_vec(&snapshot).expect("snapshot JSON");
     concrete_request.snapshots = &snapshots;
+    let root = TestRoot::new();
+    let mut exec = root.exec();
     let systems = open_systems(
         &the_refinement(&world),
         &concrete_request,
         &world.package,
         world.abstract_initials.clone(),
+        &mut exec,
     )
     .expect("subjects open");
     let generic = fsl_eval::simulation::model::check_model_bounds(
         &systems.concrete,
         fsl_eval::simulation::BOUND_POSITIONS,
+        &exec,
     );
     let Err(fsl_eval::simulation::NotSimulated::RequiresBound(bound)) = generic else {
         panic!("the generic subject has no clock-profile selector bound: {generic:?}");
@@ -561,8 +573,8 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
     // refusal). The product of this fixture grows past any small zone budget,
     // so a low explicit limit makes the run end at exactly that limit.
     request.limits.max_zone_bytes = ZONE_BYTES;
-    let outcome = check_timed_refinement(request, &Cancel::new())
-        .expect("the hidden abstract field and the selector bound are both admitted");
+    let outcome = check_timed_refinement(request, &mut TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     assert!(
         matches!(
             &outcome.safety,
@@ -584,8 +596,8 @@ fn clock_reference_selectors_use_the_timed_profile_before_refinement_gates() {
 #[test]
 fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
     let world = free_delay_world("self.y >= 1 ms");
-    let outcome = check_free_delay_refinement(safety_request(&world), &Cancel::new())
-        .expect("the free-delay refinement is admitted")
+    let outcome = check_free_delay_refinement(safety_request(&world), &mut TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error))
         .safety;
     let TimedSafetyOutcome::Violated { counterexample, .. } = outcome else {
         panic!("the zero-delay concrete send violates the timed abstract guard: {outcome:?}");
@@ -594,19 +606,16 @@ fn an_untimed_concrete_step_uses_free_delay_against_abstract_clock_time() {
         .delay
         .as_ref()
         .expect("the concrete send records its free delay");
-    assert!(delay < &Rational::from_integer(Integer::one()));
+    assert!(fixture_less(delay, &fixture_rational(1, 1)));
     assert!(matches!(
         counterexample.refinement.as_ref(),
         Some(RefinementFailure::AbstractClockGuard { .. })
     ));
     assert!(matches!(
         replay_free_delay_refinement_trace(
-            &replay_request(
-                &world,
-                vec![world.abstract_initial.clone()],
-                &filament_exact::Cancel::new()
-            ),
+            &replay_request(&world, vec![world.abstract_initial.clone()],),
             &counterexample,
+            &mut TestRoot::new().exec(),
         ),
         Ok(RefinementTraceSettlement::Reproduced {
             failure: RefinementFailure::AbstractClockGuard { .. },
@@ -645,10 +654,7 @@ fn an_abstract_time_invariant_refutes_at_its_crossing_delay() {
         counterexample.refinement.as_ref(),
         Some(RefinementFailure::AbstractTimeInvariant { .. })
     ));
-    assert_eq!(
-        counterexample.prefix[0].delay,
-        Some(Rational::from_integer(Integer::from(4_i64)))
-    );
+    assert_eq!(counterexample.prefix[0].delay, Some(fixture_rational(4, 1)));
     assert!(matches!(
         replay(&world, &counterexample),
         RefinementTraceSettlement::Reproduced {
@@ -706,7 +712,7 @@ fn a_discrete_edge_that_fails_check_step_refutes_after_its_delay() {
     };
     assert_eq!(
         steps(&counterexample),
-        [("send".to_owned(), Rational::from_integer(1_i64.into()))]
+        [("send".to_owned(), fixture_rational(1, 1))]
     );
     assert!(
         matches!(
@@ -771,13 +777,10 @@ pub(crate) fn replay_attempt(
     payload: &TemporalCounterexample,
 ) -> Result<RefinementTraceSettlement, fsl_replay::ReplayRefusal> {
     replay_timed_refinement_trace(
-        &replay_request(
-            world,
-            world.abstract_initials.clone(),
-            &filament_exact::Cancel::new(),
-        ),
+        &replay_request(world, world.abstract_initials.clone()),
         payload,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &mut TestRoot::new().exec(),
     )
 }
 
@@ -797,13 +800,13 @@ fn a_failing_undo_refutes_only_where_time_can_diverge() {
     let TimedSafetyOutcome::Violated { counterexample, .. } = safety(&free) else {
         panic!("without the invariant the half is violated");
     };
-    let one = Rational::from_integer(1_i64.into());
+    let one = fixture_rational(1, 1);
     assert_eq!(
         steps(&counterexample),
         [
-            ("send".to_owned(), one.clone()),
+            ("send".to_owned(), one.fixture_copy()),
             ("enter".to_owned(), one),
-            ("undo".to_owned(), Rational::from_integer(0_i64.into())),
+            ("undo".to_owned(), fixture_rational(0, 1)),
         ]
     );
     assert_eq!(
@@ -855,17 +858,22 @@ fn a_timed_refinement_counterexample_with_an_early_step_is_refused() {
     else {
         panic!("the half is violated");
     };
-    counterexample.prefix[0].delay = Some(Rational::from_integer(0_i64.into()));
-    assert!(replay_timed_refinement_trace(
-        &replay_request(
-            &free,
-            vec![free.abstract_initial.clone()],
-            &filament_exact::Cancel::new()
-        ),
+    counterexample.prefix[0].delay = Some(fixture_rational(0, 1));
+    let refusal = replay_timed_refinement_trace(
+        &replay_request(&free, vec![free.abstract_initial.clone()],),
         &counterexample,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
+        &mut TestRoot::new().exec(),
     )
-    .is_err());
+    .expect_err("the early delay must break the first step's timed guard");
+    assert!(matches!(
+        refusal,
+        fsl_replay::ReplayRefusal::ModelTrace(refusal)
+            if matches!(
+                refusal.as_ref(),
+                fsl_replay::ModelTraceRefusal::GuardFails { step: 0, .. }
+            )
+    ));
 }
 
 /// FR-430-AC-1: a clock read in a step row is refused at the read.
@@ -1066,8 +1074,13 @@ fn undo_world_with(retried: bool, invariant: bool, idle: bool) -> Refining {
 
 /// The time-lock-freedom item of `world`'s concrete model.
 fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
-    let system = ModelSystem::new(world.concrete_request()).expect("the system admits");
-    let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+    let system = ModelSystem::new(
+        world.concrete_request(),
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .expect("the system admits");
+    let timed = TimedSystem::new(&system, "M", &TestRoot::new().exec())
+        .unwrap_or_else(|error| std::panic::panic_any(error));
     check_timed_model(
         ZoneCheckRequest {
             subject: &timed,
@@ -1080,9 +1093,9 @@ fn time_lock_of(world: &Refining) -> ZoneCheckOutcome<serde_json::Value> {
             limits: ZoneCheckLimits::default(),
             reductions: &Reductions::default(),
         },
-        &Cancel::new(),
+        &mut TestRoot::new().exec(),
     )
-    .expect("EN-6 takes the item")
+    .unwrap_or_else(|error| std::panic::panic_any(error))
 }
 
 /// FR-430-AC-6 (ADR-026 TV-1 read at the step's post-state): the `undo`
@@ -1110,13 +1123,13 @@ fn a_failing_step_refutes_only_where_its_post_state_can_diverge() {
     let TimedSafetyOutcome::Violated { counterexample, .. } = safety(&live) else {
         panic!("the failing undo refutes where time runs on");
     };
-    let one = Rational::from_integer(1_i64.into());
+    let one = fixture_rational(1, 1);
     assert_eq!(
         steps(&counterexample),
         [
-            ("send".to_owned(), one.clone()),
+            ("send".to_owned(), one.fixture_copy()),
             ("enter".to_owned(), one),
-            ("undo".to_owned(), Rational::from_integer(0_i64.into())),
+            ("undo".to_owned(), fixture_rational(0, 1)),
         ]
     );
     assert_eq!(
@@ -1230,15 +1243,12 @@ fn an_undetermined_step_is_undecided_whatever_its_post_state() {
 /// The record `analyze` settles for `world`'s one refinement on EN-6,
 /// through `timed_refinement_item` and FR-145's replay over FR-241's delays.
 pub(crate) fn analyzed(world: &Refining) -> fsl_analyze::analyze::AnalyzeRecord {
-    analyzed_with_reference_budget(world, None).0
+    analyzed_with_reference_execution(world, None).0
 }
 
-fn analyzed_with_reference_budget(
+fn analyzed_with_reference_execution(
     world: &Refining,
-    reference_budget: Option<(
-        std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>,
-        filament_semantic_value::identity_limits::IdentityLimits,
-    )>,
+    reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
 ) -> (
     fsl_analyze::analyze::AnalyzeRecord,
     fsl_foundation::budget::OutputAdmission,
@@ -1254,14 +1264,15 @@ fn analyzed_with_reference_budget(
             .with_reference_budget(budget, identity);
     }
     let replay_cancel = Cancel::new();
-    let mut replay = replay_request(world, vec![world.abstract_initial.clone()], &replay_cancel);
+    let mut replay = replay_request(world, vec![world.abstract_initial.clone()]);
     replay.subject.concrete = fsl_replay::checked_subject(&request.concrete, Vec::new())
-        .expect("the original timed subject and its reference ledger");
+        .expect("the original timed subject and its reference resources");
     let item = TimedRefinementItem {
         request,
         certificate: settlement_proof_data(world),
         certificate_limits: fsl_replay::CertificateCheckLimits::default(),
         replay,
+        value: scalar_limits(),
     };
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
@@ -1275,6 +1286,7 @@ fn analyzed_with_reference_budget(
             item,
         )],
         &replay_cancel,
+        &TestRoot::with_cancel(&replay_cancel).exec(),
         fsl_replay::CertificationPolicy::AdmitAny,
         &mut output_admission,
     )
@@ -1295,18 +1307,23 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
     let original_trace = original
         .counterexample()
         .expect("native replayed trace")
-        .clone();
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(),
-    ));
-    let (record, _output_admission) =
-        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits::default())));
+        .fixture_copy();
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let execution = std::sync::Arc::new(ReferenceExecution::new(bounds, storage));
+    let (record, _output_admission) = analyzed_with_reference_execution(
+        &world,
+        Some((execution, IdentityLimits::default())),
+    );
     assert!(matches!(
         record.terminal().expect("settled").value(),
         fsl_replay::TerminalValue::Refuted
     ));
     assert_eq!(record.counterexample(), Some(&original_trace));
-    let (_, counterexamples) = fsl_analyze::analyze::split_records(vec![record], &world.package);
+    let root = TestRoot::new();
+    let exec = root.exec();
+    let (_, counterexamples) =
+        fsl_analyze::analyze::split_records(vec![record], &world.package, &exec);
     let [found] = counterexamples.as_slice() else {
         panic!("one refutation");
     };
@@ -1319,11 +1336,13 @@ fn timed_refinement_backend_output_uses_original_runtime_and_caller_policy() {
             "package": "test/timed", "node": "ix://test/timed/Call"}}),
         "{wire}"
     );
-    let budget = std::sync::Arc::new(std::sync::Mutex::new(
-        fsl_package::V2ReadLimits::fixture().native_join_budget(),
-    ));
-    let (limited, _output_admission) =
-        analyzed_with_reference_budget(&world, Some((budget, IdentityLimits { input_bytes: 1 })));
+    let bounds = fsl_replay_base::test_support::fixture_bounds();
+    let storage = fsl_replay_base::test_support::fixture_storage();
+    let execution = std::sync::Arc::new(ReferenceExecution::new(bounds, storage));
+    let (limited, _output_admission) = analyzed_with_reference_execution(
+        &world,
+        Some((execution, IdentityLimits { input_bytes: 1 })),
+    );
     assert!(
         limited.reference_output_error.is_some(),
         "original output refusal retained"
@@ -1353,7 +1372,7 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let body = refinement("self.inflight").replace("-> A::Call::send(self)", "-> stutter");
     let violated = refining(&req(), &treq(), &format!("{DENSE}{CONTRACTS}{body}"))
         .unwrap_or_else(|refusals| panic!("{refusals:?}"));
-    let (record, mut output_admission) = analyzed_with_reference_budget(&violated, None);
+    let (record, mut output_admission) = analyzed_with_reference_execution(&violated, None);
     let terminal = record.terminal().expect("a terminal record");
     assert!(matches!(terminal.value(), TerminalValue::Refuted));
     assert_eq!(
@@ -1362,8 +1381,10 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     );
     // The refuted item is spelled with FR-379's `refinement_failure`, its
     // timed steps carrying their delays, and `analyze` writes it.
+    let root = TestRoot::new();
+    let exec = root.exec();
     let (mut terminals, counterexamples) =
-        fsl_analyze::analyze::split_records(vec![record], &violated.package);
+        fsl_analyze::analyze::split_records(vec![record], &violated.package, &exec);
     let [item] = counterexamples.as_slice() else {
         panic!("one refuted item");
     };
@@ -1378,6 +1399,7 @@ fn a_timed_refinement_settles_on_en6_through_analyze() {
     let document = fsl_analyze::analyze::analyze_document(
         &mut terminals,
         &counterexamples,
+        &exec,
         &mut output_admission,
     )
     .expect("the refuted item carries its counterexample");

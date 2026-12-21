@@ -24,12 +24,14 @@ use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_command::command::{
     generate_from_path, CommandLimits, GenerateAdmittedInputs, GenerateArtifact,
-    GenerateClaimContext, GenerateExecution, GenerateExecutor, GeneratePackageRequirementRows,
+    GenerateClaimContext, GenerateExecution, GenerateExecutor, GeneratePackageItemError,
+    GeneratePackageRequirementRows,
     GeneratePreparation, GeneratePrepared, GenerateRegistryEntry, GenerateRequestItem,
     GenerateResult, GenerateRunFailure, GenerateSelection, GenerateSettlement,
     GenerateSourceMapEntry, GenerateTarget, RunLimits,
 };
 use fsl_replay::outcome::OutcomeLocus;
+use fsl_replay_base::test_support::FixtureContext;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -99,6 +101,7 @@ fn unsupported(
     item: &GenerateRequestItem,
     backend: Option<&str>,
     claim: Option<&OccurrenceKey>,
+    context: &FixtureContext,
 ) -> GenerateSettlement {
     let details = serde_json::Map::from_iter([
         ("request_index".to_owned(), json!(index)),
@@ -112,7 +115,8 @@ fn unsupported(
             Some("unsupported-requested-capability"),
             "unsupported_projection",
             claim.map(|occurrence| OutcomeLocus::Occurrence {
-                occurrence: occurrence.to_string(),
+                occurrence: occurrence.render(context.bounds(), context.storage())
+                    .expect("fixture occurrence renders"),
             }),
             format!(
                 "no generator emits target `{}` for claim `{}`",
@@ -131,23 +135,29 @@ impl GenerateExecutor for Driver {
         &mut self,
         inputs: &mut GenerateAdmittedInputs,
         items: &[GenerateRequestItem],
-        _cancel: &Cancel,
+        cancel: &Cancel,
     ) -> GeneratePreparation<Self::Prepared> {
         let GenerateAdmittedInputs::Package(package) = inputs else {
             panic!("the cases use the strictly admitted package route")
         };
-        let rows = GeneratePackageRequirementRows::new(package.package());
+        let context = FixtureContext::new().with_cancel(cancel.clone());
+        let rows = package.requirement_rows(context.bounds(), context.storage());
         let selections = items
             .iter()
             .enumerate()
             .map(|(index, item)| match self.arm {
                 DriverArm::RefusedBeforeNegotiation => {
-                    let claim = rows.claim_context(&item.claim).ok();
+                    let claim = match rows.claim_context(&item.claim) {
+                        Ok(claim) => Some(claim),
+                        Err(GeneratePackageItemError::ClaimNameUnresolved { .. }) => None,
+                        Err(error) => panic!("fixture claim resolution did not complete: {error:?}"),
+                    };
                     GenerateSelection::Settled(unsupported(
                         index,
                         item,
                         None,
                         claim.as_ref().map(GenerateClaimContext::occurrence),
+                        &context,
                     ))
                 }
                 DriverArm::NoGeneratorArm | DriverArm::MisownedSourceMap => {
@@ -177,11 +187,13 @@ impl GenerateExecutor for Driver {
         claim: &GenerateClaimContext,
     ) -> GenerateExecution {
         self.generator_calls += 1;
+        let context = FixtureContext::new();
         match self.arm {
             DriverArm::MisownedSourceMap => {
                 let bytes = b"monitor".to_vec();
-                let mut entry =
-                    GenerateSourceMapEntry::whole_artifact(claim.occurrence(), bytes.len());
+                let mut entry = GenerateSourceMapEntry::whole_artifact(
+                    claim.occurrence(), bytes.len(), context.bounds(), context.storage(),
+                ).expect("the fixture source map renders");
                 entry.node = format!("{}-other", entry.node);
                 GenerateExecution {
                     settlement: GenerateSettlement::generated(backend),
@@ -199,6 +211,7 @@ impl GenerateExecutor for Driver {
                     item,
                     Some(backend),
                     Some(claim.occurrence()),
+                    &context,
                 ),
                 artifacts: Vec::new(),
             },
@@ -215,7 +228,7 @@ fn package_request(directory: &Path, unit: &str, items: Value) -> PathBuf {
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:monitor","document":"Monitor","formal_revision":1}},
         "handoff":{"directory":"handoff","package_name":"test:monitor",
-            "native_join":{"work_units":1_099_511_627_776_u64,"storage":16_777_216_u64}}
+            "native_join":{"storage":16_777_216_u64}}
     }});
     if unit.contains("clock \"events\"") {
         compile_request["request"]["clocks"] =
@@ -272,11 +285,13 @@ pub(super) fn refusal_driver() -> impl GenerateExecutor {
 fn claim_locus(directory: &Path, claim: &str) -> String {
     let admitted = fsl_command::checked_handoff::compile(&directory.join("handoff"))
         .expect("the emitted handoff strictly reads back");
-    GeneratePackageRequirementRows::new(admitted.admitted())
+    let context = FixtureContext::new();
+    GeneratePackageRequirementRows::new(admitted.admitted(), context.bounds(), context.storage())
         .claim_context(claim)
         .expect("the claim resolves in the package")
         .occurrence()
-        .to_string()
+        .render(context.bounds(), context.storage())
+        .expect("fixture occurrence renders")
 }
 
 /// Asserts FR-834-AC-6's typed refusal on `item`: `unsupported`, the

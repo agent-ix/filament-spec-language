@@ -2,18 +2,32 @@
 //! Typed projections of producer results that are not package or node views.
 
 use alloc::{string::String, vec::Vec};
-use filament_exact::Cancel;
+use filament_exact::{Cancel, Stop, StorageBudget};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::{diagnostic::StageFailure, source::provenance::SourceRegion};
 use fsl_package_base::Emission;
 
 use crate::query::OmittedEntry;
-use crate::{check_cancel, EntryBudget, InspectCause};
+use crate::{check_cancel, EntryBudget, InspectCause, InspectFailure};
 #[cfg(test)]
 use crate::{InspectLimits, View};
 #[cfg(test)]
 use fsl_foundation::diagnostic::Staged;
+
+fn occurrence_text(
+    occurrence: &OccurrenceKey,
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<String, Stop> {
+    let node = fsl_foundation::node_wire::node_key_to_text(occurrence.node(), bounds, storage)?;
+    Ok(alloc::format!(
+        "({}, {}, {})",
+        node.as_str(),
+        occurrence.origin().role().as_str(),
+        occurrence.origin().ordinal(),
+    ))
+}
 
 /// An outcome document and source loci resolved from its producing values.
 #[derive(Clone, Debug)]
@@ -32,9 +46,11 @@ pub(crate) fn inspect_outcome<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<Staged<View<'a>>, InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
-    outcome_view(document, occurrence_keys, emission, &mut budget, cancel)
+    outcome_view(document, occurrence_keys, emission, &mut budget, cancel, bounds, storage)
         .map(|view| Staged::new(View::Outcome(view)))
 }
 
@@ -46,12 +62,14 @@ pub(crate) fn outcome_view<'a>(
     emission: Option<&'a fsl_package_base::Emission>,
     budget: &mut EntryBudget,
     cancel: &Cancel,
-) -> Result<OutcomeView<'a>, StageFailure<InspectCause>> {
+    bounds: &filament_exact::Bounds,
+    storage: &StorageBudget,
+) -> Result<OutcomeView<'a>, InspectFailure<InspectCause>> {
     check_cancel(cancel)?;
     if occurrence_keys.len() != document.diagnostics().len() {
         return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
             selector: String::from("outcome"),
-        }));
+        }).into());
     }
     let mut projected = Vec::with_capacity(occurrence_keys.len());
     for (index, (diagnostic, occurrence_key)) in document
@@ -80,29 +98,29 @@ pub(crate) fn outcome_view<'a>(
                 ]
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), Some(key)) => {
-                if occurrence != &key.to_string() {
+                if occurrence != &occurrence_text(key, bounds, storage)? {
                     return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                         selector: String::from("outcome occurrence identity mismatch"),
-                    }));
+                    }).into());
                 }
                 let Some(emission) = emission else {
                     return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                        selector: alloc::format!("{}", key),
-                    }));
+                        selector: occurrence_text(key, bounds, storage)?,
+                    }).into());
                 };
                 match Emission::source_map(emission).regions(key) {
                     Some(regions) => regions.to_vec(),
                     None => {
                         return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
-                            selector: alloc::format!("{}", key),
-                        }));
+                            selector: occurrence_text(key, bounds, storage)?,
+                        }).into());
                     }
                 }
             }
             (Some(fsl_replay::OutcomeLocus::Occurrence { occurrence }), None) => {
                 return Err(StageFailure::Refused(InspectCause::SourceCorrespondence {
                     selector: occurrence.clone(),
-                }));
+                }).into());
             }
             (Some(fsl_replay::OutcomeLocus::Artifact { .. }), None)
             | (Some(fsl_replay::OutcomeLocus::Located { .. }), None)
@@ -119,7 +137,7 @@ pub(crate) fn outcome_view<'a>(
             | (None, Some(_)) => {
                 return Err(StageFailure::Refused(InspectCause::IncompatibleSelection {
                     selector: String::from("outcome occurrence key does not match its typed locus"),
-                }));
+                }).into());
             }
         };
         for _ in &regions {
@@ -166,7 +184,7 @@ pub(crate) fn inspect_counterexample<'a>(
     certification: Option<fsl_replay::Certification>,
     limits: InspectLimits,
     cancel: &Cancel,
-) -> Result<Staged<View<'a>>, StageFailure<InspectCause>> {
+) -> Result<Staged<View<'a>>, crate::InspectFailure<InspectCause>> {
     let mut budget = EntryBudget::new(limits);
     counterexample_view(
         function,
@@ -176,6 +194,7 @@ pub(crate) fn inspect_counterexample<'a>(
         &mut budget,
         cancel,
     )
+    .map_err(InspectFailure::Stage)
     .map(|view| Staged::new(View::Counterexample(view)))
 }
 
@@ -191,9 +210,9 @@ pub(crate) fn counterexample_view<'a>(
 ) -> Result<CounterexampleView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
     let mut named = Vec::with_capacity(assignments.len());
-    for assignment in assignments {
+    for (index, assignment) in assignments.iter().enumerate() {
         if !budget.admit(cancel, || {
-            OmittedEntry::named("assignment", assignment.parameter.to_string())
+            OmittedEntry::named("assignment", alloc::format!("assignment {index}"))
         })? {
             continue;
         }
@@ -450,7 +469,6 @@ pub(crate) fn model_check_graph_view<'a>(
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::Identifier;
     use fsl_foundation::{
         diagnostic::StageFailure,
         source::provenance::{RawSourceRef, SourceRegion},
@@ -520,19 +538,25 @@ mod tests {
     #[trace("TC-782", "FR-297-AC-3")]
     #[test]
     fn counterexample_assignments_join_to_parameter_names_by_identity() {
-        let function =
-            fsl_replay::QualifiedName::new(vec![Identifier::new("seven").unwrap()]).unwrap();
+        let function = fsl_replay::QualifiedName::new(vec![
+            fsl_replay::test_support::fixture_identifier("seven"),
+        ])
+        .unwrap();
         let source = b"language \"ix:native\" edition \"1-draft\";\n\
             profile v = \"filament.value.complete/v1\";\n\
             function seven using v(x: Int[0, 9], y: Int[0, 9]): Boolean pure { x < y }\n";
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let site = fsl_replay::call_site(
             &fsl_cst::ParserContext::new(),
             fsl_foundation::SourceIdentity::new("tests", "inspect"),
             fsl_replay::CallSiteUnit::new(String::from("fixture"), "inspect.native", source),
-            &fsl_semantics::model::intake::ModelPackageInput::new(),
-            &fsl_replay::DependencyInput::default(),
-            &fsl_replay::RequestClocks::default(),
+            fsl_replay::CallSiteInputs {
+                packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+                dependencies: &fsl_replay::DependencyInput::default(),
+                clocks: &fsl_replay::RequestClocks::default(),
+            },
             &function,
+            &fixture.exec(),
         )
         .expect("the source locates seven");
         let [(x_name, x), (y_name, y)] = site.site.parameters.as_slice() else {
@@ -591,12 +615,15 @@ mod tests {
             filament_semantic_value::catalog::Category::Refusal,
         )
         .with_diagnostics(vec![diagnostic]);
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let result = inspect_outcome(
             &document,
             &[None],
             None,
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .expect("a region locus needs no package source map");
         let View::Outcome(view) = result.value() else {
@@ -634,12 +661,15 @@ mod tests {
             Some(locus.clone()),
             "parameter n",
         )]);
+        let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
         let result = inspect_outcome(
             &document,
             &[None],
             None,
             InspectLimits::default(),
             &Cancel::new(),
+            fixture.bounds(),
+            fixture.storage(),
         )
         .unwrap();
         let View::Outcome(view) = result.value() else {
@@ -680,12 +710,15 @@ mod tests {
                 Some(locus.clone()),
                 "fixture",
             )]);
+            let fixture = fsl_replay::test_support::prelude::FixtureContext::new();
             let result = inspect_outcome(
                 &document,
                 &[None],
                 None,
                 InspectLimits::default(),
                 &Cancel::new(),
+                fixture.bounds(),
+                fixture.storage(),
             )
             .expect("input and document loci do not require an occurrence map");
             let View::Outcome(view) = result.value() else {

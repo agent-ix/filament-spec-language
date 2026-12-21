@@ -47,18 +47,23 @@ fn admit(
     stages: StageLimits,
     replay: ReplayLimits,
 ) -> Result<EmittedUnit<AdmittedContext>, AdmittedRefusal> {
-    compile_admitted(fsl_replay::CompileRequest::new(
-        fsl_replay::CompileUnit {
-            source: SourceIdentity::new("a", "u"),
-            package_name: "fixture".to_owned(),
-            path: "unit.native",
-            bytes: text.as_bytes(),
-        },
-        &Default::default(),
-        &DependencyInput::default(),
-        stages,
-        replay,
-    ))
+    // The fixture supplies the route's bounds, cancellation and storage.
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    compile_admitted(
+        fsl_replay::CompileRequest::new(
+            fsl_replay::CompileUnit {
+                source: SourceIdentity::new("a", "u"),
+                package_name: "fixture".to_owned(),
+                path: "unit.native",
+                bytes: text.as_bytes(),
+            },
+            &Default::default(),
+            &DependencyInput::default(),
+            stages,
+            replay,
+        ),
+        &fixture.exec(),
+    )
 }
 
 /// The text of the stage-limit refusal a compile returned.

@@ -4,7 +4,7 @@
 //! one `GuaranteeDeclaration` node with its member nodes (FSpec TC-984, the S1
 //! half). Its words are keywords only in their positions; a defect is
 //! `invalid_syntax` at the offending token.
-use fsl_cst::{CompleteCode, SyntaxLimits, ParsedSource, Production};
+use fsl_cst::{CompleteCode, ParsedSource, Production, SyntaxLimits};
 use fsl_foundation::{SourceIdentity, Span};
 use ix_trace_rs::trace;
 

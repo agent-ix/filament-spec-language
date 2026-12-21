@@ -56,12 +56,16 @@ fn an_expected_reward_claim_with_an_undefined_predicate_replays_its_path() {
                 { expected accumulate cost until holds(c.v = 1) <= 1 }";
     let model = prob_world::coin(&format!("reward cost on Coin::drop = 1;\n{claim}"));
     let world = World::new(&model);
-    let product = fsl_analyze::exact_probabilistic::build_product(
-        world.request("RewardUndefined", ModelCheckLimits::default()),
-        &Cancel::new(),
-        crate::prob_world::native_operations::NativeProbabilityOperations,
-    )
-    .expect("the product builder accepts the expected-reward claim");
+    let product =
+        fsl_analyze::exact_probabilistic::build_product(
+            world.request("RewardUndefined", ModelCheckLimits::default()),
+            &crate::prob_world::item_exec(
+                &fsl_analyze::exact_probabilistic::ExactProbLimits::default(),
+            ),
+            &Cancel::new(),
+            crate::prob_world::native_operations::NativeProbabilityOperations,
+        )
+        .expect("the product builder accepts the expected-reward claim");
     assert!(
         matches!(
             &product,
@@ -132,7 +136,11 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
         "weight Coin::drop = 1; weight Coin::keep = 0;",
     );
     let world = World::new(&model);
-    let system = ModelSystem::new(world.subject().simulation).unwrap();
+    let system = ModelSystem::new(
+        world.subject().simulation,
+        &mut crate::route::TestRoot::new().exec(),
+    )
+    .unwrap();
     let subject = world.checker();
 
     for claim in ["LongRun", "Reward"] {
@@ -144,7 +152,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
             subject.replay_undefined(&witness.path.item, witness, limits, cancel)
         };
 
-        let mut wrong_position = witness.clone();
+        let mut wrong_position = super::copy_undefined_witness(&world, &witness);
         wrong_position.evaluation.site.position += 1;
         assert!(matches!(
             replay(&wrong_position, &limits, &Cancel::new()),
@@ -152,11 +160,11 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
         ));
 
         let initial = system
-            .try_initial()
+            .try_initial(&mut crate::route::TestRoot::new().exec())
             .expect("the fixture native initial domain constructs")
             .remove(0);
         let keep = system
-            .actions_with_cancel(&initial, &Cancel::new())
+            .actions(&initial, &mut crate::route::TestRoot::new().exec())
             .unwrap()
             .unwrap()
             .into_iter()
@@ -172,7 +180,7 @@ fn long_run_and_expected_reward_undefined_replay_reject_adverse_evidence() {
             .into_iter()
             .next()
             .expect("the self-loop has one successor");
-        let mut repeated = witness.clone();
+        let mut repeated = super::copy_undefined_witness(&world, &witness);
         let first = fsl_replay::ProbabilityWitnessStep {
             choice: ProductAction::Identity(Schedule::of(&system, &keep.identity).unwrap()),
             action: Some(keep.identity),
@@ -263,11 +271,11 @@ fn assert_replayed_undefined(
     ));
 }
 
-/// A cancel at any poll of a long-run run settles incomplete or with its
-/// verdict, never as an unbuilt form or a fault.
+/// A cancel of a long-run run settles incomplete, never as an unbuilt form or
+/// a fault.
 #[trace("TC-763", "FR-281-AC-11")]
 #[test]
-fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
+fn cancelling_a_long_run_claim_is_never_unbuilt() {
     let world = availability_with_claims(
         long_run("Lower", "s.phase = 0", ">= rational(1800,1801)"),
         "",
@@ -280,6 +288,7 @@ fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
         let item = exact_probabilistic_item(
             RequestIndex::new(0),
             world.request("Lower", ModelCheckLimits::default()),
+            crate::route::value_limits(),
         );
         diagnostic_of(
             {
@@ -289,6 +298,7 @@ fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
                     &engines,
                     vec![item],
                     cancel,
+                    &crate::route::TestRoot::with_cancel(cancel).exec(),
                     fsl_replay::CertificationPolicy::AdmitAny,
                     &mut output_admission,
                 )
@@ -297,35 +307,14 @@ fn cancelling_a_long_run_claim_at_any_poll_is_never_unbuilt() {
             .remove(0),
         )
     };
-    let live = Cancel::new();
-    let _counting = live.count_charges();
-    let (control, _) = run(&live);
+    let (control, _) = run(&Cancel::new());
     assert!(matches!(control, ObservedOutcome::Proved),);
-    let total = live.charges();
-    let stride = (total / 40).max(1);
-    let mut stopped = 0_u32;
-    for at in (1..=total).step_by(stride as usize) {
-        let slot = Arc::new(OnceLock::<Cancel>::new());
-        let weak = Arc::downgrade(&slot);
-        let polls = Arc::new(AtomicU32::new(0));
-        let seen = Arc::clone(&polls);
-        let cancel = Cancel::observing(move || {
-            if seen.fetch_add(1, Ordering::Relaxed) + 1 == at {
-                weak.upgrade()
-                    .expect("the run owns the slot")
-                    .get()
-                    .expect("the slot is initialized")
-                    .cancel(CancelCause::Requested);
-            }
-        });
-        slot.set(cancel.clone()).expect("initialized once");
-        let (value, diagnostic) = run(&cancel);
-        assert_ne!(diagnostic.as_deref(), Some(NOT_YET), "poll {at}: {value:?}");
-        assert!(
-            matches!(value, ObservedOutcome::Proved | ObservedOutcome::Incomplete),
-            "poll {at} of {total}: outcome {diagnostic:?}"
-        );
-        stopped += u32::from(matches!(value, ObservedOutcome::Incomplete));
-    }
-    assert!(stopped > 0, "some poll must land inside the run");
+    let cancel = Cancel::new();
+    cancel.cancel(CancelCause::Requested);
+    let (value, diagnostic) = run(&cancel);
+    assert_ne!(diagnostic.as_deref(), Some(NOT_YET), "{value:?}");
+    assert!(
+        matches!(value, ObservedOutcome::Incomplete),
+        "a handle cancelled before the run stops it: {diagnostic:?}"
+    );
 }

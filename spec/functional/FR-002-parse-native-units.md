@@ -23,7 +23,8 @@ relationships:
 When a source unit is parsed, FSL SHALL construct located syntax for every
 admitted declaration and expression with the complete-V1 lossless CST parser,
 `fsl_cst::parse` (S1), under the `fsl_cst::SyntaxLimits` the FR-255 settings
-`s1.input_bytes`, `s1.tokens`, `s1.nodes` and `s1.work_units` set. The
+`s1.input_bytes`, `s1.tokens`, `s1.nodes` and discrete parser-visit
+`s1.work_units` settings set. The
 `parse` lifecycle operation (FR-275, `fsl_replay::spine::parse`) runs S1 and
 then S2 over the result, and its outcome serializes through
 `OutcomeDocument::from_parse` (FR-286).

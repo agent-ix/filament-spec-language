@@ -32,7 +32,7 @@ FR-491-AC-6), plus unit tests in `fsl-replay-clause/src/clause_evaluation.rs`.
    `Undefined`/`Completed` outcomes and input refusals (unit tests).
 5. Evaluate a snapshot over `observation_limits.document_bytes` and at it.
 6. Evaluate an undeclared clause, a non-snapshot byte string, and a clause
-   under `work_units = 0`.
+   under a caller value bound that stops evaluation.
 
 Tag the tests `#[trace("TC-1274", "FR-491-AC-n")]`.
 

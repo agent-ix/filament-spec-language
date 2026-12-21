@@ -11,6 +11,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use ix_trace_rs::trace;
 
 use super::assemble_model_units_with;
+use crate::check::test_exact::effective_id_text;
 use crate::check::SourceCheckedGraph;
 use filament_checked::model::terminal::TerminalDeclaration;
 
@@ -326,7 +327,7 @@ fn a_plan_synthesis_through_a_shared_alias_reads_its_own_units_package() {
             let declaring: Vec<String> = shape
                 .operations()
                 .iter()
-                .map(|operation| format!("{:?}", operation.declaring()))
+                .map(|operation| effective_id_text(operation.declaring()))
                 .collect();
             let all = shape.operations().len();
             assert_eq!(
@@ -352,13 +353,15 @@ fn source_objects_of_several_units_resolve_their_operations() {
              operation bump(): Boolean modifies self.total;\n}}\n"
         )
     };
+    let exec = crate::check::stage_exec::StageExec::roomy();
+    let identifier = |name: &str| {
+        filament_exact::Identifier::construct(name.to_owned(), exec.bounds(), exec.storage())
+            .expect("an identifier")
+    };
     for packages in ASSIGNMENTS {
         let graph = checked(packages, &object("OrderA"), &object("OrderB"));
         for name in ["OrderA", "OrderB"] {
-            let found = graph.resolve_source_operation(
-                &filament_exact::Identifier::new(name).expect("an identifier"),
-                &filament_exact::Identifier::new("bump").expect("an identifier"),
-            );
+            let found = graph.resolve_source_operation(&identifier(name), &identifier("bump"));
             assert!(found.is_some(), "{packages:?}: {name}");
         }
     }

@@ -15,7 +15,7 @@ pub(super) struct Admitted {
     pub(super) package: CheckedPackageV2,
     pub(super) identities: fsl_package::ReadIdentityRows,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
-    pub(super) budget: filament_contract_model::NativeJoinBudget,
+    pub(super) budget: fsl_eval::simulation::model::ReferenceExecution,
     pub(super) bytes: Vec<u8>,
     pub(super) identity_bytes: Vec<u8>,
     pub(super) equality_bytes: Option<Vec<u8>>,
@@ -151,21 +151,15 @@ pub(super) fn read_file(
     intake.file(&selected.to_string_lossy(), intake.remaining)
 }
 
-fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> RunCause {
-    if let Some(fsl_package::PackageAdmissionReaderFailure::HostAllocationFailed(failure)) =
+fn package_failure(
+    intake: &Intake<'_>,
+    file: &str,
+    error: fsl_package::PackageAdmissionRefusal,
+) -> RunCause {
+    if let Some(fsl_package::PackageAdmissionReaderFailure::Stopped(stop)) =
         error.reader_failure.as_deref()
     {
-        return RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::RuntimeInvariant,
-            cause: None,
-            pointer: None,
-            message: format!(
-                "host allocation failed while reading the package {}: requested {} bytes after {} bytes were admitted",
-                fsl_package::refusal_text::package_read_stage_text(failure.stage),
-                failure.requested,
-                failure.consumed
-            ),
-        };
+        return intake.stop(stop.clone());
     }
     if let Some(fsl_package::PackageAdmissionReaderFailure::CatalogUnavailable(catalog_error)) =
         error.reader_failure.as_deref()
@@ -196,36 +190,18 @@ fn package_failure(file: &str, error: fsl_package::PackageAdmissionRefusal) -> R
 fn identities(
     bytes: &[u8],
     package: &CheckedPackageV2,
-    budget: &mut filament_contract_model::NativeJoinBudget,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
     file: &str,
 ) -> Result<fsl_package::ReadIdentityRows> {
-    fsl_package::ReadIdentityRows::read(bytes, package, budget).map_err(|error| {
-        let native = match &error {
-            fsl_package::IdentityFileRefusal::Native(native) => Some(
-                fsl_package_base::NativeJoinFailure::from((**native).clone()),
-            ),
-            fsl_package::IdentityFileRefusal::Rows(rows) => {
-                Some(fsl_package_base::NativeJoinFailure::from(*rows))
-            }
+    fsl_package::ReadIdentityRows::read(bytes, package, bounds, storage).map_err(|error| {
+        let stop = match &error {
+            fsl_package::IdentityFileRefusal::Native(native) => native.stop.as_ref(),
+            fsl_package::IdentityFileRefusal::Rows(rows) => rows.stop(),
             _ => None,
         };
-        if let Some(denial) = native.and_then(|native| {
-            fsl_package_base::NativeJoinLimits::from_budget(budget).refusal(native, budget)
-        }) {
-            return RunCause::AnalyzePackage {
-                code: fsl_foundation::Code::StageLimitExceeded,
-                cause: Some(
-                    fsl_package_base::internal::native_join_limit_error_limit(&denial)
-                        .kind()
-                        .catalog_cause()
-                        .to_owned(),
-                ),
-                pointer: None,
-                message: identity_join_denied_message(
-                    file,
-                    fsl_package_base::internal::native_join_limit_error_limit(&denial).to_string(),
-                ),
-            };
+        if let Some(stop) = stop {
+            return RunCause::NativeStop(stop.clone());
         }
         let cause = match &error {
             fsl_package::IdentityFileRefusal::Malformed { .. } => "malformed-file",
@@ -238,13 +214,6 @@ fn identities(
         };
         refusal(file, cause, None, error)
     })
-}
-
-fn identity_join_denied_message(file: &str, setting: impl std::fmt::Display) -> String {
-    format!(
-        "{}: native identity join exceeded {setting} during admission",
-        fsl_foundation::message_text::quoted(file)
-    )
 }
 
 struct Pending {
@@ -465,7 +434,7 @@ pub(super) fn admit(
         }
     }
     let mut evidence = fsl_package::checked_package_evidence(supplied, &BTreeMap::new())
-        .map_err(|error| package_failure("models", error))?;
+        .map_err(|error| package_failure(intake, "models", error))?;
     supply_extension_definitions(&mut evidence, definition_catalog)?;
     let mut dependencies = Vec::new();
     let mut remaining = BTreeMap::new();
@@ -487,10 +456,9 @@ pub(super) fn admit(
             ready.insert(identity.clone());
         }
     }
-    let mut budget = limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
+    let budget =
+        fsl_eval::simulation::model::ReferenceExecution::new(intake.bounds(), intake.storage());
+    let reader = super::package_read_exec(budget.bounds(), limits);
     while !pending.is_empty() {
         let Some(identity) = ready.pop_first() else {
             return Err(refusal(
@@ -510,9 +478,13 @@ pub(super) fn admit(
             &evidence,
             definition_catalog,
             limits,
-            &mut budget,
+            reader.bounds(),
+            reader.storage().budget(),
         )
-        .map_err(|error| package_failure(&file, error))?;
+        .map_err(|error| {
+            super::package_read_stopped(&error, &reader)
+                .unwrap_or_else(|| package_failure(intake, &file, error))
+        })?;
         if read.package().name() != package.identity {
             return Err(refusal(&file, "conflicting-definition", None, &package.identity).into());
         }
@@ -520,9 +492,19 @@ pub(super) fn admit(
         let equality_file = format!("{}/equality.json", package.directory);
         let identity_bytes = read_file(intake, directory, &identity_file, true)?;
         let equality_bytes = read_file(intake, directory, &equality_file, true)?;
-        let identities = identities(&identity_bytes, read.package(), &mut budget, &identity_file)?;
-        let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, read.package())
-            .map_err(|error| refusal(&equality_file, "refused-file", None, error))?;
+        let identities = identities(
+            &identity_bytes, read.package(), budget.bounds(), budget.storage(), &identity_file,
+        )?;
+        let equality = fsl_package::ReadEqualityRows::read(
+            &equality_bytes,
+            read.package(),
+            intake.bounds(),
+            intake.storage(),
+        )
+        .map_err(|error| match error {
+            fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+            error => refusal(&equality_file, "refused-file", None, error),
+        })?;
         let artifact = fsl_package::DependencyArtifact::from_admission(
             read,
             (identity_bytes.into(), identities),
@@ -553,9 +535,14 @@ pub(super) fn admit(
         &evidence,
         definition_catalog,
         limits,
-        &mut budget,
+        reader.bounds(),
+        reader.storage().budget(),
     )
-    .map_err(|error| package_failure("checked-package.json", error))?;
+    .map_err(|error| {
+        super::package_read_stopped(&error, &reader)
+            .unwrap_or_else(|| package_failure(intake, "checked-package.json", error))
+    })?;
+    drop(reader);
     let mut reachable = BTreeSet::new();
     let mut selected: Vec<_> = package.direct_dependencies().collect();
     while let Some(dependency) = selected.pop() {
@@ -592,7 +579,9 @@ pub(super) fn admit(
         }
     }
     let identity_bytes = read_file(intake, directory, "identities.json", false)?;
-    let identities = identities(&identity_bytes, &package, &mut budget, "identities.json")?;
+    let identities = identities(
+        &identity_bytes, &package, budget.bounds(), budget.storage(), "identities.json",
+    )?;
     let equality_bytes = if std::fs::symlink_metadata(
         intake.directory.join(directory).join("equality.json"),
     )
@@ -616,8 +605,11 @@ pub(super) fn admit(
     let equality = equality_bytes
         .as_deref()
         .map(|bytes| {
-            fsl_package::ReadEqualityRows::read(bytes, &package)
-                .map_err(|error| refusal("equality.json", "refused-file", None, error))
+            fsl_package::ReadEqualityRows::read(bytes, &package, intake.bounds(), intake.storage())
+                .map_err(|error| match error {
+                    fsl_package::EqualityFileRefusal::Stopped(stop) => intake.stop(stop),
+                    error => refusal("equality.json", "refused-file", None, error),
+                })
         })
         .transpose()?;
     Ok(Admitted {
@@ -635,30 +627,9 @@ pub(super) fn admit(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[trace("FR-636-AC-10")]
-    #[test]
-    fn identity_join_denial_quotes_the_file_and_omits_debug_variants() {
-        let message = identity_join_denied_message(
-            "nested/checked-package.json",
-            fsl_foundation::Setting::I2WorkUnits,
-        );
-        assert!(
-            message.starts_with("\"nested/checked-package.json\":"),
-            "{message}"
-        );
-        assert!(!message.contains("NativeJoinFailure"), "{message}");
-        assert!(
-            !message.contains('{') && !message.contains('}'),
-            "{message}"
-        );
-    }
     use crate::{checked_handoff, package_inputs};
     use filament_contract_model::{
-        CatalogReadError, CheckedPackageBudgetIncomplete, CheckedPackageHostAllocationFailed,
-        CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageReadExhausted,
-        CheckedPackageRefusalCause, NativeJoinLocus, NativeJoinLocusSource,
-        PackageReadDeniedCharge, PackageReadResource, PackageReadStage,
+        CatalogReadError, CheckedPackageIncomplete, CheckedPackageLimit,
     };
     use ix_trace_rs::trace;
 
@@ -670,14 +641,6 @@ mod tests {
     )> {
         use fsl_package::PackageAdmissionReaderFailure as Failure;
 
-        let locus = NativeJoinLocus {
-            source: NativeJoinLocusSource::PackageRead(PackageReadStage::Envelope, 0),
-            form: "package_bytes",
-        };
-        let denied = PackageReadDeniedCharge {
-            resource: PackageReadResource::Work,
-            amount: 1,
-        };
         let make = |reader_failure, code, cause| fsl_package::PackageAdmissionRefusal {
             limit: None,
             code,
@@ -716,48 +679,15 @@ mod tests {
                 None,
             ),
             (
-                "budget incomplete",
+                "reader stopped",
                 make(
-                    Failure::BudgetIncomplete(CheckedPackageBudgetIncomplete {
-                        denied,
-                        limit: 0,
-                        consumed: 0,
-                        path: None,
+                    Failure::Stopped(filament_exact::Stop::Cancelled {
+                        cause: filament_exact::CancelCause::Requested,
                     }),
-                    fsl_foundation::Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                ),
-                fsl_foundation::Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
-            ),
-            (
-                "diagnostic budget exhausted",
-                make(
-                    Failure::Exhausted(CheckedPackageReadExhausted {
-                        denied,
-                        configured_bound: 0,
-                        locus,
-                        pending: None,
-                    }),
-                    fsl_foundation::Code::StageLimitExceeded,
-                    Some(CheckedPackageRefusalCause::InsufficientNextCharge),
-                ),
-                fsl_foundation::Code::StageLimitExceeded,
-                Some("insufficient-next-charge"),
-            ),
-            (
-                "host allocation failed",
-                make(
-                    Failure::HostAllocationFailed(CheckedPackageHostAllocationFailed {
-                        stage: PackageReadStage::Envelope,
-                        locus,
-                        requested: 32,
-                        consumed: 64,
-                    }),
-                    fsl_foundation::Code::RuntimeInvariant,
+                    fsl_foundation::Code::Cancelled,
                     None,
                 ),
-                fsl_foundation::Code::RuntimeInvariant,
+                fsl_foundation::Code::Cancelled,
                 None,
             ),
         ]
@@ -768,17 +698,41 @@ mod tests {
     #[trace("FR-110-AC-16")]
     #[test]
     fn directory_run_and_analyze_keep_each_typed_reader_failure_class() {
+        let directory = tempfile::tempdir().expect("temporary test directory");
+        let intake = super::super::intake_with_bytes(
+            directory.path(),
+            super::super::FileCounts::default(),
+            1024,
+        )
+        .expect("empty test intake");
         for (kind, refusal, expected_code, expected_cause) in reader_failure_refusals() {
             let run = AdmissionFailure::Artifact(Box::new(package_failure(
+                &intake,
                 "checked-package.json",
                 refusal.clone(),
             )))
             .for_run();
             let analyze = AdmissionFailure::Artifact(Box::new(package_failure(
+                &intake,
                 "checked-package.json",
                 refusal,
             )))
             .for_analyze();
+            if kind == "reader stopped" {
+                for cause in [run, analyze] {
+                    assert!(matches!(
+                        cause,
+                        RunCause::SpineRun(ref refusal)
+                            if matches!(
+                                &**refusal,
+                                fsl_replay::spine::RunRefusal::Cancelled(
+                                    filament_exact::CancelCause::Requested
+                                )
+                            )
+                    ));
+                }
+                continue;
+            }
             for cause in [run, analyze] {
                 let RunCause::AnalyzePackage {
                     code,
@@ -827,34 +781,29 @@ mod tests {
                     out: None,
                 },
                 corpus: checked_handoff::Corpus::None,
-                native_join: fsl_package_base::NativeJoinLimits::new(1 << 40, 1 << 24),
+                bounds: filament_exact::Bounds::new(
+                    fsl_replay_base::limits::default_value_limits(),
+                    filament_exact::Cancel::new(),
+                ),
+                storage: filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    1 << 24,
+                ),
             },
             &directory.join("handoff"),
         )
         .unwrap();
     }
 
-    #[derive(Debug)]
-    struct NativeDenial {
-        native: fsl_package_base::NativeJoinFailure,
-        consumed: filament_contract_model::NativeJoinCharge,
-        unpaid: filament_contract_model::NativeJoinDeniedCharge,
-    }
+    #[test]
+    #[trace("FR-850-AC-15", "TC-2410")]
+    fn strict_reads_and_witness_joins_share_the_live_storage_owner() {
+        use filament_exact::{PhysicalStop, Stop};
 
-    #[derive(Debug, PartialEq)]
-    struct CompletedPass {
-        consumed: filament_contract_model::NativeJoinCharge,
-        /// Work of the root's declaration projection, measured on its own
-        /// budget. It is the last charging step of the pass.
-        declarations_work: u64,
-    }
-
-    fn load(
-        directory: &Path,
-        limits: fsl_package_base::V2ReadLimits,
-    ) -> std::result::Result<CompletedPass, Box<NativeDenial>> {
+        let directory = tempfile::tempdir().unwrap();
+        chain(directory.path());
         let mut intake = super::super::intake_with_bytes(
-            directory,
+            directory.path(),
             super::super::FileCounts {
                 programs: 2,
                 ..Default::default()
@@ -864,144 +813,44 @@ mod tests {
         .expect("the fixture fits its intake allowance");
         let bytes = read_file(&mut intake, "handoff", "checked-package.json", false)
             .expect("the root fixture exists");
-        let mut loaded = admit(
+        let loaded = admit(
             &mut intake,
             "handoff",
             bytes,
             &fsl_semantics::model::intake::ModelPackageInput::new(),
             &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            limits,
+            fsl_package_base::V2ReadLimits::bounded(1 << 24),
         )
-        .expect(
-            "the one-short completed-pass bound still admits all strict reads and witness files",
-        );
-        let view = fsl_package::BarePackage::new(&loaded.package)
-            .with_dependency_artifacts(&loaded.dependencies, &mut loaded.budget)
-            .and_then(|package| {
-                package
-                    .with_supply(
-                        fsl_package::BareSupply {
-                            identities: &loaded.identities,
-                            equality: loaded.equality.as_ref(),
-                        },
-                        &mut loaded.budget,
-                    )
-                    .map_err(fsl_package_base::DependencyJoinRefusal::from)
-            })
-            .map_err(|refusal| {
-                let fsl_package_base::DependencyJoinRefusal::Native(native) = refusal else {
-                    panic!("an admitted closure has distinct package names: {refusal}");
-                };
-                Box::new(NativeDenial {
-                    native,
-                    consumed: loaded.budget.consumed(),
-                    unpaid: loaded
-                        .budget
-                        .first_unpaid()
-                        .expect("a native denial retains its unpaid charge"),
-                })
-            })?;
-        let mut alone = filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX);
-        loaded
-            .package
-            .project_selected_type_declarations(
-                view.identities().expect("the root identity witness joins"),
-                &[],
-                &[],
-                &mut alone,
-            )
-            .expect("the root declarations project on their own");
-        Ok(CompletedPass {
-            consumed: loaded.budget.consumed(),
-            declarations_work: alone.consumed().work,
-        })
-    }
+        .expect("the root and dependency witnesses admit");
+        let bounds = loaded.budget.bounds();
+        let storage = loaded.budget.storage();
+        let supply = || fsl_package::BareSupply {
+            identities: &loaded.identities,
+            equality: loaded.equality.as_ref(),
+        };
+        let bare = fsl_package::BarePackage::new(&loaded.package)
+            .with_dependency_artifacts(&loaded.dependencies, bounds, storage)
+            .expect("the dependency witnesses join");
+        let owner = intake.storage();
+        let full = owner.reserve(owner.bound() - owner.live()).unwrap();
+        assert_eq!(storage.live(), owner.bound());
+        let Err(error) = bare.with_supply(supply(), bounds, storage) else {
+            panic!("the exhausted intake owner must stop the root witness join");
+        };
+        assert!(matches!(
+            error.into_stop(),
+            Ok(Stop::Physical(PhysicalStop::WorkspaceLimit { bound, .. }))
+                if bound == owner.bound()
+        ));
 
-    #[test]
-    #[trace("FR-850-AC-15", "TC-2410")]
-    fn strict_reads_and_own_witness_joins_share_exact_closure_allowances() {
-        let directory = tempfile::tempdir().unwrap();
-        chain(directory.path());
-        let mut limits = fsl_package_base::V2ReadLimits::bounded(1 << 40);
-        limits.work = 1 << 40;
-        let completed_pass =
-            load(directory.path(), limits).expect("measure complete root and dependency admission");
-        let measured = completed_pass.consumed;
-        assert!(measured.work > 0 && measured.storage > 0);
-        limits.work = measured.work;
-        limits.storage = measured.storage;
-        assert_eq!(load(directory.path(), limits).unwrap(), completed_pass);
-        for (shortened, setting, kind, completed) in [
-            (
-                fsl_package_base::V2ReadLimits {
-                    work: measured.work - 1,
-                    ..limits
-                },
-                fsl_foundation::Setting::I2WorkUnits,
-                filament_contract_model::NativeJoinChargeKind::Work,
-                measured.work,
-            ),
-            (
-                fsl_package_base::V2ReadLimits {
-                    storage: measured.storage - 1,
-                    ..limits
-                },
-                fsl_foundation::Setting::I2NativeJoinStorage,
-                filament_contract_model::NativeJoinChargeKind::Storage,
-                measured.storage,
-            ),
-        ] {
-            let refusal = load(directory.path(), shortened)
-                .expect_err("one-short cumulative allowance must stop the pass");
-            let original = refusal
-                .native
-                .limit()
-                .expect("the native owner attaches its typed stage limit");
-            assert_eq!(refusal.native.setting(), Some(setting), "{refusal:?}");
-            assert_eq!(original.setting(), setting, "{refusal:?}");
-            assert_eq!(original.configured_bound(), completed - 1, "{refusal:?}");
-            assert_eq!(original.actual(), u128::from(completed), "{refusal:?}");
-            assert_eq!(refusal.unpaid.kind, kind, "{refusal:?}");
-            let consumed = match kind {
-                filament_contract_model::NativeJoinChargeKind::Work => refusal.consumed.work,
-                filament_contract_model::NativeJoinChargeKind::Storage => refusal.consumed.storage,
-            };
-            assert_eq!(
-                u128::from(consumed) + refusal.unpaid.amount,
-                u128::from(completed),
-                "the first unpaid charge retains the cumulative attempted total: {refusal:?}"
-            );
-            // The closure holds no enum rows, so the pass ends in the
-            // identity/type projection, which owns the last charge.
-            let fsl_package_base::NativeJoinCause::Projection(projection) = refusal.native.native()
-            else {
-                panic!("the original projection owner is preserved: {refusal:?}");
-            };
-            let expected_code = match kind {
-                filament_contract_model::NativeJoinChargeKind::Work => {
-                    filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedWork
-                }
-                filament_contract_model::NativeJoinChargeKind::Storage => {
-                    filament_contract_model::ExactTypeProjectionErrorCode::ExhaustedStorage
-                }
-            };
-            assert_eq!(projection.code, expected_code, "{refusal:?}");
-            assert_eq!(projection.denied, Some(refusal.unpaid), "{refusal:?}");
-            assert_eq!(
-                projection.configured_bound,
-                Some(completed - 1),
-                "{refusal:?}"
-            );
-            assert_eq!(projection.requested, None, "{refusal:?}");
-            assert_eq!(projection.at, None, "{refusal:?}");
-            assert_eq!(projection.form, None, "{refusal:?}");
-            // A declaration projection reports the work it admitted since it
-            // started, so the work the pass left unpaid is all missing from it.
-            assert_eq!(
-                projection.work,
-                completed_pass.declarations_work - (measured.work - refusal.consumed.work),
-                "{refusal:?}"
-            );
-        }
+        drop(full);
+        let bare = fsl_package::BarePackage::new(&loaded.package)
+            .with_dependency_artifacts(&loaded.dependencies, bounds, storage)
+            .expect("the dependency witnesses join");
+        assert!(bare
+            .with_supply(supply(), bounds, storage)
+            .unwrap()
+            .identities()
+            .is_some());
     }
 }

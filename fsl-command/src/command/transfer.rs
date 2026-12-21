@@ -38,6 +38,8 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         limits,
     } = prepared;
     let limits = *limits;
+    let bounds = fsl_replay_spine::route::route_bounds(limits.value, settle.cancel);
+    let ctx = fsl_replay_spine::route::route_ctx(&bounds, filament_eval::StorageLimits::default());
     let wire::Request {
         models,
         program,
@@ -62,7 +64,8 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
             extensions: extensions.len(),
         },
         dependent_bytes,
-    )?;
+    )?
+    .with_cancel(settle.cancel);
     let mut observation_bytes = BTreeMap::new();
     for file in files {
         let bytes = intake.file(
@@ -82,6 +85,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         .collect::<Vec<_>>();
     let program = program.ok_or_else(|| invalid("program", "missing program source"))?;
     let compile = wire::CompileRequest {
+        deadline_ms: None,
         models: Some(models),
         program: wire::CompileProgram {
             sources: vec![program.source],
@@ -110,6 +114,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
         super::SourceClockSelections::Complete,
         |_, checked, _, _, packages, _libraries, _, _, _, _, _| {
             Transfer {
+                ctx: &ctx,
                 member: &member,
                 checked: &checked,
                 packages: &packages,
@@ -125,6 +130,7 @@ pub(super) fn execute(prepared: PreparedTransfer, settle: &Settle<'_>) -> Result
 
 /// One transfer request over its compiled package.
 struct Transfer<'a> {
+    ctx: &'a fsl_eval::context::EvalContext<'a>,
     member: &'a wire::RefinementTransfer,
     checked: &'a CheckedUnit,
     packages: &'a ModelPackageInput,
@@ -224,6 +230,9 @@ impl Transfer<'_> {
                                     cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                     message: format!("{}: {}", fault.stage(), fault.invariant()), details: Map::new(),
                                 },
+                                fsl_semantics::model::observation::AdmissionFailure::Stopped(stop) => {
+                                    super::ctx_stop(self.ctx, stop)
+                                }
                             },
                             fsl_replay::planner::TransferSettlementRefusal::SelectedUniverse { side, source } => RunCause::TransferSelection {
                                 stage: "admit", member: format!("/refinement_transfer/{side}/universes"),
@@ -239,6 +248,9 @@ impl Transfer<'_> {
                                 cause: "established-invariant-broken", code: Code::RuntimeInvariant,
                                 message: format!("checked transfer binding refused {reason}"), details: Map::new(),
                             },
+                            fsl_replay::planner::TransferSettlementRefusal::Stopped(stop) => {
+                                super::ctx_stop(self.ctx, stop)
+                            }
                             fsl_replay::planner::TransferSettlementRefusal::Key(_) => RunCause::AnalyzeFault,
                             fsl_replay::planner::TransferSettlementRefusal::Subject(source) => RunCause::Output(source),
                             fsl_replay::planner::TransferSettlementRefusal::Universe(source) => {
@@ -257,6 +269,9 @@ impl Transfer<'_> {
                                 }
                             }
                         }
+                    }
+                    fsl_analyze::transfer_adapter::TransferExecutionFailure::Stopped(stop) => {
+                        super::ctx_stop(self.ctx, stop)
                     }
                     fsl_analyze::transfer_adapter::TransferExecutionFailure::Fault => {
                         RunCause::AnalyzeFault
@@ -282,12 +297,21 @@ impl Transfer<'_> {
                 },
             )
             .collect::<Result<Vec<_>>>()?;
+        super::package_run::output_owner()
+            .admit_projected_nodes(1)
+            .map_err(RunCause::PlanOutputAdmission)?;
+        let node = fsl_foundation::node_wire::node_key_to_json(
+            result.refinement_node(),
+            self.ctx.bounds(),
+            self.ctx.builder(),
+        )
+        .map_err(|stop| super::ctx_stop(self.ctx, stop))?;
         let document = wire::RefinementTransferDocument {
             format: fsl_replay::spine::Label::new(),
             refinement_transfer: wire::RefinementTransferRecord {
                 refinement: wire::refinement_transfer_result::RefinementFact {
                     name: result.refinement_name().to_owned(),
-                    node: result.refinement_node().clone(),
+                    node,
                     step_for_step: result.step_for_step().clone(),
                 },
                 transfers,
@@ -295,7 +319,7 @@ impl Transfer<'_> {
         };
         Ok(RunResult {
             exit_code: result.exit_code(),
-            value: NativeResult::transfer_document(&document).map_err(RunCause::Output)?,
+            value: NativeResult::transfer_document(&document)?,
             outcome: None,
             requirements: None,
             sources: super::super::Sources::default(),

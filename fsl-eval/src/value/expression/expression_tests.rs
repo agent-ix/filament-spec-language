@@ -7,10 +7,11 @@ mod tests {
     use filament_semantic_value::catalog::Category;
     use filament_semantic_value::checking::CheckMode;
     use filament_semantic_value::checking::CheckingLimits;
-    use filament_semantic_value::declaration::EnvironmentFailure;
     use fsl_forms::{Expression, FunctionDeclaration, TypeForm};
-    use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
+    use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
+
+    use super::native_allocation_tests::{test_bounds, test_context};
 
     /// FR-285-AC-3 (TC-769 step 3): `CallFailure::Input` exits 20 and
     /// `CallFailure::Fault` 30.
@@ -29,15 +30,19 @@ mod tests {
     /// not a refused argument (exit 20) and not a fault.
     #[test]
     fn storage_failure_is_incomplete_not_a_refused_argument() {
-        use filament_semantic_value::declaration::{StorageRequest, StorageUnit};
-        for failure in [
-            EnvironmentFailure::Allocation(StorageRequest::new(8, StorageUnit::AdditionalElements)),
-            EnvironmentFailure::Capacity(StorageRequest::new(8, StorageUnit::Bytes)),
+        use filament_exact::{Needed, PhysicalStop, Stop, StorageClass};
+        for stop in [
+            Stop::Physical(PhysicalStop::WorkspaceLimit {
+                class: StorageClass::Builder,
+                bound: 8,
+                requested: Needed::Exact(16),
+            }),
+            Stop::Physical(PhysicalStop::Allocation { requested_bytes: 8 }),
+            Stop::Physical(PhysicalStop::Capacity {
+                requested: Needed::Exact(8),
+            }),
         ] {
-            let storage = CallFailure::Storage {
-                parameter: 1,
-                failure,
-            };
+            let storage = CallFailure::Storage { parameter: 1, stop };
             assert_eq!(storage.category(), Category::Incomplete);
             assert_eq!(storage.category().exit_code(), 22);
         }
@@ -154,9 +159,10 @@ mod tests {
             &objects,
             vec![Value::Integer(Integer::from(3_i64))],
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
         let first =
-            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
+            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut ctx)
                 .expect("the first call, with real arguments still present, evaluates cleanly");
         assert!(
             matches!(
@@ -169,7 +175,7 @@ mod tests {
 
         // Step 4: a second S6a call on that same, now-consumed environment.
         let consumed_fault =
-            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut meter)
+            fsl_semantics::check::ValueFunctionFamily::evaluate(&identity, &mut env, &mut ctx)
                 .expect_err(
                     "a second call on the same env, arguments already consumed, must fault",
                 );
@@ -184,11 +190,10 @@ mod tests {
         // function in this package.
         let unknown_identity = crate::test_ids::node_key([0xAB]);
         let mut fresh_env = family::EvaluationEnv::new(&package, &objects, Vec::new());
-        let mut fresh_meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
         let unknown_fault = fsl_semantics::check::ValueFunctionFamily::evaluate(
             &unknown_identity,
             &mut fresh_env,
-            &mut fresh_meter,
+            &mut ctx,
         )
         .expect_err("an identity this package never declared must fault");
         assert_eq!(unknown_fault.stage(), "S6a");
@@ -260,22 +265,14 @@ mod tests {
             &objects,
             vec![Value::Integer(Integer::from(3_i64))],
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
-        let fault =
-            fsl_semantics::check::ValueFunctionFamily::evaluate(&flip, &mut env, &mut meter)
-                .expect_err("a checked-program invariant break is an internal fault");
+        let bounds = test_bounds();
+        let mut ctx = test_context(&bounds);
+        let fault = fsl_semantics::check::ValueFunctionFamily::evaluate(&flip, &mut env, &mut ctx)
+            .expect_err("a checked-program invariant break is an internal fault");
         assert_eq!(fault.stage(), "S6a");
         assert_eq!(fault.category(), Category::InternalFailure);
         assert_eq!(fault.invariant(), "boolean-value-expected");
         assert_eq!(fault.kernel_cause(), None);
-        assert_eq!(
-            meter
-                .admitted_charges()
-                .iter()
-                .map(|charge| charge.point)
-                .collect::<Vec<_>>(),
-            [filament_exact::ChargePoint::FunctionCall]
-        );
         assert_eq!(
             fault.catalog_code(),
             filament_semantic_value::catalog::CatalogCode::new(
@@ -297,16 +294,13 @@ mod tests {
         for call in [false, true] {
             for argument in [Value::Integer(Integer::from(3_i64)), Value::Boolean(true)] {
                 let invalid = matches!(argument, Value::Integer(_));
-                let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+                let mut ctx = test_context(&bounds);
                 let result = if call {
-                    package.call(
-                        &QualifiedName::unqualified("flip").unwrap(),
-                        vec![argument],
-                        &objects,
-                        &mut meter,
-                    )
+                    let name =
+                        QualifiedName::unqualified("flip", ctx.bounds(), ctx.builder()).unwrap();
+                    package.call(&name, vec![argument], &objects, &mut ctx)
                 } else {
-                    package.evaluate(&expression, vec![argument], &objects, &mut meter)
+                    package.evaluate(&expression, vec![argument], &objects, &mut ctx)
                 };
                 if invalid {
                     assert!(matches!(
@@ -315,7 +309,6 @@ mod tests {
                             parameter: 0
                         }))
                     ));
-                    assert!(meter.admitted_charges().is_empty());
                 } else {
                     assert!(matches!(
                         result.unwrap().outcome,
@@ -361,11 +354,12 @@ mod tests {
                     "fixture".to_owned(),
                     filament_semantic_value::identity_limits::IdentityLimits::default(),
                 );
-                declarations.types = filament_semantic_value::declaration::TypeEnvironment::new(
-                    [crate::test_ids::declared_type()],
-                    [],
-                )
-                .unwrap();
+                declarations.types =
+                    crate::value::expression::native_allocation_tests::type_environment(
+                        [crate::test_ids::declared_type()],
+                        [],
+                    )
+                    .unwrap();
                 declarations
             }
             .check(
@@ -377,9 +371,10 @@ mod tests {
         );
         let objects = ObjectEnvironment::default();
         let undeclared = crate::test_ids::node_key([0xAB]);
+        let bounds = test_bounds();
         for kind in S6aFamilyKind::ALL {
             let name = s6a_family_name(kind);
-            let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+            let mut ctx = test_context(&bounds);
             let fault = match kind {
                 S6aFamilyKind::Value => {
                     let mut env = family::EvaluationEnv::new(&empty, &objects, Vec::new());
@@ -387,7 +382,7 @@ mod tests {
                         kind,
                         &undeclared,
                         EvaluationTarget::Value(&mut env),
-                        &mut meter,
+                        &mut ctx,
                     )
                 }
                 S6aFamilyKind::ProtocolClause => {
@@ -409,7 +404,7 @@ mod tests {
                         kind,
                         &undeclared,
                         EvaluationTarget::ProtocolClause(&mut env),
-                        &mut meter,
+                        &mut ctx,
                     )
                 }
             }
@@ -447,12 +442,12 @@ mod tests {
             &objects,
             vec![Value::Integer(Integer::from(3_i64))],
         );
-        let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
+        let mut ctx = test_context(&bounds);
         let evaluation = evaluate_declaration(
             S6aFamilyKind::Value,
             &identity,
             EvaluationTarget::Value(&mut env),
-            &mut meter,
+            &mut ctx,
         )
         .expect("a declared identity evaluates");
         assert_eq!(outcome_arm(&evaluation.outcome), "Evaluated");

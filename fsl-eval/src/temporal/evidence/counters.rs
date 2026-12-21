@@ -1,20 +1,23 @@
-// SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-523: the per-call counters and the meter they sit in front of.
+//! FR-523: the per-call counters and the execution context they sit in front
+//! of.
 //!
-//! [`CallMeter`] is what a temporal evidence call charges instead of the
-//! bare [`Meter`]: every unit of work names the counters it spends, each
-//! counter is charged before the meter, and a charge any counter refuses is
-//! not performed, raises nothing and leaves the meter's charge log as it
-//! was. One call has one [`CallMeter`], so the counters are per call; the
-//! [`Meter`] under it is the caller's and may be shared by several calls,
-//! whose charges it accumulates.
+//! [`CallCounters`] is what a temporal evidence call charges: every unit of
+//! work names the counters it spends, each counter is charged before the
+//! context's step counter is dispatched, and a charge any counter refuses is
+//! not performed and raises nothing. One call has one [`CallCounters`], so
+//! the counters are per call; the [`EvalContext`] under it is the route's and
+//! its one step counter is shared by every call of the route. The thirteen
+//! counters are stage-owned discrete counts: they are not the step counter and
+//! no count of the step counter feeds a verdict or an identity.
 
-use filament_exact::{Charge, ChargePoint, Incomplete, Meter};
+use filament_exact::Needed;
 use fsl_foundation::diagnostic::LimitKind;
+use fsl_foundation::stop_record::{StopCause, StopNeeded, StopRecord, StopUnit};
 use fsl_foundation::Setting;
 
 use super::limits::{CounterKind, EvidenceCounter, EvidenceUsage, TemporalEvidenceLimits};
 use super::work::{ClauseWork, ReachFault};
+use crate::context::EvalContext;
 use filament_checked::model::temporal::CheckedFormula;
 
 /// A counter reached its ceiling: `Incomplete(LimitReached{limit, value,
@@ -35,22 +38,43 @@ pub struct LimitReached {
     pub instance: Option<Box<[u8]>>,
 }
 
+impl LimitReached {
+    /// The portable stop record of this stop: a `search-limit` against the
+    /// counter's setting, which the next unit would have exceeded.
+    pub fn record(&self) -> Box<StopRecord> {
+        Box::new(StopRecord {
+            cause: StopCause::SearchLimit,
+            setting: Some(self.setting.name()),
+            bound: Some(self.value),
+            needed: Some(StopNeeded {
+                amount: Needed::AtLeast(self.value.saturating_add(1)),
+                unit: StopUnit::Count,
+            }),
+            location: None,
+            call_stack: Vec::new(),
+            position: None,
+            steps: None,
+        })
+    }
+}
+
 /// Why a charge of the call was refused. Neither carries a truth value.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum EvidenceStop {
     /// One of the thirteen counters reached its ceiling.
     Limit(LimitReached),
-    /// Every counter admitted the charge and the meter denied the
-    /// `temporal.visit` charge (FR-327), so the stop is at that charge point.
-    Meter {
-        /// The meter's denial, with its charge point.
-        incomplete: Incomplete,
+    /// Every counter admitted the charge and the execution context stopped at
+    /// a bound or an interruption.
+    Stopped {
+        /// The portable record of the stop.
+        record: Box<StopRecord>,
         /// The opaque identity of the assessed instance.
         instance: Option<Box<[u8]>>,
     },
 }
 
-/// One unit of work that is charged at `temporal.visit` (FR-523 "Counters").
+/// One unit of work: one dispatch of the context under the counters it spends
+/// (FR-523 "Counters").
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Visit {
     /// A visit of a temporal node at a position, or the resolution of one
@@ -69,14 +93,15 @@ pub enum Visit {
     /// `visited`.
     Evicted,
     /// An atomic lookup at a silent sample (FR-504): `valuations` and
-    /// `visited`, and the meter at `temporal.visit`. A silent sample is not
+    /// `visited`, and a dispatch of the context. A silent sample is not
     /// an observed position, so no charge made at one spends
     /// `evaluation_steps` or `positions` (FR-523).
     SilentLookup,
-    /// An operator node visited at a silent sample: the meter at
-    /// `temporal.visit` only (FR-523).
+    /// An operator node visited at a silent sample: a dispatch of the
+    /// context only (FR-523).
     SilentStep,
-    /// A silent sample scanned by an operator node: the meter only.
+    /// A silent sample scanned by an operator node: a dispatch of the context
+    /// only.
     SilentScan,
 }
 
@@ -107,53 +132,16 @@ impl Visit {
     }
 }
 
-/// The meter of one temporal evidence call, with its thirteen counters.
+/// The thirteen counters of one temporal evidence call, with the ceilings they
+/// are charged against.
 #[derive(Debug)]
-pub struct CallMeter<'m> {
-    meter: &'m mut Meter,
+pub struct Counts {
     limits: TemporalEvidenceLimits,
     usage: EvidenceUsage,
     instance: Option<Box<[u8]>>,
 }
 
-impl<'m> CallMeter<'m> {
-    /// A call under `limits`, charging `meter`.
-    pub fn new(limits: TemporalEvidenceLimits, meter: &'m mut Meter) -> Self {
-        Self {
-            meter,
-            limits,
-            usage: EvidenceUsage::default(),
-            instance: None,
-        }
-    }
-
-    /// The ceilings of the call.
-    pub const fn limits(&self) -> &TemporalEvidenceLimits {
-        &self.limits
-    }
-
-    /// The counters' measured values so far.
-    pub const fn usage(&self) -> EvidenceUsage {
-        self.usage
-    }
-
-    /// The meter under the call.
-    pub fn meter(&self) -> &Meter {
-        self.meter
-    }
-
-    /// The meter under the call, for a charge that is not one of the
-    /// counters' units.
-    pub fn meter_mut(&mut self) -> &mut Meter {
-        self.meter
-    }
-
-    /// The call now assesses the instance named by the opaque `identity`: a
-    /// later stop names it (FR-523 "Stop scope").
-    pub fn assess(&mut self, identity: impl Into<Box<[u8]>>) {
-        self.instance = Some(identity.into());
-    }
-
+impl Counts {
     fn reached(&self, counter: EvidenceCounter) -> LimitReached {
         LimitReached {
             counter,
@@ -198,46 +186,117 @@ impl<'m> CallMeter<'m> {
         Ok(())
     }
 
-    /// Charge one unit of `visit`: the counters it spends, then the meter's
-    /// `temporal.visit` charge point.
+    /// Charge the counters one unit of `visit` spends, and no dispatch of the
+    /// context.
+    ///
+    /// # Errors
+    ///
+    /// [`LimitReached`] for the first counter that refuses, none raised.
+    pub fn count(&mut self, visit: Visit) -> Result<(), LimitReached> {
+        self.charge(
+            &visit
+                .spends()
+                .iter()
+                .map(|counter| (*counter, 1))
+                .collect::<Vec<_>>(),
+        )
+    }
+
+    /// The stop of a context that stopped at `record`, at the assessed
+    /// instance.
+    pub fn stopped(&self, record: Box<StopRecord>) -> EvidenceStop {
+        EvidenceStop::Stopped {
+            record,
+            instance: self.instance.clone(),
+        }
+    }
+}
+
+/// The counters of one temporal evidence call, in front of the execution
+/// context it dispatches.
+pub struct CallCounters<'m, 'c> {
+    counts: Counts,
+    ctx: &'m mut EvalContext<'c>,
+}
+
+impl<'m, 'c> CallCounters<'m, 'c> {
+    /// A call under `limits`, dispatching `ctx`.
+    pub fn new(limits: TemporalEvidenceLimits, ctx: &'m mut EvalContext<'c>) -> Self {
+        Self {
+            counts: Counts {
+                limits,
+                usage: EvidenceUsage::default(),
+                instance: None,
+            },
+            ctx,
+        }
+    }
+
+    /// The ceilings of the call.
+    pub const fn limits(&self) -> &TemporalEvidenceLimits {
+        &self.counts.limits
+    }
+
+    /// The counters' measured values so far.
+    pub const fn usage(&self) -> EvidenceUsage {
+        self.counts.usage
+    }
+
+    /// The context under the call.
+    pub fn ctx(&self) -> &EvalContext<'c> {
+        self.ctx
+    }
+
+    /// The context under the call, for work that is not one of the counters'
+    /// units.
+    pub fn ctx_mut(&mut self) -> &mut EvalContext<'c> {
+        self.ctx
+    }
+
+    /// The stop of the context at `record`, at the assessed instance.
+    pub fn stopped(&self, record: Box<StopRecord>) -> EvidenceStop {
+        self.counts.stopped(record)
+    }
+
+    /// The counters and the context apart, for a run that dispatches the
+    /// context itself and counts its units here.
+    pub fn parts(&mut self) -> (&mut Counts, &mut EvalContext<'c>) {
+        (&mut self.counts, &mut *self.ctx)
+    }
+
+    /// The call now assesses the instance named by the opaque `identity`: a
+    /// later stop names it (FR-523 "Stop scope").
+    pub fn assess(&mut self, identity: impl Into<Box<[u8]>>) {
+        self.counts.instance = Some(identity.into());
+    }
+
+    /// Charge `charges`, or refuse naming the first counter that cannot
+    /// take its charge.
+    ///
+    /// # Errors
+    ///
+    /// [`LimitReached`] for the first counter whose ceiling the charge
+    /// exceeds; no counter is raised.
+    pub fn charge(&mut self, charges: &[(EvidenceCounter, u64)]) -> Result<(), LimitReached> {
+        self.counts.charge(charges)
+    }
+
+    /// Charge one unit of `visit`: the counters it spends, then one
+    /// dispatch of the context.
     ///
     /// # Errors
     ///
     /// [`EvidenceStop::Limit`] when a counter refuses, naming it, and
-    /// [`EvidenceStop::Meter`] when every counter admitted the unit and the
-    /// meter denied it. A refused unit leaves every counter and the meter as
-    /// they were: the operation is not performed.
+    /// [`EvidenceStop::Stopped`] when every counter admitted the unit and the
+    /// context stopped. A refused unit leaves every counter as it was: the
+    /// operation is not performed.
     pub fn visit(&mut self, visit: Visit) -> Result<(), EvidenceStop> {
         let next = self
+            .counts
             .admit(visit.spends().iter().map(|counter| (*counter, 1)))
             .map_err(EvidenceStop::Limit)?;
-        self.meter
-            .charge(Charge::new(ChargePoint::TemporalVisit))
-            .map_err(|incomplete| EvidenceStop::Meter {
-                incomplete,
-                instance: self.instance.clone(),
-            })?;
-        self.usage = next;
-        Ok(())
-    }
-
-    /// Admit a visit against an evaluator-owned meter, committing counters
-    /// only after that meter admits the same unit.
-    pub(super) fn visit_with_meter(
-        &mut self,
-        visit: Visit,
-        meter: &mut Meter,
-    ) -> Result<(), EvidenceStop> {
-        let next = self
-            .admit(visit.spends().iter().map(|counter| (*counter, 1)))
-            .map_err(EvidenceStop::Limit)?;
-        meter
-            .charge(Charge::new(ChargePoint::TemporalVisit))
-            .map_err(|incomplete| EvidenceStop::Meter {
-                incomplete,
-                instance: self.instance.clone(),
-            })?;
-        self.usage = next;
+        crate::temporal::visit::visit(self.ctx).map_err(|record| self.counts.stopped(record))?;
+        self.counts.usage = next;
         Ok(())
     }
 
@@ -246,7 +305,7 @@ impl<'m> CallMeter<'m> {
     /// span, and the sum `t0 + Hf + m` of every activation anchor `t0` in
     /// checked `u64` arithmetic. `uncertainty` is `Some(u)` under a
     /// `Counter { uncertainty: u }` cover, whose margin is `2u`, and `None`
-    /// under `Exact`. No position is visited and the meter is not charged.
+    /// under `Exact`. No position is visited and the context is not dispatched.
     ///
     /// # Errors
     ///
@@ -279,7 +338,7 @@ impl<'m> CallMeter<'m> {
             Ok(work) => work,
             Err(ReachFault::Overflow) => {
                 return Err(ClauseStop::Limit(
-                    self.reached(EvidenceCounter::HistorySpan),
+                    self.counts.reached(EvidenceCounter::HistorySpan),
                 ));
             }
             Err(fault) => return Err(ClauseStop::Unreadable(fault)),
@@ -307,7 +366,7 @@ impl<'m> CallMeter<'m> {
             Ok(work)
         } else {
             Err(ClauseStop::Limit(
-                self.reached(EvidenceCounter::HistorySpan),
+                self.counts.reached(EvidenceCounter::HistorySpan),
             ))
         }
     }

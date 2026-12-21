@@ -34,11 +34,13 @@ use filament_semantic_value::declaration::{CompositeShape, FieldDeclaration, Typ
 
 /// Check each equality's typed operands against the declaration's selected
 /// layer. References are leaves: their target's fields are not contained values.
+/// Composites are looked up under `exact`; a stop is refused at its equality.
 pub(super) fn typed_equalities(
     body: &filament_checked::CheckedBody,
     selection: Option<&fsl_foundation::selection::AuthoredProfileSelection>,
     types: &TypeEnvironment,
     spans: Option<&ExpressionSpans>,
+    exact: super::exact_ops::Exact<'_>,
 ) -> Option<super::SemanticCheckRefusal> {
     let selected = HeaderLayer::from_identity(&selection?.selection.identity)?;
     let admitted = HeaderLayer::closure(&[selected]);
@@ -68,10 +70,13 @@ pub(super) fn typed_equalities(
                     if !seen.insert(key) {
                         continue;
                     }
-                    match types
-                        .composite(key.clone())
-                        .map(|declaration| declaration.shape())
-                    {
+                    let declaration = match types.composite(key, exact.bounds(), exact.storage()) {
+                        Ok(declaration) => declaration,
+                        Err(stop) => {
+                            return Some(super::stage_exec::stop_refusal(node.location(), &stop));
+                        }
+                    };
+                    match declaration.map(|declaration| declaration.shape()) {
                         Some(CompositeShape::Record(fields)) => {
                             pending.extend(fields.iter().map(FieldDeclaration::value_type));
                         }

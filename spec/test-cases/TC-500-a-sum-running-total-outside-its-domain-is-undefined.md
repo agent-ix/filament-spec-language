@@ -23,7 +23,7 @@ Scope: FR-096-AC-14.
 
 1. Check `sum<Small>(x in q: x)`, with `type Small = Int[0, 3]` and `q` of
    `Sequence<Int[0, 3]>[0, 2]`, under `CheckMode::Kernel`. Evaluate it at
-   S6a for `q` holding `2, 2`, recording the meter's charges.
+   S6a for `q` holding `2, 2`, observing the located undefined result.
 2. Evaluate the same checked expression for `q` holding `1, 2`.
 3. Check `sum<Small>(x in q: x)` with `q` of `Sequence<Int[0, 9]>[0, 2]`
    under `CheckMode::Kernel`, and evaluate it for `q` holding `5, 0`.
@@ -33,9 +33,9 @@ Tag the tests `#[trace("TC-500", "FR-096-AC-14")]`.
 ## Expected Results
 
 - Step 1: `FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))`,
-  `Evaluation.location` the `sum` node, no refusal record, and no charge
-  after `integer-arithmetic.arithmetic`. Not
+  `Evaluation.location` the `sum` node, no refusal record, and no further
+  summand evaluation after `integer-arithmetic.arithmetic`. Not
   `Outcome::Refused(Refusal::IntegerOutOfDomain)`.
 - Step 2: completes with `3`.
 - Step 3: `FamilyOutcome::Evaluated(Outcome::Undefined(Undefined::SumOutOfDomain))`,
-  `Evaluation.location` the summand node, with no addition charged.
+  `Evaluation.location` the summand node, with no subsequent addition.

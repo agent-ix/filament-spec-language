@@ -29,12 +29,13 @@ use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageV2,
 };
-use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest, SpineLimits,
+    self, DependencyInput, EmittedUnit, FrontEndFailure, PackageEmissionLimits, ParseRequest,
+    SpineLimits,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage};
 use ix_trace_rs::trace;
 use proptest::prelude::*;
 
@@ -53,11 +54,15 @@ fn emit_with_model_documents(
     source: &str,
     model_documents: &[&[u8]],
 ) -> Result<EmittedUnit, FrontEndFailure> {
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let identity = SourceIdentity::new("agent-ix", "emit-admit");
     let limits = SpineLimits::default();
-    let packages = fsl_model_intake::package_input(model_documents.iter().copied())
-        .expect("the supplied model documents admit");
+    let packages = fsl_model_intake::package_input(
+        model_documents.iter().copied(),
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the supplied model documents admit");
     let parsed = spine::parse(
         &ParseRequest {
             source: &identity,
@@ -65,10 +70,17 @@ fn emit_with_model_documents(
             bytes: source.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )?
     .into_value();
-    let models = spine::select(&parsed, &packages, limits.model, &cancel)?.into_value();
+    let models = spine::select(
+        &parsed,
+        &packages,
+        limits.model,
+        fixture_bounds(),
+        fixture_storage(),
+    )?
+    .into_value();
     let checked = spine::check(
         &parsed,
         fsl_replay::spine::UnitCheckOptions::new(
@@ -76,11 +88,12 @@ fn emit_with_model_documents(
             &models,
             &DependencyInput::default(),
             limits,
-            &cancel,
+            fixture_bounds(),
+            fixture_storage(),
         ),
     )?
     .into_value();
-    Ok(spine::package(&checked, PackageEmissionLimits::default(), &cancel)?.into_value())
+    Ok(spine::package(&checked, PackageEmissionLimits::default(), cancel)?.into_value())
 }
 
 fn protocol_source(members: &str) -> String {
@@ -123,11 +136,15 @@ fn admit_with_catalog(
         &BTreeMap::new(),
     )
     .expect("empty evidence admits");
-    let mut budget = limits
-        .native_join_limits()
-        .budget()
-        .with_read_storage_limit(u64::MAX);
-    fsl_package::admit_checked_package_with_catalog(bytes, &evidence, catalog, limits, &mut budget)
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    fsl_package::admit_checked_package_with_catalog(
+        bytes,
+        &evidence,
+        catalog,
+        limits,
+        fixture.bounds(),
+        fixture.storage(),
+    )
 }
 
 fn read(emitted: &EmittedUnit) -> CheckedPackageDispatchResult {
@@ -346,7 +363,7 @@ fn reread(emitted: &EmittedUnit) -> Result<Box<CheckedPackageV2>, TestCaseError>
 #[trace("FR-110-AC-16", "TC-3217")]
 fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
     const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction q using v(a: Int[-7,7], b: Int[1,3]): Int[-7,7] pure { a div b }\n";
-    let cancel = Cancel::new();
+    let cancel = fixture_bounds().cancel();
     let identity = SourceIdentity::new("agent-ix", "fr-110-floor-law-reader");
     let limits = SpineLimits::default();
     let parsed = spine::parse(
@@ -356,7 +373,7 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
             bytes: SOURCE.as_bytes(),
         },
         limits.source,
-        &cancel,
+        cancel,
     )
     .expect("parse unit")
     .into_value();
@@ -364,7 +381,8 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
         &parsed,
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         limits.model,
-        &cancel,
+        fixture_bounds(),
+        fixture_storage(),
     )
     .expect("select models")
     .into_value();
@@ -382,13 +400,14 @@ fn floor_division_law_pair_mutations_follow_reader_admission_rules() {
                 &models,
                 &DependencyInput::default(),
                 limits,
-                &cancel,
+                fixture_bounds(),
+                fixture_storage(),
             )
         },
     )
     .expect("check floor division")
     .into_value();
-    let emitted = spine::package(&checked, limits.package, &cancel)
+    let emitted = spine::package(&checked, limits.package, cancel)
         .expect("emit package")
         .into_value();
     let floor_identity = fsl_replay::DefinitionRole::IntegerDivisionFloor.identity();

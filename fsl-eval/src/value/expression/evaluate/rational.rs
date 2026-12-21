@@ -1,19 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Rational operation selection after evaluation of the child expressions.
 use super::{
-    evaluate_rational_arithmetic, outcome_into_stop, ArithmeticOperator, Halt, Integer, Machine,
-    Meter, NodeSource, Rational, RationalArithmetic, Stop,
+    evaluate_rational_arithmetic, ArithmeticOperator, Halt, Integer, Machine, NodeSource, Rational,
+    RationalArithmetic, Stop,
 };
+use crate::value::stop::into_stop;
+use filament_exact::{Bounds, StorageBudget};
 
 pub(super) trait Operands {
     type Error: From<Stop>;
 
     fn integer(&mut self) -> Result<Integer, Self::Error>;
     fn rational(&mut self) -> Result<Rational, Self::Error>;
-    fn meter(&mut self) -> &mut Meter;
+    /// The value limits and the storage kernel operations reserve from.
+    fn limits(&self) -> (&Bounds, &StorageBudget);
 }
 
-impl<'a, N: NodeSource<'a>> Operands for Machine<'a, '_, N> {
+impl<'a, N: NodeSource<'a>> Operands for Machine<'a, '_, '_, N> {
     type Error = Halt;
 
     fn integer(&mut self) -> Result<Integer, Halt> {
@@ -24,8 +27,8 @@ impl<'a, N: NodeSource<'a>> Operands for Machine<'a, '_, N> {
         self.pop_rational()
     }
 
-    fn meter(&mut self) -> &mut Meter {
-        self.meter
+    fn limits(&self) -> (&Bounds, &StorageBudget) {
+        (self.ctx.bounds(), self.ctx.builder())
     }
 }
 
@@ -33,6 +36,14 @@ pub(super) enum Operation {
     PromoteDivide,
     Binary(ArithmeticOperator),
     Negate,
+}
+
+/// The rational `integer / 1`.
+fn promote(
+    integer: &Integer,
+    (bounds, storage): (&Bounds, &StorageBudget),
+) -> Result<Rational, Stop> {
+    Rational::from_parts(integer, &Integer::one(), bounds, storage)
 }
 
 pub(super) fn apply<S: Operands>(
@@ -43,8 +54,8 @@ pub(super) fn apply<S: Operands>(
     let (left, right);
     let operation = match kind {
         Operation::PromoteDivide => {
-            right = Rational::from_integer(operands.integer()?);
-            left = Rational::from_integer(operands.integer()?);
+            right = promote(&operands.integer()?, operands.limits())?;
+            left = promote(&operands.integer()?, operands.limits())?;
             RationalArithmetic::Divide(&left, &right)
         }
         Operation::Binary(operator) => {
@@ -62,10 +73,12 @@ pub(super) fn apply<S: Operands>(
             RationalArithmetic::Negate(&left)
         }
     };
-    outcome_into_stop(evaluate_rational_arithmetic(
+    let (bounds, storage) = operands.limits();
+    into_stop(evaluate_rational_arithmetic(
         operation,
         Some(domain),
-        operands.meter(),
+        bounds,
+        storage,
     ))
     .map_err(Into::into)
 }

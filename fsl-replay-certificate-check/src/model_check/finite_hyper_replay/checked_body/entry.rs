@@ -6,14 +6,17 @@ use ix_trace_rs::implements;
 use super::{admission, driver::Driver};
 use filament_checked::model::expression::CheckedExpression;
 use filament_checked::node::NodeKind;
+use filament_eval::Exec;
 use filament_eval::{
-    CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord, CallFailure, CheckedClosure,
-    Evaluation, LiveContext, Registry, RequestRefusal, SessionLimits, Signature, Transition,
+    BindFailure, BodyFailure, CallAdmissionFailure, CallAdmissionLocus, CallAdmissionRecord,
+    CallFailure, CheckedClosure, Evaluation, LiveContext, Registry, RequestRefusal, SessionLimits,
+    Signature, Transition,
 };
-use filament_exact::{Cancel, Meter, NodeKey, Value, ValueType};
+use filament_exact::{NodeKey, Value, ValueType};
 use filament_semantic_value::admission::AdmissionRecord;
 use filament_semantic_value::call::InputRefusal;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
+use filament_semantic_value::declaration::EnvironmentError;
 use filament_semantic_value::location::ExpressionLocation;
 use fsl_package_base::CheckedPackage;
 use fsl_semantics::check::SourceCheckedGraph;
@@ -33,8 +36,7 @@ pub(in super::super) fn evaluate(
     expression: &filament_checked::model::expression::ExpressionRecord,
     arguments: Vec<Value>,
     objects: &ObjectEnvironment,
-    meter: &mut Meter,
-    cancel: &Cancel,
+    exec: &mut Exec<'_>,
 ) -> Result<Evaluation, CallFailure> {
     if !expression.is_from_graph(package.checked()) {
         return Err(CallFailure::Admission(Box::new(
@@ -71,25 +73,24 @@ pub(in super::super) fn evaluate(
         &arguments,
         objects,
         package.checked().scope().types(),
-        cancel,
+        exec,
     )?;
     // These are the native expression-session bounds of the original entry.
-    // Scalar work continues on the one borrowed finite-replay meter.
-    let mut registry = Registry::new(Closure { package, cancel });
+    // Scalar work continues on the one borrowed route context.
+    let mut registry = Registry::new(Closure { package });
     registry
         .begin_expression(
             expression,
             arguments,
             SessionLimits::default(),
             objects,
-            meter,
+            exec,
         )?
         .run()
 }
 
 struct Closure<'a> {
     package: &'a CheckedPackage,
-    cancel: &'a Cancel,
 }
 
 enum Activation<'a> {
@@ -135,20 +136,21 @@ impl<'a> CheckedClosure for Closure<'a> {
     type Environment = ObjectEnvironment;
     type Task = Activation<'a>;
 
-    fn signature(&self, identity: &NodeKey) -> Option<Signature> {
+    fn admits_signature(&self, identity: &NodeKey, expected: &Signature) -> Option<bool> {
         let function = self
             .graph(identity)?
             .checked()
             .functions()
             .callable_by_identity(identity)?;
-        Some(Signature::new(
-            function
-                .parameters()
-                .iter()
-                .map(|(_, ty)| ty.clone())
-                .collect::<Vec<_>>(),
-            function.result().clone(),
-        ))
+        let parameters = function.parameters();
+        Some(
+            parameters.len() == expected.parameters().len()
+                && parameters
+                    .iter()
+                    .zip(expected.parameters())
+                    .all(|((_, declared), given)| declared == given)
+                && function.result() == expected.result(),
+        )
     }
 
     fn root_call_site(&self, identity: &NodeKey) -> Option<ExpressionLocation> {
@@ -168,22 +170,28 @@ impl<'a> CheckedClosure for Closure<'a> {
         identity: &NodeKey,
         arguments: &[Value],
         environment: &ObjectEnvironment,
-        _meter: &Meter,
+        exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
-        let graph = self
-            .graph(identity)
-            .ok_or_else(|| InputRefusal::UnknownFunction(identity.to_string()))?;
+        let unknown = || match fsl_foundation::node_wire::node_key_to_text(
+            identity,
+            exec.bounds(),
+            exec.builder(),
+        ) {
+            Ok(text) => CallFailure::from(InputRefusal::UnknownFunction(text.as_str().to_owned())),
+            Err(stop) => super::slot_admission::call_stop(0, stop),
+        };
+        let graph = self.graph(identity).ok_or_else(unknown)?;
         let function = graph
             .checked()
             .functions()
             .function_by_identity(&identity.clone())
-            .ok_or_else(|| InputRefusal::UnknownFunction(identity.to_string()))?;
+            .ok_or_else(unknown)?;
         admission::admit_arguments(
             function.parameters(),
             arguments,
             environment,
             graph.checked().scope().types(),
-            self.cancel,
+            exec,
         )
     }
 
@@ -192,6 +200,7 @@ impl<'a> CheckedClosure for Closure<'a> {
         identity: &NodeKey,
         arguments: &[Value],
         environment: &ObjectEnvironment,
+        exec: &Exec<'_>,
     ) -> Result<(), RequestRefusal> {
         let graph = self.graph(identity).ok_or(RequestRefusal::NotAdmitted)?;
         let function = graph
@@ -203,16 +212,17 @@ impl<'a> CheckedClosure for Closure<'a> {
             return Err(RequestRefusal::NotAdmitted);
         }
         let types = graph.checked().scope().types();
-        for (parameter, ((_, ty), argument)) in
-            function.parameters().iter().zip(arguments).enumerate()
-        {
+        for ((_, ty), argument) in function.parameters().iter().zip(arguments) {
             let member = match (ty, argument) {
                 (ValueType::Population(maximum), Value::Population(id)) => environment
                     .resolve_population(id.clone())
                     .is_some_and(|population| population.declared_maximum() == *maximum),
                 _ => types
-                    .admits(ty, argument)
-                    .map_err(|failure| RequestRefusal::Storage { parameter, failure })?,
+                    .admits(ty, argument, exec.bounds(), exec.builder())
+                    .map_err(|error| match error {
+                        EnvironmentError::Stopped(stop) => RequestRefusal::Stopped { stop },
+                        EnvironmentError::Failure(failure) => RequestRefusal::Environment(failure),
+                    })?,
             };
             if !member {
                 return Err(RequestRefusal::NotAdmitted);
@@ -226,7 +236,7 @@ impl<'a> CheckedClosure for Closure<'a> {
         _expression: &&CheckedExpression,
         _arguments: &[Value],
         _environment: &ObjectEnvironment,
-        _meter: &Meter,
+        _exec: &Exec<'_>,
     ) -> Result<(), CallFailure> {
         // evaluate already checked graph ownership, typed arity and the actual
         // environment. B2 Begin must not admit them under another ledger.
@@ -250,7 +260,8 @@ impl<'a> CheckedClosure for Closure<'a> {
         expression: &&'a CheckedExpression,
         arguments: Vec<Value>,
         _environment: &ObjectEnvironment,
-    ) -> Result<Self::Task, InternalFault> {
+        _exec: &Exec<'_>,
+    ) -> Result<Self::Task, BindFailure> {
         Ok(Activation::Expression {
             expression,
             arguments,
@@ -263,13 +274,13 @@ impl<'a> CheckedClosure for Closure<'a> {
         delivered: Option<Evaluation>,
         context: &mut LiveContext,
         environment: &ObjectEnvironment,
-        meter: &mut Meter,
-    ) -> Result<Transition, InternalFault> {
+        exec: &mut Exec<'_>,
+    ) -> Result<Transition, BodyFailure> {
         if delivered.is_some() {
-            return Err(InternalFault::new(
+            return Err(BodyFailure::Fault(InternalFault::new(
                 "S6a",
                 "checker-expression-frame-never-requests-a-child",
-            ));
+            )));
         }
         let evaluation = match std::mem::replace(task, Activation::Finished) {
             Activation::Expression {
@@ -280,7 +291,7 @@ impl<'a> CheckedClosure for Closure<'a> {
                 expression,
                 arguments,
                 environment,
-                meter,
+                exec,
                 context,
             )
             .map_err(|fault| fault.identity().clone())?,
@@ -296,14 +307,14 @@ impl<'a> CheckedClosure for Closure<'a> {
                     .functions()
                     .function_by_identity(&identity)
                     .ok_or_else(|| InternalFault::new("S6a", "evaluation-callable-unresolved"))?;
-                Driver::function(graph, function, arguments, environment, meter, context)
+                Driver::function(graph, function, arguments, environment, exec, context)
                     .map_err(|fault| fault.identity().clone())?
             }
             Activation::Finished => {
-                return Err(InternalFault::new(
+                return Err(BodyFailure::Fault(InternalFault::new(
                     "S6a",
                     "checker-expression-frame-resumed-after-it-ran",
-                ))
+                )))
             }
         };
         Ok(Transition::Done(evaluation))

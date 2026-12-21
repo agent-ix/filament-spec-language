@@ -85,23 +85,38 @@
 //! resume; the lowering makes their guards mutually exclusive, so at most one
 //! scheduler edge is enabled at a valuation, as in the concrete product.
 
+use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::task::{Arrival, SchedulingPolicy, Task, Wcet};
-use filament_exact::{Integer, Rational};
+use filament_exact::{Rational, Stop, StorageBox};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval_kernel::try_sort_by;
 use fsl_foundation::task_transition::TaskTransitionAction;
 
-use super::task_product::{fixed_work, source_clock_maxima};
+use super::task_product::fixed_work;
 use super::{
     CriticalityMode, ModelSimState, PlaceConstraint, TaskProductClock, TaskProductClockKind,
     TaskProductState, TaskProductSystem, TimedStop,
 };
+use crate::context::EvalContext;
 use crate::simulation::StateKey;
+use crate::temporal::Numbers;
 
-fn zero() -> Rational {
-    Rational::from_integer(Integer::zero())
+/// `value` held under the bounds of `numbers`.
+fn held(value: Rational, numbers: &Numbers<'_>) -> Result<StorageBox<Rational>, Stop> {
+    StorageBox::admitted(value, numbers.bounds(), numbers.storage())
+}
+
+/// A held copy of `value`.
+fn held_copy(value: &Rational, numbers: &Numbers<'_>) -> Result<StorageBox<Rational>, Stop> {
+    held(numbers.copy(value)?, numbers)
+}
+
+/// `-value`, held.
+fn held_negation(value: &Rational, numbers: &Numbers<'_>) -> Result<StorageBox<Rational>, Stop> {
+    held(numbers.sub(&numbers.zero()?, value)?, numbers)
 }
 
 /// One difference constraint `x_left - x_right < bound` (or `<=`). Clock
@@ -116,12 +131,12 @@ pub struct ClockAtom {
     /// `<` when set, `<=` otherwise.
     pub strict: bool,
     /// The exact constant, in the model's unit.
-    pub bound: Rational,
+    pub bound: StorageBox<Rational>,
 }
 
 impl ClockAtom {
     /// `x <= bound`, or `x < bound` when `strict`.
-    pub fn upper(clock: usize, strict: bool, bound: Rational) -> Self {
+    pub fn upper(clock: usize, strict: bool, bound: StorageBox<Rational>) -> Self {
         Self {
             left: clock,
             right: 0,
@@ -131,35 +146,53 @@ impl ClockAtom {
     }
 
     /// `x >= bound`, or `x > bound` when `strict`.
-    pub fn lower(clock: usize, strict: bool, bound: &Rational) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// The stop of negating `bound` under the bounds of `ctx`.
+    pub fn lower(
+        clock: usize,
+        strict: bool,
+        bound: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             left: 0,
             right: clock,
             strict,
-            bound: bound.neg(),
-        }
+            bound: held_negation(bound, &Numbers::of(ctx))?,
+        })
     }
 
     /// The constraint's complement, `x_right - x_left <=' -bound`.
-    #[must_use]
-    pub fn negated(&self) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// The stop of negating the bound under the bounds of `ctx`.
+    pub fn negated(&self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
+        Ok(Self {
             left: self.right,
             right: self.left,
             strict: !self.strict,
-            bound: self.bound.neg(),
-        }
+            bound: held_negation(&self.bound, &Numbers::of(ctx))?,
+        })
     }
 
     /// Whether the valuation `v` (index `0` is the reference clock) satisfies
     /// the constraint.
-    pub fn holds(&self, v: &[Rational]) -> bool {
-        let difference = v[self.left].sub(&v[self.right]);
-        if self.strict {
-            difference < self.bound
+    ///
+    /// # Errors
+    ///
+    /// The stop of the bounded subtraction or comparison under `ctx`.
+    pub fn holds(&self, v: &[StorageBox<Rational>], ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        let numbers = Numbers::of(ctx);
+        let difference = numbers.sub(&v[self.left], &v[self.right])?;
+        let order = numbers.order(&difference, &self.bound)?;
+        Ok(if self.strict {
+            order == Ordering::Less
         } else {
-            difference <= self.bound
-        }
+            order != Ordering::Greater
+        })
     }
 }
 
@@ -228,26 +261,41 @@ impl Guard {
     }
 
     /// The complement guard.
-    #[must_use]
-    pub fn negated(&self) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The stop of negating a bound under the bounds of `ctx`.
+    pub fn negated(&self, ctx: &EvalContext<'_>) -> Result<Self, Stop> {
         let mut complement = Self::truth();
         for alternative in &self.alternatives {
-            let atoms = Self {
-                alternatives: alternative
-                    .iter()
-                    .map(|atom| vec![atom.negated()])
-                    .collect(),
-            };
-            complement = complement.and(&atoms);
+            let mut alternatives = Vec::with_capacity(alternative.len());
+            for atom in alternative {
+                alternatives.push(vec![atom.negated(ctx)?]);
+            }
+            complement = complement.and(&Self { alternatives });
         }
-        complement
+        Ok(complement)
     }
 
     /// Whether the valuation `v` satisfies some alternative.
-    pub fn holds(&self, v: &[Rational]) -> bool {
-        self.alternatives
-            .iter()
-            .any(|alternative| alternative.iter().all(|atom| atom.holds(v)))
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
+    pub fn holds(&self, v: &[StorageBox<Rational>], ctx: &EvalContext<'_>) -> Result<bool, Stop> {
+        for alternative in &self.alternatives {
+            let mut all = true;
+            for atom in alternative {
+                if !atom.holds(v, ctx)? {
+                    all = false;
+                    break;
+                }
+            }
+            if all {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 }
 
@@ -273,7 +321,7 @@ pub struct AutomatonClock {
     /// Its role.
     pub role: ClockRole,
     /// The ceiling the refined-region relation uses, `M_x`.
-    pub ceiling: Rational,
+    pub ceiling: StorageBox<Rational>,
 }
 
 /// A diagonal predicate `left - right <op> constant` whose truth value the
@@ -287,7 +335,7 @@ pub struct AutomatonDiagonal {
     /// The right clock index.
     pub right: usize,
     /// The exact constant.
-    pub constant: Rational,
+    pub constant: StorageBox<Rational>,
 }
 
 /// Where a live job is in the scheduler.
@@ -471,7 +519,7 @@ pub struct ClockReset {
     /// The clock index.
     pub clock: usize,
     /// The new value.
-    pub value: Rational,
+    pub value: StorageBox<Rational>,
 }
 
 /// A source clock carried from one place to another by a collection write:
@@ -491,9 +539,9 @@ pub struct BoundedSubtraction {
     /// The clock index updated.
     pub clock: usize,
     /// The positive constant subtracted: the completed job's fixed work.
-    pub amount: Rational,
+    pub amount: StorageBox<Rational>,
     /// The clock's ceiling `M_x`.
-    pub ceiling: Rational,
+    pub ceiling: StorageBox<Rational>,
     /// The task-scheduler edge the row belongs to.
     pub template: TaskTemplate,
 }
@@ -571,36 +619,66 @@ pub struct LocationInfo {
 
 impl LocationInfo {
     /// Whether the invariant holds at `v`.
-    pub fn invariant_holds(&self, v: &[Rational]) -> bool {
-        self.invariant.iter().all(|atom| atom.holds(v))
+    ///
+    /// # Errors
+    ///
+    /// The stop of a bounded comparison under `ctx`.
+    pub fn invariant_holds(
+        &self,
+        v: &[StorageBox<Rational>],
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        for atom in &self.invariant {
+            if !atom.holds(v, ctx)? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
     }
 
     /// Whether a positive delay of `delay` is admitted from `v`: the source
     /// permits time, no scheduler action is enabled at `v`, and the invariant
     /// holds at `v + delay`.
-    pub fn admits_delay(&self, v: &[Rational], delay: &Rational) -> bool {
-        if self.time_stopped || self.urgent.holds(v) {
-            return false;
+    ///
+    /// # Errors
+    ///
+    /// The stop of the bounded arithmetic under `ctx`.
+    pub fn admits_delay(
+        &self,
+        v: &[StorageBox<Rational>],
+        delay: &Rational,
+        ctx: &EvalContext<'_>,
+    ) -> Result<bool, Stop> {
+        if self.time_stopped || self.urgent.holds(v, ctx)? {
+            return Ok(false);
         }
-        let delayed = delay_valuation(self, v, delay);
-        self.invariant_holds(&delayed)
+        let delayed = delay_valuation(self, v, delay, ctx)?;
+        self.invariant_holds(&delayed, ctx)
     }
 }
 
 /// `v` after `delay`: every live clock advances; a dead clock stays zero.
-pub fn delay_valuation(info: &LocationInfo, v: &[Rational], delay: &Rational) -> Vec<Rational> {
-    v.iter()
-        .enumerate()
-        .map(|(index, value)| {
-            if index == 0 {
-                zero()
-            } else if info.live[index] {
-                value.add(delay)
-            } else {
-                zero()
-            }
-        })
-        .collect()
+///
+/// # Errors
+///
+/// The stop of the bounded arithmetic under `ctx`.
+pub fn delay_valuation(
+    info: &LocationInfo,
+    v: &[StorageBox<Rational>],
+    delay: &Rational,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<StorageBox<Rational>>, Stop> {
+    let numbers = Numbers::of(ctx);
+    let zero = held(numbers.zero()?, &numbers)?;
+    let mut delayed = Vec::with_capacity(v.len());
+    for (index, value) in v.iter().enumerate() {
+        delayed.push(if index != 0 && info.live[index] {
+            held(numbers.add(value, delay)?, &numbers)?
+        } else {
+            zero.clone()
+        });
+    }
+    Ok(delayed)
 }
 
 /// Why a closed-finite-product certificate cannot cover this task automaton.
@@ -649,6 +727,16 @@ pub enum TaskAutomatonRefusal {
     /// One source operation releases the same task twice.
     #[error("one source operation releases a task twice")]
     DuplicateRelease,
+    /// A bounded copy, comparison or arithmetic step stopped under the
+    /// caller's bounds.
+    #[error("the task automaton lowering stopped")]
+    Stopped(Stop),
+}
+
+impl From<Stop> for TaskAutomatonRefusal {
+    fn from(stop: Stop) -> Self {
+        Self::Stopped(stop)
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -666,16 +754,26 @@ pub struct TaskAutomaton<'t, 's, 'a> {
     arrival: Vec<Option<usize>>,
     slots: Vec<Vec<SlotClocks>>,
     structural_jitter: bool,
+    zero: StorageBox<Rational>,
 }
 
 impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     /// Lowers `product`. Construction always succeeds; [`Self::certification`]
     /// states whether a closed-finite-product certificate can cover the set and
     /// every edge query refuses a set it cannot.
-    pub fn new(product: &'t TaskProductSystem<'s, 'a>) -> Self {
+    ///
+    /// # Errors
+    ///
+    /// The stop of copying or comparing a ceiling under the bounds of `ctx`.
+    pub fn new(
+        product: &'t TaskProductSystem<'s, 'a>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        let numbers = Numbers::of(ctx);
+        let zero = held(numbers.zero()?, &numbers)?;
         let plan = product.plan();
         let source = product.source();
-        let maxima = source_clock_maxima(source);
+        let maxima = product.source_clock_maxima();
         let mut clocks = Vec::new();
         for (index, place) in source.places().iter().enumerate() {
             clocks.push(AutomatonClock {
@@ -684,7 +782,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 ceiling: maxima
                     .get(place.clock().index())
                     .cloned()
-                    .unwrap_or_else(zero),
+                    .unwrap_or_else(|| zero.clone()),
             });
         }
         let source_places = clocks.len();
@@ -696,25 +794,24 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             let task = &plan.task_set.tasks()[aux.task_index];
             let ceiling = match aux.kind {
                 TaskProductClockKind::Arrival => match &task.arrival() {
-                    Arrival::Periodic { period } => period.clone(),
-                    Arrival::Sporadic { min_interarrival } => min_interarrival.clone(),
+                    Arrival::Periodic { period } => period,
+                    Arrival::Sporadic { min_interarrival } => min_interarrival,
                 },
-                TaskProductClockKind::Jitter => task.jitter().clone(),
-                TaskProductClockKind::Deadline => task.deadline().clone(),
+                TaskProductClockKind::Jitter => task.jitter(),
+                TaskProductClockKind::Deadline => task.deadline(),
                 TaskProductClockKind::Service => {
-                    let work = fixed_work(task)
-                        .cloned()
-                        .unwrap_or_else(|| match &task.wcet() {
-                            Wcet::Single(work) => work.clone(),
-                            Wcet::Dual { hi, .. } => hi.clone(),
-                        });
-                    if work > *task.deadline() {
+                    let work = fixed_work(task).unwrap_or_else(|| match &task.wcet() {
+                        Wcet::Single(work) => work,
+                        Wcet::Dual { hi, .. } => hi,
+                    });
+                    if numbers.order(work, task.deadline())? == Ordering::Greater {
                         work
                     } else {
-                        task.deadline().clone()
+                        task.deadline()
                     }
                 }
             };
+            let ceiling = held_copy(ceiling, &numbers)?;
             let index = clocks.len() + 1;
             match (aux.kind, aux.slot) {
                 (TaskProductClockKind::Arrival, _) => arrival[aux.task_index] = Some(index),
@@ -741,14 +838,15 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 ceiling,
             });
         }
-        Self {
+        Ok(Self {
             product,
             clocks,
             source_places,
             arrival,
             slots,
             structural_jitter: false,
-        }
+            zero,
+        })
     }
 
     /// Lowers `product` admitting nonzero release jitter for structural
@@ -756,11 +854,18 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     /// constructor lets edge queries run so the jitter lowering (pending phase,
     /// release edge, jitter clocks) can be tested. It has no concrete oracle and
     /// must never back a certificate.
-    pub fn new_structural_jitter(product: &'t TaskProductSystem<'s, 'a>) -> Self {
-        Self {
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::new`].
+    pub fn new_structural_jitter(
+        product: &'t TaskProductSystem<'s, 'a>,
+        ctx: &EvalContext<'_>,
+    ) -> Result<Self, Stop> {
+        Ok(Self {
             structural_jitter: true,
-            ..Self::new(product)
-        }
+            ..Self::new(product, ctx)?
+        })
     }
 
     fn gate(&self) -> Result<(), CertificationRefusal> {
@@ -854,11 +959,16 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     /// relation preserves: under EDF, for each pair of tasks' slots in clock
     /// order, `d_i - d_j > D_i - D_j` and `d_i - d_j >= D_i - D_j` over the
     /// deadline clocks. Fixed priority reads none.
-    pub fn diagonals(&self) -> Vec<AutomatonDiagonal> {
+    ///
+    /// # Errors
+    ///
+    /// The stop of a constant's subtraction under the bounds of `ctx`.
+    pub fn diagonals(&self, ctx: &EvalContext<'_>) -> Result<Vec<AutomatonDiagonal>, Stop> {
+        let numbers = Numbers::of(ctx);
         let plan = self.product.plan();
         let mut found = Vec::new();
         if plan.policy != SchedulingPolicy::Edf {
-            return found;
+            return Ok(found);
         }
         let mut deadlines = Vec::new();
         for (task_index, slots) in self.slots.iter().enumerate() {
@@ -872,9 +982,13 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 if left_task == right_task {
                     continue;
                 }
-                let constant = plan.task_set.tasks()[*left_task]
-                    .deadline()
-                    .sub(plan.task_set.tasks()[*right_task].deadline());
+                let constant = held(
+                    numbers.sub(
+                        plan.task_set.tasks()[*left_task].deadline(),
+                        plan.task_set.tasks()[*right_task].deadline(),
+                    )?,
+                    &numbers,
+                )?;
                 for strict in [true, false] {
                     found.push(AutomatonDiagonal {
                         left: *left,
@@ -885,7 +999,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 }
             }
         }
-        found
+        Ok(found)
     }
 
     /// The initial locations, one per initial source state in FR-361 order,
@@ -893,19 +1007,26 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TaskAutomatonRefusal::Key`] when a source state has no key.
-    pub fn initial(&self) -> Result<Vec<(TaskLocation, Vec<Rational>)>, TaskAutomatonRefusal> {
+    /// [`TaskAutomatonRefusal::Key`] when a source state has no key, and the
+    /// source's or a bounded copy's stop under `ctx`.
+    #[allow(clippy::type_complexity)]
+    pub fn initial(
+        &self,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Vec<(TaskLocation, Vec<StorageBox<Rational>>)>, TaskAutomatonRefusal> {
         let tasks = self.product.plan().tasks.len();
         let mut found = Vec::new();
-        for state in self
+        let states = self
             .product
             .source()
-            .initial()
-            .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?
-        {
+            .initial(ctx)
+            .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
+        let numbers = Numbers::of(ctx);
+        for state in states {
             let (_, source_key) = self.product.source().system().state_key(
                 state.discrete(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let location = TaskLocation {
                 source: state.discrete().clone(),
@@ -917,17 +1038,21 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                     missed: false,
                 },
             };
-            let mut v = vec![zero(); self.clocks.len() + 1];
+            let mut v = vec![self.zero.clone(); self.clocks.len() + 1];
             for (place, value) in state.clocks().values().iter().enumerate() {
-                v[place + 1] = value.clone();
+                v[place + 1] = held_copy(value, &numbers)?;
             }
             let mut live = vec![true; self.clocks.len() + 1];
             for (index, place) in self.product.source().places().iter().enumerate() {
-                live[index + 1] = self.product.source().live(place, &location.source);
+                live[index + 1] = self
+                    .product
+                    .source()
+                    .live(place, &location.source, ctx)
+                    .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
             }
             for (index, value) in v.iter_mut().enumerate() {
                 if !live[index] {
-                    *value = zero();
+                    *value = self.zero.clone();
                 }
             }
             found.push((location, v));
@@ -947,7 +1072,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         self.slot_of(job.task_index, job.slot)
     }
 
-    fn ceiling(&self, clock: usize) -> Result<Rational, TaskAutomatonRefusal> {
+    fn ceiling(&self, clock: usize) -> Result<StorageBox<Rational>, TaskAutomatonRefusal> {
         clock
             .checked_sub(1)
             .and_then(|index| self.clocks.get(index))
@@ -955,10 +1080,12 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             .ok_or(TaskAutomatonRefusal::Layout)
     }
 
-    fn work(&self, job: &LiveJob) -> Rational {
-        fixed_work(&self.product.plan().task_set.tasks()[job.task_index])
-            .cloned()
-            .unwrap_or_else(zero)
+    /// The job's fixed work, held; zero when the task has none.
+    fn work(&self, job: &LiveJob, numbers: &Numbers<'_>) -> Result<StorageBox<Rational>, Stop> {
+        match fixed_work(&self.product.plan().task_set.tasks()[job.task_index]) {
+            Some(work) => held_copy(work, numbers),
+            None => Ok(self.zero.clone()),
+        }
     }
 
     /// Time at `location`: its invariant, urgency and live clocks.
@@ -966,24 +1093,31 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     /// # Errors
     ///
     /// [`TaskAutomatonRefusal`] when the set is uncertified or the source
-    /// stops.
+    /// stops, and a bounded copy's stop under `ctx`.
     pub fn location_info(
         &self,
         location: &TaskLocation,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<LocationInfo, TaskAutomatonRefusal> {
         let plan = self.product.plan();
         let source = self.product.source();
+        let constraints = source
+            .invariants(&location.source, ctx)
+            .map_err(TaskAutomatonRefusal::Source)?;
+        let time_stopped = source
+            .is_urgent(&location.source, ctx)
+            .map_err(TaskAutomatonRefusal::Source)?;
+        let numbers = Numbers::of(ctx);
         let mut invariant = Vec::new();
-        for constraint in source
-            .invariants(&location.source)
-            .map_err(TaskAutomatonRefusal::Source)?
-        {
-            invariant.extend(place_atoms(&constraint));
+        for constraint in &constraints {
+            invariant.extend(place_atoms(constraint, ctx)?);
         }
         let mut live = vec![false; self.clocks.len() + 1];
         live[0] = true;
         for (index, place) in source.places().iter().enumerate() {
-            live[index + 1] = source.live(place, &location.source);
+            live[index + 1] = source
+                .live(place, &location.source, ctx)
+                .map_err(|stop| TaskAutomatonRefusal::Source(stop.into()))?;
         }
         for (task_index, started) in location.control.arrival_started.iter().enumerate() {
             let Some(clock) = self.arrival_clock(task_index) else {
@@ -995,7 +1129,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             live[clock] = true;
             let task = &plan.task_set.tasks()[task_index];
             if let Arrival::Periodic { period } = &task.arrival() {
-                invariant.push(ClockAtom::upper(clock, false, period.clone()));
+                invariant.push(ClockAtom::upper(clock, false, held_copy(period, &numbers)?));
             }
         }
         for job in &location.control.jobs {
@@ -1005,19 +1139,20 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             invariant.push(ClockAtom::upper(
                 clocks.deadline,
                 false,
-                task.deadline().clone(),
+                held_copy(task.deadline(), &numbers)?,
             ));
             if job.phase == JobPhase::Pending {
                 if let Some(jitter) = clocks.jitter {
                     live[jitter] = true;
-                    invariant.push(ClockAtom::upper(jitter, false, task.jitter().clone()));
+                    let bound = held_copy(task.jitter(), &numbers)?;
+                    invariant.push(ClockAtom::upper(jitter, false, bound));
                 }
             }
             if job.started {
                 live[clocks.service] = true;
             }
             if job.phase == JobPhase::Running {
-                invariant.push(ClockAtom::upper(clocks.service, false, self.work(job)));
+                invariant.push(ClockAtom::upper(clocks.service, false, self.work(job, &numbers)?));
             }
         }
         if location.control.missed {
@@ -1029,10 +1164,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 live,
             });
         }
-        let time_stopped = source
-            .is_urgent(&location.source)
-            .map_err(TaskAutomatonRefusal::Source)?;
-        let urgent = self.scheduler_edges(location)?.iter().fold(
+        let urgent = self.scheduler_edges(location, ctx)?.iter().fold(
             Guard::falsity(),
             |union, edge| match &edge.kind {
                 EdgeKind::Scheduler(template)
@@ -1058,9 +1190,13 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     ///
     /// [`TaskAutomatonRefusal`] when the set is uncertified or the source
     /// stops.
-    pub fn successors(&self, location: &TaskLocation) -> Result<Successors, TaskAutomatonRefusal> {
-        let (mut edges, overflows) = self.source_edges(location)?;
-        edges.extend(self.scheduler_edges(location)?);
+    pub fn successors(
+        &self,
+        location: &TaskLocation,
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Successors, TaskAutomatonRefusal> {
+        let (mut edges, overflows) = self.source_edges(location, ctx)?;
+        edges.extend(self.scheduler_edges(location, ctx)?);
         Ok(Successors { edges, overflows })
     }
 
@@ -1074,11 +1210,13 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     pub fn fire(
         &self,
         edge: &TaskEdge,
-        v: &[Rational],
-    ) -> Result<Option<Vec<Rational>>, TaskAutomatonRefusal> {
-        if !edge.guard.holds(v) {
+        v: &[StorageBox<Rational>],
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<Option<Vec<StorageBox<Rational>>>, TaskAutomatonRefusal> {
+        if !edge.guard.holds(v, ctx)? {
             return Ok(None);
         }
+        let numbers = Numbers::of(ctx);
         let mut next = v.to_vec();
         for carry in &edge.carries {
             next[carry.to] = v[carry.from].clone();
@@ -1088,14 +1226,16 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         }
         for subtraction in &edge.subtractions {
             let value = &v[subtraction.clock];
-            if value < &subtraction.amount || value > &subtraction.ceiling {
+            if numbers.order(value, &subtraction.amount)? == Ordering::Less
+                || numbers.order(value, &subtraction.ceiling)? == Ordering::Greater
+            {
                 return Ok(None);
             }
-            next[subtraction.clock] = value.sub(&subtraction.amount);
+            next[subtraction.clock] = held(numbers.sub(value, &subtraction.amount)?, &numbers)?;
         }
-        let info = self.location_info(&edge.target)?;
-        normalise(&info, &mut next);
-        Ok(info.invariant_holds(&next).then_some(next))
+        let info = self.location_info(&edge.target, ctx)?;
+        normalise(&info, &mut next, &self.zero);
+        Ok(info.invariant_holds(&next, ctx)?.then_some(next))
     }
 
     /// The location and valuation of a concrete task-product state: the
@@ -1108,23 +1248,29 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     ///
     /// # Errors
     ///
-    /// [`TaskAutomatonRefusal::Key`] when the source state has no key.
+    /// [`TaskAutomatonRefusal::Key`] when the source state has no key, and the
+    /// stop of the bounded arithmetic under `ctx`.
     pub fn abstract_state(
         &self,
         state: &TaskProductState,
-    ) -> Result<(TaskLocation, Vec<Rational>), TaskAutomatonRefusal> {
+        ctx: &mut EvalContext<'_>,
+    ) -> Result<(TaskLocation, Vec<StorageBox<Rational>>), TaskAutomatonRefusal> {
+        let numbers = Numbers::of(ctx);
         let (_, source_key) = self.product.source().system().state_key(
             state.source().discrete(),
             filament_semantic_value::identity_limits::IdentityLimits::default(),
+            &*ctx,
         )?;
         let mut order: Vec<usize> = (0..state.jobs().len()).collect();
-        order.sort_by(|left, right| {
+        try_sort_by(&mut order, |left, right| {
             let (left, right) = (&state.jobs()[*left], &state.jobs()[*right]);
-            left.task_index
-                .cmp(&right.task_index)
-                .then_with(|| left.activated_at.cmp(&right.activated_at))
-                .then_with(|| left.occurrence.cmp(&right.occurrence))
-        });
+            let by_task = left.task_index.cmp(&right.task_index);
+            if by_task.is_ne() {
+                return Ok(by_task);
+            }
+            let by_activation = numbers.order(&left.activated_at, &right.activated_at)?;
+            Ok(by_activation.then_with(|| left.occurrence.cmp(&right.occurrence)))
+        })?;
         let running = state.running();
         let started = |job: &super::TaskProductJob| {
             !job.service.is_zero() || running == Some((job.task_index, job.slot))
@@ -1158,20 +1304,20 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 missed: state.deadline_missed(),
             },
         };
-        let mut v = vec![zero(); self.clocks.len() + 1];
+        let mut v = vec![self.zero.clone(); self.clocks.len() + 1];
         for (place, value) in state.source().clocks().values().iter().enumerate() {
-            v[place + 1] = value.clone();
+            v[place + 1] = held_copy(value, &numbers)?;
         }
         for (task_index, last) in state.arrivals().iter().enumerate() {
             if let (Some(last), Some(clock)) = (last, self.arrival_clock(task_index)) {
-                v[clock] = state.now().sub(last);
+                v[clock] = held(numbers.sub(state.now(), last)?, &numbers)?;
             }
         }
         for job in state.jobs() {
             let (jitter, service, deadline) = self
                 .slot_clocks(job.task_index, job.slot)
                 .ok_or(TaskAutomatonRefusal::Identity)?;
-            let age = state.now().sub(&job.activated_at);
+            let age = held(numbers.sub(state.now(), &job.activated_at)?, &numbers)?;
             v[deadline] = age.clone();
             if let (Some(jitter), false) = (jitter, job.ready) {
                 v[jitter] = age;
@@ -1181,18 +1327,18 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 if running != Some((job.task_index, job.slot)) {
                     for other in state.jobs() {
                         if started(other)
-                            && self.product.job_order(other, job).is_lt()
+                            && self.product.job_order(other, job, &numbers)?.is_lt()
                             && (other.task_index, other.slot) != (job.task_index, job.slot)
                         {
-                            value = value.add(&other.service);
+                            value = held(numbers.add(&value, &other.service)?, &numbers)?;
                         }
                     }
                 }
                 v[service] = value;
             }
         }
-        let info = self.location_info(&location)?;
-        normalise(&info, &mut v);
+        let info = self.location_info(&location, ctx)?;
+        normalise(&info, &mut v, &self.zero);
         Ok((location, v))
     }
 
@@ -1223,6 +1369,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     fn source_edges(
         &self,
         location: &TaskLocation,
+        ctx: &mut EvalContext<'_>,
     ) -> Result<(Vec<TaskEdge>, Vec<Overflow>), TaskAutomatonRefusal> {
         self.gate()?;
         if location.control.missed {
@@ -1231,31 +1378,33 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let plan = self.product.plan();
         let mut edges = Vec::new();
         let mut overflows = Vec::new();
-        for step in self
+        let steps = self
             .product
             .source()
-            .guarded_steps(&location.source)
-            .map_err(TaskAutomatonRefusal::Source)?
-        {
+            .guarded_steps(&location.source, ctx)
+            .map_err(TaskAutomatonRefusal::Source)?;
+        let numbers = Numbers::of(ctx);
+        for step in steps {
             if step.parts().is_empty() {
                 continue;
             }
-            let mut guard = Guard {
-                alternatives: step
-                    .parts()
-                    .iter()
-                    .map(|part| part.iter().flat_map(place_atoms).collect())
-                    .collect(),
-            };
+            let mut alternatives = Vec::with_capacity(step.parts().len());
+            for part in step.parts() {
+                let mut atoms = Vec::new();
+                for constraint in part {
+                    atoms.extend(place_atoms(constraint, ctx)?);
+                }
+                alternatives.push(atoms);
+            }
+            let mut guard = Guard { alternatives };
             let mut control = location.control.clone();
-            let mut resets: Vec<ClockReset> = step
-                .resets()
-                .iter()
-                .map(|(place, value)| ClockReset {
+            let mut resets: Vec<ClockReset> = Vec::with_capacity(step.resets().len());
+            for (place, value) in step.resets() {
+                resets.push(ClockReset {
                     clock: place + 1,
-                    value: value.clone(),
-                })
-                .collect();
+                    value: held_copy(value, &numbers)?,
+                });
+            }
             let carries: Vec<ClockCarry> = step
                 .carries()
                 .iter()
@@ -1282,7 +1431,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                     continue;
                 };
                 if control.arrival_started[task_index] {
-                    guard = guard.and(&spacing_guard(task, arrival));
+                    guard = guard.and(&spacing_guard(task, arrival, ctx)?);
                 }
                 let live: Vec<u64> = control
                     .jobs
@@ -1300,21 +1449,21 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 control.arrival_started[task_index] = true;
                 resets.push(ClockReset {
                     clock: arrival,
-                    value: zero(),
+                    value: self.zero.clone(),
                 });
                 resets.push(ClockReset {
                     clock: clocks.deadline,
-                    value: zero(),
+                    value: self.zero.clone(),
                 });
                 resets.push(ClockReset {
                     clock: clocks.service,
-                    value: zero(),
+                    value: self.zero.clone(),
                 });
                 let pending = clocks.jitter.is_some();
                 if let Some(jitter) = clocks.jitter {
                     resets.push(ClockReset {
                         clock: jitter,
-                        value: zero(),
+                        value: self.zero.clone(),
                     });
                 }
                 let after = control
@@ -1361,6 +1510,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             let (_, source_key) = self.product.source().system().state_key(
                 step.post(),
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
+                &*ctx,
             )?;
             let target = TaskLocation {
                 source: step.post().clone(),
@@ -1408,6 +1558,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         control: &TaskControl,
         better: usize,
         worse: usize,
+        ctx: &EvalContext<'_>,
     ) -> Result<Guard, TaskAutomatonRefusal> {
         let plan = self.product.plan();
         let (left, right) = (&control.jobs[better], &control.jobs[worse]);
@@ -1438,13 +1589,14 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                 );
                 // Absolute deadline is `now - d + D`, so the left job's is
                 // earlier exactly when `d_l - d_r > D_l - D_r`.
-                let constant = left_task.deadline().sub(right_task.deadline());
+                let numbers = Numbers::of(ctx);
+                let constant = numbers.sub(left_task.deadline(), right_task.deadline())?;
                 let ties_to_left = left_task.name() < right_task.name();
                 Guard::conjunction(vec![ClockAtom {
                     left: right_clock,
                     right: left_clock,
                     strict: !ties_to_left,
-                    bound: constant.neg(),
+                    bound: held_negation(&constant, &numbers)?,
                 }])
             }
         })
@@ -1453,7 +1605,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     fn scheduler_edges(
         &self,
         location: &TaskLocation,
+        ctx: &EvalContext<'_>,
     ) -> Result<Vec<TaskEdge>, TaskAutomatonRefusal> {
+        let numbers = Numbers::of(ctx);
         self.gate()?;
         if location.control.missed {
             return Err(TaskAutomatonRefusal::PostMiss);
@@ -1502,9 +1656,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         for job in &control.jobs {
             let clocks = self.job_clocks(job)?;
             let task = &self.product.plan().task_set.tasks()[job.task_index];
-            let mut atoms = vec![ClockAtom::lower(clocks.deadline, false, task.deadline())];
+            let mut atoms = vec![ClockAtom::lower(clocks.deadline, false, task.deadline(), ctx)?];
             if job.phase == JobPhase::Running {
-                atoms.push(ClockAtom::upper(clocks.service, true, self.work(job)));
+                atoms.push(ClockAtom::upper(clocks.service, true, self.work(job, &numbers)?));
             }
             miss_raw.push(Guard::conjunction(atoms));
         }
@@ -1524,7 +1678,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                     &job.release,
                     None,
                 ),
-                raw.and(&earlier.negated()),
+                raw.and(&earlier.negated(ctx)?),
                 Vec::new(),
                 Vec::new(),
                 target,
@@ -1535,13 +1689,14 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             .jobs
             .iter()
             .position(|job| job.phase == JobPhase::Running);
-        let not_miss = miss_any.negated();
+        let not_miss = miss_any.negated(ctx)?;
         let mut complete_raw = Guard::falsity();
         if let Some(position) = running {
             let job = &control.jobs[position];
             let clocks = self.job_clocks(job)?;
-            let work = self.work(job);
-            complete_raw = Guard::conjunction(vec![ClockAtom::lower(clocks.service, false, &work)]);
+            let work = self.work(job, &numbers)?;
+            complete_raw =
+                Guard::conjunction(vec![ClockAtom::lower(clocks.service, false, &work, ctx)?]);
             let mut target = control.clone();
             target.jobs.remove(position);
             let template = self.template(
@@ -1584,11 +1739,11 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
         let best = |position: usize| -> Result<Guard, TaskAutomatonRefusal> {
             let mut guard = Guard::truth();
             for other in eligible.iter().filter(|other| **other != position) {
-                guard = guard.and(&self.before(control, position, *other)?);
+                guard = guard.and(&self.before(control, position, *other, ctx)?);
             }
             Ok(guard)
         };
-        let exclusive = not_miss.and(&complete_raw.negated());
+        let exclusive = not_miss.and(&complete_raw.negated(ctx)?);
         if let Some(position) = running {
             let job = &control.jobs[position];
             let mut better = Guard::falsity();
@@ -1605,9 +1760,9 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
             );
             for (zero_service, keeps_clock) in [(true, false), (false, true)] {
                 let atom = if zero_service {
-                    ClockAtom::upper(clocks.service, false, zero())
+                    ClockAtom::upper(clocks.service, false, self.zero.clone())
                 } else {
-                    ClockAtom::lower(clocks.service, true, &zero())
+                    ClockAtom::lower(clocks.service, true, &self.zero, ctx)?
                 };
                 let mut target = control.clone();
                 target.jobs[position].phase = JobPhase::Ready;
@@ -1632,11 +1787,11 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                     for (action, atom) in [
                         (
                             TaskTransitionAction::Dispatch,
-                            ClockAtom::upper(clocks.service, false, zero()),
+                            ClockAtom::upper(clocks.service, false, self.zero.clone()),
                         ),
                         (
                             TaskTransitionAction::Resume,
-                            ClockAtom::lower(clocks.service, true, &zero()),
+                            ClockAtom::lower(clocks.service, true, &self.zero, ctx)?,
                         ),
                     ] {
                         edges.push(edge(
@@ -1659,7 +1814,7 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
                         guard,
                         vec![ClockReset {
                             clock: clocks.service,
-                            value: zero(),
+                            value: self.zero.clone(),
                         }],
                         Vec::new(),
                         target,
@@ -1671,40 +1826,48 @@ impl<'t, 's, 'a> TaskAutomaton<'t, 's, 'a> {
     }
 }
 
-/// Holds every dead clock of `info` at zero.
-fn normalise(info: &LocationInfo, v: &mut [Rational]) {
+/// Holds every dead clock of `info` at `zero`.
+fn normalise(
+    info: &LocationInfo,
+    v: &mut [StorageBox<Rational>],
+    zero: &StorageBox<Rational>,
+) {
     for (index, value) in v.iter_mut().enumerate() {
         if !info.live[index] {
-            *value = zero();
+            *value = zero.clone();
         }
     }
 }
 
-fn place_atoms(constraint: &PlaceConstraint) -> Vec<ClockAtom> {
+/// The atoms of one place constraint, its bound copied under `ctx`.
+fn place_atoms(
+    constraint: &PlaceConstraint,
+    ctx: &EvalContext<'_>,
+) -> Result<Vec<ClockAtom>, Stop> {
     let clock = constraint.place() + 1;
     let bound = constraint.bound();
-    match constraint.op() {
-        ClockOp::Less => vec![ClockAtom::upper(clock, true, bound.clone())],
-        ClockOp::LessOrEqual => vec![ClockAtom::upper(clock, false, bound.clone())],
-        ClockOp::Equal => vec![
-            ClockAtom::upper(clock, false, bound.clone()),
-            ClockAtom::lower(clock, false, bound),
-        ],
-        ClockOp::GreaterOrEqual => vec![ClockAtom::lower(clock, false, bound)],
-        ClockOp::Greater => vec![ClockAtom::lower(clock, true, bound)],
-    }
+    let upper = |strict| -> Result<ClockAtom, Stop> {
+        Ok(ClockAtom::upper(clock, strict, held_copy(bound, &Numbers::of(ctx))?))
+    };
+    Ok(match constraint.op() {
+        ClockOp::Less => vec![upper(true)?],
+        ClockOp::LessOrEqual => vec![upper(false)?],
+        ClockOp::Equal => vec![upper(false)?, ClockAtom::lower(clock, false, bound, ctx)?],
+        ClockOp::GreaterOrEqual => vec![ClockAtom::lower(clock, false, bound, ctx)?],
+        ClockOp::Greater => vec![ClockAtom::lower(clock, true, bound, ctx)?],
+    })
 }
 
 /// The activation spacing a task's next release needs: exactly its period
 /// for a periodic task, at least its minimum interarrival for a sporadic one.
-fn spacing_guard(task: &Task, arrival: usize) -> Guard {
-    match &task.arrival() {
+fn spacing_guard(task: &Task, arrival: usize, ctx: &EvalContext<'_>) -> Result<Guard, Stop> {
+    Ok(match &task.arrival() {
         Arrival::Periodic { period } => Guard::conjunction(vec![
-            ClockAtom::upper(arrival, false, period.clone()),
-            ClockAtom::lower(arrival, false, period),
+            ClockAtom::upper(arrival, false, held_copy(period, &Numbers::of(ctx))?),
+            ClockAtom::lower(arrival, false, period, ctx)?,
         ]),
         Arrival::Sporadic { min_interarrival } => {
-            Guard::conjunction(vec![ClockAtom::lower(arrival, false, min_interarrival)])
+            Guard::conjunction(vec![ClockAtom::lower(arrival, false, min_interarrival, ctx)?])
         }
-    }
+    })
 }

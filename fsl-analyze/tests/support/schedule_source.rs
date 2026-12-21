@@ -12,6 +12,7 @@ use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_package::CheckedPackage;
 use fsl_replay::{CheckedSchedule, ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject};
+use fsl_replay_base::test_support::{FixtureContext, FixtureNumberExt};
 
 use crate::shared_world::{self, ModelDocuments, OperationClauses, UnitSource};
 
@@ -46,19 +47,29 @@ pub(crate) fn package_of(source: &str) -> CheckedPackage {
 
 /// The occurrence of the authored schedulability claim `name`.
 pub(crate) fn claim_key(package: &CheckedPackage, name: &str) -> OccurrenceKey {
+    let fixture = FixtureContext::new();
     package
         .checked()
         .task_sets()
         .claims()
         .iter()
         .find(|claim| claim.name() == name)
-        .and_then(fsl_semantics::source::schedule_claim_occurrence)
+        .and_then(|claim| {
+            match fsl_semantics::source::schedule_claim_occurrence(
+                claim,
+                fixture.bounds(),
+                fixture.storage(),
+            ) {
+                Ok(occurrence) => occurrence,
+                Err(stop) => std::panic::panic_any(stop),
+            }
+        })
         .expect("an authored schedulability claim")
 }
 
 fn quantity(value: &Rational) -> String {
-    let denominator = value.denominator().as_big().to_string();
-    let numerator = value.numerator().as_big().to_string();
+    let denominator = value.denominator().fixture_to_string();
+    let numerator = value.numerator().fixture_to_string();
     if denominator == "1" {
         format!("{numerator} ms")
     } else {
@@ -145,5 +156,12 @@ pub(crate) fn source_of(subject: &ScheduleSubject) -> String {
 pub(crate) fn checked_schedule(subject: &ScheduleSubject) -> CheckedSchedule {
     let package = package_of(&source_of(subject));
     let claim = claim_key(&package, "Claim");
-    CheckedSchedule::from_checked(&package, &claim).expect("the checker admits the claim")
+    let fixture = fsl_replay_base::test_support::FixtureContext::new();
+    let exec = fsl_replay_spine::route::route_ctx(
+        fixture.bounds(),
+        filament_eval::StorageLimits::default(),
+    );
+    CheckedSchedule::from_checked(&package, &claim, &exec)
+        .expect("the checked claim fits fixture bounds")
+        .expect("the checker admits the claim")
 }

@@ -7,7 +7,7 @@
 //! removes a step. [`initial_history`] gives every object of a type with a
 //! history row the row's initial literal. [`step_history`] evaluates the
 //! updates of a step's operation through the one clause evaluator over the
-//! pre-state and post-state observations, each with a fresh meter, and writes
+//! pre-state and post-state observations under the route's bounds, and writes
 //! the receiver's fields only; every other value is kept, an object the step
 //! creates takes the initial literal, and an object it deletes loses its
 //! values. The values are a function of the concrete prefix.
@@ -21,15 +21,17 @@ pub(crate) use fsl_replay_base::refinement::history::vocabulary;
 pub use vocabulary::HistoryValues;
 
 use super::read::vocabulary::RefinementRead;
-use filament_exact::{ObjectReference, Value};
+use filament_exact::{ObjectReference, Stop, Value};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::context::EvalContext;
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, ResolvedStep, RowReading};
+use fsl_eval::simulation::ExpansionStop;
 use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 use super::map::{
-    object_of, EvalFailure, MappingFailure, MappingRowRef, MappingUndetermined, ObjectKey,
-    Outcomes, BROKEN_INVARIANT,
+    object_of, reserve, EvalFailure, MapError, MappingFailure, MappingRowRef, MappingUndetermined,
+    ObjectKey, Outcomes, BROKEN_INVARIANT,
 };
 
 /// These values as a row reads them beside the observation of `state`:
@@ -37,42 +39,50 @@ use super::map::{
 ///
 /// # Errors
 ///
-/// The fault code when a value names an object `state` does not hold.
+/// [`MappingFailure::Fault`] when a value names an object `state` does not
+/// hold, or the route's stop, carried as it is.
 pub(super) fn environment(
     history: &HistoryValues,
     system: &ModelSystem<'_>,
     state: &ModelState,
-) -> Result<BTreeMap<(ObjectReference, String), Value>, filament_semantic_value::catalog::CatalogCode>
-{
-    history
-        .entries
-        .iter()
-        .map(|((object, field), value)| {
-            let held = state
-                .populations
-                .get(&object.population)
-                .and_then(|objects| objects.get(object.key.as_str()))
-                .ok_or(BROKEN_INVARIANT)?;
-            let reference = system
-                .object_reference(&held.type_identity, &object.key)
-                .map_err(|_| BROKEN_INVARIANT)?;
-            Ok(((reference, field.clone()), value.clone()))
-        })
-        .collect()
+    ctx: &EvalContext<'_>,
+) -> Result<BTreeMap<(ObjectReference, String), Value>, MapError> {
+    let mut environment = BTreeMap::new();
+    for ((object, field), value) in &history.entries {
+        let held = state
+            .populations
+            .get(&object.population)
+            .and_then(|objects| objects.get(object.key.as_str()))
+            .ok_or(MappingFailure::Fault(BROKEN_INVARIANT))?;
+        let reference = system
+            .object_reference(&held.type_identity, &object.key, ctx)
+            .map_err(|failure| MapError::admission(failure, BROKEN_INVARIANT))?;
+        environment.insert(
+            (reference, field.clone()),
+            value.checked_copy(ctx.bounds(), ctx.builder())?,
+        );
+    }
+    Ok(environment)
 }
 
 /// The history values `state` starts with: every object of a type with a
 /// history row holds the row's initial literal.
+///
+/// # Errors
+///
+/// The route's stop, carried as it is.
 pub fn initial_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
     state: &ModelState,
-) -> HistoryValues {
+    ctx: &EvalContext<'_>,
+) -> Result<HistoryValues, Stop> {
     carried(
         refinement,
         concrete_system,
         &HistoryValues::default(),
         state,
+        ctx,
     )
 }
 
@@ -84,12 +94,13 @@ fn carried(
     system: &ModelSystem<'_>,
     kept: &HistoryValues,
     state: &ModelState,
-) -> HistoryValues {
+    ctx: &EvalContext<'_>,
+) -> Result<HistoryValues, Stop> {
     let mut entries = BTreeMap::new();
     for row in refinement.history_rows() {
         for (population, objects) in &state.populations {
             for (key, object) in objects.iter() {
-                if !system.type_conforms(&object.type_identity, row.object_type()) {
+                if !system.type_conforms(&object.type_identity, row.object_type(), ctx)? {
                     continue;
                 }
                 let at = ObjectKey {
@@ -98,13 +109,13 @@ fn carried(
                 };
                 let value = kept
                     .get(&at, row.field())
-                    .cloned()
-                    .unwrap_or_else(|| row.initial().clone());
+                    .unwrap_or_else(|| row.initial())
+                    .checked_copy(ctx.bounds(), ctx.builder())?;
                 entries.insert((at.clone(), row.field().to_owned()), value);
             }
         }
     }
-    HistoryValues { entries }
+    Ok(HistoryValues { entries })
 }
 
 /// What advancing the history over one step gave: the values, and the first
@@ -140,13 +151,10 @@ pub(super) fn has_update(
 ///
 /// # Errors
 ///
-/// [`MappingFailure::Fault`] at once for an internal fault. An update that is
+/// [`MappingFailure::Fault`] at once for an internal fault, and the route's
+/// stop, carried as it is. An update that is
 /// undefined, refused or incomplete is in [`Advanced::outcomes`], not an
 /// error: the step stays a step of the behaviour (AX-3).
-#[allow(
-    clippy::result_large_err,
-    reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
-)]
 #[implements("FR-138-AC-8", "FR-138-AC-10")]
 pub(super) fn advance(
     refinement: &dyn RefinementRead,
@@ -154,8 +162,9 @@ pub(super) fn advance(
     history: &HistoryValues,
     (pre, post): (&ModelState, &ModelSimState),
     step: Option<(&ModelTransition, &ResolvedStep)>,
-) -> Result<Advanced, MappingFailure> {
-    let mut values = carried(refinement, system, history, post.state());
+    ctx: &mut EvalContext<'_>,
+) -> Result<Advanced, MapError> {
+    let mut values = carried(refinement, system, history, post.state(), ctx)?;
     let mut outcomes = Outcomes::default();
     let mut failed: BTreeSet<(ObjectKey, String)> = BTreeSet::new();
     let Some((transition, resolved)) = step else {
@@ -172,28 +181,27 @@ pub(super) fn advance(
         .and_then(|objects| objects.get(receiver.key.as_str()))
         .map(|object| object.type_identity.clone())
     else {
-        return Err(MappingFailure::Fault(BROKEN_INVARIANT));
+        return Err(MappingFailure::Fault(BROKEN_INVARIANT).into());
     };
-    let fault = |stop: fsl_eval::simulation::ExpansionStop| MappingFailure::Fault(stop.cause);
-    let observed_pre = system
-        .observe_with_history(
-            pre,
-            environment(history, system, pre).map_err(MappingFailure::Fault)?,
-        )
-        .map_err(fault)?;
-    let observed_post = system
-        .observe_with_history(
-            post.state(),
-            environment(&values, system, post.state()).map_err(MappingFailure::Fault)?,
-        )
-        .map_err(fault)?;
-    let mut bindings = vec![Value::Reference(resolved.receiver.clone())];
-    bindings.extend(resolved.arguments.iter().cloned());
+    let observed_pre =
+        system.observe_with_history(pre, environment(history, system, pre, ctx)?, ctx)?;
+    let observed_post = system.observe_with_history(
+        post.state(),
+        environment(&values, system, post.state(), ctx)?,
+        ctx,
+    )?;
+    let mut bindings = Vec::new();
+    reserve(&mut bindings, resolved.arguments.len().saturating_add(1))?;
+    bindings.push(Value::Reference(resolved.receiver.clone()));
+    for argument in &resolved.arguments {
+        bindings.push(argument.checked_copy(ctx.bounds(), ctx.builder())?);
+    }
+
     // Every update reads the values the step started from; the writes land
     // together.
     let mut written = Vec::new();
     for row in refinement.history_rows() {
-        if !system.type_conforms(&receiver_type, row.object_type()) {
+        if !system.type_conforms(&receiver_type, row.object_type(), ctx)? {
             continue;
         }
         let Some(update) = row
@@ -207,12 +215,11 @@ pub(super) fn advance(
             field: row.field().to_owned(),
             operation: update.operation().clone(),
         };
-        let reading = update
-            .read(system, (&observed_pre, &observed_post), &bindings)
-            .map_err(fault)?;
+        let reading = update.read(system, (&observed_pre, &observed_post), &bindings, ctx)?;
         match reading {
             RowReading::Value(value) => {
-                if row.declared().admits(&value) {
+                if row.declared().admits(&value, ctx.bounds(), ctx.builder())? {
+                    reserve(&mut written, 1)?;
                     written.push((row.field().to_owned(), value));
                 } else {
                     failed.insert((receiver.clone(), row.field().to_owned()));
@@ -260,11 +267,8 @@ pub(super) fn advance(
 /// [`MappingFailure::Undetermined`] for the first that is refused,
 /// incomplete or leaves its declared type; [`MappingFailure::Fault`] at once
 /// for an internal fault, and for a step the concrete system cannot resolve.
-/// The step stays a step of the behaviour either way.
-#[allow(
-    clippy::result_large_err,
-    reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
-)]
+/// The step stays a step of the behaviour either way. The route's stop is
+/// the outer error, carried as it is.
 pub fn step_history(
     refinement: &dyn RefinementRead,
     concrete_system: &ModelSystem<'_>,
@@ -272,20 +276,38 @@ pub fn step_history(
     pre: &ModelState,
     transition: &ModelTransition,
     post: &ModelSimState,
-) -> Result<HistoryValues, MappingFailure> {
-    let resolved = concrete_system
-        .resolve_step(pre, transition, post)
-        .map_err(|stop| MappingFailure::Fault(stop.cause))?
-        .ok_or(MappingFailure::Fault(BROKEN_INVARIANT))?;
+    ctx: &mut EvalContext<'_>,
+) -> Result<Result<HistoryValues, MappingFailure>, ExpansionStop> {
+    MapError::split(stepped(
+        refinement,
+        concrete_system,
+        history,
+        (pre, transition, post),
+        ctx,
+    ))
+}
+
+/// [`step_history`] with its failure and its stop in one error.
+fn stepped(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    history: &HistoryValues,
+    (pre, transition, post): (&ModelState, &ModelTransition, &ModelSimState),
+    ctx: &mut EvalContext<'_>,
+) -> Result<HistoryValues, MapError> {
+    let Some(resolved) = concrete_system.resolve_step(pre, transition, post, ctx)? else {
+        return Err(MappingFailure::Fault(BROKEN_INVARIANT).into());
+    };
     let advanced = advance(
         refinement,
         concrete_system,
         history,
         (pre, post),
         Some((transition, &resolved)),
+        ctx,
     )?;
     match advanced.outcomes.first() {
-        Some(failure) => Err(failure),
+        Some(failure) => Err(failure.into()),
         None => Ok(advanced.values),
     }
 }

@@ -119,7 +119,7 @@ impl ProfileSelection {
 /// field and a population, stay distinct. It is a
 /// typed `FiniteBound`, so an empty or inverted domain cannot be carried, and
 /// no accounting limit, stage limit or profile ceiling can stand in for it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Debug, Eq, PartialEq)]
 pub struct DeclaredDomain(ProofBound);
 
 impl DeclaredDomain {
@@ -136,6 +136,18 @@ impl DeclaredDomain {
     /// The declared finite domain.
     pub fn bound(&self) -> &FiniteBound {
         self.0.bound()
+    }
+
+    /// A copy of the declared domain under the caller's bounds and storage.
+    ///
+    /// # Errors
+    /// The kernel stop of a copied bound.
+    pub fn checked_copy(
+        &self,
+        bounds: &filament_exact::Bounds,
+        storage: &filament_exact::StorageBudget,
+    ) -> Result<Self, filament_exact::Stop> {
+        Ok(Self(self.0.checked_copy(bounds, storage)?))
     }
 
     /// The whole proof bound.
@@ -200,20 +212,30 @@ pub fn exact_members<'a>(
     Ok(())
 }
 
-/// The effective id `form` spells: FSpec FR-201's `{"owner_effective_type",
-/// "original": {"package", "node"}}`, nested through the owner chain.
+/// Why an effective id could not be read: its spelling is defective, or the
+/// caller's bounds or storage stopped building it.
 #[doc(hidden)]
-pub fn read_effective_chain(form: &Json) -> Result<EffectiveId, FormDefect<'_>> {
+pub enum EffectiveChainError<'a> {
+    /// The spelling is not an effective id.
+    Defect(FormDefect<'a>),
+    /// The caller's route stopped the construction.
+    Stopped(filament_exact::Stop),
+}
+
+/// Walk `form`'s owner chain from the leaf down, handing each original
+/// `(package, node)` to `visit`; the chain's spelling is checked on the way.
+fn walk_effective_chain<'a, E>(
+    form: &'a Json,
+    visit: &mut impl FnMut(&'a str, &'a str) -> Result<(), E>,
+    defect_of: impl Fn(FormDefect<'a>) -> E,
+) -> Result<(), E> {
     const OWNER: &str = "owner_effective_type";
-    // Read from the leaf down to the root, then fold root first, so the
-    // nesting depth costs no call stack.
-    let mut originals = Vec::new();
     let mut owners = 0usize;
     let mut current = form;
     let defect = |owners: usize, below: Option<&'static str>, kind| {
         let mut at = vec![OWNER; owners];
         at.extend(below);
-        FormDefect { at, kind }
+        defect_of(FormDefect { at, kind })
     };
     loop {
         let object = current
@@ -229,9 +251,9 @@ pub fn read_effective_chain(form: &Json) -> Result<EffectiveId, FormDefect<'_>> 
         else {
             return Err(defect(owners, Some("original"), FormDefectKind::WrongKind));
         };
-        originals.push(OriginalDeclarationKey::new(package.clone(), node.clone()));
+        visit(package, node)?;
         match &object[OWNER] {
-            Json::Null => break,
+            Json::Null => return Ok(()),
             owner @ Json::Object(_) => {
                 owners += 1;
                 current = owner;
@@ -239,17 +261,75 @@ pub fn read_effective_chain(form: &Json) -> Result<EffectiveId, FormDefect<'_>> 
             _ => return Err(defect(owners, Some(OWNER), FormDefectKind::WrongKind)),
         }
     }
+}
+
+/// Check that `form` spells an effective id: FSpec FR-201's
+/// `{"owner_effective_type", "original": {"package", "node"}}`, nested through
+/// the owner chain. Nothing is built.
+#[doc(hidden)]
+pub fn check_effective_chain(form: &Json) -> Result<(), FormDefect<'_>> {
+    walk_effective_chain(form, &mut |_, _| Ok(()), |defect| defect)
+}
+
+/// The effective id `form` spells, built under the caller's bounds and
+/// storage.
+#[doc(hidden)]
+pub fn read_effective_chain<'a>(
+    form: &'a Json,
+    bounds: &filament_exact::Bounds,
+    storage: &filament_exact::StorageBudget,
+) -> Result<EffectiveId, EffectiveChainError<'a>> {
+    // Read from the leaf down to the root, then fold root first, so the
+    // nesting depth costs no call stack. The borrowed parts list is reserved
+    // before it grows.
+    let mut originals: Vec<(&str, &str)> = Vec::new();
+    let mut lease = storage.reserve(0).map_err(EffectiveChainError::Stopped)?;
+    walk_effective_chain(
+        form,
+        &mut |package, node| {
+            bounds.poll().map_err(EffectiveChainError::Stopped)?;
+            if originals.len() == originals.capacity() {
+                let grown = originals.capacity().saturating_mul(2).max(4);
+                let bytes = u64::try_from(grown.saturating_mul(size_of::<(&str, &str)>()))
+                    .unwrap_or(u64::MAX);
+                lease.resize(bytes).map_err(EffectiveChainError::Stopped)?;
+                originals
+                    .try_reserve_exact(grown - originals.len())
+                    .map_err(|_| {
+                        EffectiveChainError::Stopped(filament_exact::Stop::Physical(
+                            filament_exact::PhysicalStop::Allocation {
+                                requested_bytes: usize::try_from(bytes).unwrap_or(usize::MAX),
+                            },
+                        ))
+                    })?;
+            }
+            originals.push((package, node));
+            Ok(())
+        },
+        EffectiveChainError::Defect,
+    )?;
     let mut identity: Option<EffectiveId> = None;
-    for original in originals.into_iter().rev() {
-        identity = Some(EffectiveId::new(identity, original));
+    for (package, node) in originals.into_iter().rev() {
+        let original =
+            OriginalDeclarationKey::construct(package.to_owned(), node.to_owned(), bounds, storage)
+                .map_err(EffectiveChainError::Stopped)?;
+        identity = Some(
+            EffectiveId::construct(identity.as_ref(), original, bounds, storage)
+                .map_err(EffectiveChainError::Stopped)?,
+        );
     }
-    identity.ok_or_else(|| defect(0, None, FormDefectKind::NoOriginal))
+    identity.ok_or_else(|| {
+        EffectiveChainError::Defect(FormDefect {
+            at: Vec::new(),
+            kind: FormDefectKind::NoOriginal,
+        })
+    })
 }
 
 /// Whether `form` spells an effective id: `effective_form`'s object, never
 /// its `null` of an empty chain.
 pub(crate) fn is_effective_form(form: &Json) -> bool {
-    !form.is_null() && read_effective_chain(form).is_ok()
+    !form.is_null() && check_effective_chain(form).is_ok()
 }
 
 /// A checked package's identity and document-type contract version,
@@ -262,7 +342,6 @@ pub struct PackageId {
 }
 
 impl PackageId {
-
     #[implements("FR-404-AC-1", "FR-404-AC-5")]
     pub(crate) fn from_identity(identity: &str) -> Self {
         Self {
@@ -313,5 +392,4 @@ impl std::fmt::Display for PackageId {
 }
 
 #[cfg(test)]
-mod tests {
-}
+mod tests {}

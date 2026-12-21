@@ -34,7 +34,8 @@ alias is `v`.
    signature.
 4. Check the result with `PackageDeclarations::check`, link the checked
    graph into a `CheckedPackage`, and call `two` with no arguments through
-   `CheckedPackage::call` with an unlimited meter.
+   `CheckedPackage::call` with finite caller-owned value, search, frame and
+   storage bounds sufficient for both calls.
 
 Tag the test `#[trace("FR-091-AC-12", "FR-091-AC-13", "TC-399")]`.
 

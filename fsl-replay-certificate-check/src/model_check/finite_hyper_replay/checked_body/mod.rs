@@ -17,6 +17,7 @@ mod ordering;
 mod scalar;
 mod slot_admission;
 mod stop;
+pub(super) use stop::membership_stop;
 mod text;
 mod union;
 mod values;

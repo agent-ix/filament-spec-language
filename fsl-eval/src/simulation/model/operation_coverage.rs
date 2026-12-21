@@ -35,7 +35,7 @@ pub enum ModelOperationCoverageLimit {
     Candidates,
     /// Reachability exploration was cancelled by its caller.
     Cancelled,
-    /// A scalar accounting counter stopped generation before exploration.
+    /// A value limit stopped generation before exploration.
     Accounting(filament_exact::LimitKind),
 }
 
@@ -103,7 +103,7 @@ impl ModelOperationCoverageLimit {
             ),
             Self::Accounting(counter) => (
                 counter.as_str().to_owned(),
-                format!("accounting.{}", counter.as_str()),
+                format!("value.{}", counter.as_str()),
             ),
             Self::Cancelled => {
                 return ModelStoppedBy::Cancelled {
@@ -660,14 +660,14 @@ mod tests {
             (
                 uncovered(ModelOperationCoverageReason::Undetermined {
                     stopped_by: ModelOperationCoverageLimit::Accounting(
-                        filament_exact::LimitKind::WorkUnits,
+                        filament_exact::LimitKind::IntegerBits,
                     )
                     .stopped_by(1_000_000),
                 }),
                 json!({"operation": operation, "status": "uncovered",
                     "reason": "undetermined",
-                    "stopped_by": {"type": "limit-reached", "limit": "work_units",
-                        "value": 1_000_000, "setting": "accounting.work_units"}}),
+                    "stopped_by": {"type": "limit-reached", "limit": "integer_bits",
+                        "value": 1_000_000, "setting": "value.integer_bits"}}),
             ),
         ];
         for (typed, wire) in forms {

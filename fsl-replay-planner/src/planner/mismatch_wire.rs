@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Planner wire projection of the canonical declaration mismatch.
 
-use fsl_foundation::node_wire::node_key_to_json;
 use serde_json::{json, Value};
 
+use super::key::node_value;
 use super::{InterfaceMismatch, KeyWireError};
 
 /// The planner's existing wire/error vocabulary stays above native settlement.
@@ -24,7 +24,7 @@ impl InterfaceMismatchWire for InterfaceMismatch {
     fn to_members(&self) -> Result<Value, KeyWireError> {
         Ok(json!({
             "component": self.component,
-            "interface": node_key_to_json(&self.interface)?,
+            "interface": node_value(&self.interface)?,
             "premise": self.premise,
             "reason": self.reason.as_str(),
         }))

@@ -5,22 +5,28 @@ use std::collections::BTreeMap;
 use super::{identity, source};
 use filament_semantic_value::call::InputRefusal;
 use fsl_replay::{
-    call_site, CanonicalAssignment, DependencyInput, EnvelopeSource, EvaluatedValue, Identifier,
-    InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal, ReplayRequestWire,
-    ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
+    call_site, CallSiteInputs, CanonicalAssignment, DependencyInput, EnvelopeSource,
+    EvaluatedValue, InputSettlement, QualifiedName, ReplayLimits, ReplayPackage, ReplayRefusal,
+    ReplayRequestWire, ReplayResult, RequestTargetWire, StateEnvironment, WitnessValue,
 };
+use fsl_replay_base::test_support::prelude::{FixtureCheckedCopy, FixtureContext};
 use ix_trace_rs::trace;
 
 const PROGRAM: &str = "function positive using v(x: Int[0, 9]): Boolean pure { x > 0 }\nfunction compareInputs using v(left: Int[0, 9], right: Int[0, 9]): Boolean pure { left > right }\nfunction flag using v(x: Boolean): Boolean pure { not x }\nfunction foreign using v(y: Int[0, 9]): Boolean pure { y = 0 }";
 
 fn qualified(name: &str) -> QualifiedName {
-    QualifiedName::new(vec![Identifier::new(name).unwrap()]).unwrap()
+    QualifiedName::new(vec![fsl_replay_base::test_support::fixture_identifier(
+        name,
+    )])
+    .unwrap()
 }
 
-fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
-    let text = source(PROGRAM);
-    let selected = qualified(function);
-    let located = call_site(
+fn locate(name: &str, text: &str) -> fsl_replay::CallSite<fsl_replay::FunctionSite> {
+    let fixture = FixtureContext::new();
+    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
+    let dependencies = DependencyInput::default();
+    let clocks = fsl_replay::RequestClocks::default();
+    call_site(
         &fsl_cst::ParserContext::new(),
         identity(),
         fsl_replay::CallSiteUnit::new(
@@ -28,12 +34,20 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             "bindings.native",
             text.as_bytes(),
         ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
-        &selected,
+        CallSiteInputs {
+            packages: &packages,
+            dependencies: &dependencies,
+            clocks: &clocks,
+        },
+        &qualified(name),
+        &fixture.exec(),
     )
-    .unwrap();
+    .unwrap()
+}
+fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWire {
+    let text = source(PROGRAM);
+    let selected = qualified(function);
+    let located = locate(function, &text);
     let invocation = filament_semantic_value::value_path::InvocationDocumentRef {
         authority: "test".to_owned(),
         identity: "ix://test/invocation".to_owned(),
@@ -59,7 +73,7 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
                 .unwrap()
                 .1
                 .clone(),
-            value: value.clone(),
+            value: value.fixture_copy(),
         })
         .collect();
     ReplayRequestWire {
@@ -69,14 +83,14 @@ fn request(function: &str, supplied: &[(&str, WitnessValue)]) -> ReplayRequestWi
             .unwrap(),
         dependencies: Vec::new(),
         replay_target: RequestTargetWire::function(selected, located.site.declaration.clone()),
-        source: EnvelopeSource::Input(assignments).into(),
+        source: std::sync::Arc::new(EnvelopeSource::Input(assignments).into()),
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),
         obligation_identity: located.site.obligation_identity().clone(),
         backend: "boundary-producer".to_owned(),
         state_environment: StateEnvironment::new(Vec::new()),
-        accounting_limits: fsl_replay::spine::default_accounting(10000),
+        value_limits: fsl_replay_base::limits::default_value_limits(),
         stage_limits: BTreeMap::new(),
         supplied_limits: None,
         object_environment: None,
@@ -193,27 +207,13 @@ fn omitting_a_located_parameter_is_a_typed_unbound_refusal() {
 #[trace("FR-098-AC-2")]
 fn another_declared_functions_parameter_cannot_bind_the_selected_predicate() {
     let text = source(PROGRAM);
-    let foreign = call_site(
-        &fsl_cst::ParserContext::new(),
-        identity(),
-        fsl_replay::CallSiteUnit::new(
-            "replay-boundaries".to_owned(),
-            "bindings.native",
-            text.as_bytes(),
-        ),
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &DependencyInput::default(),
-        &fsl_replay::RequestClocks::default(),
-        &qualified("foreign"),
-    )
-    .unwrap();
+    let foreign = locate("foreign", &text);
     let foreign_parameter = foreign.site.parameters[0].1.clone();
     let mut wire = request("positive", &[("x", WitnessValue::Integer(0))]);
-    wire.source = EnvelopeSource::Input(vec![CanonicalAssignment {
+    wire.source = std::sync::Arc::new(EnvelopeSource::Input(vec![CanonicalAssignment {
         parameter: foreign_parameter.clone(),
         value: WitnessValue::Integer(0),
-    }])
-    .into();
+    }]).into());
     let refusal =
         crate::support::replay_with_model_input(wire, ReplayLimits::default()).unwrap_err();
     assert!(

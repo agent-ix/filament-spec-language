@@ -9,9 +9,12 @@ use filament_contract_model::{
     ValueForm,
 };
 
+use filament_exact::{Bounds, Stop, StorageBudget};
+
 use super::graph::Graph;
 use super::subject::{
-    subject_in, ActivationArgument, ClauseOccurrence, TemporalSubjectView, FORMULA_VISITS,
+    subject_in, ActivationArgument, ClauseOccurrence, SubjectFailure, TemporalSubjectView,
+    FORMULA_VISITS,
 };
 use super::ViewRefusal;
 
@@ -161,24 +164,50 @@ impl<'p> CheckedPredicateView<'p> {
 /// no term of the clause reads, [`ViewRefusal::LeafHasNoSource`] for a clause
 /// term with no source map entry and [`ViewRefusal::LeafNotBoolean`] for a leaf
 /// the package does not type `boolean`; no refusal leaves a partial view.
+///
+/// # Errors
+///
+/// The caller's stop under `bounds` and `storage` outermost; the refusal
+/// inside.
 pub fn checked_predicate<'p>(
     package: &'p CheckedPackageV2,
     selection: &PredicateSelection,
-) -> Result<CheckedPredicateView<'p>, ViewRefusal> {
-    read_predicate(package, package.source_map(), selection)
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<CheckedPredicateView<'p>, ViewRefusal>, Stop> {
+    read_predicate(package, package.source_map(), selection, bounds, storage)
 }
 
 /// [`checked_predicate`] over an explicit source map. An admitted package
 /// holds an entry for every occurrence, so the map is a parameter in order
 /// that the [`ViewRefusal::LeafHasNoSource`] path can be read with a map that
 /// lacks one.
+///
+/// # Errors
+///
+/// As [`checked_predicate`].
 pub fn read_predicate<'p>(
     package: &'p CheckedPackageV2,
     sources: &'p [CheckedSourceMapEntry],
     selection: &PredicateSelection,
-) -> Result<CheckedPredicateView<'p>, ViewRefusal> {
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<CheckedPredicateView<'p>, ViewRefusal>, Stop> {
     let graph = Graph::new(package);
-    let subject = subject_in(&graph, &selection.clause, FORMULA_VISITS)?;
+    Ok(
+        match subject_in(&graph, &selection.clause, FORMULA_VISITS, bounds, storage)? {
+            Ok(subject) => predicate_of(&graph, subject, sources, selection),
+            Err(refusal) => Err(refusal),
+        },
+    )
+}
+
+fn predicate_of<'p>(
+    graph: &Graph<'p>,
+    subject: TemporalSubjectView<'p>,
+    sources: &'p [CheckedSourceMapEntry],
+    selection: &PredicateSelection,
+) -> Result<CheckedPredicateView<'p>, ViewRefusal> {
     let leaf_at = graph
         .position(&selection.leaf)
         .ok_or(ViewRefusal::LeafNotInClause)?;
@@ -288,22 +317,49 @@ fn leaf_source<'p>(
 /// `predicate_leaves()` and the `holds` nodes of its `formula_graph()` differ
 /// in count, because the mapping of an atom to its operand is by formula
 /// order.
-pub fn instance_bound_atoms(subject: &TemporalSubjectView<'_>) -> Result<Vec<bool>, ViewRefusal> {
+///
+/// # Errors
+///
+/// The caller's stop under `bounds` and `storage` outermost; the refusal
+/// inside.
+pub fn instance_bound_atoms(
+    subject: &TemporalSubjectView<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Result<Vec<bool>, ViewRefusal>, Stop> {
+    SubjectFailure::split(instance_bound_atoms_read(subject, bounds, storage))
+}
+
+fn instance_bound_atoms_read(
+    subject: &TemporalSubjectView<'_>,
+    bounds: &Bounds,
+    storage: &StorageBudget,
+) -> Result<Vec<bool>, SubjectFailure> {
     let holds = subject
         .formula_graph()
         .iter()
         .filter(|node| node.kind() == Some(super::subject::FormulaOperation::Holds))
         .count();
     if holds != subject.predicate_leaves().len() {
-        return Err(ViewRefusal::UnresolvedClause);
+        return Err(ViewRefusal::UnresolvedClause.into());
     }
     let graph = Graph::new(subject.package());
+    let is_capture = |term: Option<&filament_contract_model::CheckedTerm>| -> Result<bool, Stop> {
+        let Some(term) = term else {
+            return Ok(false);
+        };
+        Ok(super::subject::parameter_name(term, bounds, storage)?
+            .is_some_and(|name| subject.capture_names().iter().any(|capture| capture == name)))
+    };
     let mut leaves = subject.predicate_leaves().iter();
-    subject
+    let mut atoms = Vec::new();
+    for node in subject
         .formula_graph()
         .iter()
         .filter(|node| node.kind().is_some_and(|operation| operation.is_atom()))
-        .map(|node| match node.kind() {
+    {
+        let mut bound = false;
+        match node.kind() {
             Some(super::subject::FormulaOperation::Holds) => {
                 let leaf = leaves.next().ok_or(ViewRefusal::UnresolvedClause)?;
                 let view = read_predicate(
@@ -313,19 +369,15 @@ pub fn instance_bound_atoms(subject: &TemporalSubjectView<'_>) -> Result<Vec<boo
                         clause: subject.declaration().clone(),
                         leaf: leaf.clone(),
                     },
-                )?;
-                Ok(view.binders().iter().any(|binder| {
-                    subject
-                        .package()
-                        .term(binder)
-                        .and_then(super::subject::parameter_name)
-                        .is_some_and(|name| {
-                            subject
-                                .capture_names()
-                                .iter()
-                                .any(|capture| capture == name)
-                        })
-                }))
+                    bounds,
+                    storage,
+                )??;
+                for binder in view.binders() {
+                    if is_capture(subject.package().term(binder))? {
+                        bound = true;
+                        break;
+                    }
+                }
             }
             Some(super::subject::FormulaOperation::Aggregate) => {
                 let aggregate = node.aggregate.ok_or(ViewRefusal::UnresolvedClause)?;
@@ -334,21 +386,18 @@ pub fn instance_bound_atoms(subject: &TemporalSubjectView<'_>) -> Result<Vec<boo
                     .into_iter()
                     .filter_map(|target| graph.position(target))
                     .collect();
-                let bound = graph.reachable_terms(&roots).into_iter().any(|at| {
-                    graph.kind(at) == Some(CheckedNodeKind::Value(ValueForm::Parameter))
-                        && graph
-                            .term(at)
-                            .and_then(super::subject::parameter_name)
-                            .is_some_and(|name| {
-                                subject
-                                    .capture_names()
-                                    .iter()
-                                    .any(|capture| capture == name)
-                            })
-                });
-                Ok(bound)
+                for at in graph.reachable_terms(&roots) {
+                    if graph.kind(at) == Some(CheckedNodeKind::Value(ValueForm::Parameter))
+                        && is_capture(graph.term(at))?
+                    {
+                        bound = true;
+                        break;
+                    }
+                }
             }
-            _ => Err(ViewRefusal::UnresolvedClause),
-        })
-        .collect()
+            _ => return Err(ViewRefusal::UnresolvedClause.into()),
+        }
+        atoms.push(bound);
+    }
+    Ok(atoms)
 }

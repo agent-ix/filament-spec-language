@@ -77,7 +77,7 @@ fn supplied<R>(
 
 #[test]
 #[trace("FR-1062-AC-3")]
-fn native_authority_refusal_and_original_ledger_survive_full_report_and_projection_panic() {
+fn native_authority_refusal_and_storage_owner_survive_full_report_and_projection_panic() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../fsl-conformance/tests/fixtures/runtime_authority_packet/negative-empty-progress");
     supplied(
@@ -101,20 +101,18 @@ fn native_authority_refusal_and_original_ledger_survive_full_report_and_projecti
                 &vector.expected,
                 compilation,
                 &fsl_replay::Cancel::new(),
-                |execution, native, budget| {
+                |execution, native, storage| {
                     let native = native.expect("the original native refusal is alive");
                     let Err(runtime_authority::OwnerRefusal::Authority(
                     crate::runtime_authority::PlanAuthorityQualificationError::ProgressAdmission(error)
                 )) = native else { panic!("expected the actual independent progress-admission refusal") };
-                    let budget = budget.expect("the original native budget is alive");
+                    let storage = storage.expect("the original storage owner is alive");
                     let stage = error.stage();
-                    let charge = budget.consumed();
-                    let read = budget.read_storage_consumed();
+                    let live = storage.live();
                     let (report, _) = settle_execution(vector, execution);
                     assert_eq!(report.outcome, VectorOutcome::Passed);
                     assert_eq!(error.stage(), stage);
-                    assert_eq!(budget.consumed(), charge);
-                    assert_eq!(budget.read_storage_consumed(), read);
+                    assert_eq!(storage.live(), live);
                     let failed =
                         super::panic_to_tool(|| -> Result<super::Execution, super::Failure> {
                             panic!("bounded projection interruption after real native admission")
@@ -123,8 +121,6 @@ fn native_authority_refusal_and_original_ledger_survive_full_report_and_projecti
                     assert_eq!(report.outcome, VectorOutcome::ToolFailure);
                     assert_eq!(report.actual["cause"], "panic");
                     assert_eq!(error.stage(), stage);
-                    assert_eq!(budget.consumed(), charge);
-                    assert_eq!(budget.read_storage_consumed(), read);
                 },
             );
         },

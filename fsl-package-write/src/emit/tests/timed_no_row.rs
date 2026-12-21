@@ -54,7 +54,7 @@ fn checked(
 ) -> Result<fsl_semantics::check::SourceCheckedGraph, Vec<fsl_semantics::check::SemanticCheckRefusal>>
 {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     assemble_with_models(unit.as_bytes(), &packages)
         .expect("the unit assembles")
         .check(
@@ -71,7 +71,7 @@ fn prepared(
     crate::UseEmissionBudget,
 ) {
     let document = document();
-    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let packages = crate::emit::tests::model_input([document.as_slice()]).unwrap();
     let declarations =
         assemble_with_models(unit.as_bytes(), &packages).expect("the unit assembles");
     let mut owner =
@@ -117,7 +117,7 @@ fn member<'n>(node: &'n Value, name: &str) -> &'n Value {
 }
 
 /// The emission of the Timed unit with no clock selection supplied.
-pub(super) fn emitted(unit: &str) -> (Emission, Value) {
+pub(super) fn emitted(unit: &str) -> (std::sync::Arc<Emission>, Value) {
     let (graph, owner) = prepared(unit);
     let package = crate::link_prepared(graph, owner).expect("source owner links");
     let emission = crate::original_source_operation(&package)

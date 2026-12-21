@@ -713,7 +713,14 @@ mod diagnostic_messages_have_no_debug_text {
                     out: None,
                 },
                 corpus: fsl_command::checked_handoff::Corpus::None,
-                native_join: fsl_package::NativeJoinLimits::new(1 << 40, 1 << 28),
+                bounds: filament_exact::Bounds::new(
+                    fsl_replay_base::limits::default_value_limits(),
+                    filament_exact::Cancel::new(),
+                ),
+                storage: filament_exact::StorageBudget::new(
+                    filament_exact::StorageClass::Builder,
+                    fsl_package::V2ReadLimits::fixture().storage,
+                ),
             },
             &handoff,
         )
@@ -776,12 +783,7 @@ mod diagnostic_messages_have_no_debug_text {
     /// are checked here, each naming every member of the reader's outcome.
     #[test]
     fn handoff_reader_incomplete_texts() {
-        use filament_contract_model::{
-            CheckedPackageBudgetIncomplete, CheckedPackageIncomplete, CheckedPackageLimit,
-            CheckedPackagePendingOutcome, CheckedPackageReadExhausted, CheckedPackageRefusalCode,
-            JsonPointer, NativeJoinLocus, NativeJoinLocusSource, PackageReadDeniedCharge,
-            PackageReadResource, PackageReadStage,
-        };
+        use filament_contract_model::{CheckedPackageIncomplete, CheckedPackageLimit, JsonPointer};
         use fsl_package::refusal_text;
 
         let pointer = JsonPointer::parse("/graph/7").expect("a pointer");
@@ -791,7 +793,7 @@ mod diagnostic_messages_have_no_debug_text {
                     limit_kind: CheckedPackageLimit::Nodes,
                     limit: 4,
                     consumed: 5,
-                    path: Some(pointer.clone()),
+                    path: Some(pointer),
                 }),
                 "the package read exhausted its nodes limit at document member /graph/7 \
                  (bound 4, consumed 5)",
@@ -804,59 +806,6 @@ mod diagnostic_messages_have_no_debug_text {
                     path: None,
                 }),
                 "the package read exhausted its bytes limit (bound 4, consumed 5)",
-            ),
-            (
-                refusal_text::checked_package_budget_incomplete_text(
-                    &CheckedPackageBudgetIncomplete {
-                        denied: PackageReadDeniedCharge {
-                            resource: PackageReadResource::ReadStorage,
-                            amount: 64,
-                        },
-                        limit: 100,
-                        consumed: 130,
-                        path: Some(pointer),
-                    },
-                ),
-                "the package read exhausted its read storage budget at document member \
-                 /graph/7 at a charge of 64 (bound 100, consumed 130)",
-            ),
-            (
-                refusal_text::checked_package_read_exhausted_text(&CheckedPackageReadExhausted {
-                    denied: PackageReadDeniedCharge {
-                        resource: PackageReadResource::Work,
-                        amount: 9,
-                    },
-                    configured_bound: 8,
-                    locus: NativeJoinLocus {
-                        source: NativeJoinLocusSource::PackageRead(PackageReadStage::Graph, 3),
-                        form: "graph_node",
-                    },
-                    pending: Some(CheckedPackagePendingOutcome::Refused(
-                        CheckedPackageRefusalCode::MalformedWire,
-                    )),
-                }),
-                "the package read exhausted its work budget (bound 8) at a charge of 9 it \
-                 could not pay, in `graph_node` at the package read's semantic graph stage, \
-                 index 3, while building a `malformed_wire` refusal",
-            ),
-            (
-                refusal_text::checked_package_read_exhausted_text(&CheckedPackageReadExhausted {
-                    denied: PackageReadDeniedCharge {
-                        resource: PackageReadResource::Work,
-                        amount: 9,
-                    },
-                    configured_bound: 8,
-                    locus: NativeJoinLocus {
-                        source: NativeJoinLocusSource::GraphNode(2),
-                        form: "join",
-                    },
-                    pending: Some(CheckedPackagePendingOutcome::Incomplete(
-                        CheckedPackageLimit::Edges,
-                    )),
-                }),
-                "the package read exhausted its work budget (bound 8) at a charge of 9 it \
-                 could not pay, in `join` at semantic graph node 2, while building an \
-                 incomplete outcome at its edges limit",
             ),
         ] {
             assert_eq!(text, expected);

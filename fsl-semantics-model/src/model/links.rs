@@ -20,11 +20,10 @@ use std::collections::{HashMap, HashSet};
 use fsl_foundation::diagnostic::Code;
 
 use crate::model::key::{
-    EffectiveDeclarationPreimage, EffectiveId, RuleRef, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE,
-    RULE_SUBSET,
+    EffectiveId, RuleRef, RULE_INHERIT, RULE_QUALIFY, RULE_REDEFINE, RULE_SUBSET,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause};
-use crate::model::view_declarations::{DeclarationRef, Declarations};
+use crate::model::view_declarations::{DeclarationRef, Declarations, IdRef, Inputs};
 use filament_checked::key::DeclarationKey;
 
 /// One path-form derivation fact: `{ordinal, rule, inputs}`, the inputs
@@ -51,12 +50,13 @@ pub enum ExpandError {
     },
 }
 
-/// A validated set of effective declarations, readable by identity.
+/// A validated set of effective declarations, readable by identity. It reads
+/// every identity and fact in place and builds none.
 pub struct Links<'v> {
     declarations: Declarations<'v>,
     /// Each identity's position in `declarations`, in whatever order they are
     /// held.
-    by_id: HashMap<EffectiveId, usize>,
+    by_id: HashMap<IdRef<'v>, usize>,
     /// The owning type of each member's original declaration, from the
     /// declaration that qualifies it.
     owners: HashMap<&'v DeclarationKey, &'v DeclarationKey>,
@@ -81,10 +81,10 @@ impl<'v> Links<'v> {
     /// parent in declaration order.
     pub fn new(declarations: impl Into<Declarations<'v>>) -> Result<Self, ModelRefusal> {
         let declarations = declarations.into();
-        let by_id: HashMap<EffectiveId, usize> = declarations
+        let by_id: HashMap<IdRef<'v>, usize> = declarations
             .iter()
             .enumerate()
-            .map(|(position, entry)| (entry.effective_id(), position))
+            .map(|(position, entry)| (entry.id_ref(), position))
             .collect();
         let mut links = Self {
             declarations,
@@ -92,17 +92,13 @@ impl<'v> Links<'v> {
             owners: HashMap::new(),
         };
         for entry in declarations {
-            let Some(owner) = entry.owner_effective_type() else {
+            let Some(owner) = entry.owner() else {
                 continue;
             };
-            let Some(owner) = links.find(&owner) else {
+            let Some(owner) = links.find(IdRef::Held(owner)) else {
                 continue;
             };
-            if entry
-                .derivation()
-                .iter()
-                .any(|fact| fact.rule == RULE_QUALIFY)
-            {
+            if entry.facts().any(|fact| *fact.rule == RULE_QUALIFY) {
                 links.owners.insert(entry.original(), owner.original());
             }
         }
@@ -113,78 +109,79 @@ impl<'v> Links<'v> {
     }
 
     /// The declaration of identity `id`.
-    fn find(&self, id: &EffectiveId) -> Option<DeclarationRef<'v>> {
-        self.by_id
-            .get(id)
+    fn find(&self, id: IdRef<'_>) -> Option<DeclarationRef<'v>> {
+        let by_id: &HashMap<IdRef<'_>, usize> = &self.by_id;
+        by_id
+            .get(&id)
             .and_then(|&position| self.declarations.get(position))
     }
 
     fn validate(&self, entry: DeclarationRef<'v>) -> Result<(), ModelRefusal> {
-        let preimage = &entry.to_entry().preimage;
-        let mut linked: HashMap<EffectiveId, usize> = HashMap::new();
-        for (position, fact) in preimage.derivation.iter().enumerate() {
-            if fact.rule != RULE_INHERIT {
+        let original = entry.original();
+        let mut linked: HashMap<IdRef<'v>, usize> = HashMap::new();
+        for (position, fact) in entry.facts().enumerate() {
+            if *fact.rule != RULE_INHERIT {
                 if fact.parent.is_some() {
-                    return Err(mis_wired(&preimage.original, position));
+                    return Err(mis_wired(original, position));
                 }
                 continue;
             }
-            let Some(parent_id) = fact.parent.clone() else {
-                return Err(mis_wired(&preimage.original, position));
+            let Some(parent_id) = fact.parent else {
+                return Err(mis_wired(original, position));
             };
-            if let Some(earlier) = linked.insert(parent_id.clone(), position) {
+            if let Some(earlier) = linked.insert(parent_id, position) {
                 return Err(ModelRefusal {
                     code: Code::InvalidModelBinding,
                     cause: ModelRefusalCause::DuplicateParent {
-                        original: preimage.original.clone(),
+                        original: original.clone(),
                         earlier,
                         later: position,
                     },
                     detail: format!(
                         "{} derivation links the same parent at positions {earlier} and {position}",
-                        preimage.original.node
+                        original.node
                     ),
                 });
             }
-            if !self.link_is_exact(preimage, &fact.inputs, parent_id) {
-                return Err(mis_wired(&preimage.original, position));
+            if !self.link_is_exact(entry, fact.inputs, parent_id) {
+                return Err(mis_wired(original, position));
             }
         }
         Ok(())
     }
 
     /// Whether `parent_id` is the declaration an inherit fact with `inputs`
-    /// on `preimage` names: for a type, a type derived from the named
+    /// on `entry` names: for a type, a type derived from the named
     /// supertype; for a member, the named supertype's member of the same
     /// original, the supertype being a direct parent of the member's owner.
     fn link_is_exact(
         &self,
-        preimage: &EffectiveDeclarationPreimage,
-        inputs: &[DeclarationKey],
-        parent_id: EffectiveId,
+        entry: DeclarationRef<'v>,
+        inputs: Inputs<'v>,
+        parent_id: IdRef<'v>,
     ) -> bool {
-        let Some(parent) = self.find(&parent_id) else {
+        let Some(parent) = self.find(parent_id) else {
             return false;
         };
-        match (
-            preimage.owner_effective_type.clone(),
-            parent.owner_effective_type(),
-        ) {
-            (None, None) => matches!(inputs, [supertype] if supertype == parent.original()),
+        match (entry.owner(), parent.owner()) {
+            (None, None) => inputs
+                .single()
+                .is_some_and(|supertype| supertype == parent.original()),
             (Some(owner), Some(parent_owner)) => {
-                let [supertype, member] = inputs else {
+                let Some((supertype, member)) = inputs.pair() else {
                     return false;
                 };
-                let (Some(owner_entry), Some(parent_owner_entry)) =
-                    (self.find(&owner), self.find(&parent_owner))
-                else {
+                let (Some(owner_entry), Some(parent_owner_entry)) = (
+                    self.find(IdRef::Held(owner)),
+                    self.find(IdRef::Held(parent_owner)),
+                ) else {
                     return false;
                 };
-                *member == preimage.original
+                member == entry.original()
                     && member == parent.original()
                     && supertype == parent_owner_entry.original()
-                    && owner_entry.derivation().iter().any(|fact| {
-                        fact.rule == RULE_INHERIT && fact.parent == Some(parent_owner.clone())
+                    && owner_entry.facts().any(|fact| {
+                        *fact.rule == RULE_INHERIT && fact.parent == Some(IdRef::Held(parent_owner))
                     })
             }
             _ => false,
@@ -196,20 +193,19 @@ impl<'v> Links<'v> {
     /// input and rule order with multiplicity.
     pub fn expand(&self, id: &EffectiveId, max_facts: u64) -> Result<Vec<PathFact>, ExpandError> {
         let entry = self
-            .find(id)
+            .find(IdRef::Held(id))
             .ok_or(ExpandError::UnknownDeclaration(id.clone()))?;
         let mut expanded: Vec<(u8, PathFact)> = Vec::new();
         let mut budget = Budget::new(max_facts);
-        for fact in &entry.derivation() {
-            if fact.rule == RULE_QUALIFY {
+        for fact in entry.facts() {
+            if *fact.rule == RULE_QUALIFY {
                 budget.take(1)?;
-                expanded.push((2, path_fact(fact.rule.clone(), fact.inputs.clone())));
-            } else if fact.rule == RULE_INHERIT {
-                self.expand_inherit(entry, fact.parent.clone(), &mut expanded, &mut budget)?;
+                expanded.push((2, path_fact(fact.rule.clone(), fact.inputs.to_vec())));
+            } else if *fact.rule == RULE_INHERIT {
+                self.expand_inherit(entry, fact.parent, &mut expanded, &mut budget)?;
             } else {
                 budget.take(1)?;
-                let path = self.least_path(entry, fact.inputs.first());
-                let mut inputs = path;
+                let mut inputs = self.least_path(entry, fact.inputs.first());
                 inputs.extend(fact.inputs.iter().cloned());
                 expanded.push((4, path_fact(fact.rule.clone(), inputs)));
             }
@@ -234,12 +230,12 @@ impl<'v> Links<'v> {
     fn expand_inherit(
         &self,
         entry: DeclarationRef<'v>,
-        parent: Option<EffectiveId>,
+        parent: Option<IdRef<'v>>,
         out: &mut Vec<(u8, PathFact)>,
         budget: &mut Budget,
     ) -> Result<(), ExpandError> {
         let member = (!entry.is_type()).then(|| entry.original());
-        let Some(first) = parent.and_then(|id| self.find(&id)) else {
+        let Some(first) = parent.and_then(|id| self.find(id)) else {
             return Ok(());
         };
         // Each frame is a declaration on the current path and the position of
@@ -249,11 +245,10 @@ impl<'v> Links<'v> {
         emit_inherit(first, &types, member, out, budget)?;
         while let Some(&(at, next)) = stack.last() {
             let step = at
-                .derivation()
-                .into_iter()
+                .facts()
                 .enumerate()
                 .skip(next)
-                .find(|(_, fact)| fact.rule == RULE_INHERIT);
+                .find(|(_, fact)| *fact.rule == RULE_INHERIT);
             let Some((position, fact)) = step else {
                 stack.pop();
                 types.pop();
@@ -262,7 +257,7 @@ impl<'v> Links<'v> {
             if let Some(frame) = stack.last_mut() {
                 frame.1 = position + 1;
             }
-            let Some(child) = fact.parent.and_then(|id| self.find(&id)) else {
+            let Some(child) = fact.parent.and_then(|id| self.find(id)) else {
                 continue;
             };
             types.push(self.supertype_key(child, member));
@@ -279,8 +274,8 @@ impl<'v> Links<'v> {
         parent: DeclarationRef<'v>,
         member: Option<&DeclarationKey>,
     ) -> DeclarationKey {
-        match (parent.owner_effective_type(), member) {
-            (Some(owner), Some(_)) => self.find(&owner).map_or_else(
+        match (parent.owner(), member) {
+            (Some(owner), Some(_)) => self.find(IdRef::Held(owner)).map_or_else(
                 || parent.original().clone(),
                 |owner| owner.original().clone(),
             ),
@@ -299,8 +294,8 @@ impl<'v> Links<'v> {
         let Some(target) = declaring.and_then(|key| self.owners.get(key)) else {
             return Vec::new();
         };
-        let start = match entry.owner_effective_type() {
-            Some(owner) => self.find(&owner),
+        let start = match entry.owner() {
+            Some(owner) => self.find(IdRef::Held(owner)),
             None => Some(entry),
         };
         let Some(start) = start else {
@@ -309,24 +304,23 @@ impl<'v> Links<'v> {
         if start.original() == *target {
             return Vec::new();
         }
-        let mut dead: HashSet<EffectiveId> = HashSet::new();
+        let mut dead: HashSet<IdRef<'v>> = HashSet::new();
         let mut stack: Vec<(DeclarationRef<'v>, usize)> = vec![(start, 0)];
         while let Some(&(at, next)) = stack.last() {
             let step = at
-                .derivation()
-                .into_iter()
+                .facts()
                 .enumerate()
                 .skip(next)
-                .find(|(_, fact)| fact.rule == RULE_INHERIT);
+                .find(|(_, fact)| *fact.rule == RULE_INHERIT);
             let Some((position, fact)) = step else {
-                dead.insert(at.effective_id());
+                dead.insert(at.id_ref());
                 stack.pop();
                 continue;
             };
             if let Some(frame) = stack.last_mut() {
                 frame.1 = position + 1;
             }
-            let Some(parent) = fact.parent.and_then(|id| self.find(&id)) else {
+            let Some(parent) = fact.parent.and_then(|id| self.find(id)) else {
                 continue;
             };
             if parent.original() == *target {
@@ -338,7 +332,7 @@ impl<'v> Links<'v> {
                 path.push(parent.original().clone());
                 return path;
             }
-            if !dead.contains(&parent.effective_id()) {
+            if !dead.contains(&parent.id_ref()) {
                 stack.push((parent, 0));
             }
         }
@@ -354,7 +348,7 @@ fn emit_inherit(
     out: &mut Vec<(u8, PathFact)>,
     budget: &mut Budget,
 ) -> Result<(), ExpandError> {
-    if member.is_some() && at.derivation().iter().any(|fact| fact.rule == RULE_INHERIT) {
+    if member.is_some() && at.facts().any(|fact| *fact.rule == RULE_INHERIT) {
         return Ok(());
     }
     budget.take(1)?;

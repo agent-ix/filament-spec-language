@@ -43,7 +43,14 @@ fn write_handoff_of(directory: &Path, unit: &[u8]) {
                 out: None,
             },
             corpus: Corpus::None,
-            native_join: fsl_package::NativeJoinLimits::new(1_000_000, 1_000_000),
+            bounds: filament_exact::Bounds::new(
+                fsl_replay_base::limits::default_value_limits(),
+                filament_exact::Cancel::new(),
+            ),
+            storage: filament_exact::StorageBudget::new(
+                filament_exact::StorageClass::Builder,
+                1_000_000,
+            ),
         },
         directory,
     )
@@ -266,7 +273,7 @@ fn compile_handoff(directory: &Path, unit_identity: &str) -> PathBuf {
         "program": {"source": label("unit.native", unit_identity)},
         "libraries": [{"identity": "test/a", "source": label("lib.native", "test:lib:a")}],
         "handoff": {"directory": "handoff", "package_name": "inspect-handoff",
-            "native_join": {"work_units": 1_000_000, "storage": 1_000_000}}
+            "native_join": {"storage": 1_000_000}}
     });
     let path = directory.join("compile.json");
     std::fs::write(

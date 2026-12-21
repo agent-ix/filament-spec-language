@@ -72,7 +72,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                 let (file, format) = if route == "model-unit" {
                     ("shop.fsl", "native-model-unit/1")
                 } else {
-                    let packages = fsl_model_intake::package_input([model.as_bytes()])
+                    let packages = crate::fixture_package_input([model.as_bytes()])
                         .expect("model intake preserves the operation declarations");
                     let tree = packages.get("example/shop").unwrap().tree();
                     std::fs::write(
@@ -102,8 +102,7 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                 for operation in ["compile", "run"] {
                     let mut request = request.clone();
                     if operation == "run" {
-                        request["call"] = json!({"function": "one", "arguments": [],
-                            "accounting": {"work_units": 1000}});
+                        request["call"] = json!({"function": "one", "arguments": []});
                     }
                     let path = directory.path().join(format!("{operation}.json"));
                     std::fs::write(
@@ -188,7 +187,7 @@ fn guarded_abstraction_shop_fixture_is_admitted_through_the_public_run_command()
     let program = r#"language "ix:native" edition "1-draft";
 profile P = "filament.model.complete/v1";
 model M = "example/shop";
-abstraction Link using P { type M::Order to "store::Order" { id to "id"; }; }
+abstraction Link using P { type M::Order to "store::Order" { id to "id" means Int[0, 999]; }; }
 function one using P(): Int[1, 1] pure { 1 }
 "#;
     std::fs::write(directory.path().join("program.fsl"), program).unwrap();
@@ -198,7 +197,7 @@ function one using P(): Int[1, 1] pure { 1 }
         "request": {
             "models": [{"format": "native-model-unit/1", "source": super::model_unit_request::source("shop.fsl")}],
             "program": {"source": super::model_unit_request::source("program.fsl")},
-            "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
+            "call": {"function": "one", "arguments": []}
         }
     })).unwrap()).unwrap();
     // The scalar call forces product checking of the shared model and binding, without invoking pay.

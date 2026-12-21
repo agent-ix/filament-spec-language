@@ -41,13 +41,14 @@
 //!    [`evaluate_boolean`](filament_exact::evaluate_boolean) evaluates the FSL
 //!    connectives `and`/`or`/`implies`/`not` over
 //!    [`BooleanConnective`](filament_exact::BooleanConnective) operands — all
-//!    under `filament.value.accounting/v1` (FSL #119);
+//!    under the caller's [`Bounds`](filament_exact::Bounds) and
+//!    [`StorageBudget`](filament_exact::StorageBudget) (FSL #119);
 //! 5. the distinct evaluator [`Outcome`](filament_exact::Outcome) with typed
-//!    [`Undefined`](filament_exact::Undefined), [`Refusal`](filament_exact::Refusal)
-//!    and [`Incomplete`](filament_exact::Incomplete) reasons -- the kernel's own
-//!    types (this module's byte-identical copy is deleted);
-//! 6. `filament.value.accounting/v1` metering through
-//!    [`Meter`](filament_exact::Meter).
+//!    [`Undefined`](filament_exact::Undefined) and [`Refusal`](filament_exact::Refusal)
+//!    reasons -- the kernel's own types;
+//! 6. every kernel operation takes the caller's [`Bounds`](filament_exact::Bounds)
+//!    and [`StorageBudget`](filament_exact::StorageBudget), and a stop is the
+//!    kernel's [`Stop`](filament_exact::Stop), never a verdict.
 //!
 //! FR-148 IEEE binary32/binary64 profiles
 //! ([`evaluate_ieee`](filament_exact::evaluate_ieee),
@@ -133,16 +134,6 @@ pub mod nominal_payload;
 pub mod semantic_node;
 pub mod unit;
 
-// `ChargePoint`, `Incomplete`, `InjectedDenial`, `LimitKind`,
-// `Meter`, `ScalarLimits`, `Charge` and `length_amount` were this module's
-// own `accounting` submodule, re-exported from here. That submodule
-// duplicated `filament_exact`'s accounting types byte-for-byte and is deleted;
-// every former consumer (`crate::model::population` included, which reused
-// this crate-wide re-export the same way FR-153 reuses this crate's own
-// `filament.value.accounting/v1` meter for `lookup.*`/`population.visit`/
-// `collection.*` charges) now imports `filament_exact::{..}` directly. One
-// definition, one import path -- no re-export shim stands in for the
-// deleted module.
 // `CardinalityBound`/`EmptyCardinalityBound` are `filament_exact`'s own types; this
 // module does not re-export them, so consumers import them from
 // `filament_exact` directly.
@@ -166,8 +157,8 @@ pub mod unit;
 // import them from there, not through a re-export here.
 pub use definition::{
     admit_ieee_profile, admit_selection, always_roles, divide, qualification_roles,
-    AdmittedIeeeProfile, AdmittedSelection,
-    DefinitionReference, DefinitionRole, ModelRole, TemporalRole, Trigger,
+    AdmittedIeeeProfile, AdmittedSelection, DefinitionReference, DefinitionRole, ModelRole,
+    TemporalRole, Trigger,
 };
 pub use diagnostics_catalog::{native_diagnostics_catalog, NATIVE_DIAGNOSTICS_IDENTITY};
 pub use layer::{HeaderLayer, LayerForm, WitnessKind, WitnessRequest};
@@ -200,9 +191,7 @@ pub use member::{AcceptedPoint, FairnessTarget, Member, TypeArgumentAlias};
 // `InvalidSemanticGraph` and `SemanticGraphCause` are
 // `filament_semantic_value::semantic_node`'s (ADR-011 §6.1 layer SV); consumers
 // import them from there, not through a re-export here.
-pub use semantic_node::{
-    identity_limit, ModelSubject, NodeOwner, NominalRefusal, OwnerSelection, OwnerSubject,
-};
+pub use semantic_node::{ModelSubject, NodeOwner, NominalRefusal, OwnerSelection, OwnerSubject};
 // `admit_text`, `compare_text`, `Text`, `TextPayload` and
 // `InvalidTextLiteral` were this module's own `text` submodule, a
 // byte-identical duplicate of `filament_exact`'s except for

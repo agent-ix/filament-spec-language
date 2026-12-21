@@ -11,9 +11,11 @@ use fsl_replay::{
     ProbabilisticCounterexample, ProbabilisticSchedulerChoice, ProbabilityCertificateRule,
     ProbabilityDocumentError, ProbabilityDocumentLimits, ProductAction, TerminalValue,
 };
+use fsl_replay_base::test_support::{fixture_bounds, fixture_storage, prelude::*};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
+use super::witness_run::{copy_path, copy_scheduler_choice, copy_witness};
 use super::{
     accepted, check, document, is_refuted, proved_value, ratio, rejected_rule, settle,
     settle_limited, settle_witness_tampered, PROFILES,
@@ -157,7 +159,7 @@ fn refutation(world: &World, claim: &str, mass: Rational) -> ProbabilisticCounte
         mass,
         "{claim}"
     );
-    reproduced.evidence().clone()
+    copy_witness(&world.system(), reproduced.evidence())
 }
 
 fn fixed_workload_objective(world: &World, claim: &str, doc: &Value) {
@@ -341,9 +343,9 @@ fn elapsed_region_finite_refutation_replays_action_delay_draw_and_full_support()
                     let step = witness.paths[0]
                         .steps
                         .iter_mut()
-                        .find(|step| !step.elapsed.is_zero())
+                        .find(|step| step.elapsed != ratio(0, 1))
                         .expect("the interior policy delays");
-                    step.elapsed = step.elapsed.add(&ratio(1, 1));
+                    step.elapsed = fixture_add(&step.elapsed, &ratio(1, 1));
                 }
                 2 => {
                     let step = witness.paths[0]
@@ -797,10 +799,12 @@ fn fixture_action(
         .expect("the fixture declares this operation");
     let identity = fsl_eval::simulation::model::ScheduledIdentity {
         operation: operation.to_owned(),
-        receiver: witness
-            .binding
-            .clone()
-            .expect("this fixture binds the Call receiver"),
+        receiver: super::copy_object_reference(
+            witness
+                .binding
+                .as_ref()
+                .expect("this fixture binds the Call receiver"),
+        ),
         arguments: Vec::new(),
     };
     ProductAction::Identity(
@@ -892,14 +896,16 @@ fn elapsed_region_cyclic_recipe_rejects_changed_exit_internal_choice_and_missing
     );
     let toggle = fixture_action(&world, &fallback, "toggle");
     for mutation in 0..4 {
-        let fallback_scheduler = fallback.scheduler.clone();
-        let toggle = toggle.clone();
-        let changed = settle_witness_tampered(&world, "Equality", move |witness| {
+        let changed = settle_witness_tampered(&world, "Equality", |witness| {
             if mutation == 0 {
                 // A fallback changes the selected closure. Copy its whole
                 // reproduced recipe, excluding now-unreachable early/late
                 // rows, while retaining the equality subsystem's zero values.
-                witness.scheduler = fallback_scheduler.clone();
+                witness.scheduler = fallback
+                    .scheduler
+                    .iter()
+                    .map(|(key, choice)| (key.clone(), copy_scheduler_choice(choice)))
+                    .collect();
                 return;
             }
             let index = witness
@@ -1791,7 +1797,8 @@ fn elapsed_region_finite_scheduler_rows_bind_the_unchanged_complete_paths() {
                     witness.scheduler.reverse();
                 }
                 4 => {
-                    let duplicate = witness.scheduler[initial].clone();
+                    let (key, choice) = &witness.scheduler[initial];
+                    let duplicate = (key.clone(), copy_scheduler_choice(choice));
                     witness.scheduler.insert(initial + 1, duplicate);
                 }
                 5 => {
@@ -1805,7 +1812,7 @@ fn elapsed_region_finite_scheduler_rows_bind_the_unchanged_complete_paths() {
                         serde_json::to_vec(&unrelated).expect("canonical key"),
                     );
                     assert!(witness.scheduler.iter().all(|(key, _)| key != &unrelated));
-                    let choice = witness.scheduler[initial].1.clone();
+                    let choice = copy_scheduler_choice(&witness.scheduler[initial].1);
                     witness.scheduler.push((unrelated, choice));
                     witness
                         .scheduler
@@ -2021,10 +2028,14 @@ fn elapsed_region_workload_tied_orders_are_two_paths_to_one_key() {
         right.steps.last().map(|step| &step.post_key),
         "the orders meet in one key"
     );
+    let system = world.system();
     for forge in [0, 1] {
-        let changed = settle_witness_tampered(&world, "Tied", move |witness| match forge {
-            0 => witness.paths.push(witness.paths[0].clone()),
-            _ => witness.paths[1] = witness.paths[0].clone(),
+        let changed = settle_witness_tampered(&world, "Tied", |witness| {
+            let repeated = copy_path(&system, &witness.paths[0]);
+            match forge {
+                0 => witness.paths.push(repeated),
+                _ => witness.paths[1] = repeated,
+            }
         });
         assert!(!is_refuted(&changed), "{changed:#?}");
     }

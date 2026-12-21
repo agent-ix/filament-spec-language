@@ -7,7 +7,7 @@
 //! package, subject and limits through `replay_model_wire`; nothing a backend
 //! supplied identifies the claim or the subject.
 
-use filament_exact::Cancel;
+use filament_exact::{Bounds, Cancel};
 use fsl_analyze::analyze::TemporalItem;
 use fsl_eval::simulation::model::{
     ExpansionLimits, ModelCheckInput, ModelSimulationRequest, ModelSystem,
@@ -42,6 +42,14 @@ fn refused(code: &str, cause: &str) -> Recheck {
 /// refusal keeps its catalog code and typed cause.
 pub(super) fn from_refusal(refusal: &ReplayRefusal) -> Recheck {
     match refusal {
+        ReplayRefusal::Stopped(stop) => super::driver::recheck_stop_record(stop),
+        ReplayRefusal::ValueMaterialization(stop) => {
+            super::driver::recheck_kernel_stop(stop.clone())
+        }
+        ReplayRefusal::NativeExpansion(fsl_eval::simulation::ExpansionStop {
+            kernel: Some(stop),
+            ..
+        }) => super::driver::recheck_kernel_stop(stop.as_ref().clone()),
         ReplayRefusal::Fault(fault) => Recheck::Fault {
             detail: format!("{fault:?}"),
         },
@@ -111,26 +119,34 @@ pub(super) fn recheck_model(
         stutter_closure: form.stutter_closure == Some(true),
     };
     let limits = item.limits;
-    let system = match ModelSystem::new(ModelSimulationRequest {
-        input: ModelCheckInput::source(package),
-        packages: item.packages,
-        snapshots: item.documents,
-        initial: subject.initial.clone(),
-        universes: subject.universes.clone(),
-        limits: fsl_eval::simulation::model::SubjectRunLimits {
-            normalization: limits.spine.model,
-            observation: limits.observation,
-            expansion: subject.expansion,
-            meter: limits.accounting.0,
-            emit: limits.spine.package.emit(),
+    let bounds = Bounds::new(limits.value, Cancel::new());
+    let mut context = super::driver::agreement_context(&bounds, limits);
+    let system = match ModelSystem::new(
+        ModelSimulationRequest {
+            input: ModelCheckInput::source(package),
+            packages: item.packages,
+            snapshots: item.documents,
+            initial: subject.initial.clone(),
+            universes: subject.universes.clone(),
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: limits.spine.model,
+                observation: limits.observation,
+                expansion: subject.expansion,
+                emit: limits.spine.package.emit(),
+            },
         },
-    }) {
+        &mut context,
+    ) {
         Ok(system) => system,
         Err(failure) => return from_refusal(&ReplayRefusal::Admission(failure)),
     };
     let operations = OperationIdentities::from_identity_texts(system.operation_identity_texts());
-    let Ok(wire) = read_model_counterexample_wire(counterexample, &operations) else {
-        return Recheck::Inconclusive;
+    let wire = match read_model_counterexample_wire(counterexample, &operations) {
+        Ok(wire) => wire,
+        Err(fsl_replay::outcome::TemporalCounterexampleReadRefusal::Stopped(stop)) => {
+            return super::driver::recheck_kernel_stop(stop);
+        }
+        Err(_) => return Recheck::Inconclusive,
     };
     if spells_delay(counterexample) {
         return refused("evaluator_unsupported", "timed-model-replay");
@@ -145,7 +161,7 @@ pub(super) fn recheck_model(
     // `ReplayRefusal::ConsumingUse` and is recorded by `from_refusal` under
     // the failure's own catalog code and cause, not as the former
     // `consuming-use-source-projection` refusal.
-    let replayed = replay_model_wire(&source, &subject, &wire, key, &Cancel::new());
+    let replayed = replay_model_wire(&source, &subject, &wire, key, &mut context);
     match replayed {
         Ok(result) => match result.into_observations().0 {
             ModelTraceObservation::Reproduced { .. } => Recheck::ReproducedWithEvaluatedWitness,

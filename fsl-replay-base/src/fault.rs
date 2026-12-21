@@ -12,11 +12,7 @@ pub fn identity(stage: &'static str, invariant: &'static str) -> FaultIdentity {
 
 /// Retains a concrete failure at an FSL boundary while keeping its stable identity.
 #[doc(hidden)]
-pub fn with_source<E>(
-    stage: &'static str,
-    invariant: &'static str,
-    source: E,
-) -> FaultEnvelope
+pub fn with_source<E>(stage: &'static str, invariant: &'static str, source: E) -> FaultEnvelope
 where
     E: std::error::Error + Send + Sync + 'static,
 {

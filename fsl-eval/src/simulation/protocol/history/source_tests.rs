@@ -2,7 +2,7 @@
 //! Native producer/frame component qualification, not a warning-history oracle.
 
 use filament_eval::SessionLimits;
-use filament_exact::{Cancel, LimitKind, ScalarLimits, Value};
+use filament_exact::{Cancel, Value, ValueLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::budget::{
     BudgetStop, DiagnosticBudget, DiagnosticContextUnavailable, DiagnosticStop,
@@ -16,13 +16,12 @@ use fsl_semantics::model::object_environment::{
 };
 use ix_trace_rs::trace;
 
-use super::admission::ProjectionStop;
 use super::bindings::Binding;
 use super::producer::{ProducerIndex, Producers, Site};
 use super::source::{Source, SourceStop};
 use crate::simulation::protocol::ProtocolRefusal;
 
-pub(super) const LIMITS: ScalarLimits = ScalarLimits {
+pub(super) const LIMITS: ValueLimits = ValueLimits {
     integer_bits: 100_000,
     decimal_digits: 100_000,
     scale_expansion: 100_000,
@@ -31,42 +30,36 @@ pub(super) const LIMITS: ScalarLimits = ScalarLimits {
     normalized_scalars: 100_000,
     unit_edges: 100_000,
     value_occurrences: 100_000,
-    work_units: 100_000_000,
-    result_units: 100_000,
-    projection_bytes: 0,
 };
 pub(super) const SESSION: SessionLimits = SessionLimits {
     live_occurrences: 4096,
     held: 0,
+    held_frames: 0,
 };
 
 pub(super) fn assert_values_equal(actual: &[Value], expected: &[Value]) {
-    use filament_exact::{planned_equality_with_plan_with_funding, Meter, Outcome};
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
+    use filament_exact::{planned_equality, Outcome};
 
     assert_eq!(actual.len(), expected.len(), "native value count");
-    let mut meter = Meter::new(LIMITS);
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
-        work_units: LIMITS.work_units,
-        output_bytes: 100_000_000,
-    });
+    let (bounds, storage) = crate::test_support::context();
     for (actual, expected) in actual.iter().zip(expected) {
-        let compared =
-            planned_equality_with_plan_with_funding(actual, expected, &mut meter, &mut |request| {
-                owner.admit_value_funding(request)
-            });
-        match compared {
-            Ok(Outcome::Completed(equality)) => assert!(equality.equal(), "native value differs"),
+        match planned_equality(actual, expected, &bounds, &storage) {
+            Outcome::Completed(equal) => assert!(equal, "native value differs"),
             _ => panic!("funded native test equality did not complete"),
         }
     }
 }
 
 pub(super) fn with_fixture(run: impl FnOnce(&CheckedPackage, Value, ReferenceOrigins)) {
-    let models = fsl_model_intake::package_input([include_bytes!(
-        "../../../../../examples/config-version/model.semantic-ir.json"
+    let (bounds, storage) = super::test_kit::kit();
+    let models = fsl_model_intake::package_input(
+        [
+            include_bytes!("../../../../../examples/config-version/model.semantic-ir.json")
+                .as_slice(),
+        ],
+        &bounds,
+        &storage,
     )
-    .as_slice()])
     .expect("actual selected model");
     let text = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -89,6 +82,8 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     node: "ix://example/config-version/ConfigVersion".to_owned(),
                 },
                 "c1",
+                &bounds,
+                &storage,
             )
             .expect("actual declared object");
         let population = model
@@ -96,8 +91,9 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
             .into_iter()
             .find(|p| p.key.node == "ix://example/config-version/config_history")
             .expect("actual selected population");
-        let population = fsl_semantics::model::key::population_node_key(&population.key)
-            .expect("population identity");
+        let population =
+            fsl_semantics::model::key::population_node_key(&population.key, &bounds, &storage)
+                .expect("population identity");
         run(
             source,
             Value::Reference(reference),
@@ -127,10 +123,13 @@ pub(super) fn with_source(
     .expect("parse");
     assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("authored forms");
+    let (bounds, storage) = super::test_kit::kit();
     let admitted = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
         models,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("native model selection");
     let source = CheckedPackage::link(
@@ -140,6 +139,8 @@ pub(super) fn with_source(
             unit,
             admitted,
             Vec::new(),
+            &bounds,
+            &storage,
         )
         .expect("assembly")
         .check(
@@ -151,9 +152,17 @@ pub(super) fn with_source(
     );
     let model = fsl_semantics::model::state::StateModel::new(
         source.model_inputs(),
-        source.checked().scope().types(),
+        crate::test_support::built(
+            source
+                .checked()
+                .scope()
+                .types()
+                .checked_copy(&bounds, &storage),
+        ),
         models,
         ModelNormalizationLimits::default(),
+        &bounds,
+        &storage,
     )
     .expect("native model");
     run(&source, &model);
@@ -164,7 +173,6 @@ pub(super) fn with_source(
 fn native_source_producer_component_keeps_ordered_values_origins_and_ancestors() {
     with_fixture(|source, value, origins| {
         let request = Cancel::new();
-        let _polls = request.count_charges();
         let owner = DiagnosticBudget::new(10_000_000, LIMITS, &request);
         let mut producers = Producers::new(&owner);
         let expected = origins.population().expect("explicit origin").clone();
@@ -215,11 +223,6 @@ fn native_source_producer_component_keeps_ordered_values_origins_and_ancestors()
                 .is_some());
             roots.push(Binding::Produced(produced));
         }
-        assert_eq!(
-            request.charges(),
-            0,
-            "diagnostic frame work does not poll verdict authority"
-        );
     });
 }
 
@@ -324,45 +327,6 @@ fn native_source_producer_component_unavailability_is_lazy_and_occurrence_specif
     });
 }
 
-#[trace("FR-226-AC-13")]
-#[test]
-fn native_source_producer_component_retains_original_owned_work_denial() {
-    with_fixture(|source, _, _| {
-        let request = Cancel::new();
-        let mut limits = LIMITS;
-        limits.work_units = 0;
-        let owner = DiagnosticBudget::new(10_000_000, limits, &request);
-        let mut producers = Producers::new(&owner);
-        let observation = ObjectEnvironment::default();
-        let native = Source {
-            evaluator: source,
-            keys: source
-                .checked()
-                .protocol_node_keys("Frames")
-                .expect("actual keys"),
-            observation: &observation,
-            session: SESSION,
-            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
-            owner: &owner,
-        };
-        let body = &source
-            .checked()
-            .protocol("Frames")
-            .expect("protocol")
-            .obligations()
-            .captures()[1]
-            .initializer();
-        match native.evaluate(body, &[], &mut producers) {
-            Err(SourceStop::Projection(ProjectionStop::Owned(BudgetStop::Accounting(record)))) => {
-                assert_eq!(record.limit_kind, LimitKind::WorkUnits);
-                assert_eq!(record.limit, 0);
-            }
-            other => panic!("the original denied inspection charge must survive: {other:?}"),
-        }
-        assert_eq!(owner.usage().work_units, 0);
-    });
-}
-
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
@@ -377,7 +341,6 @@ fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
         let expected = body.root().location().clone();
         let run = |retained| {
             let request = Cancel::new();
-            let _polls = request.count_charges();
             let owner = DiagnosticBudget::new(retained, LIMITS, &request);
             let result = crate::value::evaluate_protocol_slot_diagnostic(
                 source,
@@ -389,12 +352,14 @@ fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
                     binder_slots: Default::default(),
                 },
                 &ObjectEnvironment::default(),
-                SESSION,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                (
+                    &mut crate::simulation::test_route::root(owner.bounds()),
+                    SESSION,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                ),
                 &owner,
             )
             .expect("original native runner");
-            assert_eq!(request.charges(), 0);
             (result, owner.usage())
         };
         let (reference, usage) = run(10_000_000);
@@ -448,56 +413,5 @@ fn native_source_frame_metadata_bounds_preserve_the_detecting_node() {
             "an earlier preparation denial has no invented body point"
         );
         assert_eq!(zero_usage.retained_bytes, 0);
-    });
-}
-
-#[trace("FR-226-AC-13", "FR-226-AC-16", "FR-276-AC-4")]
-#[test]
-fn native_source_frame_task_work_denial_keeps_the_original_scope_and_point() {
-    with_fixture(|source, _, _| {
-        let body = &source
-            .checked()
-            .protocol("Frames")
-            .expect("protocol")
-            .obligations()
-            .captures()[1]
-            .initializer();
-        let request = Cancel::new();
-        let _polls = request.count_charges();
-        let mut limits = LIMITS;
-        limits.work_units = 0;
-        let owner = DiagnosticBudget::new(10_000_000, limits, &request);
-        let stopped = crate::value::evaluate_protocol_slot_diagnostic(
-            source,
-            body,
-            fsl_foundation::diagnostic::ProtocolFrame {
-                frame: Vec::new(),
-                reference_origins: Vec::new(),
-                unavailable: Default::default(),
-                binder_slots: Default::default(),
-            },
-            &ObjectEnvironment::default(),
-            SESSION,
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &owner,
-        )
-        .expect("original raw runner");
-        match stopped {
-            DiagnosticEvaluation::Stopped {
-                cause: DiagnosticStop::Budget(BudgetStop::Accounting(original)),
-                location,
-                ..
-            } => {
-                assert_eq!(original.limit_kind, LimitKind::WorkUnits);
-                assert_eq!(original.limit, 0);
-                assert_eq!(original.consumed, 0);
-                assert_eq!(location.as_ref(), Some(body.root().location()));
-            }
-            other => {
-                panic!("actual task scheduling stops under the original work scope: {other:?}")
-            }
-        }
-        assert_eq!(owner.usage().work_units, 0);
-        assert_eq!(request.charges(), 0);
     });
 }

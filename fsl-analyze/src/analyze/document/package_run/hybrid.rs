@@ -10,12 +10,10 @@ use crate::analyze::{hybrid_item, HybridItem};
 
 pub(super) fn names_hybrid(
     reader: &PackageHybridReader<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
     name: &str,
 ) -> Result<bool, PackageRunError> {
-    let native = &mut preparation(budget, cancel);
-    match reader.names_hybrid(name, native) {
+    match reader.names_hybrid(name, &mut preparation(exec)) {
         Ok(found) => Ok(found),
         Err(SelectedHybridReadError::Preparation(original)) => Err(input_refusal(
             PendingPackageForm::Preparation(Box::new(original)),
@@ -27,14 +25,13 @@ pub(super) fn names_hybrid(
 #[implements("FR-447-AC-20", "FR-447-AC-21")]
 pub(super) fn select(
     reader: &PackageHybridReader<'_>,
-    budget: &mut filament_contract_model::NativeJoinBudget,
-    cancel: &Cancel,
+    exec: &EvalContext<'_>,
     selection: &ItemSelection,
 ) -> Result<Option<Result<Box<SelectedHybrid>, HybridReadError>>, PackageRunError> {
     let Some(name) = selection.claim.as_deref() else {
         return Ok(None);
     };
-    match reader.select(name, &mut preparation(budget, cancel)) {
+    match reader.select(name, &mut preparation(exec)) {
         Ok(selected) => Ok(selected.map(|selected| Ok(Box::new(selected)))),
         Err(SelectedHybridReadError::Preparation(original)) => Err(input_refusal(
             PendingPackageForm::Preparation(Box::new(original)),
@@ -47,12 +44,11 @@ pub(super) fn select(
 }
 
 fn preparation<'a>(
-    budget: &'a mut filament_contract_model::NativeJoinBudget,
-    cancel: &'a Cancel,
+    exec: &'a EvalContext<'_>,
 ) -> fsl_package::input_preparation::InputPreparation<'a> {
     fsl_package::input_preparation::InputPreparation::new(
-        Some(budget),
-        cancel,
+        exec.bounds(),
+        exec.builder(),
         filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "hybrid-claim-selection",
@@ -97,7 +93,7 @@ pub(super) fn unsupported(
 }
 
 pub(super) fn resolve(
-    reads: &ClaimReads<'_, '_>,
+    reads: &ClaimReads<'_, '_, '_>,
     index: RequestIndex,
     name: &str,
     selected: &SelectedHybrid,
@@ -212,14 +208,13 @@ pub(super) fn resolve(
 
 #[allow(
     clippy::too_many_arguments,
-    reason = "The item borrows the original package, graph, and native budget."
+    reason = "The item borrows the original package, graph, and provider routing."
 )]
 pub(super) fn item<'a>(
     selected: &'a SelectedHybrid,
     package_bytes: &'a [u8],
     wire: &'a WireGraph,
     supply: fsl_replay::HandoffSupply<'a>,
-    native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     negotiated: &'a NegotiatedItem,
     engines: &Engines,
     limits: AnalyzeLimits,
@@ -233,10 +228,9 @@ pub(super) fn item<'a>(
         package_bytes,
         wire,
         supply,
-        native_budget,
         item.request_index,
         form,
-        limits.subject.meter.work_units,
+        limits,
         limits.deadline,
         engines.options().provider_limits,
         engines.manifest_wire(),

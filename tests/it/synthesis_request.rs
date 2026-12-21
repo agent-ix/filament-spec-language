@@ -5,10 +5,8 @@
 //! selects a declaration by its declared name and runs a value synthesis,
 //! writing the `filament.synthesis-outcome/v1` document (FSpec FR-823).
 
-use std::collections::BTreeMap;
-
 use fsl_command::command::RequestOverrides;
-use fsl_foundation::{AccountingSetting, Setting, SourceIdentity};
+use fsl_foundation::{Setting, SourceIdentity};
 use fsl_replay::spine::DependencyInput;
 use ix_trace_rs::trace;
 use serde_json::value::RawValue;
@@ -174,8 +172,12 @@ fn a_plan_synthesis_node_names_the_object_type_and_the_lengths() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the spine model admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the spine model admits");
     let unit = format!(
         "{}type Lengths = Int[0, 3];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
@@ -187,7 +189,12 @@ fn a_plan_synthesis_node_names_the_object_type_and_the_lengths() {
     );
     let bytes = package_bytes(&unit, &packages);
     let mut wire: Value = serde_json::from_slice(&bytes).expect("a JSON package");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire).expect("operand slots resolve");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("operand slot resolution succeeds");
     let node = synthesis_nodes(&wire)[0];
     let nodes = wire["semantic_graph"]["nodes"].as_array().unwrap();
     let target = |name: &str| {
@@ -245,8 +252,12 @@ fn the_candidate_reference_names_its_typed_parameter_key() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the spine model admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the spine model admits");
     let plan = format!(
         "{MODEL_HEADER}type Lengths = Int[0, 3];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
@@ -345,7 +356,7 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
             "models": [], "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "w60-unit",
-                "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
+                "native_join": {"storage": 1_u64 << 24}}
         }});
         let path = directory.path().join("compile.json");
         std::fs::write(&path, serde_json::to_vec(&compile).expect("compile JSON"))
@@ -622,19 +633,12 @@ fn the_synthesis_member_writes_the_synthesis_outcome() {
     names(&limited["synthesis"]["cause"], "synthesis.max_candidates");
     let (exit, deadline) = run(
         &pick("Pick = 7", ""),
-        json!({"declaration": "Pick", "accounting": {}, "deadline_ms": 0}),
+        json!({"declaration": "Pick", "deadline_ms": 0}),
     );
     assert_eq!(exit, 22, "{deadline}");
-    assert_eq!(deadline["synthesis"]["status"], "incomplete", "{deadline}");
-    assert_eq!(
-        deadline["synthesis"]["explored"]["visited"], 0,
-        "{deadline}"
-    );
-    assert_eq!(deadline["synthesis"]["explored"]["work"], 0, "{deadline}");
-    assert_eq!(
-        deadline["synthesis"]["cause"]["kind"], "deadline",
-        "{deadline}"
-    );
+    assert_eq!(deadline["code"], "cancelled", "{deadline}");
+    assert!(deadline.to_string().contains("deadline"), "{deadline}");
+    assert!(deadline.get("synthesis").is_none(), "{deadline}");
 }
 
 /// FR-1037-AC-2, FSpec FR-823-AC-3/AC-4: selection by declared name, an
@@ -744,8 +748,12 @@ fn a_source_plan_candidate_emits_its_record_types_and_source_regions() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages =
-        fsl_model_intake::package_input([document.as_slice()]).expect("the spine model admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the spine model admits");
     let unit = format!(
         "{}type Lengths = Int[0, 3];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths \
@@ -807,8 +815,12 @@ fn a_source_plan_candidate_emits_its_record_types_and_source_regions() {
     // Operand slots belong to their holder's row; resolve them before
     // comparing the claim's reference to the parameter's own node id.
     let mut wire: Value = serde_json::from_slice(bytes).expect("a JSON package");
-    fsl_package::wire_id::resolve_operand_slots(&mut wire)
-        .expect("every operand slot names its holder's row entry");
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("every operand slot names its holder's row entry");
     let claim = synthesis_nodes(&wire)[0];
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
@@ -855,8 +867,12 @@ fn a_grammar_retyped_plan_candidate_refuses_at_its_binding() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     let document = std::fs::read(directory.path().join("spine-model.semantic-ir.json")).unwrap();
-    let packages = fsl_model_intake::package_input([document.as_slice()])
-        .expect("the actual spine model admits");
+    let packages = fsl_model_intake::package_input(
+        [document.as_slice()],
+        fsl_replay_base::test_support::fixture_bounds(),
+        fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("the actual spine model admits");
     let unit = format!(
         "{}type Lengths = Int[0, 1];\n\
          synthesis Reach using v grammar Config::ConfigVersion domain Lengths satisfies {{ true }};\n",
@@ -868,7 +884,12 @@ fn a_grammar_retyped_plan_candidate_refuses_at_its_binding() {
     fsl_package::admit_checked_package(&bytes, &packages, limits)
         .expect("the original generated plan-record candidate admits");
     let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
-    fsl_package::wire_id::resolve_operand_slots(&mut wire).unwrap();
+    fsl_package::wire_id::resolve_operand_slots_bounded(
+        &mut wire,
+        &fsl_replay_base::test_support::fixture_bounds(),
+        &fsl_replay_base::test_support::fixture_storage(),
+    )
+    .expect("operand slot resolution succeeds");
     let claim = synthesis_nodes(&wire)[0];
     let grammar = binding(claim, "grammar")["value"]["target"].clone();
     let old_candidate = binding(claim, "candidate")["value"]["target"].clone();
@@ -999,93 +1020,6 @@ fn run_overridden(
             serde_json::from_str(&result.value.to_string()).expect("a JSON document"),
         ),
         Err(error) => (error.category().exit_code(), error.value().unwrap()),
-    }
-}
-
-fn work_stop() -> Value {
-    json!({"kind": "limit-reached", "limit": "work_units", "value": 0,
-        "setting": "accounting.work_units"})
-}
-
-/// FR-255-AC-32: the caller's `accounting.work_units` at 0 replaces the
-/// request's 1000000 on the source and the package route. A counter the
-/// caller does not name keeps the request's value.
-#[test]
-#[trace("FR-255-AC-32")]
-fn a_synthesis_run_applies_the_callers_accounting_counters() {
-    // No equality application, so the package needs no equality file.
-    let unit = pick("Pick * Pick > 48", "");
-    let no_work = BTreeMap::from([(AccountingSetting::WorkUnits, 0)]);
-    let other = BTreeMap::from([(AccountingSetting::ResultUnits, 1_000_000)]);
-    for package in [false, true] {
-        let (exit, found) = run_overridden(
-            &unit,
-            package,
-            json!({"synthesis": {"declaration": "Pick", "accounting": {"work_units": 1_000_000}}}),
-            &RequestOverrides {
-                accounting: Some(&no_work),
-                ..Default::default()
-            },
-        );
-        assert_eq!(exit, 22, "{package}: {found}");
-        assert_eq!(found["synthesis"]["status"], "incomplete", "{found}");
-        assert_eq!(found["synthesis"]["cause"], work_stop(), "{found}");
-
-        let (exit, kept) = run_overridden(
-            &unit,
-            package,
-            json!({"synthesis": {"declaration": "Pick", "accounting": {"work_units": 1}}}),
-            &RequestOverrides {
-                accounting: Some(&other),
-                ..Default::default()
-            },
-        );
-        assert_eq!(exit, 22, "{package}: {kept}");
-        assert_eq!(
-            kept["synthesis"]["cause"],
-            json!({"kind": "limit-reached", "limit": "work_units", "value": 1,
-                "setting": "accounting.work_units"}),
-            "{kept}"
-        );
-    }
-}
-
-/// FR-255-AC-34: a request whose accounting gives `work_units` 0 runs under
-/// the caller's 1000000; a caller naming only another counter keeps the 0.
-#[test]
-#[trace("FR-255-AC-34")]
-fn a_callers_counter_replaces_the_requests_only_when_named() {
-    let unit = pick("Pick * Pick > 48", "");
-    let member = json!({"synthesis": {"declaration": "Pick", "accounting": {"work_units": 1}}});
-    let more = BTreeMap::from([(AccountingSetting::WorkUnits, 1_000_000)]);
-    let other = BTreeMap::from([(AccountingSetting::ValueOccurrences, 1_000_000)]);
-    // The request reader takes no zero bound, so the request states 1.
-    let kept_stop = json!({"kind": "limit-reached", "limit": "work_units", "value": 1,
-        "setting": "accounting.work_units"});
-    for package in [false, true] {
-        let (_, replaced) = run_overridden(
-            &unit,
-            package,
-            member.clone(),
-            &RequestOverrides {
-                accounting: Some(&more),
-                ..Default::default()
-            },
-        );
-        assert_ne!(replaced["synthesis"]["cause"], kept_stop, "{replaced}");
-        assert_ne!(replaced["synthesis"]["status"], "incomplete", "{replaced}");
-
-        let (exit, kept) = run_overridden(
-            &unit,
-            package,
-            member.clone(),
-            &RequestOverrides {
-                accounting: Some(&other),
-                ..Default::default()
-            },
-        );
-        assert_eq!(exit, 22, "{package}: {kept}");
-        assert_eq!(kept["synthesis"]["cause"], kept_stop, "{kept}");
     }
 }
 
@@ -1273,21 +1207,4 @@ fn synthesis_claim_bodies_share_the_packages_s3_nodes_bound() {
     assert!(together > single, "{together} > {single}");
     let (_, found) = run_at(&two, together - 1);
     assert_eq!(found["code"], "stage_limit_exceeded", "{found}");
-}
-
-/// FSpec FR-823-AC-4, FR-805-AC-13: a value synthesis request carrying `i2`
-/// refuses `unknown-member` at `/i2` once the kind is known.
-#[test]
-#[ix_trace_rs::trace("FSpec-TC-2038", "FSpec-FR-823-AC-4")]
-#[ix_trace_rs::trace("FSpec-TC-1955", "FSpec-FR-805-AC-13")]
-fn a_value_synthesis_request_with_i2_refuses_unknown_member() {
-    let (exit, found) = run_overridden(
-        &pick("Pick = 7", ""),
-        false,
-        json!({"synthesis": {"declaration": "Pick", "i2": {"work_units": 1_000_000}}}),
-        &RequestOverrides::default(),
-    );
-    assert_eq!(exit, 20, "{found}");
-    names(&found, "unknown-member");
-    names(&found, "/request/synthesis/i2");
 }
